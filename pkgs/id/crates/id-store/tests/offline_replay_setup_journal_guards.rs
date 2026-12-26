@@ -72,7 +72,10 @@ fn corrupt_or_empty_on_disk_record_blocks_silent_overwrite_and_never_reads_as_ab
     // Empty 0-byte record on disk: publish must refuse to overwrite and published must error.
     std::fs::write(&path, []).unwrap();
     let pub_err = publisher.publish(&artefacts).unwrap_err();
-    assert!(pub_err.0.contains("already has a different genesis"), "{pub_err}");
+    assert!(
+        pub_err.0.contains("already has a different genesis"),
+        "{pub_err}"
+    );
     let read_err = publisher.published(&id).unwrap_err();
     assert!(read_err.0.contains("damaged"), "{read_err}");
 
@@ -81,7 +84,10 @@ fn corrupt_or_empty_on_disk_record_blocks_silent_overwrite_and_never_reads_as_ab
     with_trailing.push(0x00);
     std::fs::write(&path, &with_trailing).unwrap();
     let pub_err = publisher.publish(&artefacts).unwrap_err();
-    assert!(pub_err.0.contains("already has a different genesis"), "{pub_err}");
+    assert!(
+        pub_err.0.contains("already has a different genesis"),
+        "{pub_err}"
+    );
     assert!(
         publisher.published(&id).is_err(),
         "trailing garbage on a genesis record must fail verification/decode"
@@ -104,7 +110,10 @@ fn cross_identity_substitution_on_disk_blocks_both_read_and_publish() {
     assert!(read_err.0.contains("another identity"), "{read_err}");
 
     let pub_err = publisher.publish(&alice).unwrap_err();
-    assert!(pub_err.0.contains("already has a different genesis"), "{pub_err}");
+    assert!(
+        pub_err.0.contains("already has a different genesis"),
+        "{pub_err}"
+    );
 }
 
 #[test]

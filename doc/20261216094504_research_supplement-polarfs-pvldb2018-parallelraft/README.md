@@ -31,5 +31,5 @@ Standard Raft enforces strict sequential log acknowledgment, commit, and state-m
 
 - Wei Cao et al., _PolarFS: An Ultra-low Latency and Failure Resilient Distributed File System for Shared Storage Cloud Database_, PVLDB 11(12), 2018: https://www.vldb.org/pvldb/vol11/p1849-cao.pdf
 - PolarFS Architecture Overview: https://medium.com/hackernoon/alibaba-unveils-new-distributed-file-system-6bade3ad0413
-Wei Cao et al. (*PVLDB*, Vol. 11, No. 12, 2018) designed **PolarFS** at Alibaba as the decoupled shared-storage distributed file system underneath **POLARDB**. In this architecture, a single Primary database node and multiple Read-Only (RO) compute nodes share the exact same redo log and data files over PolarFS rather than maintaining local storage copies.
-- Wei Cao et al., *PolarFS: An Ultra-low Latency and Failure Resilient Distributed File System for Shared Storage Cloud Database*, PVLDB 11(12), 2018: https://www.vldb.org/pvldb/vol11/p1849-cao.pdf
+  Wei Cao et al. (_PVLDB_, Vol. 11, No. 12, 2018) designed **PolarFS** at Alibaba as the decoupled shared-storage distributed file system underneath **POLARDB**. In this architecture, a single Primary database node and multiple Read-Only (RO) compute nodes share the exact same redo log and data files over PolarFS rather than maintaining local storage copies.
+- Wei Cao et al., _PolarFS: An Ultra-low Latency and Failure Resilient Distributed File System for Shared Storage Cloud Database_, PVLDB 11(12), 2018: https://www.vldb.org/pvldb/vol11/p1849-cao.pdf

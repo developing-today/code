@@ -6,11 +6,14 @@ of the live fleet-queue D1 database into a separate Cloudflare D1
 backup database — same SQLite family, restorable — with a drilled
 restore path. The backup D1 copy also serves as the analytics copy.
 
-**Name contract:** the live queue database is D1 `fleet-queue`. The
-separate backup D1 database is `fleet-queue-backup`; it is a copy,
+**Name contract:** the live queue database is D1 `fleet-queue`
+(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by native clients
+through `https://d1-gateway.developing-today.workers.dev/db/fleet-queue`.
+The separate backup D1 database is `fleet-queue-backup`; it is a copy,
 not the live queue plane. The former live Turso `fleet-queue` database
-is retained only for the documented rollback window and is not the
-active backup source.
+was deleted on 2026-12-24 after writes were blocked and verified stopped.
+It is not an available rollback source. The current recovery source is
+the D1 backup copy.
 
 Per #8575's wipe test, the queue database holds coordination only —
 claims, leases, heartbeats — so this backup is a convenience and an
@@ -20,15 +23,12 @@ decisions.
 
 ## Pieces
 
-- `bin/export_to_d1.py` — full logical export (schema + rows) from
-  Turso over the libsql HTTP API into D1 via the D1 import API, then
-  a read-back verification of per-table row counts. Literals in the
-  generated SQL are rendered by SQLite's `quote()` at the source.
-- `bin/restore_drill.py` — the acceptance drill: reads the D1 copy
-  back out through the D1 query API, loads it into a scratch Turso
-  store with parameterized statements, and verifies the restored
-  counts against the counts the export recorded in the copy's
-  `_fleet_queue_backup_meta` table.
+- `bin/export_to_d1.py` — historical migration tooling for the
+  former Turso queue source. That production database was deleted;
+  this is not an active export or rollback path.
+- `bin/restore_drill.py` — the historical Turso-target restore drill.
+  Current recovery uses the D1-to-D1 drill below, not the retired
+  live Turso queue.
 - `bin/fq_common.py` — the shared clients and the dump builder.
 - `bin/export_d1_to_d1.py` — the active CF-3 leg (#14943): a full
   logical export of the live D1 `fleet-queue` plane into the backup
@@ -36,7 +36,8 @@ decisions.
   query API presented in the dump builder's client shape), with the
   same read-back count verification. It refuses to run when source
   and target names coincide. This is the daily export; the former
-  Turso -> D1 leg remains only for a deliberate rollback to Turso.
+  Turso -> D1 leg is retired and must not replace the backup with an
+  older queue snapshot.
 - `bin/restore_drill_d1.py` — the CF-3 restore drill: rebuilds the
   backup D1 copy into a scratch D1 database and verifies its counts
   and table set against the export record in the backup's meta
@@ -85,8 +86,8 @@ decisions.
 
 Environment only, fetched by name, never written down:
 `cloudflare.api-token-account-wide` (active D1 export source and target).
-The retired Turso export path uses `turso.fleet-queue-rw-token` only for
-an intentional rollback. The restore drill takes a
+The retired Turso migration tools do not provide a rollback to the
+deleted live queue. The D1 restore drill takes a
 token for its scratch target via `TURSO_TARGET_TOKEN` — never the
 production queue token. The class-D leg takes the home's token via
 `TURSO_HOME_TOKEN` (`turso.d1-backup-fleet-queue-backup-rw-token`,
@@ -96,7 +97,7 @@ minted when the home is provisioned; see the runbook).
 
 This directory covers the live D1 -> D1 backup leg and the retired
 Turso -> D1 rollback path. The repo legs live in `infra/github-backup`
-(R2 bundles, plain org mirrors and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
+(Drive bundles via `github-backup-drive.timer` replacing retired R2 bundles, plain org mirrors, and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
 probe (`infra/github-backup/systemd/github-backup-freshness.timer`) are
 now shipped in-repo; remaining live rollout and enablement work is
 tracked on #8584 and in `doc/fleet-schedule-registry.md`.

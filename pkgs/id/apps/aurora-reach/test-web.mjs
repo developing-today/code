@@ -61,7 +61,7 @@ move("sail 72 72");
 assert.equal(live.records().score,score);
 assert.equal(live.records().streak,0);
 const before=live.snapshot();
-for(const cmd of ["sail -1 -1","sail 1 4096","sail 1 2 3","sail 1\nreset","sail 1 1.0","S","x".repeat(1000)]) {
+for(const cmd of ["sail -1 -1","sail 1 4096","sail 1 2 3","sail 1\nreset","sail 1 1.0","S!","x".repeat(1000)]) {
   move(cmd);
   assert.equal(live.records().ok,false,cmd);
   assert.equal(live.snapshot(),before);
@@ -70,4 +70,19 @@ for(const bad of ["","AR1 ",before+" 0",before.replace(/^AR1 [0-9]+/,"AR1 4096")
   live.restore(bad);
   assert.equal(live.snapshot(),initial);
 }
+// Legacy AR1 without the aid field loads; go aid is capped at four
+// steps per leg, forfeits the chain bonus, and a spent aid errors
+// without changing the save.
+live.restore(initial.replace(/ 0$/,""));
+assert.equal(live.snapshot(),initial);
+for(let i=0;i<4;i++) move("go");
+assert.deepEqual([live.records().visits,live.records().score,live.records().streak,live.records().aids],[1,100,0,0]);
+for(let i=0;i<4;i++) move("go");
+assert.equal(live.records().aids,4);
+const aided=live.snapshot();
+move("go");
+assert.equal(live.records().ok,false);
+assert.equal(live.snapshot(),aided);
+live.restore("AR1 4 8 1 8 8 18446744073709551615 0 0 4 0 0 0 0 0");
+assert.equal(live.snapshot(),initial);
 console.log("Aurora Reach verified 81 launch sites, 256 deliveries,",moves,"steps, max sampled save",longest,"bytes");

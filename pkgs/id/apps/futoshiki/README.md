@@ -10,31 +10,34 @@ The app is pure: it reads no clock and no random source. A seed from 1 to 100000
 2. A sign between two cells says which one holds the larger digit. Across a row, `>` means the left cell is larger and `<` means the right one is. Between rows, `v` means the upper cell is larger and `^` means the lower one is.
 3. Given digits stay fixed.
 4. A placement that breaks a rule is allowed and shown as a conflict. The puzzle is solved when every cell is filled and nothing conflicts.
+5. Arcade run: solve inside the move budget (45 moves at level 1, 3 fewer per level, floor 28) or the game is over. At most 3 hints, and undo/restart do not refund them. Solving and saying `next` banks the score, levels up to the tighter budget and resets hints/restarts. Losing eases the level by 1 on retry (never below 1). `restart` keeps the seed, banked score and hints already taken and costs 200 points; `new` abandons the puzzle — banked total kept, level eased by 1, a restart penalty carried — and asking for the seed already in play is a restart, so neither replays a seed for a clean grade. A solved puzzle can be neither restarted nor abandoned; it must be banked with `next`.
 
-A refused command changes nothing and says why, for example `ERROR: given_cell r1c1`, `ERROR: invalid_digit 1 to 5` or `ERROR: solved`.
+A refused command changes nothing at all — not even the step counter — and says why, for example `ERROR: given_cell r1c1`, `ERROR: invalid_digit 1 to 5` or `ERROR: solved`; an empty command gets `NOTICE: empty_command type help`. Number arguments are digits only (`4x` is refused, not read as 4), and a trailing argument is never ignored, including after `set r2c3 4`.
 
 ## Commands
 
 | Command                      | Effect                                                  |
 | ---------------------------- | ------------------------------------------------------- |
-| `set <row> <col> <digit>`    | Put a digit in a cell; `s` is short for `set`           |
-| `clear <row> <col>`          | Empty a cell                                            |
-| `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p` is short for it       |
-| `hint`                       | Fill the first cell, row by row, that is empty or wrong |
-| `undo`                       | Take back the last set, clear or hint        |
-| `next`                       | Deal the next puzzle once this one is solved |
+| `set <row> <col> <digit>`    | Put a digit in a cell; `s`/`place`/`put` also work, as does `set r<row>c<col> <digit>` |
+| `clear <row> <col>`          | Empty a cell (`erase`/`remove` also work)               |
+| `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p`/`mark`/`note` also work |
+| `hint`                       | Fill the first cell, row by row, that is empty or wrong; max 3, 150 points each, undo does not refund |
+| `undo`                       | Take back the last set, clear or hint (counts as a move) |
+| `next`                       | Only once solved: bank the score, level up, deal the next puzzle with a tighter move budget, hints/restarts reset |
 | `check`                      | List the cells in conflict, or count the empty ones     |
-| `new [seed]`                 | Start puzzle seed 1 to 1000000, or the next seed        |
-| `restart`                    | Start the same seed again                               |
+| `new [seed]`                 | Abandon this puzzle for seed 1 to 1000000 (or the next seed): banked total kept, level eases by 1, restart penalty carried; the current seed is a restart; refused once solved |
+| `restart`                    | Same seed/banked score again; hints kept, -200; after a loss the level eases by 1; refused once solved |
+| `giveup`                     | Lose the puzzle now (grade F)                           |
 | `help`, `quit`               | Show the commands, or end the session                   |
 
+Commands are case-insensitive, and extra arguments are refused with a usage error instead of being ignored. The view carries GOAL, DANGER (moves/hints left) and SCORE (score/total/grade/level) lines, plus a state-aware `Buttons:` row listing exactly the live no-argument commands, spelled as typed — e.g. `Buttons: [hint] [check] [giveup] [restart] [help] [quit]` while playing, `[check] [next] [help] [quit]` once solved, `[check] [restart] [new] [help] [quit]` once lost; `hint` drops off when spent and `undo` appears only with history. The same list drives the default-controls deck, and labels work typed verbatim (e.g. `[hint]`); parameterised commands (`set`/`clear`/`pencil`, `new <seed>`) stay typed.
 Rows and columns are numbered 1 to 5 from the top left.
 
 ## Records and saves
 
-A live arcade score (100 a filled cell, 50 off a conflict cell, 150 off a hint, 500 for the solve) and a button row show in the view; solving reports the score and a grade by hints taken (S/A/B/C). Records carry the puzzle and view numbers, the grid in the notation above, the cells, the givens, the pencil marks, the conflicts, the move and hint counts, the journal and an `app_result` whose outcome is `solved` or `in_progress`. Records never carry the solution.
+A live arcade score (100 a filled cell, 50 off a conflict cell, 150 off a hint, 200 off a restart, and for the solve 500 plus 50 a level plus 10 a move left, so easing down after a loss pays less), the banked total, level, moves left, grade and the Buttons row show in the view. The grade is by hints plus restarts — S (0), A (1–2), B (3–5), C (6–8), D (9–11), F (12+, and always for a loss); solving reports score/total/grade and running out of moves or giving up reports GAME OVER with grade F. Records carry the puzzle and view numbers, the grid in the notation above, the cells, the givens, the pencil marks, the conflicts, the move and hint counts, level/total/restarts/moves-left, grade, the live buttons, the journal and an `app_result` whose outcome is `solved`, `lost` or `in_progress`. Records never carry the solution.
 
-A snapshot holds the seed, the puzzle and view, the cells, the pencil marks, the counts and the journal. A restore rebuilds the puzzle from the bank. It refuses a snapshot with a cell that is not a digit or `.`, a change to a given or a pencil mark outside 1 to 5, and starts seed 1 instead.
+A snapshot holds the seed, the puzzle and view, the cells, the pencil marks, the counts, the journal and (additively) level/total/restarts; legacy snapshots without those fields restore at level 1 with total 0, and no new snapshot fields were added. Level/total/restarts/steps are capped in play (999 / 10000000 / 10000 / 1000000) so every reachable state round-trips. A restore rebuilds the puzzle from the bank and refuses anything no real game could reach, starting seed 1 instead: puzzle/view not matching the seed, a cell or history entry that is not a digit or `.`, a change to a given, a pencil mark outside 1 to 5 or on a given, more than 3 hints, more moves than the level budget, fewer moves than the cells filled by hand (a pre-filled solved grid), a history longer than the moves spent, over-cap counts, or oversized journal/message text.
 
 ## Build and test
 
@@ -54,4 +57,4 @@ The layout follows the other games here: the game lives in `core/App.roc`, and t
 - **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `version = "0.1.0"`, `route = "/futoshiki"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (11 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)

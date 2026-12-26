@@ -3,6 +3,18 @@ import interaction.Validate
 import interaction.Focus
 import interaction.Selection
 import interaction.Page
+import interaction.Shortcut
+import interaction.Filter
+import interaction.Toast
+import interaction.Pagination
+import interaction.ScrollAnchor
+import interaction.StepFlow
+import interaction.SplitPane
+import interaction.DragThreshold
+import interaction.LongPress
+import interaction.DoubleTap
+import interaction.SwipeGesture
+import interaction.PinchZoom
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -272,13 +284,63 @@ expect {
         { name: "avatar", value: NonText },
         { name: "extra", value: Text("x") },
     ]
-    Form.text_or(batch, "name", "anon") == Ok("ada")
-        and Form.text_or(batch, "nick", "anon") == Ok("anon")
-        and Form.text_or(batch, "role", "guest") == Err({ field: "role", reason: Duplicate })
-        and Form.all_texts(batch, "role") == Ok(["admin", "editor"])
-        and Form.all_texts(batch, "none") == Ok([])
-        and Form.all_texts(batch, "avatar") == Err({ field: "avatar", reason: NotText })
-        and Form.field_names(batch) == ["name", "role", "avatar", "extra"]
+    Form.text_or(batch, "name", "anon") == "ada"
+        and Form.text_or(batch, "nick", "anon") == "anon"
+        and Form.text_or(batch, "role", "guest") == "guest"
+        and Form.all_texts(batch, "role") == ["admin", "editor"]
+        and Form.all_texts(batch, "none") == []
+        and Form.all_texts(batch, "avatar") == []
+        and Form.field_names(batch) == ["name", "role", "role", "avatar", "extra"]
         and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
         and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
+}
+
+## Shortcut: key names normalize, and a chord needs a key.
+expect Shortcut.normalize_key("esc") == "Escape" and Shortcut.chord("", Shortcut.none) == Err(EmptyKey)
+
+## Filter matches prefixes without case; a Toast queue needs room for one item.
+expect Filter.starts_with_ci("RocPlatform", "roc") and !Filter.starts_with_ci("Roc", "RocPlatform")
+expect Toast.init(0) == Err(InvalidCapacity)
+
+## Pagination: one public behaviour each, through the package.
+expect Pagination.new(100, 0, 1) == Err(InvalidPageSize)
+
+## ScrollAnchor, StepFlow: one public behaviour each, through the package.
+expect ScrollAnchor.init(0, 500, 0) == Err(InvalidViewport)
+expect StepFlow.init(0) == Err(EmptyFlow)
+
+## SplitPane: one public behaviour each, through the package.
+expect SplitPane.init(5_000, 6_000, 4_000) == Err(InvalidBounds)
+
+expect DragThreshold.is_dragging(DragThreshold.update(DragThreshold.init(10, 10, 5), 13, 8))
+
+expect {
+    match LongPress.init(10, 20, 100, 50, 4) {
+        Ok(press) => LongPress.is_triggered(LongPress.tick(press, 150))
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match DoubleTap.init(300, 12) {
+        Ok(start) => {
+            first = DoubleTap.tap(start, 100, 200, 1_000)
+            DoubleTap.is_triggered(DoubleTap.tap(first, 106, 206, 1_300))
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match SwipeGesture.init(40, 15) {
+        Ok(cfg) => SwipeGesture.classify(cfg, 100, 100, 140, 100) == Right
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match PinchZoom.init(5000, 30000, 10000) {
+        Ok(bounds) => PinchZoom.apply_ratio(bounds, 25000, 2, 1) == Ok(30000)
+        Err(_) => Bool.False
+    }
 }

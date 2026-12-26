@@ -590,6 +590,8 @@ test("an uninstalled lib checkout dependency is installed and the OpenDesign kee
       env: {
         PATH: process.env.PATH ?? "",
         HOME: dir,
+        // Exercise the keeper fallback even when the runner has OpenCode auth.
+        OPENCODE_PROVIDER_QUOTA_DISABLED: "1",
         QUOTA_CURRENT_PATH: currentPath,
         QUOTA_HEARTBEAT_PATH: heartbeatPath,
         QUOTA_GATHERER_STATE_PATH: statePath,
@@ -971,6 +973,8 @@ test("the tick publishes the Stage-3 forecast product beside quota-current.json 
       env: {
         PATH: process.env.PATH ?? "",
         HOME: dir,
+        // Keep the provider-only OpenCode API out of this fixture.
+        OPENCODE_PROVIDER_QUOTA_DISABLED: "1",
         QUOTA_CURRENT_PATH: currentPath,
         QUOTA_HEARTBEAT_PATH: heartbeatPath,
         QUOTA_GATHERER_STATE_PATH: statePath,
@@ -1360,9 +1364,7 @@ test("unsetting META_RENEWAL_DISABLED or setting it to 0 re-enables meta explici
       });
 
       if (result.error || result.status !== 0) {
-        throw new Error(
-          `gatherer failed (mode=${mode}): ${result.error?.message ?? result.stderr}\n${result.stdout}`,
-        );
+        throw new Error(`gatherer failed (mode=${mode}): ${result.error?.message ?? result.stderr}\n${result.stdout}`);
       }
 
       // Oracle: with META_RENEWAL_DISABLED unset or "0", explicit ask includes
@@ -1380,4 +1382,3 @@ test("unsetting META_RENEWAL_DISABLED or setting it to 0 re-enables meta explici
     }
   }
 }, 60_000);
-

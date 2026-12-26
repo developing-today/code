@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -44,11 +44,14 @@ Problem : { at : U64, msg : Str }
 ## being edited. `action` is the last successful operation: "" shows the
 ## draft, "format", "minify" and "check" show their result, and "from json"
 ## (or toml, kdl) shows a document converted from that syntax.
-Model : { syntax : U64, lines : List(Str), action : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool }
+## Challenge fields are all zero/false/empty while idle, so idle snapshots
+## and records stay byte-identical. `chal_state` is 0 off, 1 playing,
+## 2 won and 3 lost; `chal_saved_*` holds the pre-challenge view for quit.
+Model : { syntax : U64, lines : List(Str), action : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool, chal_state : U64, chal_level : U64, chal_round : U64, chal_score : U64, chal_banked : U64, chal_lives : U64, chal_streak : U64, chal_hint : Bool, chal_seed : U64, chal_debt : U64, chal_saved_output : List(Str), chal_saved_message : Str, chal_saved_ok : Bool }
 
 title = "JSON, KDL & TOML Formatter"
 app_id = "data-schema-format"
-help = "Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin."
+help = "Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin. Enter challenge for the arcade counting game, or status for its banked score and level."
 
 max_line : U64
 max_line = 1000
@@ -72,7 +75,18 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: model.output, message: model.message, ok: model.ok }
+panel = |model| {
+    hud = if model.chal_state == 0 { [] } else { [chal_hud(model)] }
+    buttons =
+        if model.chal_state == 0 {
+            "Buttons: [Challenge] [Example] [Format] [Minify] [Check] [Help]"
+        } else if model.chal_state == 1 {
+            "Buttons: [Hint] [Reset] [Status] [Quit] [Help]"
+        } else {
+            "Buttons: [Next] [Challenge] [Reset] [Status] [Quit] [Help]"
+        }
+    { app_id, title, lines: List.concat(model.output, List.concat(hud, [buttons])), message: model.message, ok: model.ok }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -81,7 +95,7 @@ stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 init : U64 -> Model
-init = |_seed| { syntax: 0, lines: [], action: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
+init = |seed| { syntax: 0, lines: [], action: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True, chal_state: 0, chal_level: 0, chal_round: 0, chal_score: 0, chal_banked: 0, chal_lives: 0, chal_streak: 0, chal_hint: Bool.False, chal_seed: seed % 100000, chal_debt: 0, chal_saved_output: [], chal_saved_message: "", chal_saved_ok: Bool.True }
 
 example : Model -> Model
 example = |model| {
@@ -89,14 +103,48 @@ example = |model| {
     apply(loaded, "format")
 }
 
+## Button labels and terminals may send "Help"/"Reset"/"Example"; the kit
+## reader only matches lowercase, so canonicalize a whole-line verb first.
+## Document payloads are untouched: only a lone verb word is rewritten.
+canonical_line : Str -> Str
+canonical_line = |raw| {
+    parts = split_command(raw)
+    if parts.rest == "" and List.contains(["help", "reset", "example"], parts.command) {
+        parts.command
+    } else {
+        raw
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, max_line) {
-    TooLong => Commands.fail(model, "Use at most ${max_line.to_str()} UTF-8 bytes on one line. Add longer documents line by line with add.")
-    Multiline => Commands.fail(model, "Enter one line at a time. Add each line of a longer document with add.")
-    Help => { ..model, ok: Bool.True, message: help }
-    Reset => init(0)
-    Example => example(model)
-    Submit(_words) => apply(model, raw)
+update = |model, _pid, raw_input| {
+    raw = canonical_line(raw_input)
+    match Commands.read(raw, max_line) {
+        TooLong => Commands.fail(model, "Use at most ${max_line.to_str()} UTF-8 bytes on one line. Add longer documents line by line with add.")
+        Multiline => Commands.fail(model, "Enter one line at a time. Add each line of a longer document with add.")
+        Help =>
+            if model.chal_state == 0 {
+                { ..model, ok: Bool.True, message: help }
+            } else {
+                chal_present(model, "Challenge help: answer <n> or a bare number answers, hint costs ${chal_hint_cost_for(model.chal_level).to_str()} points (on credit if your score cannot pay yet), next banks a finished run into a harder level, quit/off restores your document.", Bool.True)
+            }
+        Reset =>
+            if model.chal_state == 1 {
+                # Restart the same level; document, saved view and banked stay.
+                chal_begin(model, model.chal_level, model.chal_banked, model.chal_seed + 1)
+            } else if model.chal_state == 0 {
+                { ..init(model.chal_seed), chal_banked: model.chal_banked, chal_level: model.chal_level, pinned: model.pinned, rev: model.rev + 1 }
+            } else {
+                chal_begin(model, model.chal_level, model.chal_banked + model.chal_score, model.chal_seed + 1)
+            }
+        Example =>
+            if model.chal_state == 0 {
+                example(model)
+            } else {
+                chal_present(model, "DANGER: a challenge is in progress, so the example is paused. Answer, enter next after finishing, or quit/off first.", Bool.False)
+            }
+        Submit(_words) => apply(model, raw)
+    }
 }
 
 syntax_name : U64 -> Str
@@ -138,10 +186,72 @@ drop_trailing_space = |bytes| if is_space(List.last(bytes) ?? 0) and List.len(by
 apply : Model, Str -> Model
 apply = |model, raw| {
     parts = split_command(raw)
-    command = parts.command
+    command = chal_alias(parts.command)
     rest = parts.rest
     chosen = syntax_of(command)
-    if chosen < 3 {
+    if command == "" and rest == "" {
+        if model.chal_state == 0 {
+            { ..model, ok: Bool.True, message: help }
+        } else {
+            chal_present(model, "Status: ${chal_hud(model)}", Bool.True)
+        }
+    } else if command == "status" and rest == "" {
+        if model.chal_state == 0 {
+            { ..model, ok: Bool.True, message: "No challenge is running. Banked: ${model.chal_banked.to_str()}. Enter challenge to play at level ${U64.to_str(if model.chal_level == 0 { 1 } else { model.chal_level })}." }
+        } else {
+            chal_present(model, "Status: ${chal_hud(model)}", Bool.True)
+        }
+    } else if command == "challenge" and rest == "" {
+        chal_start(model)
+    } else if (command == "quit" or command == "off") and rest == "" {
+        if model.chal_state == 0 {
+            Commands.fail(model, "No challenge is running. Enter challenge to start one.")
+        } else {
+            chal_quit(model)
+        }
+    } else if command == "hint" and rest == "" {
+        if model.chal_state == 1 {
+            chal_use_hint(model)
+        } else if model.chal_state == 0 {
+            Commands.fail(model, "No challenge is running. Enter challenge to start one.")
+        } else {
+            chal_present(model, "This run is finished. Enter next for a harder run that banks your score, or quit/off.", Bool.False)
+        }
+    } else if command == "next" and rest == "" {
+        if model.chal_state == 0 {
+            chal_start(model)
+        } else if model.chal_state == 1 {
+            chal_present(model, "Finish this run first: answer the round, or quit/off to abandon it. Next banks a finished run into a harder level.", Bool.False)
+        } else {
+            chal_next(model)
+        }
+    } else if command == "answer" or (rest == "" and chal_is_number(command)) {
+        guess = if command == "answer" { rest } else { command }
+        if model.chal_state == 0 {
+            Commands.fail(model, "No challenge is running. Enter challenge to start one.")
+        } else if model.chal_state != 1 {
+            chal_present(model, "This run is finished. Enter next for a harder run that banks your score, or quit/off.", Bool.False)
+        } else {
+            match parse_u64_str(guess) {
+                Ok(n) => chal_answer(model, n)
+                Err(_) => chal_present(model, "Answer with a whole number, like answer 5 or just 5. No life lost.", Bool.False)
+            }
+        }
+    } else if command == "help" and rest == "" {
+        if model.chal_state == 0 {
+            { ..model, ok: Bool.True, message: help }
+        } else {
+            chal_present(model, "Challenge help: answer <n> or a bare number answers, hint costs ${chal_hint_cost_for(model.chal_level).to_str()} points (on credit if your score cannot pay yet), next banks a finished run into a harder level, quit/off restores your document.", Bool.True)
+        }
+    } else if rest != "" and List.contains(["challenge", "quit", "off", "hint", "next", "help", "example", "reset", "undo", "clear", "pin", "unpin", "format", "minify", "check", "status"], command) {
+        if model.chal_state == 0 {
+            Commands.fail(model, "${command} takes no extra words. Enter ${command} on its own.")
+        } else {
+            chal_present(model, "${command} takes no extra words. Enter ${command} on its own.", Bool.False)
+        }
+    } else if model.chal_state != 0 {
+        chal_present(model, "DANGER: challenge mode pauses document commands and leaves your document untouched. Answer, use hint, or quit/off to restore it.", Bool.False)
+    } else if chosen < 3 {
         if rest == "" {
             settled(model, { ..model, syntax: chosen, action: "" })
         } else if parts.rest_bad_ctl {
@@ -191,6 +301,268 @@ apply = |model, raw| {
         }
     } else {
         Commands.fail(model, "Unknown command. Enter help to see the commands.")
+    }
+}
+
+# --- arcade challenge ---------------------------------------------------------
+## Five escalating rounds derived from the app's own logic: JSON value
+## counting, TOML formatting, KDL node counting, JSON minifying and
+## JSON-to-KDL conversion. `next` banks a finished run and raises the
+## level, which enlarges every document. The document is never touched.
+
+chal_rounds : U64
+chal_rounds = 5
+
+## Hint price rises with level so it never becomes pocket change, and
+## lives drop at level 10: escalation is more than bigger documents.
+chal_hint_cost_for : U64 -> U64
+chal_hint_cost_for = |level| 30 + 10 * (if level > 0 { level - 1 } else { 0 })
+
+chal_lives_for : U64 -> U64
+chal_lives_for = |level| if level >= 10 { 2 } else { 3 }
+
+## Case is already folded by split_command; aliases fold to the one
+## canonical verb, so buttons, text box and terminal agree.
+chal_alias : Str -> Str
+chal_alias = |command|
+    if command == "play" or command == "start" {
+        "challenge"
+    } else if command == "exit" or command == "stop" {
+        "quit"
+    } else if command == "continue" {
+        "next"
+    } else if command == "clue" {
+        "hint"
+    } else if command == "guess" {
+        "answer"
+    } else if command == "score" {
+        "status"
+    } else if command == "fmt" {
+        "format"
+    } else if command == "validate" {
+        "check"
+    } else {
+        command
+    }
+
+chal_max_level : U64
+chal_max_level = 20
+
+chal_is_number : Str -> Bool
+chal_is_number = |text| {
+    bytes = Str.to_utf8(text)
+    !List.is_empty(bytes) and List.all(bytes, |b| b >= 48 and b <= 57)
+}
+
+chal_hud : Model -> Str
+chal_hud = |model| {
+    debt = if model.chal_debt > 0 { " | Hint debt: ${model.chal_debt.to_str()}" } else { "" }
+    "HUD Goal: clear ${chal_rounds.to_str()} rounds | Level ${model.chal_level.to_str()} Round ${model.chal_round.to_str()}/${chal_rounds.to_str()} | Score: ${model.chal_score.to_str()} Banked: ${model.chal_banked.to_str()} | Lives: ${model.chal_lives.to_str()} | Streak: ${model.chal_streak.to_str()}${debt}"
+}
+
+chal_grade : Model -> Str
+chal_grade = |model| {
+    lift = 250 * (if model.chal_level > 0 { model.chal_level - 1 } else { 0 })
+    if model.chal_score >= 900 + lift {
+        "S"
+    } else if model.chal_score >= 700 + lift {
+        "A"
+    } else if model.chal_score >= 500 + lift {
+        "B"
+    } else if model.chal_score >= 300 + lift {
+        "C"
+    } else {
+        "D"
+    }
+}
+
+ChalQuestion : { label : Str, doc : List(Str), ask : Str, hint : Str, answer : U64 }
+
+chal_nums : U64, Str -> Str
+chal_nums = |k, sep| Str.join_with(List.map_with_index(List.repeat(0, k), |_, i| U64.to_str(i + 1)), sep)
+
+## The seed rotates which syntax each round asks about and shifts every
+## document size, so a memorised answer table (or a reset after a loss
+## revealed an answer) does not replay: each new run advances the seed.
+chal_question : U64, U64, U64 -> ChalQuestion
+chal_question = |level, round, seed| {
+    k = level + round + seed % 3
+    kind = (round - 1 + seed % 5) % 5 + 1
+    if kind == 1 {
+        doc = "{\"a\": [${chal_nums(k, ", ")}], \"b\": true}"
+        answer = match parse_value(0, [doc]) {
+            Ok(value) => value_count(value)
+            Err(_) => 0
+        }
+        { label: "JSON value count", doc: [doc], ask: "How many values does check count, containers included?", hint: "Count the object, the array, every element and true.", answer }
+    } else if kind == 2 {
+        lines = List.concat(
+            List.map_with_index(List.repeat(0, k), |_, i| "k${U64.to_str(i + 1)} = ${U64.to_str(i + 1)}"),
+            ["[owner]", "name = \"id\""],
+        )
+        answer = match formatted(1, lines) {
+            Ok(out) => List.len(out)
+            Err(_) => 0
+        }
+        { label: "TOML format", doc: lines, ask: "How many lines does format produce for this TOML?", hint: "Plain keys stay first, then a blank line, the [owner] header and its key.", answer }
+    } else if kind == 3 {
+        kids = Str.join_with(List.map_with_index(List.repeat(0, k), |_, i| "n${U64.to_str(i + 1)} ${U64.to_str(i + 1)}"), "; ")
+        doc = "root { ${kids} }"
+        answer = match kdl_document(document([doc])) {
+            Ok(nodes) => List.fold(nodes, 0, |sum, node| sum + kdl_count(node))
+            Err(_) => 0
+        }
+        { label: "KDL node count", doc: [doc], ask: "How many nodes does check count, the root included?", hint: "Count root plus every child node inside its braces.", answer }
+    } else if kind == 4 {
+        xs = Str.join_with(List.repeat("x", k), "")
+        doc = "{ \"a\" : [ ${chal_nums(k, " , ")} ] , \"b\" : \"${xs}\" }"
+        answer = match minified(0, [doc]) {
+            Ok(text) => Str.count_utf8_bytes(text)
+            Err(_) => 0
+        }
+        { label: "JSON minify", doc: [doc], ask: "How many bytes does minify produce?", hint: "Minify strips every space; count quotes, brackets, commas and digits.", answer }
+    } else {
+        fields = Str.join_with(List.map_with_index(List.repeat(0, k), |_, i| "\"a${U64.to_str(i + 1)}\":{\"x\":${U64.to_str(i + 1)}}"), ",")
+        doc = "{${fields}}"
+        answer = match convert(0, 2, [doc]) {
+            Ok(out) => List.len(out)
+            Err(_) => 0
+        }
+        { label: "JSON to KDL conversion", doc: [doc], ask: "How many lines does to kdl produce?", hint: "Each nested object becomes a node header, its child line and a closing brace.", answer }
+    }
+}
+
+chal_present : Model, Str, Bool -> Model
+chal_present = |model, note, ok| {
+    if model.chal_state == 1 {
+        q = chal_question(model.chal_level, model.chal_round, model.chal_seed)
+        lines = List.concat(
+            [note, "Level ${model.chal_level.to_str()} round ${model.chal_round.to_str()}/${chal_rounds.to_str()} - ${q.label}:"],
+            List.concat(q.doc, [q.ask, "Answer with answer <n> or just <n>. hint costs ${chal_hint_cost_for(model.chal_level).to_str()} points (on credit if needed); quit/off restores your document but abandons this run score."]),
+        )
+        { ..model, output: lines, message: "${note} ${chal_hud(model)}", ok }
+    } else {
+        verdict = if model.chal_state == 2 { "You win" } else { "Game over" }
+        lines = [note, "${verdict}! Final score ${model.chal_score.to_str()} (banked ${model.chal_banked.to_str()}), grade ${chal_grade(model)}.", "Enter next for a harder run that banks your score, or quit/off to bank it and restore your document."]
+        { ..model, output: lines, message: "${note} ${chal_hud(model)} Grade ${chal_grade(model)}.", ok }
+    }
+}
+
+chal_begin : Model, U64, U64, U64 -> Model
+chal_begin = |model, level, banked, seed| {
+    fresh = {
+        ..model,
+        chal_state: 1,
+        chal_level: level,
+        chal_round: 1,
+        chal_score: 0,
+        chal_banked: banked,
+        chal_lives: chal_lives_for(level),
+        chal_streak: 0,
+        chal_hint: Bool.False,
+        chal_seed: seed % 100000,
+        chal_debt: 0,
+        rev: model.rev + 1,
+    }
+    chal_present(fresh, "DANGER: challenge mode pauses document commands and leaves your document untouched; ${chal_lives_for(level).to_str()} wrong answers end the run and quit/off restores your view. Clear ${chal_rounds.to_str()} rounds!", Bool.True)
+}
+
+chal_start : Model -> Model
+chal_start = |model|
+    if model.chal_state == 1 {
+        chal_present(model, "A challenge is already running. Answer the round, use hint, or quit/off.", Bool.False)
+    } else if model.chal_state == 0 {
+        saved = { ..model, chal_saved_output: model.output, chal_saved_message: model.message, chal_saved_ok: model.ok }
+        # Resume at the level quit/reset preserved; dropping back to
+        # level 1 would make farming the easiest documents optimal.
+        chal_begin(saved, if model.chal_level == 0 { 1 } else { model.chal_level }, model.chal_banked, model.chal_seed)
+    } else {
+        # Restarting a finished run banks its score and keeps its level.
+        chal_begin(model, model.chal_level, model.chal_banked + model.chal_score, model.chal_seed + 1)
+    }
+
+chal_next : Model -> Model
+chal_next = |model|
+    if model.chal_level >= chal_max_level {
+        # Top level: bank the score and replay the hardest level.
+        chal_begin(model, chal_max_level, model.chal_banked + model.chal_score, model.chal_seed + 1)
+    } else {
+        chal_begin(model, model.chal_level + 1, model.chal_banked + model.chal_score, model.chal_seed + 1)
+    }
+
+chal_quit : Model -> Model
+chal_quit = |model| {
+    ..model,
+    chal_banked: if model.chal_state == 2 or model.chal_state == 3 { model.chal_banked + model.chal_score } else { model.chal_banked },
+    chal_state: 0,
+    chal_round: 0,
+    chal_score: 0,
+    chal_lives: 0,
+    chal_streak: 0,
+    chal_hint: Bool.False,
+    chal_seed: (model.chal_seed + 1) % 100000,
+    chal_debt: 0,
+    chal_saved_output: [],
+    chal_saved_message: "",
+    chal_saved_ok: Bool.True,
+    output: model.chal_saved_output,
+    message: model.chal_saved_message,
+    ok: model.chal_saved_ok,
+    rev: model.rev + 1,
+}
+
+chal_use_hint : Model -> Model
+chal_use_hint = |model| {
+    q = chal_question(model.chal_level, model.chal_round, model.chal_seed)
+    cost = chal_hint_cost_for(model.chal_level)
+    if model.chal_hint {
+        # A repeat hint is free, but it must not claim a credit-bought
+        # hint was paid while its debt is still outstanding.
+        note = if model.chal_debt > 0 {
+            "Hint (already bought, ${model.chal_debt.to_str()} on credit against your next correct answer): ${q.hint}"
+        } else {
+            "Hint (already paid): ${q.hint}"
+        }
+        chal_present(model, note, Bool.True)
+    } else {
+        # Never a dead control and never free: pay what the score can
+        # cover now and carry the rest as debt against the next points.
+        paid_now = if model.chal_score < cost { model.chal_score } else { cost }
+        debt = cost - paid_now
+        bought = { ..model, chal_hint: Bool.True, chal_score: model.chal_score - paid_now, chal_debt: model.chal_debt + debt, rev: model.rev + 1 }
+        note = if debt > 0 {
+            "Hint (-${cost.to_str()} points, ${debt.to_str()} on credit against your next correct answer): ${q.hint}"
+        } else {
+            "Hint (-${cost.to_str()} points): ${q.hint}"
+        }
+        chal_present(bought, note, Bool.True)
+    }
+}
+
+chal_answer : Model, U64 -> Model
+chal_answer = |model, guess| {
+    q = chal_question(model.chal_level, model.chal_round, model.chal_seed)
+    if guess == q.answer {
+        gross = 100 + 25 * (model.chal_round - 1) + 50 * (model.chal_level - 1) + 10 * model.chal_streak
+        repaid = if model.chal_debt < gross { model.chal_debt } else { gross }
+        points = gross - repaid
+        scored = { ..model, chal_score: model.chal_score + points, chal_streak: model.chal_streak + 1, chal_hint: Bool.False, chal_debt: model.chal_debt - repaid, rev: model.rev + 1 }
+        debt_note = if repaid > 0 { " (hint debt repaid)" } else { "" }
+        if model.chal_round >= chal_rounds {
+            bonus = 50 * model.chal_lives
+            won = { ..scored, chal_state: 2, chal_score: scored.chal_score + bonus }
+            chal_present(won, "Correct (+${points.to_str()} points${debt_note}, +${bonus.to_str()} lives bonus)!", Bool.True)
+        } else {
+            advanced = { ..scored, chal_round: model.chal_round + 1 }
+            chal_present(advanced, "Correct (+${points.to_str()} points${debt_note})!", Bool.True)
+        }
+    } else if model.chal_lives > 1 {
+        hurt = { ..model, chal_lives: model.chal_lives - 1, chal_streak: 0, rev: model.rev + 1 }
+        lives_word = if model.chal_lives - 1 == 1 { "life" } else { "lives" }
+        chal_present(hurt, "Wrong - that was not ${guess.to_str()}. ${U64.to_str(model.chal_lives - 1)} ${lives_word} left; streak reset. Try the same round again.", Bool.False)
+    } else {
+        lost = { ..model, chal_state: 3, chal_lives: 0, chal_streak: 0, rev: model.rev + 1 }
+        chal_present(lost, "Wrong - the answer was ${q.answer.to_str()}. No lives left.", Bool.False)
     }
 }
 
@@ -1531,8 +1903,31 @@ jbool = |b| if b { "true" } else { "false" }
 jobj : List(Str) -> Str
 jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
 
+## Challenge state rides along only once a run exists (or a banked score
+## survives quitting); idle snapshots stay byte-identical to before, and
+## legacy snapshots without the key restore with the challenge off.
+chal_snapshot_pair : Model -> Str
+chal_snapshot_pair = |model| "\"chal\":${jobj([
+    "\"state\":${model.chal_state.to_str()}",
+    "\"level\":${model.chal_level.to_str()}",
+    "\"round\":${model.chal_round.to_str()}",
+    "\"score\":${model.chal_score.to_str()}",
+    "\"banked\":${model.chal_banked.to_str()}",
+    "\"lives\":${model.chal_lives.to_str()}",
+    "\"streak\":${model.chal_streak.to_str()}",
+    "\"hint\":${jbool(model.chal_hint)}",
+    "\"seed\":${model.chal_seed.to_str()}",
+    "\"debt\":${model.chal_debt.to_str()}",
+    "\"ok\":${jbool(model.ok)}",
+    "\"message\":${jq(model.message)}",
+    "\"output\":${jarr(List.map(model.output, jq))}",
+    "\"saved_message\":${jq(model.chal_saved_message)}",
+    "\"saved_output\":${jarr(List.map(model.chal_saved_output, jq))}",
+    "\"saved_ok\":${jbool(model.chal_saved_ok)}",
+])}"
+
 workspace_snapshot_json : Model -> Str
-workspace_snapshot_json = |model| jobj([
+workspace_snapshot_json = |model| jobj(List.concat([
     "\"schema\":\"id.workspace/v1\"",
     "\"v\":1",
     "\"app_id\":${jq(app_id)}",
@@ -1541,7 +1936,7 @@ workspace_snapshot_json = |model| jobj([
     "\"syntax\":${jq(syntax_word(model.syntax))}",
     "\"action\":${jq(model.action)}",
     "\"lines\":${jarr(List.map(model.lines, jq))}",
-])
+], if model.chal_state != 0 or model.chal_banked > 0 or model.chal_level > 0 or model.chal_seed > 0 { [chal_snapshot_pair(model)] } else { [] }))
 
 ## A snapshot holds id.workspace/v1 metadata plus syntax, lines, and last action.
 snapshot : Model -> Str
@@ -1596,6 +1991,10 @@ j_u64 = |j, k| match v_get(j, k) {
     _ => Err(Bad)
 }
 
+## Additive fields (seed, debt) are absent in older challenge snapshots.
+j_u64_opt : Value, Str -> Try(U64, [Bad])
+j_u64_opt = |j, k| if has_key(j, k) { j_u64(j, k) } else { Ok(0) }
+
 j_bool : Value, Str -> Try(Bool, [Bad])
 j_bool = |j, k| match v_get(j, k) {
     Ok(Value.Bool(b)) => Ok(b)
@@ -1609,8 +2008,13 @@ j_arr = |j, k| match v_get(j, k) {
 }
 
 decode_doc_lines : List(Value) -> Try(List(Str), [Bad])
-decode_doc_lines = |arr|
-    if List.len(arr) > max_lines {
+decode_doc_lines = |arr| decode_text_lines(arr, max_lines, max_line)
+
+## Bounded text lines for challenge views, whose formatted output can run
+## longer than the document limits; the snapshot byte cap still applies.
+decode_text_lines : List(Value), U64, U64 -> Try(List(Str), [Bad])
+decode_text_lines = |arr, most, longest|
+    if List.len(arr) > most {
         Err(Bad)
     } else {
         List.fold(arr, Ok([]), |acc, item| match acc {
@@ -1618,7 +2022,7 @@ decode_doc_lines = |arr|
             Ok(out) => match item {
                 Value.Text(s) => {
                     bs = Str.to_utf8(s)
-                    if List.len(bs) <= max_line and !List.any(bs, |b| b < 32 and b != 9) {
+                    if List.len(bs) <= longest and !List.any(bs, |b| b < 32 and b != 9) {
                         Ok(List.append(out, bytes_to_str(bs)))
                     } else {
                         Err(Bad)
@@ -1629,6 +2033,12 @@ decode_doc_lines = |arr|
         })
     }
 
+chal_text_ok : Str -> Bool
+chal_text_ok = |text| {
+    bs = Str.to_utf8(text)
+    List.len(bs) <= 4096 and !List.any(bs, |b| b < 32 and b != 9)
+}
+
 doc_total_bytes : List(Str) -> U64
 doc_total_bytes = |lines|
     List.fold(lines, { sum: 0, idx: 0 }, |acc, line| {
@@ -1637,23 +2047,98 @@ doc_total_bytes = |lines|
         { sum: acc.sum + Str.count_utf8_bytes(line) + sep, idx: acc.idx + 1 }
     }).sum
 
-settle_restored : U64, List(Str), Str, U64, Bool -> Model
+settle_restored : U64, List(Str), Str, U64, Bool -> Try(Model, [Bad])
 settle_restored = |syntax, lines, action, rev, pinned| {
     actions = ["", "format", "minify", "check", "from json", "from toml", "from kdl"]
     if syntax >= 3 or List.len(lines) > max_lines or doc_total_bytes(lines) > max_bytes or !List.contains(actions, action) {
-        init(0)
+        Err(Bad)
     } else {
-        match settle({ syntax, lines, action, output: [], rev, pinned, message: "", ok: Bool.True }) {
+        base = { ..init(0), syntax, lines, action, rev, pinned }
+        match settle(base) {
             Ok(model) =>
                 if pinned {
-                    { ..model, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+                    Ok({ ..model, message: "Workspace pinned (persistence_hint: pinned_permanent)." })
                 } else {
-                    model
+                    Ok(model)
                 }
-            Err(_) => init(0)
+            Err(_) => Err(Bad)
         }
     }
 }
+
+## Overlay a snapshot's challenge state on the restored document. Absent
+## (idle or legacy) means challenge off; present but malformed, out of
+## range or unreachable fails closed. Snapshots are unsigned, so this
+## cannot stop a forger claiming a merely plausible score, but it caps
+## every field at what play can actually reach: score at the maximum
+## earnable by that round/level (plus the lives bonus on a win), banked
+## at a lifetime bound, debt at one hint with an empty score, and the
+## stored view must be exactly the view those fields regenerate (the
+## pre-seed footer wording is also accepted), so a forged snapshot
+## cannot inject a fake question, answer or verdict. A quit run keeps
+## only its banked score, preserved level and next seed.
+chal_max_score : U64, U64, U64 -> U64
+chal_max_score = |level, round, state| {
+    completed = if state == 2 { chal_rounds } else if round > 0 { round - 1 } else { 0 }
+    gross = List.fold(List.map_with_index(List.repeat(0, completed), |_, i| i + 1), 0, |sum, r| sum + 100 + 25 * (r - 1) + 50 * (if level > 0 { level - 1 } else { 0 }) + 10 * (r - 1))
+    if state == 2 { gross + 50 * chal_lives_for(level) } else { gross }
+}
+
+chal_view_ok : Model -> Bool
+chal_view_ok = |model| {
+    note = List.first(model.output) ?? ""
+    expected = chal_present(model, note, model.ok)
+    legacy_footer = "Answer with answer <n> or just <n>. hint costs 30 points; quit/off restores your document but abandons this run score."
+    legacy_output = List.append(List.drop_last(expected.output, 1), legacy_footer)
+    expected.message == model.message and (expected.output == model.output or (model.chal_state == 1 and model.output == legacy_output))
+}
+
+chal_restored : Value, Model -> Try(Model, [Bad])
+chal_restored = |root, base|
+    if !has_key(root, "chal") {
+        Ok(base)
+    } else {
+        match v_get(root, "chal") {
+            Err(_) => Err(Bad)
+            Ok(chal) =>
+                match (j_u64(chal, "state"), j_u64(chal, "level"), j_u64(chal, "round"), j_u64(chal, "score"), j_u64(chal, "banked"), j_u64(chal, "lives"), j_u64(chal, "streak"), j_bool(chal, "hint"), j_u64_opt(chal, "seed"), j_u64_opt(chal, "debt"), j_bool(chal, "ok"), j_str(chal, "message"), j_arr(chal, "output"), j_str(chal, "saved_message"), j_arr(chal, "saved_output"), j_bool(chal, "saved_ok")) {
+                    (Ok(state), Ok(level), Ok(round), Ok(score), Ok(banked), Ok(lives), Ok(streak), Ok(hint), Ok(seed), Ok(debt), Ok(ok), Ok(message), Ok(out_arr), Ok(saved_message), Ok(saved_arr), Ok(saved_ok)) =>
+                        match (decode_text_lines(out_arr, 2000, 4096), decode_text_lines(saved_arr, 2000, 4096)) {
+                            (Ok(output), Ok(saved_output)) =>
+                                if banked > 1000000 or seed >= 100000 or score % 5 != 0 or score > chal_max_score(level, round, state) or !chal_text_ok(message) or !chal_text_ok(saved_message) {
+                                    Err(Bad)
+                                } else if state == 0 and level <= chal_max_level and round == 0 and score == 0 and lives == 0 and streak == 0 and !hint and debt == 0 and List.is_empty(saved_output) and saved_message == "" and saved_ok {
+                                    Ok({ ..base, chal_banked: banked, chal_level: level, chal_seed: seed })
+                                } else if state >= 1 and state <= 3 and level >= 1 and level <= chal_max_level and round >= 1 and round <= chal_rounds and lives <= chal_lives_for(level) and streak <= (if state == 2 { chal_rounds } else { round - 1 }) and (state != 1 or lives >= 1) and (state != 2 or (round == chal_rounds and lives >= 1 and streak >= 1 and !hint and debt == 0)) and (state != 3 or (lives == 0 and streak == 0)) and (debt == 0 or (hint and score == 0 and debt <= chal_hint_cost_for(level))) and saved_output == base.output {
+                                    candidate = {
+                                        ..base,
+                                        chal_state: state,
+                                        chal_level: level,
+                                        chal_round: round,
+                                        chal_score: score,
+                                        chal_banked: banked,
+                                        chal_lives: lives,
+                                        chal_streak: streak,
+                                        chal_hint: hint,
+                                        chal_seed: seed,
+                                        chal_debt: debt,
+                                        chal_saved_output: saved_output,
+                                        chal_saved_message: saved_message,
+                                        chal_saved_ok: saved_ok,
+                                        output,
+                                        message,
+                                        ok,
+                                    }
+                                    if chal_view_ok(candidate) { Ok(candidate) } else { Err(Bad) }
+                                } else {
+                                    Err(Bad)
+                                }
+                            _ => Err(Bad)
+                        }
+                    _ => Err(Bad)
+                }
+        }
+    }
 
 restore : Str -> Model
 restore = |raw| {
@@ -1669,7 +2154,15 @@ restore = |raw| {
                     match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "syntax"), j_str(root, "action"), j_arr(root, "lines")) {
                         (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(syn_s), Ok(action), Ok(l_arr)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
                             match decode_doc_lines(l_arr) {
-                                Ok(lines) => settle_restored(syntax_of(syn_s), lines, action, rev, pinned)
+                                Ok(lines) =>
+                                    match settle_restored(syntax_of(syn_s), lines, action, rev, pinned) {
+                                        Ok(base) =>
+                                            match chal_restored(root, base) {
+                                                Ok(model) => model
+                                                Err(_) => init(0)
+                                            }
+                                        Err(_) => init(0)
+                                    }
                                 Err(_) => init(0)
                             }
                         _ => init(0)
@@ -1678,8 +2171,13 @@ restore = |raw| {
                     # Legacy v1 JSON migration (only when "schema" key is truly absent)
                     match (j_u64(root, "v"), j_str(root, "syntax"), j_str(root, "action"), j_arr(root, "lines")) {
                         (Ok(ver), Ok(syn_s), Ok(action), Ok(l_arr)) if ver == 1 =>
+                            # Legacy snapshots always restore with the challenge off.
                             match decode_doc_lines(l_arr) {
-                                Ok(lines) => settle_restored(syntax_of(syn_s), lines, action, 0, Bool.False)
+                                Ok(lines) =>
+                                    match settle_restored(syntax_of(syn_s), lines, action, 0, Bool.False) {
+                                        Ok(model) => model
+                                        Err(_) => init(0)
+                                    }
                                 Err(_) => init(0)
                             }
                         _ => init(0)
@@ -1729,7 +2227,18 @@ records = |model| {
         "\"line_count\":${U64.to_str(List.len(model.lines))}",
     ])
     backup_obj = build_backup_manifest_json(model, gp_str, ws_json)
-    jobj([
+    chal_pair = "\"challenge\":${jobj([
+        "\"state\":${model.chal_state.to_str()}",
+        "\"level\":${model.chal_level.to_str()}",
+        "\"round\":${model.chal_round.to_str()}",
+        "\"score\":${model.chal_score.to_str()}",
+        "\"banked\":${model.chal_banked.to_str()}",
+        "\"lives\":${model.chal_lives.to_str()}",
+        "\"streak\":${model.chal_streak.to_str()}",
+        "\"seed\":${model.chal_seed.to_str()}",
+        "\"debt\":${model.chal_debt.to_str()}",
+    ])}"
+    jobj(List.concat([
         "\"app_id\":${jq(app_id)}",
         "\"message\":${jq(model.message)}",
         "\"ok\":${jbool(model.ok)}",
@@ -1739,7 +2248,7 @@ records = |model| {
         "\"workspace_export\":${ws_export}",
         "\"graph_proposal\":${jq(gp_str)}",
         "\"backup_manifest\":${backup_obj}",
-    ])
+    ], if model.chal_state != 0 or model.chal_banked > 0 or model.chal_level > 0 or model.chal_seed > 0 { [chal_pair] } else { [] }))
 }
 
 # --- small helpers -------------------------------------------------------------
@@ -2024,6 +2533,207 @@ expect {
     and res.output == loaded.output
     and res.rev == loaded.rev
     and restore(snapshot(res)) == loaded
+}
+
+# Arcade challenge: win a full run (answers derived from check/format/
+# minify/convert on each round's document), then bank it with next.
+expect {
+    started = run(["json {\"a\":1}", "format", "challenge"])
+    won = run(["json {\"a\":1}", "format", "challenge", "answer 5", "6", "answer 5", "29", "answer 18"])
+    banked = update(won, 1, "next")
+    level_two = update(banked, 1, "answer 7")
+    started.chal_state == 1
+    and started.lines == ["{\"a\":1}"]
+    and Str.contains(started.message, "DANGER")
+    and Str.contains(view(started), "Buttons: [Hint] [Reset] [Status] [Quit] [Help]")
+    and Str.contains(view(started), "HUD Goal: clear 5 rounds")
+    and won.chal_state == 2
+    and won.chal_score == 1000
+    and won.chal_lives == 3
+    and won.chal_streak == 5
+    and Str.contains(won.message, "Grade S")
+    and restore(snapshot(won)) == won
+    and banked.chal_state == 1
+    and banked.chal_level == 2
+    and banked.chal_banked == 1000
+    and banked.chal_score == 0
+    and banked.chal_lives == 3
+    and level_two.chal_round == 2
+    and level_two.chal_score == 150
+}
+
+# Arcade challenge: hint cost, wrong answers, streak reset and losing.
+expect {
+    hinted = run(["challenge", "answer 5", "hint", "hint"])
+    hurt = update(hinted, 1, "answer 999")
+    lost = run(["challenge", "answer 1", "1", "answer 1"])
+    restarted = update(lost, 1, "next")
+    hinted.chal_score == 70
+    and hinted.chal_hint
+    and hurt.chal_lives == 2
+    and hurt.chal_streak == 0
+    and hurt.chal_round == 2
+    and lost.chal_state == 3
+    and lost.chal_lives == 0
+    and lost.chal_score == 0
+    and Str.contains(lost.message, "the answer was 5")
+    and Str.contains(lost.message, "Grade D")
+    and restore(snapshot(lost)) == lost
+    and restarted.chal_state == 1
+    and restarted.chal_level == 2
+    and restarted.chal_lives == 3
+}
+
+# Arcade challenge: document commands pause, quit restores the exact view,
+# mid-run snapshots round-trip, and idle/legacy state stays challenge-off.
+expect {
+    before = run(["json {\"a\":1}", "format"])
+    playing = update(before, 1, "challenge")
+    blocked = update(playing, 1, "json {\"x\":9}")
+    invalid = update(playing, 1, "answer x")
+    quit = update(playing, 1, "quit")
+    idle = run(["json {\"a\":1}", "format"])
+    blocked.lines == before.lines
+    and blocked.chal_state == 1
+    and Str.contains(blocked.message, "DANGER")
+    and invalid.chal_lives == 3
+    and quit.chal_state == 0
+    and quit.output == before.output
+    and quit.message == before.message
+    and quit.lines == before.lines
+    and restore(snapshot(playing)) == playing
+    and restore(snapshot(blocked)) == blocked
+    and !Str.contains(snapshot(idle), "\"chal\"")
+    and !Str.contains(records(idle), "\"challenge\"")
+    and restore("{\"v\":1,\"syntax\":\"toml\",\"action\":\"from json\",\"lines\":[\"b = 1\",\"a = 1\"]}").chal_state == 0
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":9,\"level\":1,\"round\":1,\"score\":0,\"banked\":0,\"lives\":3,\"streak\":0,\"hint\":false,\"ok\":true,\"message\":\"x\",\"output\":[],\"saved_message\":\"\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
+}
+
+# Second pass: capitalized buttons, no free hint, reset/quit banking,
+# bare-number and extra-word refusals, tampered-score rejection.
+expect {
+    capped = run(["CHALLENGE", "Hint", "ANSWER 5", "HINT"])
+    capped_help = update(capped, 1, "Help")
+    capped.chal_score == 40
+    and capped.chal_hint
+    and Str.contains(capped_help.message, "Challenge help")
+    and run(["Example"]).ok
+    and run(["5"]).message == "No challenge is running. Enter challenge to start one."
+    and run(["challenge", "hint"]).chal_score == 0
+    and run(["challenge", "hint"]).ok
+    and run(["challenge", "hint"]).chal_hint
+    and run(["challenge", "hint"]).chal_debt == 30
+    and run(["hint please"]).message == "hint takes no extra words. Enter hint on its own."
+    and Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Format] [Minify] [Check] [Help]")
+}
+expect {
+    won = run(["challenge", "answer 5", "6", "answer 5", "29", "answer 18"])
+    quit_won = update(won, 1, "Quit")
+    reset_won = update(won, 1, "Reset")
+    mid = run(["json {\"a\":1}", "challenge", "answer 5"])
+    reset_mid = update(mid, 1, "reset")
+    lost = run(["challenge", "answer 1", "1", "answer 1"])
+    quit_won.chal_state == 0
+    and quit_won.chal_banked == 1000
+    and Str.contains(view(won), "Buttons: [Next] [Challenge] [Reset] [Status] [Quit] [Help]")
+    and reset_won.chal_state == 1
+    and reset_won.chal_level == 1
+    and reset_won.chal_banked == 1000
+    and reset_mid.chal_state == 1
+    and reset_mid.chal_round == 1
+    and reset_mid.lines == ["{\"a\":1}"]
+    and update(lost, 1, "7").chal_state == 3
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":2,\"level\":1,\"round\":5,\"score\":99999,\"banked\":0,\"lives\":3,\"streak\":5,\"hint\":false,\"ok\":true,\"message\":\"x\",\"output\":[],\"saved_message\":\"\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
+}
+
+# Second pass 2: the seed rotates questions, so a memorised table does
+# not replay; a seeded win still reaches grade S and round-trips.
+expect {
+    seeded = List.fold(["challenge", "answer 6", "5", "answer 29", "18", "answer 10"], init(1), |m, cmd| update(m, 1, cmd))
+    seeded.chal_state == 2
+    and seeded.chal_score == 1000
+    and seeded.chal_seed == 1
+    and Str.contains(seeded.message, "Grade S")
+    and restore(snapshot(seeded)) == seeded
+    and restore(snapshot(init(5))) == init(5)
+}
+
+# Second pass 2: hint is never dead in round 1 and never free; debt is
+# repaid from the next correct answer and cleared by losing/next.
+expect {
+    on_credit = run(["challenge", "hint", "hint"])
+    repaid = update(on_credit, 1, "answer 5")
+    lost_in_debt = run(["challenge", "hint", "answer 1", "1", "answer 1"])
+    on_credit.chal_debt == 30
+    and on_credit.chal_score == 0
+    and Str.contains(on_credit.message, "on credit")
+    and repaid.chal_score == 70
+    and repaid.chal_debt == 0
+    and lost_in_debt.chal_state == 3
+    and lost_in_debt.chal_debt == 30
+    and update(lost_in_debt, 1, "next").chal_debt == 0
+    and restore(snapshot(on_credit)) == on_credit
+}
+
+# Second pass 2: quit/challenge/reset preserve the reached level and
+# advance the seed instead of dropping back to memorised level 1.
+expect {
+    won_one = run(["challenge", "answer 5", "6", "answer 5", "29", "answer 18"])
+    won_two = List.fold(["next", "answer 7", "6", "answer 32", "21", "answer 11"], won_one, |m, cmd| update(m, 1, cmd))
+    quit_two = update(won_two, 1, "quit")
+    resumed = update(quit_two, 1, "challenge")
+    reset_mid = run(["json {\"a\":1}", "challenge", "answer 1", "reset"])
+    won_two.chal_state == 2
+    and won_two.chal_level == 2
+    and won_two.chal_score == 1250
+    and quit_two.chal_banked == 2250
+    and quit_two.chal_level == 2
+    and resumed.chal_level == 2
+    and resumed.chal_seed == 2
+    and reset_mid.chal_seed == 1
+    and reset_mid.chal_lives == 3
+    and reset_mid.chal_score == 0
+    and reset_mid.lines == ["{\"a\":1}"]
+    and restore(snapshot(quit_two)) == quit_two
+}
+
+# Second pass 2: aliases, status, empty input and every declared button
+# verbatim typed (capitalised) work in their state.
+expect {
+    aliased = run(["Play", "Clue", "Guess 5", "Status"])
+    won = run(["challenge", "answer 5", "6", "answer 5", "29", "answer 18"])
+    playing = run(["challenge"])
+    aliased.chal_round == 2
+    and aliased.chal_score == 70
+    and aliased.ok
+    and run(["challenge", "Exit"]).chal_state == 0
+    and run([""]).ok
+    and update(playing, 1, "").chal_state == 1
+    and update(playing, 1, "Hint").chal_hint
+    and update(playing, 1, "Reset").chal_seed == 1
+    and update(playing, 1, "Status").ok
+    and update(playing, 1, "Quit").chal_state == 0
+    and update(playing, 1, "Help").ok
+    and update(won, 1, "Next").chal_level == 2
+    and update(won, 1, "Challenge").chal_level == 1
+    and update(won, 1, "Reset").chal_banked == 1000
+    and update(won, 1, "Status").ok
+    and update(won, 1, "Quit").chal_banked == 1000
+    and update(won, 1, "Help").ok
+    and !run(["status please"]).ok
+}
+
+# Second pass 2: legacy challenge snapshots (no seed/debt, old footer)
+# restore; forged views, unreachable scores and banked totals fail closed.
+expect {
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":1,\"level\":1,\"round\":1,\"score\":0,\"banked\":0,\"lives\":3,\"streak\":0,\"hint\":false,\"ok\":true,\"message\":\"DANGER: challenge mode pauses document commands and leaves your document untouched; 3 wrong answers end the run and quit/off restores your view. Clear 5 rounds! HUD Goal: clear 5 rounds | Level 1 Round 1/5 | Score: 0 Banked: 0 | Lives: 3 | Streak: 0\",\"output\":[\"DANGER: challenge mode pauses document commands and leaves your document untouched; 3 wrong answers end the run and quit/off restores your view. Clear 5 rounds!\",\"Level 1 round 1/5 - JSON value count:\",\"{\\\"a\\\": [1, 2], \\\"b\\\": true}\",\"How many values does check count, containers included?\",\"Answer with answer <n> or just <n>. hint costs 30 points; quit/off restores your document but abandons this run score.\"],\"saved_message\":\"Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin. Enter challenge for the arcade counting game.\",\"saved_output\":[],\"saved_ok\":true}}")
+    legacy.chal_state == 1
+    and legacy.chal_seed == 0
+    and legacy.chal_debt == 0
+    and legacy.chal_level == 1
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":1,\"level\":1,\"round\":1,\"score\":0,\"banked\":0,\"lives\":3,\"streak\":0,\"hint\":false,\"ok\":true,\"message\":\"the answer is 5\",\"output\":[\"the answer is 5\"],\"saved_message\":\"Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin. Enter challenge for the arcade counting game.\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":6,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":2,\"level\":1,\"round\":5,\"score\":1005,\"banked\":0,\"lives\":3,\"streak\":5,\"hint\":false,\"seed\":0,\"debt\":0,\"ok\":true,\"message\":\"Correct (+240 points, +150 lives bonus)! HUD Goal: clear 5 rounds | Level 1 Round 5/5 | Score: 1005 Banked: 0 | Lives: 3 | Streak: 5 Grade S.\",\"output\":[\"Correct (+240 points, +150 lives bonus)!\",\"You win! Final score 1005 (banked 0), grade S.\",\"Enter next for a harder run that banks your score, or quit/off to bank it and restore your document.\"],\"saved_message\":\"Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin. Enter challenge for the arcade counting game.\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":0,\"level\":0,\"round\":0,\"score\":0,\"banked\":2000000,\"lives\":0,\"streak\":0,\"hint\":false,\"seed\":0,\"debt\":0,\"ok\":true,\"message\":\"Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin. Enter challenge for the arcade counting game.\",\"output\":[],\"saved_message\":\"\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
 }
 
 jq : Str -> Str

@@ -35,12 +35,15 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   pack from R2. Read-only by construction: there is no receive-pack.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
   randomized delay (`Persistent=true`) on the laptop (after the 00:00
-  fetch, 01:30 R2 bundles and 02:15 mirror sync; before the 04:10
-  freshness probe). Registry row in `doc/fleet-schedule-registry.md`
-  (recorded as installed-but-disabled 2026-12-05 until the local mirror
-  plan covers all four fleet repos; note that
-  `../systemd/install-units.sh` currently enables all seven
-  `github-backup-*` timers unconditionally).
+  fetch, 02:15 mirror sync, and 02:30 Drive bundles via
+  `github-backup-drive.timer`, which replaced the retired 01:30
+  `github-backup-r2.timer` in `nixos/home/github-backup.nix`; before
+  the 04:10 freshness probe). Registry row in
+  `doc/fleet-schedule-registry.md` (recorded as installed-but-disabled
+  2026-12-05 until the local mirror plan covers all four fleet repos;
+  note that `../systemd/install-units.sh` still enables the legacy
+  seven `github-backup-*` timers unconditionally, including the retired
+  `github-backup-r2.timer`).
 - **Credentials**: the publisher uses a dedicated Object Read & Write
   R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
   `supabase-backups` bundle token cannot write this bucket.
@@ -90,3 +93,18 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   (`wrangler rollback` / versions flow) or delete the
   `git.security.cab` custom domain; the bucket contents are plain
   objects and the publisher regenerates them on the next run.
+
+## Scheduled CI
+
+The rehost Worker's `node --test` suites run in GitHub Actions via
+`.github/workflows/github-backup-tests.yml` (inventoried in
+`doc/fleet-schedule-registry.md` Surface 4) daily at 04:47 UTC
+(`47 4 * * *`) and on `workflow_dispatch` with a 20-minute timeout on
+Node 24 (no `push` or `pull_request` triggers). The workflow asserts
+both suite files exist before running them:
+
+- `infra/github-backup/rehost/worker/test/protocol.test.mjs`
+- `infra/github-backup/rehost/worker/test/version.test.mjs`
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+whenever this schedule or entrypoint changes.

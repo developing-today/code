@@ -31,8 +31,7 @@ fn ensure_same_origin(base: &str, candidate: &str) -> Result<(), String> {
     let Some((cand_scheme, cand_auth)) = url_origin(candidate) else {
         return Err(format!("invalid pagination URL: {candidate}"));
     };
-    if !base_scheme.eq_ignore_ascii_case(cand_scheme)
-        || !base_auth.eq_ignore_ascii_case(cand_auth)
+    if !base_scheme.eq_ignore_ascii_case(cand_scheme) || !base_auth.eq_ignore_ascii_case(cand_auth)
     {
         return Err(format!(
             "refusing cross-origin pagination link: {candidate}"
@@ -107,7 +106,10 @@ pub fn parse_app(body: &Value) -> Result<AppMeta, String> {
 
 pub fn parse_installation(entry: &Value) -> Option<Installation> {
     let account = entry.get("account")?;
-    let installation_id = entry.get("id").and_then(Value::as_i64).filter(|&id| id > 0)?;
+    let installation_id = entry
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|&id| id > 0)?;
     let account_login = account
         .get("login")
         .and_then(Value::as_str)
@@ -352,26 +354,34 @@ mod tests {
 
     #[test]
     fn ensure_same_origin_blocks_cross_origin_jwt_exfiltration() {
-        assert!(ensure_same_origin(
-            "https://api.github.com",
-            "https://api.github.com/app/installations?page=2"
-        )
-        .is_ok());
-        assert!(ensure_same_origin(
-            "https://api.github.com",
-            "https://evil.example/app/installations?page=2"
-        )
-        .is_err());
-        assert!(ensure_same_origin(
-            "https://api.github.com",
-            "http://api.github.com/app/installations?page=2"
-        )
-        .is_err());
-        assert!(ensure_same_origin(
-            "https://api.github.com",
-            "https://user@api.github.com/app/installations?page=2"
-        )
-        .is_err());
+        assert!(
+            ensure_same_origin(
+                "https://api.github.com",
+                "https://api.github.com/app/installations?page=2"
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_same_origin(
+                "https://api.github.com",
+                "https://evil.example/app/installations?page=2"
+            )
+            .is_err()
+        );
+        assert!(
+            ensure_same_origin(
+                "https://api.github.com",
+                "http://api.github.com/app/installations?page=2"
+            )
+            .is_err()
+        );
+        assert!(
+            ensure_same_origin(
+                "https://api.github.com",
+                "https://user@api.github.com/app/installations?page=2"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -379,12 +389,8 @@ mod tests {
         assert!(parse_app(&json!({"slug": "app", "id": 0})).is_err());
         assert!(parse_app(&json!({"slug": "app", "id": 1, "permissions": []})).is_err());
         assert!(parse_app(&json!({"slug": "app", "id": 1, "events": "push"})).is_err());
-        assert!(
-            parse_installation(&json!({"id": 0, "account": {"login": "acme"}})).is_none()
-        );
-        assert!(
-            parse_installation(&json!({"id": 5, "account": {"login": "   "}})).is_none()
-        );
+        assert!(parse_installation(&json!({"id": 0, "account": {"login": "acme"}})).is_none());
+        assert!(parse_installation(&json!({"id": 5, "account": {"login": "   "}})).is_none());
         assert!(
             parse_installation(&json!({
                 "id": 5,

@@ -85,6 +85,7 @@ interface Env {
   SUPER_JOBS_DLQ?: QueueLike;
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
+  SUPER_ADMIN_EMAILS?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -633,6 +634,16 @@ export class PublicLaunchpad {
           { headers: { "cache-control": "private, no-store" } },
         );
       }
+      if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-super-auth-lookup") === "1") {
+        const actor = await this.accounts.actor(request);
+        const rootAdmin =
+          !actor.guest &&
+          (actor.admin === true || this.accounts.isSuperRootAdmin(actor.id, this.env?.SUPER_ADMIN_EMAILS));
+        return Response.json(
+          { id: actor.guest ? null : actor.id, rootAdmin },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       const actor = await this.accounts.actor(request);
       return Response.json(
         !actor.guest && request.headers.get("accept") === "application/vnd.launchpad.badge+json"
@@ -941,13 +952,18 @@ export default {
         )
           return superRequest(request, env, null);
         let actor = null;
+        let rootAdmin = false;
         if (signedIn) {
           const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
-            new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")!, "x-super-auth-lookup": "1" },
+            }),
           );
-          actor = (await profile.json<{ id: string | null }>()).id;
+          const data = await profile.json<{ id: string | null; rootAdmin?: boolean }>();
+          actor = data.id;
+          rootAdmin = data.rootAdmin === true;
         }
-        return superRequest(request, env, actor);
+        return superRequest(request, env, actor, { rootAdmin });
       }
       if (url.pathname === chatPath) {
         const headers = new Headers(request.headers);
@@ -1319,7 +1335,9 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
-            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+            } else if (
+              /^\/try\/(?:store|community|player|reach|live|system|platforms)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
+            ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
               headers.set("Cache-Control", "no-cache");
@@ -1348,7 +1366,7 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
             url.pathname,
           );
         const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);

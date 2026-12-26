@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "vircon32",
+  "component": "clean-room-vircon32-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/vircon32/ComputerSoftware",
+  "revision": "9b3f003acfa1cbc38e7dda22ec4fed2351fe1690",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room Vircon32 V32-CART validator, bounded 32-bit CPU/GPU/Gamepad/MemoryCard VM adapter (pkgs/id-explorer/platforms/adapters/vircon32.mjs), and original assembled fixtures (pkgs/id-explorer/platforms/fixtures/vircon32/). Upstream vircon32/ComputerSoftware (9b3f003acfa1cbc38e7dda22ec4fed2351fe1690) and vircon32/ConsoleSoftware (a1bb910e74b5) are dual-licensed BSD-3-Clause code / CC-BY-4.0 assets; zero upstream code, proprietary BIOS, or CC-BY assets are vendored or bundled.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

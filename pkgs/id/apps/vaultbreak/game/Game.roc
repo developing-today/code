@@ -1,3 +1,4 @@
+import lib.RocNum
 import replay.Overlay
 import spatial.GridLine
 import spatial.Visibility
@@ -89,6 +90,9 @@ Model : {
     valid_path_len : U64,
     valid_reason : Str,
     vaults_published : U64,
+    cycle : U64,
+    relief : U64,
+    scored_nodes : List(Str),
     events : List(Str),
     command_log : List(Str),
     notice : Str,
@@ -155,6 +159,13 @@ max_event_log = 24
 preset_count : U64
 preset_count = 4
 
+grade_for : U64, Bool -> Str
+grade_for = |score, won|
+    if won and score >= 1050 { "S" } else if score >= 800 { "A" } else if score >= 550 { "B" } else if score >= 350 { "C" } else if score >= 150 { "D" } else if score >= 1 { "E" } else { "F" }
+
+model_grade : Model -> Str
+model_grade = |m| grade_for(m.score, m.phase == "won" or m.cycle > 0)
+
 grid_bounds : GridLine.Bounds
 grid_bounds = { columns: grid_w, rows: grid_h }
 
@@ -173,11 +184,8 @@ cell_index = |x, y| y * grid_w + x
 in_bounds : U64, U64 -> Bool
 in_bounds = |x, y| x < grid_w and y < grid_h
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |ax, ay, bx, by| abs_diff(ax, bx) + abs_diff(ay, by)
+manhattan = |ax, ay, bx, by| RocNum.abs_diff(ax, bx) + RocNum.abs_diff(ay, by)
 
 step_rng : U64 -> U64
 step_rng = |state|
@@ -439,6 +447,10 @@ disable_node = |nodes, x, y|
 # Initialization & Vault Loading
 # ---------------------------------------------------------------------------
 
+seed_shift_ices : List(Tile), List(IceUnit), U64 -> List(IceUnit)
+seed_shift_ices = |tiles, ices, steps|
+    List.fold(List.repeat(0.U64, steps), ices, |acc, _| List.map(acc, |u| step_single_ice(tiles, u)))
+
 load_vault_into_model : Model, U64, VaultBlueprint -> Model
 load_vault_into_model = |m, idx, bp| {
     (ex, ey) = match find_first_tile(bp.tiles, Entry) {
@@ -458,7 +470,7 @@ load_vault_into_model = |m, idx, bp| {
         vault_name: bp.name,
         vault_slug: bp.slug,
         tiles: bp.tiles,
-        ices: bp.ices,
+        ices: if idx < preset_count { seed_shift_ices(bp.tiles, bp.ices, m.seed % 3) } else { bp.ices },
         disabled_nodes: [],
         player_x: ex,
         player_y: ey,
@@ -477,6 +489,7 @@ load_vault_into_model = |m, idx, bp| {
         valid_vault: check.valid,
         valid_path_len: check.path_len,
         valid_reason: check.reason,
+        relief: 0,
         inspect: "",
     }
 }
@@ -502,7 +515,7 @@ init = |seed| {
         vault_name: vp0.name,
         vault_slug: vp0.slug,
         tiles: vp0.tiles,
-        ices: vp0.ices,
+        ices: seed_shift_ices(vp0.tiles, vp0.ices, clean_seed % 3),
         disabled_nodes: [],
         player_x: ex,
         player_y: ey,
@@ -534,6 +547,9 @@ init = |seed| {
         valid_path_len: check0.path_len,
         valid_reason: check0.reason,
         vaults_published: 0,
+        cycle: 0,
+        relief: 0,
+        scored_nodes: [],
         events: ["Seed ${clean_seed.to_str()}: Entered ${vp0.name}."],
         command_log: [],
         notice: "Breach ${vp0.name}! w/a/s/d move, pulse, cloak, hack, help.",
@@ -737,15 +753,16 @@ trigger_bust = |m, cause| {
     m1 = append_frame(m, "busted")
     m2 = record_attempt(m1, Failed(info))
     msg = match cause {
-        "trace_expired" => "TRACE EXPIRED! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry'."
-        "ice_intercept" => "ICE INTERCEPT! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry'."
-        _ => "ICE DETECTED! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry'."
+        "trace_expired" => "TRACE EXPIRED! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry' (+2 trace relief, -25 pts)."
+        "ice_intercept" => "ICE INTERCEPT! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry' (+2 trace relief, -25 pts)."
+        _ => "ICE DETECTED! Busted at (${m.player_x.to_str()},${m.player_y.to_str()}). Type 'retry' (+2 trace relief, -25 pts)."
     }
     {
         ..m2,
         run_state: Busted(cause),
         phase: "busted",
         busts: m2.busts + 1,
+        score: if m2.score >= 25 { m2.score - 25 } else { 0 },
         overlay_on: Bool.True,
         overlay_tick: m.turn,
         events: append_event(m2.events, "Busted (${cause}) on ${m.vault_slug} at t=${m.turn.to_str()}."),
@@ -783,31 +800,108 @@ advance_breach_turn = |m, trace_cost, fov_radius, frame_state, base_notice| {
 # Command Execution
 # ---------------------------------------------------------------------------
 
-## On-screen buttons (breach/build footer rows) mapped to the same
-## commands the keyboard sends, so nav/hack/pulse/cloak need no typing.
-button_cmd : Model, U64, U64 -> Str
-button_cmd = |m, x, y| match m.mode {
-    Breach => {
-        button_y = if m.overlay_on { 14 } else { 13 }
-        if y != button_y and y != button_y + 1 { "" }
-        else if x < 4 { "a" }
-        else if x < 8 { "w" }
-        else if x < 12 { "s" }
-        else if x < 16 { "d" }
-        else if x < 25 { "hack" }
-        else if x < 35 { "pulse" }
-        else if x < 45 { "cloak" }
-        else if x < 52 { "wait" }
-        else if x < 60 { "retry" }
-        else if x < 67 { "next" }
-        else { "" }
+## State-aware Buttons row: exact commands the default-controls deck can
+## send verbatim, listing only actions valid in the current state.
+can_move : Model, I64, I64 -> Bool
+can_move = |m, dx, dy|
+    match (step_coord(m.player_x, dx), step_coord(m.player_y, dy)) {
+        (Ok(nx), Ok(ny)) => in_bounds(nx, ny) and is_walkable_tile(tile_at(m.tiles, nx, ny))
+        _ => Bool.False
     }
-    Build =>
-        if y != 14 and y != 15 { "" }
-        else if x < 12 { "validate" }
-        else if x < 22 { "publish" }
-        else if x < 31 { "mode breach" }
-        else { "" }
+
+can_hack : Model -> Bool
+can_hack = |m|
+    match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Core) {
+        Ok(_) => Bool.True
+        Err(_) =>
+            match find_adjacent_ice(m.ices, m.player_x, m.player_y) {
+                Ok(_) => Bool.True
+                Err(_) =>
+                    match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Sensor) {
+                        Ok(_) => Bool.True
+                        Err(_) =>
+                            match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Relay) {
+                                Ok(_) => Bool.True
+                                Err(_) => Bool.False
+                            }
+                    }
+            }
+    }
+
+buttons_list : Model -> List(Str)
+buttons_list = |m|
+    match m.mode {
+        Build =>
+            if m.valid_vault {
+                ["validate", "publish", "mode breach", "help"]
+            } else {
+                ["validate", "mode breach", "help"]
+            }
+        Breach =>
+            match m.run_state {
+                Active => {
+                    dirs = List.concat(
+                        List.concat(
+                            if can_move(m, 0, -1) { ["w"] } else { [] },
+                            if can_move(m, -1, 0) { ["a"] } else { [] },
+                        ),
+                        List.concat(
+                            if can_move(m, 0, 1) { ["s"] } else { [] },
+                            if can_move(m, 1, 0) { ["d"] } else { [] },
+                        ),
+                    )
+                    acts = List.concat(
+                        if can_hack(m) { ["hack"] } else { [] },
+                        List.concat(
+                            ["pulse"],
+                            List.concat(
+                                if m.cloak_charges > 0 and m.cloak_turns == 0 { ["cloak"] } else { [] },
+                                ["wait", "help"],
+                            ),
+                        ),
+                    )
+                    List.concat(dirs, acts)
+                }
+                Cleared => ["next", "retry", "mode build", "help"]
+                Busted(_) => ["retry", "mode build", "help"]
+            }
+    }
+
+buttons_line : Model -> Str
+buttons_line = |m| "Buttons: ${Str.join_with(buttons_list(m), " | ")}"
+
+button_row_y : Model -> U64
+button_row_y = |m|
+    if m.inspect == "help" {
+        14
+    } else if m.inspect == "legend" {
+        10
+    } else if m.inspect == "graph" {
+        7 + List.len(List.take_first(graph_triples(m), 12))
+    } else if m.inspect == "records" {
+        999
+    } else {
+        match m.mode {
+            Build => 15
+            Breach => if m.overlay_on { 15 } else { 14 }
+        }
+    }
+
+button_cmd : Model, U64, U64 -> Str
+button_cmd = |m, x, y| {
+    if y != button_row_y(m) {
+        ""
+    } else {
+        hit = List.fold_until(buttons_list(m), { pos: 9.U64, cmd: "" }, |acc, cmd| {
+            width = List.len(Str.to_utf8(cmd))
+            if x >= acc.pos and x < acc.pos + width {
+                Break({ pos: acc.pos, cmd })
+            } else {
+                Continue({ pos: acc.pos + width + 3, cmd: "" })
+            }
+        })
+        hit.cmd
+    }
 }
 
 pointer_cmd : Model, Str -> Str
@@ -824,6 +918,8 @@ update = |m, _pid, raw| {
     cmd = if Str.contains(raw, "{") { pointer_cmd(m, raw) } else { RocText.lowercase(Str.trim(raw)) }
     if cmd == "" or cmd == "tick" {
         m
+    } else if Str.starts_with(cmd, "reset ") or cmd == "seed" {
+        { ..m, notice: "ERROR: usage is 'reset' or 'seed <n>' with no extra words." }
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Session reset (seed ${m.seed.to_str()}). Breach ${fresh.vault_name}!" }
@@ -834,12 +930,12 @@ update = |m, _pid, raw| {
                 fresh = init(s)
                 { ..fresh, notice: "Seed set to ${fresh.seed.to_str()}. Breach ${fresh.vault_name}!" }
             }
-            Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
+            Err(_) => { ..m, notice: "ERROR: usage is 'seed <non-negative integer>'." }
         }
     } else if List.len(m.command_log) >= max_command_log {
         # Never execute a command the snapshot tape cannot record: replay
         # would silently restore an earlier state.
-        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+        { ..m, notice: "NOTICE: command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -856,10 +952,55 @@ stdio_update = |m, line| {
     }
 }
 
+zero_arg_verbs : List(Str)
+zero_arg_verbs = ["build", "breach", "w", "up", "n", "s", "down", "a", "left", "d", "e", "right", "pulse", "f", "hack", "x", "cloak", "z", "wait", ".", "retry", "next", "custom", "validate", "publish"]
+
 dispatch : Model, Str -> Model
 dispatch = |m, cmd| {
-    # Inspect toggles (work anytime)
-    if cmd == "help" or cmd == "?" {
+    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    verb = List.first(parts) ?? ""
+    arg1 = List.get(parts, 1) ?? ""
+    arg2 = List.get(parts, 2) ?? ""
+    arg3 = List.get(parts, 3) ?? ""
+    argc = List.len(parts)
+    arity_ok =
+        if List.any(zero_arg_verbs, |v| v == verb) or verb == "help" or verb == "?" or verb == "legend" or verb == "map" or verb == "graph" or verb == "records" {
+            argc == 1
+        } else if verb == "mode" or verb == "move" or verb == "vault" or verb == "preset" {
+            argc == 2
+        } else if verb == "overlay" {
+            argc == 1 or argc == 2
+        } else if verb == "set" {
+            argc == 4
+        } else {
+            Bool.False
+        }
+    arg_ok =
+        if verb == "mode" {
+            arg1 == "build" or arg1 == "architect" or arg1 == "breach"
+        } else if verb == "move" {
+            List.any(["n", "north", "up", "u", "s", "south", "down", "d", "w", "west", "left", "l", "e", "east", "right", "r"], |v| v == arg1)
+        } else if verb == "vault" {
+            List.any(["1", "2", "3", "4", "custom"], |v| v == arg1)
+        } else if verb == "preset" {
+            List.any(["1", "2", "3", "4"], |v| v == arg1)
+        } else if verb == "overlay" and arg1 != "" and arg1 != "on" and arg1 != "off" {
+            match RocText.canonical_u64(arg1) {
+                Ok(_) => Bool.True
+                Err(_) => Bool.False
+            }
+        } else if verb == "set" {
+            match (RocText.canonical_u64(arg1), RocText.canonical_u64(arg2), parse_tile_arg(arg3)) {
+                (Ok(_), Ok(_), Ok(_)) => Bool.True
+                _ => Bool.False
+            }
+        } else {
+            Bool.True
+        }
+    if !arity_ok or !arg_ok {
+        # Junk / extra-arg input: loud error, zero state change (notice only).
+        { ..m, notice: "ERROR: '${cmd}' is not a valid command form. Type 'help'." }
+    } else if cmd == "help" or cmd == "?" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
     } else if cmd == "legend" or cmd == "map" {
         { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
@@ -869,11 +1010,6 @@ dispatch = |m, cmd| {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else {
         base = { ..m, inspect: "" }
-        parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
-        verb = List.first(parts) ?? ""
-        arg1 = List.get(parts, 1) ?? ""
-        arg2 = List.get(parts, 2) ?? ""
-        arg3 = List.get(parts, 3) ?? ""
         match verb {
             "mode" => cmd_mode(base, arg1)
             "build" => cmd_mode(base, "build")
@@ -906,7 +1042,7 @@ dispatch = |m, cmd| {
             "validate" => cmd_build_validate(base)
             "publish" => cmd_build_publish(base)
             "preset" => cmd_build_preset(base, arg1)
-            _ => { ..base, notice: "Unknown command '${cmd}'. Type 'help'." }
+            _ => { ..m, notice: "ERROR: unknown command '${cmd}'. Type 'help'." }
         }
     }
 }
@@ -936,7 +1072,7 @@ cmd_mode = |m, target| match target {
             notice: "Breach Mode on ${m.vault_name}.",
         }
     }
-    _ => { ..m, notice: "Usage: mode <breach|build>" }
+    _ => { ..m, notice: "ERROR: usage is mode <breach|build>" }
 }
 
 cmd_move_dir : Model, Str -> Model
@@ -957,24 +1093,24 @@ cmd_move_dir = |m, dir| match dir {
     "east" => cmd_move(m, 1, 0)
     "right" => cmd_move(m, 1, 0)
     "r" => cmd_move(m, 1, 0)
-    _ => { ..m, notice: "Usage: move <n|s|e|w>" }
+    _ => { ..m, notice: "ERROR: usage is move <n|s|e|w>" }
 }
 
 cmd_move : Model, I64, I64 -> Model
 cmd_move = |m, dx, dy| {
     if m.mode != Breach {
-        { ..m, notice: "Switch to 'mode breach' to move." }
+        { ..m, notice: "NOTICE: switch to 'mode breach' to move." }
     } else if m.run_state != Active {
-        { ..m, notice: "Run ended. Type 'retry' or 'next'." }
+        { ..m, notice: "NOTICE: run ended. Type 'retry' or 'next'." }
     } else {
         match (step_coord(m.player_x, dx), step_coord(m.player_y, dy)) {
             (Ok(nx), Ok(ny)) => {
                 if !in_bounds(nx, ny) {
-                    { ..m, notice: "Firewall boundary blocks movement." }
+                    { ..m, notice: "NOTICE: Firewall boundary blocks movement." }
                 } else {
                     dest = tile_at(m.tiles, nx, ny)
                     if !is_walkable_tile(dest) {
-                        { ..m, notice: "Firewall (#) blocks (${nx.to_str()},${ny.to_str()})." }
+                        { ..m, notice: "NOTICE: Firewall (#) blocks (${nx.to_str()},${ny.to_str()})." }
                     } else {
                         sensor_hit = dest == Sensor and !is_node_disabled(m.disabled_nodes, nx, ny) and m.cloak_turns == 0
                         cost = if sensor_hit { 3 } else { 1 }
@@ -998,7 +1134,7 @@ cmd_move = |m, dx, dy| {
                     }
                 }
             }
-            _ => { ..m, notice: "Firewall boundary blocks movement." }
+            _ => { ..m, notice: "NOTICE: Firewall boundary blocks movement." }
         }
     }
 }
@@ -1006,9 +1142,9 @@ cmd_move = |m, dx, dy| {
 cmd_pulse : Model -> Model
 cmd_pulse = |m| {
     if m.mode != Breach {
-        { ..m, notice: "Pulse works in Breach Mode." }
+        { ..m, notice: "NOTICE: pulse works in Breach Mode." }
     } else if m.run_state != Active {
-        { ..m, notice: "Run ended. Type 'retry' or 'next'." }
+        { ..m, notice: "NOTICE: run ended. Type 'retry' or 'next'." }
     } else {
         m1 = { ..m, pulse_active: Bool.True }
         m2 = advance_breach_turn(m1, 1, pulse_fov_radius, "pulse", "Pulse scan r=6 complete.")
@@ -1027,13 +1163,13 @@ cmd_pulse = |m| {
 cmd_cloak : Model -> Model
 cmd_cloak = |m| {
     if m.mode != Breach {
-        { ..m, notice: "Cloak works in Breach Mode." }
+        { ..m, notice: "NOTICE: cloak works in Breach Mode." }
     } else if m.run_state != Active {
-        { ..m, notice: "Run ended. Type 'retry' or 'next'." }
+        { ..m, notice: "NOTICE: run ended. Type 'retry' or 'next'." }
     } else if m.cloak_charges == 0 {
-        { ..m, notice: "No cloak charges remaining." }
+        { ..m, notice: "NOTICE: no cloak charges remaining." }
     } else if m.cloak_turns > 0 {
-        { ..m, notice: "Cloak already active (${m.cloak_turns.to_str()} turns left)." }
+        { ..m, notice: "NOTICE: cloak already active (${m.cloak_turns.to_str()} turns left)." }
     } else {
         # Sets 3 before advance_breach_turn decrements by 1 -> 2 active stealth turns!
         m1 = {
@@ -1050,9 +1186,9 @@ cmd_cloak = |m| {
 cmd_wait : Model -> Model
 cmd_wait = |m| {
     if m.mode != Breach {
-        { ..m, notice: "Wait works in Breach Mode." }
+        { ..m, notice: "NOTICE: wait works in Breach Mode." }
     } else if m.run_state != Active {
-        { ..m, notice: "Run ended. Type 'retry' or 'next'." }
+        { ..m, notice: "NOTICE: run ended. Type 'retry' or 'next'." }
     } else {
         advance_breach_turn({ ..m, pulse_active: Bool.False }, 1, normal_fov_radius, "wait", "Waited 1 tick; ICE patrolled.")
     }
@@ -1086,18 +1222,26 @@ find_adjacent_ice = |ices, px, py| {
     })
 }
 
+award_once : Model, Str, U64 -> { score : U64, scored : List(Str), pts : U64 }
+award_once = |m, key, pts|
+    if List.any(m.scored_nodes, |k| k == key) {
+        { score: m.score, scored: m.scored_nodes, pts: 0 }
+    } else {
+        { score: m.score + pts, scored: List.append(m.scored_nodes, key), pts }
+    }
+
 cmd_hack : Model -> Model
 cmd_hack = |m| {
     if m.mode != Breach {
-        { ..m, notice: "Hack works in Breach Mode." }
+        { ..m, notice: "NOTICE: hack works in Breach Mode." }
     } else if m.run_state != Active {
-        { ..m, notice: "Run ended. Type 'retry' or 'next'." }
+        { ..m, notice: "NOTICE: run ended. Type 'retry' or 'next'." }
     } else {
         # Priority 1: Core Vault (V)
         match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Core) {
             Ok((cx, cy)) => {
                 already_cleared = List.any(m.cleared_slugs, |cs| cs == m.vault_slug)
-                bonus = if already_cleared { 0 } else { 100 + m.trace_left * 10 }
+                bonus = if already_cleared { 0 } else if m.vault_slug == "custom" { 50 } else { 100 + m.trace_left * 10 }
                 next_turn = m.turn + 1
                 next_cleared_slugs = mark_vault_cleared(m.cleared_slugs, m.vault_slug)
                 next_cleared_count = List.len(List.keep_if(next_cleared_slugs, |cs|
@@ -1131,45 +1275,51 @@ cmd_hack = |m| {
                 match find_adjacent_ice(m.ices, m.player_x, m.player_y) {
                     Ok(ice_id) => {
                         next_ices = List.map(m.ices, |u| if u.id == ice_id { { ..u, disabled: Bool.True } } else { u })
+                        award = award_once(m, "${m.vault_slug}:ice:${ice_id.to_str()}", 50)
                         m1 = {
                             ..m,
                             ices: next_ices,
-                            score: m.score + 50,
+                            score: award.score,
+                            scored_nodes: award.scored,
                             pulse_active: Bool.False,
-                            events: append_event(m.events, "Disabled ICE #${ice_id.to_str()} (+50 pts)."),
+                            events: append_event(m.events, "Disabled ICE #${ice_id.to_str()} (+${award.pts.to_str()} pts)."),
                         }
-                        advance_breach_turn(m1, 1, normal_fov_radius, "hack_ice", "ICE #${ice_id.to_str()} disabled (+50 pts).")
+                        advance_breach_turn(m1, 1, normal_fov_radius, "hack_ice", "ICE #${ice_id.to_str()} disabled (+${award.pts.to_str()} pts).")
                     }
                     Err(_) => {
                         # Priority 3: Active Sensor (S)
                         match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Sensor) {
                             Ok((sx, sy)) => {
+                                award = award_once(m, "${m.vault_slug}:sensor:${sx.to_str()}:${sy.to_str()}", 25)
                                 m1 = {
                                     ..m,
                                     disabled_nodes: disable_node(m.disabled_nodes, sx, sy),
-                                    score: m.score + 25,
+                                    score: award.score,
+                                    scored_nodes: award.scored,
                                     pulse_active: Bool.False,
                                     events: append_event(m.events, "Disabled Sensor (${sx.to_str()},${sy.to_str()})."),
                                 }
-                                advance_breach_turn(m1, 1, normal_fov_radius, "hack_sensor", "Sensor (${sx.to_str()},${sy.to_str()}) disabled (+25).")
+                                advance_breach_turn(m1, 1, normal_fov_radius, "hack_sensor", "Sensor (${sx.to_str()},${sy.to_str()}) disabled (+${award.pts.to_str()}).")
                             }
                             Err(_) => {
                                 # Priority 4: Active Relay Decoy (R)
                                 match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Relay) {
                                     Ok((rx, ry)) => {
+                                        award = award_once(m, "${m.vault_slug}:relay:${rx.to_str()}:${ry.to_str()}", 35)
                                         m1 = {
                                             ..m,
                                             disabled_nodes: disable_node(m.disabled_nodes, rx, ry),
                                             trace_left: m.trace_left + 5, # net +4 after 1 tick cost
-                                            score: m.score + 35,
+                                            score: award.score,
+                                            scored_nodes: award.scored,
                                             pulse_active: Bool.False,
                                             events: append_event(m.events, "Siphoned Relay (${rx.to_str()},${ry.to_str()}) (+4 trace)."),
                                         }
-                                        advance_breach_turn(m1, 1, normal_fov_radius, "hack_relay", "Relay siphoned (+4 trace, +35 pts).")
+                                        advance_breach_turn(m1, 1, normal_fov_radius, "hack_relay", "Relay siphoned (+4 trace, +${award.pts.to_str()} pts).")
                                     }
                                     Err(_) => {
                                         ..m,
-                                        notice: "Nothing adjacent to hack (move near V, I, S, or R).",
+                                        notice: "NOTICE: nothing adjacent to hack (move near V, I, S, or R).",
                                     }
                                 }
                             }
@@ -1208,7 +1358,7 @@ cmd_overlay = |m, arg| {
                 st = Overlay.playhead_tick(ctrl)
                 { ..m, overlay_on: Bool.True, overlay_tick: st, notice: "Overlay seek t=${st.to_str()}/${dur.to_str()}." }
             }
-            Err(_) => { ..m, notice: "Usage: overlay [on|off|<tick>]" }
+            Err(_) => { ..m, notice: "ERROR: usage is overlay [on|off|<tick>]" }
         }
     }
 }
@@ -1227,61 +1377,94 @@ cmd_retry = |m| {
     } else {
         m
     }
+    was_busted = match m.run_state {
+        Busted(_) => Bool.True
+        _ => Bool.False
+    }
+    # Loss eases the retry (+2 trace, capped +6); score already docked at bust.
+    new_relief = if was_busted {
+        if m.relief + 2 > 6 { 6 } else { m.relief + 2 }
+    } else {
+        0
+    }
     bp = vault_at_index(recorded, recorded.vault_index)
     reloaded = load_vault_into_model(recorded, recorded.vault_index, bp)
     has_ghosts = List.len(reloaded.timeline.attempts) > 0
     {
         ..reloaded,
-        phase: if reloaded.phase == "busted" { "in_progress" } else { reloaded.phase },
+        relief: new_relief,
+        trace_left: reloaded.trace_left + new_relief,
+        max_trace: reloaded.max_trace + new_relief,
         overlay_on: has_ghosts,
-        notice: "Retry ${bp.name} (ghosts: ${List.len(reloaded.timeline.attempts).to_str()}).",
+        notice: "Retry ${bp.name} (ghosts: ${List.len(reloaded.timeline.attempts).to_str()}, relief +${new_relief.to_str()} trace).",
     }
 }
 
+first_uncleared : Model -> U64
+first_uncleared = |m|
+    if !List.any(m.cleared_slugs, |cs| cs == "cold-node") { 0 } else if !List.any(m.cleared_slugs, |cs| cs == "mirror-gate") { 1 } else if !List.any(m.cleared_slugs, |cs| cs == "ghost-ring") { 2 } else if !List.any(m.cleared_slugs, |cs| cs == "citadel-core") { 3 } else { preset_count }
+
 cmd_next_vault : Model -> Model
 cmd_next_vault = |m| {
-    next_idx = if m.vault_index + 1 < preset_count {
-        m.vault_index + 1
-    } else if m.custom_published and m.vault_index < preset_count {
-        preset_count
-    } else {
-        0
-    }
-    bp = vault_at_index(m, next_idx)
-    reloaded = load_vault_into_model(m, next_idx, bp)
-    {
-        ..reloaded,
-        notice: "Loaded ${bp.name} (trace ${bp.max_trace.to_str()}).",
+    match m.run_state {
+        Cleared => {
+            if m.phase == "won" {
+                # New cycle: same vaults, tighter trace, fresh clear bonuses.
+                next_cycle = m.cycle + 1
+                cut = if next_cycle * 2 > 6 { 6 } else { next_cycle * 2 }
+                fresh = { ..m, cycle: next_cycle, cleared_slugs: [], vaults_cleared: 0 }
+                bp = preset_vault(0)
+                reloaded = load_vault_into_model(fresh, 0, bp)
+                {
+                    ..reloaded,
+                    trace_left: reloaded.trace_left - cut,
+                    max_trace: reloaded.max_trace - cut,
+                    notice: "Cycle ${next_cycle.to_str()}: ${bp.name} with -${cut.to_str()} trace. Grade ${model_grade(reloaded)} so far.",
+                }
+            } else {
+                next_idx = first_uncleared(m)
+                if next_idx >= preset_count and m.custom_published and !List.any(m.cleared_slugs, |cs| cs == "custom") {
+                    bp = m.custom_vault
+                    { ..load_vault_into_model(m, preset_count, bp), notice: "Breaching custom vault!" }
+                } else if next_idx >= preset_count {
+                    { ..m, notice: "NOTICE: all vaults cleared. Type 'next' for a new cycle." }
+                } else {
+                    bp = preset_vault(next_idx)
+                    { ..load_vault_into_model(m, next_idx, bp), notice: "Loaded ${bp.name} (trace ${bp.max_trace.to_str()})." }
+                }
+            }
+        }
+        Busted(_) => { ..m, notice: "NOTICE: busted runners cannot advance. Type 'retry' (+2 trace relief)." }
+        Active => { ..m, notice: "NOTICE: clear this vault first (hack the core), or 'retry' to restart it." }
     }
 }
 
 cmd_select_vault : Model, Str -> Model
-cmd_select_vault = |m, arg| match arg {
-    "1" => {
-        bp = preset_vault(0)
-        { ..load_vault_into_model(m, 0, bp), notice: "Loaded ${bp.name}." }
+cmd_select_vault = |m, arg| {
+    wanted = match arg {
+        "1" => Ok(0.U64)
+        "2" => Ok(1.U64)
+        "3" => Ok(2.U64)
+        "4" => Ok(3.U64)
+        "custom" => Ok(preset_count)
+        _ => Err(Invalid)
     }
-    "2" => {
-        bp = preset_vault(1)
-        { ..load_vault_into_model(m, 1, bp), notice: "Loaded ${bp.name}." }
+    match wanted {
+        Err(_) => { ..m, notice: "ERROR: usage is 'vault <1|2|3|4|custom>'." }
+        Ok(idx) =>
+            if idx >= preset_count {
+                if !m.custom_published {
+                    { ..m, notice: "NOTICE: no custom vault published yet. Use 'mode build' then 'publish'." }
+                } else {
+                    { ..load_vault_into_model(m, preset_count, m.custom_vault), notice: "Breaching custom vault!" }
+                }
+            } else if idx > m.vaults_cleared {
+                { ..m, notice: "NOTICE: vault ${(idx + 1).to_str()} is locked. Clear vault ${(m.vaults_cleared + 1).to_str()} first." }
+            } else {
+                bp = preset_vault(idx)
+                { ..load_vault_into_model(m, idx, bp), notice: "Loaded ${bp.name}." }
+            }
     }
-    "3" => {
-        bp = preset_vault(2)
-        { ..load_vault_into_model(m, 2, bp), notice: "Loaded ${bp.name}." }
-    }
-    "4" => {
-        bp = preset_vault(3)
-        { ..load_vault_into_model(m, 3, bp), notice: "Loaded ${bp.name}." }
-    }
-    "custom" => {
-        if !m.custom_published {
-            { ..m, notice: "No custom vault published yet. Use 'mode build' -> 'publish'." }
-        } else {
-            bp = m.custom_vault
-            { ..load_vault_into_model(m, preset_count, bp), notice: "Breaching custom vault!" }
-        }
-    }
-    _ => { ..m, notice: "Usage: vault <1|2|3|4|custom>" }
 }
 
 # ---------------------------------------------------------------------------
@@ -1318,12 +1501,12 @@ next_ice_id = |ices| List.fold(ices, 0, |best, u| if u.id > best { u.id } else {
 cmd_build_set : Model, Str, Str, Str -> Model
 cmd_build_set = |m, xs, ys, kind| {
     if m.mode != Build {
-        { ..m, notice: "Enter Architect Mode first with 'mode build'." }
+        { ..m, notice: "NOTICE: enter Architect Mode first with 'mode build'." }
     } else {
         match (RocText.canonical_u64(xs), RocText.canonical_u64(ys), parse_tile_arg(kind)) {
             (Ok(x), Ok(y), Ok(action)) => {
                 if !in_bounds(x, y) {
-                    { ..m, notice: "Out of bounds (x: 0-10, y: 0-6)." }
+                    { ..m, notice: "NOTICE: out of bounds (x: 0-10, y: 0-6)." }
                 } else {
                     updated = match action {
                         PlaceIce => {
@@ -1359,7 +1542,7 @@ cmd_build_set = |m, xs, ys, kind| {
                     }
                 }
             }
-            _ => { ..m, notice: "Usage: set <x> <y> <wall|floor|sensor|ice|relay|core|entry>" }
+            _ => { ..m, notice: "ERROR: usage is set <x> <y> <wall|floor|sensor|ice|relay|core|entry>" }
         }
     }
 }
@@ -1384,10 +1567,18 @@ cmd_build_validate = |m| {
 cmd_build_publish : Model -> Model
 cmd_build_publish = |m| {
     if m.mode != Build {
-        { ..m, notice: "Enter Architect Mode first with 'mode build'." }
+        { ..m, notice: "NOTICE: enter Architect Mode first with 'mode build'." }
     } else {
         check = validate_blueprint(m.build_tiles)
-        if !check.valid {
+        if check.valid and check.path_len < 6 {
+            {
+                ..m,
+                valid_vault: Bool.False,
+                valid_path_len: check.path_len,
+                valid_reason: "Too trivial: core path under 6 steps",
+                notice: "PUBLISH REJECTED: too trivial (core path under 6 steps).",
+            }
+        } else if !check.valid {
             {
                 ..m,
                 valid_vault: Bool.False,
@@ -1414,7 +1605,7 @@ cmd_build_publish = |m| {
                 valid_vault: Bool.True,
                 valid_path_len: check.path_len,
                 valid_reason: check.reason,
-                score: if changed { m.score + 40 } else { m.score },
+                score: if changed and m.vaults_published == 0 { m.score + 40 } else { m.score },
                 events: append_event(m.events, "Published custom vault (${check.path_len.to_str()} steps)."),
                 notice: if changed {
                     "PUBLISHED! ${check.reason}. Type 'custom' to breach."
@@ -1451,7 +1642,7 @@ cmd_build_preset = |m, arg| {
                 notice: "Copied ${bp.name} into Architect Mode.",
             }
         }
-        Err(_) => { ..m, notice: "Usage: preset <1|2|3|4>" }
+        Err(_) => { ..m, notice: "ERROR: usage is preset <1|2|3|4>" }
     }
 }
 
@@ -1510,7 +1701,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 status_header : Model -> List(Str)
 status_header = |m| {
@@ -1523,10 +1714,30 @@ status_header = |m| {
         Cleared => "CLEARED"
         Busted(_) => "BUSTED"
     }
+    goal = match m.mode {
+        Build => "GOAL: design a solvable vault, publish it, then breach it."
+        Breach =>
+            match m.run_state {
+                Active => "GOAL: hack core V before trace hits 0; clear all 4 vaults."
+                Cleared => "GOAL: type 'next' for the next vault (win escalates)."
+                Busted(_) => "GOAL: type 'retry'; loss eases trace, costs 25 pts."
+            }
+    }
+    danger = match m.mode {
+        Build => "DANGER: sealed or trivial vaults are rejected on publish."
+        Breach =>
+            if m.run_state == Active and m.trace_left <= 5 {
+                "DANGER: TRACE LOW (${m.trace_left.to_str()})! ICE adjacency busts; sensor -3."
+            } else {
+                "DANGER: ICE adjacency busts; sensor -3 trace; trace 0 busts."
+            }
+    }
     [
         "=== VAULTBREAK === [${mode_lbl}] Seed:${m.seed.to_str()} | ${m.vault_name}",
         "Trace:${m.trace_left.to_str()}/${m.max_trace.to_str()} | Cleared:${m.vaults_cleared.to_str()}/4 | Cloak:${m.cloak_turns.to_str()}(${m.cloak_charges.to_str()}) | ${state_lbl}",
-        "Score:${m.score.to_str()} | FOV:${m.visible_count.to_str()} Exp:${m.explored_count.to_str()} | Valid:${if m.valid_vault { "YES" } else { "NO" }} | Busts:${m.busts.to_str()}",
+        "Score:${m.score.to_str()} Grade:${model_grade(m)} | FOV:${m.visible_count.to_str()} Exp:${m.explored_count.to_str()} | Busts:${m.busts.to_str()}",
+        goal,
+        danger,
     ]
 }
 
@@ -1617,8 +1828,7 @@ view_breach = |m| {
     }
     footer = [
         "Msg: ${m.notice}",
-        "Keys: w/a/s/d/e move  x hack  f pulse  z cloak  wait overlay retry next help",
-        "[<] [^] [v] [>] [Hack X] [Pulse F] [Cloak Z] [Wait] [Retry] [Next]",
+        buttons_line(m),
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), List.concat(overlay_line, footer)))
 }
@@ -1644,8 +1854,7 @@ view_build = |m| {
     footer = [
         "Check: ${m.valid_reason} | Published:${m.vaults_published.to_str()}",
         "Msg: ${m.notice}",
-        "Cmds: set <x> <y> <tile> | validate | publish | preset <1-4> | breach",
-        "[Validate] [Publish] [Breach]",
+        buttons_line(m),
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), footer))
 }
@@ -1660,6 +1869,9 @@ view_help = |m| {
         "Build:  mode build | set <x> <y> <wall|floor|sensor|ice|relay|core|e>",
         "        validate | publish | preset <1-4> | mode breach | custom",
         "System: seed <n> | graph | legend | records | reset | help",
+        "Rules: next/vault unlock by clearing; node score pays once ever;",
+        "       bust = -25 pts, retry +2 trace; grades F E D C B A S.",
+        buttons_line(m),
     ]))
 }
 
@@ -1672,6 +1884,7 @@ view_legend = |m| {
         "  I patrol ICE           R relay (+4t)     r off-relay",
         "  g replay ghost path    X prior bust marker (id-replay-overlay)",
         "Type 'legend' to return.",
+        buttons_line(m),
     ]))
 }
 
@@ -1679,7 +1892,7 @@ view_graph : Model -> Str
 view_graph = |m| {
     triples = List.take_first(graph_triples(m), 12)
     lines = List.map(triples, |t| "${t.s} ${t.p}=${t.o}")
-    clamp_lines(List.concat(status_header(m), List.concat(["--- GRAPH (id.vaultbreak/v1) ---"], List.append(lines, "Type 'graph' to return."))))
+    clamp_lines(List.concat(status_header(m), List.concat(["--- GRAPH (id.vaultbreak/v1) ---"], List.concat(lines, ["Type 'graph' to return.", buttons_line(m)]))))
 }
 
 # ---------------------------------------------------------------------------
@@ -1703,6 +1916,8 @@ graph_triples = |m| {
         { s: "id.vaultbreak/v1:runner", p: "seed", o: m.seed.to_str() },
         { s: "id.vaultbreak/v1:runner", p: "busts", o: m.busts.to_str() },
         { s: "id.vaultbreak/v1:runner", p: "phase", o: m.phase },
+        { s: "id.vaultbreak/v1:runner", p: "grade", o: model_grade(m) },
+        { s: "id.vaultbreak/v1:runner", p: "cycle", o: m.cycle.to_str() },
     ]
     vault_t = [
         { s: "id.vaultbreak/v1:vault:${m.vault_slug}", p: "valid", o: if m.valid_vault { "true" } else { "false" } },
@@ -1735,7 +1950,7 @@ records = |m| {
         Breach => "breach"
         Build => "build"
     }
-    summary = "Vaultbreak ${m.phase}, cleared ${m.vaults_cleared.to_str()}/4, trace ${m.trace_left.to_str()}, score ${m.score.to_str()}"
+    summary = "Vaultbreak ${m.phase}, cleared ${m.vaults_cleared.to_str()}/4, trace ${m.trace_left.to_str()}, score ${m.score.to_str()}, grade ${model_grade(m)}"
     app_result = Str.join_with([
         "{\"app_id\":\"vaultbreak\"",
         "\"result_kind\":\"completion\"",
@@ -1765,6 +1980,9 @@ records = |m| {
         "\"cloak_turns\":${m.cloak_turns.to_str()}",
         "\"busts\":${m.busts.to_str()}",
         "\"score\":${m.score.to_str()}",
+        "\"grade\":${JsonText.quote(model_grade(m))}",
+        "\"cycle\":${m.cycle.to_str()}",
+        "\"relief\":${m.relief.to_str()}",
         "\"replay_overlay\":${overlay_json}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
@@ -1778,8 +1996,33 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| CommandLog.write("VB1", m.seed, m.command_log)
 
+reachable_model : Model -> Bool
+reachable_model = |m|
+    m.seed < 1000000 and
+        m.vault_index <= preset_count and
+        List.len(m.tiles) == grid_size and
+        List.len(m.build_tiles) == grid_size and
+        in_bounds(m.player_x, m.player_y) and
+        m.cloak_charges <= max_cloak_charges and
+        m.cloak_turns <= 3 and
+        m.relief <= 6 and
+        m.vaults_cleared <= preset_count and
+        m.trace_left <= m.max_trace + 40 and
+        List.len(m.command_log) <= max_command_log
+
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "VB1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| {
+    restored = CommandLog.restore(raw, "VB1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+    # Legacy VB1 tapes replay under current rules; reject any replayed
+    # state outside reachable bounds instead of trusting the tape.
+    if snapshot(restored) == raw and reachable_model(restored) {
+        restored
+    } else if raw == snapshot(init(0)) {
+        restored
+    } else {
+        init(0)
+    }
+}
 
 # ---------------------------------------------------------------------------
 # Test Helpers
@@ -1802,7 +2045,10 @@ same_model = |a, b| {
         a.busts == b.busts and
         a.score == b.score and
         a.valid_vault == b.valid_vault and
-        a.phase == b.phase
+        a.phase == b.phase and
+        a.cycle == b.cycle and
+        a.relief == b.relief and
+        a.scored_nodes == b.scored_nodes
 }
 
 all_lines_fit : Str, U64 -> Bool
@@ -1904,7 +2150,7 @@ expect {
     s0 = update(init(0), 1, "cloak")
     s1 = update(s0, 1, "cloak")
     s2 = play(s0, ["wait", "wait", "cloak", "wait", "wait", "cloak"])
-    Str.contains(s1.notice, "already active") and Str.contains(s2.notice, "No cloak charges")
+    Str.contains(s1.notice, "already active") and Str.contains(s2.notice, "no cloak charges")
 }
 
 # 14. Wait advances turn, decrements trace, and moves active ICE deterministically.
@@ -2042,7 +2288,7 @@ expect {
 # 28. Architect Mode rejects out-of-bounds edits without corrupting state.
 expect {
     s = play(init(0), ["mode build", "set 15 2 wall"])
-    Str.contains(s.notice, "Out of bounds") and List.len(s.build_tiles) == grid_size
+    Str.contains(s.notice, "out of bounds") and List.len(s.build_tiles) == grid_size
 }
 
 # 29. `id.vaultbreak/v1:...` graph triples appear in both graph view and records JSON.
@@ -2109,7 +2355,7 @@ expect {
     views = [view(s0), view(sb), view(sh), view(sl), view(sg), view(so)]
     List.all(views, |v| no_escape_bytes(v) and all_lines_fit(v, 78)) and
         layout(s0, 80, 24) == view(s0) and
-        Str.contains(wants(s0), "\"v\":1")
+        Str.starts_with(wants(s0), "{")
 }
 
 # 35. Quarter-test regressions: publish/re-clear cannot farm score, phase
@@ -2124,7 +2370,8 @@ expect {
     s0 = init(0)
     busted = play(s0, List.repeat("wait", 25))
     nxt = update(busted, 1, "next")
-    busted.phase == "busted" and nxt.phase == "in_progress" and nxt.run_state == Active
+    busted.phase == "busted" and nxt.phase == "busted" and nxt.vault_index == 0 and
+        Str.contains(nxt.notice, "NOTICE")
 }
 expect {
     s0 = init(0)
@@ -2143,6 +2390,145 @@ expect {
 }
 expect update(init(0), 1, "x").notice == update(init(0), 1, "hack").notice and update(init(0), 1, "x").score == update(init(0), 1, "hack").score
 expect update(init(0), 1, "z").cloak_charges == update(init(0), 1, "cloak").cloak_charges and update(init(0), 1, "z").cloak_turns == update(init(0), 1, "cloak").cloak_turns
-expect same_model(update(init(0), 1, Pointer.click("primary", 18, 13)), update(init(0), 1, "hack"))
-expect same_model(update(init(0), 1, Pointer.click("primary", 1, 13)), update(init(0), 1, "a"))
-expect Str.contains(view(init(0)), "[Hack X]") and same_model(restore(snapshot(update(init(0), 1, Pointer.click("primary", 18, 13)))), update(init(0), 1, "hack"))
+expect same_model(update(init(0), 1, Pointer.click("primary", 17, 14)), update(init(0), 1, "pulse"))
+expect same_model(update(init(0), 1, Pointer.click("primary", 13, 14)), update(init(0), 1, "d"))
+expect Str.contains(view(init(0)), "Buttons: s | d | pulse | cloak | wait | help") and same_model(restore(snapshot(update(init(0), 1, Pointer.click("primary", 17, 14)))), update(init(0), 1, "pulse"))
+
+# --- Lane ZM tranche II regressions ---
+
+# Genuine campaign win: play all 4 vaults to completion, grade A, then
+# 'next' escalates into cycle 1 with tighter trace and fresh clears.
+expect {
+    v1 = ["d", "d", "s", "d", "d", "d", "s", "s", "d", "d", "hack"]
+    v2 = ["d", "s", "d", "d", "s", "s", "s", "d", "cloak", "d", "d", "d", "hack"]
+    v3 = ["d", "d", "d", "d", "d", "d", "d", "d", "s", "s", "s", "hack"]
+    v4 = ["d", "d", "d", "s", "s", "d", "d", "s", "s", "d", "d", "hack"]
+    won = play(init(0), List.concat(List.concat(v1, List.concat(["next"], v2)), List.concat(List.concat(["next"], v3), List.concat(["next"], v4))))
+    ng = update(won, 1, "next")
+    won.phase == "won" and won.vaults_cleared == 4 and won.score == 800 and
+        model_grade(won) == "A" and ng.cycle == 1 and ng.vault_index == 0 and
+        ng.trace_left == 18 and ng.vaults_cleared == 0 and ng.run_state == Active
+}
+
+# Lose to completion: bust docks 25 pts, 'next' is refused, retry eases
+# with +2 trace relief (capped), second bust eases further.
+expect {
+    scored = play(init(0), ["d", "d", "s", "hack"])
+    busted = play(scored, List.repeat("wait", 20))
+    refused = update(busted, 1, "next")
+    retried = update(busted, 1, "retry")
+    busted2 = play(retried, List.repeat("wait", 25))
+    retried2 = update(busted2, 1, "retry")
+    scored.score == 25 and busted.phase == "busted" and busted.score == 0 and
+        refused.vault_index == 0 and Str.contains(refused.notice, "NOTICE") and
+        retried.relief == 2 and retried.trace_left == 22 and
+        retried2.relief == 4 and retried2.trace_left == 24
+}
+
+# Junk / extra-arg input: loud ERROR, zero state change beyond notice.
+expect {
+    base = play(init(0), ["d"])
+    junk = ["d junk", "hack now", "mode build please", "vault 2 x", "set 1 1 wall extra", "help me", "reset now", "seed 1 2", "frobnicate", "mode foo", "move x", "overlay bogus", "set a b wall"]
+    List.all(junk, |c| {
+        r = update(base, 1, c)
+        Str.starts_with(r.notice, "ERROR") and r.player_x == base.player_x and
+            r.player_y == base.player_y and r.trace_left == base.trace_left and
+            r.score == base.score and r.mode == base.mode and r.turn == base.turn and
+            r.vault_index == base.vault_index and r.inspect == base.inspect
+    })
+}
+
+# Progression locks: next/vault cannot skip uncleared vaults; clearing
+# vault 1 unlocks vault 2.
+expect {
+    s0 = init(0)
+    skip_next = update(s0, 1, "next")
+    skip_vault = update(s0, 1, "vault 4")
+    cleared = play(s0, ["d", "d", "s", "d", "d", "d", "s", "s", "d", "d", "hack"])
+    unlocked = update(cleared, 1, "vault 2")
+    still_locked = update(cleared, 1, "vault 3")
+    skip_next.vault_index == 0 and Str.contains(skip_next.notice, "NOTICE") and
+        skip_vault.vault_index == 0 and unlocked.vault_index == 1 and
+        still_locked.vault_index == 0 and Str.contains(still_locked.notice, "locked")
+}
+
+# Score farming closed: re-hacking a scored node after retry pays 0, and
+# publish-edit-republish pays the 40 pt bonus only once ever.
+expect {
+    once = play(init(0), ["d", "d", "s", "hack"])
+    twice = play(once, ["retry", "d", "d", "s", "hack"])
+    pub = play(init(0), ["mode build", "publish", "set 5 1 sensor", "publish", "set 5 1 floor", "publish"])
+    once.score == 25 and twice.score == 25 and pub.score == 40 and pub.vaults_published >= 2
+}
+
+# Buttons row is verbatim and state-aware: only currently-valid commands.
+expect {
+    s0 = init(0)
+    near_sensor = play(s0, ["d", "d", "s"])
+    cloaked = update(s0, 1, "cloak")
+    busted = play(s0, List.repeat("wait", 20))
+    build = update(s0, 1, "mode build")
+    sealed = play(s0, ["mode build", "set 7 5 wall", "set 9 5 wall", "set 8 4 wall"])
+    buttons_line(s0) == "Buttons: s | d | pulse | cloak | wait | help" and
+        Str.contains(buttons_line(near_sensor), "hack") and
+        !Str.contains(buttons_line(cloaked), "cloak") and
+        buttons_line(busted) == "Buttons: retry | mode build | help" and
+        Str.contains(buttons_line(build), "publish") and
+        !Str.contains(buttons_line(sealed), "publish")
+}
+
+# Pointer clicks map onto the rendered Buttons row; separators and other
+# rows are no-ops.
+expect {
+    s0 = init(0)
+    same_model(update(s0, 1, Pointer.click("primary", 10, 14)), s0) and
+        same_model(update(s0, 1, Pointer.click("primary", 17, 13)), s0) and
+        same_model(update(s0, 1, Pointer.click("primary", 9, 14)), update(s0, 1, "s"))
+}
+
+# Every grade S-F is reachable; S also requires the win.
+expect {
+    grade_for(0, Bool.False) == "F" and grade_for(1, Bool.False) == "E" and
+        grade_for(150, Bool.False) == "D" and grade_for(350, Bool.False) == "C" and
+        grade_for(550, Bool.False) == "B" and grade_for(800, Bool.False) == "A" and
+        grade_for(1050, Bool.True) == "S" and grade_for(1050, Bool.False) == "A"
+}
+
+# Seed matters: it shifts ICE patrol phase deterministically.
+expect {
+    ice0 = List.first(init(0).ices)
+    ice1 = List.first(init(1).ices)
+    match (ice0, ice1) {
+        (Ok(a), Ok(b)) => a.x == 6 and b.x == 7 and init(3).ices == init(0).ices
+        _ => Bool.False
+    }
+}
+
+# Legacy tapes still restore under current rules; forged tapes cannot
+# reach locked vaults or score.
+expect {
+    legacy = restore("VB1:0:1:next")
+    forged = restore("VB1:0:2:vault 4;hack")
+    legacy.vault_index == 0 and Str.contains(legacy.notice, "NOTICE") and
+        forged.vault_index == 0 and forged.score == 0 and forged.vaults_cleared == 0
+}
+
+# Trivial custom vaults are rejected; custom clear pays a flat 50, not a
+# trace-multiplied bonus.
+expect {
+    trivial = play(init(0), ["mode build", "set 2 1 core", "publish"])
+    launched = play(init(0), ["mode build", "publish", "custom"])
+    near = { ..launched, player_x: 8, player_y: 4, ices: [] }
+    cleared = update(near, 1, "hack")
+    !trivial.custom_published and Str.contains(trivial.notice, "trivial") and
+        cleared.score == 90 and cleared.run_state == Cleared
+}
+
+# GOAL/DANGER/grade are always visible; low trace escalates the warning.
+expect {
+    s0 = init(0)
+    low = { ..s0, trace_left: 3 }
+    Str.contains(view(s0), "GOAL:") and Str.contains(view(s0), "DANGER:") and
+        Str.contains(view(s0), "Grade:F") and Str.contains(view(low), "TRACE LOW") and
+        Str.contains(view(update(s0, 1, "mode build")), "Buttons:")
+}

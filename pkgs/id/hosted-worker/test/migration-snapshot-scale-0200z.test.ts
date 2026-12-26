@@ -154,7 +154,11 @@ test("continuity metadata read/write/clear leaves non-whitelisted meta keys unto
   assert.deepEqual(readMigrationContinuity(sql), {});
 
   // Non-whitelisted meta rows remain intact.
-  const remaining = sql.exec("SELECT key, value FROM meta ORDER BY key").toArray();
+  // node:sqlite rows have a null prototype; compare plain copies.
+  const remaining = sql
+    .exec("SELECT key, value FROM meta ORDER BY key")
+    .toArray()
+    .map((row) => ({ ...row }));
   assert.deepEqual(remaining, [
     { key: "binding_id", value: "local-binding" },
     { key: "migration_fence", value: "local-fence" },
@@ -214,26 +218,14 @@ test("parseSnapshot enforces table, column, cell, continuity, and header invaria
   );
 
   // Continuity rejections.
-  assertFailClosed(
-    () => parseSnapshot({ ...base, continuity: { unknown_key: "1" } }),
-    "invalid_snapshot",
-    400,
-  );
-  assertFailClosed(
-    () => parseSnapshot({ ...base, continuity: { requests: "01" } }),
-    "invalid_snapshot",
-    400,
-  );
+  assertFailClosed(() => parseSnapshot({ ...base, continuity: { unknown_key: "1" } }), "invalid_snapshot", 400);
+  assertFailClosed(() => parseSnapshot({ ...base, continuity: { requests: "01" } }), "invalid_snapshot", 400);
   assertFailClosed(
     () => parseSnapshot({ ...base, continuity: { requests: "999999999999999999999" } }),
     "invalid_snapshot",
     400,
   );
-  assertFailClosed(
-    () => parseSnapshot({ ...base, continuity: { budget_step: "critical" } }),
-    "invalid_snapshot",
-    400,
-  );
+  assertFailClosed(() => parseSnapshot({ ...base, continuity: { budget_step: "critical" } }), "invalid_snapshot", 400);
   assertFailClosed(
     () => parseSnapshot({ ...base, continuity: { event_log_residency: "r2" } }),
     "invalid_snapshot",

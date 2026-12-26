@@ -44,7 +44,7 @@ async function checkRoundTrip(game) {
   assert.equal(resumed.snapshot(), saved);
   assert.deepEqual(resumed.records(), game.records());
   assert.deepEqual(resumed.view(), game.view());
-  for (const cmd of ["step 9", "wire 0 0", "step 4"]) {
+  for (const cmd of ["restart", "step 9", "wire 0 0", "step 4"]) {
     game.update(1, cmd);
     resumed.update(1, cmd);
   }
@@ -53,18 +53,45 @@ async function checkRoundTrip(game) {
 }
 
 let ticks = 0;
+// Each preset is an arcade challenge played to its verdict: stepping matches
+// the oracle tick for tick until the win/lose tick, then the board is
+// terminal until hint/next/restart.
+const verdicts = { blank: [30, "lost"], wire: [19, "won"], clock: [44, "won"], diode: [17, "won"] };
 for (const name of ["blank", "wire", "clock", "diode"]) {
   const game = await WebWasmApp.instantiate(bytes, 0n);
   game.update(1, `load ${name}`);
   let board = game.records().board;
   assert.equal(game.records().preset, name);
   assert.equal(board.length, W * H);
-  for (let t = 1; t <= 60; t++) {
+  assert.ok(game.view().includes("Buttons: [step] [step 10] [hint] [restart] [load blank]"), "declared state-aware button row");
+  assert.ok(game.view().includes("GOAL:") && game.view().includes("grade "), "goal and grade visible");
+  for (let t = 1; t <= 60 && game.records().app_result.outcome === "in_progress"; t++) {
     game.update(1, "step");
     board = stepBoard(board);
     assert.equal(game.records().board, board, `${name} differs from the oracle at tick ${t}`);
     assert.equal(game.records().tick, t);
     ticks++;
+  }
+  const [verdictTick, outcome] = verdicts[name];
+  assert.equal(game.records().tick, verdictTick, `${name} verdict tick`);
+  assert.equal(game.records().app_result.outcome, outcome, `${name} verdict`);
+  const frozen = game.records();
+  assert.ok(!game.view().includes("[step]"), `${name} no dead step button after the verdict`);
+  game.update(1, "step");
+  assert.equal(game.records().board, frozen.board, `${name} board is terminal after the verdict`);
+  assert.equal(game.records().tick, frozen.tick);
+  assert.equal(game.records().moves, frozen.moves, "a refused step costs no move");
+  assert.ok(game.view().includes("Notice: Challenge over"), `${name} refusal explains itself`);
+  game.update(1, "hint");
+  assert.ok(game.view().includes("Hint:"), `${name} hint shows`);
+  if (outcome === "won") {
+    game.update(1, "next");
+    assert.equal(game.records().level, 2, `${name} next banks the win and escalates`);
+    assert.equal(game.records().app_result.outcome, "in_progress");
+  } else {
+    game.update(1, "restart");
+    assert.equal(game.records().tick, 0, `${name} restart retries`);
+    assert.equal(game.records().app_result.outcome, "in_progress");
   }
 }
 
@@ -78,7 +105,7 @@ for (let seed = 0n; seed < 8n; seed++) {
 
 // The clock pulses every 14 ticks at its probe; the diode passes one way only.
 const clock = await WebWasmApp.instantiate(bytes, 2n);
-clock.update(1, "step 47");
+clock.update(1, "step 47"); // stops at the winning tick 44
 assert.equal(clock.records().trace.replace(/[^H]/g, "").length, 3);
 assert.deepEqual([...clock.records().trace.matchAll(/H/g)].map(m => m.index + 1), [16, 30, 44]);
 const diode = await WebWasmApp.instantiate(bytes, 3n);
@@ -103,11 +130,66 @@ assert.equal(drawn[3 * W + 2], "t");
 assert.equal(drawn[6 * W + 5], "H");
 assert.equal(lab.records().conductors, 7 + 5);
 
-for (const bad of ["", "nonsense", "step 0", "step 101", "wire 24 0", "line 0 0 5 2", "erase 0 1", "load nowhere", tap(5, 6, false), tap(30, 1)]) {
+for (const bad of ["", "nonsense", "step 0", "step 101", "step 5 please", "wire 24 0", "line 0 0 5 2", "erase 0 1", "load nowhere"]) {
+  const before = lab.records();
+  lab.update(1, bad);
+  assert.equal(lab.records().board, before.board, `illegal command changed the board: ${bad}`);
+  assert.equal(lab.records().tick, before.tick);
+  assert.equal(lab.records().moves, before.moves, `illegal command cost a move: ${bad}`);
+  assert.ok(lab.view().includes("Notice:"), `illegal command explains itself: ${bad}`);
+}
+// A non-click or off-board pointer release is not a command attempt: silent.
+for (const bad of [tap(5, 6, false), tap(30, 1)]) {
   const before = lab.snapshot();
   lab.update(1, bad);
-  assert.equal(lab.snapshot(), before, `illegal command changed state: ${bad}`);
+  assert.equal(lab.snapshot(), before, `pointer non-command changed state: ${bad}`);
 }
+
+// Button-only play: labels taken from the declared Buttons row win the wire,
+// bank and escalate on next, and lose then restart the blank. next is locked
+// before a win, load starts a fresh run, and the hint costs points.
+async function press(game, label) {
+  assert.ok(game.view().includes(`[${label}]`), `button [${label}] is offered`);
+  game.update(1, label);
+}
+const buttons = await WebWasmApp.instantiate(bytes, 1n);
+buttons.update(1, "next");
+assert.equal(buttons.records().preset, "wire", "next is locked before a win");
+assert.ok(buttons.view().includes("Notice: next is locked"));
+await press(buttons, "step 10");
+await press(buttons, "step 10");
+assert.equal(buttons.records().app_result.outcome, "won");
+assert.equal(buttons.records().grade, "S");
+await press(buttons, "next");
+assert.equal(buttons.records().level, 2);
+assert.ok(buttons.records().banked > 0);
+await press(buttons, "load wire");
+assert.equal(buttons.records().level, 1, "load cannot replay a preset at a high level");
+assert.equal(buttons.records().banked, 0, "load clears banked score");
+const blankButtons = await WebWasmApp.instantiate(bytes, 0n);
+for (let i = 0; i < 3; i++) await press(blankButtons, "step 10");
+assert.equal(blankButtons.records().app_result.outcome, "lost");
+assert.equal(blankButtons.records().grade, "F");
+await press(blankButtons, "restart");
+assert.equal(blankButtons.records().app_result.outcome, "in_progress");
+const hinted = await WebWasmApp.instantiate(bytes, 1n);
+hinted.update(1, "hint");
+hinted.update(1, "step 100");
+const clean = await WebWasmApp.instantiate(bytes, 1n);
+clean.update(1, "step 100");
+assert.equal(hinted.records().score, clean.records().score - 100, "the hint is not free");
+assert.equal(hinted.records().grade, "B", "the hint caps the grade");
+// The probe cannot be chased for goal pulses, and heads cannot be painted
+// beside the target probe to mint them.
+const chased = await WebWasmApp.instantiate(bytes, 1n);
+chased.update(1, "probe 3 1");
+chased.update(1, "step");
+assert.equal(chased.records().pulses, 0, "a chased probe earns no goal pulse");
+const near = await WebWasmApp.instantiate(bytes, 1n);
+const nearBoard = near.records().board;
+near.update(1, "head 20 1");
+assert.equal(near.records().board, nearBoard);
+assert.ok(near.view().includes("Notice: Too close to the target probe"));
 
 // Replay determinism and restores at every step of a script.
 const script = ["load clock", "step 10", "line 20 2 20 8", "probe 20 8", "step 25", "erase 5 3", tap(22, 2), "step 7"];

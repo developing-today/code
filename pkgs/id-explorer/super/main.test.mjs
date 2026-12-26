@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, painterOrderY } from './main.mjs'
+import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, nextShowPad, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
 import { near } from './play.mjs'
@@ -457,5 +457,54 @@ test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api 
   assert.deepEqual(store6.actor, guestActor)
   assert.deepEqual(calls6, [{ url: '/try/store/api', cache: 'default' }])
 })
+
+test('main.mjs wall occlusion & north chair split oracle • actors sort in front of vertical/horizontal walls and behind north-facing chair backrests', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const westWall = hotel.objects.find(o => o.kind === 'wall' && o.x === -1460)
+  const eastWall = hotel.objects.find(o => o.kind === 'wall' && o.x === 3072)
+  const horizWall = hotel.objects.find(o => o.kind === 'wall' && o.w > o.h && o.y === 2640)
+  assert.ok(westWall && eastWall && horizWall)
+  for (const py of [300, 1500, 2778, 4500]) {
+    const walker = { id: 'p', x: -1440, y: py }
+    assert.ok(painterOrderY(walker) > painterOrderY(westWall), `walker at y=${py} must sort after west wall`)
+    assert.ok(painterOrderY(walker) > painterOrderY(eastWall), `walker at y=${py} must sort after east wall`)
+  }
+  assert.ok(painterOrderY({ id: 'n', x: -500, y: 2620 }) > painterOrderY(horizWall))
+  assert.ok(painterOrderY({ id: 's', x: -500, y: 2660 }) > painterOrderY(horizWall))
+
+  const chair = hotel.objects.find(o => o.kind === 'chair' && o.facing === 'n')
+  assert.ok(chair)
+  const base = { ...chair, _chairLayer: 'base', paintY: chair.y - 0.5 }
+  const backrest = { ...chair, _chairLayer: 'backrest', paintY: chair.y + 1 }
+  const seated = { id: 'sitter', x: chair.x, y: chair.y }
+  const order = [backrest, seated, base].sort((a, b) => painterOrderY(a) - painterOrderY(b))
+  assert.deepEqual(order, [base, seated, backrest], 'seated actor must draw after cushion base and before south backrest')
+
+  const drawLayer = layer => {
+    const rects = []
+    const ctx = {
+      fillStyle: '',
+      save() {}, restore() {}, translate() {},
+      fillRect(x, y, w, h) { rects.push({ x, y, w, h, fill: this.fillStyle }) },
+    }
+    hotel.paint(ctx, chair, { layer })
+    return rects
+  }
+  const baseRects = drawLayer('base')
+  const backRects = drawLayer('backrest')
+  assert.ok(baseRects.length > 0 && backRects.length > 0)
+  assert.ok(backRects.length < drawLayer(undefined).length, 'backrest layer draws only foreground backrest')
+})
+
+test('F20 Super HUD #pad-toggle oracle • nextShowPad cycles auto -> on -> off -> auto and button exists in super/index.html', () => {
+  assert.equal(nextShowPad('auto'), 'on')
+  assert.equal(nextShowPad('on'), 'off')
+  assert.equal(nextShowPad('off'), 'auto')
+  assert.equal(nextShowPad(undefined), 'on')
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8')
+  assert.match(html, /<button[^>]*type="button"[^>]*id="pad-toggle"/)
+  assert.match(html, /rel="modulepreload"\s+href="\.\.\/player\/virtual-stick\.mjs"/)
+})
+
 
 

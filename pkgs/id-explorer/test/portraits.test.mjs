@@ -112,3 +112,89 @@ test("oracle: every subset of v2 slots inherits verbatim and new slots come from
   for(const code of ["p3:1100000060","p3:1100000008","p3:11000000000","p3:110000000","p3:110000000A"])
     assert.equal(decodePortrait(code),null);
 });
+
+test("oracle: Flower crest uses local coordinates, partial trim emits no undefined, and Wizard/Narwhal back views mirror cleanly",async()=>{
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const flower=portraitSVG(id,{...first,frame:"Halo",crest:"Flower"});
+  assert.ok(!flower.includes("undefined"));
+  assert.match(flower,/cx="-4"/);
+  const partial=portraitSVG(id,{...first,frame:"UnknownFrame",crest:"Flower"});
+  assert.ok(!partial.includes("undefined"));
+  const noCrest=portraitSVG(id,{...first,frame:"Halo",crest:"UnknownCrest"});
+  assert.ok(!noCrest.includes("undefined"));
+  const wizardBack=portraitBackSVG(id,{...first,base:"Otter",hat:"Wizard"});
+  assert.match(wizardBack,/scale\(-1 1\)/);
+  assert.ok(!wizardBack.includes("undefined"));
+  const narwhalBack=portraitBackSVG(id,{...first,base:"Narwhal",hat:"None"});
+  assert.match(narwhalBack,/scale\(-1 1\)/);
+  // Tusk path appears before the head ellipse (behind head).
+  assert.ok(narwhalBack.indexOf("M46 39L13 12 34 48Z") < narwhalBack.indexOf('<ellipse cx="60" cy="61"'));
+});
+
+test("oracle: portraitSVG and portraitBackSVG coalesce null and non-object traits safely", async () => {
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const expectedFront = portraitSVG(id);
+  const expectedBack = portraitBackSVG(id);
+  for (const bad of [null, undefined, "invalid", 42, false]) {
+    const front = portraitSVG(id, bad);
+    const back = portraitBackSVG(id, bad);
+    assert.ok(front.startsWith("<svg ") && front.endsWith("</svg>"));
+    assert.ok(back.startsWith("<svg ") && back.endsWith("</svg>"));
+    assert.doesNotMatch(front, /undefined|NaN/);
+    assert.doesNotMatch(back, /undefined|NaN/);
+    assert.equal(front, expectedFront);
+    assert.equal(back, expectedBack);
+  }
+});
+
+test("oracle: prototype keys on base/hat/frame/crest produce clean SVG with zero Function.prototype or undefined leaks", async () => {
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const protoKeys = ["toString", "valueOf", "constructor", "__proto__", "hasOwnProperty"];
+  const leakPattern = /function\b|\[native code\]|undefined|NaN/i;
+
+  for (const key of protoKeys) {
+    // All four fields simultaneously set to prototype keys
+    const allProto = { ...first, base: key, hat: key, frame: key, crest: key };
+    const frontAll = portraitSVG(id, allProto);
+    const backAll = portraitBackSVG(id, allProto);
+    assert.ok(frontAll.startsWith("<svg ") && frontAll.endsWith("</svg>"), `front SVG well-formed for ${key}`);
+    assert.ok(backAll.startsWith("<svg ") && backAll.endsWith("</svg>"), `back SVG well-formed for ${key}`);
+    assert.doesNotMatch(frontAll, leakPattern, `front SVG must not leak for ${key}`);
+    assert.doesNotMatch(backAll, leakPattern, `back SVG must not leak for ${key}`);
+    assert.doesNotMatch(frontAll, /id-portrait-trim/, `prototype frame ${key} must not render trim`);
+
+    // Valid frame + prototype crest (specifically exercises badges[crest] lookup)
+    const validFrameProtoCrest = portraitSVG(id, { ...first, frame: "Halo", crest: key });
+    assert.ok(validFrameProtoCrest.startsWith("<svg ") && validFrameProtoCrest.endsWith("</svg>"));
+    assert.match(validFrameProtoCrest, /id-portrait-trim/);
+    assert.doesNotMatch(validFrameProtoCrest, leakPattern, `valid frame + prototype crest ${key} must not leak`);
+
+    // Prototype frame + valid crest (specifically exercises spokes[frame] lookup)
+    const protoFrameValidCrest = portraitSVG(id, { ...first, frame: key, crest: "Star" });
+    assert.ok(protoFrameValidCrest.startsWith("<svg ") && protoFrameValidCrest.endsWith("</svg>"));
+    assert.doesNotMatch(protoFrameValidCrest, /id-portrait-trim/, `prototype frame ${key} must suppress trim`);
+    assert.doesNotMatch(protoFrameValidCrest, leakPattern, `prototype frame ${key} + valid crest must not leak`);
+  }
+
+  // Non-string coercible objects on frame/crest must not bypass string check or throw
+  const coercible = portraitSVG(id, {
+    ...first,
+    frame: { toString: () => "Halo" },
+    crest: { toString: () => "Star" },
+  });
+  assert.ok(coercible.startsWith("<svg ") && coercible.endsWith("</svg>"));
+  assert.doesNotMatch(coercible, /id-portrait-trim/);
+  assert.doesNotMatch(coercible, leakPattern);
+});
+
+test("oracle: portraitV3 throws RangeError (not TypeError) on null/primitive/inherited source or non-iterable retain, and accepts retain=null", () => {
+  assert.throws(() => portraitV3(id, 0, null, ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, 42, ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, Object.create({ base: "Otter" }), ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, {}, 123), RangeError);
+  const p = portraitV3(id, 0, {}, null);
+  assert.equal(typeof p.base, "string");
+  assert.equal(typeof p.crest, "string");
+});
+
+

@@ -117,23 +117,37 @@
             Play saved sprite in Pacifism →
           </button>
           <div class="toolset" id="tools">
-            <button data-tool="Pen" aria-pressed="true">Pen</button
-            ><button data-tool="Erase">Erase</button
-            ><button data-tool="Fill">Fill</button
-            ><button data-tool="Pick">Pick</button>
+            <button type="button" data-tool="Pen" aria-pressed="true">Pen</button
+            ><button type="button" data-tool="Erase">Erase</button
+            ><button type="button" data-tool="Fill">Fill</button
+            ><button type="button" data-tool="Pick">Pick</button>
             <div class="grow"></div>
-            <button id="onion" aria-pressed="false">Onion</button
-            ><button id="linesBtn" aria-pressed="true">Grid</button>
+            <button type="button" id="cursorToggle" aria-pressed="false">Cursor</button
+            ><button type="button" id="zoomOut" aria-label="Zoom out">−</button
+            ><output id="zoomLevel" aria-live="polite">100%</output
+            ><button type="button" id="zoomIn" aria-label="Zoom in">+</button
+            ><button type="button" id="onion" aria-pressed="false">Onion</button
+            ><button type="button" id="linesBtn" aria-pressed="true">Grid</button>
           </div>
-          <div id="stage">
-            <canvas id="ghost"></canvas
-            ><canvas id="draw" aria-label="Draw on the selected frame"></canvas>
-            <div id="lines"></div>
+          <div id="stageWrap">
+            <div id="stage">
+              <canvas id="ghost"></canvas
+              ><canvas id="draw" aria-label="Draw on the selected frame"></canvas>
+              <div id="lines"></div>
+              <div id="pixelCursor" aria-hidden="true" hidden></div>
+            </div>
           </div>
           <div class="row">
             <output id="status" aria-live="polite">Ready</output>
             <div class="grow"></div>
             <output id="xy"></output>
+          </div>
+          <div id="pixelPad" role="group" aria-label="Pixel cursor pad" hidden>
+            <button type="button" id="cursorUp" aria-label="Move cursor up">↑</button>
+            <button type="button" id="cursorLeft" aria-label="Move cursor left">←</button>
+            <button type="button" id="cursorAct" class="primary">Paint</button>
+            <button type="button" id="cursorRight" aria-label="Move cursor right">→</button>
+            <button type="button" id="cursorDown" aria-label="Move cursor down">↓</button>
           </div>
         </div>
         <div class="stack">

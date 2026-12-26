@@ -47,4 +47,4 @@ Temporarily disabling DNSSEC preserves connectivity at the direct cost of integr
 - Keep probe zones deterministic and separate from user traffic; cache probe outcomes per network attachment and re-probe on network change events.
 - Enforce EDNS0 UDP payload size fallback and TCP/53 fallback before declaring an upstream resolver unusable.
 - Never synthesize the AD bit on responses retrieved from non-validating or split-view fallback paths.
-  - IETF RFC 8027 (BCP 207), *DNSSEC Roadblock Avoidance*, W. Hardaker, O. Gudmundsson, S. Krishnaswamy (November 2016): https://www.rfc-editor.org/info/rfc8027/
+  - IETF RFC 8027 (BCP 207), _DNSSEC Roadblock Avoidance_, W. Hardaker, O. Gudmundsson, S. Krishnaswamy (November 2016): https://www.rfc-editor.org/info/rfc8027/

@@ -11,9 +11,7 @@ use id_store::read_authority::{ReadDefaults, ReadLevel, resolve_read, role_for};
 use id_store::reference_generation::{
     CanonicalId, GenerationAuthority, GenerationError, GenerationPhase,
 };
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 fn access_variant(tag: u8, reader: [u8; 32]) -> NoteAccess {

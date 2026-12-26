@@ -1,5 +1,8 @@
 import layout.Layout
 import ui.EmbedSlot
+import ui.FocusRing
+import ui.Viewport
+import ui.SplitPane
 
 ## Consumer-level examples for the typed embed-slot contract.
 Consumer := {}.{}
@@ -56,8 +59,8 @@ expect match EmbedSlot.from_wire(wasm_wire) {
 }
 
 expect match EmbedSlot.from_wire({ ..wasm_wire, kind: "iframe" }) {
-    Err(InvalidEmbedKind) => Bool.True
-    Ok(_) => Bool.False
+    Err(UnknownKind) => Bool.True
+    _ => Bool.False
 }
 
 expect !EmbedSlot.is_valid({ ..wasm_spec, src: "" })
@@ -71,3 +74,10 @@ expect EmbedSlot.is_valid({
     caps: [],
     fallback: "",
 })
+
+## FocusRing, Viewport: one public behaviour each, through the package.
+expect FocusRing.current(FocusRing.init([])) == Err(NoFocus)
+expect Viewport.classify_width(360) == Compact
+
+## SplitPane: one public behaviour each, through the package.
+expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == SplitPane

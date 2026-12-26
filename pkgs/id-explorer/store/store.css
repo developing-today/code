@@ -148,6 +148,7 @@ nav button {
   border: 0;
   color: var(--muted);
   font-size: 1rem;
+  white-space: nowrap;
 }
 nav [aria-pressed="true"] {
   background: var(--id-raised, #173431);
@@ -575,7 +576,7 @@ dialog::backdrop {
 #external {
   padding: 25px;
 }
-@media (max-width: 920px) {
+@media (max-width: 1120px) {
   .tools {
     flex-wrap: wrap;
   }
@@ -585,6 +586,8 @@ dialog::backdrop {
   .tools input {
     max-width: none;
   }
+}
+@media (max-width: 920px) {
   .stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -810,14 +813,15 @@ dialog::backdrop {
   padding-inline: 10px;
 }
 #directory-category {
-  flex: 1;
+  flex: 1 1 132px;
+  min-width: 112px;
 }
 #directory-count {
   flex-shrink: 0;
 }
 #directory-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   align-content: start;
   gap: 8px;
   padding: 3px;
@@ -1261,7 +1265,8 @@ dialog::backdrop {
   color: var(--muted);
 }
 #directory-mode {
-  flex: 1;
+  flex: 1 1 132px;
+  min-width: 118px;
   min-height: 44px;
   font-size: 1rem;
 }
@@ -1535,6 +1540,40 @@ dialog::backdrop {
   font-size: 0.68rem;
   padding: 1px 6px;
 }
+.card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 3px 0 2px;
+}
+.card-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--id-text, #edf4ff);
+  background: var(--id-raised, #16263d);
+  border: 1px solid var(--id-border, #314054);
+  letter-spacing: 0.01em;
+}
+.card-badge.accent {
+  color: var(--id-on-accent, #09271e);
+  background: var(--id-accent, #80f1c6);
+  border-color: transparent;
+}
+.card-badge.warm {
+  color: var(--id-on-accent, #1b1406);
+  background: var(--id-warm, #ffce88);
+  border-color: transparent;
+}
+#cards .card-badges .verified-badge {
+  margin: 0;
+}
 
 .featured-card .art {
   overflow: hidden;
@@ -1800,13 +1839,17 @@ header .bar {
 .public-store .tools nav {
   grid-column: 1 / -1;
   width: 100%;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .public-store .tools nav button {
+  flex: 1 0 auto;
   min-width: 0;
-  padding: 6px 1px;
-  font-size: clamp(0.76rem, 3.45vw, 0.95rem);
+  min-height: 44px;
+  padding: 6px 10px;
+  white-space: nowrap;
+  font-size: clamp(0.8125rem, 3.45vw, 0.95rem);
 }
 .public-store .tools #search {
   min-width: 0;

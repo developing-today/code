@@ -1,6 +1,8 @@
 # Harbor Hex
 
-A pure route model for an original two-seat hex-channel connection game on a radius-two axial hex board (19 cells). `X` links the west and east docks; `O` links the north and south docks. See `RULES.md` for the full rules and test oracle specification.
+A pure route model for an original two-seat hex-channel connection game on a radius-two axial hex board (19 cells). `X` links the west and east docks; `O` links the north and south docks. See `RULES.md` for the full rules.
+
+Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile joins `r` and `s`, and an `s` tile joins `s` and `q`. Adjacent tiles connect only where both open the shared face, and a dock counts only through a face opening on the matching shore (`q` faces west/east for `X`, `r` faces north/south for `O`), so routes can turn corners and detour around blocks. The view's "Route needs" count is exact — the fewest empty cells on any shore-to-shore path, or `blocked` when no path exists.
 
 ## Manifest Summary (`app.toml`)
 
@@ -14,14 +16,21 @@ A pure route model for an original two-seat hex-channel connection game on a rad
 
 ## Layout
 
-- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (10 inline `expect` tests in `game/Game.roc`).
+- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (29 inline `expect` tests in `game/Game.roc`).
 - `program/main.roc`: Thin `roc-world` entry point exporting `Game.program` (no standalone `program/build.sh` is checked in yet).
 - `stdio/main.roc`: Thin `roc-stdio` entry point supporting `records` / `state` inspection and `reset` (no standalone `stdio/build.sh` is checked in yet).
 - `web/main.roc` (`web/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-web-wasm` entry point.
 
 ## Commands & Persistence
 
-- **Move input**: `<cell> <axis>` where `<cell>` is `1`..`19` and `<axis>` is `q` (`─`), `r` (`╲`), or `s` (`╱`) (for example, `10 q`).
-- **Reset**: `reset` restores the initial empty board.
-- **Records JSON**: `{"app_id":"harbor-hex","moves":<ply_count>,"turn":"<turn>","result":"<result>"}`
-- **Snapshot format**: `HH1;<move1>;<move2>;...` (max 98 UTF-8 bytes; verified on `restore` by replaying moves and comparing canonical `snapshot` output).
+- **Move input**: `<cell> <axis>` where `<cell>` is `1`..`19` and `<axis>` is `q`, `r`, or `s` (for example, `10 q`). Commands are case-insensitive and extra spacing is collapsed; the recorded move canonicalises to lowercase. Junk input is a loud `ERROR:` note and changes nothing else — board, turn, counters, and debt are untouched (including in a restored CPU-turn state, where only `[Solo]` lets the CPU play). Hotseat two-player is the default.
+- **Solo / CPU**: `solo` (aliases `cpu`, `cpu on`, `[Solo]`) makes the CPU play `O`: after each successful `X` move it replies inside the same update, and toggling solo on `O`'s turn moves at once. `hotseat` (aliases `cpu off`, `[Hotseat]`) hands `O` back to a human.
+- **Hint**: `hint` (aliases `h`, `[Hint]`) names a best move for the side to move. It is capped per game by level — 3 at level 1, 2 at level 2, 1 at level 3, none from level 4 — and each use adds 1 priced hint debt (capped at 9) that survives reset, quit, next, and restore, docking score and grade, so resetting cannot refund a hint. It never touches the board or turn.
+- **Undo**: `undo` (aliases `u`, `takeback`, `[Undo]`) takes back the last ply in hotseat, or both plies against the CPU, reopening a finished game (never a forfeit). Mode, banked series, level, starter, spent hints, and debt are kept; each undo lowers the grade.
+- **Quit**: `quit` (aliases `[Quit]`, `forfeit`, `resign`) forfeits — in solo the human forfeits to the CPU, in hotseat the side to move forfeits. The result stands (grade `F`, score 0, no undo) and is banked by `next` or `reset`.
+- **Next / rematch**: `next` (aliases `rematch`, `n`, `[Next]`) after a result banks it into the series tally and deals the next game in the same mode. A win escalates the level (fewer hints, loser starts; in solo the CPU opens after an `X` win), a solo loss eases it (level down, `X` starts), a draw holds the level. Mid-game it is an `ERROR:`.
+- **Reset**: `reset` (`[Reset]`) deals a fresh board keeping the mode, banked series tally, level, starter, and hint debt; a finished result is banked first, so reset cannot erase a loss or forfeit.
+- **Score / grade**: the view always shows `SCORE:` (win base plus level bonus, minus full hint debt, undos, and length; projected while live, 0 for a forfeit) and `GRADE:` (projected while live; `S`/`A`/`B`/`C` at a result, `C` for a draw, `F` for a forfeit).
+- **View**: status and mode, a `GOAL:` line, board, live `Route needs:` with level/starter and hints left, `SCORE:` and `GRADE:` lines, a `DANGER:` line when the opponent is one move from completing its route, the last note, and the declared state-aware button row `Buttons: [...]` — `[Next]` only at a result, `[Quit]` only while live, `[Undo]` only when a takeback exists, `[Hint]` only while hints remain and a human is to move, `[Solo]`/`[Hotseat]` by mode (in a restored CPU-turn state `[Solo]` lets the CPU play) — so the host default-controls deck, text box, and terminal drive the same commands, each label working exactly as typed.
+- **Records JSON**: `{"app_id":"harbor-hex","moves":<ply_count>,"turn":"<turn>","result":"<result>","mode":"<solo|hotseat>","cpu":<bool>,"wins_x":<live series>,"wins_o":<live series>,"draws":<live series>,"route_x":<needs or -1 blocked>,"route_o":<needs or -1 blocked>,"danger":<bool>,"round":<level>,"starter":"<X|O>","hints_used":<n>,"hints_left":<n>,"undos":<n>,"grade":"<S|A|B|C|F or empty>","hint_debt":<n>,"forfeited":<bool>,"score":<n>}` — original fields first, the rest additive. Live series counts include the current game's result; it is banked permanently by `next` (or `reset` at a result).
+- **Snapshot format**: `HH3;<cpu 0|1>;<wins_x>;<wins_o>;<draws>;<round>;<starter>;<hints_used>;<undos>;<note or ->;<move1>;...` (max 256 UTF-8 bytes), or `HH4;...;<hints_used>;<undos>;<hint_debt>;<forfeit 0|1>;<note>;<move>;...` when debt or a forfeit must be carried — a fresh/debt-free snapshot stays byte-identical `HH3`. Verified on `restore` by replaying moves and comparing canonical `snapshot` output; header tallies/level are capped, debt is capped at 9 and at least the hints spent, a forfeit flag is only accepted on a live replayed position with its winner derived (never stored), and the note must be one the game itself generates, so forged snapshots restart instead of minting a series, free hints, or a fake forfeit. Legacy `HH2;<cpu>;<wins_x>;<wins_o>;<draws>;<note>;<move>;...` and `HH1;<move1>;...` snapshots still restore as level 1 with `X` starting, and an `HH3` with spent hints migrates them into debt.

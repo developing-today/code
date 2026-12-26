@@ -5,23 +5,23 @@ host. Use a single package by itself or compose several in your app core.
 A terminal, a browser, a native GUI or a service can supply the inputs. The
 app's host still owns I/O, time, permissions and durable storage.
 
-| Package                                          | What to reach for                                                                                                              | Modules                                                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| [id-foundation](id-foundation/README.md)         | Parse and display exact quantities, compare prices, summarize samples                                                          | Decimal, Ratio, Duration, Tokens, Summary                                  |
-| [id-interaction](id-interaction/README.md)       | Decode a form, navigate controls and reveal a selection in a large list                                                        | Form, Validate, Focus, Selection, Page                                     |
-| [id-runtime](id-runtime/README.md)               | Reject late results, coalesce edits, schedule work, undo changes                                                               | Request, Backoff, Debounce, Agenda, History                                |
-| [id-scene](id-scene/README.md)                   | Convert pointer coordinates, cull tiles and sample animations on a fixed clock                                                 | Viewport, Camera, Grid, StepClock, Animation                               |
-| [id-sync](id-sync/README.md)                     | Track remote events, resume streams, replay writes and resolve edits                                                           | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog              |
-| [id-live](id-live/README.md)                     | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick`        | Controls, Frame, Sequence, Interpolate, Seed, TickLoop                     |
-| [id-app-kit](id-app-kit/README.md)               | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON                                 | Commands, Panel, Settings, RunEnvelope                                     |
-| [id-rpg-core](id-rpg-core/README.md)             | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat                           | Health, Inventory, Npc, Quest, Combat                                      |
-| [id-economy](id-economy/README.md)               | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds                            | Currency, Trade, Auction                                                   |
-| [id-social](id-social/README.md)                 | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks                            | Identity, Chat, Group                                                      |
-| [id-roguelike](id-roguelike/README.md)           | Persistent attempt history, death telemetry & ghosts, meta-progression unlocks, seeded encounters                              | RunHistory, Progression                                                    |
-| [id-replay-overlay](id-replay-overlay/README.md) | Simultaneous multi-attempt replay timeline engine, failure markers, speed/scrub/loop playback                                  | Overlay                                                                    |
-| [id-utility-kit](id-utility-kit/README.md)       | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export, shared text commands | Workspace, WorkspaceCommands, WorkspaceLine, WorkspaceModes, WorkspaceView |
+| Package                                          | What to reach for                                                                                                              | Modules                                                                                                                                                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [id-foundation](id-foundation/README.md)         | Parse and display exact quantities, compare prices, summarize samples                                                          | Decimal, Ratio, Duration, Tokens, Summary, Clamp, ByteSize, Slug, Pagination, Percent, Interval, Ascii, JsonString, Sat, Quota, RangeWindow, RateScale, WindowStep                                           |
+| [id-interaction](id-interaction/README.md)       | Decode a form, navigate controls and reveal a selection in a large list                                                        | Form, Validate, Focus, Selection, Page, Shortcut, Filter, Toast, Pagination, ScrollAnchor, StepFlow, SplitPane                                                                                               |
+| [id-runtime](id-runtime/README.md)               | Reject late results, coalesce edits, schedule work, undo changes                                                               | Request, Backoff, Debounce, Agenda, History, RateLimit, CircuitBreaker, Lease, RetryBudget, Semaphore, TokenBucket, SlidingWindow, HealthGate, TimeoutBudget, Cooldown, HeartbeatWatch                       |
+| [id-scene](id-scene/README.md)                   | Convert pointer coordinates, cull tiles and sample animations on a fixed clock                                                 | Viewport, Camera, Grid, StepClock, Animation                                                                                                                                                                 |
+| [id-sync](id-sync/README.md)                     | Track remote events, resume streams, replay writes and resolve edits                                                           | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog, Watermark, Snapshot, VectorClock, ConflictPolicy, DeltaBatch, Tombstone, LeaseClock, Backpressure, RetryWindow, BatchCursor, CheckpointWindow |
+| [id-live](id-live/README.md)                     | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick`        | Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget                                                                                                                                          |
+| [id-app-kit](id-app-kit/README.md)               | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON                                 | Campaign, Commands, Panel, Settings, RunEnvelope                                                                                                                                                             |
+| [id-rpg-core](id-rpg-core/README.md)             | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat                           | Health, Inventory, Npc, Quest, Combat                                                                                                                                                                        |
+| [id-economy](id-economy/README.md)               | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds                            | Currency, Trade, Auction                                                                                                                                                                                     |
+| [id-social](id-social/README.md)                 | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks                            | Identity, Chat, Group                                                                                                                                                                                        |
+| [id-roguelike](id-roguelike/README.md)           | Persistent attempt history, death telemetry & ghosts, meta-progression unlocks, seeded encounters                              | RunHistory, Progression                                                                                                                                                                                      |
+| [id-replay-overlay](id-replay-overlay/README.md) | Simultaneous multi-attempt replay timeline engine, failure markers, speed/scrub/loop playback                                  | Overlay                                                                                                                                                                                                      |
+| [id-utility-kit](id-utility-kit/README.md)       | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export, shared text commands | Workspace, WorkspaceCommands, WorkspaceLine, WorkspaceModes, WorkspaceView                                                                                                                                   |
 
-The core portable packages and the six domain libraries above have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
+The core portable packages and the six domain libraries above have no external imports, except that a kit package may import [id-foundation](id-foundation/README.md), the kit's own zero-dependency base, instead of copying its byte, JSON-string and saturating-integer primitives (#32030). Their closure therefore still has no external import (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [simulation data structures & snapshots](id-sim-sdk/README.md), [graph proposals & run/leaderboard claims](id-graph/README.md), [sprites & theme packs](id-sprites/README.md), [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
@@ -86,9 +86,27 @@ The repository currently ships **78** pure Roc packages under `pkgs/id/packages/
 | [id-tetromino](id-tetromino/README.md)                           | `PieceCells`, `Well`, `Bag`, `Game`, `Replay`, `Score`                                                                 | `PieceCells.cells` returns the four occupied cells of one piece in                                                                                          |
 | [id-text-tools](id-text-tools/README.md)                         | `AsciiWords`, `EditSpan`                                                                                               | `AsciiWords.split(text, max_bytes)` returns lowercase ASCII words;                                                                                          |
 | [id-tower-shift](id-tower-shift/README.md)                       | `Tower`                                                                                                                | Pure zero-dependency disk puzzle rules for three, four, or five disks.                                                                                      |
-| [id-ui](id-ui/package.roc)                                       | `EmbedSlot`                                                                                                            | Pure Roc package (`id-ui/package.roc`).                                                                                                                     |
+| [id-ui](id-ui/package.roc)                                       | `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane`                                                                      | Pure Roc package (`id-ui/package.roc`).                                                                                                                     |
 | [id-ui-widgets](id-ui-widgets/README.md)                         | `Meter`, `QuestLog`, `Dialogue`, `TurnOrder`, `Composer`, `TradeReview`, `Equipment`, `CharacterCard`, `AuctionTicker` | Meter.project gives game and app renderers a shared resource reading                                                                                        |
 | [id-unit-converter](id-unit-converter/README.md)                 | `Conversion`, `ConversionText`                                                                                         | Convert values without routing exact rational results through floating-point display rounding.                                                              |
+
+## One module per concept
+
+Some concepts landed twice. Reach for the module in the Use column. The
+others stay only until nothing imports them (#32030); new code should not
+start using them.
+
+| Concept                                     | Use                           | Instead of                                    |
+| ------------------------------------------- | ----------------------------- | --------------------------------------------- |
+| Pages over a total count, and a pager bar   | `id-interaction` `Pagination` | `id-foundation` `Pagination`                  |
+| Integer token bucket with an explicit clock | `id-runtime` `RateLimit`      | `id-runtime` `TokenBucket`                    |
+| Saturating U64 arithmetic                   | `id-foundation` `Sat`         | `add_sat`/`sub_sat` in `Clamp`, `ByteSize`, … |
+| Byte reads, whitespace trimming             | `id-foundation` `Ascii`       | private `byte_at`, `is_ws`, `trim_*` copies   |
+| JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies      |
+
+Two range types stay on purpose: `Clamp.Range` holds closed bounds `[low,
+high]` for clamping a value, and `Interval` holds half-open `[start, end)`
+spans for slicing and splitting.
 
 ## Find a function
 
@@ -197,12 +215,13 @@ for browser behavior. The generated HTML is self-contained for solo play.
 See [live app hosts](../book/development/app-development.md#run-a-live-app)
 for multiplayer, native world timers and terminal replay.
 
-## Start a seeded game, a calculator or a board puzzle
+## Start a seeded game, a calculator, a board puzzle or a card table
 
 ```sh
 python3 scripts/roc-kit.py new examples/trail-hunt --template game
 python3 scripts/roc-kit.py new examples/tally --template tool
 python3 scripts/roc-kit.py new examples/glow-grid --template board
+python3 scripts/roc-kit.py new examples/rook-night --template table
 ```
 
 `--template game` starts from
@@ -226,7 +245,16 @@ with your own calculation.
 is the seed and the move history, restored by replay. Replace the rules and
 the view with your own board.
 
-All three build like any other project, and
+`--template table` starts from
+[High Trick](../examples/roc-kit-table/core/App.roc), a four-seat trick game
+on `id-cards`, `id-hash` and the `Panel.seated_table` view. Each seat sees
+only its own hand, a spectator sees none, and records carry only public
+facts. The deal publishes the SHA-256 of the shuffled deck, and the journal
+reveals the deck and checks it when the hand ends. Try `play AS`, `cpu`,
+`as e` and `new 9`. Its save is the seed, the viewer and the cards played,
+restored by replay. Replace the rules, scoring and bidding with your own game.
+
+All four build like any other project, and
 [Roc app conventions](../book/reference/roc-app-conventions.md) lists the
 kits they use.
 

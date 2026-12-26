@@ -164,6 +164,25 @@ Focus := {}.{
         At(found) => At(found)
         None => Focus.first_enabled(enabled)
     }
+
+    ## Return Bool.True when `current` sits on the first enabled control in `enabled`.
+    is_first_enabled : List(Bool), [None, At(U64)] -> Bool
+    is_first_enabled = |enabled, current| Focus.is_focused(current) and current == Focus.first_enabled(enabled)
+
+    ## Return Bool.True when `current` sits on the last enabled control in `enabled`.
+    is_last_enabled : List(Bool), [None, At(U64)] -> Bool
+    is_last_enabled = |enabled, current| Focus.is_focused(current) and current == Focus.last_enabled(enabled)
+
+    ## Focus `index` when in bounds and enabled, otherwise fall back to the last enabled control.
+    focus_or_last : List(Bool), U64 -> [None, At(U64)]
+    focus_or_last = |enabled, index| match Focus.focus_at(enabled, index) {
+        At(found) => At(found)
+        None => Focus.last_enabled(enabled)
+    }
+
+    ## Advance or retreat focus by `steps` enabled controls in `direction`.
+    step_by : List(Bool), [None, At(U64)], U64, [Next, Previous], Bool -> [None, At(U64)]
+    step_by = |enabled, current, steps, direction, wrap| step_focus_by(enabled, current, steps, direction, wrap)
 }
 
 retain : List(Bool), U64 -> [None, At(U64)]
@@ -210,6 +229,19 @@ count_enabled_before = |enabled, index, target, acc| {
     else {
         next_acc = if (List.get(enabled, index) ?? Bool.False) { acc + 1 } else { acc }
         count_enabled_before(enabled, index + 1, target, next_acc)
+    }
+}
+
+step_focus_by : List(Bool), [None, At(U64)], U64, [Next, Previous], Bool -> [None, At(U64)]
+step_focus_by = |enabled, current, remaining, direction, wrap| {
+    if remaining == 0 {
+        current
+    } else {
+        next_cursor = match direction {
+            Next => Focus.move(enabled, current, Next, wrap)
+            Previous => Focus.move(enabled, current, Previous, wrap)
+        }
+        step_focus_by(enabled, next_cursor, remaining - 1, direction, wrap)
     }
 }
 
@@ -261,3 +293,16 @@ expect Focus.ensure_focused([Bool.False, Bool.False], None) == None
 expect Focus.focus_or_first([Bool.False, Bool.True, Bool.True], 2) == At(2)
 expect Focus.focus_or_first([Bool.False, Bool.True, Bool.True], 0) == At(1)
 expect Focus.focus_or_first([Bool.False, Bool.False], 0) == None
+expect Focus.is_first_enabled([Bool.False, Bool.True, Bool.True], At(1)) == Bool.True
+expect Focus.is_first_enabled([Bool.False, Bool.True, Bool.True], At(2)) == Bool.False
+expect Focus.is_first_enabled([Bool.False, Bool.False], None) == Bool.False
+expect Focus.is_last_enabled([Bool.False, Bool.True, Bool.True, Bool.False], At(2)) == Bool.True
+expect Focus.is_last_enabled([Bool.False, Bool.True, Bool.True, Bool.False], At(1)) == Bool.False
+expect Focus.is_last_enabled([Bool.False, Bool.False], None) == Bool.False
+expect Focus.focus_or_last([Bool.False, Bool.True, Bool.True, Bool.False], 1) == At(1)
+expect Focus.focus_or_last([Bool.False, Bool.True, Bool.True, Bool.False], 0) == At(2)
+expect Focus.focus_or_last([Bool.False, Bool.False], 0) == None
+expect Focus.step_by([Bool.True, Bool.False, Bool.True, Bool.True], At(0), 2, Next, Bool.False) == At(3)
+expect Focus.step_by([Bool.True, Bool.False, Bool.True, Bool.True], At(3), 2, Previous, Bool.False) == At(0)
+expect Focus.step_by([Bool.True, Bool.False, Bool.True, Bool.True], At(0), 0, Next, Bool.False) == At(0)
+expect Focus.step_by([Bool.True, Bool.False, Bool.True, Bool.True], At(3), 1, Next, Bool.True) == At(0)

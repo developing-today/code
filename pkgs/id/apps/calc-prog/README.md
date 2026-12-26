@@ -1,12 +1,12 @@
 # Programmer calculator (`calc-prog`)
 
-Second app in the Starter Conformance Library calculator family (#21551). It is a pure (L1) Roc app (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `core/App.roc` with 37 inline `expect` checks) declaring all eight surfaces in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, route `/calc-prog`, and `wasm_bundle = "web/calc-prog-web.wasm"`.
+Second app in the Starter Conformance Library calculator family (#21551). It is a pure (L1) Roc app (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `core/App.roc` with 61 inline `expect` checks) declaring all eight surfaces in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, route `/calc-prog`, and `wasm_bundle = "web/calc-prog-web.wasm"`.
 
 The register is a bit pattern 8, 16, 32 or 64 bits wide. Every operation wraps modulo 2^width, like a fixed-width machine integer. The value is shown in DEC, HEX, OCT and BIN at once, and `signed` reads the same bits as two's complement.
 
 ## Commands
 
-Numbers accept decimal (optionally negative), `0x` hex, `0o` octal and `0b` binary, with `_` separators.
+Numbers accept decimal (optionally negative), `0x` hex, `0o` octal and `0b` binary, with `_` separators. Commands are case-insensitive and accept `[bracketed]` labels and aliases (see Challenge mode).
 
 - `set <n>`: load the register
 - `and <n>`, `or <n>`, `xor <n>`, `not`
@@ -29,3 +29,13 @@ bash web/build.sh
 bash stdio/build.sh
 printf 'width 8\nset 0x81\nrol 1\n' | ./stdio/calc-prog-stdio
 ```
+
+## Challenge mode
+
+`challenge` starts a seeded 5-round campaign over the register (seed 0 keeps the original round 1-5 targets; any other seed shifts every target deterministically, and endless rounds rotate their targets even on seed 0). Winning round 5 completes the campaign and grades it (S at 800+, A 700+, B 550+, C 400+, D 200+, else F; a flawless campaign banks 875); `next` then continues into endless rounds with fewer lives (2 from round 6, 1 from round 11). `next` before any campaign is refused rather than silently starting one.
+
+Use the register freely, then `check` submits it. A wrong check costs one of 3 lives and says what mismatched (width, signedness, value, direct-set taint, or finishing move), with a `DANGER` warning on the last life. A direct `set`/`clear` onto the target does not count — including loading the target bits at a wider width and resizing or flipping away and back — and neither does a no-change move (`or 0`, `add 0`, `shl 0`): the required finishing operation must really construct the target at the target width (a width change clears the recorded finisher), though setting a non-target start recovers. `hint` gives a tiered clue (method, starting value, exact finish; max 3 per round) and each tier costs 25 points from that round's award, so a hint is never free even at score 0: unpaid hint tiers become hint debt that survives `reset` and lose/retry and is deducted from later awards (any amount the 25-point award floor cannot collect stays owed). Winning banks 100 + 25 per remaining life minus hint and debt costs (floor 25). `next` escalates after a win and retries after a loss for -50; `challenge` during a campaign is refused instead of wiping the score, and `reset` restarts the campaign while keeping the width/signed/seed setup (and any hint debt).
+
+The view declares a state-aware verbatim button row for the default-controls deck — `Buttons: [challenge] [help] [reset]` before a campaign, `Buttons: [check] [hint] [help] [reset]` during a round (the hint button disappears once hints are spent), `Buttons: [next] [help] [reset]` after a win/loss/completion — listing only commands that do something right now. The text box and Quake terminal drive the same commands: case, `[brackets]`, a leading `/` and aliases (`submit`, `clue`, `continue`, `again`, `load`, `toggle`, `byteswap`, `clr`, `?`) all canonicalise to the same verbs. Unknown, empty, malformed or argument-misplaced commands are refused with a message naming the problem and change nothing.
+
+Challenge state is in records (round/score/lives/state/hints/grade/hint-debt) and snapshots. Snapshots are additive: legacy snapshots without a seed, and with the old 4-field or 8-field game string, still restore as calculator-plus-challenge, and debt-free game strings encode byte-identically to the 8-field form (hint debt appends a 9th field only when owed); implausible challenge state (round 0, score banked before any win, lives above the round's allowance, campaign-complete off round 5, a finisher with no moves, unknown state) is discarded rather than trusted, with the calculator itself preserved.

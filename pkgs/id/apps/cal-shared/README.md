@@ -10,6 +10,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 - Each writer owns the events they create and grants others one level on their own calendar: `none`, `freebusy`, `details` or `edit`. A viewer sees, per owner, nothing, a busy block, or the event. Conflict reports in the command output and records expose event identifiers only to viewers with detail or edit access and to the owner. Only the owner and people with `edit` can move, rename or delete an owner's event. Grants are read from the merged log, so revoking `edit` also withdraws the edits made under it.
 - `freebusy` prints the viewer's projection as an RFC 5545 `VFREEBUSY`. Overlapping busy blocks are merged, so the output does not reveal how many events sit behind a block.
 - Pure and deterministic (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`). Snapshot and restore carry every replica's log.
+- Arcade challenge mode (`play`/`challenge`): six escalating multiple-choice rounds over grant levels, sync union, Lamport order, conflict heads, free/busy merging, and revocation, with score/streak, lives/tries that shrink as the level rises, staged hints, one-step undo that never refunds spent hints/tries/lives/points, and a win/lose grade (S-F). Challenge prompts are fixed hypotheticals that never name a live event, uid, or title, so a `freebusy`/`none` viewer's campaign leaks nothing the projection would not show; a nonzero init seed rotates each round's options (seed 0 is canonical). The view always carries a state-aware `Buttons:` row whose labels are exactly the typed commands (dead buttons omitted), the HUD and `challenge` records/snapshot key appear only during or after a campaign, junk input is a loud `ERROR:` that changes nothing but `last_msg`, legacy snapshots restore with the challenge off, and challenge snapshots are accepted only inside the reachable score/lives/tries/streak envelope for their level.
 
 ## Manifest Contract (`app.toml`)
 
@@ -22,7 +23,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Build & Verification
 
-- Pure tests (`13` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
+- Pure tests (`20` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `roc test core/main.roc`
 - Build targets:
   - `bash program/build.sh` → `program/cal-shared.wasm`
   - `bash web/build.sh` → `web/cal-shared-web.wasm`
@@ -45,4 +46,17 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `range <YYYY-MM-DD> [days]`
 - `freebusy [viewer]`
 - `conflicts`
-- `quit`
+- `quit` (legacy `BYE cal-shared` while inactive; exits the challenge during/after a campaign)
+- `play`/`challenge`/`restart`, `next`/`again`, `answer <n>` or bare `1`-`4`, `hint`, `undo`, `score` (challenge mode, below)
+- `help` (legacy text while inactive; challenge commands listed during/after a campaign)
+
+## Challenge Mode
+
+Type `play` (or `challenge`) to start six deterministic rounds. Each round asks a multiple-choice question (options `1`-`4`): what a `freebusy` grant reveals, how many ops a two-way sync union holds, which op wins a Lamport-clock tie, what concurrent moves leave in a register, how overlapping busy blocks merge in a `VFREEBUSY`, and what revoking `edit` does to edits made under it. Prompts are fixed hypotheticals, so changing replicas, grants, or viewer mid-campaign never moves the answers, and legacy calendar commands keep working (still grant-filtered, log untouched by the campaign itself) during a campaign.
+
+- `answer <n>` or bare `1`-`4` answers; a right answer banks `(50 + 50*round + 10*streak - 15*hints) * level` points and advances to the harder next round, a wrong answer says only that the option is not correct (no too-low/too-high oracle), costs `10*level` points and the streak, and uses one try. Running out of tries costs one life and retries the round; losing the last life ends the campaign. `DANGER` warnings appear on the last try and/or last life.
+- `hint` gives up to 3 staged hints per round, each shaving `15*level` points off that round's award. `undo` rewinds one answer/hint move's position but never refunds spent hints, tries, lives, or points, and cannot resurrect a won/lost campaign, so probing via undo costs exactly as much as probing without it. `score` shows the HUD and `quit` exits to the legacy surface. Mid-round `play`/`next`/`restart` are refused (no reset farming); starting or restarting never touches replicas, viewer, or range.
+- Escalation: `next` after a win raises the level (cap 5) — lives drop to 2 at level 2 and 1 at level 4, tries per round drop to 2 at level 3, and awards/penalties scale by level; `next` after a loss retries the same level, and `play`/`restart` returns to level 1. A nonzero init seed rotates each round's options so memorised answer positions do not transfer (seed 0 keeps the canonical order and byte-legacy snapshots; a nonzero seed is stored additively in the snapshot).
+- Grades (on `score / level`): `S` ≥1400, `A` ≥1100, `B` ≥800, `C` ≥500, `D` ≥200, otherwise `F` (a perfect no-hint level-1 run scores 1500).
+- Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
+- The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.

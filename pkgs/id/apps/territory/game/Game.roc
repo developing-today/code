@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Key
 import lib.RocGrid
 import lib.RocJson
@@ -14,10 +15,16 @@ import sim.SimSnapshot
 # Upgraded mechanics:
 # - Seeded terrain maps (init(seed >= 2) or SetMap: open|seeded|archipelago|citadel)
 #   with Mountains (#), Gold nodes ($, +2 bonus pts), and Relay Towers (^, reach 2).
-# - Deterministic AI Bots (AddBot greedy|expander|fortress, BotTurn) filling seats A..H.
+# - Deterministic AI Bots (greedy|expander|fortress) filling seats A..H; bots answer
+#   every successful human action (no free-standing bot turn to hand them the board).
 # - Fortify (immune to capture, +1 pt, cap 1 per 3 cells) & Supply-Line Capture
 #   (seize enemy unfortified tile with >= 3 orthogonal friendly neighbors).
-# - Match victory conditions (0 claimable / turn limit / 60% control) & weighted scores.
+# - Match victory conditions (goal score race with bots / 0 claimable / turn limit /
+#   60% control in classic no-goal play), yield, escalating `next` rounds, grades.
+# - Verbatim state-aware `Buttons:` row: every label is a command typed exactly as
+#   shown (text box / terminal / deck), listed only while it is currently valid.
+#   Setup commands (solo/bot/map) lock once land is claimed; reset/next unlock only
+#   after the match ends (yield first to abandon), so a loss cannot be wiped away.
 # - id.run/v1 metadata, RunGraph proposals, pinned_permanent persistence, v2+v1 snapshots.
 
 grid_w : U64
@@ -66,6 +73,12 @@ Model : {
     turn_limit : U64,
     auto_bots : Bool,
     outcome : Str,
+    goal : U64,
+    round : U64,
+    finished : Bool,
+    winner : Str,
+    wins : U64,
+    losses : U64,
 }
 
 Game := {}.{
@@ -98,6 +111,12 @@ init = |seed|
             turn_limit: 0,
             auto_bots: Bool.False,
             outcome: "",
+            goal: 0,
+            round: 1,
+            finished: Bool.False,
+            winner: "",
+            wins: 0,
+            losses: 0,
         }
     } else {
         {
@@ -108,9 +127,15 @@ init = |seed|
             seed: seed,
             map_preset: "seeded",
             turn: 0,
-            turn_limit: 60,
+            turn_limit: 72,
             auto_bots: Bool.False,
             outcome: "map-seeded",
+            goal: 24,
+            round: 1,
+            finished: Bool.False,
+            winner: "",
+            wins: 0,
+            losses: 0,
         }
     }
 
@@ -156,8 +181,9 @@ scatter_terrain = |rng, grid, count, kind|
     } else {
         r1 = SimSnapshot.mix_seed(rng, count * 17 + 5)
         r2 = SimSnapshot.mix_seed(r1, count * 31 + 11)
-        x = r1 % grid_w
-        y = r2 % grid_h
+        # Interior only: spawn borders stay clear of mountains/gold/relays.
+        x = 1 + r1 % (grid_w - 2)
+        y = 1 + r2 % (grid_h - 2)
         cur = RocGrid.get(grid, x, y, terrain_open)
         next_g = if cur == terrain_open { RocGrid.set(grid, x, y, kind) } else { grid }
         scatter_terrain(r2, next_g, count - 1, kind)
@@ -175,15 +201,35 @@ update = |model, pid, ev|
     }
 
 apply_text_or_keys : Model, U64, Str -> Model
-apply_text_or_keys = |model, pid, ev|
-    if ev == "bot-turn" {
-        run_bot_turns(model)
+apply_text_or_keys = |model, pid, raw_ev| {
+    ev = RocText.trim(raw_ev)
+    if ev == "help" {
+        { ..model, outcome: "help" }
+    } else if ev == "next" {
+        next_round(model, pid)
+    } else if ev == "reset" {
+        reset_match(model, pid)
+    } else if is_match_over(model) {
+        # Finished matches are frozen: only help/next/reset above may act.
+        model
+    } else if ev == "yield" {
+        yield_match(model, pid)
+    } else if ev == "solo" {
+        start_solo(model, pid)
+    } else if ev == "bot" {
+        add_bot(model, rotating_personality(model), "")
     } else if ev == "bot add greedy" {
         add_bot(model, "greedy", "")
     } else if ev == "bot add expander" {
         add_bot(model, "expander", "")
     } else if ev == "bot add fortress" {
         add_bot(model, "fortress", "")
+    } else if ev == "bot-turn" {
+        # Bots already answer every successful human action; a free-standing
+        # bot turn would let anyone hand the board to the bots, so refuse it.
+        { ..model, outcome: "refused-bot-turn" }
+    } else if ev == "map" {
+        set_map(model, next_preset(model.map_preset))
     } else if ev == "map open" {
         set_map(model, "open")
     } else if ev == "map seeded" {
@@ -192,24 +238,81 @@ apply_text_or_keys = |model, pid, ev|
         set_map(model, "archipelago")
     } else if ev == "map citadel" {
         set_map(model, "citadel")
-    } else if ev == "solo" {
-        if has_bots(model.seats) { model } else { add_bot(add_bot(model, "greedy", ""), "expander", "") }
     } else if ev == "claim" {
         List.fold(Key.parse(" "), model, |m, key| act_key(m, pid, key))
     } else if ev == "fortify" {
         List.fold(Key.parse("f"), model, |m, key| act_key(m, pid, key))
     } else if ev == "capture" {
         List.fold(Key.parse("c"), model, |m, key| act_key(m, pid, key))
-    } else if ev == "reset" {
-        init(model.seed)
-    } else {
+    } else if is_single_key(ev) or is_escape_key(ev) {
         List.fold(Key.parse(ev), model, |m, key| act_key(m, pid, key))
+    } else {
+        # Junk / multi-word text is an exact no-op: it must not seat a player,
+        # move a cursor (typing "hello" used to walk h/l), or touch the board.
+        model
+    }
+}
+
+is_single_key : Str -> Bool
+is_single_key = |ev|
+    ev == "w" or ev == "a" or ev == "s" or ev == "d"
+    or ev == "h" or ev == "j" or ev == "k" or ev == "l"
+    or ev == "f" or ev == "c" or ev == " "
+
+is_escape_key : Str -> Bool
+is_escape_key = |ev|
+    match List.first(Str.to_utf8(ev)) {
+        Ok(b) => b == 27 and Str.count_utf8_bytes(ev) <= 4
+        Err(_) => Bool.False
+    }
+
+next_preset : Str -> Str
+next_preset = |preset|
+    if preset == "open" {
+        "seeded"
+    } else if preset == "seeded" {
+        "archipelago"
+    } else if preset == "archipelago" {
+        "citadel"
+    } else {
+        "open"
+    }
+
+rotating_personality : Model -> Str
+rotating_personality = |model| {
+    bots = List.len(List.keep_if(model.seats, |seat| seat.is_bot))
+    if bots % 3 == 0 {
+        "greedy"
+    } else if bots % 3 == 1 {
+        "expander"
+    } else {
+        "fortress"
+    }
+}
+
+start_solo : Model, U64 -> Model
+start_solo = |model, pid|
+    if has_bots(model.seats) {
+        model
+    } else if total_claimed(model) > 0 {
+        { ..model, outcome: "refused-setup-locked" }
+    } else {
+        seated = ensure_seat(model, pid)
+        with_bots = add_bot(add_bot(seated, "greedy", ""), "expander", "")
+        {
+            ..with_bots,
+            goal: if with_bots.goal == 0 { 24 } else { with_bots.goal },
+            turn_limit: if with_bots.turn_limit == 0 { 72 } else { with_bots.turn_limit },
+            outcome: "solo",
+        }
     }
 
 apply_json_cmd : Model, U64, RocJson -> Model
 apply_json_cmd = |model, pid, cmd| {
     kind = RocJson.get_string_or(cmd, "kind", "")
-    if kind == "Claim" {
+    if is_match_over(model) and (kind == "Claim" or kind == "Fortify" or kind == "Capture") {
+        model
+    } else if kind == "Claim" {
         match read_coords(cmd) {
             Err(_) => { ..model, outcome: "refused-oob" }
             Ok(pt) => {
@@ -242,16 +345,25 @@ apply_json_cmd = |model, pid, cmd| {
                 }
             }
         }
+    } else if kind == "Help" {
+        { ..model, outcome: "help" }
+    } else if kind == "Next" {
+        next_round(model, pid)
+    } else if kind == "Reset" {
+        reset_match(model, pid)
+    } else if is_match_over(model) {
+        model
+    } else if kind == "Yield" {
+        yield_match(model, pid)
     } else if kind == "AddBot" {
         add_bot(model, RocJson.get_string_or(cmd, "personality", ""), RocJson.get_string_or(cmd, "name", ""))
     } else if kind == "BotTurn" {
-        run_bot_turns(model)
+        { ..model, outcome: "refused-bot-turn" }
     } else if kind == "SetMap" {
         set_map(model, RocJson.get_string_or(cmd, "preset", ""))
-    } else if kind == "Reset" {
-        init(0)
     } else {
-        { ..model, outcome: "refused" }
+        # Unknown JSON kinds are junk: exact no-op, no seat, no outcome churn.
+        model
     }
 }
 
@@ -265,8 +377,12 @@ set_map = |model, raw_preset| {
         }
     if preset == "" {
         { ..model, outcome: "refused" }
+    } else if total_claimed(model) > 0 or is_match_over(model) {
+        # Changing the map mid-match used to wipe the board and erase a loss.
+        { ..model, outcome: "refused-setup-locked" }
     } else {
         use_seed = if model.seed >= 2 { model.seed } else { 2 }
+        classic = preset == "open" and !has_bots(model.seats)
         {
             ..model,
             grid: RocGrid.new(grid_w, grid_h, empty),
@@ -274,7 +390,8 @@ set_map = |model, raw_preset| {
             fortified: [],
             map_preset: preset,
             turn: 0,
-            turn_limit: if preset == "open" and !has_bots(model.seats) { 0 } else { 60 },
+            turn_limit: if classic { 0 } else if model.turn_limit == 0 { 72 } else { model.turn_limit },
+            goal: if classic { 0 } else if model.goal == 0 { 24 } else { model.goal },
             outcome: "map-${preset}",
         }
     }
@@ -286,13 +403,24 @@ add_bot = |model, raw_p, raw_name| {
         if raw_p == "greedy" or raw_p == "expander" or raw_p == "fortress" {
             raw_p
         } else {
-            "greedy"
+            ""
         }
-    if List.len(model.seats) >= max_seats {
+    if personality == "" {
+        { ..model, outcome: "refused" }
+    } else if total_claimed(model) > 0 or is_match_over(model) {
+        # No dropping a fresh bot (first claim anywhere) into a live match.
+        { ..model, outcome: "refused-setup-locked" }
+    } else if List.len(model.seats) >= max_seats {
         { ..model, outcome: "refused-full" }
     } else {
         idx = List.len(model.seats)
-        bot_name = if raw_name == "" { "Bot-${personality}-${(idx + 1).to_str()}" } else { sanitize(raw_name) }
+        wanted = if raw_name == "" { "Bot-${personality}-${(idx + 1).to_str()}" } else { sanitize(raw_name) }
+        bot_name =
+            if wanted == "" or List.any(model.seats, |seat| seat.name == wanted) {
+                "Bot-${personality}-${(idx + 1).to_str()}"
+            } else {
+                wanted
+            }
         seat = {
             mark: mark_for(idx),
             pid: 0,
@@ -307,7 +435,8 @@ add_bot = |model, raw_p, raw_name| {
             ..model,
             seats: List.append(model.seats, seat),
             auto_bots: Bool.True,
-            turn_limit: if model.turn_limit == 0 { 60 } else { model.turn_limit },
+            turn_limit: if model.turn_limit == 0 { 72 } else { model.turn_limit },
+            goal: if model.goal == 0 { 24 } else { model.goal },
             outcome: "bot-added",
         }
     }
@@ -320,9 +449,9 @@ maybe_run_bots : Model -> Model
 maybe_run_bots = |model|
     if model.auto_bots and has_bots(model.seats) and !is_match_over(model)
         and (model.outcome == "claimed" or model.outcome == "fortified" or model.outcome == "captured") {
-        run_bot_turns(model)
+        finish_if_over(run_bot_turns(model))
     } else {
-        model
+        finish_if_over(model)
     }
 
 run_bot_turns : Model -> Model
@@ -340,7 +469,6 @@ run_bot_turns = |model|
 
 bot_step : Model, Seat -> Model
 bot_step = |model, seat| {
-    # Fortress bots fortify when under cap and have a strong unfortified cell
     owned = RocGrid.count(model.grid, seat.mark)
     fort_owned = count_fortified_for(model, seat.mark)
     if seat.personality == "fortress" and owned >= 3 and fort_owned * 3 < owned {
@@ -413,8 +541,7 @@ best_claim_cell = |model, seat| {
                 } else {
                     10 + friend_n * 10 + t_bonus
                 }
-            # Deterministic tie-break using seed + cell index
-            tie = (SimSnapshot.mix_seed(model.seed + model.turn, pt.y * grid_w + pt.x) % 5) + 1
+            tie = (SimSnapshot.mix_seed(model.seed + model.turn + model.round * 131 + Str.count_utf8_bytes(seat.personality), pt.y * grid_w + pt.x) % 5) + 1
             sc = base_sc + tie
             if sc > acc.score { { best: Found(pt), score: sc } } else { acc }
         }
@@ -474,7 +601,12 @@ join = |model, pid, name|
             Err(_) =>
                 match find_seat(model.seats, |seat| !seat.online and !seat.is_bot and seat.name == shown) {
                     Ok(seat) => set_seat(model, { ..seat, pid: pid, online: Bool.True })
-                    Err(_) => add_seat(model, pid, shown)
+                    Err(_) =>
+                        if List.any(model.seats, |seat| seat.name == shown) {
+                            add_seat(model, pid, "${shown}-${(List.len(model.seats) + 1).to_str()}")
+                        } else {
+                            add_seat(model, pid, shown)
+                        }
                 }
         }
     }
@@ -691,29 +823,208 @@ claimable_free = |model|
 total_claimed : Model -> U64
 total_claimed = |model| claimable_total(model) - claimable_free(model)
 
-is_match_over : Model -> Bool
-is_match_over = |model| {
+natural_over : Model -> Bool
+natural_over = |model| {
     free = claimable_free(model)
     tot = claimable_total(model)
     claimed = total_claimed(model)
     dominance =
         List.len(model.seats) >= 2
         and claimed >= 10
-        and List.any(model.seats, |s| RocGrid.count(model.grid, s.mark) * 100 >= tot * 60)
-    free == 0 or (model.turn_limit > 0 and model.turn >= model.turn_limit) or dominance
+        and List.any(model.seats, |seat| RocGrid.count(model.grid, seat.mark) * 100 >= tot * 60)
+    goal_hit =
+        model.goal > 0
+        and List.any(model.seats, |seat| seat_score(model, seat.mark) >= model.goal)
+    goal_hit or free == 0 or (model.turn_limit > 0 and model.turn >= model.turn_limit) or dominance
 }
+
+is_match_over : Model -> Bool
+is_match_over = |model| model.finished or natural_over(model)
 
 leader_info : Model -> { name : Str, cells : U64, score : U64 }
 leader_info = |model|
-    List.fold(model.seats, { name: "none", cells: 0, score: 0 }, |acc, s| {
-        sc = seat_score(model, s.mark)
-        c = RocGrid.count(model.grid, s.mark)
+    List.fold(model.seats, { name: "none", cells: 0, score: 0 }, |acc, seat| {
+        sc = seat_score(model, seat.mark)
+        c = RocGrid.count(model.grid, seat.mark)
         if sc > acc.score or (sc == acc.score and c > acc.cells) {
-            { name: s.name, cells: c, score: sc }
+            { name: seat.name, cells: c, score: sc }
         } else {
             acc
         }
     })
+
+# Unique top scorer by (score, cells); an exact tie at the top is a draw,
+# not a win for whichever seat happens to sit first.
+winner_name : Model -> Str
+winner_name = |model| {
+    leader = leader_info(model)
+    tied = List.len(List.keep_if(model.seats, |seat|
+        seat_score(model, seat.mark) == leader.score
+        and RocGrid.count(model.grid, seat.mark) == leader.cells))
+    if leader.name == "none" or leader.score == 0 or tied != 1 {
+        "draw"
+    } else {
+        leader.name
+    }
+}
+
+best_human_score : Model -> U64
+best_human_score = |model|
+    List.fold(model.seats, 0, |acc, seat|
+        if !seat.is_bot and seat_score(model, seat.mark) > acc { seat_score(model, seat.mark) } else { acc })
+
+grade_for : Model -> Str
+grade_for = |model| {
+    target = if model.goal > 0 { model.goal } else { 40 }
+    best = best_human_score(model)
+    if best >= target {
+        "S"
+    } else if best * 4 >= target * 3 {
+        "A"
+    } else if best * 2 >= target {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+match_limit : U64, U64 -> U64
+match_limit = |goal, seat_count|
+    if goal == 0 {
+        0
+    } else if seat_count < 3 {
+        goal * 3
+    } else {
+        goal * seat_count
+    }
+
+# Record the result exactly once, when play first crosses an ending line.
+finish_if_over : Model -> Model
+finish_if_over = |model|
+    if model.finished or !natural_over(model) {
+        model
+    } else {
+        winner = winner_name(model)
+        winner_is_bot = List.any(model.seats, |seat| seat.is_bot and seat.name == winner)
+        {
+            ..model,
+            finished: Bool.True,
+            winner: winner,
+            wins: if winner != "draw" and !winner_is_bot { model.wins + 1 } else { model.wins },
+            losses: if winner_is_bot { model.losses + 1 } else { model.losses },
+        }
+    }
+
+can_control : Model, U64 -> Bool
+can_control = |model, pid|
+    !List.any(model.seats, |seat| !seat.is_bot)
+    or List.any(model.seats, |seat| !seat.is_bot and seat.online and seat.pid == pid)
+
+yield_match : Model, U64 -> Model
+yield_match = |model, pid|
+    if !can_control(model, pid) {
+        { ..model, outcome: "refused-spectator" }
+    } else if total_claimed(model) == 0 {
+        { ..model, outcome: "refused-yield" }
+    } else {
+        others = List.keep_if(model.seats, |seat| seat.is_bot or seat.pid != pid)
+        winner = winner_name({ ..model, seats: others })
+        {
+            ..model,
+            finished: Bool.True,
+            winner: winner,
+            losses: model.losses + 1,
+            outcome: "yielded",
+        }
+    }
+
+stagger_seats : List(Seat) -> List(Seat)
+stagger_seats = |seats|
+    List.fold(seats, [], |acc, seat| {
+        idx = List.len(acc)
+        List.append(acc, { ..seat, x: (idx * 2) % grid_w, y: 0 })
+    })
+
+rotate_personality : Str -> Str
+rotate_personality = |personality|
+    if personality == "greedy" {
+        "expander"
+    } else if personality == "expander" {
+        "fortress"
+    } else if personality == "fortress" {
+        "greedy"
+    } else {
+        personality
+    }
+
+# Restart the same round (same map/seed/goal/seats). Only after the match
+# ends, so the recorded win/loss already stands and cannot be farmed away.
+reset_match : Model, U64 -> Model
+reset_match = |model, pid|
+    if !can_control(model, pid) {
+        { ..model, outcome: "refused-spectator" }
+    } else if !is_match_over(model) {
+        { ..model, outcome: "refused-reset" }
+    } else {
+        use_seed = if model.seed >= 2 { model.seed } else { 2 }
+        {
+            ..model,
+            grid: RocGrid.new(grid_w, grid_h, empty),
+            terrain: build_terrain(model.map_preset, use_seed),
+            fortified: [],
+            seats: stagger_seats(model.seats),
+            turn: 0,
+            finished: Bool.False,
+            winner: "",
+            outcome: "reset",
+        }
+    }
+
+# Escalating next round: derived seed (not the memorised map), rotated map
+# preset and bot personalities, higher goal, tighter relative turn budget.
+next_round : Model, U64 -> Model
+next_round = |model, pid|
+    if !can_control(model, pid) {
+        { ..model, outcome: "refused-spectator" }
+    } else if !is_match_over(model) {
+        { ..model, outcome: "refused-next" }
+    } else {
+        round2 = model.round + 1
+        mixed = SimSnapshot.mix_seed(model.seed + round2 * 101, 7919)
+        seed2 = if mixed >= 2 { mixed } else { mixed + 2 }
+        preset2 = next_preset(model.map_preset)
+        classic = preset2 == "open" and !has_bots(model.seats)
+        goal2 =
+            if classic {
+                0
+            } else if model.goal == 0 {
+                24
+            } else if model.goal + 2 > 32 {
+                32
+            } else {
+                model.goal + 2
+            }
+        rotated = List.map(model.seats, |seat|
+            if seat.is_bot { { ..seat, personality: rotate_personality(seat.personality) } } else { seat })
+        seats2 = stagger_seats(rotated)
+        {
+            ..model,
+            grid: RocGrid.new(grid_w, grid_h, empty),
+            terrain: build_terrain(preset2, seed2),
+            fortified: [],
+            seats: seats2,
+            seed: seed2,
+            map_preset: preset2,
+            turn: 0,
+            turn_limit: match_limit(goal2, List.len(seats2)),
+            goal: goal2,
+            round: round2,
+            finished: Bool.False,
+            winner: "",
+            outcome: "next",
+        }
+    }
+
 
 # --- view ------------------------------------------------------------------
 
@@ -723,14 +1034,194 @@ view = |model| {
     edge = [{ text: Screen.box_edge(18, "territory"), style: plain }]
     bottom = [{ text: Screen.box_edge(18, ""), style: plain }]
     grid_rows = List.map(row_indices, |y| grid_row(model, y))
-    free = claimable_free(model)
-    leader = leader_info(model)
-    goal = if is_match_over(model) { "WIN ${leader.name} ${leader.score.to_str()}pt [Reset]" } else if List.is_empty(model.seats) { "[Solo] bots - claim land!" } else { "free=${free.to_str()} t=${model.turn.to_str()} lead=${leader.name} ${leader.score.to_str()}pt" }
-    status = [[{ text: goal, style: plain }], [{ text: "[<][^][v][>] WASD/hjkl move", style: plain }], [{ text: "[Claim][Fortify][Capture]", style: plain }]]
+    status = [
+        [{ text: goal_line(model), style: plain }],
+        [{ text: danger_line(model), style: plain }],
+        [{ text: feedback_line(model), style: plain }],
+        [{ text: buttons_line(model), style: plain }],
+    ]
+    help_rows =
+        if model.outcome == "help" {
+            [
+                [{ text: "^ relay reach 2, # mountain blocked.", style: plain }],
+                [{ text: "Surround enemy x3 to capture; fortify 1/3.", style: plain }],
+                [{ text: "Yield = loss. Next/reset after match end.", style: plain }],
+            ]
+        } else {
+            []
+        }
     scores = List.map(model.seats, |seat| [{ text: seat_line(model, seat), style: mark_style(seat.mark) }])
-    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom], List.concat(status, scores)))
-    Screen.render_rows_json(28, 20, rows)
+    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom], List.concat(status, List.concat(help_rows, scores))))
+    Screen.render_rows_json(44, 24, rows)
 }
+
+goal_line : Model -> Str
+goal_line = |model|
+    if is_match_over(model) {
+        winner = if model.winner == "" { winner_name(model) } else { model.winner }
+        if winner == "draw" {
+            "DRAW grade ${grade_for(model)} W${model.wins.to_str()}-L${model.losses.to_str()} round ${model.round.to_str()}"
+        } else if List.any(model.seats, |seat| seat.is_bot and seat.name == winner) {
+            "LOSE ${Screen.fit(winner, 12).text} wins grade ${grade_for(model)} W${model.wins.to_str()}-L${model.losses.to_str()}"
+        } else {
+            "WIN ${Screen.fit(winner, 12).text} grade ${grade_for(model)} W${model.wins.to_str()}-L${model.losses.to_str()}"
+        }
+    } else if List.is_empty(model.seats) {
+        "GOAL: Solo vs 2 bots, first to 24pt"
+    } else if model.goal > 0 {
+        "GOAL: first to ${model.goal.to_str()}pt round ${model.round.to_str()} (gold +2, fort +1)"
+    } else {
+        "GOAL: claim 60% of land or fill the board"
+    }
+
+danger_line : Model -> Str
+danger_line = |model| {
+    leader = leader_info(model)
+    free = claimable_free(model)
+    turns_left =
+        if model.turn_limit > 0 and model.turn_limit > model.turn {
+            ", ${(model.turn_limit - model.turn).to_str()} turns left"
+        } else if model.turn_limit > 0 {
+            ", no turns left"
+        } else {
+            ""
+        }
+    if is_match_over(model) {
+        "DANGER: match over; next or reset"
+    } else if leader.name == "none" {
+        "DANGER: ${free.to_str()} free cells${turns_left}"
+    } else if model.goal > 0 and leader.score < model.goal {
+        "DANGER: ${Screen.fit(leader.name, 12).text} ${leader.score.to_str()}pt, ${(model.goal - leader.score).to_str()} to goal${turns_left}"
+    } else {
+        "DANGER: ${Screen.fit(leader.name, 12).text} leads ${leader.score.to_str()}pt, ${free.to_str()} free${turns_left}"
+    }
+}
+
+feedback_line : Model -> Str
+feedback_line = |model|
+    if model.outcome == "help" {
+        "w/a/s/d move, claim beside your land; $ +2."
+    } else if model.outcome == "claimed" {
+        "Claimed a cell."
+    } else if model.outcome == "fortified" {
+        "Fortified: immune to capture, +1pt."
+    } else if model.outcome == "captured" {
+        "Captured an enemy cell."
+    } else if model.outcome == "refused-nonadjacent" {
+        "Refused: claim beside land / near relay."
+    } else if model.outcome == "refused-occupied" {
+        "Refused: occupied; capture needs 3 neighbours."
+    } else if model.outcome == "refused-mountain" {
+        "Refused: mountains cannot be claimed."
+    } else if model.outcome == "refused-not-owned" {
+        "Refused: fortify only your own land."
+    } else if model.outcome == "refused-fortify-cap" {
+        "Refused: fortify cap is 1 per 3 cells owned."
+    } else if model.outcome == "refused-already-fortified" {
+        "Refused: already fortified."
+    } else if model.outcome == "refused-not-enemy" {
+        "Refused: capture only enemy land."
+    } else if model.outcome == "refused-fortified" {
+        "Refused: fortified land cannot be captured."
+    } else if model.outcome == "refused-surround" {
+        "Refused: capture needs 3 friendly neighbours."
+    } else if model.outcome == "refused-setup-locked" {
+        "Refused: setup locked once land is claimed."
+    } else if model.outcome == "refused-bot-turn" {
+        "Refused: bots answer your successful moves."
+    } else if model.outcome == "refused-reset" {
+        "Refused: reset after match (yield first)."
+    } else if model.outcome == "refused-next" {
+        "Refused: next unlocks after the match ends."
+    } else if model.outcome == "refused-yield" {
+        "Refused: claim land before yielding."
+    } else if model.outcome == "refused-spectator" {
+        "Refused: spectators cannot do that."
+    } else if model.outcome == "refused-full" {
+        "Refused: all 8 seats are taken."
+    } else if model.outcome == "refused-oob" {
+        "Refused: outside the board."
+    } else if model.outcome == "solo" {
+        "Solo started: you plus 2 bots. Claim land!"
+    } else if model.outcome == "bot-added" {
+        "Bot added. Claim land to start."
+    } else if model.outcome == "yielded" {
+        "You yielded."
+    } else if model.outcome == "next" {
+        "Round ${model.round.to_str()}: new map, goal ${model.goal.to_str()}pt."
+    } else if model.outcome == "reset" {
+        "Same round restarted. Claim land!"
+    } else if Str.starts_with(model.outcome, "map-") {
+        "Map: ${model.map_preset}. Claim land!"
+    } else if List.is_empty(model.seats) {
+        "Type solo, or claim to take a seat."
+    } else {
+        "Claim land beside your territory."
+    }
+
+# The action that is legal at the first online human's cursor right now,
+# or "" when none is (the player must move first).
+legal_action : Model, Seat -> Str
+legal_action = |model, seat| {
+    owner = RocGrid.get(model.grid, seat.x, seat.y, empty)
+    idx = seat.y * grid_w + seat.x
+    if owner == empty {
+        if RocGrid.get(model.terrain, seat.x, seat.y, terrain_open) != terrain_mountain
+            and (RocGrid.count(model.grid, seat.mark) == 0 or can_reach(model, seat.mark, seat.x, seat.y)) {
+            "claim"
+        } else {
+            ""
+        }
+    } else if owner == seat.mark {
+        owned = RocGrid.count(model.grid, seat.mark)
+        if !has_u64(model.fortified, idx) and (count_fortified_for(model, seat.mark) + 1) * 3 <= owned {
+            "fortify"
+        } else {
+            ""
+        }
+    } else if !has_u64(model.fortified, idx) and friendly_neighbors4(model.grid, seat.mark, seat.x, seat.y) >= 3 {
+        "capture"
+    } else {
+        ""
+    }
+}
+
+# Verbatim, state-aware buttons: each label is typed exactly as shown and
+# is listed only while valid. Setup (solo/bot/map) before first claim;
+# action + in-bounds moves + yield during play; next/reset after the end.
+buttons_line : Model -> Str
+buttons_line = |model| {
+    cmds =
+        if is_match_over(model) {
+            ["next", "reset", "help"]
+        } else {
+            setup =
+                if total_claimed(model) > 0 {
+                    []
+                } else {
+                    solo_cmd = if has_bots(model.seats) { [] } else { ["solo"] }
+                    bot_cmd = if List.len(model.seats) < max_seats { ["bot"] } else { [] }
+                    List.concat(solo_cmd, List.concat(bot_cmd, ["map"]))
+                }
+            play =
+                match find_seat(model.seats, |seat| seat.online and !seat.is_bot) {
+                    Err(_) => []
+                    Ok(seat) => {
+                        action = legal_action(model, seat)
+                        action_cmd = if action == "" { [] } else { [action] }
+                        up = if seat.y > 0 { ["w"] } else { [] }
+                        left = if seat.x > 0 { ["a"] } else { [] }
+                        down = if seat.y + 1 < grid_h { ["s"] } else { [] }
+                        right = if seat.x + 1 < grid_w { ["d"] } else { [] }
+                        yield_cmd = if total_claimed(model) > 0 { ["yield"] } else { [] }
+                        List.concat(action_cmd, List.concat(up, List.concat(left, List.concat(down, List.concat(right, yield_cmd)))))
+                    }
+                }
+            List.concat(setup, List.concat(play, ["help"]))
+        }
+    "Buttons: ${Str.join_with(cmds, "|")}"
+}
+
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
@@ -750,10 +1241,10 @@ style_runs = |bytes| {
         if List.is_empty(acc.run) or same_style(style, acc.style) {
             { runs: acc.runs, run: List.append(acc.run, b), style: style }
         } else {
-            { runs: List.append(acc.runs, { text: bytes_to_str(acc.run), style: acc.style }), run: [b], style: style }
+            { runs: List.append(acc.runs, { text: RocText.text_of(acc.run), style: acc.style }), run: [b], style: style }
         }
     })
-    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: bytes_to_str(done.run), style: done.style }) }
+    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: RocText.text_of(done.run), style: done.style }) }
 }
 
 same_style : { fg : U8, bg : U8, bold : Bool }, { fg : U8, bg : U8, bold : Bool } -> Bool
@@ -783,7 +1274,7 @@ seat_line : Model, Seat -> Str
 seat_line = |model, seat| {
     status = if seat.is_bot { "bot" } else if seat.online { "on" } else { "away" }
     short_name = Screen.fit(seat.name, 10).text
-    "${bytes_to_str([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
+    "${RocText.text_of([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
 }
 
 # --- records, wants, snapshot ----------------------------------------------
@@ -796,8 +1287,19 @@ state_hash_hex = |model| {
         model.turn_limit,
         List.len(model.seats),
         List.len(model.fortified),
+        model.goal,
+        model.round,
+        model.wins,
+        model.losses,
+        if model.finished { 1 } else { 0 },
         SimSnapshot.fnv1a64(RocGrid.bytes(model.grid)),
         SimSnapshot.fnv1a64(RocGrid.bytes(model.terrain)),
+        SimSnapshot.fnv1a64(Str.to_utf8(model.winner)),
+        SimSnapshot.fnv1a64(Str.to_utf8(Str.join_with(List.map(model.seats, |seat| seat.name), ","))),
+        SimSnapshot.fnv1a64(Str.to_utf8(model.map_preset)),
+        SimSnapshot.checksum_u64s(model.fortified),
+        SimSnapshot.checksum_u64s(List.map(model.seats, |seat| seat.pid)),
+        SimSnapshot.checksum_u64s(List.map(model.seats, |seat| seat.x * grid_w + seat.y)),
     ]
     SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
 }
@@ -810,7 +1312,7 @@ graph_proposal_json = |model| {
         match RunGraph.plan_leaderboard_entry({
             app_id: "territory",
             run_id: run_id,
-            player_id: if leader.name == "none" { "draw" } else { leader.name },
+            player_id: if model.winner == "" { winner_name(model) } else { model.winner },
             cohort: model.map_preset,
             score: leader.score,
             metric: "weighted_territory",
@@ -847,16 +1349,18 @@ u64_list_str = |xs| "[${Str.join_with(List.map(xs, |n| n.to_str()), ",")}]"
 
 records : Model -> Str
 records = |model| {
-    grid_str = bytes_to_str(RocGrid.bytes(model.grid))
-    terrain_str = bytes_to_str(RocGrid.bytes(model.terrain))
+    grid_str = RocText.text_of(RocGrid.bytes(model.grid))
+    terrain_str = RocText.text_of(RocGrid.bytes(model.terrain))
     seats_s = "[${Str.join_with(List.map(model.seats, |s| seat_record_str(model, s)), ",")}]"
     players_s = "[${Str.join_with(List.map(model.seats, |s| encode_str(s.name)), ",")}]"
     leader = leader_info(model)
     free = claimable_free(model)
     over = is_match_over(model)
-    res_outcome = if over { leader.name } else { "in_progress" }
+    winner = if model.winner == "" { winner_name(model) } else { model.winner }
+    res_outcome = if over { winner } else { "in_progress" }
+    winner_is_human = over and winner != "draw" and List.any(model.seats, |seat| !seat.is_bot and seat.name == winner)
     milestone = over or (model.turn > 0 and model.turn % 10 == 0)
-    summary = "Territory (${model.map_preset}): ${List.len(model.seats).to_str()} seats, ${free.to_str()} free cells"
+    summary = "Territory (${model.map_preset}) round ${model.round.to_str()}: ${List.len(model.seats).to_str()} seats, ${free.to_str()} free cells"
     Str.join_with([
         "{\"width\":${grid_w.to_str()}",
         "\"height\":${grid_h.to_str()}",
@@ -872,18 +1376,24 @@ records = |model| {
         "\"turn\":${model.turn.to_str()}",
         "\"turn_limit\":${model.turn_limit.to_str()}",
         "\"match_over\":${bool_str(over)}",
+        "\"goal\":${model.goal.to_str()}",
+        "\"round\":${model.round.to_str()}",
+        "\"winner\":${encode_str(if over { winner } else { "" })}",
+        "\"grade\":\"${grade_for(model)}\"",
+        "\"wins\":${model.wins.to_str()}",
+        "\"losses\":${model.losses.to_str()}",
         "\"persistence_hint\":\"pinned_permanent\"",
         "\"autosave_milestone\":${bool_str(milestone)}",
         "\"state_hash\":\"${state_hash_hex(model)}\"",
         "\"graph_proposal\":${encode_str(graph_proposal_json(model))}",
-        "\"app_result\":{\"app_id\":\"territory\",\"result_kind\":\"match\",\"players\":${players_s},\"score\":${leader.score.to_str()},\"outcome\":${encode_str(res_outcome)},\"leaderboard_eligible\":true,\"summary\":${encode_str(summary)}}}",
+        "\"app_result\":{\"app_id\":\"territory\",\"result_kind\":\"match\",\"players\":${players_s},\"score\":${leader.score.to_str()},\"outcome\":${encode_str(res_outcome)},\"leaderboard_eligible\":${bool_str(winner_is_human)},\"summary\":${encode_str(summary)}}}",
     ], ",")
 }
 
 seat_record_str : Model, Seat -> Str
 seat_record_str = |model, seat|
     Str.join_with([
-        "{\"mark\":${encode_str(bytes_to_str([seat.mark]))}",
+        "{\"mark\":${encode_str(RocText.text_of([seat.mark]))}",
         "\"name\":${encode_str(seat.name)}",
         "\"cells\":${RocGrid.count(model.grid, seat.mark).to_str()}",
         "\"score\":${seat_score(model, seat.mark).to_str()}",
@@ -908,10 +1418,17 @@ snapshot = |model| {
         "\"turn\":${model.turn.to_str()}",
         "\"turn_limit\":${model.turn_limit.to_str()}",
         "\"auto_bots\":${bool_str(model.auto_bots)}",
-        "\"grid\":${encode_str(bytes_to_str(RocGrid.bytes(model.grid)))}",
-        "\"terrain\":${encode_str(bytes_to_str(RocGrid.bytes(model.terrain)))}",
+        "\"grid\":${encode_str(RocText.text_of(RocGrid.bytes(model.grid)))}",
+        "\"terrain\":${encode_str(RocText.text_of(RocGrid.bytes(model.terrain)))}",
         "\"fortified\":${u64_list_str(model.fortified)}",
         "\"outcome\":${encode_str(model.outcome)}",
+        "\"goal\":${model.goal.to_str()}",
+        "\"round\":${model.round.to_str()}",
+        "\"finished\":${bool_str(model.finished)}",
+        "\"winner\":${encode_str(model.winner)}",
+        "\"wins\":${model.wins.to_str()}",
+        "\"losses\":${model.losses.to_str()}",
+        "\"check\":\"${state_hash_hex(model)}\"",
         "\"seats\":${seats_s}}",
     ], ",")
 }
@@ -929,6 +1446,12 @@ seat_snap_str = |seat|
         "\"personality\":\"${seat.personality}\"}",
     ], ",")
 
+# Legacy v1/v2 snapshots (no goal/round/check fields) still restore with
+# defaults. Everything is re-sanitised to game invariants -- grid bytes only
+# for seats that exist, terrain bytes whitelisted with a mountain cap,
+# fortifications deduped/owned/within cap, unique pids and names, clamped
+# counters, whitelisted outcome/winner -- and when the additive `check`
+# checksum is present it must match, or the snapshot is rejected whole.
 restore : Str -> Model
 restore = |text|
     if Str.count_utf8_bytes(text) > 65536 {
@@ -941,30 +1464,6 @@ restore = |text|
                 if ver != 1 and ver != 2 {
                     init(0)
                 } else {
-                    raw_grid = RocJson.get_string_or(doc, "grid", "")
-                    grid_bytes = Str.to_utf8(raw_grid)
-                    board =
-                        if List.len(grid_bytes) == grid_w * grid_h {
-                            RocGrid.from_cells(grid_w, grid_h, grid_bytes, empty)
-                        } else {
-                            RocGrid.new(grid_w, grid_h, empty)
-                        }
-                    raw_terrain = RocJson.get_string_or(doc, "terrain", "")
-                    terrain_bytes = Str.to_utf8(raw_terrain)
-                    terrain =
-                        if List.len(terrain_bytes) == grid_w * grid_h {
-                            RocGrid.from_cells(grid_w, grid_h, terrain_bytes, terrain_open)
-                        } else {
-                            RocGrid.new(grid_w, grid_h, terrain_open)
-                        }
-                    forts = List.keep_if(
-                        List.map(RocJson.get_array_or(doc, "fortified", []), |item|
-                            match RocJson.as_number(item) {
-                                Ok(s) => U64.from_str(s) ?? 999
-                                Err(_) => 999
-                            }),
-                        |i| i < grid_w * grid_h,
-                    )
                     seats = List.fold(RocJson.get_array_or(doc, "seats", []), [], |acc, item|
                         if List.len(acc) < max_seats {
                             idx = List.len(acc)
@@ -978,19 +1477,99 @@ restore = |text|
                                 } else {
                                     ""
                                 }
+                            raw_pid = RocJson.get_number_u64_or(item, "pid", 0)
+                            pid =
+                                if is_bot or List.any(acc, |seat| !seat.is_bot and seat.pid == raw_pid and raw_pid != 0) {
+                                    0
+                                } else {
+                                    raw_pid
+                                }
+                            wanted = sanitize(RocJson.get_string_or(item, "name", ""))
+                            base_name =
+                                if wanted != "" {
+                                    wanted
+                                } else if is_bot {
+                                    "Bot-${pers}-${(idx + 1).to_str()}"
+                                } else if pid != 0 {
+                                    "p${pid.to_str()}"
+                                } else {
+                                    "away-${(idx + 1).to_str()}"
+                                }
+                            name =
+                                if List.any(acc, |seat| seat.name == base_name) {
+                                    "${base_name}-${RocText.text_of([mark_for(idx)])}"
+                                } else {
+                                    base_name
+                                }
                             List.append(acc, {
                                 mark: mark_for(idx),
-                                pid: RocJson.get_number_u64_or(item, "pid", 0),
-                                name: sanitize(RocJson.get_string_or(item, "name", "")),
+                                pid: pid,
+                                name: name,
                                 x: clamp(RocJson.get_number_u64_or(item, "x", 0), 0, grid_w - 1),
                                 y: clamp(RocJson.get_number_u64_or(item, "y", 0), 0, grid_h - 1),
-                                online: RocJson.get_bool_or(item, "online", Bool.False),
+                                online: RocJson.get_bool_or(item, "online", Bool.False) and (is_bot or pid != 0),
                                 is_bot: is_bot,
                                 personality: pers,
                             })
                         } else {
                             acc
                         })
+                    seat_count = List.len(seats)
+                    raw_grid = RocJson.get_string_or(doc, "grid", "")
+                    grid_bytes = Str.to_utf8(raw_grid)
+                    clean_grid =
+                        if List.len(grid_bytes) == grid_w * grid_h {
+                            List.map(grid_bytes, |b|
+                                if b == empty or (b >= 65 and b < 65 + seat_count.to_u8_wrap()) { b } else { empty })
+                        } else {
+                            List.map(row_indices, |_y| empty)
+                        }
+                    board =
+                        if List.len(grid_bytes) == grid_w * grid_h {
+                            RocGrid.from_cells(grid_w, grid_h, clean_grid, empty)
+                        } else {
+                            RocGrid.new(grid_w, grid_h, empty)
+                        }
+                    raw_terrain = RocJson.get_string_or(doc, "terrain", "")
+                    terrain_bytes = Str.to_utf8(raw_terrain)
+                    clean_terrain =
+                        if List.len(terrain_bytes) == grid_w * grid_h {
+                            List.fold(terrain_bytes, { bytes: [], mountains: 0 }, |acc, b|
+                                if b == terrain_mountain and acc.mountains < 24 {
+                                    { bytes: List.append(acc.bytes, b), mountains: acc.mountains + 1 }
+                                } else if b == terrain_gold or b == terrain_relay or b == terrain_open {
+                                    { bytes: List.append(acc.bytes, b), mountains: acc.mountains }
+                                } else {
+                                    { bytes: List.append(acc.bytes, terrain_open), mountains: acc.mountains }
+                                }).bytes
+                        } else {
+                            []
+                        }
+                    terrain =
+                        if List.len(terrain_bytes) == grid_w * grid_h {
+                            RocGrid.from_cells(grid_w, grid_h, clean_terrain, terrain_open)
+                        } else {
+                            RocGrid.new(grid_w, grid_h, terrain_open)
+                        }
+                    raw_forts = List.keep_if(
+                        List.map(RocJson.get_array_or(doc, "fortified", []), |item|
+                            match RocJson.as_number(item) {
+                                Ok(num) => U64.from_str(num) ?? 999
+                                Err(_) => 999
+                            }),
+                        |i| i < grid_w * grid_h,
+                    )
+                    forts = List.fold(raw_forts, [], |acc, idx| {
+                        owner = RocGrid.get(board, idx % grid_w, idx // grid_w, empty)
+                        owned = if owner == empty { 0 } else { RocGrid.count(board, owner) }
+                        already = List.len(List.keep_if(acc, |other|
+                            RocGrid.get(board, other % grid_w, other // grid_w, empty) == owner))
+                        if owner != empty and !has_u64(acc, idx) and already * 3 + 3 <= owned {
+                            List.append(acc, idx)
+                        } else {
+                            acc
+                        }
+                    })
                     raw_preset = RocJson.get_string_or(doc, "map_preset", "")
                     preset =
                         if raw_preset == "seeded" or raw_preset == "archipelago" or raw_preset == "citadel" {
@@ -998,17 +1577,53 @@ restore = |text|
                         } else {
                             "open"
                         }
-                    {
+                    raw_goal = RocJson.get_number_u64_or(doc, "goal", 0)
+                    raw_round = RocJson.get_number_u64_or(doc, "round", 1)
+                    raw_limit = clamp(RocJson.get_number_u64_or(doc, "turn_limit", 0), 0, 10000)
+                    raw_turn = clamp(RocJson.get_number_u64_or(doc, "turn", 0), 0, 100000)
+                    finished = RocJson.get_bool_or(doc, "finished", Bool.False)
+                    raw_winner = sanitize(RocJson.get_string_or(doc, "winner", ""))
+                    winner =
+                        if raw_winner == "draw" or List.any(seats, |seat| seat.name == raw_winner) {
+                            raw_winner
+                        } else if finished {
+                            "draw"
+                        } else {
+                            ""
+                        }
+                    raw_outcome = RocJson.get_string_or(doc, "outcome", "")
+                    outcome =
+                        if List.any(
+                            ["", "claimed", "fortified", "captured", "bot-added", "solo", "help", "yielded", "next", "reset", "map-open", "map-seeded", "map-archipelago", "map-citadel"],
+                            |known| known == raw_outcome,
+                        ) or Str.starts_with(raw_outcome, "refused-") {
+                            raw_outcome
+                        } else {
+                            ""
+                        }
+                    restored = {
                         grid: board,
                         terrain: terrain,
                         fortified: forts,
                         seats: seats,
                         seed: RocJson.get_number_u64_or(doc, "seed", 0),
                         map_preset: preset,
-                        turn: RocJson.get_number_u64_or(doc, "turn", 0),
-                        turn_limit: RocJson.get_number_u64_or(doc, "turn_limit", 0),
-                        auto_bots: RocJson.get_bool_or(doc, "auto_bots", Bool.False),
-                        outcome: RocJson.get_string_or(doc, "outcome", ""),
+                        turn: if raw_limit > 0 and raw_turn > raw_limit { raw_limit } else { raw_turn },
+                        turn_limit: raw_limit,
+                        auto_bots: RocJson.get_bool_or(doc, "auto_bots", Bool.False) and has_bots(seats),
+                        outcome: outcome,
+                        goal: if raw_goal == 0 { 0 } else { clamp(raw_goal, 8, 64) },
+                        round: clamp(raw_round, 1, 99),
+                        finished: finished,
+                        winner: winner,
+                        wins: clamp(RocJson.get_number_u64_or(doc, "wins", 0), 0, 10000),
+                        losses: clamp(RocJson.get_number_u64_or(doc, "losses", 0), 0, 10000),
+                    }
+                    check = RocJson.get_string_or(doc, "check", "")
+                    if check != "" and check != state_hash_hex(restored) {
+                        init(0)
+                    } else {
+                        restored
                     }
                 }
             }
@@ -1088,13 +1703,6 @@ style_for_cell = |b|
 
 clamp : U64, U64, U64 -> U64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(text) => text
-        Err(_) => ""
-    }
 
 sanitize : Str -> Str
 sanitize = |name| {
@@ -1208,8 +1816,108 @@ expect {
 
 expect {
     solo = update(init(0), 7, "solo")
-    List.len(solo.seats) == 2 and has_bots(solo.seats) and update(solo, 7, "solo") == solo
+    List.len(solo.seats) == 3 and has_bots(solo.seats) and update(solo, 7, "solo") == solo
 }
 expect total_claimed(update(init(0), 7, "claim")) == 1
 expect Str.contains(view(init(0)), "Solo")
 expect Str.contains(view(update(init(0), 7, "claim")), "Claim")
+
+# --- second-pass expects: buttons, junk, locks, win/lose to completion -----
+
+# Button-only snake: claim, then step along the row (boustrophedon).
+snake_claims : Model, U64, U64 -> Model
+snake_claims = |model, pid, steps|
+    if steps == 0 or is_match_over(model) {
+        model
+    } else {
+        claimed = update(model, pid, "claim")
+        match find_seat(claimed.seats, |seat| seat.pid == pid and !seat.is_bot) {
+            Err(_) => claimed
+            Ok(seat) => {
+                move =
+                    if seat.y % 2 == 0 {
+                        if seat.x + 1 < grid_w { "d" } else { "s" }
+                    } else if seat.x > 0 {
+                        "a"
+                    } else {
+                        "s"
+                    }
+                snake_claims(update(claimed, pid, move), pid, steps - 1)
+            }
+        }
+    }
+
+expect Str.contains(view(init(0)), "Buttons: solo|bot|map|help")
+expect Str.contains(view(init(0)), "GOAL:")
+expect Str.contains(view(init(0)), "DANGER:")
+expect {
+    solo = update(init(0), 7, "solo")
+    Str.contains(view(solo), "Buttons: bot|map|claim|s|d|help")
+}
+expect {
+    solo = update(update(init(0), 7, "solo"), 7, "claim")
+    Str.contains(view(solo), "|yield|help") and !Str.contains(view(solo), "solo|")
+}
+
+# Junk input is an exact no-op (no seat, no cursor walk, no outcome churn).
+expect update(init(0), 99, "hello") == init(0)
+expect update(t3, 99, "wasd wasd") == t3
+expect update(t3, 1, "{\"kind\":\"Nope\"}") == t3
+expect update(t3, 1, "bot-turn").outcome == "refused-bot-turn"
+    and total_claimed(update(t3, 1, "bot-turn")) == total_claimed(t3)
+
+# Setup and reset locks: a live match cannot be wiped or re-mapped.
+expect update(t3, 1, "reset").outcome == "refused-reset"
+    and RocGrid.count(update(t3, 1, "reset").grid, 65) == 2
+expect update(t3, 1, "map citadel").outcome == "refused-setup-locked"
+expect update(t3, 1, "bot add greedy").outcome == "refused-setup-locked"
+expect update(t3, 1, "next").outcome == "refused-next"
+
+# Win to completion, button-only: classic dominance snake vs an idle seat.
+tw0 = update(t1, 0, join_ev(2, "Bob"))
+tw = snake_claims(tw0, 1, 90)
+expect is_match_over(tw) and tw.winner == "Alice" and tw.wins == 1 and tw.losses == 0
+expect Str.contains(view(tw), "WIN Alice grade S")
+expect Str.contains(view(tw), "Buttons: next|reset|help")
+expect update(tw, 1, "claim") == tw
+expect {
+    next = update(tw, 1, "next")
+    next.round == 2 and next.goal == 24 and total_claimed(next) == 0 and !is_match_over(next)
+}
+expect {
+    retry = update(tw, 1, "reset")
+    retry.round == 1 and retry.wins == 1 and total_claimed(retry) == 0
+}
+
+# Lose to completion, button-only: plain corner snake while bots take gold.
+tl1 = update(update(init(0), 7, "map citadel"), 7, "solo")
+tl = snake_claims(tl1, 7, 40)
+expect is_match_over(tl) and tl.losses == 1 and tl.winner != "p7" and tl.winner != "draw"
+expect Str.contains(view(tl), "LOSE")
+expect {
+    next = update(tl, 7, "next")
+    next.round == 2 and next.goal == 26 and next.losses == 1 and total_claimed(next) == 0
+}
+
+# Yield records the loss; reset afterwards cannot erase it.
+expect {
+    yielded = update(update(update(init(0), 7, "solo"), 7, "claim"), 7, "yield")
+    retry = update(yielded, 7, "reset")
+    yielded.finished and yielded.losses == 1 and retry.losses == 1 and total_claimed(retry) == 0
+}
+
+# Forged snapshots are sanitised; a present-but-wrong checksum rejects whole.
+expect {
+    junk_grid = Str.join_with(List.map(row_indices, |_y| "ZZZZZZZZZZZZZZZZ"), "")
+    forged = restore("{\"v\":2,\"grid\":\"${junk_grid}\",\"fortified\":[0,0,1],\"seats\":[{\"pid\":1,\"name\":\"Alice\",\"x\":0,\"y\":0,\"online\":true,\"is_bot\":false}]}")
+    total_claimed(forged) == 0 and List.is_empty(forged.fortified)
+}
+expect snapshot(restore("{\"v\":2,\"check\":\"deadbeef\",\"seats\":[]}")) == snapshot(init(0))
+expect {
+    legacy_grid = Str.join_with(
+        List.concat(["A..............."], List.map([1, 2, 3, 4, 5, 6, 7], |_y| "................")),
+        "",
+    )
+    legacy = restore("{\"v\":1,\"grid\":\"${legacy_grid}\",\"seats\":[{\"pid\":1,\"name\":\"Alice\",\"x\":0,\"y\":0,\"online\":true}]}")
+    RocGrid.count(legacy.grid, 65) == 1 and legacy.round == 1 and legacy.goal == 0
+}

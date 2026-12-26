@@ -283,16 +283,16 @@ A private group has a separate membership and composer. **On this device**
 opens the local workspace. Local entries are never posted automatically.
 
 The **All apps** counter in `/try/store/` shows all visible runtime listings
-(`entries().length`), not `src/packaged.json` alone. As of `2026-12-24` (repo
-`f0e7197f4` / live `c6ec13e6`), `/try/store/api` serves **405** visible listings
-(`0` hidden): **376** from `src/packaged.json` (`375` `pkgs/id/apps/*/app.toml`
-manifests + `notes-wall`), **13** web-native/bundled app seeds (`crew-calls`,
-`driftline`, `flight`, `garden`, `graph`, `peers`, `powder-gates`,
-`signal-loom`, `skyline-roll`, `summit-circuit`, `super`, `table-workshop`,
-`windward`), and **16** platform seeds (`web-wasm` + 15 in
-`platforms/listings.mjs`). `discoverCatalog()` in `src/store.mjs` adds the
-`super-backroom-pool` fixture when `includeFixtures = true` (the default;
-**406** total, or **405** with `{ includeFixtures: false }`).
+(`entries().length`), not `src/packaged.json` alone. As of `2026-12-25` (repo
+`58d62640d5`), `/try/store/api` serves **409** visible listings (`0` hidden):
+**380** from `src/packaged.json` (`379` `pkgs/id/apps/*/app.toml` manifests +
+`notes-wall`), **13** web-native/bundled app seeds (`crew-calls`, `driftline`,
+`flight`, `garden`, `graph`, `peers`, `powder-gates`, `signal-loom`,
+`skyline-roll`, `summit-circuit`, `super`, `table-workshop`, `windward`), and
+**16** platform seeds (`web-wasm` + 15 in `platforms/listings.mjs`).
+`discoverCatalog()` in `src/store.mjs` adds the `super-backroom-pool` fixture
+when `includeFixtures = true` (the default; **410** total, or **409** with
+`{ includeFixtures: false }`).
 Earlier snapshots showing `All apps · 377` reflected a smaller pre-expansion
 seed set combined with the same formula.
 
@@ -972,3 +972,12 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
 - After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Run `node test/surf-pilot.mjs` for the live steering oracle. Follow with `node reach-portable.mjs`, `node test/surf-browser.mjs` and `node test/rescue-browser.mjs` to play both campaigns on phone and desktop in `ID-Wake-Rush.html`. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.
+
+### Scheduled CI coverage
+
+Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/vm-bench.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
+- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output (`pkgs/id/docs.nix`) without deploying GitHub Pages.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

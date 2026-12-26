@@ -48,7 +48,7 @@ This chapter covers only verified names: configuration files, environment variab
 ### `pm-stack/platform/workers.json` — the Workers registry
 
 - **What it is:** The platform registry of Cloudflare Workers, checked 2026-11-23, with a `workers.test.ts` that holds the list to the repo's wrangler files. The console's `#more/platform` view is drawn from this file.
-- **Shape:** 24 workers (registry re-derived 2026-11-30, #17422 + #17455 + #17664). D6: `pm-stack/platform/README.md` agrees at twenty-four; the JSON wins. Each entry records the worker's state — nineteen are "in service" and five "not deployed"; `pm-notify` is "in service", deployed by hand, and `decision-events` is "in service", deployed from GitHub Actions.
+- **Shape:** 34 workers (historically 24 at the 2026-11-30 re-derivation, #17422 + #17455 + #17664; D6: the JSON wins). Each entry records the worker's state — 32 are "in service" (28 deployed from GitHub Actions, 4 deployed by hand) and 2 are "not deployed"; both `pm-notify` (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and `decision-events` are "in service", deployed from GitHub Actions.
 - **Behaviour:** The README defines what "joined the platform" means: listed, Actions-deployed, version-reporting, named secrets, visible in the app.
 
 ### Wrangler configuration files
@@ -66,7 +66,7 @@ This chapter covers only verified names: configuration files, environment variab
 - `pm-stack/grist/seed/roadmap.json` — the Grist roadmap seed (217 lines), also bundled into the pm-aggregator Nix package because `fixtures.ts` imports it by relative path.
 - `pm-stack/opencode-scheduled-jobs/jobs.json` — the scheduled-jobs registry; the one pilot job is `quota-freshness-summary`.
 - `pm-stack/console/src/plan.ts` constants — `INTAKE_LABEL = "owner/intake"`, the intake `ROUTES` table, `CAPABILITIES`, and `PHASES` (`doing`, `now`, `next`, `later`, `built`).
-- `pm-stack/aggregator/src/notifications.ts` constants — `NOTIFICATION_CLASSES` and `NOTIFICATION_CLASS_DEFAULTS` (the eight preference classes, all default on), `DEFAULT_QUIET` (quiet hours 23:00–07:00 America/Chicago), `NOTIFICATION_COOLDOWN_MS` (6 hours), `QUOTA_WELL_BEFORE_RESET_MS` (24 hours), `BLOCKED_AGE_REMINDER_MS` (24 hours), and `BLOCKED_AGE_BREAKTHROUGH_MS` (48 hours).
+- `pm-stack/aggregator/src/notifications.ts` constants — `NOTIFICATION_CLASSES` and `NOTIFICATION_CLASS_DEFAULTS` (the nine preference classes — `incident`, `needs-user`, `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`, `trouble`, `blocked-age`, `prompt` — all default on), `DEFAULT_QUIET` (quiet hours 23:00–07:00 America/Chicago), `NOTIFICATION_COOLDOWN_MS` (6 hours), `QUOTA_WELL_BEFORE_RESET_MS` (24 hours), `BLOCKED_AGE_REMINDER_MS` (24 hours), and `BLOCKED_AGE_BREAKTHROUGH_MS` (48 hours).
 - `pm-stack/notify-relay/src/relay.ts` constants — `NOTIFY_RELAY_HEARTBEAT_MS` (the aggregator heartbeat, 60 seconds, named in `aggregator/src/notify-relay.ts`) and `SILENT_CLASS` (the relay's pushes ride the `incident` class).
 
 ## Environment variables
@@ -87,7 +87,7 @@ The original survey verifies these environment names in detail. The full verifie
 
 - **What it is:** The aggregator's notify-relay URL (`aggregator/src/notify-relay.ts`).
 - **Default:** Unset.
-- **Behaviour:** With no `PM_AGG_NOTIFY_RELAY_URL`, the aggregator side of the dead-man's switch is inert: no heartbeats are posted. D5 — the relay itself is deployed (in service, by hand, 2026-11-26, #14950); the inertness here is the unset URL, not the deployment.
+- **Behaviour:** With no `PM_AGG_NOTIFY_RELAY_URL`, the aggregator side of the dead-man's switch is inert: no heartbeats are posted. D5 — the relay itself is deployed (in service, deployed through GitHub Actions via `pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26); the inertness here is the unset URL, not the deployment.
 
 ### `ATLAS_SEARCH_MODEL` and `ATLAS_VEC_TABLE`
 

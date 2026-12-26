@@ -47,8 +47,8 @@ Pre-calculated client-side summary quantiles (e.g., `avg(http_request_duration_s
 
 - [Query Functions (`histogram_quantile`) -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 - [Histograms and Summaries -- Prometheus Documentation](https://prometheus.io/docs/practices/histograms/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| `histogram_quantile()` returns `NaN` or broken output | Dropping the `le` label inside `sum by (job)` on a classic `_bucket` metric | Always include `le` in `sum by (..., le)` for classic histograms (or migrate to native histograms) |
-| Statistically invalid fleet-wide p95/p99 | Averaging client-side Summary `{quantile="0.95"}` series across pods | Instrument latency with Histograms and compute fleet quantiles via `histogram_quantile(0.95, sum by (le) (rate(...)))` |
-| Misleading SLO latency readings | Coarse bucket boundaries straddling the SLO target cause wide linear-interpolation error | Place explicit bucket boundaries around target SLO thresholds or adopt exponential native histograms |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `histogram_quantile()` returns `NaN` or broken output | Dropping the `le` label inside `sum by (job)` on a classic `_bucket` metric | Always include `le` in `sum by (..., le)` for classic histograms (or migrate to native histograms) |
+  | Statistically invalid fleet-wide p95/p99 | Averaging client-side Summary `{quantile="0.95"}` series across pods | Instrument latency with Histograms and compute fleet quantiles via `histogram_quantile(0.95, sum by (le) (rate(...)))` |
+  | Misleading SLO latency readings | Coarse bucket boundaries straddling the SLO target cause wide linear-interpolation error | Place explicit bucket boundaries around target SLO thresholds or adopt exponential native histograms |

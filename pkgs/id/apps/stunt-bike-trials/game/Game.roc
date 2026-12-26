@@ -26,6 +26,7 @@ Command : [
     Course(U64),
     Next,
     ToggleRun,
+    Hint,
     Invalid,
 ]
 
@@ -47,6 +48,8 @@ Model : {
     best_trace : List(I64),
     running : Bool,
     history : List(Str),
+    notice : Str,
+    hints : U64,
 }
 
 Game := {}.{
@@ -130,7 +133,7 @@ timeout_state : U64
 timeout_state = 3
 
 help_line : Str
-help_line = "gas (w), coast (x), brake (s), lean back (a) / forward (d) / center, step [n] (.), run/pause (p), restart (r), retry (t), next (n, after finishing), course 1-3, reset"
+help_line = "gas (w), coast (x), brake (s), lean back (a) / forward (d) / center, step [n] (.), run/pause (p), restart (r), retry (t), next (n, after finishing), hint (?), course 1-3, reset"
 
 ## Course profiles: one height (in half cells) per control point, 8 cells apart.
 profile : U64 -> List(I64)
@@ -187,7 +190,7 @@ start_trace = |bike| [middle_x(bike), middle_y(bike)]
 new_run : Model -> Model
 new_run = |model| {
     bike = place(model.heights, segment)
-    { ..model, bike: bike, throttle: 0, lean: 0, state: riding, time: 0, checkpoint: 0, faults: 0, trace: start_trace(bike) }
+    { ..model, bike: bike, throttle: 0, lean: 0, state: riding, time: 0, checkpoint: 0, faults: 0, trace: start_trace(bike), hints: 0 }
 }
 
 course_model : U64, U64 -> Model
@@ -212,6 +215,8 @@ course_model = |seed, course| {
         best_trace: [],
         running: Bool.False,
         history: [],
+        notice: "",
+        hints: 0,
     }
 }
 
@@ -224,21 +229,72 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     command = parse_command(raw)
     next = apply(model, command)
-    if next == model {
-        model
+    if { ..next, notice: model.notice } == model {
+        # Nothing was consumed: say why, unless a stray host event arrived.
+        # The notice is transient UI state, kept out of history, hash and
+        # snapshot, so a rejected command leaves all three untouched.
+        if Str.starts_with(Str.trim(raw), "{") {
+            model
+        } else {
+            { ..model, notice: notice_for(model, command) }
+        }
     } else {
+        cleared = { ..next, notice: if command == Hint { hint_text(model) } else { "" } }
         match command {
-            Reset => next
-            Step(n) => { ..next, history: record_steps(model.history, n) }
-            Tick => { ..next, history: record_steps(model.history, 1) }
-            _ => { ..next, history: List.append(model.history, canonical(command)) }
+            Step(n) => { ..cleared, history: record_steps(model.history, n) }
+            Tick => { ..cleared, history: record_steps(model.history, 1) }
+            _ => { ..cleared, history: List.append(model.history, canonical(command)) }
         }
     }
 }
 
+## Why a command changed nothing, in one line the rider can act on.
+notice_for : Model, Command -> Str
+notice_for = |model, command| match command {
+    Invalid => "NOTICE: not a command (extra words are rejected too). Try gas, lean forward, step, restart, retry, next, hint, course 1-3 or reset."
+    Next => "NOTICE: next unlocks only after finishing this course."
+    Course(n) => "NOTICE: already on course ${n.to_str()} ${course_name(n)}; retry or reset reruns it."
+    Throttle(_) => if model.state == riding { "NOTICE: throttle already ${throttle_word(model.throttle)}." } else { "NOTICE: controls are locked while ${state_word(model.state)}; restart or retry first." }
+    Lean(_) => if model.state == riding { "NOTICE: already leaning ${lean_word(model.lean)}." } else { "NOTICE: controls are locked while ${state_word(model.state)}; restart or retry first." }
+    Running(on) => if on { "NOTICE: already running." } else { "NOTICE: already paused; run resumes the clock." }
+    Tick => "NOTICE: tick only advances a running ride; type run or step."
+    Step(_) => "NOTICE: the run is ${state_word(model.state)}; restart, retry or next before stepping."
+    Hint => if model.state != riding { "NOTICE: hints only help while riding; restart or retry first." } else { "NOTICE: hint budget spent (3 per run); restart keeps the count, retry refills it." }
+    Reset => "NOTICE: already at a fresh start on this course and lap."
+    Retry => "NOTICE: already at a fresh start; gas to ride."
+    Restart => "NOTICE: already at a fresh start; gas to ride."
+    ToggleRun => "NOTICE: nothing changed."
+}
+
+## One contextual tip. Hints are capped at three per run and cost score,
+## so the warning line stays the free teacher and this is the paid shortcut.
+hint_text : Model -> Str
+hint_text = |model| {
+    slope = model.bike.front.y - model.bike.rear.y
+    flags = checkpoints(model.course)
+    target = if model.checkpoint < List.len(flags) { (List.get(flags, model.checkpoint) ?? 1) * segment } else { finish_x(model.heights) }
+    cells = clamp(target - middle_x(model.bike), 0, 1000000) / unit
+    tip =
+        if slope > 150 {
+            "front is high: lean forward (d) or coast (x) before it loops out"
+        } else if slope < -150 {
+            "nose is dropping: lean back (a) to level the landing"
+        } else if !(model.bike.rear_ground) and !(model.bike.front_ground) {
+            "airborne: lean to land both wheels together, gas only drives the rear wheel on the ground"
+        } else {
+            "gas with lean forward on climbs, coast or brake (s) before drops, lean back on descents"
+        }
+    "HINT ${(model.hints + 1).to_str()}/3 (-150 score): ${tip}. Next flag ${cells.to_str()} cells ahead."
+}
+
 apply : Model, Command -> Model
 apply = |model, command| match command {
-    Reset => init(model.seed)
+    Reset => {
+        # Reset reruns the same course and lap and keeps the best ghost;
+        # it is recorded in history so snapshots replay to the same setup.
+        fresh = course_model(model.seed, model.course)
+        { ..fresh, level: model.level, best_time: model.best_time, best_faults: model.best_faults, best_trace: model.best_trace, running: model.running, history: model.history }
+    }
     Step(n) => step_many(model, n)
     Tick => if model.running { step_many(model, 1) } else { model }
     Running(on) => { ..model, running: on }
@@ -275,6 +331,7 @@ apply = |model, command| match command {
             fresh = course_model(model.seed, 1)
             { ..fresh, level: model.level + 1, running: model.running, history: model.history }
         }
+    Hint => if model.state == riding and model.hints < 3 { { ..model, hints: model.hints + 1 } } else { model }
     Invalid => model
 }
 
@@ -314,6 +371,7 @@ canonical = |command| match command {
     Course(n) => "course ${n.to_str()}"
     Next => "next"
     ToggleRun => "toggle"
+    Hint => "hint"
     Invalid => ""
 }
 
@@ -328,8 +386,9 @@ parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 400 {
         Invalid
     } else {
-        text = lower_ascii(Str.trim(raw))
-        args = List.keep_if(Str.split_on(text, " "), |part| part != "")
+        lowered = lower_ascii(Str.trim(raw))
+        args = List.keep_if(Str.split_on(lowered, " "), |part| part != "")
+        text = if Str.starts_with(lowered, "{") { lowered } else { Str.join_with(args, " ") }
         head = List.get(args, 0) ?? ""
         count = List.len(args)
         first = parse_u64(List.get(args, 1) ?? "")
@@ -373,6 +432,8 @@ parse_command = |raw| {
             Next
         } else if text == "1" or text == "2" or text == "3" {
             Course(parse_u64(text))
+        } else if text == "hint" or text == "?" {
+            Hint
         } else if head == "course" and count == 2 {
             if first >= 1 and first <= 3 { Course(first) } else { Invalid }
         } else {
@@ -687,7 +748,7 @@ par_time = |model| {
 ## finishing pays a bonus for beating par. Lap 2 and beyond multiply it.
 score : Model -> I64
 score = |model| {
-    base = progress(model) * 10 + model.checkpoint.to_i64_wrap() * 250 - model.faults.to_i64_wrap() * 100 - (model.time / 5).to_i64_wrap()
+    base = progress(model) * 10 + model.checkpoint.to_i64_wrap() * 250 - model.faults.to_i64_wrap() * 100 - model.hints.to_i64_wrap() * 150 - (model.time / 5).to_i64_wrap()
     bonus =
         if model.state == finished_state {
             1000 + clamp(par_time(model).to_i64_wrap() - model.time.to_i64_wrap(), 0, par_time(model).to_i64_wrap()) * 2
@@ -776,8 +837,10 @@ buttons = |model|
         "Buttons: [restart] [retry] [course 1] [course 2] [course 3] [reset]"
     } else if model.state == timeout_state {
         "Buttons: [retry] [restart] [course 1] [course 2] [course 3] [reset]"
+    } else if model.running {
+        "Buttons: [gas] [coast] [brake] [lean back] [lean center] [lean forward] [step] [pause] [hint] [restart] [retry] [course 1] [course 2] [course 3] [reset]"
     } else {
-        "Buttons: [gas] [coast] [brake] [lean back] [lean center] [lean forward] [step] [run] [pause] [restart] [retry]"
+        "Buttons: [gas] [coast] [brake] [lean back] [lean center] [lean forward] [step] [run] [hint] [restart] [retry] [course 1] [course 2] [course 3] [reset]"
     }
 
 view : Model -> Str
@@ -796,7 +859,10 @@ view = |model| {
         } else {
             help_line
         }
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${warning(model)}\n${note}\n${buttons(model)}"
+    goal = "GOAL: reach F on course ${model.course.to_str()} ${course_name(model.course)} lap ${model.level.to_str()} under par ${seconds(par_time(model))} (Gold: no faults, 9.0s under par), then [next]."
+    danger = "DANGER: head touching ground crashes; restart adds a fault (-100 score); clock ${seconds(time_left(model))} left; hints ${model.hints.to_str()}/3 used, -150 score each."
+    notice_line = if model.notice == "" { "" } else { "${model.notice}\n" }
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${goal}\n${danger}\n${warning(model)}\n${note}\n${notice_line}${buttons(model)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -808,7 +874,7 @@ wants = |model|
     if model.running and model.state == riding {
         "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 wheel_text : Wheel -> Str
@@ -885,6 +951,8 @@ records = |model| {
         { key: "warning", value: RocJson.String(warning(model)) },
         { key: "buttons", value: RocJson.String(buttons(model)) },
         { key: "next_course", value: RocJson.Number(next_course(model).to_str()) },
+        { key: "notice", value: RocJson.String(model.notice) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("stunt-bike-trials") },
@@ -898,34 +966,56 @@ records = |model| {
 
 ## Canonical complete state: the seed and every accepted command. The time and
 ## hash are stored too and must agree with a replay, which also rebuilds the
-## ghost and the lap. Version 2 adds the next/toggle commands to the history
-## vocabulary; version 1 snapshots still restore, since their histories only
-## use commands that still parse and canonicalise the same way.
-snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "version", value: RocJson.Number("2") },
+## ghost and the lap. Version 2 added next/toggle and version 3 adds
+## hint/reset to the history vocabulary; version 1 and 2 snapshots still
+## restore, since their histories only use commands that still parse and
+## canonicalise the same way. Forged histories are bounded before replay.
+snapshot_body : Model -> Str
+snapshot_body = |model| RocJson.encode_or(RocJson.Object([
+    { key: "version", value: RocJson.Number("3") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "history", value: RocJson.from_strings(model.history) },
     { key: "time", value: RocJson.Number(model.time.to_str()) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]), "{}")
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "time", "hash"], |key| has_field(doc, key))
         numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "time")
         history = RocJson.get_strings_or(doc, "history", [])
-        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and (RocJson.get_number_u64_or(doc, "version", 0) == 1 or RocJson.get_number_u64_or(doc, "version", 0) == 2) and replay.ok and rebuilt.history == history and rebuilt.time == RocJson.get_number_u64_or(doc, "time", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
-        if valid { rebuilt } else { init(0) }
+        version = RocJson.get_number_u64_or(doc, "version", 0)
+        bounded = List.len(history) <= 20000 and List.all(history, |entry| Str.count_utf8_bytes(entry) <= 32)
+        if !(fields_valid and numbers_valid and has_array_field(doc, "history") and bounded and (version == 1 or version == 2 or version == 3)) {
+            init(0)
+        } else {
+            replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
+                next = update(acc.model, 0, step)
+                { model: next, ok: acc.ok and next != acc.model }
+            })
+            rebuilt = replay.model
+            valid = replay.ok and rebuilt.history == history and rebuilt.time == RocJson.get_number_u64_or(doc, "time", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
+            if valid { rebuilt } else { init(0) }
+        }
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 # --- small helpers -------------------------------------------------------------------
 
@@ -955,7 +1045,7 @@ parse_u64 : Str -> U64
 parse_u64 = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100000 }
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
-lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
+lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b == 9 { 32 } else if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
@@ -1074,15 +1164,20 @@ expect {
     restore(text) == m and restore(forged) == init(0) and restore("nonsense") == init(0)
 }
 
-# Rejected commands leave the model exactly as it was.
+# Rejected commands consume nothing (time, history, hash, snapshot all
+# unchanged) but now say so loudly instead of failing silently.
 expect {
     m = init(4)
-    List.all(["", "step 0", "step 1001", "course 4", "course 1", "lean sideways", "tick", "pause", "retry", "fly", "gas please"], |bad| update(m, 0, bad) == m)
+    List.all(["", "step 0", "step 1001", "course 4", "course 1", "lean sideways", "tick", "pause", "retry", "fly", "gas please", "next"], |bad| {
+        after = update(m, 0, bad)
+        after.time == m.time and after.history == m.history and hash(after) == hash(m) and snapshot_body(after) == snapshot_body(m) and Str.starts_with(after.notice, "NOTICE:")
+    })
 }
 
 expect {
     crashed = play(0, ["gas", "step 30"])
-    update(crashed, 0, "lean back") == crashed and update(crashed, 0, "step 5") == crashed and update(crashed, 0, "brake") == crashed
+    locked = update(crashed, 0, "lean back")
+    locked.state == crashed_state and locked.history == crashed.history and Str.contains(locked.notice, "controls are locked") and Str.starts_with(update(crashed, 0, "step 5").notice, "NOTICE:") and Str.starts_with(update(crashed, 0, "brake").notice, "NOTICE:")
 }
 
 expect {
@@ -1110,13 +1205,13 @@ expect {
 
 expect {
     m = play(0, ["p"])
-    m.running and m.history == ["toggle"] and !(update(m, 0, "space").running) and update(init(0), 0, "next") == init(0)
+    m.running and m.history == ["toggle"] and !(update(m, 0, "space").running) and Str.starts_with(update(init(0), 0, "next").notice, "NOTICE: next unlocks") and update(init(0), 0, "next").history == []
 }
 
 # The view declares its buttons, live score/progress and a warning line.
 expect {
     v = view(init(0))
-    score(init(0)) == 0 and progress(init(0)) == 0 and Str.contains(v, "Score 0") and Str.contains(v, "Progress 0%") and Str.contains(v, "Warning: clear.") and Str.contains(v, "Buttons: [gas] [coast] [brake] [lean back] [lean center] [lean forward] [step] [run] [pause] [restart] [retry]") and Str.contains(records(init(0)), "\"score\"")
+    score(init(0)) == 0 and progress(init(0)) == 0 and Str.contains(v, "Score 0") and Str.contains(v, "Progress 0%") and Str.contains(v, "Warning: clear.") and Str.contains(v, "Buttons: [gas] [coast] [brake] [lean back] [lean center] [lean forward] [step] [run] [hint] [restart] [retry] [course 1] [course 2] [course 3] [reset]") and Str.contains(v, "GOAL: reach F") and Str.contains(v, "DANGER: head touching ground") and Str.contains(records(init(0)), "\"score\"")
 }
 
 # Holding the gas with no lean warns about the wheelie well before the crash.
@@ -1165,4 +1260,57 @@ expect {
         { key: "hash", value: RocJson.String(hash(m).to_str()) },
     ]), "{}")
     restore(old) == m and restore(snapshot(m)) == m
+}
+
+# Case, tabs and extra spacing canonicalise; extra words are loud rejects.
+expect {
+    m = play(0, ["  GAS\t", "Lean   Forward", "STEP 1"])
+    m.history == ["gas", "lean forward", "step 1"] and m.time == 1 and Str.starts_with(update(m, 0, "gas please").notice, "NOTICE:") and update(m, 0, "gas please").history == m.history
+}
+
+# Every declared button label, in every state, is a command that parses.
+expect {
+    labels = ["gas", "coast", "brake", "lean back", "lean center", "lean forward", "step", "run", "pause", "hint", "restart", "retry", "next", "course 1", "course 2", "course 3", "reset"]
+    List.all(labels, |label| parse_command(label) != Invalid) and Str.contains(view(play(0, ["run"])), "[pause]") and !(Str.contains(view(play(0, ["run"])), "[run]"))
+}
+
+# Hints are capped at three per run, cost 150 score each, and replay.
+expect {
+    m = smart_drive(init(0), 300)
+    hinted = play_on(m, ["hint", "hint", "hint"])
+    fourth = update(hinted, 0, "hint")
+    m.state == riding and hinted.hints == 3 and score(m) - score(hinted) == 450 and Str.starts_with(hinted.notice, "HINT 3/3") and fourth.hints == 3 and Str.contains(fourth.notice, "hint budget spent") and fourth.history == hinted.history and restore(snapshot(hinted)) == hinted
+}
+
+# Reset reruns the same course and lap and keeps the best ghost, and the
+# recorded reset replays through a snapshot to the identical setup.
+expect {
+    done = smart_drive(update(init(0), 0, "course 2"), 600)
+    again = update(done, 0, "reset")
+    done.state == finished_state and again.course == 2 and again.level == done.level and again.time == 0 and again.state == riding and again.best_time == done.best_time and List.last(again.history) == Ok("reset") and restore(snapshot(again)) == again
+}
+
+# The seed really does move the terrain.
+expect heights_for(1, 0) != heights_for(1, 1) and heights_for(2, 7) != heights_for(2, 8)
+
+# Forged snapshots are bounded before replay and rejected, not trusted.
+expect {
+    huge = RocJson.encode_or(RocJson.Object([
+        { key: "version", value: RocJson.Number("3") },
+        { key: "seed", value: RocJson.Number("0") },
+        { key: "history", value: RocJson.from_strings(List.repeat("step 1", 20001)) },
+        { key: "time", value: RocJson.Number("0") },
+        { key: "hash", value: RocJson.String("0") },
+    ]), "{}")
+    restore(huge) == init(0)
+}
+
+# Lose path to completion: crash, read the buttons, restart at a fault,
+# crash again on full gas, then retry clean with the hint budget refilled.
+expect {
+    crashed = play(0, ["gas", "step 30", "hint"])
+    back = update(crashed, 0, "restart")
+    crashed_again = play_on(back, ["gas", "step 30"])
+    clean = update(crashed_again, 0, "retry")
+    crashed.state == crashed_state and Str.contains(crashed.notice, "hints only help while riding") and Str.contains(view(crashed), "Buttons: [restart] [retry]") and back.state == riding and back.faults == 1 and crashed_again.state == crashed_state and clean.state == riding and clean.time == 0 and clean.faults == 0 and clean.hints == 0
 }

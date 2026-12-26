@@ -447,6 +447,89 @@ canvas {
   align-self: center;
   width: 100%;
 }
+.helm-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.helm-controls[data-pad-style="stick"] .pad {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.helm-controls[data-pad-style="dpad"] .sailing-stick-slot {
+  display: none;
+}
+.sailing-stick-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sailing-stick-slot .virtual-stick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(140px, 22svh, 176px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid #948674;
+  background: radial-gradient(circle at center, rgba(128, 241, 198, 0.16), #1c1d37 72%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.sailing-stick-slot .virtual-stick[data-held] {
+  border-color: var(--mint);
+}
+.sailing-stick-slot .virtual-stick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffe298, var(--mint) 75%);
+  border: 2px solid #161529;
+  pointer-events: none;
+}
+.sailing-stick-slot .virtual-stick-mark {
+  position: absolute;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 243, 210, 0.72);
+  pointer-events: none;
+}
+.sailing-stick-slot .virtual-stick-mark[data-mark="n"] {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.sailing-stick-slot .virtual-stick-mark[data-mark="s"] {
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.sailing-stick-slot .virtual-stick-mark[data-mark="w"] {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.sailing-stick-slot .virtual-stick-mark[data-mark="e"] {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.sailing-pad-toggle {
+  min-height: 44px;
+  min-width: 96px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
 .advice {
   grid-area: advice;
   padding: 0.9rem 0 0 0.3rem;
@@ -2527,7 +2610,9 @@ html[data-id-theme][data-id-theme] body.campaign {
   background-color: #081728;
   color: #fef5dc;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: var(--mint);
 }
 html[data-id-theme][data-id-theme] body :focus-visible {
@@ -2537,4 +2622,20 @@ html[data-id-theme][data-id-theme] body :focus-visible {
 html[data-id-theme][data-id-theme] body #surf :is(button, a):focus-visible {
   outline: 3px solid var(--ice);
   outline-offset: 3px;
+}
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
 }

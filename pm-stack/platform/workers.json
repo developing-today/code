@@ -30,6 +30,19 @@
       "lastDeployedCommit": "809f29bec96e500fa80ace15f560cee816aeec41"
     },
     {
+      "name": "pm-search-door",
+      "title": "PM unified search door",
+      "group": "platform",
+      "path": "pkgs/pm-search/worker",
+      "does": "Backend for unified PM search: live Atlas search, Atlas Ledger snapshot search, Drive name matching through drive-door, and GitHub issue/code search. ID graph and fleet queue are reported as not_wired until they have query surfaces.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "pm-search-door-deploy.yml",
+      "address": "https://pm-search-door.developing-today.workers.dev",
+      "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
+      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
+    },
+    {
       "name": "pm-dispatch-hosted",
       "title": "PM dispatch hosted",
       "group": "platform",
@@ -53,7 +66,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "60df4fb2d48f4a15daae7924c598719571c1d832"
+      "lastDeployedCommit": "c5dc419d2b880c9cd071af3a6a80290cbd01bbc9"
     },
     {
       "name": "decision-events",
@@ -105,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
+      "lastDeployedCommit": "a4b16364a20a9f6fced1a6c2d8af883c56cdd9b0"
     },
     {
       "name": "voice-line",
@@ -157,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "af02c87156944606b2b1d1cf92c5f4ae468ed1b0"
+      "lastDeployedCommit": "8f47ee005e594ccbcfd0001aea355a97ca0da683"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +183,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "f3cef1ae210d43d10e0525436c5c5d0dad1e8965"
+      "lastDeployedCommit": "9e01698de8d827edbb20eb604b0acf294ed78095"
     },
     {
       "name": "agent-inbox",
@@ -248,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "53782a76988e1e1dc8fec6552f809a2d39aec115"
+      "lastDeployedCommit": "6014057201465e681b98ec9a265c3bed4e6976fb"
     },
     {
       "name": "d1-gateway",
@@ -261,7 +274,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "53782a76988e1e1dc8fec6552f809a2d39aec115"
+      "lastDeployedCommit": "9e01698de8d827edbb20eb604b0acf294ed78095"
     },
     {
       "name": "cold-store-rehydrator",
@@ -287,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
+      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
     },
     {
       "name": "fleet-git-rehost",
@@ -313,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "af73fd4f686e0f1eb853bc9ec021efbf2bab7cd1"
+      "lastDeployedCommit": "e463184af8abf8113eb7a90050f3e7745afbe484"
     },
     {
       "name": "id-hosted-worker",
@@ -415,7 +428,7 @@
       "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "e6cac0b39f470807d6f63528f23c380de7c81806"
+      "lastDeployedCommit": "863c7bf955ca947952580756f80217eb2aa0c037"
     },
     {
       "name": "bedside-and-away-backend",

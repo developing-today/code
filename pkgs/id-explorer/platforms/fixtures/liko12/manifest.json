@@ -1,0 +1,29 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "liko12/scout",
+    "systemId": "liko12",
+    "profileId": "liko12-diskos-v1",
+    "title": "Scout",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+    "sizeBytes": 742,
+    "description": "Original clean-room LIKO-12 .lk12 virtual disk exercising spritesheet parsing, _init/_update/_draw, clear, rectFill, rect, circleFill, circle, line, spr, print, btn/btnp, muted sfx metadata, and save_data/load_data.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/liko12.json",
+    "quirks": {
+      "subset": "Clean-room DiskOS/Lua-subset AST interpreter; excludes Native_DLLs, LuaJIT FFI, and LOVE host APIs."
+    },
+    "keyMap": {
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "A (ping & save_data[0])"
+    },
+    "deepLink": "/try/system/liko12/cart/scout/?sha256=97af0c7dc390"
+  }
+]

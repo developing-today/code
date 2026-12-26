@@ -73,7 +73,10 @@ fn build_lists(
             let _ = reg_b.include(ann, NOW - 20);
         }
     }
-    Some(vec![reg_a.publish(NOW - 5).ok()?, reg_b.publish(NOW - 5).ok()?])
+    Some(vec![
+        reg_a.publish(NOW - 5).ok()?,
+        reg_b.publish(NOW - 5).ok()?,
+    ])
 }
 
 proptest! {

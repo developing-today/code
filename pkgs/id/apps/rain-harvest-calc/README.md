@@ -14,12 +14,15 @@ Each command must be a single line of at most 200 UTF-8 bytes. Invalid entries l
 
 ## Hosts and checks
 
-Use `example` (runs `yield 50 20 90`), `help`, or `reset` to start over. A host can save the snapshot string, which stores the last accepted `yield`, `size`, or `flush` command in plain text (`restore` replays valid prefixed commands and falls back to the initial state otherwise).
+Use `example` (runs `yield 50 20 90`), `help`, or `reset` (clears the challenge and re-deals its jobs, keeping the calculator result and workspace). A host can save the snapshot string, which stores the last accepted `yield`, `size`, or `flush` command in plain text (`restore` replays valid prefixed commands and falls back to the initial state otherwise); a running or finished challenge appends a `game ...` record (older 18- and 20-word records still restore).
 
+- **Manifest & program:** `pkgs/id/apps/rain-harvest-calc/app.toml` (`id = "rain-harvest-calc"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`)
 - **Route:** `/rain-harvest-calc` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rain-harvest-calc-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{}`)
+
+- **Tests:** `core/App.roc` contains 29 inline `expect` checks (`roc test core/main.roc`)
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
@@ -29,3 +32,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Challenge mode
+
+Type `challenge` (or `play`) for the 8-job arcade challenge: exact litres (and one barrel count) for eight escalating catchment, storage and first-flush jobs. The host seed deals one of 12 input variants (seed 0 is the original set); restarting, retrying, quitting, resetting or losing a life re-deals, so answers cannot simply be memorised, and a lost life never reveals the exact answer for the retry. Answer exactly with `answer <n>` (or a bare number, or move the pick with `+`/`-` — it starts on the job's step grid, so every answer is reachable button-only — then `answer`); too low falls short and too high overshoots. Three tries per job, three lives per campaign, streak bonuses, and three staged `hint`s per job that shave 15 points each off the job's award (never free, even at score 0). `undo` takes back only a pick adjustment — answers and hints are final, so their feedback cannot be refunded. `next` after a win banks the score into a harder, re-dealt set (inputs lift through set 13; final grade S ≥1950 of a perfect 1980, A ≥1700, B ≥1300, else C), after a loss it retries the same set from the banked score with fresh inputs, and `quit` returns to the calculator, which (with `example`) is paused mid-job. The view's state-aware `Buttons:` row lists only verbatim commands that work in the current state — idle `Buttons: [challenge] [example] [help] [reset]`, playing e.g. `Buttons: [+] [-] [answer] [hint] [undo] [quit] [help]` (`[-]`, `[hint]` and `[undo]` drop out when unavailable), finished `Buttons: [next] [challenge] [quit] [help] [reset]` — and the Panel actions mirror it, so the default-controls deck, text box and Quake terminal all send the same commands. Snapshot `game ...` records are validated against reachable states (score bounded by what the cleared jobs could earn, a win's pick is the exact final answer), so forged records restore to the initial state; legacy calculator snapshots restore unchanged.

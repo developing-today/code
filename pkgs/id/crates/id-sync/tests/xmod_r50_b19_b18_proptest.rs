@@ -1,5 +1,11 @@
 //! Run 50 cross-module property-based tests for `federation::slices::b19_signed_receipt`
 //! and `federation::slices::b18_query_privacy` (`Refs #4406`).
+//!
+//! ABI drift audit (2026-12-26): pure Rust property-based tests for
+//! `id_sync::federation::slices::{b19_signed_receipt, b18_query_privacy}`;
+//! no FFI exports or Roc platform ABI surface (verified against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -18,7 +24,12 @@ use id_sync::federation::slices::b19_signed_receipt::{
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
-fn make_ctx(receipt_id: [u8; 32], recipient_key: [u8; 32], issued_at: u64, span: u64) -> ReceiptContext {
+fn make_ctx(
+    receipt_id: [u8; 32],
+    recipient_key: [u8; 32],
+    issued_at: u64,
+    span: u64,
+) -> ReceiptContext {
     ReceiptContext {
         receipt_id,
         recipient_key,

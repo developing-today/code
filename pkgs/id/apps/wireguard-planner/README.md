@@ -26,8 +26,8 @@ address gets the next free one. Each peer starts with its own address as a
 | `remove <name>`                  | Removes a peer.                                  |
 | `listen <port>`                  | Sets this interface's UDP ListenPort.            |
 | `config` / `summary`             | Switches between the config and the plan.        |
-| `example`                        | Loads the worked subnet and two-peer example.    |
-| `help` / `reset`                 | Shows command help or resets to an empty plan.   |
+| `example`                        | Loads the worked example (idle only).            |
+| `help` / `reset`                 | Shows help; reset clears an idle plan, or restarts a campaign keeping the plan. |
 
 Commands are single-line and capped at 512 UTF-8 bytes (`core/App.roc`).
 
@@ -44,6 +44,54 @@ its own tunnel address.
 The planner never makes or stores keys. The config shows `<…>` placeholders;
 make each key on its own device with `wg genkey` and `wg pubkey`. IPv4 only.
 
+## Arcade challenge
+
+Type `play` (or tap **play**) to start an 8-job campaign over the same
+arithmetic the planner uses — peer addresses, network sizes, usable
+hosts, the next free address, AllowedIPs prefix routing, and the
+default ListenPort. The jobs rotate through four seed variants (the
+prefixes, counts and peer layout change), and quitting, finishing or
+restarting advances the rotation, so answers memorised from a past run
+do not repeat. Answers are exact — too low leaves an address uncounted,
+too high invents one — and a finished campaign earns a grade from S
+to F.
+
+- Answer with `answer <n>` (aliases `guess`, `submit`), a bare number,
+  or `+` / `-` (arrows and `wasd` work too) to move your pick by the
+  current step, then `answer` (aliases `enter`, `go`) to commit it.
+  `step` cycles the move size through 1, 10, 100, 1000 and 10000, so
+  even five-digit answers are reachable by buttons alone. Picks run
+  from 1 to 99999. Commands are case-insensitive; extra words are
+  refused with a `NOTICE:` and never spend a try.
+- Each job allows 3 tries (2 on jobs 7–8) and the campaign 3 lives;
+  running out of tries costs a life and retries the job, with a
+  `DANGER` warning on the last try or last life. The exact answer
+  stays hidden on a retry. A miss costs 10 points and breaks the
+  streak.
+- `hint` (alias `clue`) gives up to 3 staged hints per job, costing
+  15, then 30, then 45 points off that job's award; hints stay spent
+  across a lost life, and a fourth hint is refused. A correct answer
+  scores `50 + 25×level + 25×(tries left − 1) + 10×streak − hint
+  costs`, so later jobs are worth more.
+- `undo` restores only an uncommitted pick/step — answers, hints and
+  finished campaigns are settled and cannot be refunded or revived.
+  `score` reports the campaign, `quit` (alias `stop`) leaves it, and
+  `next` (aliases `play`, `start`, `begin`, `again`) starts the next
+  rotation after a win or loss. `reset` during or after a campaign
+  restarts it in a new rotation and keeps your plan.
+- The `Buttons:` row is state-aware — only live commands for the
+  current state are listed, and every bracketed token typed verbatim
+  works on the button deck, in the text box and in the terminal.
+- The planner, the worked example and planner help are paused mid-job
+  so none of them can answer for you; quit first. Using the planner
+  after a win or loss clears the campaign into the next rotation. A
+  campaign rides along in snapshots as a trailing `game …` line, with
+  an additive `wg2 <seed> <step> <prev-step>` line for the rotation;
+  legacy snapshots without either line restore unchanged, and idle
+  snapshots at the defaults are byte-identical to legacy ones.
+  Restored campaigns and plans are validated, so a forged snapshot
+  cannot claim a win, grade, score or plan the game never awards.
+
 ## Platforms, build, and test
 
 Per `app.toml` (`id = "wireguard-planner"`, `version = "0.1.0"`, `[program]
@@ -55,7 +103,7 @@ adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`,
 `roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
 
 ```sh
-roc test core/main.roc        # 30 in-source expect checks
+roc test core/main.roc        # 36 in-source expect checks
 bash program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
 bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)

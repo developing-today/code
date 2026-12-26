@@ -10,15 +10,16 @@ simultaneous multi-attempt ghost replay traces and failure markers.
 
 | Command                   | Action                                                                                              |
 | ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `w`, `up`, `n`, `north`   | Move North (`w` always maps to North)                                                               |
-| `s`, `down`, `south`      | Move South                                                                                          |
-| `a`, `left`, `west`       | Move West                                                                                           |
-| `d`, `right`, `e`, `east` | Move East                                                                                           |
-| `.`, `wait`               | Wait one turn (ghost still moves)                                                                   |
-| `stage <1-5>`             | Switch directly to stage 1–5 (records `"switch"` failure on open attempt)                           |
-| `retry`                   | Restart the current stage with 3 lives (records `"retry"` failure; keeps best score & replay trace) |
-| `next`                    | Advance to the next stage after `stage_clear`                                                       |
-| `reset`                   | Reset to Stage 1 with 3 lives and 0 turns (keeps best score & replay trace)                         |
+| `w`/`up`/`n`/`north`/`^` | Move North (`w` always maps to North) |
+| `s`/`down`/`south`/`v` | Move South |
+| `a`/`left`/`west`/`<` | Move West |
+| `d`/`right`/`e`/`east`/`>` | Move East |
+| `.`, `wait` | Wait one turn (ghost still moves) |
+| `hint` | Suggest a move from the visible board only (no ghost simulation): -(25+5×heat) pts, max 6 per session; debt survives retry/reset/stage-select/restore |
+| `stage <1-5>` | Practice-jump to stage 1-5 (records `"switch"`; banking restarts at 0, grade capped at C, best & assist debt kept) |
+| `retry`, `restart` | Restart current stage, 3 lives (earlier banked score, best & trace kept); after won/lost it is a continue: +50 pts debt, `continues` +1 |
+| `next`, `continue` | Advance after `stage_clear` (heat +1 from the clear, lives carry over — no refill); before a clear it explains what is left |
+| `reset` | Stage 1, same seed, ranked, 3 lives, 0 turns, heat cooled (best, trace & assist/continue debt kept — losing first cannot launder debt) |
 | `trace`                   | Toggle simultaneous replay overlay view (`id-replay-overlay`)                                       |
 | `graph`                   | Toggle `id.chomper-maze/v1:...` graph triple view                                                   |
 | `help`                    | Toggle controls and scoring summary                                                                 |
@@ -26,8 +27,19 @@ simultaneous multi-attempt ghost replay traces and failure markers.
 | `play`, `back`            | Return to board view from any panel                                                                 |
 | `records` (`roc-stdio`)   | Show JSON export view until the next non-`records` command                                          |
 
-Commands are case-insensitive and whitespace-trimmed. Blocked wall moves and
-unknown commands leave the game state untouched and take no turn.
+Commands are case-insensitive and whitespace-trimmed; aliases are canonicalised
+before anything is recorded on the snapshot tape. Every view (board and all
+panels) declares verbatim, state-aware button rows (playing: `Buttons: [w] [a]
+[s] [d] [.] [hint] [retry] [reset] [help] [legend] [trace] [graph]`, panels
+append `[play]`, plus `Buttons: [stage 1] [stage 2] [stage 3] [stage 4]
+[stage 5]`; after a clear `[next]` leads, after won/lost `[retry] [reset]`
+lead) and every label works exactly as typed, as do the same commands in the
+text box / terminal — nav and core are button-drivable from every panel.
+Blocked, unknown, empty, out-of-range, or mistimed commands are an `ERROR:`
+notice with zero gameplay/navigation change (no turn, ghost does not move,
+open panel stays open). The HUD always shows `GOAL:`/`SCORE:`/`GRADE:`/
+`DANGER:` (LOW/WATCH/HIGH/POWERED/NONE), seed, heat, and grace; the board also
+shows turns, hints used, continues, and tape usage.
 
 ## Maze Legend
 
@@ -47,8 +59,11 @@ unknown commands leave the game state untouched and take no turn.
 - **Pellet (`.`)**: `+10`
 - **Power pellet (`O`)**: `+50`, activates power for 4 turns including the pickup turn (`Power: 3` remaining after pickup)
 - **Caught frightened ghost (`g`)**: `+200`, ghost respawns at spawn cell
-- **Stage clear bonus**: `100 + (stage - 1) * 50 + (seed % 25)` (for seed `0`: `+100` to `+300`)
-- **Lives**: `3` per run; losing a life keeps eaten pellets and points on the current stage and respawns both actors
+- **Stage clear bonus**: `100 + (stage - 1) * 50 + (seed % 25) + heat * 25` (seed `0`, heat `0`: `+100` to `+300`); each clear raises heat (max 5), which also raises hint cost and widens the danger radius, and lives no longer refill on `next` — winning escalates
+- **Lives**: `3` per run, carried across stages; losing a life keeps eaten pellets/points, respawns both actors, drops heat by 1, and grants a grace turn (ghost held on your next move) — losing eases. Losing all lives is `lost` (grade shown, typically F); `retry` then continues at +50 pts debt
+- **Hint**: -(25+5×heat) pts each, max 6 per session, chosen from the visible board only (never simulates the ghost); penalty/cap survive `retry`/`reset`/`stage <1-5>`/`restore`, including reset after won/lost
+- **Grade**: F/D/C/B/A/S at score 0/100/400/800/1200/1800, shown in the view and `records`; practice (stage-jump) runs are capped at C
+- **Banking**: clearing banks points + bonus; `retry` keeps earlier stages' banked score but cannot re-farm the current clear; stage-select restarts banking at 0
 - **Best score**: preserved across `retry`, `reset`, and `stage <1-5>`
 
 ## Stages
@@ -70,7 +85,7 @@ stage order via `(stage - 1 + seed % 5) % 5`.
 `Game.program.records` (and the `records` inspection command in `Game.stdio_program`, which stays active until any other command is entered) emits
 valid compact JSON containing:
 
-- Summary fields: `app_id`, `seed`, `stage`, `stage_count`, `stage_name`, `score`, `best_score`, `lives`, `power`, `pellets_left`, `turns`, `attempts`, `phase`
+- Summary fields: `app_id`, `seed`, `stage`, `stage_count`, `stage_name`, `score`, `best_score`, `lives`, `power`, `pellets_left`, `turns`, `hints_used`, `penalty`, `grade`, `heat`, `grace`, `continues`, `practice`, `attempts`, `phase` (heat/grace/continues/practice are additive)
 - `graph_records`: array of `{"subject":"id.chomper-maze/v1:seed:<seed>:...","predicate":"...","object":"..."}` triples covering live state and every committed attempt
 - `replay_trace`: `id.replay-overlay/v1` timeline emitted by `Overlay.encode_json`, containing player `(tick, x, y, state)` frames and terminal outcomes (`"cleared"` or `"failed"` with cause `"caught"`, `"retry"`, or `"switch"`)
 - `app_result`: `{"app_id":"chomper-maze","result_kind":"completion","players":["p1"],"score":...,"outcome":...,"summary":...}`
@@ -87,8 +102,12 @@ Canonical versioned command-log format:
 CM1:<seed>:<tokens>
 ```
 
-Enforces `5 <= byte_len <= 4096` (`max_snapshot_bytes = 4096`), `CM1:` prefix, canonical `U64` seed, exact single-byte token replay, and `snapshot(replayed) == raw` round-trip verification. Tokens: `N` (North), `E` (East), `S` (South), `W` (West), `.` (Wait), `R` (`retry`),
-`X` (`next`), `Z` (`reset`), `1`–`5` (`stage 1`–`5`), `t`/`g`/`h`/`l`/`p` (panel toggles).
+Enforces `5 <= byte_len <= 4096` (`max_snapshot_bytes = 4096`), `CM1:` prefix, canonical `U64` seed (overflow/leading-zero seeds refused), exact single-byte token replay, and `snapshot(replayed) == raw` round-trip verification. The live command tape is capped at 4000 bytes (`max_history_bytes`): at the cap every further command is a zero-change `ERROR:`, so a live state can never outgrow its snapshot. A forged tape is bounded to exactly the commands it encodes — there is no direct score/state field to forge. Tokens: `N` (North), `E` (East), `S` (South), `W` (West), `.` (Wait), `R` (`retry`),
+`X` (`next`), `Z` (`reset`), `1`–`5` (`stage 1`–`5`), `t`/`g`/`h`/`l`/`p` (panel toggles),
+plus additive tokens `?` (`hint`), `^`/`>`/`v`/`<`/`,` (rejected move), `!` (unknown),
+`_` (empty), `:` (bad stage), `x` (mistimed `next`), `P` (mistimed `play`). Legacy
+tapes with only the original tokens restore exactly as before; idle snapshot
+is still `CM1:<seed>:`. 
 Malformed, truncated, out-of-range, wrong-version, non-canonical, or unknown-token inputs fall
 back to `init(0)`.
 
@@ -99,6 +118,8 @@ Initial board (`init(0)`, snapshot `CM1:0:`):
 ```text
 CHOMPER MAZE  S1/5 Pebble Hall  [PLAYING]
 Score: 0  Best: 0  Lives: 3  Power: 0  Pellets: 17
+GOAL: 17 pellets left | SCORE: 0 | GRADE: F | DANGER: LOW | Seed: 0 | Heat: 0 | Grace: 0
+Goal: eat all 17 pellet(s) left on stage 1/5, then next. Avoid G unless powered by O.
 #######
 #@...G#
 #.###.#
@@ -106,8 +127,10 @@ Score: 0  Best: 0  Lives: 3  Power: 0  Pellets: 17
 #.###.#
 #.....#
 #######
-Eat pellets, avoid G. O frightens G for 4 turns.
-WASD/arrows/N,E,S,west | . wait | stage 1-5 | retry | next | reset | trace | graph | help | legend
+Eat every pellet to clear the stage. Avoid G; O frightens G for 4 turns.
+Grade: F  Turns: 0  Hints: 0/6 (-25 pts each)  Continues: 0  Tape: 0/4000
+Buttons: [w] [a] [s] [d] [.] [hint] [retry] [reset] [help] [legend] [trace] [graph]
+Buttons: [stage 1] [stage 2] [stage 3] [stage 4] [stage 5]
 ```
 
 Verified sequence on seed `0`:
@@ -125,7 +148,7 @@ Manifest (`app.toml`): `id = "chomper-maze"`, `version = "0.1.0"`, `primary_genr
 Supported platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`,
 `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
 
-`game/Game.roc` defines 28 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/chomper-maze-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 45 inline `expect` tests (including a full legitimate seed-0 five-stage win, a lose-to-completion run, and WIN/LOSE/junk/button/debt/heat-grace/forgery/grade closures); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/chomper-maze-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```bash
 roc test pkgs/id/apps/chomper-maze/game/main.roc

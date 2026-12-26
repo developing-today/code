@@ -34,5 +34,5 @@ PostgreSQL's `btree_gist` extension (Appendix F.8) supplies GiST index operator 
 
 - PostgreSQL Documentation, _F.8. `btree_gist` -- GiST operator classes with B-tree behavior_: https://www.postgresql.org/docs/current/btree-gist.html
 - PostgreSQL Documentation, _Indexes and Constraints (`EXCLUDE USING gist`)_: https://www.postgresql.org/docs/current/ddl-constraints.html
-- PostgreSQL Documentation, *F.8. `btree_gist` -- GiST operator classes with B-tree behavior*: https://www.postgresql.org/docs/current/btree-gist.html
-- PostgreSQL Documentation, *Indexes and Constraints (`EXCLUDE USING gist`)*: https://www.postgresql.org/docs/current/ddl-constraints.html
+- PostgreSQL Documentation, _F.8. `btree_gist` -- GiST operator classes with B-tree behavior_: https://www.postgresql.org/docs/current/btree-gist.html
+- PostgreSQL Documentation, _Indexes and Constraints (`EXCLUDE USING gist`)_: https://www.postgresql.org/docs/current/ddl-constraints.html

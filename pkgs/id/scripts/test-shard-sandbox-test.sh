@@ -213,7 +213,7 @@ rm tests/linked.rs
 # root-anchored fixture paths from an empty tmp.
 empty_mktemp_bin="$tmp/empty-mktemp-bin"
 mkdir -p "$empty_mktemp_bin"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+printf '#!/bin/sh\nexit 0\n' >"$empty_mktemp_bin/mktemp"
 chmod +x "$empty_mktemp_bin/mktemp"
 if PATH="$empty_mktemp_bin:$PATH" bash "$self" \
   >"$tmp/empty-mktemp.out" 2>&1; then
@@ -232,8 +232,9 @@ mkdir -p "$tmp/batches/tests" "$tmp/build"
 for i in {00..32}; do
   : >"$tmp/batches/tests/case_$i.rs"
 done
-cat >"$tmp/bin/cargo" <<'EOF'
-#!/usr/bin/env bash
+# The Nix sandbox patches checked-in scripts, but not this generated Bash stub.
+printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
+cat >>"$tmp/bin/cargo" <<'EOF'
 set -euo pipefail
 printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
 deps="$CARGO_TARGET_DIR/debug/deps"

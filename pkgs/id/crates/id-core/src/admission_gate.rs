@@ -142,8 +142,7 @@ pub struct GatePolicy {
 }
 
 impl Default for GatePolicy {
-    /// Admits every domain; payload budget is the profile
-    /// dispatch's default content budget.
+    /// Admits every valid signing domain with the profile's default payload budget.
     fn default() -> Self {
         Self {
             admitted_domains: BTreeSet::new(),
@@ -153,8 +152,8 @@ impl Default for GatePolicy {
 }
 
 impl GatePolicy {
-    /// A policy admitting only `domains` (an empty set admits
-    /// every domain) with the default payload budget.
+    /// Restrict valid signing domains to exact members of `domains`.
+    /// An empty set admits every valid domain. Uses the default payload budget.
     #[must_use]
     pub fn admitting(domains: impl IntoIterator<Item = String>) -> Self {
         Self {
@@ -178,8 +177,9 @@ impl GatePolicy {
         self
     }
 
-    /// Whether `domain` is admitted (every domain is, when the
-    /// admitted set is empty).
+    /// A signing domain must be nonempty and contain only graphic ASCII bytes
+    /// (0x21 through 0x7e), even if explicitly listed. An empty set admits all
+    /// valid domains. Otherwise membership is exact.
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
         !domain.is_empty()
@@ -747,7 +747,10 @@ mod gate_policy_budget_tests {
         let policy = GatePolicy::default();
         assert!(policy.admits_domain("id.events/v1"));
         for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
-            assert!(!policy.admits_domain(bad), "bad domain {bad:?} must be rejected");
+            assert!(
+                !policy.admits_domain(bad),
+                "bad domain {bad:?} must be rejected"
+            );
         }
     }
 

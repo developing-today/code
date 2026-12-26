@@ -15,6 +15,14 @@
 # trades, more if it would end one trade from solved. Mixing by trades is the
 # proof that every street has a legal solution.
 #
+# GOAL: match the Mirror row within the trade limit (twice par plus two);
+# running out of trades loses the street. Every trade ever made counts
+# toward the limit and the score, even one taken back with Undo, a hint
+# costs 50 points (at most two on the Tutorial, three otherwise, and
+# re-asking for the hint already staged is free), and each Reset is a new
+# attempt costing 100 points on a solve, so none of them can be farmed for
+# a clean record. Winning deals the next seed one level harder via Next.
+#
 # Stall values are the ware times two plus the facing: 0 for < and 1 for >.
 import kit.Record
 import kit.Tape
@@ -25,6 +33,7 @@ import lib.RocList
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
     par : U64, cursor : U64, pick : U64, stack : List(U64), phase : Str, path : Str, hints : U64,
+    spent : U64, resets : U64, hint_pick : U64, note : Str,
 }
 
 Game := {}.{
@@ -147,6 +156,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, north: dealt.north, south: dealt.south, goal: target_of(dealt.north),
         par: dealt.par, cursor: 0, pick: List.len(dealt.north), stack: [], phase: "in_progress", path: "", hints: 0,
+        spent: 0, resets: 0, hint_pick: 0, note: "",
     }
 }
 
@@ -161,8 +171,26 @@ level_name = |m| if m.difficulty == 1 { "Tutorial" } else if m.difficulty == 2 {
 stalls : Model -> U64
 stalls = |m| List.len(m.south)
 
+## Trades ever made this attempt, including ones Undo took back: undoing
+## restores the row, never the trade count, limit, score, or grade.
 trades : Model -> U64
-trades = |m| List.len(m.stack)
+trades = |m| m.spent
+
+## Solve within this many trades or the street is lost. Par is a legal
+## solution length, so twice par plus two is generous but reachable.
+trade_limit : Model -> U64
+trade_limit = |m| 2 * m.par + 2
+
+trades_left : Model -> U64
+trades_left = |m| if m.spent >= trade_limit(m) { 0 } else { trade_limit(m) - m.spent }
+
+hint_limit : Model -> U64
+hint_limit = |m| if m.difficulty == 1 { 2 } else { 3 }
+
+## The level may change only before any trade or hint, so it cannot be
+## used to walk away from a spoiled attempt (resets are kept across it).
+can_level : Model -> Bool
+can_level = |m| m.phase == "in_progress" and m.spent == 0 and m.hints == 0
 
 picking : Model -> Bool
 picking = |m| m.pick < stalls(m)
@@ -172,15 +200,24 @@ matching = |m| List.count_if(RocList.indices(stalls(m)), |i| List.get(m.south, i
 
 ## ---- play -------------------------------------------------------------------------
 
+## Record a canonical key and its feedback note, unless the tape is full
+## (a full tape is already won or lost, and Reset/Next still work there).
+## Every note is set by a key on the tape, so a replay shows the same note.
+noted : Model, Str, Str -> Model
+noted = |m, key, note|
+    if Str.count_utf8_bytes(m.path) >= max_path { m } else { { ..m, path: "${m.path}${key}", note } }
+
 step : Model, Str -> Model
 step = |m, key| {
     n = stalls(m)
     cursor = if key == "a" { (m.cursor + n - 1) % n } else { (m.cursor + 1) % n }
-    { ..m, cursor, path: "${m.path}${key}" }
+    { ..m, cursor, hint_pick: 0, note: "", path: "${m.path}${key}" }
 }
 
 ## Hint: pick the span whose mirror leaves the most stalls matching
-## (smallest span on ties) and stage it: pick/cursor set, X makes the trade.
+## (smallest span on ties) and stage it: pick/cursor set, Trade makes it.
+## A hint costs 50 points in the recorded score; asking again for the span
+## already staged by a hint is free, and hints run out (see hint_limit).
 hint : Model -> Model
 hint = |m| {
     n = stalls(m)
@@ -192,54 +229,111 @@ hint = |m| {
                 gain = List.count_if(RocList.indices(n), |i| List.get(mirror_span(m.south, lo, hi), i) == List.get(m.goal, i)).to_i64_wrap()
                 if gain > inner.gain { { lo, hi, gain } } else { inner }
             }))
-    { ..m, pick: best.lo, cursor: best.hi, hints: m.hints + 1, path: "${m.path}h" }
+    gain = best.gain.to_u64_wrap()
+    if m.hints >= hint_limit(m) {
+        noted(m, "h", "No hints left on this street (${hint_limit(m).to_str()} used). Trade, Undo, or Reset.")
+    } else if m.hint_pick == 1 and picking(m) and m.pick == best.lo and m.cursor == best.hi {
+        noted(m, "h", "That hint is already staged: Trade mirrors stalls ${(best.lo + 1).to_str()}-${(best.hi + 1).to_str()}. No extra charge.")
+    } else {
+        warn = if gain <= matching(m) { " No single trade improves matching; this is the least-bad span." } else { "" }
+        { ..m, pick: best.lo, cursor: best.hi, hints: m.hints + 1, hint_pick: 1, path: "${m.path}h",
+            note: "Hint (-50 pts): Trade stalls ${(best.lo + 1).to_str()}-${(best.hi + 1).to_str()} to match ${gain.to_str()} of ${n.to_str()}.${warn} Undo lets go." }
+    }
 }
 
-## X picks one end of a span; X again mirrors the span to the cursor.
+## Trade picks one end of a span; Trade again mirrors the span to the
+## cursor and spends one trade, win or lose checked on that trade.
 choose : Model -> Model
 choose = |m|
     if !picking(m) {
-        { ..m, pick: m.cursor, path: "${m.path}x" }
+        { ..m, pick: m.cursor, hint_pick: 0, path: "${m.path}x",
+            note: "Picked stall ${(m.cursor + 1).to_str()}. Move, then Trade the other end (same stall turns one sign). Undo lets go." }
     } else {
         lo = if m.pick < m.cursor { m.pick } else { m.cursor }
         hi = if m.pick < m.cursor { m.cursor } else { m.pick }
         south = mirror_span(m.south, lo, hi)
-        traded = { ..m, south, pick: stalls(m), stack: List.append(m.stack, lo * 16 + hi), path: "${m.path}x" }
-        if south == m.goal { { ..traded, phase: "won" } } else { traded }
+        spent = m.spent + 1
+        traded = { ..m, south, spent, pick: stalls(m), hint_pick: 0, stack: List.append(m.stack, lo * 16 + hi), path: "${m.path}x", note: "" }
+        if south == m.goal {
+            { ..traded, phase: "won", note: "Every stall mirrors the north row. Trade done! Solved in ${spent.to_str()} trades. Next deals a harder street; Reset replays this one." }
+        } else if spent >= trade_limit(m) {
+            { ..traded, phase: "lost", note: "Out of trades (${trade_limit(m).to_str()} spent) with ${matching(traded).to_str()} of ${stalls(m).to_str()} matching. Street lost - Reset retries the same street." }
+        } else {
+            { ..traded, note: "Traded stalls ${(lo + 1).to_str()}-${(hi + 1).to_str()}: ${matching(traded).to_str()} of ${stalls(m).to_str()} match, ${trades_left(traded).to_str()} trades left." }
+        }
     }
 
-## U drops a picked end, else trades the last span again, which takes it back.
+## Undo drops a picked end, else trades the last span again, which takes
+## it back. The spent trade is never refunded.
 undo : Model -> Model
 undo = |m|
     if picking(m) {
-        { ..m, pick: stalls(m), path: "${m.path}u" }
+        { ..m, pick: stalls(m), hint_pick: 0, path: "${m.path}u", note: "Let go of stall ${(m.pick + 1).to_str()}. No trade spent." }
+    } else if List.is_empty(m.stack) {
+        noted(m, "u", "Nothing to undo yet. Trade a span first.")
     } else {
         top = List.last(m.stack) ?? 0
-        if List.is_empty(m.stack) {
-            m
-        } else {
-            { ..m, south: mirror_span(m.south, top / 16, top % 16), stack: List.drop_last(m.stack, 1), path: "${m.path}u" }
-        }
+        back = { ..m, south: mirror_span(m.south, top / 16, top % 16), stack: List.drop_last(m.stack, 1), hint_pick: 0, path: "${m.path}u", note: "" }
+        { ..back, note: "Took back stalls ${(top / 16 + 1).to_str()}-${(top % 16 + 1).to_str()}: ${matching(back).to_str()} of ${stalls(m).to_str()} match. The trade still counts (${m.spent.to_str()} spent)." }
     }
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## One `r` on the tape per reset, so the attempt count (and its 100-point
+## cost on a solve) survives a snapshot and cannot be cycled away: Level
+## keeps the resets, only Next to a new street clears them.
+reset_path : U64 -> Str
+reset_path = |n| if n == 0 { "" } else { "r${reset_path(n - 1)}" }
+
+reset_note : U64 -> Str
+reset_note = |resets| "Attempt ${(resets + 1).to_str()} on this street. Each reset costs 100 pts on a solve."
+
+restart : Model, U64, U64 -> Model
+restart = |m, seed, difficulty|
+    { ..start(seed, difficulty), resets: m.resets, path: reset_path(m.resets), note: if m.resets == 0 { "" } else { reset_note(m.resets) } }
+
+reset : Model -> Model
+reset = |m|
+    if m.resets >= 90 {
+        noted(m, "~", "Reset limit reached on this street. Solve it, or Next after a win.")
+    } else {
+        k = m.resets + 1
+        { ..start(m.seed, m.difficulty), resets: k, path: reset_path(k), note: reset_note(k) }
+    }
+
+help_note : Model -> Str
+help_note = |m| "GOAL: make Yours match Mirror within ${trade_limit(m).to_str()} trades. Left/Right move, Trade picks then mirrors a span, Hint stages a span (-50), Undo takes back a trade (it still counts), Level before any trade/hint, Reset is a new attempt (-100 on a solve), Next after a win."
+
+## Buttons, the text box, and the Quake terminal all send the same words:
+## matching is case-insensitive and trimmed, and every alias canonicalises
+## onto one tape key, so a snapshot replays exactly what was played.
+## Unknown and blocked commands answer with a note instead of silence.
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
-    key = if raw_key == "left" { "a" }
-        else if raw_key == "right" { "d" }
-        else if raw_key == "pick" or raw_key == "trade" or raw_key == "enter" or raw_key == " " { "x" }
-        else if raw_key == "undo" { "u" }
-        else if raw_key == "hint" { "h" }
-        else if raw_key == "level" { "v" }
-        else if raw_key == "next" { "n" }
-        else { raw_key }
-    if key == "reset" { start(m.seed, m.difficulty) }
+    word = if raw_key == " " { "x" } else { RocText.lowercase(RocText.trim(raw_key)) }
+    key = if word == "a" or word == "left" or word == "<" { "a" }
+        else if word == "d" or word == "right" or word == ">" { "d" }
+        else if word == "x" or word == "trade" or word == "pick" or word == "enter" or word == "confirm" or word == "action" or word == "space" or word == "select" { "x" }
+        else if word == "u" or word == "undo" or word == "back" { "u" }
+        else if word == "h" or word == "hint" { "h" }
+        else if word == "v" or word == "level" or word == "difficulty" { "v" }
+        else if word == "n" or word == "next" or word == "continue" { "n" }
+        else if word == "r" or word == "reset" or word == "restart" or word == "retry" { "r" }
+        else if word == "g" or word == "help" or word == "goal" or word == "?" { "g" }
+        else if word == "~" and m.resets >= 90 { "~" }
+        else { "q" }
+    if key == "r" or key == "~" { reset(m) }
+    else if key == "g" { capped(noted(m, "g", help_note(m))) }
+    else if key == "q" { capped(noted(m, "q", "Unknown command. Use Left, Right, Trade, Hint, Undo, Level, Reset, Next, or Help (A/D/X/H/U/V/R/N/G).")) }
     else if key == "n" and m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
-    else if m.phase != "in_progress" { m }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if key == "n" { capped(noted(m, "n", "Next opens after a win. Solve within ${trade_limit(m).to_str()} trades, or Reset to retry.")) }
+    else if m.phase != "in_progress" {
+        capped(noted(m, key, if m.phase == "won" { "Street already solved. Next deals a harder street; Reset replays this one." } else { "Street already lost. Reset retries the same street." }))
+    }
+    else if key == "v" and can_level(m) { restart(m, m.seed, 1 + m.difficulty % 3) }
+    else if key == "v" { capped(noted(m, "v", "Level locks after the first trade or hint. Reset retries this street at this level.")) }
     else if key == "a" or key == "d" { capped(step(m, key)) }
     else if key == "x" { capped(choose(m)) }
     else if key == "u" { capped(undo(m)) }
@@ -248,31 +342,38 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
-## 500 for a solve, plus 25 for every trade under twice the par.
+## Recorded score: 500 for a solve, plus 25 for every trade under twice
+## the par, minus 50 per hint and 100 per reset, floored at 100 so a win
+## always beats a loss (0). Hints and resets are never free.
 points : Model -> U64
 points = |m| {
-    limit = 2 * m.par
-    if m.phase != "won" { 0 } else if trades(m) >= limit { 500 } else { 500 + 25 * (limit - trades(m)) }
+    bonus = if trades(m) >= 2 * m.par { 0 } else { 25 * (2 * m.par - trades(m)) }
+    gross = 500 + bonus
+    cost = m.hints * 50 + m.resets * 100
+    if m.phase != "won" { 0 } else if gross > cost + 100 { gross - cost } else { 100 }
 }
 
 ## Live score while playing: 100 per matching stall, -25 per trade over
-## par, -50 per hint (floored at 0); the win bonus above is added on solve.
+## par, -50 per hint, -100 per reset (floored at 0). On a win it is the
+## recorded score; on a loss it is 0.
 live_score : Model -> U64
 live_score = |m| {
     over = if trades(m) > m.par { (trades(m) - m.par) * 25 } else { 0 }
     base = matching(m) * 100
-    cost = over + m.hints * 50
-    (if base > cost { base - cost } else { 0 }) + points(m)
+    cost = over + m.hints * 50 + m.resets * 100
+    if m.phase == "won" { points(m) }
+    else if m.phase == "lost" { 0 }
+    else if base > cost { base - cost } else { 0 }
 }
 
 grade : Model -> Str
 grade = |m|
     if m.phase != "won" { "-" }
-    else if trades(m) <= m.par and m.hints == 0 { "S" }
-    else if trades(m) <= m.par + 1 { "A" }
-    else if trades(m) <= 2 * m.par { "B" }
+    else if trades(m) <= m.par and m.hints == 0 and m.resets == 0 { "S" }
+    else if trades(m) <= m.par + 1 and m.hints <= 1 and m.resets == 0 { "A" }
+    else if trades(m) <= 2 * m.par and m.resets <= 1 { "B" }
     else { "C" }
 
 ## ---- view -------------------------------------------------------------------------
@@ -305,30 +406,61 @@ match_text = |m| {
     "Match   ${Str.join_with(cells, "")}"
 }
 
-## The message line is worked out from the state, so a replay shows the same.
+stall_text : Model -> Str
+stall_text = |m| {
+    cells = List.map(RocList.indices(stalls(m)), |i| "   ${(i + 1).to_str()}")
+    "Stall   ${Str.join_with(cells, "")}"
+}
+
+## The message line is the note the last command left, or a hint worked
+## out from the state; either way a replay shows the same line.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Every stall mirrors the north row. Trade done! Grade ${grade(m)}." }
-    else if m.phase == "lost" { "Out of moves. Reset to retry." }
-    else if picking(m) { "Now X the other end of the span to mirror it. U lets go." }
-    else if m.path == "" { "Make your row the north row read right to left, with every sign turned." }
-    else { "A trade swaps the ends of a span and turns every sign in it. Twice puts it back." }
+    if m.note != "" { m.note }
+    else if m.phase == "won" { "Every stall mirrors the north row. Trade done! Grade ${grade(m)}." }
+    else if m.phase == "lost" { "Out of trades. Reset retries the same street." }
+    else if picking(m) { "Now Trade the other end of the span to mirror it. Undo lets go." }
+    else if m.spent == 0 and m.hints == 0 { "Make Yours match Mirror: the north row read right to left, every sign turned. Level changes difficulty before any trade or hint." }
+    else { "A trade swaps the ends of a span and turns every sign in it. Trading it again puts it back, but still spends a trade." }
+
+## Declared controls, verbatim for the default-controls deck: every label
+## is a command update accepts exactly as typed, in the phase shown.
+## Undo appears only when there is a pick or a trade to take back, Level
+## only before the first trade/hint, Reset once an attempt is under way.
+buttons : Model -> Str
+buttons = |m|
+    if m.phase == "won" { "Buttons: [Next] [Reset] [Help]" }
+    else if m.phase == "lost" { "Buttons: [Reset] [Help]" }
+    else {
+        undo_btn = if picking(m) or !List.is_empty(m.stack) { " [Undo]" } else { "" }
+        level_btn = if can_level(m) { " [Level]" } else { "" }
+        reset_btn = if m.spent > 0 or m.hints > 0 or m.resets > 0 { " [Reset]" } else { "" }
+        "Buttons: [Left] [Right] [Trade] [Hint]${undo_btn}${level_btn}${reset_btn} [Help]"
+    }
+
+danger : Model -> Str
+danger = |m|
+    if m.phase != "in_progress" { "" }
+    else if trades_left(m) <= 2 { "  DANGER: trades left ${trades_left(m).to_str()} of ${trade_limit(m).to_str()}" }
+    else if trades(m) > m.par { "  DANGER: over par, score and grade falling" }
+    else if m.hints >= hint_limit(m) { "  DANGER: no hints left" }
+    else { "" }
 
 view : Model -> Str
 view = |m| {
-    hint = if m.phase == "won" { "[Next N] [Reset]  N next street (harder), Reset replay." }
-        else if m.path == "" { "[<] [>] [Trade X] [Hint H] [Undo U] [Level V]  A/D move, X pick/trade, H hint." }
-        else { "[<] [>] [Trade X] [Hint H] [Undo U] [Reset]  A/D move, X pick/trade, H hint, U undo." }
     lines = [
         "MIRROR MARKET  ${level_name(m)}  Score ${live_score(m).to_str()} pts  Grade ${grade(m)}",
+        "GOAL: make Yours match Mirror within ${trade_limit(m).to_str()} trades (par ${m.par.to_str()}). Out of trades loses the street.",
+        stall_text(m),
         row_text("North   ", m.north),
         row_text("Mirror  ", m.goal),
         row_text("Yours   ", m.south),
         marker_text(m),
         match_text(m),
-        "Trades ${trades(m).to_str()}  Par ${m.par.to_str()}  Hints ${m.hints.to_str()}  Matching ${matching(m).to_str()} of ${stalls(m).to_str()}${if trades(m) > m.par and m.phase == "in_progress" { "  DANGER: over par" } else { "" }}",
+        "Trades ${trades(m).to_str()}/${trade_limit(m).to_str()}  Par ${m.par.to_str()}  Hints ${m.hints.to_str()}/${hint_limit(m).to_str()}  Resets ${m.resets.to_str()}  Matching ${matching(m).to_str()} of ${stalls(m).to_str()}${danger(m)}",
         notice(m),
-        hint,
+        buttons(m),
+        "Keys: A/D or Left/Right move, X/Trade pick+mirror, H Hint, U Undo, V Level, R Reset, N Next, G Help. Case-insensitive.",
     ]
     Str.join_with(lines, "\n")
 }
@@ -339,7 +471,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "mirror-market", title: "Mirror Market", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "stalls", value: stalls(m) }, { name: "hints", value: m.hints }, { name: "matching", value: matching(m) }],
+    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "limit", value: trade_limit(m) }, { name: "stalls", value: stalls(m) }, { name: "hints", value: m.hints }, { name: "resets", value: m.resets }, { name: "matching", value: matching(m) }],
 })
 
 ## ---- snapshot ---------------------------------------------------------------------
@@ -347,8 +479,14 @@ records = |m| Record.completion({
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
+commands : Model, List(Str) -> Model
+commands = |m, words| List.fold(words, m, |acc, word| update(acc, 1, word))
+
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore deals the same street and replays every trade.
+# input as one canonical key, so restore deals the same street and replays
+# every trade. Legacy MM1 tapes (only a/d/x/u/h keys) restore unchanged;
+# q/g/v/n/r/~ are additive codes for unknown, help, blocked level/next,
+# reset attempts, and the reset cap.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("MM1", m.seed, m.difficulty, m.path)
 
@@ -417,21 +555,21 @@ expect {
 expect play(init(0), "xx").south == [8, 4, 7, 2, 0] and trades(play(init(0), "xx")) == 1
 expect {
     back = play(init(0), "xdxu")
-    back.south == init(0).south and back.stack == [] and play(init(0), "xu").pick == 5 and play(init(0), "u").path == ""
+    back.south == init(0).south and back.stack == [] and trades(back) == 1 and play(init(0), "xu").pick == 5 and play(init(0), "u").path == "u" and Str.contains(play(init(0), "u").note, "Nothing to undo")
 }
 expect play(init(0), "xddda").pick == 0 and in_span(play(init(0), "xddd"), 2) and !in_span(play(init(0), "xddd"), 4)
-expect play(init(0), "dddddddd").cursor == 3 and play(init(0), "a").cursor == 4 and play(init(0), "dq").path == "d"
+expect play(init(0), "dddddddd").cursor == 3 and play(init(0), "a").cursor == 4 and play(init(0), "dq").path == "dq" and Str.contains(play(init(0), "dq").note, "Unknown command")
 expect {
     harder = play(init(0), "v")
-    harder.difficulty == 3 and stalls(harder) == 6 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
+    harder.difficulty == 3 and stalls(harder) == 6 and play(harder, "dv").difficulty == 1 and play(init(0), "vvv") == init(0) and play(init(0), "xxv").difficulty == 2 and Str.contains(play(init(0), "xxv").note, "Level locks")
 }
 expect Str.contains(view(init(0)), "North     <C  >B  >D  <A  <E\nMirror    >E  >A  <D  <B  >C\nYours     >E  <C  >D  <B  <A\n          ^^")
-expect Str.contains(view(init(0)), "Match     ok  ..  ..  ok  ..\nTrades 0  Par 3  Hints 0  Matching 2 of 5")
-expect Str.contains(view(play(init(0), "xdd")), "          **  --  ^^") and Str.contains(view(play(init(0), "x")), "U lets go")
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
-expect update(play(init(0), "vvx"), 1, "reset") == start(0, 1)
+expect Str.contains(view(init(0)), "Match     ok  ..  ..  ok  ..\nTrades 0/8  Par 3  Hints 0/3  Resets 0  Matching 2 of 5")
+expect Str.contains(view(play(init(0), "xdd")), "          **  --  ^^") and Str.contains(view(play(init(0), "x")), "Undo lets go")
+expect update(play(init(0), route_zero), 1, "Reset").resets == 1 and update(play(init(0), route_zero), 1, "Reset").south == init(0).south and Str.contains(update(play(init(0), route_zero), 1, "x").note, "already solved")
+expect update(play(init(0), "vvx"), 1, "reset").difficulty == 1 and update(play(init(0), "vvx"), 1, "reset").resets == 1 and update(play(init(0), "vvx"), 1, "reset").south == start(0, 1).south
 expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdxu"))) == play(init(5), "vxdxu")
-expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
+expect restore("${snapshot(play(init(0), "x"))}q") == play(init(0), "xq") and restore("${snapshot(play(init(0), "x"))}z") == init(0)
 expect restore("MM1104") == init(0) and restore("MM1002") == init(0) and restore("MM1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":575") and Str.contains(view(play(init(0), route_zero)), "Trade done!")
 
@@ -442,14 +580,77 @@ expect {
 }
 expect {
     solved = play(init(0), "hxhxhx")
-    solved.phase == "won" and trades(solved) == 3
+    solved.phase == "won" and trades(solved) == 3 and points(solved) == 425 and grade(solved) == "B"
 }
 # Live score is nonzero before the solve; buttons declared in view.
-expect live_score(init(0)) == 200 and Str.contains(view(init(0)), "[Hint H]")
+expect live_score(init(0)) == 200 and Str.contains(view(init(0)), "Buttons: [Left] [Right] [Trade] [Hint] [Level] [Help]") and Str.contains(view(init(0)), "GOAL: make Yours match Mirror within 8 trades")
 # Next after a win deals the next seed one level harder; aliases work.
 expect {
     won = play(init(0), route_zero)
     nxt = update(won, 1, "next")
     nxt.seed == 1 and nxt.difficulty == 3 and nxt.phase == "in_progress" and grade(won) == "S"
 }
-expect update(init(0), 1, "right").cursor == 1 and update(init(0), 1, "hint").hints == 1
+expect update(init(0), 1, "Right").cursor == 1 and update(init(0), 1, " HINT ").hints == 1 and update(init(0), 1, ">").cursor == 1 and update(init(0), 1, "<").cursor == 4
+
+# Win to completion through the declared Buttons labels exactly as typed,
+# and through upper-case single letters; both canonicalise to the same tape.
+expect {
+    by_buttons = commands(init(0), ["Right", "Trade", "Right", "Right", "Right", "Trade", "Left", "Left", "Trade", "Right", "Trade", "Left", "Trade", "Trade"])
+    by_buttons.phase == "won" and points(by_buttons) == 575 and by_buttons == play(init(0), route_zero) and play(init(0), "DXDDDXAAXDXAXX") == by_buttons
+}
+expect Str.contains(view(play(init(0), route_zero)), "Buttons: [Next] [Reset] [Help]")
+# Lose to completion: eight single-stall trades spend the whole limit.
+expect {
+    lost = play(init(0), "xxxxxxxxxxxxxxxx")
+    lost.phase == "lost" and trades(lost) == 8 and trade_limit(lost) == 8 and points(lost) == 0 and live_score(lost) == 0 and restore(snapshot(lost)) == lost and Str.contains(view(lost), "Buttons: [Reset] [Help]") and Str.contains(view(lost), "Street lost")
+}
+expect {
+    lost = play(init(0), "xxxxxxxxxxxxxxxx")
+    retry = update(lost, 1, "Reset")
+    retry.seed == 0 and retry.difficulty == 2 and retry.resets == 1 and retry.south == init(0).south and retry.phase == "in_progress" and Str.contains(update(lost, 1, "Help").note, "GOAL") and Str.contains(update(lost, 1, "Trade").note, "already lost")
+}
+# Solving on the very last trade still wins (Tutorial limit is six).
+expect {
+    out = play(init(0), "vvxxxxxxxxxdddxaaxdx")
+    out.phase == "won" and trades(out) == 6 and trade_limit(out) == 6 and points(out) == 500 and grade(out) == "C" and restore(snapshot(out)) == out
+}
+expect Str.contains(view(play(init(0), "xxxxxxxx")), "DANGER: over par") and Str.contains(view(play(init(0), "xxxxxxxxxxxx")), "DANGER: trades left 2 of 8")
+# Undo restores the row but never refunds the spent trade: redoing the
+# same span (a steps the cursor back to stall 1 first) lands on the
+# pre-undo row, but both trades count.
+expect {
+    redone = play(init(0), "xdxuaxdx")
+    redone.south == play(init(0), "xdx").south and redone.south == [5, 8, 7, 2, 0] and trades(redone) == 2 and Str.contains(play(init(0), "xdxu").note, "still counts")
+}
+# Hints: re-asking for the staged span is free, hints run out, cost is real.
+expect play(init(0), "hh").hints == 1 and Str.contains(play(init(0), "h").note, "Trade stalls 2-5 to match 3 of 5") and Str.contains(play(init(0), "hh").note, "No extra charge")
+expect {
+    capped_hints = play(init(0), "huhuhuh")
+    capped_hints.hints == 3 and Str.contains(capped_hints.note, "No hints left") and restore(snapshot(capped_hints)) == capped_hints
+}
+# Reset farming: a reset solve pays 100 and caps the grade, and cycling
+# Level after a reset cannot shed the attempt count.
+expect {
+    out = play(init(0), "r${route_zero}")
+    out.phase == "won" and out.resets == 1 and points(out) == 475 and grade(out) == "B" and restore(snapshot(out)) == out
+}
+expect {
+    out = play(init(0), "rvvv${route_zero}")
+    out.phase == "won" and out.difficulty == 2 and out.resets == 1 and points(out) == 475 and restore(snapshot(out)) == out
+}
+# Blocked and unknown commands answer, and replay through the snapshot.
+expect {
+    out = commands(init(0), ["bogus", "Help", "Next"])
+    out.path == "qgn" and Str.contains(commands(init(0), ["bogus"]).note, "Unknown command") and Str.contains(out.note, "Next opens after a win") and restore(snapshot(out)) == out
+}
+# Legacy MM1 tapes restore; Next escalates and then holds at Hard.
+expect restore("MM1102${route_zero}").phase == "won" and points(restore("MM1102${route_zero}")) == 575 and points(restore("MM1102hxhxhx")) == 425
+expect {
+    hard_won = play(init(0), route_hard)
+    nxt = update(hard_won, 1, "Next")
+    nxt.seed == 1 and nxt.difficulty == 3 and nxt.resets == 0 and nxt.phase == "in_progress"
+}
+# Buttons track the phase: Undo/Reset appear once there is something to
+# take back or retry, Level disappears after the first trade.
+expect Str.contains(view(play(init(0), "x")), "Buttons: [Left] [Right] [Trade] [Hint] [Undo] [Level] [Help]")
+expect Str.contains(view(play(init(0), "xx")), "Buttons: [Left] [Right] [Trade] [Hint] [Undo] [Reset] [Help]")

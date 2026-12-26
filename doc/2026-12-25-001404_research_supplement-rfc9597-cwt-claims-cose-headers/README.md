@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9597 - CBOR Web Token (CWT) Claims in COSE Headers
 
 - **Batch / Track**: `21513-b654` / Track E (`E865-E867`)
-- **Primary Source**: IETF RFC 9597, *CBOR Web Token (CWT) Claims in COSE Headers* (Proposed Standard, COSE Working Group, Security Area, T. Looker, M.B. Jones, June 2024, DOI `10.17487/RFC9597`)
+- **Primary Source**: IETF RFC 9597, _CBOR Web Token (CWT) Claims in COSE Headers_ (Proposed Standard, COSE Working Group, Security Area, T. Looker, M.B. Jones, June 2024, DOI `10.17487/RFC9597`)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9597/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -23,7 +23,7 @@ Section 5.3 of RFC 7519 (JWT) allows selected claims (such as `iss`) to be repli
 
 - RFC 9597 intentionally does not dictate application-specific semantics for claims appearing in the COSE payload, the CWT Claims header parameter, or both.
 - Processing the CWT Claims header parameter requires unambiguously knowing its intended interpretation. Unless another authenticated mechanism already supplies this context, using the COSE `typ` (type) Header Parameter (RFC 9596) is **RECOMMENDED**.
-- **Critical Security Rule (MUST NOT)**: Recipients MUST NOT trust or use information in the CWT Claims header parameter beyond the level of integrity protection and authentication actually afforded to both the CWT Claims header and the metadata used to derive its intended interpretation (for instance, claims in an *unprotected* COSE header bucket are unauthenticated and must only be treated as untrusted hints such as key-lookup selectors).
+- **Critical Security Rule (MUST NOT)**: Recipients MUST NOT trust or use information in the CWT Claims header parameter beyond the level of integrity protection and authentication actually afforded to both the CWT Claims header and the metadata used to derive its intended interpretation (for instance, claims in an _unprotected_ COSE header bucket are unauthenticated and must only be treated as untrusted hints such as key-lookup selectors).
 
 ## 3. Architectural Relevance to `developing-today/code`
 

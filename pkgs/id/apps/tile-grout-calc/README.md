@@ -6,6 +6,12 @@ Enter floor length and width in metres (0.01-99.99), a square tile size in centi
 
 Use `example` for the sample, `help` for usage, or `reset` to clear it. `core/App.roc` also includes `id-utility-kit` workspace commands (`samples`, `sample <name>`, `preset save|load|del <name>`, `presets`, `history`, `history clear`, `undo`, `redo`, `pin a|b|clear`, `compare`, and `export csv|md|json|graph`). Saved inputs store the last valid `tile <length> <width> <tile_cm> <waste> <joint_mm> <depth_mm> <per_box>` command string and restore the last valid calculation (non-`tile ` snapshots fall back to `init(0)`). The same local Roc program runs across all declared hosts.
 
+## Arcade challenge
+
+Type `play` (or tap **play**) to start an 8-job tiling campaign: each job gives a floor size, tile size and waste percentage (some jobs ask for boxes at a given tiles-per-box), and you must order the exact count - too low leaves the floor short, too high over-orders. Tiles needed is `ceil(area / tile area x (1 + waste%))` and boxes is `ceil(tiles / per-box)`, the same rounding as the calculator. Jobs escalate from a small floor in large tiles through waste and box conversions to a roughly 10 x 8 m floor in 45 cm tiles, 6-ish per box. Job sizes are derived from the host seed (seed 0 is the classic hand-checked set) and the seed advances after every campaign, quit or reset, so answers cannot be memorised across replays; a shuffled job also never coincides with the example/sample answers or the classic answer for its job, so the tool never leaks it.
+
+GOAL: clear all 8 jobs for a grade S-F (a perfect campaign scores 1930; S from 1750, and even a late loss can earn C/D). DANGER: you get 3 lives per campaign and 3 tries per job, dropping to 2 tries on jobs 7-8: running out of tries costs a life and retries the job (hints already used still count, and the answer is not revealed), and losing the last life ends the campaign. A miss breaks your streak and costs `5 + 5 x job` points. A correct answer scores `50 + 25 x job + 25 x unused tries + 10 x streak - (10 + 5 x job) x hints`. Commit an answer with `answer <n>`, a bare number, or `+`/`++`/`+++` and `-`/`--`/`---` to set your pick (clamped to 1-999) then `answer`. The declared `Buttons:` row is state-aware - `[play] [example] [reset]` while idle, `[+] [++] [+++] [-] [--] [---] [answer] [hint] [undo] [quit] [reset]` during a job, `[next] [quit] [reset] [example]` after a win or loss - and every label is an exact command the parser accepts, so the button deck, text box and terminal all drive the same commands; command words are case-insensitive and extra words or out-of-range numbers are rejected with a DANGER notice instead of being silently ignored or using a try. `hint` gives up to 3 staged hints per job (a fourth is refused), `undo` restores only your pick - tries, hints, lives and score stand, so it cannot refund a miss or revive a loss - `score` shows the standings and grade, `next` restarts after a win or loss with fresh job sizes, and `quit` leaves the game. `reset` during or after a campaign clears only the campaign, keeping your calculator result and workspace; idle `reset` clears the calculator but preserves the seed setup. The calculator and workspace are paused mid-job - quit first - and using the calculator after a win or loss clears the campaign. Campaign state rides in a `game ...` suffix on the snapshot plus an additive ` seed <n>` suffix, so older snapshots without the seed restore exactly as before (classic jobs, legacy score/tries caps); implausible campaign lines (a win before job 8, points banked for uncleared jobs, a running job with no lives, too many tries for the job) are rejected.
+
 ## Platforms and capabilities
 
 Declared in `app.toml`:
@@ -22,7 +28,7 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/tile-grout-calc/`:
 
 ```sh
-roc test core/main.roc        # 25 expect checks in core/App.roc
+roc test core/main.roc        # 34 expect checks in core/App.roc
 bash program/build.sh         # builds program/tile-grout-calc.wasm
 bash web/build.sh             # builds web/tile-grout-calc-web.wasm
 bash stdio/build.sh           # builds stdio/tile-grout-calc-stdio

@@ -68,7 +68,9 @@ fi
 # Binaryen -Os. The dev backend needs local simplification before validation.
 # Abyss Ledger exceeds the 129-page default at link time. Reserve headroom
 # only for this guest, including its larger dev-backend data section.
+# Ghost Armada's web module needs 8,454,608 bytes. Add one 64 KiB page.
 memory=8454144
+if [[ $target == web && $id == ghost-armada ]]; then memory=8519680; fi
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
@@ -79,6 +81,10 @@ web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs 
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
 esac
+# Reduce the large dev module without the full -Os pipeline.
+if [[ $target == web && ($id == abyss-ledger || $id == bloodline-ascent) ]]; then
+  passes+=(--precompute --optimize-instructions --simplify-locals --vacuum --coalesce-locals --reorder-locals --remove-unused-module-elements)
+fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"

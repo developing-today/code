@@ -13,9 +13,7 @@ use id_store::array_query::{
     ArrayQuery, ArraySnapshot, CancelFlag, Cursor, CursorPager, MAX_CURSOR_LEN, QueryError,
     QueryRow, QueryScope, TerminalReason,
 };
-use id_store::numeric_registry::{
-    NumericNamespacePolicy, NumericRegistry, NumericRegistryError,
-};
+use id_store::numeric_registry::{NumericNamespacePolicy, NumericRegistry, NumericRegistryError};
 use id_store::vector_envelope::pipeline_context;
 use id_store::vector_job::{
     ArtifactSignature, ArtifactVerifier, DerivedArtifact, EnqueueOutcome, IndexOutcome, JobPhase,

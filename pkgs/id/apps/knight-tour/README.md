@@ -10,22 +10,24 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `text`, `line_mode = true`
 - **WASM bundle:** `web/knight-tour-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` returns `wants` as `{"v":1,"subscribe":[],"requests":[]}` and includes 13 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` returns `wants` as `{}` and includes 33 inline `expect` checks)
 
 ## Play
 
-- The knight starts on a seeded square (`seed % (size * size)`); visited squares show their move number.
-- Send two 0-based digits `rc` (row `0..size-1` and column `0..size-1`, e.g., `00` for top-left or `12` for row 1, col 2) to move the knight there. Moves that are not an L-step away, or that land on a visited square, are rejected without changing the state.
-- `hint` toggles a Warnsdorff hint: the legal move with the fewest onward moves (ties go to the lowest square index).
-- If no legal move remains before the board is full, the position is a dead end — `undo` takes back the last move (no-op at the starting square), and `reset` restarts from the current board size and seed.
-- `size 5`, `size 6`, or `size 8` starts a fresh tour on that board. Visiting every square wins.
+Goal: visit every square exactly once. A dead end (no legal move before the board is full) loses that board's points at once and grades F.
+
+- The knight starts on a seeded square (`seed % (size * size)`); visited squares show their move number and legal moves are starred. The next board's seed is mixed from the current one rather than incremented, so start squares do not walk predictably across the board.
+- Send two 0-based digits `rc` (row `0..size-1` and column `0..size-1`, e.g., `12` for row 1, col 2) to move. Illegal moves — not an L-step, already visited, off the board, or an unknown word — leave the board unchanged and explain themselves on the `Notice:` line. Junk input, single letters included, never mutates the board.
+- The `Buttons:` row is state-aware and every bracketed word is a command that works right now, verbatim (case, spaces and brackets are ignored, so typed words and terminal input drive the same commands): legal-move buttons first, then `[Go] [Hint]` only while a move exists and `[Undo]` only once a move can be taken back, plus `[Next] [Reset] [Size5] [Size6] [Size8]`. Word aliases include `auto`, `back`, `new`, `restart`, `small`/`medium`/`large`, `5x5`/`6x6`/`8x8`, `size 5` etc., plus `Help`.
+- `Hint` reveals a suggested move (and any trap warning) for the current position only — moving or undoing spends it. `Go` plays the suggested move; `Undo` takes back a move. Each hint, `Go`, `Undo` and `Reset` of a touched board is an assist costing 5 points, and unpaid assists carry across `Reset` and an unbanked `Next` (giving up adds five more), so a tour learned with help cannot be replayed as a clean one and an assist debt cannot be shed at zero score.
+- Scoring: `10 + 5*(level-1)` points per visited square, a `250*level` completion bonus, and +100 for a tour with no assists, minus 5 per assist. A finished board grades S (clean win), A–E (assisted win, by assist count) or F (dead end). `Next` after a win banks the board score, clears the assists, levels up and grows the board (5×5 → 6×6 → 8×8 → 8×8 at rising levels); `Next` after a dead end or mid-board (give up) starts a new square at the same level with nothing banked. `Reset` restarts the current board keeping level and banked score. `Size5`/`Size6`/`Size8` start a fresh run (level and banked score reset); pressed before the run is touched they only choose the size and keep the seed, so they cannot be used to shop for a start square.
 
 ## State, Records & Portability
 
 - This solo game has no timer or network seats.
-- `records` emits JSON containing `visited`, `size`, and `app_result` (`app_id: "knight-tour"`, `result_kind: "completion"`, `players: ["rider"]`, `outcome: "in_progress" | "dead_end" | "tour_complete"`, and `summary`).
-- `snapshot` encodes the state as `K1<size>:<seed>:<moves>`, where `<moves>` is a concatenation of zero-padded 2-digit decimal flat cell indices (`row * size + col`, 0-based) for each move after the start square.
-- `restore` validates the `K1` prefix, board size (`5`, `6`, or `8`) and seed, replays every move, and verifies the canonical encoding; any invalid payload falls back to `init(0)` (seed `0` on an 8×8 board).
+- `records` emits JSON containing `visited`, `size`, `level`, `banked`, `assists`, `grade` (`"-"` in progress, S–F once finished), `score` (banked + current board, banked only after a dead end), and `app_result` (`app_id: "knight-tour"`, `result_kind: "completion"`, `players: ["rider"]`, `outcome: "in_progress" | "dead_end" | "tour_complete"`, and `summary`).
+- `snapshot` encodes the state as `K3<size>:<seed>:<h?><moves>:<level>:<banked>:<assists>:<notice>`, where `<moves>` is a concatenation of zero-padded 2-digit decimal flat cell indices (`row * size + col`, 0-based) for each move after the start square, `h` marks the hint toggle, and notices never contain a colon.
+- `restore` accepts K3 plus legacy `K1<size>:<seed>:<moves>` and `K2<size>:<seed>:<h?><moves>` saves (legacy boards restore at level 1 with nothing banked), validates board size (`5`, `6`, or `8`), seed and canonical numbers, replays every move, and verifies the canonical encoding. K3 payloads must also be reachable states: the level must fit the board size on the level ladder, banked points are capped by the wins that could have produced them (level 1 has banked nothing), a lit hint must have been paid for, and the notice must be short printable text with no brackets, so it cannot smuggle a fake buttons row into the view. Any invalid payload falls back to `init(0)` (seed `0` on an 8×8 board). A snapshot still cannot authenticate a state that is reachable in principle; it only rejects states the game could never produce.
 
 ## Build and Test
 
@@ -38,4 +40,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/knight-tour/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/knight-tour/stdio/build.sh
 ```
 
-Arcade pass (lane RJ): board marks the knight (K) and legal moves (*), legal moves listed as buttons, `go` plays the Warnsdorff hint, score is 10 pts per square (in view and records), and `next` after a win/dead end starts a new seed at the same size. Snapshots are K2 and now preserve the hint toggle (K1 saves still restore).
+Arcade pass (lane RJ): board marks the knight (K) and legal moves (*), legal moves listed as buttons, `go` plays the hinted move, score is 10 pts per square (in view and records), and `next` after a win/dead end starts a new seed at the same size. Snapshots are K2 and now preserve the hint toggle (K1 saves still restore).
+
+Arcade pass (lane WD): declared `Buttons:` row whose capitalised labels actually work (input is normalised for case/spaces/brackets, with word aliases and `Help`), every invalid or finished-board command answers on a `Notice:` line instead of failing silently, `DANGER:` trap warnings, level ladder with banked score (win banks and grows 5→6→8, dead end/give-up banks nothing), assist penalties for Hint/Go/Undo so autoplay cannot farm a clean-tour score, and K3 snapshots carrying level/banked/assists/notice (K1/K2 saves still restore). Expects now play a full 5×5 win through `Next` and a dead-end loss through retry.
+
+Arcade pass (lane ZD, second pass): a paid hint now covers one position instead of the whole tour and trap warnings come with it, assists carry across Reset/dead-end/give-up (Reset itself is an assist, giving up adds five) so helped tours cannot be replayed clean or debts shed at zero score, dead-end points leave the score immediately, seeds are mixed instead of incremented and untouched Size presses cannot shop for a start, single-letter aliases are gone so junk cannot mutate a board, the Buttons row is state-aware with legal-move buttons verbatim and no dead Go/Hint/Undo, finished boards grade S-F in view and records, and K3 restore validates reachable level/size/banked/hint/notice states (K1/K2/K3 saves still restore). Expects add hint-expiry, assist-carry, junk, grade-band and forged-snapshot regressions alongside the full win and dead-end loss lines.

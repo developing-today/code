@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cartridge Machine Console — ID Explorer</title>
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
+    <link rel="stylesheet" href="/try/system/system.css" />
+    <script type="module" src="/try/system/system.mjs"></script>
+  </head>
+  <body data-state="loading">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="console-header">
+      <div class="console-brand">
+        <a class="nav-link" href="/try/super/">Super Arcade</a>
+        <a class="nav-link" href="/try/store/">Launchpad</a>
+        <h1 id="system-heading">Cartridge Machine Console</h1>
+      </div>
+      <div class="switcher-select-wrap">
+        <label for="system-select">System</label>
+        <select
+          id="system-select"
+          name="system"
+          aria-label="Switch system console"
+        ></select>
+      </div>
+    </header>
+
+    <nav
+      class="system-switcher"
+      aria-label="System console switcher"
+      data-system-switcher
+    ></nav>
+
+    <main id="main-content" class="console-main" tabindex="-1">
+      <section class="stage-card" aria-label="Console display and controls">
+        <div class="stage-meta">
+          <p id="system-subtitle" class="subtitle"></p>
+          <div
+            id="runtime-classification"
+            class="classification-card"
+            role="note"
+            aria-label="Runtime classification and compatibility scope"
+          >
+            <p id="classification-badge" class="classification-badge"></p>
+            <p id="compatibility-meta" class="compatibility-meta"></p>
+            <p id="compatibility-scope" class="compatibility-scope"></p>
+          </div>
+          <p
+            id="console-status"
+            class="status-banner"
+            role="status"
+            aria-live="polite"
+          >
+            Initializing console…
+          </p>
+        </div>
+
+        <div class="viewport-wrap">
+          <canvas
+            id="vm-screen"
+            width="160"
+            height="160"
+            aria-label="System framebuffer"
+          ></canvas>
+          <pre
+            id="vm-text"
+            class="vm-text"
+            role="log"
+            aria-live="polite"
+            hidden
+          ></pre>
+        </div>
+
+        <div
+          class="control-bar"
+          role="toolbar"
+          aria-label="Console execution controls"
+        >
+          <button type="button" id="btn-run">Run</button>
+          <button type="button" id="btn-pause">Pause</button>
+          <button type="button" id="btn-step">Step</button>
+          <button type="button" id="btn-reset">Reset Same ROM</button>
+          <button type="button" id="btn-save">Save State</button>
+          <button type="button" id="btn-restore">Restore State</button>
+          <button type="button" id="btn-eject">Eject</button>
+        </div>
+
+        <form
+          id="text-input-form"
+          class="text-input-form"
+          hidden
+          aria-label="Interactive text command"
+        >
+          <label for="text-command">Command</label>
+          <input
+            id="text-command"
+            name="command"
+            type="text"
+            autocomplete="off"
+            placeholder="look"
+          />
+          <button type="submit">Send</button>
+        </form>
+
+        <section class="cartridge-panel" aria-label="Verified cartridges">
+          <h2>Verified Cartridges</h2>
+          <ul id="cartridge-list" class="cartridge-list"></ul>
+        </section>
+      </section>
+
+      <aside class="inspector-column">
+        <div id="diagnostics-mount" class="panel-card"></div>
+        <div id="notices-mount" class="panel-card"></div>
+      </aside>
+    </main>
+  </body>
+</html>

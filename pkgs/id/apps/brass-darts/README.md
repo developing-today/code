@@ -4,28 +4,63 @@ Play 101 double-out. Throw three darts per visit and get from 101 to
 exactly zero on a double or the center bull. The scoreboard counts
 points earned, while Left shows how many points the active player needs.
 Overshoot, leave one, or reach zero on the wrong ring and the whole
-visit is void. After eight rounds the closest score wins. Joint leaders
-draw.
+visit is void (the notice says which). After eight rounds the highest
+score (smallest Left) wins if nobody checked out. Joint leaders draw.
+
+The view always shows the goal line, the exact checkout double when one
+is on (setup play is your own call), the pace needed per visit to finish
+before the visits run out (it climbs every round the checkout slips), a
+danger line (a bust warning when the current aim would void the visit, or
+the nearest rival's remaining points, called out when a rival is on a
+finish), and a projected score. Throw notices report points, visit total,
+your best visit, points left, and drift from the aim. The end screen
+names the result (`YOU WIN`, `P<n> WINS`, `CPU P<n> WINS — you lose`, or
+`DRAW`), the winning margin, and a match score with an S–F grade: best
+human points, a checkout bonus, capped margin and best-visit credit,
+minus penalties per human bust and per coach dart. A close loss can
+still grade well; a blowout grades F.
 
 Use lowercase `a`/`d` around the standard clockwise board and `w`/`s` to switch
 rings. Lowercase `x` throws. Singles, doubles and triples score one, two and three
 times the sector value. Outer bull scores 25 and center bull 50.
-Throws can drift into adjacent sectors or slide to singles.
+Throws can drift into adjacent sectors or slide to singles. The bull has
+no sector, so `a`/`d` there explain themselves instead of doing nothing.
 
-A new game starts with 1 human player (`humans = 1`, seats 2–4 CPU) at **Normal**
-difficulty (`difficulty = 2`), with `seed % 2147483646`. Before the first throw
-(`path == ""`), lowercase `u` cycles 1–4 local players (`1 -> 2 -> 3 -> 4 -> 1`)
-and lowercase `v` cycles CPU difficulty (`Normal -> Hard -> Easy -> Normal`). Easy
-CPU throws with 47% accuracy favoring singles, Normal with 68% preferring big
-triples, and Hard (and human throws) with 82% setting up finishes. Lowercase `b`
-auto-aims and throws once for a human seat, `c` advances a CPU seat (human inputs
-are ignored on CPU turns, and `c` is ignored on human turns), and `reset` restarts
-the same seed (at 1 human, Normal difficulty).
+A new game starts with 1 human player (seats 2–4 CPU) at **Normal**
+difficulty. Before the first throw, lowercase `u` cycles 1–4 local players
+and lowercase `v` cycles CPU difficulty (`Normal -> Hard -> Easy`);
+after the first throw setup is locked and `u`/`v` say so. Higher
+difficulty sharpens the CPU and makes human throws drift more. Lowercase
+`b` is a **coach dart**: it auto-aims and throws for a human seat, but
+only 3 are available per match (shared across human seats) and each one
+costs score points, so it cannot play the match for you. `c` advances one
+CPU dart, and `f` fast-forwards all CPU darts until a human seat or the
+end of the match. Commands are exact lowercase keys: junk, extra
+arguments, or capitalised input get a loud `ERROR:` notice and change
+nothing; a real key at the wrong time gets a `NOTICE:` explaining why.
+
+`r` or `reset` restarts **keeping the chosen humans, difficulty, and
+level** — but once any dart has been thrown the restart (and every `n`
+next match) moves to a fresh, unrevealed seed, so a memorised sequence of
+drifts and CPU throws cannot be replayed for a better grade. Restarting
+before the first throw just resets the setup screen. After a human win,
+`n` escalates difficulty one step (capped at Hard) and raises the level,
+which sharpens CPU aim further; a CPU win or draw keeps difficulty and
+level for a retry on the fresh seed.
+
+Every view ends with a declared button row for the default-controls deck,
+text box, and Quake terminal, listing only actions that work right now,
+e.g. `Buttons: [u] humans  [v] difficulty  [a] sector-  [d] sector+
+[w] ring+  [s] ring-  [x] throw  [b] coach (3 left)  [r] restart` at
+setup (the `[b]` button disappears once coach darts run out),
+`Buttons: [c] CPU dart  [f] fast-forward  [r] restart` on a CPU turn, and
+`Buttons: [n] next match  [r] restart  [reset] fresh seed` at the end.
+Keyboard/text input works exactly as before.
 
 ## State, Records, and Snapshots
 
-- **Snapshots:** `snapshot` emits `B4<seed+10000000000><humans><difficulty><10+cursor><path>` (odd length `17..=209` bytes: 2-byte `B4` prefix, 11-digit offset seed, 1-digit `humans` `1..4`, 1-digit `difficulty` `1..3`, 2-digit offset cursor, and 2-digit codes per committed throw). `restore` replays committed throws and falls back to `init(0)` unless `snapshot(candidate) == text`.
-- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`). `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
+- **Snapshots:** legacy `B4` core, byte-identical while no coach dart is spent and the level is 1, so old snapshots restore exactly as before: `B4<seed+10000000000><humans><difficulty><10+cursor><path>` (odd core length `17..=209` bytes). When coach darts are spent or the level is above 1, an additive `A<autos>L<100+level>` suffix carries those two fields (autos `0..3`, level `1..99`). `restore` replays committed throws (CPU darts via the same policy aim, so fast-forwarded matches replay identically; busts and best visit are recomputed) and falls back to `init(0)` unless `snapshot(candidate) == text`, which rejects crafted prefixes, out-of-range setup/cursor/suffix digits, the noncanonical zero suffix, invalid throw codes, CPU codes that are not the policy aim, and trailing codes after the match ends — forgery is bounded to states reachable by real throws. Transient feedback notices are not saved; a restored game shows the last throw's notice.
+- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`), plus additive `points`, `grade` (`"-"` until the match ends, then `"S"`–`"F"`), and `level`. `wants` returns `{}`.
 
 ## Platforms, Build, and Test
 

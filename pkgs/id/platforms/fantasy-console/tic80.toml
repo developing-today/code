@@ -1,0 +1,92 @@
+# TIC-80 cartridge machine declaration — fixed-capability VM catalogue entry
+# for issue #23132 (classified as a cartridge machine under #32083).
+#
+# Written in the provider declaration format family (IDEA-0524):
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch. Not an ID/Roc app execution platform (roc_app_platform = false).
+#
+# The contract reflects the public TIC-80 fantasy computer specification:
+# 240x136 4bpp/16-color display at 60 Hz, 96 KiB console RAM, 4-channel
+# programmable waveform synth, four 8-button gamepads (with optional mouse
+# pointer and keyboard), and 1024 bytes of persistent memory (256 x 32-bit
+# pmem slots). TIC-80 exceeds minimal-profile.toml's 160x160 / 4-color
+# framebuffer bounds, so it is a catalogue entry rather than a member of
+# fantasy-console-minimal.
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "tic-80"
+display_name = "TIC-80 fantasy computer"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+# Companion processes: none. In ID a cartridge runtime is a single
+# sandboxed host adapter with no background bridge or converter process.
+companions = []
+
+[compatibility]
+upstream_name = "TIC-80"
+tier = "clean-room-subset"
+guest_format = "TIC-80 binary cartridge (.tic, Lua script chunks only)"
+scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform."
+
+[components.display]
+kind = "framebuffer"
+width = 240
+height = 136
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "tic-cartridge"
+max_bytes = 524288
+supported_script_modes = ["lua"]
+unsupported_script_modes = ["wasm", "js", "wren", "fennel", "janet", "python"]
+
+[components.memory]
+kind = "ram"
+bytes = 98304
+
+[components.input]
+kind = "gamepad"
+players = 4
+buttons_per_pad = 8
+button_names = ["up", "down", "left", "right", "a", "b", "x", "y"]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["wave", "wave", "wave", "wave"]
+
+# Persistent memory (pmem): 256 x 32-bit signed integers = 1024 bytes.
+[components.storage]
+kind = "disk"
+bytes = 1024
+
+# Everything a sandboxed TIC-80 cartridge may reach is listed here.
+# Ambient host capabilities (fs.*, net.*, http.*, ws.*, time.*, random.*,
+# clipboard.*, exec.*) are excluded by design.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "full-entity-set-per-frame"

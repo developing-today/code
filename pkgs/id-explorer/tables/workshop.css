@@ -100,11 +100,13 @@ summary {
   cursor: pointer;
   font-weight: 650;
 }
-button:hover:not(:disabled),
-summary:hover {
-  border-color: #185748;
-  background: #e1ede3;
-  color: #142f2a;
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  summary:hover {
+    border-color: #185748;
+    background: #e1ede3;
+    color: #142f2a;
+  }
 }
 button.primary {
   background: #144a40;
@@ -249,4 +251,20 @@ tbody tr:nth-child(even) {
   .workspace .buttons button {
     flex-basis: 100%;
   }
+}
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
 }

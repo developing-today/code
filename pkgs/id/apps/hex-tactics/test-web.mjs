@@ -71,4 +71,103 @@ assert.equal(rec.round, 2);
 assert.equal(rec.turn, "A");
 assert.ok(app.view().includes("vs Bot"));
 
-console.log("hex-tactics web WASM verified: rules, shrine win, bot, HistorySave, and id.backup/v2");
+// Pause, Help, Esc, preview, MML, cues, scene, stage escalation, and overflow-safe restore.
+app.reset(4);
+app.update(1, "preview 1,1");
+rec = app.records();
+assert.equal(rec.music.theme, "tactics");
+assert.ok(typeof rec.mml === "string" && rec.mml.length > 0);
+assert.ok(Array.isArray(rec.audio_cues));
+assert.equal(rec.scene.w, 15);
+assert.equal(rec.scene.h, 15);
+assert.ok(Array.isArray(rec.scene.layers) && rec.scene.layers.length === 1);
+assert.ok(Array.isArray(rec.scene.entities) && rec.scene.entities.length === 6);
+assert.ok(Array.isArray(rec.scene.beams) && rec.scene.beams.length >= 2);
+assert.deepEqual(app.wants(), { subscribe: [], requests: [] });
+
+app.update(1, "p");
+assert.equal(app.records().paused, true);
+assert.deepEqual(app.wants(), { subscribe: [], requests: [] });
+const pausedSnap = app.snapshot();
+app.update(1, "move 1,1 0,0");
+assert.equal(app.records().hp_a, 10);
+app.update(1, "?");
+assert.equal(app.records().show_help, true);
+assert.deepEqual(app.wants(), { subscribe: [], requests: [] });
+assert.ok(app.view().includes("HEX TACTICS HELP"));
+assert.ok(!app.view().includes("\x1b"));
+app.update(1, "Escape");
+assert.equal(app.records().show_help, false);
+assert.equal(app.records().paused, true);
+app.update(1, "\x1b");
+assert.equal(app.records().paused, false);
+assert.ok(!app.snapshot().toLowerCase().includes("escape"));
+assert.ok(pausedSnap.length > 0);
+
+// Overflow / negative restore safety.
+app.restore('{"version":1,"seed":99999999999999999999,"history":[],"hash":"0"}');
+assert.equal(app.records().seed, 0);
+app.restore('{"version":1,"seed":-5,"history":[],"hash":"0"}');
+assert.equal(app.records().seed, 0);
+
+// Stage 2 & 3 selection, H1/H2/H3 save roundtrips & turn-1 UI tolerance.
+app.reset(4);
+app.update(1, "stage 2");
+assert.equal(app.records().stage, 2);
+assert.equal(app.records().hp_b, 11);
+app.update(1, "reset");
+const s2ResetSnap = app.snapshot();
+resumed.restore(s2ResetSnap);
+assert.equal(resumed.records().seed, 4);
+assert.equal(resumed.records().stage, 2);
+assert.equal(resumed.records().hp_b, 11);
+
+app.reset(4);
+app.update(1, "bot");
+app.update(1, "reset");
+const botResetSnap = app.snapshot();
+resumed.restore(botResetSnap);
+assert.equal(resumed.records().seed, 4);
+assert.equal(resumed.records().bot_enabled, true);
+
+app.reset(4);
+app.update(1, "stage 2");
+app.update(1, "bot");
+app.update(1, "reset");
+const bothResetSnap = app.snapshot();
+resumed.restore(bothResetSnap);
+assert.equal(resumed.records().seed, 4);
+assert.equal(resumed.records().stage, 2);
+assert.equal(resumed.records().bot_enabled, true);
+assert.equal(resumed.records().hp_b, 11);
+
+app.reset(4);
+for (const cmd of ["move 1,1 0,0", "end", "end", "end", "end", "end", "end", "next"]) {
+  app.update(1, cmd);
+}
+const nextSnap = app.snapshot();
+resumed.restore(nextSnap);
+assert.equal(resumed.records().seed, 5);
+assert.equal(resumed.records().stage, 2);
+assert.equal(resumed.records().hp_b, 11);
+
+app.reset(4);
+app.update(1, "move 1,1 0,0");
+app.update(1, "preview 1,1");
+const emptyPvSnap = app.snapshot();
+resumed.restore(emptyPvSnap);
+assert.equal(resumed.records().seed, 4);
+assert.equal(resumed.records().history_length, 2);
+
+app.reset(4);
+app.update(1, "?");
+app.update(1, "Escape");
+app.update(1, "stage 2");
+assert.equal(app.records().stage, 2);
+
+app.reset(4);
+app.update(1, "stage 3");
+assert.equal(app.records().stage, 3);
+assert.equal(app.records().hp_b, 12);
+
+console.log("hex-tactics web WASM verified: rules, stages, shrine win, bot, pause/help/Esc, MML/cues/scene, HistorySave, and id.backup/v2");

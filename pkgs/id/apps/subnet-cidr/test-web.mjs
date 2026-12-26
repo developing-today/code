@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const app = await WebWasmApp.instantiate(
@@ -139,14 +141,19 @@ for (let i = 0; i < 40; i++) {
 }
 
 // Masks and host counts.
+const usableOf = (q) => (q === 32 ? 1 : q === 31 ? 2 : 2 ** (32 - q) - 2);
 for (let p = 0; p <= 32; p++) {
   const lines = run(`mask ${ip4(maskOf(p))}`).lines;
   assert.equal(lines[0], `Prefix: /${p}`);
-  const usable = p === 32 ? 1 : p === 31 ? 2 : 2 ** (32 - p) - 2;
+  const usable = usableOf(p);
+  // The smallest block is the longest prefix that still holds the hosts:
+  // a /30 and a /31 both hold 2 (RFC 3021, see README), so 2 needs a /31.
+  let need = 0;
+  for (let q = 0; q <= 32; q++) if (usableOf(q) >= usable) need = q;
   const hosts = run(`hosts ${usable}`).lines[0];
   assert.equal(
     hosts,
-    `${group(usable)} ${usable === 1 ? "host needs" : "hosts need"} a /${p}`,
+    `${group(usable)} ${usable === 1 ? "host needs" : "hosts need"} a /${need}`,
   );
 }
 assert.equal(run("mask 255.0.255.0").ok, false);
@@ -199,7 +206,7 @@ for (const bad of [
   assert.deepEqual(after.lines, before.lines);
 }
 const saved = app.snapshot();
-const parsed = JSON.parse(saved);
+const parsed = JSON.parse(snapshotBody(saved));
 assert.equal(parsed.schema, "id.workspace/v1");
 assert.equal(parsed.app_id, "subnet-cidr");
 assert.equal(parsed.command, "split 192.168.1.0/24 26");

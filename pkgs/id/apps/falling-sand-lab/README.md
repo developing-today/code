@@ -12,7 +12,7 @@ collector (columns 28-39, rows 17-18) before the tick deadline. Only net
 arrivals during ticks count, so drop the element in from above — painting
 straight into the collector scores nothing. The view's `GOAL` line shows
 the target, quota, progress, score and ticks left, with a `WARNING` line
-at 100 ticks or fewer.
+at 100 ticks or fewer escalating to `DANGER` at 30 or fewer.
 
 - Targets cycle sand, oil, acid, water by level. Quota is 8 cells on
   level 1, two more per level, capped at 22; the deadline is 600 ticks
@@ -26,7 +26,13 @@ at 100 ticks or fewer.
   blueprint loading). `next` after a win starts the next level on the
   next seed/scene with the score carried over; `restart` retries the
   current level with the score rolled back to the level start. Tools and
-  blueprints are kept across both.
+  blueprints are kept across both (and across `new <seed>`).
+- Collector credit cannot be banked: painting/erasing inside the
+  collector, `clear`, or loading a blueprint clamps progress to the
+  target cells still in the collector and rolls back 25 points per cell
+  lost (never below the level-start score), so the same cells cannot be
+  delivered twice. Cells that flow out on their own during ticks keep
+  their credit, and blueprint loading never rewinds `ticks_left`.
 
 ## Elements
 
@@ -58,14 +64,20 @@ Text commands are trimmed and matched case-insensitively on the command word:
 - `clear`, `restart`/`reset` (retry the current level: same seed, scene
   and level, score rolled back, tools and blueprints kept), `next`
   (next level, only after a win), `new <seed>` (`0 <= seed < 1000000`,
-  fresh level 1).
+  fresh level 1, blueprints kept).
+- `hint`: toggle a contextual hint view (exact next drop command for the
+  current target/progress/deadline, plus a target-element tip; `DANGER`
+  wording inside 30 ticks, win/lose guidance when finished). `help`:
+  toggle the full goal/command/button list. While hint, help, blueprints
+  or graph is open the host clock is held (`PAUSED`), so reading never
+  burns the deadline; typing the same word again closes it, and a typed
+  `tick`/`play` closes it and advances.
 - Plain-word aliases canonicalise to the commands above, so button taps,
   typed words and old tapes agree: `step`/`play`/`go`/`wait` → `tick`,
   `retry`/`again` → `restart`, `continue` → `next`, an element name on
   its own (`sand`, `water`, …, `eraser`) → `pick <element>`, plus
-  `blueprints` for `blueprint list` and `help` to leave an inspection
-  view. The view declares the button row the host deck drives:
-  `Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next]`.
+  `blueprints` for `blueprint list`. The view declares the button row the host deck drives:
+  `Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next] [Hint] [Help]` (the hint/help views declare the same row).
 - `blueprint save <name>`, `blueprint load <name>`, `blueprint list`,
   `blueprint export [name]`, `blueprint delete <name>`: manage up to 16
   named contraptions/recipes (`max_blueprints = 16`). Saving an existing name
@@ -78,8 +90,9 @@ Text commands are trimmed and matched case-insensitively on the command word:
 
 Host JSON events accepted by `update`:
 
-- Clock tick (`{"cap":"time.tick"}`): advances one tick and clears the
-  inspection view. `wants` unconditionally returns
+- Clock tick (`{"cap":"time.tick"}`): advances one tick, except while an
+  inspection view (hint/help/blueprints/graph) is open, when the clock is
+  held and the view stays up. `wants` unconditionally returns
   `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` (100 ms cadence).
 - Pointer event (`{"type":"pointer","event":"press"|"drag"|"release","button":"primary"|"secondary","x":<0..39>,"y":<0..19>}`):
   a primary press, drag, or release paints with the current element and brush;
@@ -129,7 +142,7 @@ Declared in `app.toml`:
 
 Build and verification commands (from `pkgs/id/`):
 
-- `roc test apps/falling-sand-lab/game/main.roc` — runs the 32 inline `expect` tests in `game/Game.roc` covering element physics, starting scenes, replay hashes, commands, painting, blueprints, ID-graph export, snapshots, and the arcade contracts (play-to-win/next, lose/restart, aliases/buttons, snapshot round-trip).
+- `roc test apps/falling-sand-lab/game/main.roc` — runs the 36 inline `expect` tests in `game/Game.roc` covering element physics, starting scenes, replay hashes, commands, painting, blueprints, ID-graph export, snapshots, and the arcade contracts (play-to-win/next, lose/restart, aliases/buttons, snapshot round-trip, hint/help with the held host clock, DANGER escalation, and collector-credit clamping on clear/blueprint-load).
 - `apps/falling-sand-lab/program/build.sh` — builds the `roc-world` target.
 - `apps/falling-sand-lab/web/build.sh` — builds `web/falling-sand-lab-web.wasm`.
 - `apps/falling-sand-lab/stdio/build.sh` — builds the `roc-stdio` binary.

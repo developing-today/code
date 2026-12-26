@@ -14,7 +14,7 @@ The app is pure (`id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`,
 `route = "/bookmarks"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
 it never fetches a page itself (`core/App.roc` emits `wants = |_model| "{}"`),
 and exposes structured ID Graph triples passively in `records` and `graph export`
-alongside its Netscape export. One `core/App.roc` (51 inline `expect` tests) drives all
+alongside its Netscape export. One `core/App.roc` (59 inline `expect` tests) drives all
 eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
 `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`;
 `default_surface = "semantic"`, `line_mode = true`,
@@ -35,6 +35,40 @@ eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
 | `export`                                      | A Netscape bookmark file (`<!DOCTYPE NETSCAPE-Bookmark-file-1>`) with tags and notes.              |
 | `graph`, `graph export`                       | Summary counts (`GRAPH marks=<n> tags=<e>`) or raw `id.bookmarks/v1` graph triples.                |
 | `import`                                      | Paste a bookmark file. `end` or `</DL>` finishes, `cancel` stops.                                  |
+| `play` / `challenge`                          | Start (or restart) the arcade challenge below. `challenge off` leaves it, like `quit`.             |
+| `answer <text>` / `guess <text>`              | Answer the current challenge round.                                                                |
+| `hint`                                        | Challenge clue, -25 points once per round (asking again is free).                                  |
+| `next`                                        | Advance after a resolved challenge round.                                                          |
+| `quit`                                        | Leave the challenge and return to the plain keeper.                                                |
+
+## Arcade challenge: Bookmark Recall
+
+`play` (or `challenge`) starts a six-round campaign over the keeper's own
+rules, seeded in the app so every surface plays the same game and your own
+bookmarks are never touched — tool commands keep working between rounds.
+The rounds escalate: the default title of a saved link, URL normalization,
+which schemes are refused, how tags are stored, the duplicate-save reply,
+and the first line of the Netscape export.
+
+Each round allows 3 tries, scoring 100/60/30 points, with a flat +10
+streak bonus from the second consecutive correct round on. `hint` costs
+25 points once per round. A failed round costs one of 3 lives; the view
+flags `DANGER` on the last try of a round and on the last life. Finish
+round 6 at or over the 400-point goal to win (grades: S ≥ 600, A ≥ 500,
+B ≥ 450, C ≥ 400, otherwise D); running out of lives, or finishing below
+the goal, loses. Answers are judged case-insensitively with whitespace
+and commas collapsed. `next` advances after a resolved round, `quit`
+(or `challenge off`) leaves, and `play` after a win/lose banner starts
+again. While clipping or importing, typed lines are paste text, so
+challenge commands only work outside those modes; `reset`/`clear` leave
+the challenge with everything else.
+
+Both views carry the button row `[Play] [Answer] [Hint] [Next] [Quit]`;
+during a challenge they also show the goal/score/round/streak/lives/tries
+status line and the current round prompt. The challenge state rides in
+the snapshot only while a challenge is on, so a keeper-only snapshot is
+byte-identical to the legacy form and legacy snapshots restore with the
+challenge off.
 
 ## ID Graph
 

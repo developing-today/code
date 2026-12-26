@@ -1,0 +1,308 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  CARTRIDGE_MANIFEST_SCHEMA,
+  createCartridgeCatalog,
+  validateCartridgeManifest,
+} from "../cartridge-manifest.mjs";
+import { defaultRegistry } from "../system-registry.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const manifestPath = path.resolve(here, "../fixtures/wasm4/manifest.json");
+const schemaPath = path.resolve(here, "../cartridge-manifest.schema.json");
+const fixtures = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+
+test("fixture manifest matches JSON Schema required keys and validates against wasm4 descriptor (oracle: Contract #2)", () => {
+  assert.equal(schema.properties.schema.const, CARTRIDGE_MANIFEST_SCHEMA);
+  const requiredSet = new Set(schema.required);
+  const wasm4 = defaultRegistry.get("wasm4");
+
+  for (const entry of fixtures) {
+    assert.deepEqual(new Set(Object.keys(entry)), requiredSet);
+    const res = validateCartridgeManifest(entry, wasm4);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(Object.isFrozen(res.value), true);
+  }
+});
+
+test("validateCartridgeManifest rejects bad sha256, oversized ROM, NC/GPL SPDX, and mismatched deepLink (oracle: Contract #2)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  assert.equal(validateCartridgeManifest({ ...base, sha256: "ABCD" }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, sizeBytes: wasm4.limits.maxRomBytes + 1 }, wasm4).ok,
+    false
+  );
+  assert.equal(validateCartridgeManifest({ ...base, spdx: "CC-BY-NC-4.0" }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, spdx: "GPL-3.0-only" }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest(
+      { ...base, deepLink: "/try/system/wasm4/cart/beacon/?sha256=deadbeefdead" },
+      wasm4
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, extraField: true }, wasm4).ok,
+    false
+  );
+});
+
+test("createCartridgeCatalog supports lookup, system filtering, search, and rejects duplicates (oracle: catalog API)", () => {
+  const catalog = createCartridgeCatalog(fixtures, defaultRegistry);
+  assert.equal(catalog.list().length, 2);
+  assert.equal(catalog.get("wasm4/beacon")?.title, "Beacon");
+  assert.equal(catalog.findBySystem("wasm4", "wasm4-v1").length, 2);
+  assert.equal(catalog.findBySystem("wasm4", "other-profile").length, 0);
+  assert.equal(catalog.search({ query: "diskr" }).length, 1);
+  assert.equal(catalog.search({ query: "diskr" })[0].cartridgeId, "wasm4/counter-save");
+
+  assert.throws(
+    () => createCartridgeCatalog([fixtures[0], fixtures[0]], defaultRegistry),
+    /Duplicate cartridgeId/
+  );
+});
+
+test("validateCartridgeManifest rejects non-object quirks, dangerous keys, non-http(s) URLs, and invalid calendar dates (oracle: Contract #2 security hardening)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  assert.equal(validateCartridgeManifest({ ...base, quirks: [] }, wasm4).ok, false);
+  const protoKeyMap = JSON.parse(`{"__proto__":{"polluted":"yes"},"ArrowUp":"Up"}`);
+  assert.equal(validateCartridgeManifest({ ...base, keyMap: protoKeyMap }, wasm4).ok, false);
+  const protoQuirks = JSON.parse(`{"__proto__":{"polluted":"yes"}}`);
+  assert.equal(validateCartridgeManifest({ ...base, quirks: protoQuirks }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, upstreamUrl: "javascript:alert(1)" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, upstreamUrl: "ftp://example.org/rom" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, releaseDate: "9999-99-99" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, releaseDate: "2026-02-30" }, wasm4).ok,
+    false
+  );
+
+  const nestedProtoQuirks = JSON.parse(`{"nested":{"__proto__":{"polluted":"yes"}}}`);
+  const nestedRes = validateCartridgeManifest({ ...base, quirks: nestedProtoQuirks }, wasm4);
+  assert.equal(nestedRes.ok, false);
+  assert.ok(nestedRes.errors.some((e) => e.includes("__proto__")));
+
+  const circularQuirks = { note: "loop" };
+  circularQuirks.self = circularQuirks;
+  const circRes = validateCartridgeManifest({ ...base, quirks: circularQuirks }, wasm4);
+  assert.equal(circRes.ok, false);
+  assert.ok(circRes.errors.some((e) => e.includes("circular reference")));
+});
+
+test("validateCartridgeManifest supports optional #32083 classification fields while failing closed on Roc platform claims and TOCTOU getters (oracle: #32083 Contract #2)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  // Backward compatibility: omitting optional fields yields exact 17 required keys.
+  const legacyRes = validateCartridgeManifest(base, wasm4);
+  assert.equal(legacyRes.ok, true);
+  assert.equal(Object.hasOwn(legacyRes.value, "runtimeKind"), false);
+  assert.equal(Object.hasOwn(legacyRes.value, "rocAppPlatform"), false);
+
+  // Valid optional fields pass and align with systemDescriptor.
+  const withOpt = validateCartridgeManifest(
+    {
+      ...base,
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibilityScope: "Runs on WASM-4 clean-room cart ABI only.",
+    },
+    wasm4
+  );
+  assert.equal(withOpt.ok, true, JSON.stringify(withOpt));
+  assert.equal(withOpt.value.runtimeKind, "cartridge-machine");
+  assert.equal(withOpt.value.rocAppPlatform, false);
+
+  // Rejects id-roc-platform, rocAppPlatform !== false, mismatched system runtimeKind, empty/overlong scope.
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "id-roc-platform" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "fixture-subset" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "fixture-subset" }, null).ok,
+    true
+  );
+  assert.equal(validateCartridgeManifest({ ...base, rocAppPlatform: true }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, rocAppPlatform: "false" }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, compatibilityScope: "   " }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, compatibilityScope: "a".repeat(513) }, wasm4).ok,
+    false
+  );
+
+  // TOCTOU single-read immunity on optional getter.
+  let reads = 0;
+  const toctouEntry = {
+    ...base,
+    get runtimeKind() {
+      reads += 1;
+      return reads === 1 ? "cartridge-machine" : "id-roc-platform";
+    },
+  };
+  const toctouRes = validateCartridgeManifest(toctouEntry, wasm4);
+  assert.equal(toctouRes.ok, true);
+  assert.equal(reads, 1, "optional runtimeKind getter must be read strictly once");
+  assert.equal(toctouRes.value.runtimeKind, "cartridge-machine");
+});
+
+test("validateCartridgeManifest defeats required-field TOCTOU flips, revoked Proxies, throwing getters, Symbol keys, non-plain objects, unsafe ints, and id-roc-platform systemDescriptor (oracle: #32083 R2 Contract #2 hardening)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  // JSON Schema whitespace-only parity for compatibilityScope.
+  assert.equal(schema.properties.compatibilityScope.pattern, "\\S");
+  assert.equal(new RegExp(schema.properties.compatibilityScope.pattern).test("   "), false);
+  assert.equal(new RegExp(schema.properties.compatibilityScope.pattern).test("ok"), true);
+
+  // 1. Single-read TOCTOU immunity across spdx, upstreamUrl, deepLink, sizeBytes, keyMap, quirks.
+  let spdxReads = 0;
+  const spdxFlip = {
+    ...base,
+    get spdx() {
+      spdxReads += 1;
+      return spdxReads === 1 ? "MIT" : "GPL-3.0-only";
+    },
+  };
+  const spdxRes = validateCartridgeManifest(spdxFlip, wasm4);
+  assert.equal(spdxRes.ok, true);
+  assert.equal(spdxReads, 1);
+  assert.equal(spdxRes.value.spdx, "MIT");
+
+  let urlReads = 0;
+  const urlFlip = {
+    ...base,
+    get upstreamUrl() {
+      urlReads += 1;
+      return urlReads === 1 ? base.upstreamUrl : "javascript:alert(1)";
+    },
+  };
+  const urlRes = validateCartridgeManifest(urlFlip, wasm4);
+  assert.equal(urlRes.ok, true);
+  assert.equal(urlReads, 1);
+  assert.equal(urlRes.value.upstreamUrl, base.upstreamUrl);
+
+  let linkReads = 0;
+  const linkFlip = {
+    ...base,
+    get deepLink() {
+      linkReads += 1;
+      return linkReads === 1 ? base.deepLink : "javascript:alert(1)";
+    },
+  };
+  const linkRes = validateCartridgeManifest(linkFlip, wasm4);
+  assert.equal(linkRes.ok, true);
+  assert.equal(linkReads, 1);
+  assert.equal(linkRes.value.deepLink, base.deepLink);
+
+  let sizeReads = 0;
+  const sizeFlip = {
+    ...base,
+    get sizeBytes() {
+      sizeReads += 1;
+      return sizeReads === 1 ? 1024 : 999_999_999;
+    },
+  };
+  const sizeRes = validateCartridgeManifest(sizeFlip, wasm4);
+  assert.equal(sizeRes.ok, true);
+  assert.equal(sizeReads, 1);
+  assert.equal(sizeRes.value.sizeBytes, 1024);
+
+  let keyMapReads = 0;
+  const keyMapFlip = {
+    ...base,
+    get keyMap() {
+      keyMapReads += 1;
+      return keyMapReads === 1 ? { ArrowUp: "Up" } : { ArrowUp: 1337, evil: { nested: true } };
+    },
+  };
+  const keyMapRes = validateCartridgeManifest(keyMapFlip, wasm4);
+  assert.equal(keyMapRes.ok, true);
+  assert.equal(keyMapReads, 1);
+  assert.deepEqual(keyMapRes.value.keyMap, { ArrowUp: "Up" });
+
+  let quirksReads = 0;
+  const circular = {};
+  circular.self = circular;
+  const quirksFlip = {
+    ...base,
+    get quirks() {
+      quirksReads += 1;
+      return quirksReads === 1 ? { ok: true } : circular;
+    },
+  };
+  const quirksRes = validateCartridgeManifest(quirksFlip, wasm4);
+  assert.equal(quirksRes.ok, true);
+  assert.equal(quirksReads, 1);
+  assert.deepEqual(quirksRes.value.quirks, { ok: true });
+
+  // 2. Revoked Proxy (root, quirks, systemDescriptor) and throwing getters fail closed (never throw).
+  const { proxy: revokedRoot, revoke: revokeRoot } = Proxy.revocable(base, {});
+  revokeRoot();
+  assert.equal(validateCartridgeManifest(revokedRoot, wasm4).ok, false);
+
+  const { proxy: revokedQuirks, revoke: revokeQuirks } = Proxy.revocable({}, {});
+  revokeQuirks();
+  assert.equal(validateCartridgeManifest({ ...base, quirks: revokedQuirks }, wasm4).ok, false);
+
+  const { proxy: revokedSys, revoke: revokeSys } = Proxy.revocable(wasm4, {});
+  revokeSys();
+  assert.equal(validateCartridgeManifest(base, revokedSys).ok, false);
+
+  const throwingSpdx = {
+    ...base,
+    get spdx() {
+      throw new Error("getter bomb");
+    },
+  };
+  assert.equal(validateCartridgeManifest(throwingSpdx, wasm4).ok, false);
+
+  // 3. Symbol keys, Date / RegExp / class instances, and unsafe integer sizeBytes fail closed.
+  const withSym = { ...base, [Symbol("hidden")]: 1 };
+  assert.equal(validateCartridgeManifest(withSym, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, quirks: { [Symbol("q")]: 1 } }, wasm4).ok,
+    false
+  );
+  assert.equal(validateCartridgeManifest(new Date(), wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, quirks: new Date() }, wasm4).ok, false);
+  class CustomBox {
+    constructor() {
+      this.note = "x";
+    }
+  }
+  assert.equal(validateCartridgeManifest({ ...base, quirks: new CustomBox() }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, sizeBytes: 1e21 }, null).ok, false);
+
+  // 4. Targeting an id-roc-platform systemDescriptor fails closed even when manifest omits optional fields.
+  const rocPlatformSys = {
+    ...wasm4,
+    runtimeKind: "id-roc-platform",
+    rocAppPlatform: true,
+    compatibility: { ...wasm4.compatibility, tier: "id-roc-catalog" },
+  };
+  const targetRes = validateCartridgeManifest(base, rocPlatformSys);
+  assert.equal(targetRes.ok, false);
+  assert.ok(targetRes.errors.some((e) => e.includes("id-roc-platform")));
+});

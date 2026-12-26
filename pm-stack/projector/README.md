@@ -377,3 +377,20 @@ fallback). Kaneo/Grist board projection is out of scope (Session K reads those
 directly). The Cloudflare Worker packaging for the webhook receiver is a
 follow-up; the receiver here follows the same HMAC discipline and is a
 drop-in for that edge gateway's `/github/webhook` route.
+
+## Scheduled CI workflows
+
+Two GitHub Actions workflows exercise the projector on a nightly schedule and on
+`workflow_dispatch` (inventoried in `doc/fleet-schedule-registry.md` Surface 4;
+neither runs on `push` or `pull_request`):
+
+- **PMO contract conformance (`.github/workflows/pmo-contract-conformance.yml`):**
+  runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout, verifying
+  manifest-driven projector selection (`.github/scripts/test_pmo_projector_selection.py`)
+  and running `pmo_contract_conformance` with `PMO_CONFORMANCE_REQUIRE_PROJECTOR=1`.
+- **pm-stack tests (`.github/workflows/pm-stack-tests.yml`):** runs daily at
+  07:17 UTC (`17 7 * * *`) with 5–20 minute per-job timeouts across the
+  `pm-stack` test suites.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever
+these schedules or entrypoints change.

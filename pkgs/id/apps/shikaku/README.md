@@ -25,7 +25,7 @@ Reaching `max_path = 900` recorded UTF-8 bytes while `phase` is `"in_progress"` 
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host clock or capability requests).
+- **`wants`**: Returns `{}` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `seat` (`1`), `humans` (`1`), `difficulty` (`1..3`), `cpu` (`false`), `score` (the live score above, during play as well as at the end), `p1`, `presses`, `clues`, `hints` (the count of `h` keys in the path), and `app_result` (`app_id: "shikaku"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`, `summary`).
 - **`snapshot` / `restore`**: Encodes `SK1<seed+10:2><difficulty:1><path>` (`6..=906` bytes: 6-byte header `"SK1"` + 2-digit `seed + 10` in `10..=99` + 1-digit `difficulty` in `1..=3`, followed by up to `900` path bytes). The path only ever holds canonical keys (`w`/`a`/`s`/`d`/`x`/`f`/`h`; aliases are folded in `update`, and `reset`/`next` start fresh models and are never recorded). `restore` replays the recorded keys through `update` — `h` included, so hint cursor jumps and hint costs reproduce exactly — and falls back to `init(0)` on any invalid prefix, length, bounds, or replay mismatch.
 

@@ -1,0 +1,502 @@
+// Cartridge Manifest validator & catalog (Contract #2, Epic #31813 M1).
+
+import { checkSpdxPolicy, deepFreeze } from "./system-registry.mjs";
+
+export const CARTRIDGE_MANIFEST_SCHEMA = "id.cartridge-manifest/v1";
+
+const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CARTRIDGE_ID_RE = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DEEP_LINK_RE =
+  /^\/try\/system\/([a-z0-9]+(?:-[a-z0-9]+)*)\/cart\/([a-z0-9]+(?:-[a-z0-9]+)*)\/\?sha256=([0-9a-f]{8,64})$/;
+
+const REQUIRED_KEYS = Object.freeze([
+  "schema",
+  "cartridgeId",
+  "systemId",
+  "profileId",
+  "title",
+  "creator",
+  "releaseDate",
+  "spdx",
+  "upstreamUrl",
+  "upstreamRevision",
+  "sha256",
+  "sizeBytes",
+  "description",
+  "licenseEvidence",
+  "quirks",
+  "keyMap",
+  "deepLink",
+]);
+
+export const OPTIONAL_KEYS = Object.freeze([
+  "runtimeKind",
+  "rocAppPlatform",
+  "compatibilityScope",
+]);
+
+const ALLOWED_MANIFEST_RUNTIME_KINDS = new Set(["cartridge-machine", "fixture-subset"]);
+const ALLOWED_KEY_SET = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
+
+const MAX_MANIFEST_NODES = 1024;
+const MAX_MANIFEST_SLOTS = 4096;
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+function isCanonicalArrayIndex(key, length) {
+  if (key === "length") return true;
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
+  const idx = Number(key);
+  return Number.isInteger(idx) && idx >= 0 && idx < length;
+}
+
+function snapshotManifestInput(root, maxNodes = MAX_MANIFEST_NODES, maxSlots = MAX_MANIFEST_SLOTS) {
+  if (!root || typeof root !== "object") {
+    return { ok: false, error: "manifest entry must be a plain object" };
+  }
+  try {
+    if (Array.isArray(root) || ArrayBuffer.isView(root) || !isPlainRecord(root)) {
+      return { ok: false, error: "manifest entry must be a plain object" };
+    }
+    const ancestors = new Set([root]);
+    let nodeCount = 1;
+    let slotCount = 0;
+
+    const inspectContainerKeys = (obj, isArray, isRoot, pathLabel) => {
+      if (Object.getOwnPropertySymbols(obj).length > 0) {
+        return { ok: false, error: `${pathLabel} must not contain symbol properties` };
+      }
+      const ownNames = Object.getOwnPropertyNames(obj);
+      if (isArray) {
+        const len = obj.length;
+        if (!Number.isInteger(len) || len < 0 || slotCount + len > maxSlots) {
+          return { ok: false, error: `${pathLabel} exceeds max slots (${maxSlots})` };
+        }
+        slotCount += len;
+        for (let i = 0; i < ownNames.length; i += 1) {
+          const name = ownNames[i];
+          if (DANGEROUS_KEYS.has(name)) {
+            return { ok: false, error: `${pathLabel} contains forbidden key '${name}'` };
+          }
+          if (!isCanonicalArrayIndex(name, len)) {
+            return { ok: false, error: `${pathLabel} array contains unexpected own key '${name}'` };
+          }
+        }
+        const indices = new Array(len);
+        for (let i = 0; i < len; i += 1) indices[i] = i;
+        return { ok: true, keys: indices, dst: new Array(len) };
+      }
+      if (slotCount + ownNames.length > maxSlots) {
+        return { ok: false, error: `${pathLabel} exceeds max slots (${maxSlots})` };
+      }
+      slotCount += ownNames.length;
+      const copyKeys = [];
+      for (let i = 0; i < ownNames.length; i += 1) {
+        const name = ownNames[i];
+        if (DANGEROUS_KEYS.has(name)) {
+          return {
+            ok: false,
+            error: isRoot
+              ? `forbidden property: ${name}`
+              : `${pathLabel} contains forbidden key '${name}'`,
+          };
+        }
+        if (isRoot && !ALLOWED_KEY_SET.has(name)) {
+          return { ok: false, error: `unexpected property: ${name}` };
+        }
+        if (Object.prototype.propertyIsEnumerable.call(obj, name)) {
+          copyKeys.push(name);
+        }
+      }
+      return { ok: true, keys: copyKeys, dst: {} };
+    };
+
+    const rootKeysRes = inspectContainerKeys(root, false, true, "manifest");
+    if (!rootKeysRes.ok) return rootKeysRes;
+    const rootOut = rootKeysRes.dst;
+
+    const stack = [
+      {
+        src: root,
+        dst: rootOut,
+        keys: rootKeysRes.keys,
+        index: 0,
+        isArray: false,
+        isRoot: true,
+        pathLabel: "manifest",
+      },
+    ];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        ancestors.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index];
+      frame.index += 1;
+
+      const childLabel = frame.isRoot ? String(key) : frame.pathLabel;
+      const val = frame.src[key];
+      const t = typeof val;
+      if (t === "function" || t === "symbol" || t === "bigint") {
+        return { ok: false, error: `${childLabel} contains unsupported value type '${t}'` };
+      }
+      if (val === null || t !== "object") {
+        if (frame.isArray) {
+          frame.dst[key] = val;
+        } else {
+          Object.defineProperty(frame.dst, key, {
+            value: val,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        continue;
+      }
+      if (ArrayBuffer.isView(val)) {
+        return { ok: false, error: `${childLabel} must not contain binary views` };
+      }
+      if (ancestors.has(val)) {
+        return { ok: false, error: `${childLabel} contains circular reference` };
+      }
+      nodeCount += 1;
+      if (nodeCount > maxNodes) {
+        return { ok: false, error: `${childLabel} exceeds max nodes (${maxNodes})` };
+      }
+      const childIsArray = Array.isArray(val);
+      if (!childIsArray && !isPlainRecord(val)) {
+        return { ok: false, error: `${childLabel} contains non-plain object` };
+      }
+      const childKeysRes = inspectContainerKeys(val, childIsArray, false, childLabel);
+      if (!childKeysRes.ok) return childKeysRes;
+      const childDst = childKeysRes.dst;
+      if (frame.isArray) {
+        frame.dst[key] = childDst;
+      } else {
+        Object.defineProperty(frame.dst, key, {
+          value: childDst,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      ancestors.add(val);
+      stack.push({
+        src: val,
+        dst: childDst,
+        keys: childKeysRes.keys,
+        index: 0,
+        isArray: childIsArray,
+        isRoot: false,
+        pathLabel: childLabel,
+      });
+    }
+    return { ok: true, value: rootOut };
+  } catch {
+    return { ok: false, error: "failed reading manifest property" };
+  }
+}
+
+function isValidCalendarDate(str) {
+  if (typeof str !== "string" || !DATE_RE.test(str)) return false;
+  const [yStr, mStr, dStr] = str.split("-");
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function snapshotSystemDescriptorRef(systemDescriptor) {
+  if (systemDescriptor === null || systemDescriptor === undefined) {
+    return { ok: true, value: null };
+  }
+  try {
+    if (
+      typeof systemDescriptor !== "object" ||
+      Array.isArray(systemDescriptor) ||
+      ArrayBuffer.isView(systemDescriptor) ||
+      !isPlainRecord(systemDescriptor)
+    ) {
+      return { ok: false, error: "systemDescriptor must be a plain object" };
+    }
+    const systemId = systemDescriptor.systemId;
+    const profileId = systemDescriptor.profileId;
+    const runtimeKind = systemDescriptor.runtimeKind;
+    const rocAppPlatform = systemDescriptor.rocAppPlatform;
+    const limits = systemDescriptor.limits;
+    const maxRomBytes =
+      limits && typeof limits === "object" && !Array.isArray(limits)
+        ? limits.maxRomBytes
+        : undefined;
+    return {
+      ok: true,
+      value: { systemId, profileId, runtimeKind, rocAppPlatform, maxRomBytes },
+    };
+  } catch {
+    return { ok: false, error: "failed reading systemDescriptor property" };
+  }
+}
+
+/**
+ * Validate a single cartridge manifest entry against Contract #2.
+ * Snapshots all input properties in a single read (TOCTOU safe) before validating
+ * and freezing. Optionally checks bounds, runtime kind, and profile alignment
+ * against a system descriptor.
+ * @param {unknown} entry
+ * @param {object | null} [systemDescriptor]
+ * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
+ */
+export function validateCartridgeManifest(entry, systemDescriptor = null) {
+  const snapRes = snapshotManifestInput(entry);
+  if (!snapRes.ok) {
+    return { ok: false, errors: [snapRes.error] };
+  }
+  const sysRes = snapshotSystemDescriptorRef(systemDescriptor);
+  if (!sysRes.ok) {
+    return { ok: false, errors: [sysRes.error] };
+  }
+
+  const m = snapRes.value;
+  const sys = sysRes.value;
+  const errors = [];
+
+  for (const key of REQUIRED_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(m, key)) {
+      errors.push(`missing required field: ${key}`);
+    }
+  }
+
+  if (m.schema !== CARTRIDGE_MANIFEST_SCHEMA) {
+    errors.push(`schema must be '${CARTRIDGE_MANIFEST_SCHEMA}'`);
+  }
+
+  let parsedSys = null;
+  let parsedSlug = null;
+  if (typeof m.cartridgeId !== "string") {
+    errors.push("cartridgeId must be a string");
+  } else {
+    const match = CARTRIDGE_ID_RE.exec(m.cartridgeId);
+    if (!match) {
+      errors.push("cartridgeId must match '<systemId>/<slug>' in kebab-case");
+    } else {
+      parsedSys = match[1];
+      parsedSlug = match[2];
+    }
+  }
+
+  if (!isNonEmptyString(m.systemId) || !KEBAB_RE.test(m.systemId)) {
+    errors.push("systemId must be a non-empty kebab-case identifier");
+  } else if (parsedSys && parsedSys !== m.systemId) {
+    errors.push(`cartridgeId prefix '${parsedSys}' must match systemId '${m.systemId}'`);
+  }
+
+  if (!isNonEmptyString(m.profileId) || !KEBAB_RE.test(m.profileId)) {
+    errors.push("profileId must be a non-empty kebab-case identifier");
+  }
+
+  for (const field of [
+    "title",
+    "creator",
+    "upstreamUrl",
+    "upstreamRevision",
+    "description",
+    "licenseEvidence",
+  ]) {
+    if (!isNonEmptyString(m[field])) {
+      errors.push(`${field} must be a non-empty string`);
+    }
+  }
+
+  if (isNonEmptyString(m.upstreamUrl)) {
+    let parsedUrl = null;
+    try {
+      parsedUrl = new URL(m.upstreamUrl);
+    } catch {
+      parsedUrl = null;
+    }
+    if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+      errors.push("upstreamUrl must be a valid http:// or https:// URL");
+    }
+  }
+
+  if (!isValidCalendarDate(m.releaseDate)) {
+    errors.push("releaseDate must be a valid YYYY-MM-DD calendar date");
+  }
+
+  const spdxRes = checkSpdxPolicy(m.spdx);
+  if (!spdxRes.ok) {
+    errors.push(spdxRes.reason);
+  }
+
+  const shaValid = typeof m.sha256 === "string" && SHA256_RE.test(m.sha256);
+  if (!shaValid) {
+    errors.push("sha256 must be a 64-character lowercase hex digest");
+  }
+
+  if (!Number.isSafeInteger(m.sizeBytes) || m.sizeBytes < 1) {
+    errors.push("sizeBytes must be a positive safe integer");
+  }
+
+  if (!m.quirks || typeof m.quirks !== "object" || Array.isArray(m.quirks)) {
+    errors.push("quirks must be a plain object");
+  }
+
+  if (!m.keyMap || typeof m.keyMap !== "object" || Array.isArray(m.keyMap)) {
+    errors.push("keyMap must be a string-to-string object");
+  } else if (Object.values(m.keyMap).some((v) => typeof v !== "string")) {
+    errors.push("keyMap must be a string-to-string object");
+  }
+
+  if (typeof m.deepLink !== "string") {
+    errors.push("deepLink must be a string");
+  } else {
+    const dm = DEEP_LINK_RE.exec(m.deepLink);
+    if (!dm) {
+      errors.push("deepLink must match '/try/system/<systemId>/cart/<slug>/?sha256=<prefix>'");
+    } else {
+      const [, linkSys, linkSlug, linkPrefix] = dm;
+      if (parsedSys && linkSys !== parsedSys) {
+        errors.push(`deepLink systemId '${linkSys}' must match '${parsedSys}'`);
+      }
+      if (parsedSlug && linkSlug !== parsedSlug) {
+        errors.push(`deepLink slug '${linkSlug}' must match '${parsedSlug}'`);
+      }
+      if (shaValid && !m.sha256.startsWith(linkPrefix)) {
+        errors.push(`deepLink sha256 prefix '${linkPrefix}' does not match entry sha256`);
+      }
+    }
+  }
+
+  // Optional #32083 classification fields (already snapshotted in single read).
+  const hasRuntimeKind = Object.prototype.hasOwnProperty.call(m, "runtimeKind");
+  const hasRocAppPlatform = Object.prototype.hasOwnProperty.call(m, "rocAppPlatform");
+  const hasCompatibilityScope = Object.prototype.hasOwnProperty.call(m, "compatibilityScope");
+
+  if (hasRuntimeKind) {
+    if (!ALLOWED_MANIFEST_RUNTIME_KINDS.has(m.runtimeKind)) {
+      errors.push(
+        "runtimeKind on cartridge manifests must be 'cartridge-machine' or 'fixture-subset' (#32083)"
+      );
+    } else if (
+      sys &&
+      typeof sys.runtimeKind === "string" &&
+      m.runtimeKind !== sys.runtimeKind
+    ) {
+      errors.push(
+        `manifest runtimeKind '${m.runtimeKind}' does not match system runtimeKind '${sys.runtimeKind}'`
+      );
+    }
+  }
+  if (hasRocAppPlatform && m.rocAppPlatform !== false) {
+    errors.push("rocAppPlatform must be false on cartridge manifests (#32083)");
+  }
+  if (
+    hasCompatibilityScope &&
+    (!isNonEmptyString(m.compatibilityScope) || m.compatibilityScope.length > 512)
+  ) {
+    errors.push("compatibilityScope must be a non-empty string (<= 512 chars)");
+  }
+
+  if (sys) {
+    if (sys.runtimeKind === "id-roc-platform" || sys.rocAppPlatform === true) {
+      errors.push(
+        "cartridge manifests cannot target an id-roc-platform systemDescriptor (#32083)"
+      );
+    }
+    if (m.systemId !== sys.systemId) {
+      errors.push(
+        `manifest systemId '${m.systemId}' does not match system '${sys.systemId}'`
+      );
+    }
+    if (m.profileId !== sys.profileId) {
+      errors.push(
+        `manifest profileId '${m.profileId}' does not match system profile '${sys.profileId}'`
+      );
+    }
+    if (
+      Number.isSafeInteger(m.sizeBytes) &&
+      typeof sys.maxRomBytes === "number" &&
+      Number.isFinite(sys.maxRomBytes) &&
+      m.sizeBytes > sys.maxRomBytes
+    ) {
+      errors.push(
+        `sizeBytes (${m.sizeBytes}) exceeds system maxRomBytes (${sys.maxRomBytes})`
+      );
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+  return { ok: true, value: deepFreeze(m) };
+}
+
+/**
+ * Create an immutable, searchable cartridge catalog validated against a registry.
+ * @param {object[]} entries
+ * @param {object} registry
+ */
+export function createCartridgeCatalog(entries = [], registry = null) {
+  if (!Array.isArray(entries)) {
+    throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
+  }
+  const byId = new Map();
+  const list = [];
+  for (const raw of entries) {
+    const sys = registry ? registry.get(raw?.systemId) : null;
+    if (registry && !sys) {
+      throw new Error(`Unknown systemId in cartridge manifest: ${raw?.systemId}`);
+    }
+    const res = validateCartridgeManifest(raw, sys);
+    if (!res.ok) {
+      throw new Error(`Invalid cartridge manifest '${raw?.cartridgeId}': ${res.errors.join("; ")}`);
+    }
+    if (byId.has(res.value.cartridgeId)) {
+      throw new Error(`Duplicate cartridgeId in catalog: ${res.value.cartridgeId}`);
+    }
+    byId.set(res.value.cartridgeId, res.value);
+    list.push(res.value);
+  }
+  const frozenList = Object.freeze(list);
+
+  return Object.freeze({
+    list: () => frozenList,
+    get: (cartridgeId) => (typeof cartridgeId === "string" ? byId.get(cartridgeId) ?? null : null),
+    findBySystem: (systemId, profileId = null) =>
+      frozenList.filter(
+        (e) => e.systemId === systemId && (profileId === null || e.profileId === profileId)
+      ),
+    search: ({ systemId = null, profileId = null, query = "" } = {}) => {
+      const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+      return frozenList.filter((e) => {
+        if (systemId && e.systemId !== systemId) return false;
+        if (profileId && e.profileId !== profileId) return false;
+        if (!q) return true;
+        return (
+          e.title.toLowerCase().includes(q) ||
+          e.creator.toLowerCase().includes(q) ||
+          e.cartridgeId.toLowerCase().includes(q) ||
+          e.description.toLowerCase().includes(q)
+        );
+      });
+    },
+  });
+}

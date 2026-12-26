@@ -109,7 +109,14 @@ describe("Launchpad key material (#30921)", () => {
 
   it("rejects a malformed user in key material", () => {
     expect(() =>
-      keyMaterial({ q: "alpha", k: 10, ceiling: "secret-bearing", context: CONTEXT, corpora: [], launchpadUser: "a/b" }),
+      keyMaterial({
+        q: "alpha",
+        k: 10,
+        ceiling: "secret-bearing",
+        context: CONTEXT,
+        corpora: [],
+        launchpadUser: "a/b",
+      }),
     ).toThrow();
   });
 });

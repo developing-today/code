@@ -1,10 +1,13 @@
 // Usage: node pkgs/id/apps/grade-gpa-calc/test-web.mjs after building the web target.
 // Verifies the real grade-gpa-calc WASM module: needed/gpa oracles, plus/minus
 // grades, cumulative GPA combiner, target solver, workspace commands, ws1
-// snapshot/restore, and id.backup/v2 records.
+// snapshot/restore, id.backup/v2 records, and the challenge campaign
+// (capitalised button labels, paid hints, undo that cannot refund).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/grade-gpa-calc-web.wasm", import.meta.url));
@@ -62,7 +65,7 @@ const saved = app.snapshot();
 assert.ok(saved.startsWith("ws1\n"));
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(saved);
-assert.equal(resumed.snapshot(), saved);
+assert.equal(snapshotBody(resumed.snapshot()), snapshotBody(saved));
 
 // Bad inputs rejected cleanly.
 app.update(1, "gpa E 3");
@@ -70,4 +73,27 @@ assert.equal(app.records().ok, false);
 app.update(1, "undo");
 assert.equal(app.records().ok, true);
 
-console.log("grade-gpa-calc web WASM verified: needed, gpa, plus/minus, cumul, target, workspace, and id.backup/v2");
+// Challenge campaign: state-aware button labels verbatim, hint/undo
+// cannot refund, quit advances the layout so answers cannot replay.
+app.reset(0);
+assert.ok(app.view().includes("Buttons: [Play] [Example] [Reset] [Help]"));
+assert.ok(!app.view().includes("[Answer]"), "no dead Answer button while idle");
+app.update(1, "Play");
+assert.ok(app.view().includes("Job 1/8"));
+assert.ok(app.view().includes("Buttons: [Answer] [+] [+10] [+100] [Hint] [Quit] [Reset] [Help]"));
+assert.ok(!app.view().includes("[Play]"), "no dead Play button mid-job");
+app.update(1, "Answer 1");
+app.update(1, "Hint");
+app.update(1, "Undo");
+assert.ok(app.view().includes("Hints: 1/3"), "undo must not refund a paid hint");
+assert.ok(app.view().includes("Tries: 2"), "undo must not refund a spent try");
+app.update(1, "answer 70 junk");
+assert.ok(app.view().includes("Tries: 2"), "junk input must not spend a try");
+app.update(1, "Quit");
+assert.ok(!app.view().includes("Job 1/8"));
+app.update(1, "Play");
+assert.ok(app.view().includes("Layout: 2/4"), "quit must advance the layout");
+app.update(1, "Answer 70");
+assert.ok(app.view().includes("Tries: 2"), "the old layout's answer must not clear the new layout");
+
+console.log("grade-gpa-calc web WASM verified: needed, gpa, plus/minus, cumul, target, workspace, campaign, and id.backup/v2");

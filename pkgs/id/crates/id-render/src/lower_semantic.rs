@@ -208,6 +208,7 @@ fn escape_html_attr(raw: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
             '\n' | '\r' | '\t' => out.push(' '),
+            c if is_directional_formatting(c) => {}
             c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {}
             c => out.push(c),
         }
@@ -336,7 +337,8 @@ fn strip_ansi_and_ctrl_line(line: &str) -> String {
 }
 
 fn sanitize_gopher_field(s: &str) -> String {
-    strip_ansi_and_ctrl(s)
+    // Remove field separators before the single-line sanitizer expands tabs.
+    strip_ansi_and_ctrl(&s.replace('\t', ""))
         .chars()
         .filter(|&c| !c.is_control() && c != '\t' && c != '\r' && c != '\n')
         .collect()
@@ -447,30 +449,6 @@ fn safe_id_slug(raw: &str, default: &str) -> String {
     } else {
         slug
     }
-}
-
-fn parse_choice_options(raw: Option<&str>) -> Vec<String> {
-    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Vec::new();
-    };
-    let inner = trimmed
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(trimmed);
-    inner
-        .split(',')
-        .filter_map(|part| {
-            let item = part.trim();
-            let unquoted = item
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(item)
-                .replace("\\\"", "\"")
-                .replace("\\\\", "\\");
-            let clean = unquoted.trim();
-            (!clean.is_empty()).then(|| clean.to_owned())
-        })
-        .collect()
 }
 
 fn resolve_menu_item_label<'a>(
@@ -732,34 +710,7 @@ fn write_html_titled_region(
     let _ = write!(out, "</{tag}>");
 }
 
-fn write_html_tab_button(
-    attrs: &BTreeMap<String, String>,
-    text: Option<&str>,
-    active: bool,
-    out: &mut String,
-) {
-    let label = resolve_tab_label(attrs, text);
-    let selected = if active { "true" } else { "false" };
-    let action = attr_or(attrs, "action", "");
-    let _ = write!(
-        out,
-        "<button type=\"submit\" role=\"tab\" class=\"id-tab\" aria-selected=\"{selected}\""
-    );
-    if !action.is_empty() {
-        let escaped = escape_html_attr(action);
-        let _ = write!(
-            out,
-            " name=\"action\" value=\"{escaped}\" data-action=\"{escaped}\""
-        );
-    }
-    let _ = write!(out, ">{}</button>", escape_html(label));
-}
-
-fn lower_html_node(
-    node: &SemanticDocNode,
-    opts: &HtmlLowerOptions,
-    out: &mut String,
-) {
+fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut String) {
     match node {
         SemanticDocNode::Text(s) => out.push_str(&escape_html(s)),
         SemanticDocNode::Element {
@@ -801,30 +752,6 @@ fn lower_html_node(
                 opts,
                 out,
             ),
-            "sidebar" => write_html_titled_region(
-                "aside",
-                "id-sidebar",
-                None,
-                Some("Sidebar"),
-                "h2",
-                attrs,
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
-            "master-detail" => write_html_titled_region(
-                "div",
-                "id-master-detail",
-                Some("region"),
-                Some("Master-Detail"),
-                "h2",
-                attrs,
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
             "settings" => write_html_titled_region(
                 "section",
                 "id-settings",
@@ -856,24 +783,20 @@ fn lower_html_node(
                     .unwrap_or(2)
                     .clamp(1, 6);
                 let tag = format!("h{lvl}");
-                write_html_wrapped(
-                    &tag,
-                    "",
-                    text.as_deref(),
-                    children,
-                    opts,
-                    out,
-                );
+                write_html_wrapped(&tag, "", text.as_deref(), children, opts, out);
             }
             "link" => {
                 let href = attr(attrs, "to")
                     .or_else(|| attr(attrs, "href"))
                     .and_then(sanitize_url)
                     .unwrap_or_else(|| "#".to_owned());
-                // #22028: a link with no text and no children has no
-                // accessible name (WCAG 2.4.4/4.1.2); name it from its
-                // title/label attr, else from the destination itself.
-                let named = text.as_deref().is_some_and(has_visible_text) || !children.is_empty();
+                // Blank text children cannot name a link (#22028). Preserve
+                // names supplied by element children, such as an image's alt.
+                let named = text.as_deref().is_some_and(has_visible_text)
+                    || children.iter().any(|child| match child {
+                        SemanticDocNode::Text(s) => has_visible_text(s),
+                        SemanticDocNode::Element { .. } => true,
+                    });
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {
@@ -1003,223 +926,6 @@ fn lower_html_node(
                     );
                 }
             }
-            "dialog" => {
-                let title = attr_non_empty(attrs, "title");
-                let _ = write!(
-                    out,
-                    "<dialog class=\"id-dialog\" role=\"dialog\" aria-modal=\"true\" aria-label=\"{}\"",
-                    escape_html_attr(title.unwrap_or("Dialog")),
-                );
-                if is_dialog_open(attrs) {
-                    out.push_str(" open");
-                }
-                if let Some(show) = attr_non_empty(attrs, "show") {
-                    let _ = write!(out, " data-show=\"{}\"", escape_html_attr(show));
-                }
-                out.push('>');
-                if let Some(t) = title {
-                    let _ = write!(out, "<h2>{}</h2>", escape_html(t));
-                }
-                lower_html_body(text.as_deref(), children, opts, out);
-                out.push_str("</dialog>");
-            }
-            "menu" => {
-                let open = format!(
-                    " class=\"id-menu\" role=\"menu\" aria-label=\"{}\"",
-                    escape_html_attr(attr_non_empty(attrs, "title").unwrap_or("Menu"))
-                );
-                write_html_wrapped(
-                    "div",
-                    &open,
-                    text.as_deref(),
-                    children,
-                    opts,
-                    out,
-                );
-            }
-            "menu-item" => {
-                let label = resolve_menu_item_label(attrs, text.as_deref());
-                let action = attr_or(attrs, "action", "");
-                out.push_str("<button type=\"submit\" role=\"menuitem\" class=\"id-menu-item\"");
-                if !action.is_empty() {
-                    let esc = escape_html_attr(action);
-                    let _ = write!(
-                        out,
-                        " name=\"action\" value=\"{esc}\" data-action=\"{esc}\""
-                    );
-                }
-                if is_truthy(attr(attrs, "disabled")) {
-                    out.push_str(" disabled aria-disabled=\"true\"");
-                }
-                let _ = write!(out, ">{}", escape_html(label));
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</button>");
-            }
-            "toolbar" => {
-                let open = format!(
-                    " class=\"id-toolbar\" role=\"toolbar\" aria-label=\"{}\"",
-                    escape_html_attr(attr_non_empty(attrs, "title").unwrap_or("Toolbar"))
-                );
-                write_html_wrapped(
-                    "div",
-                    &open,
-                    text.as_deref(),
-                    children,
-                    opts,
-                    out,
-                );
-            }
-            "tabs" => {
-                let title = attr_non_empty(attrs, "title").unwrap_or("Tabs");
-                let any_active = children.iter().any(|c| {
-                    matches!(c, SemanticDocNode::Element { kind, attrs, .. } if kind == "tab" && is_tab_active(attrs))
-                });
-                let _ = write!(
-                    out,
-                    "<div class=\"id-tabs-container\"><div class=\"id-tabs\" role=\"tablist\" aria-label=\"{}\">",
-                    escape_html_attr(title),
-                );
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    if let SemanticDocNode::Element {
-                        kind: ck,
-                        attrs: ca,
-                        text: ct,
-                        ..
-                    } = child
-                        && ck == "tab"
-                    {
-                        write_html_tab_button(ca, ct.as_deref(), is_tab_active(ca), out);
-                    } else {
-                        lower_html_node(child, opts, out);
-                    }
-                }
-                out.push_str("</div>");
-                for child in children {
-                    if let SemanticDocNode::Element {
-                        kind: ck,
-                        attrs: ca,
-                        text: ct,
-                        children: tc,
-                    } = child
-                        && ck == "tab"
-                        && !tc.is_empty()
-                    {
-                        let hidden = if any_active && !is_tab_active(ca) {
-                            " hidden"
-                        } else {
-                            ""
-                        };
-                        let _ = write!(
-                            out,
-                            "<div role=\"tabpanel\" class=\"id-tabpanel\" aria-label=\"{}\"{hidden}>",
-                            escape_html_attr(resolve_tab_label(ca, ct.as_deref())),
-                        );
-                        lower_html_body(None, tc, opts, out);
-                        out.push_str("</div>");
-                    }
-                }
-                out.push_str("</div>");
-            }
-            "tab" => {
-                write_html_tab_button(attrs, text.as_deref(), is_tab_active(attrs), out);
-                if !children.is_empty() {
-                    let inactive = is_explicitly_false(
-                        attr(attrs, "active").or_else(|| attr(attrs, "selected")),
-                    );
-                    let hidden = if inactive { " hidden" } else { "" };
-                    let _ = write!(
-                        out,
-                        "<div role=\"tabpanel\" class=\"id-tabpanel\" aria-label=\"{}\"{hidden}>",
-                        escape_html_attr(resolve_tab_label(attrs, text.as_deref())),
-                    );
-                    lower_html_body(None, children, opts, out);
-                    out.push_str("</div>");
-                }
-            }
-            "detail" => {
-                let summary = attr_non_empty(attrs, "title").unwrap_or("Detail");
-                let _ = write!(
-                    out,
-                    "<details open class=\"id-detail\"><summary>{}</summary>",
-                    escape_html(summary)
-                );
-                lower_html_body(text.as_deref(), children, opts, out);
-                out.push_str("</details>");
-            }
-            "preference" => {
-                let (name, label, pref_kind, value) = resolve_pref_meta(attrs);
-                let pref_id = format!("id-pref-{}", safe_id_slug(name, "preference"));
-                let eid = escape_html_attr(&pref_id);
-                let en = escape_html_attr(name);
-                let ela = escape_html_attr(label);
-                let _ = write!(
-                    out,
-                    "<div class=\"id-preference\" data-preference-kind=\"{}\"><label for=\"{eid}\">{}: </label>",
-                    escape_html_attr(pref_kind),
-                    escape_html(label),
-                );
-                match pref_kind {
-                    "toggle" => {
-                        let checked = if is_truthy(Some(value)) {
-                            " checked"
-                        } else {
-                            ""
-                        };
-                        let _ = write!(
-                            out,
-                            "<input id=\"{eid}\" type=\"checkbox\" name=\"{en}\" value=\"true\"{checked} aria-label=\"{ela}\">"
-                        );
-                    }
-                    "choice" => {
-                        let _ = write!(
-                            out,
-                            "<select id=\"{eid}\" name=\"{en}\" aria-label=\"{ela}\">"
-                        );
-                        let options = parse_choice_options(attr(attrs, "options"));
-                        if options.is_empty() {
-                            if !value.is_empty() {
-                                let _ = write!(
-                                    out,
-                                    "<option value=\"{}\" selected>{}</option>",
-                                    escape_html_attr(value),
-                                    escape_html(value)
-                                );
-                            }
-                        } else {
-                            for opt in &options {
-                                let sel = if opt == value { " selected" } else { "" };
-                                let _ = write!(
-                                    out,
-                                    "<option value=\"{}\"{sel}>{}</option>",
-                                    escape_html_attr(opt),
-                                    escape_html(opt)
-                                );
-                            }
-                        }
-                        out.push_str("</select>");
-                    }
-                    "number" => {
-                        let _ = write!(
-                            out,
-                            "<input id=\"{eid}\" type=\"number\" name=\"{en}\" value=\"{}\" aria-label=\"{ela}\">",
-                            escape_html_attr(value)
-                        );
-                    }
-                    _ => {
-                        let _ = write!(
-                            out,
-                            "<input id=\"{eid}\" type=\"text\" name=\"{en}\" value=\"{}\" aria-label=\"{ela}\">",
-                            escape_html_attr(value)
-                        );
-                    }
-                }
-                out.push_str("</div>");
-            }
             "embed-slot" => {
                 let embed_kind = attrs.get("kind").map(String::as_str).unwrap_or("app");
                 // A control/BiDi-only app id or fallback renders
@@ -1312,14 +1018,7 @@ fn lower_html_node(
                 };
                 write_html_wrapped(tag, "", None, children, opts, out);
             }
-            "item" => write_html_wrapped(
-                "li",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
+            "item" => write_html_wrapped("li", "", text.as_deref(), children, opts, out),
             "table" => {
                 out.push_str("<table>");
                 if let Some(title) = attr(attrs, "title") {
@@ -1362,7 +1061,8 @@ fn lower_html_node(
                     "<div class=\"id-split\" data-direction=\"{}\">",
                     escape_html(dir)
                 );
-                write_html_wrapped("div", &open, None, children, opts, out);
+                lower_html_body(None, children, opts, out);
+                out.push_str("</div>");
             }
             "status-bar" => {
                 out.push_str("<footer class=\"id-status-bar\" role=\"status\">");
@@ -1428,30 +1128,9 @@ fn lower_html_node(
                 }
                 out.push_str("</div>");
             }
-            "strong" => write_html_wrapped(
-                "strong",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
-            "emphasis" => write_html_wrapped(
-                "em",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
-            "code" | "pre" => write_html_wrapped(
-                kind,
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
+            "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
+            "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
+            "code" | "pre" => write_html_wrapped(kind, "", text.as_deref(), children, opts, out),
             "alert" => write_html_wrapped(
                 "div",
                 " role=\"alert\" class=\"id-alert\"",
@@ -2296,15 +1975,19 @@ fn lower_gopher_node(
                     sanitize_gopher_field(fb)
                 );
             }
-            "divider" => out_lines.push(format!("{pad}---")),
+            "divider" => out.push_str("i---\tfake\t(NULL)\t0\r\n"),
             _ => {
                 if let Some(title) = attr_non_empty(attrs, "title") {
-                    out_lines.push(format!("{pad}== {} ==", strip_ansi_and_ctrl(title)));
+                    let _ = write!(
+                        out,
+                        "i=== {} ===\tfake\t(NULL)\t0\r\n",
+                        sanitize_gopher_field(title)
+                    );
                 }
                 if let Some(t) = text {
-                    let clean = strip_ansi_and_ctrl(t);
+                    let clean = sanitize_gopher_field(t);
                     if !clean.trim().is_empty() {
-                        out_lines.push(format!("{pad}{clean}"));
+                        let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
                     }
                 }
                 for child in children {
@@ -2815,6 +2498,47 @@ mod tests {
     }
 
     #[test]
+    fn native_html_link_names_distinguish_blank_and_readable_text_children() {
+        let link = |to: &str, label: Option<&str>, child: &str| {
+            let mut attrs = BTreeMap::from([("to".into(), to.into())]);
+            if let Some(label) = label {
+                attrs.insert("label".into(), label.into());
+            }
+            SemanticDocNode::Element {
+                kind: "link".into(),
+                attrs,
+                text: None,
+                children: vec![SemanticDocNode::Text(child.into())],
+            }
+        };
+        let doc = SemanticDoc {
+            title: "Links".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    link("/settings", Some("Settings"), " \t "),
+                    link("/inbox", None, " "),
+                    link("/help", Some("Override"), "Help"),
+                ],
+            },
+            actions: vec![],
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains(r#"<a href="/settings" aria-label="Settings">"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<a href="/inbox" aria-label="/inbox">"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a href="/help">Help</a>"#), "{html}");
+    }
+
+    #[test]
     fn native_html_meter_and_sparkline_invisible_labels_fall_back() {
         // Control/BiDi-only label/title/unit render empty once
         // escape_html strips them (#22028): the v2 kinds must fall
@@ -2956,6 +2680,52 @@ mod tests {
                 c as u32
             );
         }
+    }
+
+    #[test]
+    fn split_emits_one_balanced_wrapper_for_both_direction_spellings() {
+        for key in ["dir", "direction"] {
+            let node = SemanticDocNode::Element {
+                kind: "split".into(),
+                attrs: BTreeMap::from([(key.into(), "v".into())]),
+                text: None,
+                children: vec![SemanticDocNode::Text("A & B".into())],
+            };
+            let mut out = String::new();
+            lower_html_node(&node, &HtmlLowerOptions::default(), &mut out);
+            assert_eq!(
+                out,
+                "<div class=\"id-split\" data-direction=\"v\">A &amp; B</div>"
+            );
+        }
+    }
+
+    #[test]
+    fn gopher_fallback_emits_one_info_record_per_field_and_divider() {
+        let doc = SemanticDoc {
+            title: String::new(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::from([("title".into(), "A\tB".into())]),
+                text: Some("C\r\nD".into()),
+                children: vec![SemanticDocNode::Element {
+                    kind: "divider".into(),
+                    attrs: BTreeMap::new(),
+                    text: None,
+                    children: vec![],
+                }],
+            },
+        };
+        assert_eq!(
+            lower_semantic_gopher(&doc, &GopherLowerOptions::default()),
+            concat!(
+                "i=== AB ===\tfake\t(NULL)\t0\r\n",
+                "iC D\tfake\t(NULL)\t0\r\n",
+                "i---\tfake\t(NULL)\t0\r\n",
+                ".\r\n"
+            )
+        );
     }
 
     #[test]

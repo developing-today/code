@@ -24,4 +24,4 @@ The built-in system view `pg_hba_file_rules` parses the current `pg_hba.conf` fi
 
 - Place explicit `hostssl` rules with `scram-sha-256` or mutual TLS (`cert`) ahead of any fallback `hostnossl ... reject` rules so plaintext TCP authentication is never silently accepted.
 - Always inspect `SELECT * FROM pg_hba_file_rules WHERE error IS NOT NULL;` after editing `pg_hba.conf` or `include_dir` fragments and before signaling a reload.
-  - PostgreSQL Documentation, *Chapter 20.1: The `pg_hba.conf` File*: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+  - PostgreSQL Documentation, _Chapter 20.1: The `pg_hba.conf` File_: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html

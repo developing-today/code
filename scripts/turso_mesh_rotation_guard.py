@@ -10,6 +10,7 @@ A failed export stays in the retry list and is named; a
 cohort miss never silently drops a database.  Pure decision
 core; the live leg stays with the umbrella.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -46,44 +47,45 @@ def validate(runs) -> list:
         if not r.db_list_enumerated_at_runtime or r.hard_coded_db_list:
             findings.append(
                 f"{r.run_id}: DB list is enumerated from "
-                f"`turso db list` at run time, never hard-coded")
+                f"`turso db list` at run time, never hard-coded"
+            )
         if r.cohort_count != COHORTS:
             findings.append(
                 f"{r.run_id}: class-B set divides into "
-                f"{COHORTS} daily cohorts, not {r.cohort_count}")
+                f"{COHORTS} daily cohorts, not {r.cohort_count}"
+            )
         if not r.cohort_assignment_stable:
             findings.append(
-                f"{r.run_id}: cohort assignment is stable by "
-                f"database name hash")
+                f"{r.run_id}: cohort assignment is stable by database name hash"
+            )
         if r.snapshot_format != "stream-zstd":
             findings.append(
                 f"{r.run_id}: snapshots are restic deltas "
-                f"(stream-zstd), not {r.snapshot_format!r}")
+                f"(stream-zstd), not {r.snapshot_format!r}"
+            )
         if not r.failed_export_in_retry_list:
             findings.append(
                 f"{r.run_id}: a DB whose export fails stays "
-                f"in the retry list for the next night")
+                f"in the retry list for the next night"
+            )
         if not r.failed_export_named:
-            findings.append(
-                f"{r.run_id}: a failed export is named in "
-                f"the run record")
+            findings.append(f"{r.run_id}: a failed export is named in the run record")
         if r.cohort_miss_silent:
             findings.append(
-                f"{r.run_id}: a cohort miss must never "
-                f"silently drop a database")
+                f"{r.run_id}: a cohort miss must never silently drop a database"
+            )
         if not r.last_success_tracked_per_db:
             findings.append(
-                f"{r.run_id}: per-database last-success is "
-                f"tracked across cohort runs")
+                f"{r.run_id}: per-database last-success is tracked across cohort runs"
+            )
         if not r.schedule_registry_row:
             findings.append(
                 f"{r.run_id}: schedule lands its "
                 f"doc/fleet-schedule-registry.md row in the "
-                f"same PR")
+                f"same PR"
+            )
         if not r.secrets_by_name_only:
-            findings.append(
-                f"{r.run_id}: secrets by name only "
-                f"(Bitwarden at runtime)")
+            findings.append(f"{r.run_id}: secrets by name only (Bitwarden at runtime)")
     return findings
 
 

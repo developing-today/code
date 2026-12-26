@@ -1,10 +1,18 @@
 # Screen DPI and Aspect Ratio
 
-Enter `screen 1920 1080 24 50` for a 24-inch display and a 50% resolution. This gives 91.8 PPI, a 16:9 aspect ratio, a 20.92 × 11.77 inch display, and an equivalent 960 × 540 resolution (45.9 PPI on the same panel). Use the visible panel diagonal, not the outside bezel.
+Enter `screen 1280 720 15.60 50` for a 15.60-inch display at 50% resolution scale. This gives 94.1 PPI, a 16:9 aspect ratio, a 13.60 × 7.65 inch display, and an equivalent 640 × 360 scaled grid (47.1 PPI on the same panel). The example is deliberately not any challenge round's setup. Use the visible panel diagonal, not the outside bezel.
 
 Width and height are whole pixels from 1 to 16384; diagonal is 0.01 to 1000.00 inches; the optional scale defaults to 100 and accepts whole percentages from 1 to 400. Scaled dimensions round to the nearest pixel, with a minimum of one. Density and physical dimensions are rounded only at display precision using integer comparisons. Non-square pixels and bezel dimensions are not modeled.
 
-Use `example` to fill the sample, `help` for commands or `reset` to clear. Saves store the last valid measurement, and invalid input retains it. The web, terminal and world adapters use the same pure state and never read or upload anything.
+Use `example` to fill the sample, `help` for commands or `reset` to clear.
+
+Saves store the last valid measurement, and invalid input retains it. The web, terminal and world adapters use the same pure state and never read or upload anything.
+
+## Challenge mode
+
+Type `challenge` (or press `[Challenge]`; commands are case-insensitive and work identically from the buttons, text box, and Quake terminal) for six exact-answer rounds computed by the calculator's own density/dimension/scale maths: PPI ×10, scaled width, physical size in hundredths of an inch, and scaled PPI ×10. The seed rotates the round order, and every attempt after the first (and every banked set past the first) shifts the panel parameters, so a memorised answer tape stops working; attempt 0 and banked set 1 keep the original questions. Answer with `answer N` (or a bare number); only the exact value counts. Each round allows 3 tries, scoring 100/60/30 by try plus a streak bonus of 10 per prior consecutive win; a wrong answer costs a try and the streak, with WARNING feedback, a DANGER line on the last try, and a DANGER line once the goal is unreachable. `hint` gives a method-only clue (no near-exact numbers) for 15 points, once per round, and only when the points are in hand — it is never free, cannot be refunded by undo, and caps the grade at B. `next` advances after a round is decided (it cannot skip a live round, is an ERROR when idle, and `challenge` cannot restart a live set to erase losses). Reaching the 400-point goal after six rounds is a WIN (otherwise a LOSE), graded S/A/B/C/D/F against the goal; a perfect run scores 750. Pressing `next` after a WIN banks the score into a harder set of six rounds (goal 1100, hints −30, streak carried over — win escalates); after a LOSE it eases into a fresh set at the base goal with shifted questions instead of banking a losing score into an unreachable goal. `challenge` after the finish replays with shifted questions. Abandoning a live set with `quit` or `reset` is a forfeit: 25 debt plus any hint costs re-billed, capped at 300, repaid out of future winnings before the score rises; debt and attempt survive quit, reset and restore, and reset never clears the seed/attempt/debt lineage (a pristine idle reset is still the empty snapshot). Invalid, mistimed, unknown, extra-word, empty, multiline and over-long input is an `ERROR` and never costs a try, point or round or changes any state.
+
+The view always shows SCORE, GOAL, DANGER and GRADE lines plus a state-aware `Buttons:` row declaring only actions valid right now (for example `Buttons: [Challenge] [Example] [Help] [Reset]` when idle, `Buttons: [Hint] [Quit] [Help] [Reset]` only when a hint is actually affordable and unused, `Buttons: [Next] [Quit] [Help] [Reset]` between rounds, `Buttons: [Next] [Challenge] [Example] [Help] [Reset]` after the finish); every declared label typed verbatim, brackets included, works. During a live set — between rounds included, so the next round cannot be pre-answered — the calculator and workspace are locked and any earlier calculation is masked, so the tool cannot answer its own rounds; they unlock again after the finish. Challenge state is stored in snapshots under a `ch4` header (adding debt, attempt and a tamper-evident checksum) wrapping the unchanged legacy/`ws1` snapshot, so older saves — plain legacy, `ws1`, and `ch1`/`ch2`/`ch3` challenge saves — still restore (as debt-free attempt 0); forged `ch4` snapshots fail the checksum and unreachable states are rejected. Idle debt-free seed-0 snapshots are byte-identical to before.
 
 ## Workspace commands
 
@@ -16,7 +24,7 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
 
-Plain legacy snapshots (for example `screen 1920 1080 24.00 50`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+Plain legacy snapshots (for example `screen 1280 720 15.60 50`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
 
 ## Platforms and build
 
@@ -25,7 +33,7 @@ Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`, `primar
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web interface**: `mode = "adapter"`, `route = "/screen-dpi-aspect"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`
 - **Surface**: `default_surface = "semantic"`, `line_mode = true`
-- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 23 inline `expect` checks in `core/App.roc`
+- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 52 inline `expect` checks in `core/App.roc`
 
 Build and test commands:
 

@@ -1,0 +1,1597 @@
+// Shared System Registry (Contract #1, Epic #31813 M1).
+//
+// Validates, deep-freezes, and indexes console/VM system descriptors.
+// Enforces commercial-safe license screening (no NC / GPL-family SPDX)
+// and canonical /try/system/<systemId>/ cabinet routes.
+
+const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FORBIDDEN_LICENSE_RES = [
+  /(?:^|[-_.+\s(])nc(?:$|[-_.+\s)0-9])/i,
+  /(?:^|[-_.+\s(])(?:a|l)?gpl(?:$|[-_.+\s)0-9])/i,
+  /(?:^|[-_.+\s(])sspl(?:$|[-_.+\s)0-9])/i,
+  /(?:^|[-_.+\s(])busl(?:$|[-_.+\s)0-9])/i,
+  /commons[-_]?clause/i,
+  /proprietary/i,
+  /unlicensed/i,
+  /(?:^|[-_.+\s(])unknown(?:$|[-_.+\s)0-9])/i,
+];
+
+export const ALLOWED_SYSTEM_STATUSES = Object.freeze([
+  "active",
+  "experimental",
+  "blocked-license",
+  "ineligible",
+]);
+
+export const ALLOWED_STEP_MODES = Object.freeze([
+  "instruction",
+  "frame",
+  "turn",
+]);
+
+export const ALLOWED_DISPLAY_MODES = Object.freeze([
+  "framebuffer",
+  "tile-text",
+  "text-stream",
+]);
+
+export const RUNTIME_CLASSIFICATION_SCHEMA = "id.runtime-classification/v1";
+
+export const ALLOWED_RUNTIME_KINDS = Object.freeze([
+  "cartridge-machine",
+  "fixture-subset",
+  "id-roc-platform",
+]);
+
+export const ALLOWED_COMPATIBILITY_TIERS = Object.freeze([
+  "cartridge-runtime",
+  "clean-room-subset",
+  "homebrew-subset",
+  "fixture-preview",
+  "id-roc-catalog",
+]);
+
+const ALLOWED_STATUS_SET = new Set(ALLOWED_SYSTEM_STATUSES);
+const ALLOWED_STEP_MODE_SET = new Set(ALLOWED_STEP_MODES);
+const ALLOWED_DISPLAY_MODE_SET = new Set(ALLOWED_DISPLAY_MODES);
+const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
+const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
+const CONFORMANCE_GATE_NAME = "id-platform-conformance";
+const CONFORMANCE_GATE_ISSUE = 21467;
+const PLACEHOLDER_EVIDENCE_TOKEN_RE =
+  /(?:^|[^a-z0-9])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z0-9])/i;
+const CONFORMANCE_EVIDENCE_REF_RE =
+  /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
+
+function isValidConformanceEvidenceRef(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || value.length > 256) return false;
+  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
+  return CONFORMANCE_EVIDENCE_REF_RE.test(trimmed);
+}
+
+export const ALLOWED_SPDX_TOKENS = Object.freeze([
+  "CC0-1.0",
+  "0BSD",
+  "MIT",
+  "MIT-0",
+  "Expat",
+  "ISC",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSD-3-Clause-Clear",
+  "Apache-2.0",
+  "Zlib",
+  "Unlicense",
+  "BlueOak-1.0.0",
+  "CC-BY-4.0",
+  "CC-BY-3.0",
+  "CC-BY-SA-4.0",
+  "CC-BY-SA-3.0",
+  "MPL-2.0",
+]);
+
+const ALLOWED_SPDX_SET = new Set(ALLOWED_SPDX_TOKENS);
+
+/**
+ * Validate an SPDX expression against the commercial-safe policy.
+ * Rejects any NC, GPL/LGPL/AGPL, SSPL, BUSL, CommonsClause, proprietary,
+ * unlicensed, or unknown token anywhere in the expression.
+ * @param {unknown} spdx
+ * @returns {{ ok: true } | { ok: false, reason: string }}
+ */
+export function checkSpdxPolicy(spdx) {
+  if (typeof spdx !== "string" || !spdx.trim()) {
+    return { ok: false, reason: "spdx must be a non-empty string" };
+  }
+  for (const re of FORBIDDEN_LICENSE_RES) {
+    if (re.test(spdx)) {
+      return { ok: false, reason: `spdx contains forbidden license token: ${spdx}` };
+    }
+  }
+  const tokens = spdx.match(/\(|\)|[^\s()]+/g) || [];
+  if (tokens.length === 0) {
+    return { ok: false, reason: "spdx expression is empty" };
+  }
+  let depth = 0;
+  let expectOperand = true;
+  let sawLeaf = false;
+  for (const tok of tokens) {
+    if (tok === "(") {
+      if (!expectOperand) return { ok: false, reason: `unexpected '(' in spdx: ${spdx}` };
+      depth += 1;
+    } else if (tok === ")") {
+      if (expectOperand || depth === 0) return { ok: false, reason: `unbalanced ')' in spdx: ${spdx}` };
+      depth -= 1;
+    } else if (tok === "AND" || tok === "OR") {
+      if (expectOperand) return { ok: false, reason: `unexpected operator '${tok}' in spdx: ${spdx}` };
+      expectOperand = true;
+    } else {
+      if (!expectOperand) return { ok: false, reason: `missing operator before '${tok}' in spdx: ${spdx}` };
+      if (!ALLOWED_SPDX_SET.has(tok)) {
+        return { ok: false, reason: `disallowed or unknown spdx identifier: ${tok}` };
+      }
+      expectOperand = false;
+      sawLeaf = true;
+    }
+  }
+  if (depth !== 0 || expectOperand || !sawLeaf) {
+    return { ok: false, reason: `malformed spdx expression: ${spdx}` };
+  }
+  return { ok: true };
+}
+
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_DESCRIPTOR_NODES = 1024;
+const MAX_DESCRIPTOR_SLOTS = 4096;
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+export function deepFreeze(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value)) return value;
+  const visited = new WeakSet();
+  const stack = [value];
+  const postOrder = [];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === null || typeof current !== "object" || ArrayBuffer.isView(current)) continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    postOrder.push(current);
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) {
+        const child = current[i];
+        if (
+          child !== null &&
+          typeof child === "object" &&
+          !ArrayBuffer.isView(child) &&
+          !visited.has(child)
+        ) {
+          stack.push(child);
+        }
+      }
+    } else {
+      const keys = Object.keys(current);
+      for (let i = 0; i < keys.length; i += 1) {
+        const child = current[keys[i]];
+        if (
+          child !== null &&
+          typeof child === "object" &&
+          !ArrayBuffer.isView(child) &&
+          !visited.has(child)
+        ) {
+          stack.push(child);
+        }
+      }
+    }
+  }
+  for (let i = postOrder.length - 1; i >= 0; i -= 1) {
+    if (!Object.isFrozen(postOrder[i])) {
+      Object.freeze(postOrder[i]);
+    }
+  }
+  return value;
+}
+
+function isCanonicalArrayIndex(key, length) {
+  if (key === "length") return true;
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
+  const idx = Number(key);
+  return Number.isInteger(idx) && idx >= 0 && idx < length;
+}
+
+function snapshotPlainObject(root, maxNodes = MAX_DESCRIPTOR_NODES, maxSlots = MAX_DESCRIPTOR_SLOTS) {
+  if (!root || typeof root !== "object") {
+    return { ok: false, error: "descriptor must be a plain object" };
+  }
+  try {
+    if (Array.isArray(root) || ArrayBuffer.isView(root) || !isPlainRecord(root)) {
+      return { ok: false, error: "descriptor must be a plain object" };
+    }
+    const ancestors = new Set([root]);
+    let nodeCount = 1;
+    let slotCount = 0;
+
+    const inspectContainerKeys = (obj, isArray) => {
+      if (Object.getOwnPropertySymbols(obj).length > 0) {
+        return { ok: false, error: "descriptor must not contain symbol properties" };
+      }
+      const ownNames = Object.getOwnPropertyNames(obj);
+      if (isArray) {
+        const len = obj.length;
+        if (!Number.isInteger(len) || len < 0 || slotCount + len > maxSlots) {
+          return { ok: false, error: `descriptor exceeds max slots (${maxSlots})` };
+        }
+        slotCount += len;
+        for (let i = 0; i < ownNames.length; i += 1) {
+          const name = ownNames[i];
+          if (DANGEROUS_KEYS.has(name)) {
+            return { ok: false, error: `descriptor contains forbidden key '${name}'` };
+          }
+          if (!isCanonicalArrayIndex(name, len)) {
+            return { ok: false, error: `descriptor array contains unexpected own key '${name}'` };
+          }
+        }
+        const indices = new Array(len);
+        for (let i = 0; i < len; i += 1) indices[i] = i;
+        return { ok: true, keys: indices, dst: new Array(len) };
+      }
+      if (slotCount + ownNames.length > maxSlots) {
+        return { ok: false, error: `descriptor exceeds max slots (${maxSlots})` };
+      }
+      slotCount += ownNames.length;
+      const copyKeys = [];
+      for (let i = 0; i < ownNames.length; i += 1) {
+        const name = ownNames[i];
+        if (DANGEROUS_KEYS.has(name)) {
+          return { ok: false, error: `descriptor contains forbidden key '${name}'` };
+        }
+        if (Object.prototype.propertyIsEnumerable.call(obj, name)) {
+          copyKeys.push(name);
+        }
+      }
+      return { ok: true, keys: copyKeys, dst: {} };
+    };
+
+    const rootKeysRes = inspectContainerKeys(root, false);
+    if (!rootKeysRes.ok) return rootKeysRes;
+    const rootOut = rootKeysRes.dst;
+
+    const stack = [{ src: root, dst: rootOut, keys: rootKeysRes.keys, index: 0, isArray: false }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        ancestors.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index];
+      frame.index += 1;
+
+      const val = frame.src[key];
+      const t = typeof val;
+      if (t === "function" || t === "symbol" || t === "bigint") {
+        return { ok: false, error: `descriptor contains unsupported value type '${t}'` };
+      }
+      if (val === null || t !== "object") {
+        if (frame.isArray) {
+          frame.dst[key] = val;
+        } else {
+          Object.defineProperty(frame.dst, key, {
+            value: val,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        continue;
+      }
+      if (ArrayBuffer.isView(val)) {
+        return { ok: false, error: "descriptor must not contain binary views" };
+      }
+      if (ancestors.has(val)) {
+        return { ok: false, error: "descriptor contains circular reference" };
+      }
+      nodeCount += 1;
+      if (nodeCount > maxNodes) {
+        return { ok: false, error: `descriptor exceeds max nodes (${maxNodes})` };
+      }
+      const childIsArray = Array.isArray(val);
+      if (!childIsArray && !isPlainRecord(val)) {
+        return { ok: false, error: "descriptor contains non-plain object" };
+      }
+      const childKeysRes = inspectContainerKeys(val, childIsArray);
+      if (!childKeysRes.ok) return childKeysRes;
+      const childDst = childKeysRes.dst;
+      if (frame.isArray) {
+        frame.dst[key] = childDst;
+      } else {
+        Object.defineProperty(frame.dst, key, {
+          value: childDst,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      ancestors.add(val);
+      stack.push({
+        src: val,
+        dst: childDst,
+        keys: childKeysRes.keys,
+        index: 0,
+        isArray: childIsArray,
+      });
+    }
+    return { ok: true, value: rootOut };
+  } catch {
+    return { ok: false, error: "failed reading descriptor property" };
+  }
+}
+
+const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
+const isPositiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/**
+ * Validate a system descriptor against Contract #1.
+ * Snapshots plain data in a single read before validating so hostile getters
+ * cannot flip values between validation and freezing (TOCTOU safe).
+ * @param {unknown} descriptor
+ * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
+ */
+export function validateSystemDescriptor(descriptor) {
+  const snapRes = snapshotPlainObject(descriptor);
+  if (!snapRes.ok) {
+    return { ok: false, errors: [snapRes.error] };
+  }
+
+  const errors = [];
+  const d = snapRes.value;
+  if (!isNonEmptyString(d.systemId) || !KEBAB_RE.test(d.systemId)) {
+    errors.push("systemId must be a non-empty kebab-case identifier");
+  }
+  if (!isNonEmptyString(d.profileId) || !KEBAB_RE.test(d.profileId)) {
+    errors.push("profileId must be a non-empty kebab-case identifier");
+  }
+  if (!isNonEmptyString(d.displayName)) {
+    errors.push("displayName must be a non-empty string");
+  }
+  if (!isNonEmptyString(d.runtimeId)) {
+    errors.push("runtimeId must be a non-empty string");
+  }
+  if (!isNonEmptyString(d.declarationPath)) {
+    errors.push("declarationPath must be a non-empty string");
+  }
+  if (!isNonEmptyString(d.adapterModule)) {
+    errors.push("adapterModule must be a non-empty string");
+  }
+  if (!ALLOWED_STATUS_SET.has(d.status)) {
+    errors.push(`status must be one of: ${ALLOWED_SYSTEM_STATUSES.join(", ")}`);
+  }
+  if (
+    !Array.isArray(d.extensions) ||
+    d.extensions.length === 0 ||
+    d.extensions.some((ext) => typeof ext !== "string" || !/^\.[a-z0-9]+$/.test(ext))
+  ) {
+    errors.push("extensions must be a non-empty array of lowercase dot-prefixed extensions");
+  }
+
+  if (!d.limits || typeof d.limits !== "object" || Array.isArray(d.limits)) {
+    errors.push("limits must be an object");
+  } else {
+    for (const field of [
+      "maxRomBytes",
+      "maxMemoryBytes",
+      "maxFuelPerFrame",
+      "targetHz",
+      "width",
+      "height",
+    ]) {
+      if (!isPositiveNumber(d.limits[field])) {
+        errors.push(`limits.${field} must be a positive finite number`);
+      }
+    }
+  }
+
+  if (!d.capabilities || typeof d.capabilities !== "object" || Array.isArray(d.capabilities)) {
+    errors.push("capabilities must be an object");
+  } else {
+    const c = d.capabilities;
+    if (!ALLOWED_DISPLAY_MODE_SET.has(c.display)) {
+      errors.push(`capabilities.display must be one of: ${ALLOWED_DISPLAY_MODES.join(", ")}`);
+    }
+    if (c.displayFormat !== undefined && !isNonEmptyString(c.displayFormat)) {
+      errors.push("capabilities.displayFormat must be a non-empty string when provided");
+    }
+    if (
+      !Array.isArray(c.input) ||
+      c.input.length === 0 ||
+      c.input.some((item) => !isNonEmptyString(item))
+    ) {
+      errors.push("capabilities.input must be a non-empty array of strings");
+    }
+    if (!ALLOWED_STEP_MODE_SET.has(c.stepMode)) {
+      errors.push(`capabilities.stepMode must be one of: ${ALLOWED_STEP_MODES.join(", ")}`);
+    }
+    if (!isNonEmptyString(c.audio)) errors.push("capabilities.audio must be a non-empty string");
+    if (typeof c.save !== "boolean") errors.push("capabilities.save must be a boolean");
+    if (typeof c.resetSameRom !== "boolean") {
+      errors.push("capabilities.resetSameRom must be a boolean");
+    }
+  }
+
+  if (!d.license || typeof d.license !== "object" || Array.isArray(d.license)) {
+    errors.push("license must be an object");
+  } else {
+    const lic = d.license;
+    const spdxRes = checkSpdxPolicy(lic.spdx);
+    if (!spdxRes.ok) errors.push(`license.${spdxRes.reason}`);
+    if (!isNonEmptyString(lic.upstreamUrl)) {
+      errors.push("license.upstreamUrl must be a non-empty string");
+    } else {
+      let parsedUrl = null;
+      try {
+        parsedUrl = new URL(lic.upstreamUrl);
+      } catch {
+        parsedUrl = null;
+      }
+      if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+        errors.push("license.upstreamUrl must be a valid http:// or https:// URL");
+      }
+    }
+    if (!isNonEmptyString(lic.revision)) {
+      errors.push("license.revision must be a non-empty string");
+    }
+    if (!isNonEmptyString(lic.noticesPath)) {
+      errors.push("license.noticesPath must be a non-empty string");
+    }
+  }
+
+  const expectedRoute =
+    isNonEmptyString(d.systemId) && KEBAB_RE.test(d.systemId)
+      ? `/try/system/${d.systemId}/`
+      : null;
+  if (!isNonEmptyString(d.cabinetRoute) || (expectedRoute && d.cabinetRoute !== expectedRoute)) {
+    errors.push(`cabinetRoute must equal '${expectedRoute || "/try/system/<systemId>/"}'`);
+  }
+
+  // Runtime classification (#32083) & #21467 promotion gate (single-read via snapshot d).
+  if (d.runtimeKind === undefined && d.rocAppPlatform === undefined) {
+    d.runtimeKind = "cartridge-machine";
+    d.rocAppPlatform = false;
+  } else {
+    if (!ALLOWED_RUNTIME_KIND_SET.has(d.runtimeKind)) {
+      errors.push(`runtimeKind must be one of: ${ALLOWED_RUNTIME_KINDS.join(", ")}`);
+    }
+    if (typeof d.rocAppPlatform !== "boolean") {
+      errors.push("rocAppPlatform must be a boolean");
+    }
+    if (ALLOWED_RUNTIME_KIND_SET.has(d.runtimeKind) && typeof d.rocAppPlatform === "boolean") {
+      const expectsRoc = d.runtimeKind === "id-roc-platform";
+      if (d.rocAppPlatform !== expectsRoc) {
+        errors.push(
+          `runtimeKind '${d.runtimeKind}' requires rocAppPlatform === ${expectsRoc} (#32083)`
+        );
+      }
+    }
+  }
+
+  const claimsRocPlatform = d.runtimeKind === "id-roc-platform" || d.rocAppPlatform === true;
+  if (claimsRocPlatform) {
+    const conf = d.rocPlatformConformance;
+    if (!conf || typeof conf !== "object" || Array.isArray(conf)) {
+      errors.push(
+        `id-roc-platform requires rocPlatformConformance evidence referencing #${CONFORMANCE_GATE_ISSUE} (${CONFORMANCE_GATE_NAME})`
+      );
+    } else {
+      if (conf.gate !== CONFORMANCE_GATE_NAME) {
+        errors.push(
+          `rocPlatformConformance.gate must be '${CONFORMANCE_GATE_NAME}' (#${CONFORMANCE_GATE_ISSUE})`
+        );
+      }
+      if (!Number.isSafeInteger(conf.issue) || conf.issue !== CONFORMANCE_GATE_ISSUE) {
+        errors.push(`rocPlatformConformance.issue must be ${CONFORMANCE_GATE_ISSUE}`);
+      }
+      if (!isNonEmptyString(conf.catalog) || conf.catalog.length > 128) {
+        errors.push("rocPlatformConformance.catalog must be a non-empty string (<= 128 chars)");
+      }
+      const eligibleOk = Number.isSafeInteger(conf.eligibleCount) && conf.eligibleCount >= 1;
+      if (!eligibleOk) {
+        errors.push("rocPlatformConformance.eligibleCount must be a positive safe integer");
+      }
+      const runnableOk =
+        Number.isSafeInteger(conf.runnableCount) &&
+        eligibleOk &&
+        conf.runnableCount >= 0 &&
+        conf.runnableCount <= conf.eligibleCount;
+      if (!runnableOk) {
+        errors.push(
+          "rocPlatformConformance.runnableCount must be a safe integer in 0..eligibleCount"
+        );
+      }
+      if (eligibleOk && runnableOk && conf.runnableCount * 2 <= conf.eligibleCount) {
+        errors.push(
+          `rocPlatformConformance requires a strict catalog majority (runnableCount * 2 > eligibleCount; got ${conf.runnableCount}/${conf.eligibleCount})`
+        );
+      }
+      if (!Array.isArray(conf.exclusions)) {
+        errors.push("rocPlatformConformance.exclusions must be an array");
+      } else {
+        let excludedTotal = 0;
+        let exclusionsValid = true;
+        for (let i = 0; i < conf.exclusions.length; i += 1) {
+          const item = conf.exclusions[i];
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            errors.push(`rocPlatformConformance.exclusions[${i}] must be a plain object`);
+            exclusionsValid = false;
+            continue;
+          }
+          if (!isNonEmptyString(item.reason) || item.reason.length > 256) {
+            errors.push(
+              `rocPlatformConformance.exclusions[${i}].reason must be a non-empty string (<= 256 chars)`
+            );
+            exclusionsValid = false;
+          }
+          if (!Number.isSafeInteger(item.count) || item.count < 1) {
+            errors.push(
+              `rocPlatformConformance.exclusions[${i}].count must be a positive safe integer`
+            );
+            exclusionsValid = false;
+          } else {
+            excludedTotal += item.count;
+          }
+        }
+        if (eligibleOk && runnableOk && exclusionsValid) {
+          const expectedExcluded = conf.eligibleCount - conf.runnableCount;
+          if (excludedTotal !== expectedExcluded) {
+            errors.push(
+              `rocPlatformConformance.exclusions count sum (${excludedTotal}) must equal eligibleCount - runnableCount (${expectedExcluded})`
+            );
+          }
+        }
+      }
+      if (!isValidConformanceEvidenceRef(conf.evidenceRef)) {
+        errors.push(
+          `rocPlatformConformance.evidenceRef must be a non-empty string (<= 256 chars) referencing #${CONFORMANCE_GATE_ISSUE} (${CONFORMANCE_GATE_NAME})`
+        );
+      }
+    }
+  } else if (d.rocPlatformConformance !== undefined) {
+    errors.push(
+      `runtimeKind '${d.runtimeKind}' must not include rocPlatformConformance (#32083)`
+    );
+  }
+
+  if (d.compatibility !== undefined) {
+    const compat = d.compatibility;
+    if (!compat || typeof compat !== "object" || Array.isArray(compat)) {
+      errors.push("compatibility must be a plain object");
+    } else {
+      if (!isNonEmptyString(compat.upstreamName) || compat.upstreamName.length > 128) {
+        errors.push("compatibility.upstreamName must be a non-empty string (<= 128 chars)");
+      }
+      if (!ALLOWED_COMPATIBILITY_TIER_SET.has(compat.tier)) {
+        errors.push(
+          `compatibility.tier must be one of: ${ALLOWED_COMPATIBILITY_TIERS.join(", ")}`
+        );
+      } else if (!claimsRocPlatform && compat.tier === "id-roc-catalog") {
+        errors.push(
+          `runtimeKind '${d.runtimeKind}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
+        );
+      } else if (claimsRocPlatform && compat.tier !== "id-roc-catalog") {
+        errors.push(
+          "runtimeKind 'id-roc-platform' requires compatibility.tier 'id-roc-catalog' (#32083)"
+        );
+      }
+      if (!isNonEmptyString(compat.guestFormat) || compat.guestFormat.length > 256) {
+        errors.push("compatibility.guestFormat must be a non-empty string (<= 256 chars)");
+      }
+      if (!isNonEmptyString(compat.scope) || compat.scope.length > 512) {
+        errors.push("compatibility.scope must be a non-empty string (<= 512 chars)");
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+  return { ok: true, value: deepFreeze(d) };
+}
+
+export function formatSafeSystemIdLabel(value) {
+  if (typeof value === "string") return value;
+  if (value === null) return "null";
+  return typeof value;
+}
+
+export function assertDescriptorForSystem(rawDescriptor, allowedSystemIds, adapterName) {
+  const descRes = validateSystemDescriptor(rawDescriptor);
+  if (!descRes.ok) {
+    throw new Error(`Invalid ${adapterName} system descriptor: ${descRes.errors.join("; ")}`);
+  }
+  const allowed = typeof allowedSystemIds === "string" ? [allowedSystemIds] : [...allowedSystemIds];
+  if (!allowed.includes(descRes.value.systemId)) {
+    throw new Error(
+      `Unsupported systemId '${descRes.value.systemId}' for ${adapterName} adapter`,
+    );
+  }
+  if (
+    BUILTIN_CARTRIDGE_SYSTEM_IDS.has(descRes.value.systemId) &&
+    (descRes.value.runtimeKind === "id-roc-platform" || descRes.value.rocAppPlatform === true)
+  ) {
+    throw new Error(
+      `Built-in cartridge machine '${descRes.value.systemId}' cannot be promoted to id-roc-platform via ${adapterName} adapter override (#32083)`,
+    );
+  }
+  return descRes.value;
+}
+
+const DESCRIPTOR_HINT_KEYS = ["limits", "capabilities", "license", "cabinetRoute", "displayName"];
+
+function isDirectDescriptorCandidate(options) {
+  if ("descriptor" in options || "systemDescriptor" in options) {
+    return false;
+  }
+  for (let i = 0; i < DESCRIPTOR_HINT_KEYS.length; i += 1) {
+    if (DESCRIPTOR_HINT_KEYS[i] in options) return true;
+  }
+  return false;
+}
+
+/**
+ * Single-read Contract #3 createAdapter(options) resolver for single-system adapters.
+ * Reads `options.systemId`, `options.systemDescriptor`, and `options.descriptor` at most once,
+ * rejects mismatched systemId / foreign descriptors / conflicting { descriptor, systemId },
+ * and fails fast on revoked Proxies.
+ */
+export function resolveSingleSystemAdapterDescriptor(
+  options,
+  expectedSystemId,
+  adapterName,
+  defaultDescriptor,
+) {
+  if (options === undefined || options === null || typeof options !== "object") {
+    return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+  }
+  // Array.isArray throws immediately on revoked Proxy (fail-fast).
+  if (Array.isArray(options)) {
+    return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+  }
+  if (isDirectDescriptorCandidate(options)) {
+    return {
+      descriptor: assertDescriptorForSystem(options, expectedSystemId, adapterName),
+      isDirectDescriptor: true,
+    };
+  }
+  const rawSystemId = options.systemId;
+  const rawSystemDescriptor = options.systemDescriptor;
+  const rawDescriptor = options.descriptor;
+
+  if (rawSystemId !== undefined && rawSystemId !== expectedSystemId) {
+    throw new Error(
+      `Unsupported systemId '${formatSafeSystemIdLabel(rawSystemId)}' for ${adapterName} adapter`,
+    );
+  }
+  if (rawSystemDescriptor !== undefined && rawDescriptor !== undefined) {
+    assertDescriptorForSystem(rawDescriptor, expectedSystemId, adapterName);
+  }
+  const chosen = rawSystemDescriptor !== undefined ? rawSystemDescriptor : rawDescriptor;
+  if (chosen !== undefined) {
+    return {
+      descriptor: assertDescriptorForSystem(chosen, expectedSystemId, adapterName),
+      isDirectDescriptor: false,
+    };
+  }
+  return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+}
+
+/**
+ * Create an immutable system registry over validated descriptors.
+ * @param {object[]} descriptors
+ */
+export function createSystemRegistry(descriptors = []) {
+  if (!Array.isArray(descriptors)) {
+    throw new TypeError("createSystemRegistry expects an array of descriptors");
+  }
+  const byId = new Map();
+  const list = [];
+  for (const raw of descriptors) {
+    const res = validateSystemDescriptor(raw);
+    if (!res.ok) {
+      throw new Error(`Invalid system descriptor: ${res.errors.join("; ")}`);
+    }
+    if (byId.has(res.value.systemId)) {
+      throw new Error(`Duplicate systemId in registry: ${res.value.systemId}`);
+    }
+    byId.set(res.value.systemId, res.value);
+    list.push(res.value);
+  }
+  const frozenList = Object.freeze(list);
+  return Object.freeze({
+    list: () => frozenList,
+    get: (systemId) => (typeof systemId === "string" ? byId.get(systemId) ?? null : null),
+    has: (systemId) => typeof systemId === "string" && byId.has(systemId),
+    listByStatus: (status) => frozenList.filter((entry) => entry.status === status),
+    listByRuntimeKind: (runtimeKind) =>
+      frozenList.filter((entry) => entry.runtimeKind === runtimeKind),
+    findByExtension: (ext) => {
+      const normalized = typeof ext === "string" ? ext.toLowerCase() : "";
+      return frozenList.filter((entry) => entry.extensions.includes(normalized));
+    },
+  });
+}
+
+const CHIP8_ARCHIVE_LICENSE = deepFreeze({
+  spdx: "CC0-1.0",
+  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
+  revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+  noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
+});
+
+// Index 0 MUST remain wasm4 (pinned by adapters/wasm4.mjs and system-registry.test.mjs).
+export const BUILTIN_SYSTEMS = Object.freeze([
+  deepFreeze({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    displayName: "WASM-4",
+    runtimeId: "wasm4",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "WASM-4",
+      tier: "cartridge-runtime",
+      guestFormat: "WASM-4 WebAssembly cartridge (.wasm)",
+      scope:
+        "Clean-room public WASM-4 cart ABI (160x160 2bpp, 64 KiB linear memory, 1 KiB disk, 4 gamepads, allowlisted env imports, clean-room 8x8 font). Runs WASM-4 cartridges only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/wasm4.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/wasm4.mjs",
+    status: "active",
+    extensions: [".wasm"],
+    limits: {
+      maxRomBytes: 65536,
+      maxMemoryBytes: 65536,
+      maxFuelPerFrame: 1_000_000,
+      targetHz: 60,
+      width: 160,
+      height: 160,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "2bpp-4color",
+      input: ["gamepad-4", "mouse"],
+      stepMode: "frame",
+      audio: "tone",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://wasm4.org/docs/",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/wasm4.json",
+    },
+    cabinetRoute: "/try/system/wasm4/",
+  }),
+  deepFreeze({
+    systemId: "chip8",
+    profileId: "chip8",
+    displayName: "CHIP-8",
+    runtimeId: "chip8-roc",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "CHIP-8",
+      tier: "cartridge-runtime",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
+    status: "active",
+    extensions: [".ch8"],
+    limits: {
+      maxRomBytes: 3584,
+      maxMemoryBytes: 4096,
+      maxFuelPerFrame: 1000,
+      targetHz: 60,
+      width: 64,
+      height: 32,
+      planes: 1,
+      audioPatternBytes: 0,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "1bpp-mono",
+      input: ["hex-keypad"],
+      stepMode: "instruction",
+      audio: "beep",
+      save: true,
+      resetSameRom: true,
+    },
+    license: CHIP8_ARCHIVE_LICENSE,
+    cabinetRoute: "/try/system/chip8/",
+  }),
+  deepFreeze({
+    systemId: "superchip",
+    profileId: "superchip",
+    displayName: "Super-CHIP",
+    runtimeId: "chip8-roc",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Super-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "Super-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
+    status: "active",
+    extensions: [".ch8"],
+    limits: {
+      maxRomBytes: 3584,
+      maxMemoryBytes: 4096,
+      maxFuelPerFrame: 1000,
+      targetHz: 60,
+      width: 128,
+      height: 64,
+      planes: 1,
+      audioPatternBytes: 0,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "1bpp-mono",
+      input: ["hex-keypad"],
+      stepMode: "instruction",
+      audio: "beep",
+      save: true,
+      resetSameRom: true,
+    },
+    license: CHIP8_ARCHIVE_LICENSE,
+    cabinetRoute: "/try/system/superchip/",
+  }),
+  deepFreeze({
+    systemId: "xochip",
+    profileId: "xochip",
+    displayName: "XO-CHIP",
+    runtimeId: "chip8-roc",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "XO-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "XO-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
+    status: "active",
+    extensions: [".ch8"],
+    limits: {
+      maxRomBytes: 65024,
+      maxMemoryBytes: 65536,
+      maxFuelPerFrame: 1000,
+      targetHz: 60,
+      width: 128,
+      height: 64,
+      planes: 2,
+      audioPatternBytes: 16,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "2bpp-4color",
+      input: ["hex-keypad"],
+      stepMode: "instruction",
+      audio: "pattern",
+      save: true,
+      resetSameRom: true,
+    },
+    license: CHIP8_ARCHIVE_LICENSE,
+    cabinetRoute: "/try/system/xochip/",
+  }),
+  deepFreeze({
+    systemId: "tic80",
+    profileId: "tic80-v1",
+    displayName: "TIC-80",
+    runtimeId: "tic80-lua-subset",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "TIC-80",
+      tier: "clean-room-subset",
+      guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
+      scope:
+        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
+    status: "active",
+    extensions: [".tic"],
+    limits: {
+      maxRomBytes: 524288,
+      maxMemoryBytes: 98304,
+      maxFuelPerFrame: 250000,
+      targetHz: 60,
+      width: 240,
+      height: 136,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-4", "keyboard"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/nesbox/TIC-80/wiki",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/tic80.json",
+    },
+    cabinetRoute: "/try/system/tic80/",
+  }),
+  deepFreeze({
+    systemId: "uxn",
+    profileId: "uxn-varvara-v1",
+    displayName: "Uxn / Varvara",
+    runtimeId: "uxn",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Uxn / Varvara",
+      tier: "clean-room-subset",
+      guestFormat: "Uxn bytecode ROM (.rom)",
+      scope:
+        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
+    status: "active",
+    extensions: [".rom"],
+    limits: {
+      maxRomBytes: 65280,
+      maxMemoryBytes: 65536,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 256,
+      height: 160,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "2bpp-2layer-4color",
+      input: ["controller", "keyboard", "mouse"],
+      stepMode: "instruction",
+      audio: "tone",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://wiki.xxiivv.com/site/uxn.html",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/uxn.json",
+    },
+    cabinetRoute: "/try/system/uxn/",
+  }),
+  deepFreeze({
+    systemId: "zmachine",
+    profileId: "zmachine-v3-v5-v8",
+    displayName: "Z-machine (v3/v5/v8)",
+    runtimeId: "zmachine",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Z-Machine",
+      tier: "clean-room-subset",
+      guestFormat: "Z-code interactive fiction story (.z3, .z5, .z8)",
+      scope:
+        "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/zmachine.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/zmachine.mjs",
+    status: "active",
+    extensions: [".z3", ".z5", ".z8"],
+    limits: {
+      maxRomBytes: 524288,
+      maxMemoryBytes: 524288,
+      maxFuelPerFrame: 100000,
+      targetHz: 60,
+      width: 320,
+      height: 200,
+    },
+    capabilities: {
+      display: "text-stream",
+      displayFormat: "zscii-text-preview",
+      input: ["keyboard-text"],
+      stepMode: "turn",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://inform-fiction.org/zmachine/standards/z1point1/",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/zmachine.json",
+    },
+    cabinetRoute: "/try/system/zmachine/",
+  }),
+  deepFreeze({
+    systemId: "glulx",
+    profileId: "glulx-v3",
+    displayName: "Glulx 32-bit VM",
+    runtimeId: "glulx",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Glulx",
+      tier: "clean-room-subset",
+      guestFormat: "Glulx story / Blorb archive (.ulx, .gblorb, .blb)",
+      scope:
+        "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/glulx.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/glulx.mjs",
+    status: "active",
+    extensions: [".ulx", ".gblorb", ".blb"],
+    limits: {
+      maxRomBytes: 2097152,
+      maxMemoryBytes: 4194304,
+      maxFuelPerFrame: 100000,
+      targetHz: 60,
+      width: 320,
+      height: 200,
+    },
+    capabilities: {
+      display: "text-stream",
+      displayFormat: "glk-text-preview",
+      input: ["keyboard-text"],
+      stepMode: "turn",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://www.eblong.com/zarf/glulx/Glulx-Spec.html",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/glulx.json",
+    },
+    cabinetRoute: "/try/system/glulx/",
+  }),
+  deepFreeze({
+    systemId: "pico8",
+    profileId: "pico8-v1",
+    displayName: "PICO-8-compatible",
+    runtimeId: "pico8-lua-subset",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "PICO-8",
+      tier: "clean-room-subset",
+      guestFormat: "PICO-8 text cartridge (.p8)",
+      scope:
+        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
+    status: "active",
+    extensions: [".p8"],
+    limits: {
+      maxRomBytes: 262144,
+      maxMemoryBytes: 32768,
+      maxFuelPerFrame: 250000,
+      targetHz: 30,
+      width: 128,
+      height: 128,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-2"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://www.lexaloffle.com/dl/docs/pico-8_manual.html",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/pico8.json",
+    },
+    cabinetRoute: "/try/system/pico8/",
+  }),
+  deepFreeze({
+    systemId: "microw8",
+    profileId: "microw8-v1",
+    displayName: "MicroW8",
+    runtimeId: "microw8",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "MicroW8",
+      tier: "cartridge-runtime",
+      guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
+      scope:
+        "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
+    status: "active",
+    extensions: [".wasm", ".uw8"],
+    limits: {
+      maxRomBytes: 262144,
+      maxMemoryBytes: 262144,
+      maxFuelPerFrame: 1000000,
+      targetHz: 60,
+      width: 320,
+      height: 240,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "8bpp-256color",
+      input: ["gamepad-8", "mouse"],
+      stepMode: "frame",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://exoticorn.github.io/microw8/docs/",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
+    },
+    cabinetRoute: "/try/system/microw8/",
+  }),
+  deepFreeze({
+    systemId: "pyxel",
+    profileId: "pyxel-subset-v1",
+    displayName: "Pyxel (Subset)",
+    runtimeId: "pyxel-ast-subset",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Pyxel",
+      tier: "clean-room-subset",
+      guestFormat: "Pyxel application archive / script (.pyxapp, .py)",
+      scope:
+        "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/pyxel.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/pyxel.mjs",
+    status: "experimental",
+    extensions: [".pyxapp"],
+    limits: {
+      maxRomBytes: 2097152,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 250000,
+      targetHz: 30,
+      width: 256,
+      height: 256,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-4", "keyboard", "pointer"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/kitao/pyxel",
+      revision: "f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+      noticesPath: "pkgs/id-explorer/platforms/notices/pyxel.json",
+    },
+    cabinetRoute: "/try/system/pyxel/",
+  }),
+  deepFreeze({
+    systemId: "vircon32",
+    profileId: "vircon32-v1",
+    displayName: "Vircon32 virtual console (clean-room subset)",
+    runtimeId: "vircon32-cleanroom-cpu",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Vircon32",
+      tier: "clean-room-subset",
+      guestFormat: "Clean-room V32-CART subset binary (.v32)",
+      scope:
+        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
+    status: "experimental",
+    extensions: [".v32"],
+    limits: {
+      maxRomBytes: 4194304,
+      maxMemoryBytes: 1048576,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 640,
+      height: 360,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-1", "keyboard"],
+      stepMode: "instruction",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/vircon32/ComputerSoftware",
+      revision: "9b3f003acfa1cbc38e7dda22ec4fed2351fe1690",
+      noticesPath: "pkgs/id-explorer/platforms/notices/vircon32.json",
+    },
+    cabinetRoute: "/try/system/vircon32/",
+  }),
+  deepFreeze({
+    systemId: "liko12",
+    profileId: "liko12-diskos-v1",
+    displayName: "LIKO-12 (DiskOS Subset)",
+    runtimeId: "liko12-lua-subset",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "LIKO-12",
+      tier: "clean-room-subset",
+      guestFormat: "LIKO-12 virtual disk (.lk12)",
+      scope:
+        "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
+    status: "experimental",
+    extensions: [".lk12"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 4194304,
+      maxFuelPerFrame: 250000,
+      targetHz: 60,
+      width: 192,
+      height: 128,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-2", "keyboard", "pointer"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/LIKO-12/LIKO-12",
+      revision: "a222562d110cda1c0267369044daeec407eb99dc",
+      noticesPath: "pkgs/id-explorer/platforms/notices/liko12.json",
+    },
+    cabinetRoute: "/try/system/liko12/",
+  }),
+  deepFreeze({
+    systemId: "zzt",
+    profileId: "zzt-classic-v1",
+    displayName: "ZZT-OOP world engine (clean-room classic)",
+    runtimeId: "zzt-oop-cleanroom",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "ZZT",
+      tier: "clean-room-subset",
+      guestFormat: "Classic ZZT world file (.zzt)",
+      scope:
+        "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
+    status: "experimental",
+    extensions: [".zzt"],
+    limits: {
+      maxRomBytes: 524288,
+      maxMemoryBytes: 524288,
+      maxFuelPerFrame: 10000,
+      targetHz: 18,
+      width: 640,
+      height: 400,
+    },
+    capabilities: {
+      display: "tile-text",
+      displayFormat: "80x25-cga16-dual",
+      input: ["keyboard"],
+      stepMode: "turn",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt",
+      revision: "ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+      noticesPath: "pkgs/id-explorer/platforms/notices/zzt.json",
+    },
+    cabinetRoute: "/try/system/zzt/",
+  }),
+  deepFreeze({
+    systemId: "makecode-arcade",
+    profileId: "pxt-arcade-subset-v1",
+    displayName: "Arcade Block Simulator (compatible subset)",
+    runtimeId: "arcade-sim-cleanroom",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "MakeCode Arcade",
+      tier: "clean-room-subset",
+      guestFormat: "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)",
+      scope:
+        "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/makecode-arcade.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs",
+    status: "experimental",
+    extensions: [".mkcd"],
+    limits: {
+      maxRomBytes: 524288,
+      maxMemoryBytes: 524288,
+      maxFuelPerFrame: 50000,
+      targetHz: 30,
+      width: 160,
+      height: 120,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-1", "keyboard"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/microsoft/pxt-arcade",
+      revision: "29da381f035c6e5278de0ee89469629e3543e1f7",
+      noticesPath: "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    },
+    cabinetRoute: "/try/system/makecode-arcade/",
+  }),
+  deepFreeze({
+    systemId: "lowres-nx",
+    profileId: "lowres-nx-basic-v1",
+    displayName: "LowRes NX (BASIC Subset)",
+    runtimeId: "lowres-nx-basic",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "LowRes NX",
+      tier: "clean-room-subset",
+      guestFormat: "LowRes NX structured BASIC program (.nx)",
+      scope:
+        "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
+    status: "experimental",
+    extensions: [".nx"],
+    limits: {
+      maxRomBytes: 524288,
+      maxMemoryBytes: 262144,
+      maxFuelPerFrame: 250000,
+      targetHz: 60,
+      width: 160,
+      height: 128,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "4bpp-16color",
+      input: ["gamepad-2", "keyboard", "pointer"],
+      stepMode: "frame",
+      audio: "muted-metadata",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/timoinutilis/lowres-nx",
+      revision: "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+      noticesPath: "pkgs/id-explorer/platforms/notices/lowres-nx.json",
+    },
+    cabinetRoute: "/try/system/lowres-nx/",
+  }),
+  deepFreeze({
+    systemId: "nes",
+    profileId: "ntsc-nrom-homebrew",
+    displayName: "NES (Homebrew)",
+    runtimeId: "nes-6502-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Nintendo Entertainment System (NES)",
+      tier: "homebrew-subset",
+      guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
+      scope:
+        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
+    status: "experimental",
+    extensions: [".nes"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 4194304,
+      maxFuelPerFrame: 60000,
+      targetHz: 60,
+      width: 256,
+      height: 240,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-8"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/lukexor/tetanes",
+      revision: "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
+      noticesPath: "pkgs/id-explorer/platforms/notices/nes.json",
+    },
+    cabinetRoute: "/try/system/nes/",
+  }),
+  deepFreeze({
+    systemId: "gb",
+    profileId: "dmg-homebrew",
+    displayName: "Game Boy (DMG) Homebrew",
+    runtimeId: "gb-sm83-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Game Boy (DMG)",
+      tier: "homebrew-subset",
+      guestFormat: "Game Boy DMG homebrew ROM (.gb)",
+      scope:
+        "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
+    status: "experimental",
+    extensions: [".gb"],
+    limits: {
+      maxRomBytes: 2097152,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 100000,
+      targetHz: 60,
+      width: 160,
+      height: 144,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-8"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/LIJI32/SameBoy",
+      revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+      noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
+    },
+    cabinetRoute: "/try/system/gb/",
+  }),
+  deepFreeze({
+    systemId: "gbc",
+    profileId: "cgb-homebrew",
+    displayName: "Game Boy Color (CGB) Homebrew",
+    runtimeId: "gb-sm83-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Game Boy Color (CGB)",
+      tier: "homebrew-subset",
+      guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
+      scope:
+        "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
+    status: "experimental",
+    extensions: [".gbc", ".gb"],
+    limits: {
+      maxRomBytes: 2097152,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 160,
+      height: 144,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-8"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/LIJI32/SameBoy",
+      revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+      noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
+    },
+    cabinetRoute: "/try/system/gbc/",
+  }),
+  deepFreeze({
+    systemId: "gba",
+    profileId: "gba-hle-homebrew",
+    displayName: "Game Boy Advance (Homebrew)",
+    runtimeId: "gba-arm7tdmi-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Game Boy Advance",
+      tier: "homebrew-subset",
+      guestFormat: "Game Boy Advance homebrew ROM (.gba)",
+      scope:
+        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
+    status: "experimental",
+    extensions: [".gba"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 400000,
+      targetHz: 60,
+      width: 240,
+      height: 160,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-10"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/mgba-emu/mgba",
+      revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
+      noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
+    },
+    cabinetRoute: "/try/system/gba/",
+  }),
+]);
+
+const BUILTIN_CARTRIDGE_SYSTEM_IDS = new Set(
+  BUILTIN_SYSTEMS.filter((entry) => entry.rocAppPlatform === false).map((entry) => entry.systemId)
+);
+
+export const defaultRegistry = createSystemRegistry(BUILTIN_SYSTEMS);

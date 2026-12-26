@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import rng.Rng
@@ -34,6 +35,11 @@ import kit.Panel
 ## - The deal publishes the SHA-256 of the shuffled deck. When the hand ends
 ##   the journal reveals the deck and checks it against the commitment, so
 ##   folded hands are visible afterwards to anyone checking the deal.
+## - Solo play: `cpu` acts for the seat on turn (judging only that seat's
+##   own hole cards plus the public board, pot and bets; its message and
+##   journal entry name only the public action), `hint` advises the seat
+##   on turn and is refused to any other viewer, and `next` lets the CPU
+##   play the hand out to the next deal, or rematches after the match.
 
 Model : {
     seed : U64,
@@ -317,6 +323,9 @@ update = |model, _pid, raw| {
         "check" => act(model, "check", 0)
         "call" => act(model, "call", 0)
         "allin" => act(model, "allin", 0)
+        "cpu" => cpu_turn(model)
+        "hint" => hint(model)
+        "next" => next_step(model)
         "bet" => act(model, "bet", RocText.digits_u64_or(arg(cmd.args, 0), 12, 0))
         "raise" => act(model, "raise", RocText.digits_u64_or(arg(cmd.args, 0), 12, 0))
         "new" => handle_new(model, cmd.args)
@@ -328,7 +337,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1..p6|spectator | fold | check | call | bet <amount> | raise <total> | allin | new <seed> [players 2-6] [stack] | quit. Chips are play chips only."
+help_text = "COMMANDS: as p1..p6|spectator | fold | check | call | bet <amount> | raise <total> | allin | cpu (act for seat on turn) | hint (seat on turn only) | next (CPU plays out hand / rematch) | new <seed> [players 2-6] [stack] | quit. Chips are play chips only."
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -391,17 +400,205 @@ act = |model, action, amount| {
     if seat >= model.players {
         { ..model, last_msg: "ERROR: spectator_cannot_act" }
     } else if model.phase == "over" {
-        { ..model, last_msg: "ERROR: match_over" }
+        { ..model, last_msg: "ERROR: match_over use next for a rematch" }
     } else if seat != model.turn {
         { ..model, last_msg: "ERROR: not_your_turn ${seat_name(model.turn)}" }
     } else {
-        problem = refusal(model, seat, action, amount)
-        if problem != "" {
-            { ..model, last_msg: "ERROR: ${problem}" }
+        do_act(model, seat, action, amount)
+    }
+}
+
+## Carry out `action` for `seat`, which must be the seat on turn. Shared by
+## a human seat (`act`, after its viewer checks) and the CPU.
+do_act : Model, U64, Str, U64 -> Model
+do_act = |model, seat, action, amount| {
+    problem = refusal(model, seat, action, amount)
+    if problem != "" {
+        { ..model, last_msg: "ERROR: ${problem}" }
+    } else {
+        outcome = apply(model, seat, action, amount)
+        settle({ ..outcome.model, acted: RocList.replace_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
+    }
+}
+
+# --- CPU seat, hint, next -------------------------------------------------------
+#
+# Everything below judges a seat from that seat's own hole cards, the public
+# board, and public betting facts (pot, bets, stacks) only. No other seat's
+# hole cards are read, and no strength or card is written to the journal or
+# to a CPU message, so a spectator or rival viewer learns only the action
+# every player at the table would see anyway.
+
+## Rough strength, 0 to 100, of `seat`'s own hand: preflop from its two
+## cards, later from its made category (discounted when only the board
+## plays) plus flush and straight draws.
+strength : Model, U64 -> U64
+strength = |model, seat| {
+    mine = hole(model, seat)
+    cards = board(model)
+    first = List.first(mine) ?? 0
+    second = List.get(mine, 1) ?? 0
+    hi = RocNum.max_u64(rank(first), rank(second))
+    lo = RocNum.min_u64(rank(first), rank(second))
+    pocket = rank(first) == rank(second)
+    if List.is_empty(cards) {
+        base = if pocket { 55 + hi * 3 } else { hi * 3 + lo }
+        suited = if suit(first) == suit(second) { 4 } else { 0 }
+        linked = if !pocket and hi - lo == 1 { 3 } else if !pocket and hi - lo == 2 { 1 } else { 0 }
+        broadway = if lo >= 8 { 6 } else { 0 }
+        RocNum.min_u64(100, base + suited + linked + broadway)
+    } else {
+        category = best_score(List.concat(mine, cards)) / category_base
+        made = if category == 0 {
+            10 + hi
+        } else if category == 1 {
+            40
+        } else if category == 2 {
+            60
+        } else if category == 3 {
+            74
+        } else if category == 4 {
+            84
+        } else if category == 5 {
+            88
+        } else if category == 6 {
+            94
+        } else if category == 7 {
+            98
         } else {
-            outcome = apply(model, seat, action, amount)
-            settle({ ..outcome.model, acted: RocList.replace_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
+            100
         }
+        plays = pocket or List.any(mine, |c| List.any(cards, |b| rank(b) == rank(c)))
+        discounted = if !plays and category >= 1 and category <= 3 { 28 } else if !plays and category >= 4 { 48 } else { made }
+        RocNum.min_u64(100, discounted + draw_bonus(mine, cards, category))
+    }
+}
+
+## A little credit for a four-flush or a four-card straight draw.
+draw_bonus : List(U64), List(U64), U64 -> U64
+draw_bonus = |mine, cards, category| {
+    cards_all = List.concat(mine, cards)
+    flush_draw = category < 5 and List.any(RocList.indices(4), |st| List.count_if(cards_all, |c| suit(c) == st) == 4)
+    ranks = List.fold(cards_all, [], |acc, c| if List.contains(acc, rank(c)) { acc } else { List.append(acc, rank(c)) })
+    window = |low| List.count_if(ranks, |r| r >= low and r <= low + 4) == 4
+    straight_draw = category < 4 and (List.any(RocList.indices(9), window) or List.count_if([12, 0, 1, 2, 3], |r| List.contains(ranks, r)) == 4)
+    (if flush_draw { 9 } else { 0 }) + (if straight_draw { 7 } else { 0 })
+}
+
+## The action the CPU (or a hint) picks for the seat on turn: value-bet and
+## raise strong hands, call when the price is right for the strength, fold
+## weak hands to a bet, and bluff a minimum bet now and then. The small
+## jitter comes only from public counters, never from hidden cards.
+cpu_choice : Model -> { action : Str, amount : U64 }
+cpu_choice = |model| {
+    seat = model.turn
+    stack = at(model.stacks, seat)
+    owed = if model.current_bet > at(model.bets, seat) { model.current_bet - at(model.bets, seat) } else { 0 }
+    eff = strength(model, seat) + (model.steps * 37 + seat * 17 + model.hand_no * 13 + pot(model)) % 11
+    if owed == 0 {
+        # Nothing to call: bet into an unopened pot, or raise when a bet is
+        # already matched (the big blind's option before the flop).
+        size = RocNum.max_u64(big_blind, pot(model) / 2)
+        raise_target = model.current_bet + RocNum.max_u64(model.min_raise, pot(model) / 2)
+        if eff >= 78 and stack > 0 and model.current_bet == 0 {
+            if size >= stack { { action: "allin", amount: 0 } } else { { action: "bet", amount: size } }
+        } else if eff >= 78 and may_raise(model, seat) and stack > 0 {
+            if raise_target >= at(model.bets, seat) + stack {
+                { action: "allin", amount: 0 }
+            } else {
+                { action: "raise", amount: raise_target }
+            }
+        } else if eff >= 68 and model.current_bet == 0 and stack > big_blind {
+            { action: "bet", amount: big_blind }
+        } else if eff <= 30 and model.current_bet == 0 and (model.steps + seat) % 13 == 0 and stack > big_blind {
+            { action: "bet", amount: big_blind }
+        } else {
+            { action: "check", amount: 0 }
+        }
+    } else if eff >= 84 and may_raise(model, seat) and stack > owed {
+        target = model.current_bet + RocNum.max_u64(model.min_raise, pot(model) / 2)
+        if target >= at(model.bets, seat) + stack {
+            { action: "allin", amount: 0 }
+        } else {
+            { action: "raise", amount: target }
+        }
+    } else {
+        price = if owed >= stack {
+            72
+        } else if owed * 4 <= pot(model) {
+            34
+        } else if owed * 2 <= pot(model) {
+            44
+        } else if owed <= pot(model) {
+            54
+        } else {
+            66
+        }
+        if eff >= price { { action: "call", amount: 0 } } else { { action: "fold", amount: 0 } }
+    }
+}
+
+## `cpu`: act once for the seat on turn, whoever is viewing. The message
+## names only the public action, never the cards or strength behind it.
+cpu_turn : Model -> Model
+cpu_turn = |model| {
+    if model.phase == "over" {
+        { ..model, last_msg: "ERROR: match_over use next for a rematch" }
+    } else {
+        choice = cpu_choice(model)
+        done = do_act(model, model.turn, choice.action, choice.amount)
+        { ..done, last_msg: "CPU ${done.last_msg}" }
+    }
+}
+
+## `hint`: advice for the seat on turn, shown only when that seat is the
+## viewer; switching viewer replaces the message, and records redact it.
+hint : Model -> Model
+hint = |model| {
+    seat = seat_index(model.viewer)
+    if model.phase == "over" {
+        { ..model, last_msg: "ERROR: match_over use next for a rematch" }
+    } else if seat != model.turn {
+        { ..model, last_msg: "ERROR: hint_only_for_seat_on_turn ${seat_name(model.turn)}" }
+    } else {
+        score = strength(model, seat)
+        band = if score >= 75 { "strong" } else if score >= 55 { "good" } else if score >= 35 { "marginal" } else { "weak" }
+        cards = board(model)
+        mine = hole(model, seat)
+        made = if List.len(cards) >= 3 {
+            ", ${hand_name(best_score(List.concat(mine, cards)))}"
+        } else if rank(List.first(mine) ?? 0) == rank(List.get(mine, 1) ?? 1) {
+            ", pocket pair"
+        } else {
+            ""
+        }
+        choice = cpu_choice(model)
+        suggestion = if choice.amount > 0 { "${choice.action} ${U64.to_str(choice.amount)}" } else { choice.action }
+        owed = if model.current_bet > at(model.bets, seat) { model.current_bet - at(model.bets, seat) } else { 0 }
+        { ..model, last_msg: "HINT ${seat_name(seat)} ${band} ${U64.to_str(score)}/100${made}: try ${suggestion} (pot ${U64.to_str(pot(model))}, to call ${U64.to_str(owed)})" }
+    }
+}
+
+## `next`: after the match, a rematch on the next seed with the same seats
+## and stacks; during a hand (which otherwise deals the next hand itself),
+## the CPU plays this hand out so the table reaches the next deal.
+next_step : Model -> Model
+next_step = |model| {
+    if model.phase == "over" {
+        fresh = new_match(norm_seed(model.seed + 1), model.players, model.start_stack, model.viewer)
+        { ..fresh, steps: model.steps, last_msg: "NEXT rematch seed=${U64.to_str(fresh.seed)} ${fresh.last_msg}" }
+    } else {
+        done = cpu_until(model, model.hand_no, 200)
+        { ..done, last_msg: "NEXT ${done.last_msg}" }
+    }
+}
+
+cpu_until : Model, U64, U64 -> Model
+cpu_until = |model, hand_no, count| {
+    if count == 0 or model.phase == "over" or model.hand_no != hand_no {
+        model
+    } else {
+        cpu_until(cpu_turn(model), hand_no, count - 1)
     }
 }
 
@@ -452,9 +649,9 @@ Layer : { amount : U64, eligible : List(U64) }
 ## seat can win only what every seat matched up to its own stake.
 layers : Model -> List(Layer)
 layers = |model| {
-    levels = List.fold(model.contrib, [], |acc, c| if c == 0 or holds(acc, c) { acc } else { insert_sorted(acc, c) })
+    levels = List.fold(model.contrib, [], |acc, c| if c == 0 or List.contains(acc, c) { acc } else { insert_sorted(acc, c) })
     built = List.fold(levels, { prev: 0, out: [] }, |acc, level| {
-        amount = List.fold(model.contrib, 0, |sum, c| sum + min_u64(c, level) - min_u64(c, acc.prev))
+        amount = List.fold(model.contrib, 0, |sum, c| sum + RocNum.min_u64(c, level) - RocNum.min_u64(c, acc.prev))
         eligible = List.keep_if(seats(model), |s| contending(model, s) and at(model.contrib, s) >= level)
         { prev: level, out: List.append(acc.out, { amount: amount, eligible: eligible }) }
     })
@@ -468,9 +665,6 @@ insert_sorted = |list, x| {
     List.concat(List.append(before, x), after)
 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
 ## Seats in order starting left of the button, for the odd chip.
 from_button : Model -> List(U64)
 from_button = |model| List.map(seats(model), |k| (model.button + 1 + k) % model.players)
@@ -482,7 +676,7 @@ award = |model, pots, scores| {
     List.fold(pots, { stacks: model.stacks, lines: [] }, |acc, layer| {
         eligible = if List.is_empty(layer.eligible) { contenders } else { layer.eligible }
         best = List.fold(eligible, 0, |b, s| if at(scores, s) > b { at(scores, s) } else { b })
-        winners = List.keep_if(from_button(model), |s| holds(eligible, s) and at(scores, s) == best)
+        winners = List.keep_if(from_button(model), |s| List.contains(eligible, s) and at(scores, s) == best)
         count = List.len(winners)
         share = if count == 0 { 0 } else { layer.amount / count }
         extra = if count == 0 { 0 } else { layer.amount - share * count }
@@ -656,10 +850,27 @@ options = |model, s| {
     } else if model.current_bet == 0 {
         " | bet ${U64.to_str(big_blind)}-${U64.to_str(stack)}"
     } else {
-        " | raise ${U64.to_str(min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
+        " | raise ${U64.to_str(RocNum.min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
     }
     shove = if stack > owed and !may_raise(model, s) { "" } else { " | allin" }
     "fold | ${main}${more}${shove}"
+}
+
+## The seat holding the most chips, counting what it has put in the pot;
+## the earliest seat wins a tie. Public stacks only.
+leader : Model -> U64
+leader = |model| List.fold(seats(model), 0, |best, s| {
+    if at(model.stacks, s) + at(model.contrib, s) > at(model.stacks, best) + at(model.contrib, best) { s } else { best }
+})
+
+## The declared button row every view ends with.
+buttons : Model -> Str
+buttons = |model| {
+    if model.phase == "over" {
+        "[Next] rematch  [Help]"
+    } else {
+        "[Cpu] [Hint] [Next] [Fold] [Check] [Call] [Allin] [Help]"
+    }
 }
 
 ## The lines one viewer may see: only that seat's hole cards.
@@ -668,11 +879,16 @@ projection = |model, viewer| {
     idx = seat_index(viewer)
     cards = board(model)
     board_text = if List.is_empty(cards) { "(none)" } else { deck_text(cards) }
+    lead = leader(model)
     public = List.concat(
-        ["board: ${board_text}", "pot: ${U64.to_str(pot(model))}"],
+        [
+            "goal: last seat with chips wins | leader: ${seat_name(lead)} ${U64.to_str(at(model.stacks, lead) + at(model.contrib, lead))}",
+            "board: ${board_text}",
+            "pot: ${U64.to_str(pot(model))}",
+        ],
         List.map(seats(model), |s| seat_line(model, s)),
     )
-    if idx >= model.players or !flag(model.in_hand, idx) {
+    body = if idx >= model.players or !flag(model.in_hand, idx) {
         public
     } else {
         mine = hole(model, idx)
@@ -681,6 +897,7 @@ projection = |model, viewer| {
         prompt = if model.turn == idx and can_act(model, idx) and model.phase != "over" { ["your turn: ${options(model, idx)}"] } else { [] }
         List.concat(List.concat(own, prompt), public)
     }
+    List.append(body, buttons(model))
 }
 
 status_line : Model -> Str
@@ -717,7 +934,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "bets", value: RocJson.Array(List.map(model.bets, num)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "HINT ") { "HINT (private)" } else { model.last_msg }) },
     {
         key: "app_result",
         value: RocJson.Object([
@@ -835,8 +1052,6 @@ suit = |card| card / 13
 rank : U64 -> U64
 rank = |card| card % 13
 
-
-
 rank_chars : List(U8)
 rank_chars = Str.to_utf8("23456789TJQKA")
 
@@ -857,10 +1072,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -877,9 +1092,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -902,8 +1114,6 @@ xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -1095,7 +1305,7 @@ expect {
     m = shove(run(init(7), ["new 3 2 100"]), 400)
     m.phase == "over"
     and at(m.stacks, m.winner) == 200
-    and run(m, ["as p1", "check"]).last_msg == "ERROR: match_over"
+    and run(m, ["as p1", "check"]).last_msg == "ERROR: match_over use next for a rematch"
     and Str.contains(records(m), "\"outcome\"")
 }
 
@@ -1137,4 +1347,96 @@ expect {
     m = init(7)
     restore(snapshot({ ..m, min_raise: 3000 })).min_raise == 3000
     and restore(snapshot({ ..m, min_raise: 5000 })).min_raise == 20
+}
+
+# Strength reads only a seat's own cards and the board: aces beat rags
+# preflop, and a made hand beats a missed one on the same board.
+expect {
+    start = init(7)
+    filler = "2C 7D 9S JH KC 3D 4S 5H 6C 8D QS JD 9C 4H 3S"
+    aces = { ..start, phase: "preflop", deck: List.concat(cards_of("AC AD"), cards_of(filler)) }
+    rags = { ..start, phase: "preflop", deck: List.concat(cards_of("2H 7S"), cards_of(filler)) }
+    made = { ..aces, phase: "river" }
+    missed = { ..rags, phase: "river" }
+    strength(aces, 0) > strength(rags, 0)
+    and strength(made, 0) > strength(missed, 0)
+    and strength(aces, 0) >= 85
+    and strength(rags, 0) <= 30
+}
+
+# `cpu` acts for the seat on turn whoever is viewing, keeps every chip,
+# and its message names no hole card of the seat it played.
+expect {
+    m = init(7)
+    done = run(m, ["as spectator", "cpu"])
+    (done.turn != m.turn or done.hand_no != m.hand_no or done.phase == "over")
+    and chips(done) == 4000
+    and Str.starts_with(done.last_msg, "CPU ")
+    and !List.any(hole(m, m.turn), |c| Str.contains(done.last_msg, card_name(c)))
+    and !Str.contains(done.last_msg, "ERROR")
+}
+
+# The CPU's choice is always legal, over many seeds and whole hands, and
+# a CPU-only table reaches later hands with every chip accounted for.
+expect {
+    legal = List.all(RocList.indices(20), |i| {
+        start = run(init(7), ["new ${U64.to_str(i + 1)} 4 1000"])
+        played = List.fold(RocList.indices(80), { model: start, ok: Bool.True }, |acc, _| {
+            if acc.model.phase == "over" {
+                acc
+            } else {
+                choice = cpu_choice(acc.model)
+                { model: cpu_turn(acc.model), ok: acc.ok and refusal(acc.model, acc.model.turn, choice.action, choice.amount) == "" }
+            }
+        })
+        played.ok and chips(played.model) == 4000 and (played.model.hand_no > 1 or played.model.phase == "over")
+    })
+    legal
+}
+
+# `hint` advises only the seat on turn, changes no chips or turn, and
+# neither records nor a rival's view carries its private judgement.
+expect {
+    m = init(7)
+    refused = run(m, ["hint"])
+    hinted = run(m, ["as p4", "hint"])
+    refused.last_msg == "ERROR: hint_only_for_seat_on_turn p4"
+    and Str.starts_with(hinted.last_msg, "HINT p4 ")
+    and hinted.turn == m.turn
+    and hinted.stacks == m.stacks
+    and pot(hinted) == pot(m)
+    and !Str.contains(records(hinted), "HINT p4")
+    and !List.any(hole(m, 3), |c| Str.contains(records(hinted), card_name(c)))
+    and run(hinted, ["as p1"]).last_msg == "VIEWER p1"
+}
+
+# `next` plays the hand out to the next deal, and after the match it
+# rematches with the same seats and stacks on the next seed.
+expect {
+    m = run(init(7), ["next"])
+    over = shove(run(init(7), ["new 3 2 100"]), 400)
+    again = run(over, ["next"])
+    (m.hand_no == 2 or m.phase == "over")
+    and chips(m) == 4000
+    and Str.starts_with(m.last_msg, "NEXT ")
+    and over.phase == "over"
+    and again.phase != "over"
+    and again.hand_no == 1
+    and again.players == 2
+    and chips(again) == 200
+    and again.seed == norm_seed(over.seed + 1)
+    and run(over, ["cpu"]).last_msg == "ERROR: match_over use next for a rematch"
+}
+
+# Every view declares its buttons and the goal/leader line, spectators
+# included, without showing a spectator any hole cards.
+expect {
+    m = init(7)
+    mine = projection(m, "p1")
+    seen = projection(m, "spectator")
+    List.any(mine, |l| Str.contains(l, "[Cpu]") and Str.contains(l, "[Hint]") and Str.contains(l, "[Next]") and Str.contains(l, "[Fold]"))
+    and List.any(seen, |l| Str.contains(l, "[Cpu]") and Str.contains(l, "[Help]"))
+    and List.any(mine, |l| Str.starts_with(l, "goal: last seat with chips wins | leader: p"))
+    and !List.any(seen, |l| Str.starts_with(l, "your cards"))
+    and Str.contains(view(m), "[Cpu]")
 }

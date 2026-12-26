@@ -12,21 +12,21 @@ A schedule is also a run: **finish every block before your energy hits 0.** You 
 
 - `steady` — finish the block for `work x 10` points (later blocks pay a rising bonus). Drain is `4 + work/5`, plus 3 per block already done, plus 1 per level above the first.
 - `sprint` — finish it harder for `work x 15 + 50` points, at 6 + `work/10` extra drain.
-- `recover` — buy back `12 + break` energy before a block, at a points penalty that rises with each use (40, then 80, then 120). At most three recovers per level, and never at full energy.
+- `recover` — buy back `12 + break` energy before a block, at a points penalty that rises with each use (40, then 80, then 120). At most three recovers per level, never at full energy, and never free or part-paid: the penalty must be payable in full from this level's points (banked score is never spent), so sprint first if you cannot afford it.
 
-Between blocks the scheduled break restores energy equal to its minutes, so a sustainable plan (like the example) coasts while a brutal one (try `focus 09:00 180 0 12`) burns out. Every third block is a distraction surge: +6 drain, warned about in advance, along with low-energy and certain-burnout warnings. The view always shows level, blocks done, an energy bar, score, and the next block's steady/sprint drains.
+Between blocks the scheduled break restores energy equal to its minutes, so a sustainable plan (like the example) coasts while a brutal one (try `focus 09:00 180 0 12`) burns out. Every third block is a distraction surge (every second block from level 8): +6 drain, warned about in advance. `DANGER` warnings flag a steady or sprint block that would burn you out — a surge never masks them — and low energy. The view always shows the goal, level, blocks done, an energy bar, score, recovers/hints used, and the next block's steady/sprint drains.
 
-Hitting 0 energy before the last block is a **burnout — you lose**; `restart` retries the plan and `undo` takes back the last block. Finishing the last block on empty still **wins**, with a bonus of 5 points per energy left plus 100 per level, and a grade from C to S against par (`blocks x work x 10`). Winning unlocks `next`: the next level adds a block (up to 12, then longer blocks, then shorter breaks) and carries your score over, banked so `restart` only replays the current level. `hint` reads the position and suggests a move; it costs nothing and is not recorded. Locked or pointless moves (`next` before a win, `recover` at full energy, playing after a burnout) are rejected with feedback and leave the save untouched.
+Hitting 0 energy before the last block is a **burnout — you lose**; `restart` retries the plan and `undo` takes back the last block. Finishing the last block on empty still **wins**, with a bonus of 5 points per energy left plus 100 per level (minus any hint debt below). Winning unlocks `next`: the next level adds a block (up to 12, then longer blocks, then shorter breaks; level 9999 is the top) and carries your score over, banked so `restart` only replays the current level, preserving the plan, level and banked score. Grades run C to S against par (`blocks x work x 10`): plain steady play grades about A on the example, S needs sustained sprinting. `hint` reads the position and suggests a move; a tactical hint is paid — 25 points off the win bonus, at most three per level, never free even at score 0 — and undoing past it does not refund it (idle/won/lost navigation hints are free). Locked or pointless moves (`next` before a win, `recover` at full energy or without the points to pay, a fourth hint, playing after a burnout, extra words after a move) are rejected with feedback and leave the save untouched.
 
 The view ends with a fixed button row for host controls, text boxes and terminals:
 
 ```text
-[steady] [sprint] [recover] [hint] [next] [restart] [undo] [example] [reset]
+Buttons: [steady] [sprint] [recover] [hint] [next] [restart] [undo] [example] [reset]
 ```
 
-Arrow and word aliases are canonicalised to those commands before anything is recorded: `right`/`d`/`work`/`done` = `steady`, `up`/`w`/`push`/`rush` = `sprint`, `down`/`s`/`rest`/`break` = `recover`, `left`/`a` = `undo`, `tip` = `hint`, `retry`/`again`/`replay` = `restart`, `level` = `next`. Every accepted move is recorded in the workspace like a schedule, so `undo`/`redo`, history and presets step through moves too.
+Capitals and bracketed labels (`STEADY`, `[Sprint]`, `Focus 09:00 25 5 4`) work verbatim, and arrow and word aliases are canonicalised to those commands before anything is recorded: `right`/`d`/`work`/`done` = `steady`, `up`/`w`/`push`/`rush` = `sprint`, `down`/`s`/`rest`/`break` = `recover`, `left`/`a`/`back` = `undo`, `tip`/`tips` = `hint`, `retry`/`again`/`replay` = `restart`, `level` = `next`. Every accepted move is recorded in the workspace like a schedule, so `undo`/`redo`, history and presets step through moves too.
 
-The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot of a fresh schedule is the legacy command (`focus 09:00 25 5 4`); mid-game it appends the run state, e.g. `focus 09:00 25 5 4 game 2 89 525 0 1 0` (blocks done, energy, score, banked score, level, recovers used), and restoring either form resumes exactly there. Rejected inputs retain the last good save.
+The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot of a fresh schedule is the legacy command (`focus 09:00 25 5 4`); mid-game it appends the run state, e.g. `focus 09:00 25 5 4 game 2 89 525 0 1 0` (blocks done, energy, score, banked score, level, recovers used), plus a trailing hints-used word once a paid hint has been taken, and restoring either form resumes exactly there. Saved states that could not have been reached (forged score/banked points, a non-pristine block 1) are rejected. Rejected inputs retain the last good save.
 
 ## Workspace Commands
 
@@ -45,8 +45,25 @@ Declared in `app.toml` (`id = "focus-blocks"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From `pkgs/id/apps/focus-blocks/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 18 inline expect checks in core/App.roc
+roc test core/main.roc  # 22 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/focus-blocks.wasm
 bash web/build.sh       # outputs web/focus-blocks-web.wasm
 bash stdio/build.sh     # outputs stdio/focus-blocks-stdio
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

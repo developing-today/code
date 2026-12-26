@@ -14,45 +14,55 @@ exactly its number of bridges, and every island must link up into one network.
   and picking an island the selected one cannot reach selects it instead.
 - A click on a cell in the text view is the same as picking it.
 - `a1 a5` cycles the bridge between two neighbouring islands, `bridge a1 a5 2`
-  sets it to 0, 1 or 2 bridges, and `clear a1 a5` removes it. Aliases:
-  `toggle a1 a5`, `link a1 a5 2` / `set a1 a5 2`, `remove a1 a5` /
-  `unlink a1 a5`, and `pick a1` / `choose a1` for `select a1`.
-- `select a1` and `deselect` (or `esc` / `escape` / `cancel`) set or clear
-  the selection.
-- Arrow words (`right`, `down`, `left`, `up`, also `arrowright` …, compass
-  words, WASD and `→ ↓ ← ↑`) cycle the bridge from the selected island
-  toward its neighbour that way; with nothing selected they select the
-  first island.
-- `hint` (or `h` / `?`) makes one correct move for you: it sets the first
-  bridge slot that differs from the hidden network to the network's count —
-  adding, changing or removing bridges as needed — and names the move. It
-  costs 150 points, and undoing the hinted bridge does not refund it.
-  Repeating `hint` always solves the puzzle.
-- `undo` (or `u`) takes back the last bridge change.
-- `next` (or `n` / `continue`) deals puzzle number + 1, the natural move
-  after solving; `new` deals the next puzzle from the current one by the
-  generator step; `reset` (or `r` / `restart`) returns to the seed's first
-  puzzle. The view footer shows `[Hint] [Undo] [Next] [Reset]` buttons;
-  typing a bracketed label works too.
+  sets it to 0, 1 or 2 bridges, and `clear a1 a5` removes it.
+- `select a1` and `deselect` set or clear the selection.
+- `hint` places one bridge from the hidden network for 150 points (the charge
+  stands even if the bridge is undone; no charge when no hint can be placed
+  without crossing, or after solving). Hints are capped per puzzle — 3 at
+  levels 1-2, 2 at levels 3-5, 1 from level 6 — so the oracle cannot solve
+  the puzzle for you.
+- `undo` takes back the last bridge change.
+- `next` deals the next puzzle after solving, banking the score into a running
+  total; before solving it only explains itself. `new` deals the next puzzle
+  from the current one at any time (banking first if solved); `reset` returns
+  to the seed's first puzzle at level 1 and clears the banked total.
+- `restart` retries the same puzzle at the same level, keeping the banked
+  total, for a 100-point charge that stands in the score (so hint-then-restart
+  cannot launder a clean grade); restarting an untouched puzzle is a free
+  no-op explanation.
+- Every puzzle has a move budget: par (the hidden network's bridge-pair
+  count) plus slack that shrinks as levels rise — 14 at level 1 down to 4
+  from level 6. `next`/`new` each raise the level. Running out of moves
+  unsolved loses the puzzle (grade F) and locks the bridges; solving on the
+  last budgeted move still wins. A `GOAL:` line and a `DANGER:` line (level,
+  moves left, hint cap) sit below the grid.
+- The view declares a verbatim, state-aware `Buttons:` row below the grid —
+  `Buttons: [hint] [undo] [restart] [new] [reset]` while solving (plus
+  `[deselect]` when an island is selected), `[next] [restart] [new] [reset]`
+  once solved, `[restart] [new] [reset]` once lost; every label is exactly
+  the typed command.
+
+Score is live in the status line and records: 10 points per bridge end an
+island still needs, 50 per island met exactly and 500 for solving, less 150
+per hint, 25 per refused attempt (a crossing or non-neighbour bridge, or
+garbled input) and 100 per restart, never below zero. Solving grades S-F
+against the puzzle's maximum score (S also needs no hint, mistake or
+restart; a loss is F). Nothing fails silently: every answer is prefixed
+`NOTICE:` or `ERROR:` in the message line — refused attempts, open-water
+picks, empty undo and the like — invalid input never moves a bridge, and
+garbled input after solving or losing is a free notice, not a charge. Also,
+placing a bridge that puts an island over its number — or meets every number
+while the network is still in separate pieces — warns at once.
 
 In the text view each cell takes three characters. An island shows `[n]` when
 selected, `(n)` when it has exactly its number of bridges, `!n!` when it has
 too many, and the bare number otherwise. A cell under a horizontal bridge shows `---`
 for one and `===` for two; under a vertical bridge it shows `|` for one and
-`H` for two; open water is `.`. A bridge that would cross another is refused.
-The status line counts islands that have their number, bridges, separate
-pieces of the network and moves, followed by the live score and hint count.
-Islands over their number, and a board where every number is met but the
-islands still form separate pieces, draw a `Warning:` line in the view and
-in the move message. Once the puzzle is solved, further changes are refused
-until `next` or `new` deals another puzzle.
-
-## Scoring
-
-The live score starts from a 1000 purse: +100 for each island that has
-exactly its number of bridges, +500 for solving, −5 per bridge change,
-−150 per hint and −50 per island currently over its number, floored at 0.
-Undo takes back a bridge but refunds neither the move nor a hint.
+`H` for two; open water is `.`. A bridge that would cross another is refused
+with an explanation. The status line counts islands that have their number,
+bridges, separate pieces of the network, moves and the live score (plus the
+banked total once there is one), and a goal line sits below the grid. Once the
+puzzle is solved, further changes are refused with a prompt to type `next`.
 
 ## Generation
 
@@ -71,17 +81,18 @@ the hidden network, so any valid set of bridges wins.
 `records()` reports the puzzle number, the 49 island numbers (0 for water),
 the player's bridges as two strings of counts read rightward and downward from
 each island, the selected island, the island, met-island, bridge and piece
-counts, the move count, the live score, the hint count, whether it is won,
-the board and a hash. The hidden network never appears in the records or
-the view.
+counts, the move count, the live score, banked total, hint and mistake counts,
+whether it is won or lost, the level, move budget, moves left, hint cap,
+restart count, grade (once won or lost), the board and a hash. The hidden network never appears in
+the records or the view.
 
 A snapshot holds the seed, every accepted command in a canonical form
-(`select A1`, `deselect`, `bridge A1 A5 2`, `hint`, `undo`, `next` or `new`)
-and the hash. Aliases and arrow moves are recorded as the canonical command
-they performed, and a hint replays deterministically to the same move, so
-restoring reproduces the bridges, score and hint count exactly. Restoring
-refuses the snapshot when the replay hash does not match; snapshots taken
-before hints and scoring existed still restore, since the hash is unchanged.
+(`select A1`, `deselect`, `bridge A1 A5 2`, `hint`, `undo`, `restart`, `next`, `new`, a
+refused attempt recorded as itself, or `mistake` for garbled input) and the
+hash. Restoring replays the commands and refuses the snapshot when the replay
+hash does not match. The hash formula predates score, hints and mistakes and
+is unchanged, and those fields are rebuilt by replay, so snapshots taken
+before they existed still restore to the same bridges with zero charges.
 
 ## Build and test
 
@@ -107,5 +118,5 @@ Declared in `app.toml` (`id = "hashi-bridges"`, `version = "0.1.0"`, `primary_ge
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hashi-bridges-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
-- **Tests:** 19 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `"{}"` from `wants`)
+- **Tests:** 27 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)

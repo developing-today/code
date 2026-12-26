@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Hnefatafl on the 11x11 Fetlar board. The attackers (A) move first; every
@@ -12,12 +13,18 @@ import lib.RocJson
 # Moves are typed as two squares, files a to k and ranks 1 to 11 from the
 # bottom ("f10 e10" or "f10-e10"), or sent as {"kind":"move","from":i,"to":j}
 # with row-major indices. Two players share the board by default; "cpu"
-# hands the defenders to a deterministic greedy CPU ("cpu attackers" hands
-# it the attackers, who move first; "cpu off" returns to hotseat), "undo"
-# takes back the last ply (the last round against the CPU), "next" starts
-# a rematch with the CPU side swapped once the game is finished, and
-# "reset" / "help" do what they say. The view footer carries the same
-# commands as buttons: [CPU] [Undo] [Next] [Reset].
+# hands the defenders to a greedy CPU ("cpu attackers" hands it the
+# attackers, who move first; "cpu off" returns to hotseat) but the CPU
+# side is locked once the first move is played, so nobody can hand the
+# CPU a losing side mid-game. "hint" and "undo" are capped per game and
+# cost grade points (undoing a loss counts too), "resign" concedes,
+# "next" starts a rematch with the CPU side swapped and the level raised
+# after a human win or eased after a loss, and "reset" restarts keeping
+# the CPU side, level and win/loss record. Threefold repetition (or 200
+# plies) is a draw. Input is canonicalised (case, spacing, brackets and
+# aliases) and every rejection explains itself in the notice. The view
+# carries GOAL, DANGER and grade lines and a declared, state-aware
+# "Buttons:" row whose labels work typed verbatim, brackets and all.
 
 board_size : U64
 board_size = 11
@@ -49,6 +56,17 @@ Model : {
     # Boards before each ply, concatenated (121 cells each), oldest first.
     history : Str,
     notice : Str,
+    # How the game ended: "", "escape", "capture", "no-move", "resign",
+    # "draw-repetition" or "draw-limit".
+    ending : Str,
+    # CPU strength / handicap level, 1 to 5; hint and undo budgets shrink
+    # as it rises. Raised by "next" after a human win, eased after a loss.
+    level : U64,
+    hints_used : U64,
+    undos_used : U64,
+    # Human record against the CPU, kept across reset and next.
+    wins : U64,
+    losses : U64,
 }
 
 Game := {}.{
@@ -96,85 +114,249 @@ init = |seed| {
     cpu: "",
     history: "",
     notice: "",
+    ending: "",
+    level: 1,
+    hints_used: 0,
+    undos_used: 0,
+    wins: 0,
+    losses: 0,
 }
 
 help_text : Str
-help_text = "commands: cpu (CPU plays defenders), cpu attackers, cpu off, undo, next (rematch after the game), reset, help; move like f10 e10"
+help_text = "GOAL: attackers surround and capture the king; defenders bring the king to a corner. Commands: cpu (CPU plays defenders), cpu attackers, cpu off (CPU side locked after move one), hint (capped, -15 grade pts), undo (capped, -25 grade pts), resign, next (rematch after the game, level up after a win, eased after a loss), reset (keep setup), help; move like f10 e10. Aliases: u, h, ?, restart, rematch, concede, hotseat."
+
+## Hint and undo budget for a level: scarcer as the CPU gets stronger.
+budget_for : U64 -> U64
+budget_for = |level| if level >= 4 { 1 } else if level == 3 { 2 } else { 3 }
+
+## Canonical input: lower-cased, whitespace collapsed and trimmed, one
+## pair of surrounding brackets stripped (so a Buttons label typed
+## verbatim works), then aliases folded to the canonical command. Moves
+## and JSON pass through the same folding; both are case-insensitive.
+canonical : Str -> Str
+canonical = |event| {
+    lowered = List.map(Str.to_utf8(event), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    squeezed = List.fold(lowered, { out: [], space: Bool.False }, |state, b|
+        if b == 32 or b == 9 or b == 10 or b == 13 {
+            if List.len(state.out) == 0 { state } else { { ..state, space: Bool.True } }
+        } else if state.space {
+            { out: List.append(List.append(state.out, 32), b), space: Bool.False }
+        } else {
+            { out: List.append(state.out, b), space: Bool.False }
+        })
+    bytes = squeezed.out
+    unbracketed =
+        if List.len(bytes) >= 2 and List.get(bytes, 0) == Ok(91) and List.get(bytes, List.len(bytes) - 1) == Ok(93) {
+            List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 })
+        } else {
+            bytes
+        }
+    text = bytes_to_str(unbracketed, "")
+    if text == "u" {
+        "undo"
+    } else if text == "h" or text == "?" {
+        "help"
+    } else if text == "restart" or text == "new game" {
+        "reset"
+    } else if text == "rematch" or text == "again" {
+        "next"
+    } else if text == "concede" or text == "forfeit" {
+        "resign"
+    } else if text == "tip" {
+        "hint"
+    } else if text == "cpu a" or text == "cpu attack" or text == "cpu attacker" {
+        "cpu attackers"
+    } else if text == "cpu d" or text == "cpu defend" or text == "cpu defender" {
+        "cpu defenders"
+    } else if text == "cpu none" or text == "hotseat" {
+        "cpu off"
+    } else {
+        text
+    }
+}
 
 update : Model, U64, Str -> Model
-update = |model, _pid, event|
-    if event == "reset" or event == "Reset" or event == "[Reset]" {
+update = |model, _pid, event| {
+    cmd = canonical(event)
+    if cmd == "reset" {
         reset_model(model)
-    } else if event == "cpu" or event == "CPU" or event == "[CPU]" {
+    } else if cmd == "cpu" {
         set_cpu(model, if model.cpu == "defenders" { "" } else { "defenders" })
-    } else if event == "cpu attackers" {
+    } else if cmd == "cpu attackers" {
         set_cpu(model, "attackers")
-    } else if event == "cpu defenders" {
+    } else if cmd == "cpu defenders" {
         set_cpu(model, "defenders")
-    } else if event == "cpu off" {
+    } else if cmd == "cpu off" {
         set_cpu(model, "")
-    } else if event == "undo" or event == "Undo" or event == "[Undo]" {
+    } else if cmd == "undo" {
         undo_model(model)
-    } else if event == "next" or event == "Next" or event == "[Next]" {
+    } else if cmd == "next" {
         next_model(model)
-    } else if event == "help" {
+    } else if cmd == "hint" {
+        hint_model(model)
+    } else if cmd == "resign" {
+        resign_model(model)
+    } else if cmd == "help" {
         { ..model, notice: help_text }
     } else if model.phase != "playing" {
-        model
+        { ..model, notice: "Game over: type next for a rematch, undo to take back the end, reset, or help." }
     } else if model.cpu != "" and model.turn == model.cpu {
         # A restored snapshot can leave the CPU to move; it moves now.
         cpu_turn(model)
+    } else if cmd == "move" {
+        { ..model, notice: "Type a move as two squares, like f10 e10, or type hint." }
     } else {
-        moved = attempt_move(model, event)
+        moved = attempt_move(model, cmd)
         if moved.plies == model.plies {
-            model
+            moved
         } else {
-            cpu_turn({ ..moved, notice: "" })
-        }
-    }
-
-attempt_move : Model, Str -> Model
-attempt_move = |model, event| {
-    typed = parse_move(event)
-    if typed.ok {
-        move_piece(model, typed.from, typed.to)
-    } else {
-        match RocJson.decode(event) {
-            Err(_) => model
-            Ok(command) =>
-                if RocJson.get_string_or(command, "kind", "") != "move" {
-                    model
-                } else {
-                    move_piece(model, number_field(command, "from"), number_field(command, "to"))
-                }
+            cpu_turn(moved)
         }
     }
 }
 
-## A fresh board keeping the CPU side; the CPU moves at once if it attacks.
+attempt_move : Model, Str -> Model
+attempt_move = |model, cmd| {
+    typed = parse_move(cmd)
+    if typed.ok {
+        if legal_move(model, typed.from, typed.to) {
+            move_piece(model, typed.from, typed.to)
+        } else {
+            { ..model, notice: "Illegal move ${square_name(typed.from)} ${square_name(typed.to)}: ${illegal_reason(model, typed.from, typed.to)} Type hint or help." }
+        }
+    } else if List.get(Str.to_utf8(cmd), 0) == Ok(123) {
+        match RocJson.decode(cmd) {
+            Err(_) => { ..model, notice: "Malformed JSON move: send {\"kind\":\"move\",\"from\":16,\"to\":15} or type f10 e10." }
+            Ok(command) =>
+                if RocJson.get_string_or(command, "kind", "") != "move" {
+                    { ..model, notice: "Unknown JSON command: only {\"kind\":\"move\",\"from\":i,\"to\":j} moves a piece." }
+                } else {
+                    from = number_field(command, "from")
+                    to = number_field(command, "to")
+                    if legal_move(model, from, to) {
+                        move_piece(model, from, to)
+                    } else {
+                        { ..model, notice: "Illegal move: ${illegal_reason(model, from, to)} Type hint or help." }
+                    }
+                }
+        }
+    } else {
+        shown = if List.len(Str.to_utf8(cmd)) <= 40 { cmd } else { "..." }
+        { ..model, notice: "Unknown command '${shown}'. Type help, hint, or a move like f10 e10." }
+    }
+}
+
+## Why a move is illegal, for the rejection notice.
+illegal_reason : Model, U64, U64 -> Str
+illegal_reason = |model, from, to|
+    if from >= board_cells or to >= board_cells {
+        "that square is off the board (files a to k, ranks 1 to 11)."
+    } else if from == to {
+        "a piece must move to a different square."
+    } else if cell_at(model.board, from) == empty_cell {
+        "there is no piece on ${square_name(from)}."
+    } else if !belongs_to_turn(cell_at(model.board, from), model.turn) {
+        "the piece on ${square_name(from)} is not ${model.turn}'s to move; it is ${model.turn} to move."
+    } else if cell_at(model.board, to) != empty_cell {
+        "${square_name(to)} is already occupied."
+    } else if !is_king(cell_at(model.board, from)) and (is_corner(to) or to == throne_index) {
+        "only the king may stop on the throne or a corner."
+    } else if from // board_size != to // board_size and from % board_size != to % board_size {
+        "pieces move like rooks, along a row or a column."
+    } else {
+        "the path to ${square_name(to)} is blocked."
+    }
+
+## A capped, costly hint: the greedy best move for the side to move.
+hint_model : Model -> Model
+hint_model = |model|
+    if model.phase != "playing" {
+        { ..model, notice: "No hints after the game: type next for a rematch, undo, or reset." }
+    } else if model.cpu != "" and model.turn == model.cpu {
+        { ..model, notice: "It is the CPU's move: type move and it will play." }
+    } else if model.hints_used >= budget_for(model.level) {
+        { ..model, notice: "No hints left this game (${budget_for(model.level).to_str()} at level ${model.level.to_str()})." }
+    } else {
+        choice = choose_cpu_move(model)
+        if choice.ok {
+            used = model.hints_used + 1
+            { ..model, hints_used: used, notice: "Hint ${used.to_str()}/${budget_for(model.level).to_str()} (-15 grade pts): try ${square_name(choice.from)} ${square_name(choice.to)}." }
+        } else {
+            { ..model, notice: "No legal move to hint at." }
+        }
+    }
+
+## Concede: against the CPU the human loses; in hotseat the side to
+## move loses. Counts in the record, and next eases the level.
+resign_model : Model -> Model
+resign_model = |model|
+    if model.phase != "playing" {
+        { ..model, notice: "The game is already finished: type next for a rematch, undo, or reset." }
+    } else {
+        winner = if model.cpu != "" { model.cpu } else { other_turn(model.turn) }
+        {
+            ..model,
+            phase: "finished",
+            winner,
+            ending: "resign",
+            turn: other_turn(winner),
+            losses: if model.cpu != "" { model.losses + 1 } else { model.losses },
+            notice: "Resigned: the ${winner} win. Type next for a rematch (level eased), undo, or reset.",
+        }
+    }
+
+## A fresh board keeping the setup: CPU side, level and the win/loss
+## record survive; hints and undos refill. The CPU moves at once if it
+## attacks. The seed is kept, so a reset replays the same CPU line.
 reset_model : Model -> Model
-reset_model = |model| cpu_turn({ ..init(model.seed), cpu: model.cpu })
+reset_model = |model| {
+    abandoned = model.cpu != "" and model.phase == "playing" and model.plies > 0
+    losses = if abandoned { model.losses + 1 } else { model.losses }
+    cpu_turn({
+        ..init(model.seed),
+        cpu: model.cpu,
+        level: model.level,
+        wins: model.wins,
+        losses,
+        notice: "Reset: fresh board, setup preserved (level ${model.level.to_str()}, record ${model.wins.to_str()}W-${losses.to_str()}L).${if abandoned { " Abandoned game counted as a loss." } else { "" }}",
+    })
+}
 
-## Hand a side to the CPU (or "" for hotseat); it moves at once if the
-## side it now plays is to move, so "cpu attackers" opens the game.
+## Hand a side to the CPU (or "" for hotseat) before the first move; it
+## moves at once if the side it now plays is to move, so "cpu attackers"
+## opens the game. Once a move is played the CPU side is locked, so a
+## losing side cannot be handed to (or taken from) the CPU mid-game.
 set_cpu : Model, Str -> Model
-set_cpu = |model, cpu| cpu_turn({
-    ..model,
-    cpu,
-    notice: if cpu == "" { "CPU off: two players, hotseat." } else { "CPU plays ${cpu}." },
-})
+set_cpu = |model, cpu|
+    if cpu == model.cpu {
+        { ..model, notice: if cpu == "" { "Already hotseat: two players, no CPU." } else { "The CPU already plays ${cpu}." } }
+    } else if model.plies > 0 {
+        { ..model, notice: "CPU side is locked once the game starts: finish, resign, or reset to change it." }
+    } else {
+        cpu_turn({
+            ..model,
+            cpu,
+            notice: if cpu == "" { "CPU off: two players, hotseat." } else { "CPU plays ${cpu} at level ${model.level.to_str()}." },
+        })
+    }
 
-## Take back the last ply, or the last round (both plies) against the CPU,
-## landing back on the human's turn; a finished game reopens.
+## Take back the last ply, or the last round (both plies) against the
+## CPU, landing back on the human's turn; a finished game reopens.
+## Capped per game and costly: undoing a loss counts the same, and the
+## win/loss record is wound back so a re-finish cannot double-count.
 undo_model : Model -> Model
 undo_model = |model| {
     boards = List.len(Str.to_utf8(model.history)) // board_cells
     steps = if model.cpu == "" or model.turn == model.cpu { 1 } else { 2 }
     if boards < steps {
         { ..model, notice: "Nothing to undo." }
+    } else if model.undos_used >= budget_for(model.level) {
+        { ..model, notice: "No undos left this game (${budget_for(model.level).to_str()} at level ${model.level.to_str()})." }
     } else {
         bytes = Str.to_utf8(model.history)
         keep = List.len(bytes) - steps * board_cells
+        used = model.undos_used + 1
+        reopened = model.phase == "finished" and model.cpu != ""
         {
             ..model,
             board: bytes_to_str(List.sublist(bytes, { start: keep, len: board_cells }), model.board),
@@ -182,14 +364,20 @@ undo_model = |model| {
             turn: if steps == 1 { other_turn(model.turn) } else { model.turn },
             phase: "playing",
             winner: "",
+            ending: "",
             plies: if model.plies >= steps { model.plies - steps } else { 0 },
-            notice: "Undone.",
+            undos_used: used,
+            wins: if reopened and model.winner != model.cpu and model.winner != "draw" and model.wins > 0 { model.wins - 1 } else { model.wins },
+            losses: if reopened and model.winner == model.cpu and model.losses > 0 { model.losses - 1 } else { model.losses },
+            notice: "Undone ${used.to_str()}/${budget_for(model.level).to_str()} (-25 grade pts).",
         }
     }
 }
 
 ## After the game, a rematch with the CPU side swapped (a fresh board in
-## hotseat); before the finish, just a notice.
+## hotseat), a fresh seed so the CPU line differs, and the level raised
+## after a human win or eased after a loss (stronger CPU, scarcer hints
+## and undos); before the finish, just a notice.
 next_model : Model -> Model
 next_model = |model|
     if model.phase != "finished" {
@@ -203,19 +391,81 @@ next_model = |model|
             } else {
                 ""
             }
+        level =
+            if model.cpu != "" and model.winner != model.cpu and model.winner != "draw" {
+                if model.level >= 5 { 5 } else { model.level + 1 }
+            } else if model.cpu != "" and model.winner == model.cpu {
+                if model.level <= 1 { 1 } else { model.level - 1 }
+            } else {
+                model.level
+            }
+        seed = if model.seed >= 1000000000 { 1 } else { model.seed + 1 }
         cpu_turn({
-            ..init(model.seed),
+            ..init(seed),
             cpu,
-            notice: if cpu == "" { "Rematch: fresh board, hotseat." } else { "Rematch: CPU plays ${cpu}." },
+            level,
+            wins: model.wins,
+            losses: model.losses,
+            notice: if cpu == "" {
+                "Rematch: fresh board, hotseat."
+            } else if level > model.level {
+                "Rematch: CPU plays ${cpu}, level up to ${level.to_str()} (stronger CPU, ${budget_for(level).to_str()} hints/undos)."
+            } else if level < model.level {
+                "Rematch: CPU plays ${cpu}, level eased to ${level.to_str()} (${budget_for(level).to_str()} hints/undos)."
+            } else {
+                "Rematch: CPU plays ${cpu} at level ${level.to_str()}."
+            },
         })
     }
 
+## A real move: record history, then settle draws (threefold repetition
+## of board-plus-turn, or the 200-ply limit) and the human record.
 move_piece : Model, U64, U64 -> Model
 move_piece = |model, from, to|
     if legal_move(model, from, to) {
-        apply_move({ ..model, history: Str.concat(model.history, model.board) }, from, to)
+        moved = apply_move({ ..model, history: Str.concat(model.history, model.board) }, from, to)
+        enemy = if model.turn == "attackers" { defender_cell } else { attacker_cell }
+        captured = count_cell(model.board, enemy) > count_cell(moved.board, enemy)
+        drawn =
+            if moved.phase == "playing" and count_repetitions(moved.board, moved.history, moved.plies) >= 2 {
+                { ..moved, phase: "finished", winner: "draw", ending: "draw-repetition" }
+            } else if moved.phase == "playing" and moved.plies >= 200 {
+                { ..moved, phase: "finished", winner: "draw", ending: "draw-limit" }
+            } else {
+                moved
+            }
+        settled = if drawn.phase == "finished" and model.cpu != "" and drawn.winner != "draw" {
+            if drawn.winner == model.cpu {
+                { ..drawn, losses: drawn.losses + 1 }
+            } else {
+                { ..drawn, wins: drawn.wins + 1 }
+            }
+        } else {
+            drawn
+        }
+        {
+            ..settled,
+            notice: "${model.turn} played ${square_name(from)} ${square_name(to)}.${if captured { " Capture!" } else { "" }}${if settled.winner == "draw" { " Draw: type next for a rematch." } else { "" }}",
+        }
     } else {
         model
+    }
+
+## Earlier occurrences of this board with the same side to move: the
+## history chunk before ply i had the side to move flipped (plies - i)
+## times relative to now, so even differences are the same turn.
+count_repetitions : Str, Str, U64 -> U64
+count_repetitions = |board, history, plies|
+    count_repetitions_from(board, Str.to_utf8(history), plies, 0, 0)
+
+count_repetitions_from : Str, List(U8), U64, U64, U64 -> U64
+count_repetitions_from = |board, bytes, plies, index, total|
+    if index * board_cells >= List.len(bytes) {
+        total
+    } else {
+        chunk = bytes_to_str(List.sublist(bytes, { start: index * board_cells, len: board_cells }), "")
+        same = chunk == board and index <= plies and (plies - index) % 2 == 0
+        count_repetitions_from(board, bytes, plies, index + 1, if same { total + 1 } else { total })
     }
 
 ## The move itself, without recording history (the CPU scores candidates
@@ -237,12 +487,23 @@ apply_move = |model, from, to|
             } else {
                 ""
             }
+        ending =
+            if is_king(piece) and is_corner(to) {
+                "escape"
+            } else if model.turn == "attackers" and king_captured(board) {
+                "capture"
+            } else if winner != "" {
+                "no-move"
+            } else {
+                ""
+            }
         {
             ..model,
             board,
             turn: next,
             phase: if winner == "" { "playing" } else { "finished" },
             winner,
+            ending,
             plies: model.plies + 1,
         }
     } else {
@@ -512,12 +773,9 @@ find_cell = |cells, wanted, index|
 all_indices : Str -> List(U64)
 all_indices = |board| List.map_with_index(Str.to_utf8(board), |_cell, i| i)
 
-diff_u64 : U64, U64 -> U64
-diff_u64 = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64 -> U64
 manhattan = |a, b|
-    diff_u64(a // board_size, b // board_size) + diff_u64(a % board_size, b % board_size)
+    RocNum.abs_diff(a // board_size, b // board_size) + RocNum.abs_diff(a % board_size, b % board_size)
 
 ## How far the king has come from the throne toward his nearest corner:
 ## 0 on the throne, 10 in a corner.
@@ -576,7 +834,7 @@ score = |model| {
     king = U64.to_i64_wrap(king_progress(model.board)) * 8 +
         U64.to_i64_wrap(king_mobility(model.board)) * 2
     ending =
-        if model.phase != "finished" {
+        if model.phase != "finished" or model.winner == "draw" {
             0
         } else if model.winner == "defenders" {
             1000
@@ -586,30 +844,56 @@ score = |model| {
     material + king + ending
 }
 
+## Grade points: the defenders' score less hint and undo penalties.
+grade_points : Model -> I64
+grade_points = |model|
+    score(model) - U64.to_i64_wrap(model.hints_used) * 15 - U64.to_i64_wrap(model.undos_used) * 25
+
+grade_for : Model -> Str
+grade_for = |model| {
+    points = grade_points(model)
+    if points >= 900 {
+        "A"
+    } else if points >= 200 {
+        "B"
+    } else if points >= 0 {
+        "C"
+    } else if points >= -200 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
 ## Greedy one-ply value of a candidate for the side that just moved:
 ## captures first, then the live score, then the side's own pressure —
 ## attackers crowd and surround the king, defenders run him to a corner
-## while keeping him mobile and clear of attackers.
+## while keeping him mobile and clear of attackers. The pressure weights
+## grow with the level, so a higher level plays a keener game (level 1
+## is the original weighting).
 evaluate_candidate : Model, Model -> I64
 evaluate_candidate = |before, after| {
     enemy = if before.turn == "attackers" { defender_cell } else { attacker_cell }
     captures = U64.to_i64_wrap(count_cell(before.board, enemy) - count_cell(after.board, enemy)) * 100
+    level = U64.to_i64_wrap(before.level)
     if before.turn == "attackers" {
         captures - score(after) +
-        U64.to_i64_wrap(adjacent_attackers(after.board)) * 35 +
-        U64.to_i64_wrap(attacker_pressure(after.board)) * 6
+        U64.to_i64_wrap(adjacent_attackers(after.board)) * (25 + level * 10) +
+        U64.to_i64_wrap(attacker_pressure(after.board)) * (4 + level * 2)
     } else {
         captures + score(after) +
-        U64.to_i64_wrap(king_progress(after.board)) * 20 +
-        U64.to_i64_wrap(king_mobility(after.board)) * 8 -
-        U64.to_i64_wrap(adjacent_attackers(after.board)) * 30
+        U64.to_i64_wrap(king_progress(after.board)) * (16 + level * 4) +
+        U64.to_i64_wrap(king_mobility(after.board)) * (6 + level * 2) -
+        U64.to_i64_wrap(adjacent_attackers(after.board)) * (20 + level * 10)
     }
 }
 
 CpuChoice : { ok : Bool, from : U64, to : U64, value : I64 }
 
-## Every legal move for the side to move, best greedy value first; ties go
-## to the earliest move in board order, so the CPU is deterministic.
+## Every legal move for the side to move, best greedy value first. Near
+## ties are broken by a seed-derived jitter, so the same seed replays
+## the same CPU line and a rematch's fresh seed varies it; the jitter is
+## scaled below one greedy point, so it never overrides a real gain.
 choose_cpu_move : Model -> CpuChoice
 choose_cpu_move = |model|
     List.fold(all_indices(model.board), { ok: Bool.False, from: 0, to: 0, value: -1000000 }, |best, from|
@@ -618,7 +902,8 @@ choose_cpu_move = |model|
         } else {
             List.fold(all_indices(model.board), best, |inner, to|
                 if legal_on(model.board, model.turn, from, to) {
-                    value = evaluate_candidate(model, apply_move(model, from, to))
+                    jitter = U64.to_i64_wrap(((model.seed % 89) * 13 + model.plies * 7 + from * 3 + to * 11) % 16)
+                    value = evaluate_candidate(model, apply_move(model, from, to)) * 16 + jitter
                     if !inner.ok or value > inner.value {
                         { ok: Bool.True, from, to, value }
                     } else {
@@ -638,7 +923,12 @@ cpu_turn = |model|
     } else {
         choice = choose_cpu_move(model)
         if choice.ok {
-            move_piece(model, choice.from, choice.to)
+            moved = move_piece(model, choice.from, choice.to)
+            if model.notice == "" {
+                moved
+            } else {
+                { ..moved, notice: "${model.notice} ${moved.notice}" }
+            }
         } else {
             model
         }
@@ -669,11 +959,11 @@ danger_text = |model|
             legal_on(model.board, "defenders", king, corner))
         surrounded = hostile_sides(model.board) == 3
         if near_corner and surrounded {
-            "Danger: the king is one move from a corner and surrounded on three sides!"
+            "DANGER: the king is one move from a corner and surrounded on three sides!"
         } else if near_corner {
-            "Danger: the king is one move from a corner!"
+            "DANGER: the king is one move from a corner!"
         } else if surrounded {
-            "Danger: the king is surrounded on three sides!"
+            "DANGER: the king is surrounded on three sides!"
         } else {
             ""
         }
@@ -692,18 +982,49 @@ view = |model| {
     })
     status =
         if model.phase == "finished" {
-            if model.winner == "defenders" { "The king escaped: the defenders win." } else { "The attackers win." }
+            if model.winner == "draw" {
+                "Draw (${model.ending}): type next for a rematch."
+            } else if model.winner == "defenders" and model.ending == "escape" {
+                "The king escaped: the defenders win."
+            } else {
+                "The ${model.winner} win (${model.ending})."
+            }
         } else if model.cpu != "" and model.turn == model.cpu {
-            "CPU (${model.cpu}) to move"
+            "CPU (${model.cpu}) to move: type move"
         } else if model.cpu != "" {
             "your move (${model.turn}), CPU plays ${model.cpu}; move like f10 e10"
         } else {
             "${model.turn} to move, for example f10 e10"
         }
-    alerts = Str.join_with(List.keep_if([danger_text(model), model.notice], |line| line != ""), "\n")
-    tail = if alerts == "" { "" } else { "\n${alerts}" }
+    danger = if danger_text(model) == "" { "DANGER: none right now." } else { danger_text(model) }
+    tail = if model.notice == "" { "" } else { "\n${model.notice}" }
     cpu_label = if model.cpu == "" { "off" } else { model.cpu }
-    "${Str.join_with(rows, "\n")}\n   abcdefghijk\nturn=${model.turn} phase=${model.phase} cpu=${cpu_label}\n${status}\nscore (defenders) = ${score(model).to_str()} (material + king progress + king mobility)${tail}\n[CPU] [Undo] [Next] [Reset]\ncommands: cpu, cpu attackers, cpu off, undo, next, reset, help"
+    "${Str.join_with(rows, "\n")}\n   abcdefghijk\nGOAL: attackers surround and capture the king; defenders bring the king to a corner.\nturn=${model.turn} phase=${model.phase} cpu=${cpu_label} level=${model.level.to_str()} record=${model.wins.to_str()}W-${model.losses.to_str()}L hints=${model.hints_used.to_str()}/${budget_for(model.level).to_str()} undos=${model.undos_used.to_str()}/${budget_for(model.level).to_str()}\n${status}\nscore (defenders) = ${score(model).to_str()} (material + king progress + king mobility); grade ${grade_for(model)} (${grade_points(model).to_str()} pts after hint/undo penalties)\n${danger}${tail}\nButtons: ${buttons(model)}\ncommands: cpu, cpu attackers, cpu off, hint, undo, resign, next, reset, help"
+}
+
+## The declared Buttons row: only actions that work right now, labelled
+## with the exact command to type (brackets optional, case ignored).
+buttons : Model -> Str
+buttons = |model| {
+    boards = List.len(Str.to_utf8(model.history)) // board_cells
+    steps = if model.cpu == "" or model.turn == model.cpu { 1 } else { 2 }
+    undo = if boards >= steps and model.undos_used < budget_for(model.level) { "[undo]" } else { "" }
+    hint = if model.hints_used < budget_for(model.level) { "[hint]" } else { "" }
+    parts =
+        if model.phase == "finished" {
+            ["[next]", undo, "[reset]", "[help]"]
+        } else if model.cpu != "" and model.turn == model.cpu {
+            ["[move]", undo, "[reset]", "[help]"]
+        } else if model.plies == 0 and model.cpu == "" {
+            ["[cpu]", "[cpu attackers]", hint, "[reset]", "[help]"]
+        } else if model.plies == 0 and model.cpu == "defenders" {
+            ["[cpu off]", "[cpu attackers]", hint, "[reset]", "[help]"]
+        } else if model.plies == 0 {
+            ["[cpu off]", "[cpu]", hint, "[reset]", "[help]"]
+        } else {
+            [hint, undo, "[resign]", "[reset]", "[help]"]
+        }
+    Str.join_with(List.keep_if(parts, |part| part != ""), " ")
 }
 
 layout : Model, U64, U64 -> Str
@@ -723,15 +1044,28 @@ records = |model| encode_or_crash(
         { key: "cpu", value: RocJson.String(model.cpu) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "danger", value: RocJson.String(danger_text(model)) },
+        { key: "ending", value: RocJson.String(model.ending) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "grade", value: RocJson.String(grade_for(model)) },
+        { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
+        { key: "undos_used", value: RocJson.Number(model.undos_used.to_str()) },
+        { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+        { key: "losses", value: RocJson.Number(model.losses.to_str()) },
     ]),
 )
 
 wants : Model -> Str
 wants = |_model| "{}"
 
-## Version 1, extended with optional fields (cpu, history, notice):
-## restore reads each field with a default, so a snapshot written before
-## those fields existed still restores, and an older restore ignores them.
+## Version 1, extended with optional fields (cpu, history, notice, then
+## ending, level, hints_used, undos_used, wins, losses): restore reads
+## each field with a default, so a snapshot written before those fields
+## existed still restores, and an older restore ignores them. Forged
+## values are clamped or dropped: counts and special squares must be
+## legal, a playing position must not already be decided, the ending
+## must match the board, history must hold exactly one board per ply
+## (else it is dropped, so undo cannot teleport), and the numeric
+## fields are clamped to their real ranges.
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
@@ -745,8 +1079,17 @@ snapshot = |model| encode_or_crash(
         { key: "cpu", value: RocJson.String(model.cpu) },
         { key: "history", value: RocJson.String(model.history) },
         { key: "notice", value: RocJson.String(model.notice) },
+        { key: "ending", value: RocJson.String(model.ending) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
+        { key: "undos_used", value: RocJson.Number(model.undos_used.to_str()) },
+        { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+        { key: "losses", value: RocJson.Number(model.losses.to_str()) },
     ]),
 )
+
+clamp_u64 : U64, U64 -> U64
+clamp_u64 = |value, cap| if value > cap { cap } else { value }
 
 restore : Str -> Model
 restore = |text|
@@ -758,38 +1101,65 @@ restore = |text|
             turn = RocJson.get_string_or(doc, "turn", "")
             phase = RocJson.get_string_or(doc, "phase", "")
             winner = RocJson.get_string_or(doc, "winner", "")
-            plies = number_field(doc, "plies")
+            plies = clamp_u64(number_field(doc, "plies"), 10000)
             cpu_raw = RocJson.get_string_or(doc, "cpu", "")
             cpu = if cpu_raw == "attackers" or cpu_raw == "defenders" { cpu_raw } else { "" }
             history_raw = RocJson.get_string_or(doc, "history", "")
-            history = if history_valid(history_raw) { history_raw } else { "" }
+            history = if history_valid(history_raw) and List.len(Str.to_utf8(history_raw)) // board_cells == plies {
+                history_raw
+            } else {
+                ""
+            }
             notice_raw = RocJson.get_string_or(doc, "notice", "")
-            notice = if List.len(Str.to_utf8(notice_raw)) <= 240 { notice_raw } else { "" }
-            playing = phase == "playing" and winner == ""
-            escaped = is_corner(find_king(board))
-            finished = phase == "finished" and (
+            notice = if List.len(Str.to_utf8(notice_raw)) <= 1024 { notice_raw } else { "" }
+            ending = RocJson.get_string_or(doc, "ending", "")
+            level_raw = number_field(doc, "level")
+            level = if level_raw == 0 { 1 } else { clamp_u64(level_raw, 5) }
+            hints_used = clamp_u64(number_field(doc, "hints_used"), 5)
+            undos_used = clamp_u64(number_field(doc, "undos_used"), 5)
+            wins = clamp_u64(number_field(doc, "wins"), 999)
+            losses = clamp_u64(number_field(doc, "losses"), 999)
+            escaped = valid_board(board) and is_corner(find_king(board))
+            captured = valid_board(board) and king_captured(board)
+            playing = phase == "playing" and winner == "" and ending == "" and
+                !escaped and !captured and has_any_move(board, turn)
+            legacy_finished = ending == "" and (
                 (winner == "defenders" and (escaped or !has_any_move(board, "attackers")))
-                or (winner == "attackers" and !escaped and (king_captured(board) or !has_any_move(board, "defenders")))
+                or (winner == "attackers" and !escaped and (captured or !has_any_move(board, "defenders")))
             )
-            if valid_board(board) and (turn == "attackers" or turn == "defenders") and
-                ((playing and !escaped) or finished) {
-                { board, seed, turn, phase, winner, plies, cpu, history, notice }
+            named_finished =
+                (ending == "escape" and winner == "defenders" and escaped)
+                or (ending == "capture" and winner == "attackers" and captured)
+                or (ending == "no-move" and (winner == "attackers" or winner == "defenders") and !escaped and !captured and !has_any_move(board, other_turn(winner)))
+                or (ending == "resign" and (winner == "attackers" or winner == "defenders") and !escaped and !captured)
+                or (ending == "draw-repetition" and winner == "draw" and count_repetitions(board, history, plies) >= 2)
+                or (ending == "draw-limit" and winner == "draw" and plies >= 200)
+            finished = phase == "finished" and (legacy_finished or named_finished) and
+                (winner == "draw" or turn == other_turn(winner))
+            if valid_board(board) and (turn == "attackers" or turn == "defenders") and (playing or finished) {
+                { board, seed, turn, phase, winner, plies, cpu, history, notice, ending, level, hints_used, undos_used, wins, losses }
             } else {
                 init(0)
             }
         }
     }
 
+## A legal position: right cells, one king, no more pieces than the
+## opening holds, and only the king on the throne or a corner.
 valid_board : Str -> Bool
 valid_board = |board| {
     cells = Str.to_utf8(board)
     List.len(cells) == board_cells and
     List.all(cells, |cell|
         cell == empty_cell or cell == attacker_cell or cell == defender_cell or cell == king_cell) and
-    count_cell(board, king_cell) == 1
+    count_cell(board, king_cell) == 1 and
+    count_cell(board, attacker_cell) <= 24 and
+    count_cell(board, defender_cell) <= 12 and
+    List.all([0, board_size - 1, board_cells - board_size, board_cells - 1, throne_index], |at|
+        cell_at(board, at) == empty_cell or cell_at(board, at) == king_cell)
 }
 
-## Undo history: whole boards back to back, each with its one king.
+## Undo history: whole legal boards back to back.
 history_valid : Str -> Bool
 history_valid = |history| {
     bytes = Str.to_utf8(history)
@@ -801,11 +1171,8 @@ history_chunks_valid = |bytes, offset|
     if offset >= List.len(bytes) {
         Bool.True
     } else {
-        chunk = List.sublist(bytes, { start: offset, len: board_cells })
-        List.all(chunk, |cell|
-            cell == empty_cell or cell == attacker_cell or cell == defender_cell or cell == king_cell) and
-        List.fold(chunk, 0, |total, cell| if cell == king_cell { total + 1 } else { total }) == 1 and
-        history_chunks_valid(bytes, offset + board_cells)
+        chunk = bytes_to_str(List.sublist(bytes, { start: offset, len: board_cells }), "")
+        valid_board(chunk) and history_chunks_valid(bytes, offset + board_cells)
     }
 
 number_field : RocJson, Str -> U64
@@ -846,9 +1213,17 @@ opening_move = update(init(7), 1, "{\"kind\":\"move\",\"from\":16,\"to\":15}")
 expect cell_at(opening_move.board, 16) == empty_cell
 expect cell_at(opening_move.board, 15) == attacker_cell
 expect opening_move.turn == "defenders" and opening_move.plies == 1
-expect update(opening_move, 1, "{\"kind\":\"move\",\"from\":15,\"to\":14}") == opening_move
-expect update(init(7), 1, "{\"kind\":\"move\",\"from\":16,\"to\":26}") == init(7)
-expect update(init(7), 1, "{\"kind\":\"move\",\"from\":3,\"to\":7}") == init(7)
+# Illegal JSON moves leave the board alone and name the reason. The
+# blocked case is f10-f3 (16 to 93): a rook move whose path the defender
+# on f8 (38) bars. (16 to 26 would be diagonal, a different reason.)
+expect {
+    wrong_side = update(opening_move, 1, "{\"kind\":\"move\",\"from\":15,\"to\":14}")
+    blocked = update(init(7), 1, "{\"kind\":\"move\",\"from\":16,\"to\":93}")
+    occupied = update(init(7), 1, "{\"kind\":\"move\",\"from\":3,\"to\":7}")
+    wrong_side.board == opening_move.board and wrong_side.plies == 1 and Str.contains(wrong_side.notice, "Illegal move")
+    and blocked.board == opening_board and blocked.plies == 0 and Str.contains(blocked.notice, "blocked")
+    and occupied.board == opening_board and Str.contains(occupied.notice, "occupied")
+}
 expect restore(snapshot(opening_move)) == opening_move
 expect restore("not-json") == init(0)
 
@@ -877,8 +1252,12 @@ defender_at_throne = {
     turn: "defenders",
 }
 
-expect update(defender_at_edge, 1, "{\"kind\":\"move\",\"from\":1,\"to\":0}") == defender_at_edge
-expect update(defender_at_throne, 1, "{\"kind\":\"move\",\"from\":61,\"to\":60}") == defender_at_throne
+expect {
+    corner = update(defender_at_edge, 1, "{\"kind\":\"move\",\"from\":1,\"to\":0}")
+    throne = update(defender_at_throne, 1, "{\"kind\":\"move\",\"from\":61,\"to\":60}")
+    corner.board == defender_at_edge.board and Str.contains(corner.notice, "only the king")
+    and throne.board == defender_at_throne.board and Str.contains(throne.notice, "only the king")
+}
 
 ## ---- captures, endings and typed moves ----------------------------------------
 
@@ -900,7 +1279,12 @@ mv = |model, text| update(model, 1, text)
 expect mv(init(7), "f10 e10") == opening_move and mv(init(7), "F10-E10") == opening_move and mv(init(7), "f10e10") == opening_move
 expect parse_move("a1 k11") == { ok: Bool.True, from: 110, to: 10 } and !parse_move("l1 a1").ok and !parse_move("a0 a1").ok and !parse_move("a12 a1").ok
 expect !parse_move("f10 e10 x").ok and !parse_move("").ok and square_name(16) == "f10" and square_name(110) == "a1"
-expect mv(opening_move, "reset") == init(7) and mv(init(7), "f10 f9 f8") == init(7)
+expect {
+    reset = mv(opening_move, "reset")
+    garbled = mv(init(7), "f10 f9 f8")
+    reset.board == opening_board and reset.plies == 0 and reset.seed == 7 and Str.contains(reset.notice, "setup preserved")
+    and garbled.board == opening_board and garbled.plies == 0 and Str.contains(garbled.notice, "Unknown command")
+}
 
 # An attacker closes a defender against another attacker.
 expect {
@@ -930,7 +1314,8 @@ expect {
     beside = move_piece(place([{ at: 49, piece: king_cell }, { at: 38, piece: attacker_cell }, { at: 48, piece: attacker_cell }, { at: 72, piece: attacker_cell }], "attackers"), 72, 50)
     open.phase == "finished" and open.winner == "attackers" and beside.winner == "attackers"
     and restore(snapshot(open)) == open and restore(snapshot(beside)) == beside
-    and Str.contains(view(open), "The attackers win.") and mv(open, "a4 a5") == open
+    and Str.contains(view(open), "The attackers win (capture).")
+    and mv(open, "a4 a5").board == open.board and Str.contains(mv(open, "a4 a5").notice, "Game over")
 }
 
 # The king cannot be captured on the edge, but a side with no move loses.
@@ -965,8 +1350,9 @@ expect {
     and count_cell(cpu_defenders_game.board, king_cell) == 1
     and count_cell(cpu_defenders_game.board, defender_cell) == 12
     and restore(snapshot(cpu_defenders_game)) == cpu_defenders_game
-    and mv(cpu_defenders_game, "cpu off").cpu == ""
-    and mv(cpu_defenders_game, "cpu off").board == cpu_defenders_game.board
+    and mv(cpu_defenders_game, "cpu off").cpu == "defenders"
+    and Str.contains(mv(cpu_defenders_game, "cpu off").notice, "locked")
+    and mv(armed, "cpu off").cpu == ""
 }
 
 # "cpu attackers" moves first, deterministically, before the human plays.
@@ -997,7 +1383,10 @@ expect {
     and Str.contains(view(init(0)), "score (defenders) = 0")
     and Str.contains(records(init(0)), "\"score\":0")
     and Str.contains(records(init(0)), "\"cpu\":\"\"")
-    and Str.contains(view(init(0)), "[CPU] [Undo] [Next] [Reset]")
+    and Str.contains(view(init(0)), "Buttons: [cpu] [cpu attackers] [hint] [reset] [help]")
+    and Str.contains(view(init(0)), "GOAL: attackers surround")
+    and Str.contains(view(init(0)), "DANGER: none")
+    and Str.contains(view(init(0)), "grade C")
     and Str.contains(mv(init(0), "help").notice, "cpu attackers")
 }
 
@@ -1011,11 +1400,130 @@ expect {
     and mv(king_escapes, "next").board == opening_board
 }
 
-# Danger: the king a rook-move from a corner, and surrounded on three sides.
+# DANGER: the king a rook-move from a corner, and surrounded on three sides.
 expect {
-    near = place([{ at: 1, piece: king_cell }, { at: 60, piece: attacker_cell }], "defenders")
+    near = place([{ at: 1, piece: king_cell }, { at: 61, piece: attacker_cell }], "defenders")
     hemmed = place([{ at: 38, piece: king_cell }, { at: 27, piece: attacker_cell }, { at: 37, piece: attacker_cell }, { at: 39, piece: attacker_cell }], "attackers")
-    Str.contains(view(near), "Danger: the king is one move from a corner!")
-    and Str.contains(view(hemmed), "Danger: the king is surrounded on three sides!")
+    Str.contains(view(near), "DANGER: the king is one move from a corner!")
+    and Str.contains(view(hemmed), "DANGER: the king is surrounded on three sides!")
     and danger_text(init(0)) == ""
+}
+
+## ---- canonical input, buttons, hint/undo caps, endings, forgery -------------
+
+# Case, spacing, brackets and aliases canonicalise; every rejection
+# (unknown, malformed JSON, wrong JSON kind) explains itself.
+expect {
+    mv(init(7), "  CPU   Attackers ") == mv(init(7), "cpu attackers")
+    and mv(init(7), "[cpu attackers]") == mv(init(7), "cpu attackers")
+    and mv(opening_move, "[Undo]").board == opening_board
+    and mv(opening_move, "u").board == opening_board
+    and Str.contains(mv(init(7), "?").notice, "GOAL")
+    and mv(opening_move, "restart").board == opening_board
+    and Str.contains(mv(init(7), "xyzzy").notice, "Unknown command")
+    and Str.contains(mv(init(7), "{bad json").notice, "Malformed JSON")
+    and Str.contains(mv(init(7), "{\"kind\":\"dance\"}").notice, "Unknown JSON")
+    and Str.contains(mv(opening_move, "cpu").notice, "locked")
+    and mv(opening_move, "cpu").cpu == ""
+}
+
+# The Buttons row is state-aware: no dead Next/Undo/CPU labels.
+expect Str.contains(view(cpu_defenders_game), "Buttons: [hint] [undo] [resign] [reset] [help]")
+    and Str.contains(view(king_escapes), "Buttons: [next] [undo] [reset] [help]")
+    and Str.contains(records(init(0)), "\"grade\":\"C\"")
+    and Str.contains(records(init(0)), "\"level\":1")
+
+# Hints are capped and cost grade points; the budget shrinks at level 3.
+expect {
+    h1 = mv(init(7), "hint")
+    h3 = mv(mv(h1, "[hint]"), "tip")
+    h4 = mv(h3, "hint")
+    h1.hints_used == 1 and h1.board == opening_board and Str.contains(h1.notice, "Hint 1/3 (-15 grade pts): try")
+    and h3.hints_used == 3 and h4.hints_used == 3 and Str.contains(h4.notice, "No hints left")
+    and grade_points(h3) == grade_points(init(7)) - 45
+    and Str.contains(mv({ ..init(7), level: 3 }, "hint").notice, "Hint 1/2")
+}
+
+# Undos are capped too: the fourth take-back is refused, board intact.
+expect {
+    c1 = mv(mv(init(7), "f10 e10"), "undo")
+    c2 = mv(mv(c1, "f10 e10"), "undo")
+    after3 = mv(mv(c2, "f10 e10"), "undo")
+    fourth = mv(mv(after3, "f10 e10"), "undo")
+    after3.undos_used == 3 and after3.board == opening_board
+    and fourth.undos_used == 3 and fourth.board != opening_board
+    and Str.contains(fourth.notice, "No undos left")
+}
+
+# Win to completion by typed move, then the verbatim [next] button. The
+# spare attacker sits beside the throne (61), not on it (60): only the
+# king may stop there, so a board with an attacker on 60 is illegal and
+# restore rightly rejects its snapshot.
+expect {
+    win = mv(place([{ at: 1, piece: king_cell }, { at: 61, piece: attacker_cell }], "defenders"), "b11 a11")
+    win.phase == "finished" and win.winner == "defenders" and win.ending == "escape"
+    and Str.contains(view(win), "Buttons: [next]")
+    and mv(win, "[next]").board == opening_board and mv(win, "rematch").plies == 0
+    and restore(snapshot(win)) == win
+}
+
+# Lose to completion: four attackers close on the king, grade F, next works.
+expect {
+    lose = mv(place([{ at: 38, piece: king_cell }, { at: 27, piece: attacker_cell }, { at: 37, piece: attacker_cell }, { at: 39, piece: attacker_cell }, { at: 52, piece: attacker_cell }], "attackers"), "i7 f7")
+    lose.phase == "finished" and lose.winner == "attackers" and lose.ending == "capture"
+    and grade_for(lose) == "F" and Str.contains(view(lose), "Buttons: [next]")
+    and mv(lose, "next").board == opening_board and restore(snapshot(lose)) == lose
+}
+
+# Resign against the CPU records the loss; next swaps the CPU side.
+expect {
+    resigned = mv(mv(init(7), "cpu"), "concede")
+    resigned.phase == "finished" and resigned.winner == "defenders" and resigned.ending == "resign"
+    and resigned.losses == 1 and restore(snapshot(resigned)) == resigned
+    and mv(resigned, "next").cpu == "attackers"
+}
+
+# Beating the CPU records the win, undoing the finish winds it back, and
+# next escalates: level 2, CPU side swapped, fresh seed, record kept.
+expect {
+    siege_cpu = { ..place([{ at: 38, piece: king_cell }, { at: 27, piece: attacker_cell }, { at: 37, piece: attacker_cell }, { at: 39, piece: attacker_cell }, { at: 52, piece: attacker_cell }], "attackers"), cpu: "defenders" }
+    won = mv(siege_cpu, "i7 f7")
+    undone = mv(won, "undo")
+    rematch = mv(won, "next")
+    won.wins == 1 and won.winner == "attackers"
+    and undone.phase == "playing" and undone.wins == 0 and undone.undos_used == 1
+    and rematch.level == 2 and rematch.cpu == "attackers" and rematch.wins == 1 and rematch.seed == 1
+    and Str.contains(rematch.notice, "level up to 2")
+}
+
+# Reset preserves the setup (CPU side, level, record) but abandoning an
+# unfinished CPU game counts as a loss, so it cannot dodge the record.
+expect {
+    reset = mv({ ..cpu_defenders_game, level: 3, wins: 2, losses: 1 }, "reset")
+    reset.cpu == "defenders" and reset.level == 3 and reset.wins == 2 and reset.losses == 2
+    and reset.hints_used == 0 and reset.board == opening_board
+}
+
+# Threefold repetition is a draw, restores, and next starts over.
+expect {
+    start = place([{ at: 60, piece: king_cell }, { at: 22, piece: attacker_cell }, { at: 98, piece: defender_cell }], "attackers")
+    once = mv(mv(mv(mv(start, "a9 b9"), "k3 j3"), "b9 a9"), "j3 k3")
+    twice = mv(mv(mv(mv(once, "a9 b9"), "k3 j3"), "b9 a9"), "j3 k3")
+    once.phase == "playing" and once.board == start.board and once.plies == 4
+    and twice.phase == "finished" and twice.winner == "draw" and twice.ending == "draw-repetition" and twice.plies == 8
+    and restore(snapshot(twice)) == twice and mv(twice, "next").board == opening_board
+}
+
+# Forged snapshots are clamped or dropped: teleporting history, illegal
+# counts, a defender on a corner, a captured king still "playing", and
+# out-of-range numbers.
+expect {
+    forged_history = restore(snapshot({ ..init(7), history: opening_board }))
+    forged_counts = restore(snapshot({ ..init(0), board: set_cell(Str.join_with(List.repeat("AAAAAAAAAAA", 11), ""), 60, king_cell) }))
+    defender_corner = restore(snapshot(place([{ at: 60, piece: king_cell }, { at: 0, piece: defender_cell }], "attackers")))
+    captured_playing = restore(snapshot(place([{ at: 38, piece: king_cell }, { at: 27, piece: attacker_cell }, { at: 37, piece: attacker_cell }, { at: 39, piece: attacker_cell }, { at: 49, piece: attacker_cell }], "defenders")))
+    clamped = restore(snapshot({ ..init(7), level: 99, hints_used: 99, wins: 9999, plies: 999999 }))
+    forged_history.history == "" and Str.contains(mv(forged_history, "undo").notice, "Nothing to undo")
+    and forged_counts == init(0) and defender_corner == init(0) and captured_playing == init(0)
+    and clamped.level == 5 and clamped.hints_used == 5 and clamped.wins == 999 and clamped.plies == 10000
 }

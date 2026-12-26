@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn interchange_checkpoint_keeps_revision_and_reference_order() {
+    fn interchange_checkpoint_keeps_revision_and_reference_order() -> serde_json::Result<()> {
         let fixture = json!({
             "objects": {
                 "note": {
@@ -760,20 +760,19 @@ mod tests {
                 {"object_id": "note", "source_revision": "rev-2"}
             ]
         });
-        let input = serde_json::to_vec(&fixture).expect("encode independent fixture");
-        let state = InterchangeState::from_persisted_bytes(&input).expect("open checkpoint");
-        let first = state
-            .snapshot_json_bytes()
-            .expect("snapshot reopened state");
-        let reopened = InterchangeState::from_persisted_bytes(&first).expect("reopen snapshot");
-        let second = reopened.snapshot_json_bytes().expect("snapshot again");
+        let input = serde_json::to_vec(&fixture)?;
+        let state = InterchangeState::from_persisted_bytes(&input)?;
+        let first = state.snapshot_json_bytes()?;
+        let reopened = InterchangeState::from_persisted_bytes(&first)?;
+        let second = reopened.snapshot_json_bytes()?;
 
         let mut expected = fixture;
         expected["objects"]["outline"]["tags"] = json!([]);
         expected["objects"]["outline"]["attachment"] = json!(null);
-        let observed: Value = serde_json::from_slice(&first).expect("decode persisted snapshot");
+        let observed: Value = serde_json::from_slice(&first)?;
         assert_eq!(observed, expected);
         assert_eq!(second, first);
+        Ok(())
     }
 
     #[test]

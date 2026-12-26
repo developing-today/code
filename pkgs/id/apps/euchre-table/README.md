@@ -12,11 +12,19 @@ Four players share a 24-card deck. P1 partners with P3, and P2 partners with P4.
 | `a`, `d` | Move left or right through the allowed suits or cards                                     |
 | `z`      | Pass during bidding, unless the dealer must call                                          |
 | `f`      | Call the displayed suit and play alone                                                    |
-| `c`      | Advance a computer seat by one action                                                     |
-| `b`      | Let the computer choose one action for the current seat, even a human one                 |
-| `reset`  | Return to the opening deal with one human and Normal opponents                            |
+| `c`      | Run every computer seat until a human is to act (or the match ends)                       |
+| `b`      | `[B auto]`: let the computer choose one action for a human seat, spending one of 6 assists per match (never for a hidden hotseat hand; stepping a computer seat is free) |
+| `h`, `hint` | One-shot private hint for the revealed human seat on turn; turning it on spends one of 6 assists per match and any committed decision switches it off |
+| `w`, `undo` | Undo the last human decision and any computer replies after it (3 per match, never after the match ends, never refunds an assist) |
+| `next`   | After the match, deal a fresh match on the next seed, keeping humans; a P1+P3 win raises the CPU level (to Hard at most) |
+| `rematch` | After the match, deal a fresh match on the next seed, keeping humans and CPU level |
+| `reset`  | Abandon the match for a fresh deal sequence (seed jumps, so no replaying a memorised shoe), keeping humans/CPU level |
 
-The public browser player advances computer seats automatically and disables the `b` practice shortcut for ranked play. The development player and line host support single-step practice.
+The public browser player advances computer seats automatically and disables the `b` assist for ranked play. The development player and line host support it within the assist cap. The screen always shows the remaining budgets as `Assists n/6  Undos n/3`; any assist or undo caps the end-of-match grade at B.
+
+Every screen ends with a declared button row for the current phase, such as `Buttons: [<] [>] [X play] [B auto] [Hint] [Undo] [Reset]`; before the first decision it also declares `[U humans] [V cpu]`, a hidden handoff declares only `[X reveal] [Undo] [Reset]` (plus setup), a computer seat `[C cpu] [Undo] [Reset]`, and the finished match `[Next] [Rematch] [Reset]`. Every declared label works verbatim — bracketed (`[X order]`), bare (`X order`), word (`pass`), or any capitalisation (`[x OrDeR]`, `ReVeAl`) — in text and terminal hosts alike; stray spaces or extra words are rejected loudly with no state change. The finished match shows a grade by winning margin (S/A/B/C, or F for a solo loss, capped at B if any assist or undo was spent) with the deal count. The goal line under the score always shows the target (first to 10), the leader or a tie, how many points each partnership still needs, and a `DANGER` warning at match point or when the defenders have two tricks and one more would euchre the call. A rejected key explains itself on a `!` line (unknown key, illegal card, dealer must call, alone/pass out of phase, setup locked, assists/undos exhausted, hint pressed for a hidden or computer seat, and so on) without changing the game. Humans and CPU level lock once any decision has ever been made — undoing back to the opening does not re-open them.
+
+The hint uses the Hard bot logic on the seat-on-turn's own cards plus the public table. It can only be switched on by a revealed human seat: pressing Hint during a hotseat handoff or on a computer seat is rejected with no suggestion and no assist spent, and the hint never appears in records. Undo replays the journal truncated to just before the last human decision, dropping computer replies after it; the reopened hotseat hand is hidden again until its owner reveals it, spent assists stay spent, and a finished match cannot be reopened.
 
 Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C and S are clubs and spades. Brackets mark the selected card. In hotseat play the next person takes the device before pressing `x` to see their cards. The public table shows each play as a seat number and card, such as `1:9H`. The previous trick ends with the winning seat.
 
@@ -30,27 +38,27 @@ Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C an
 
 ## Opponents and scores
 
-Easy selects the first legal card and bids by a fixed seat and upcard rule. Normal counts trump cards and plays high. Hard values bowers and outside aces, tries lone bids with strong hands, protects a winning partner and spends the cheapest winning card when following. All three use their own cards and the public table. In a practice host, use `b` repeatedly to watch a complete practice match.
+Easy selects the first legal card and bids by a fixed seat and upcard rule. Normal counts trump cards and plays high. Hard values bowers and outside aces, tries lone bids with strong hands, protects a winning partner and spends the cheapest winning card when following. All three use their own cards and the public table. The displayed hand value is always on the Hard scale the 12+/21+ bidding thresholds describe, whatever level is selected.
 
-Records expose the score of each partnership under both partners' seat names. Outcome `p1` means P1 and P3 won, `p2` means P2 and P4 won. The shared score is the leading partnership's total. There are no draws.
+Records expose the score of each partnership under both partners' seat names, plus the public `goal`, `leader` (`p1`, `p2` or `tied`), match-point `danger` flag, `grade` (`-` until the match ends), and the spent `assists`/`undos` counts. Records never contain a hand, the hint, or the feedback note. Outcome `p1` means P1 and P3 won, `p2` means P2 and P4 won. The shared score is the leading partnership's total. There are no draws.
 
 ## Saves and verification
 
-The seed selects one of a million deterministic deal sequences. A save contains the version, seed, human count, difficulty, cursor, reveal flag and one digit per accepted decision. Nineteen deals of up to 28 decisions each cap a save at 545 bytes. Restore replays every choice and checks computer decisions. Invalid saves open seed zero. The handoff screen hides cards on display. This is local play, and anyone with the seed or save can reconstruct the deal.
+The seed selects one of a million deterministic deal sequences, and different seeds deal different shoes. A save contains the version, seed, human count, difficulty, cursor, reveal flag and one digit per accepted decision. Nineteen deals of up to 28 decisions each cap the base save at 545 bytes. When the hint is on, a feedback note is showing, or any assist/undo budget has been spent, the save appends a fixed 6-byte `|<hint><note:2 digits><undos><assists>` suffix (at most 551 bytes), so restoring never refills a spent budget; with none of those, the save is byte-identical to the legacy form. Legacy saves restore unchanged, including the old `|<hint><note>` suffix form; out-of-range budgets/notes and non-canonical suffixes are rejected. Restore replays every choice and checks computer decisions. Invalid saves open seed zero. The handoff screen hides cards on display. This is local play, and anyone with the seed or save can reconstruct the deal.
 
-For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four players have passed. P1 is on the handoff screen ready to name a different trump. For a full game use `b` until a partnership wins. Extra actions after the win leave the result unchanged. The Roc expectations in [Game.roc](game/Game.roc) cover the deal, bowers and suit restrictions, handoff, bidding, discards, lone hands, all scoring cases, difficulty levels, restoration and terminal play.
+For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four players have passed. P1 is on the handoff screen ready to name a different trump. For a full game, bid and play your seat and press `c` after each decision to run the computer seats, until a partnership wins; then `next` (escalating after a P1+P3 win) or `rematch` deals a fresh match on the next seed. Extra play actions after the win — including `undo` and `hint` — leave the result unchanged and explain why. The Roc expectations in [Game.roc](game/Game.roc) cover the deal, bowers and suit restrictions, handoff, bidding, discards, lone hands, all scoring cases (win and lose), difficulty levels, restoration (including legacy saves and forged budgets), terminal play, the goal/DANGER line, hint privacy, capped one-shot assists, capped undo with no terminal resurrection or setup re-unlock, invalid-input feedback, verbatim button labels in any capitalisation, exact-arity rejection, setup-preserving seed-advancing restart with Next escalation, grade capping, and solo win/loss played to completion with grades.
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/euchre-table` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/euchre-table` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc        # 20 expect checks in game/Game.roc
+roc test game/main.roc        # 33 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
 
-Lane RQ: `[<][>]`/`left`/`right` move, `play`/`pass`/`alone` words, legal cards marked `*`, bidding shows hand value, `c`/`cpu` runs all computer seats to your turn, `next` after a match deals a fresh match (seed+1).
+Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal`/`auto` words, any capitalisation of any label, legal cards marked `*`, bidding shows hand value, and `c`/`cpu` runs all computer seats to your turn.

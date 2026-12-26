@@ -565,7 +565,7 @@ fn parse_csv_table(
         Ok(())
     };
     let finish_row = |row: &mut Vec<String>, rows: &mut Vec<Vec<String>>| {
-        if !rows.is_empty() && rows.len() - 1 >= max_rows {
+        if !rows.is_empty() && rows.len() > max_rows {
             return Err(GtfsParseError::TooManyRows {
                 table: table.to_owned(),
                 max_rows,
@@ -1201,7 +1201,8 @@ mod tests {
         assert_eq!(
             schedule
                 .next_departures("stop-a", date("2024-07-04"), 0)
-                .expect("valid date"), [] as [crate::gtfs_schedule::Departure; 0]
+                .expect("valid date"),
+            [] as [crate::gtfs_schedule::Departure; 0]
         );
         let regular = schedule
             .next_departures("stop-a", date("2024-07-03"), 10)
@@ -1353,7 +1354,8 @@ mod tests {
         assert_eq!(
             schedule
                 .next_departures("stop-a", day, 1)
-                .expect("last removal"), [] as [crate::gtfs_schedule::Departure; 0]
+                .expect("last removal"),
+            [] as [crate::gtfs_schedule::Departure; 0]
         );
     }
 
@@ -1382,7 +1384,8 @@ mod tests {
             assert_eq!(
                 schedule
                     .next_departures("stop-a", date(day), 3)
-                    .expect("known service is inactive"), [] as [crate::gtfs_schedule::Departure; 0]
+                    .expect("known service is inactive"),
+                [] as [crate::gtfs_schedule::Departure; 0]
             );
         }
 

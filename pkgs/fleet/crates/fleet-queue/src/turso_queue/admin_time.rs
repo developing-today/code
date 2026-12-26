@@ -229,10 +229,7 @@ mod tests {
         let base = time_until_unix("2026-11-16T00:14:04Z");
         assert!(base.is_some());
         assert_eq!(time_until_unix("2026-11-16T00:14:04.123456+00:00"), base);
-        assert_eq!(
-            time_until_unix("2026-11-16T02:14:04+02:00"),
-            base
-        );
+        assert_eq!(time_until_unix("2026-11-16T02:14:04+02:00"), base);
         for bad in [
             "2026-11-16T00:14:04+24:00",
             "2026-11-16T00:14:04+00:60",
@@ -242,7 +239,11 @@ mod tests {
             "2026-11-16T00:14:04.abcZ",
             "2026-11-16T00:14:04é+00:00",
         ] {
-            assert_eq!(time_until_unix(bad), None, "expected {bad:?} to be rejected");
+            assert_eq!(
+                time_until_unix(bad),
+                None,
+                "expected {bad:?} to be rejected"
+            );
         }
     }
 }

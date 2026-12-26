@@ -22,6 +22,50 @@ Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096
 
 ## Manifest & Adapters
 
-`app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+`app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 96 inline `expect` tests), and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+
+## Arcade campaign
+
+`challenge` starts a three-round campaign of broken starter patterns
+(email, hex colour, slug — the seed rotates which round comes first, so
+replays differ). Fix the starter with `set-pattern` until `run-suite`
+passes every case. The view always shows `Goal:`, `Danger:`, score with
+campaign grade, and a state-valid `Buttons: [...]` row whose lowercase
+labels are the same commands the text box and terminal accept
+(case-insensitively; `clue` aliases `hint`, `giveup` aliases `quit`).
+
+During a round the suite is locked and one-shot tools (`match`, `glob`,
+`explain`, `example`, `run`, `replace`, preset save/load/list, `history`,
+`pin`/`unpin`/`unsave`) are locked too — presets and history could leak an
+earlier solution — so there are no fake wins or free trials: each
+`run-suite` spends one of 6/5/4 tries (rounds 1/2/3; one fewer from lap 2
+on), `hint` spends a try and 15 points (two per round, locked on your last
+try), and in-round `reset` restarts the starter for a try. Unpaid hint or
+retry points become debt taken from the next win, so they are never free
+at score 0, and used hints stay used across `reset`, `quit` and retries.
+`next` only works after a win — no skipping — and banks `100 + 25` per try
+left (minus any debt paid off); a clean campaign grades S. Running out of
+tries loses the round; `reset` (or `challenge`) retries it for 50 points.
+`quit` pauses without refunding tries, hints or debt, tools stay locked
+while paused, and resuming restores the starter. Winning round 3 and
+entering `next` starts a harder lap instead of an identical replay: lap 2
+adds stricter cases, lap 3 admits plus/dot email local parts, uppercase
+hex and digits in slugs, lap 4 admits subdomains, 8-digit hex and
+underscore slug joins, and lap 5+ demands both twists — a memorised
+earlier-lap pattern fails. Outside a campaign, `reset` clears only the
+workbench and keeps presets, pin, seed, score, debt and campaign
+progress; `reset now` and other extra-word forms are rejected without
+changing anything, as are unknown and empty commands.
+
+Snapshots keep the legacy plain-command and `id.workspace/v1` forms;
+game state is additive fields (including `debt`) plus a checksum, and a
+restored in-round or paused state must match the canonical round for its
+seed/step/lap (fixed suite and subject, plausible tries, a won pattern
+that really passes, a lost one that really fails) with scores under the
+maximum reachable at that step/lap, so edited scores, suites or wins are
+rejected even with a recomputed checksum. Legacy snapshots without game
+fields restore exactly as before with game defaults, pre-debt snapshots
+still verify (debt joins the checksum only when nonzero), and pre-twist
+lap suites restore and upgrade on resume.

@@ -1,3 +1,4 @@
+import lib.RocNum
 import econ.Currency
 import econ.Auction
 import econ.Trade
@@ -576,12 +577,6 @@ distinct_owner_count = |r| {
     List.len(final_owners)
 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 mul_bps_safe : U64, U64 -> U64
 mul_bps_safe = |amount, bps| {
     if bps <= 10000 {
@@ -601,9 +596,9 @@ appraise_relic = |r, curve| {
     owners = distinct_owner_count(r)
     deed_count = List.len(r.deeds)
     extra_owners = if owners > 1 { owners - 1 } else { 0 }
-    lineage_bonus = min_u64(hop_count * 1500, 15000) + min_u64(extra_owners * 1000, 5000)
+    lineage_bonus = RocNum.min_u64(hop_count * 1500, 15000) + RocNum.min_u64(extra_owners * 1000, 5000)
     lineage_bps = 10000 + lineage_bonus
-    deed_bps = 10000 + min_u64(deed_count * 2500, 12500)
+    deed_bps = 10000 + RocNum.min_u64(deed_count * 2500, 12500)
     demand_bps = slot_demand_bps(curve, item_slot_of(r.def))
     raw = r.base_value + stat_bonus
     after_lineage = mul_bps_safe(raw, lineage_bps)
@@ -619,7 +614,7 @@ appraise_relic = |r, curve| {
         lineage_bps,
         deed_bps,
         demand_bps,
-        total_value: max_u64(10, total),
+        total_value: RocNum.max_u64(10, total),
     }
 }
 
@@ -755,7 +750,7 @@ init = |seed| {
     seeded = seed_initial_listings(base)
     {
         ..seeded,
-        notice: "Day 1 ready! 2 featured lots open. Try 'market', 'inv', 'help'.",
+        notice: "Day 1 ready! 2 featured lots open. Try 'hint', 'market', 'help'.",
     }
 }
 
@@ -802,8 +797,8 @@ list_relic_internal = |m, seller, relic_id, ask, buyout| {
             if r.owner != seller or r.in_escrow or ask == 0 {
                 m
             } else {
-                min_inc = max_u64(5, ask / 10)
-                bo = if buyout == 0 { ask * 2 } else { max_u64(buyout, ask) }
+                min_inc = RocNum.max_u64(5, ask / 10)
+                bo = if buyout == 0 { ask * 2 } else { RocNum.max_u64(buyout, ask) }
                 params : Auction.CreateParams
                 params = {
                     seller,
@@ -916,21 +911,24 @@ update = |m, _tick, raw_cmd| {
                 }
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
+        } else if head == "next" and m.phase != "active" {
+            fresh = init(m.seed + 1)
+            { ..fresh, notice: "New bazaar! Seed ${fresh.seed.to_str()}. Goal ${net_worth_goal.to_str()}g by day ${season_last_day.to_str()}. Try 'hint'." }
         } else if List.len(m.command_log) >= max_command_log {
-            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset'/'seed <n>' (or 'next' if over)." }
         } else if m.phase != "active" and List.any(["mint", "import", "list", "sell", "bid", "buyout", "buy", "cancel", "settle", "trade", "accept", "deed", "nextday", "day"], |h| h == head) {
-            { ..m, notice: "Season over (${m.phase}). Type 'records' for the result or 'reset' to play again." }
+            { ..m, notice: "Season over (${m.phase}). Type 'next' for a fresh bazaar or 'records'." }
         } else {
-            cleared = if head == "records" or head == "graph" or head == "help" or head == "legend" or head == "market" or head == "inv" or head == "chat" or head == "guild" or head == "audit" {
+            cleared = if head == "records" or head == "graph" or head == "help" or head == "legend" or head == "market" or head == "inv" or head == "chat" or head == "guild" or head == "audit" or head == "hint" or head == "next" {
                 m
             } else {
                 { ..m, inspect: "", inspect_arg: "" }
             }
             next = dispatch(cleared, parts, head, lower)
             ended = if next.phase == "active" and player_net_worth(next) >= net_worth_goal {
-                { ..next, phase: "won", notice: "Bazaar champion! Net worth ${player_net_worth(next).to_str()}g reached the ${net_worth_goal.to_str()}g goal on day ${next.day.to_str()}." }
+                { ..next, phase: "won", notice: "Bazaar champion! Net worth ${player_net_worth(next).to_str()}g reached the ${net_worth_goal.to_str()}g goal on day ${next.day.to_str()}. [next]" }
             } else if next.phase == "active" and next.day > season_last_day {
-                { ..next, phase: "lost", notice: "Season ended on day ${next.day.to_str()} at ${player_net_worth(next).to_str()}g of ${net_worth_goal.to_str()}g. Type 'reset' to retry." }
+                { ..next, phase: "lost", notice: "Season ended on day ${next.day.to_str()} at ${player_net_worth(next).to_str()}g of ${net_worth_goal.to_str()}g. [next] new bazaar." }
             } else {
                 next
             }
@@ -971,6 +969,8 @@ dispatch = |m, parts, head, _lower| {
         "help" => toggle_view(m, "help", "")
         "legend" => toggle_view(m, "legend", "")
         "records" => toggle_view(m, "records", "")
+        "hint" => cmd_hint(m)
+        "next" => { ..m, notice: "Season still active (day ${m.day.to_str()}/${season_last_day.to_str()}). 'next' works after the season ends." }
         "look" | "home" | "status" => { ..m, inspect: "", inspect_arg: "", notice: "Bazaar hall view restored." }
         _ => { ..m, notice: "Unknown command '${head}'. Type 'help' for commands." }
     }
@@ -1131,7 +1131,7 @@ cmd_list = |m, raw_id, ask_str, bo_str| {
                                     if bo < ask {
                                         { ..m, notice: "Buyout (${bo.to_str()}g) must be >= ask (${ask.to_str()}g)." }
                                     } else {
-                                        min_inc = max_u64(5, ask / 10)
+                                        min_inc = RocNum.max_u64(5, ask / 10)
                                         params : Auction.CreateParams
                                         params = {
                                             seller: player_acct,
@@ -1650,6 +1650,108 @@ cmd_say = |m, words| {
 }
 
 # ---------------------------------------------------------------------------
+# Hint: concrete profitable/safe suggestion, notice-only (logged for replay
+# exactly like other non-mutating commands; inspect view is preserved)
+# ---------------------------------------------------------------------------
+
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    { ..m, notice: hint_text(m) }
+}
+
+hint_text : Model -> Str
+hint_text = |m| {
+    if m.phase != "active" {
+        "Hint: next for a fresh bazaar (seed ${((m.seed + 1) % 1000000).to_str()}), or records."
+    } else {
+        match m.trade {
+            Pending(sess) =>
+                if merchant_accepts_offer(m, sess) {
+                    "Hint: accept (${sess.party_b} should take this trade)."
+                } else {
+                    "Hint: trade cancel (offer under 80% value; reopen richer)."
+                }
+            NoTrade => {
+                expired = List.first(List.keep_if(m.auction.listings, |l| l.status == Active and l.ends_at <= m.day))
+                match expired {
+                    Ok(l) => "Hint: settle ${l.id.to_str()} to close the expired lot."
+                    Err(_) => hint_deed_or_market(m)
+                }
+            }
+        }
+    }
+}
+
+hint_deed_or_market : Model -> Str
+hint_deed_or_market = |m| {
+    deedable = List.first(List.keep_if(m.relics, |r| {
+        tag = "glory-${(List.len(r.deeds) + 1).to_str()}"
+        r.owner == player_acct and !r.in_escrow and List.len(r.deeds) < 5 and !List.any(r.deeds, |d| d == tag)
+    }))
+    if player_gold(m) >= deed_fee {
+        match deedable {
+            Ok(r) => "Hint: deed ${r.id} glory-${(List.len(r.deeds) + 1).to_str()} (${deed_fee.to_str()}g; lifts appraisal toward ${net_worth_goal.to_str()}g)."
+            Err(_) => hint_bid_or_list(m)
+        }
+    } else {
+        hint_bid_or_list(m)
+    }
+}
+
+hint_bid_or_list : Model -> Str
+hint_bid_or_list = |m| {
+    bargains = List.keep_if(m.auction.listings, |l| {
+        if l.status != Active or l.seller == player_acct or l.high_bidder == player_acct or m.day >= l.ends_at {
+            Bool.False
+        } else {
+            match find_relic(m.relics, l.item_id) {
+                Err(_) => Bool.False
+                Ok(r) => {
+                    min_bid = Auction.minimum_next_bid(l) ?? (l.start_price + l.min_increment)
+                    value = appraise_relic(r, m.demand).total_value
+                    min_bid > 0 and min_bid <= player_gold(m) and min_bid <= mul_bps_safe(value, 8000) and (l.buyout_price == 0 or min_bid < l.buyout_price)
+                }
+            }
+        }
+    })
+    match List.first(bargains) {
+        Ok(l) => {
+            min_bid = Auction.minimum_next_bid(l) ?? (l.start_price + l.min_increment)
+            value = match find_relic(m.relics, l.item_id) {
+                Ok(r) => appraise_relic(r, m.demand).total_value
+                Err(_) => min_bid
+            }
+            "Hint: bid ${l.id.to_str()} ${min_bid.to_str()} on ${l.item_id} (appraised ~${value.to_str()}g; under value)."
+        }
+        Err(_) => hint_list_or_day(m)
+    }
+}
+
+hint_list_or_day : Model -> Str
+hint_list_or_day = |m| {
+    listable = List.first(List.keep_if(m.relics, |r| {
+        ap = appraise_relic(r, m.demand)
+        ask = RocNum.max_u64(10, mul_bps_safe(ap.total_value, 9000))
+        fee = RocNum.max_u64(1, mul_bps_safe(ask, listing_fee_bps))
+        r.owner == player_acct and !r.in_escrow and player_gold(m) >= fee and (ap.demand_bps >= 11000 or player_gold(m) < deed_fee)
+    }))
+    match listable {
+        Ok(r) => {
+            value = appraise_relic(r, m.demand).total_value
+            ask = RocNum.max_u64(10, mul_bps_safe(value, 9000))
+            bo = RocNum.max_u64(ask + 10, mul_bps_safe(value, 13000))
+            "Hint: list ${r.id} ${ask.to_str()} ${bo.to_str()} (appraised ~${value.to_str()}g; sell into demand)."
+        }
+        Err(_) =>
+            if m.day >= season_last_day {
+                "Hint: final day! records for score; next after season ends."
+            } else {
+                "Hint: nextday to shift demand and draw NPC bids."
+            }
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Next Market Day: Demand Shift, NPC Competitive Bids & Auto-Listings
 # ---------------------------------------------------------------------------
 
@@ -1728,8 +1830,8 @@ ensure_merchant_listings = |m| {
             Err(_) => m
             Ok(r) => {
                 ap = appraise_relic(r, m.demand)
-                ask = max_u64(40, mul_bps_safe(ap.total_value, 7500))
-                bo = max_u64(ask + 40, mul_bps_safe(ap.total_value, 13000))
+                ask = RocNum.max_u64(40, mul_bps_safe(ap.total_value, 7500))
+                bo = RocNum.max_u64(ask + 40, mul_bps_safe(ap.total_value, 13000))
                 list_relic_internal(m, r.owner, r.id, ask, bo)
             }
         }
@@ -1814,7 +1916,21 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
+
+goal_line : Model -> Str
+goal_line = |m| {
+    worth = player_net_worth(m)
+    to_go = if worth >= net_worth_goal { 0 } else { net_worth_goal - worth }
+    days_left = if m.day > season_last_day { 0 } else { season_last_day + 1 - m.day }
+    if m.phase != "active" {
+        "Season ${m.phase} | Worth ${worth.to_str()}g/${net_worth_goal.to_str()}g | Score ${score_of(m).to_str()} | [next] seed ${((m.seed + 1) % 1000000).to_str()} bazaar"
+    } else if days_left <= 4 {
+        "DANGER ${days_left.to_str()}d left! Goal ${net_worth_goal.to_str()}g by d${season_last_day.to_str()} | Worth ${worth.to_str()}g (${to_go.to_str()}g to go) | Score ${score_of(m).to_str()}"
+    } else {
+        "Goal ${net_worth_goal.to_str()}g by d${season_last_day.to_str()} | Worth ${worth.to_str()}g (${to_go.to_str()}g to go) | Score ${score_of(m).to_str()} | ${days_left.to_str()}d left"
+    }
+}
 
 header_lines : Model -> List(Str)
 header_lines = |m| {
@@ -1822,6 +1938,7 @@ header_lines = |m| {
     [
         "=== HEIRLOOM BAZAAR === Day ${m.day.to_str()} | Seed ${m.seed.to_str()} | Ledger [${c_tag}]",
         "GLD ${player_gold(m).to_str()} | Escrow ${escrow_gold(m).to_str()} | Fees ${house_gold(m).to_str()} | Worth ${player_net_worth(m).to_str()}g",
+        goal_line(m),
     ]
 }
 
@@ -1866,7 +1983,7 @@ view_main = |m| {
         List.concat(lot_section, [
             "Links: ${total_provenance_links(m.relics).to_str()} | Settled: ${m.lots_settled.to_str()} | Trades: ${m.trades_executed.to_str()} | ${trade_line}",
             "> ${m.notice}",
-            "Cmd: mint|appraise|list|bid|buyout|settle|trade|accept|nextday|help",
+            "[market] [inv] [bid] [list] [trade] [hint] [nextday] [help] [next]",
         ]),
     )
     format_view(lines)
@@ -2012,6 +2129,8 @@ view_help = |m| {
         "  accept                  Lock, confirm & execute trade atomically",
         "  provenance <id>         Show full lineage chain & stats",
         "  deed <id> <tag>         Inscribe deed onto owned relic",
+        "  hint                    Suggest a concrete profitable/safe move",
+        "  next                    After season ends: fresh bazaar, seed+1",
         "  market|inv|chat|say|guild|graph|audit|nextday|seed <n>|records|reset",
     ]))
 }
@@ -2025,6 +2144,7 @@ view_legend = |m| {
         "  Pricing : base + stats * lineage(hops/owners) * deeds * demand",
         "  Trades  : Open -> Locked -> Confirmed -> Executed (bait-safe rev)",
         "  Graph   : id.heirloom-bazaar/v1 triples in 'graph' & 'records'",
+        "  Goal    : 3000g net worth by day 30; 'hint' advises, 'next' reseeds",
         "  Save    : HB1:<seed>:<count>:<tape> canonical deterministic replay",
     ]))
 }
@@ -2079,7 +2199,7 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + min_u64(total_provenance_links(m.relics), 60) * 10
+score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + RocNum.min_u64(total_provenance_links(m.relics), 60) * 10
 
 records : Model -> Str
 records = |m| {
@@ -2156,7 +2276,7 @@ all_lines_ok = |txt| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit, Invariant & Integration Expect Tests (36 tests)
+# Unit, Invariant & Integration Expect Tests (42 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Initial state invariants: conservation, escrow parity, inventory, social guild, seeded lots.
@@ -2554,7 +2674,7 @@ expect {
     ]
     List.all(views, all_lines_ok) and
         layout(s0, 78, 24) == view(s0) and
-        Str.contains(wants(s0), "\"v\":1")
+        Str.starts_with(wants(s0), "{")
 }
 
 # 37. Quarter-test regressions: mint/deed charge fees, expired lots
@@ -2576,4 +2696,64 @@ expect {
 expect {
     s = play(init(0), List.repeat("nextday", 31))
     s.phase == "lost" and Str.contains(update(s, 1, "mint X weapon").notice, "Season over")
+}
+
+# 38. Hint is notice-only (records/day/rng/gold/relics unchanged), is logged
+# for exact snapshot replay, names a valid concrete move, and the main view
+# carries the button row plus live goal/score line within 78 cols.
+expect {
+    s0 = init(0)
+    s1 = update(s0, 1, "hint")
+    s2 = update(s1, 1, "deed r1 glory-2")
+    records(s1) == records(s0) and
+        s1.day == s0.day and
+        s1.rng == s0.rng and
+        player_gold(s1) == player_gold(s0) and
+        List.len(s1.relics) == List.len(s0.relics) and
+        Str.contains(s1.notice, "Hint: deed r1 glory-2") and
+        player_gold(s2) == player_gold(s0) - deed_fee and
+        same_model(restore(snapshot(s1)), s1) and
+        Str.contains(view(s0), "[market] [inv] [bid] [list] [trade] [hint]") and
+        Str.contains(view(s0), "[nextday] [help] [next]") and
+        Str.contains(view(s0), "Goal 3000g by d30") and
+        Str.contains(view(s0), "Score ") and
+        all_lines_ok(view(s1))
+}
+
+# 39. Next after a lost season starts a fresh seed+1 bazaar on a new tape
+# (wrapping past 999999); while active it only explains, logged for replay.
+expect {
+    lost = play(init(41), List.repeat("nextday", 31))
+    fresh = update(lost, 1, "next")
+    wrapped = update({ ..lost, seed: 999999 }, 1, "next")
+    active_next = update(init(41), 1, "next")
+    lost.phase == "lost" and
+        fresh.seed == 42 and
+        fresh.day == 1 and
+        fresh.phase == "active" and
+        List.len(fresh.command_log) == 0 and
+        Str.contains(fresh.notice, "New bazaar! Seed 42") and
+        restore(snapshot(fresh)).seed == 42 and
+        restore(snapshot(fresh)).day == 1 and
+        restore(snapshot(fresh)).phase == "active" and
+        wrapped.seed == 0 and
+        active_next.seed == 41 and
+        active_next.day == 1 and
+        Str.contains(active_next.notice, "still active") and
+        same_model(restore(snapshot(active_next)), active_next)
+}
+
+# 40. Danger warning appears in the final 4 days; terminal view/hint point
+# at 'next' with the coming seed, all within 78 cols.
+expect {
+    danger = play(init(0), List.repeat("nextday", 26))
+    lost = play(init(0), List.repeat("nextday", 31))
+    danger.day == 27 and
+        danger.phase == "active" and
+        Str.contains(view(danger), "DANGER 4d left!") and
+        Str.contains(view(lost), "Season lost") and
+        Str.contains(view(lost), "[next] seed 1 bazaar") and
+        Str.contains(update(lost, 1, "hint").notice, "Hint: next for a fresh bazaar (seed 1)") and
+        all_lines_ok(view(danger)) and
+        all_lines_ok(view(lost))
 }

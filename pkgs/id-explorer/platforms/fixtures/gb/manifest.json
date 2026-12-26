@@ -1,0 +1,66 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "gb/homebrew-beacon",
+    "systemId": "gb",
+    "profileId": "dmg-homebrew",
+    "title": "Homebrew Beacon (DMG)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "78b7f0cf3159d52e51a755544690bdcf0b3c340cb4323e7dcb86275cfa522ce1",
+    "sizeBytes": 65536,
+    "description": "Original clean-room Game Boy (DMG) SM83 homebrew ROM with MBC1 + 8 KiB battery SRAM, framed tile background, controllable OAM DMA sprite, and joypad A-button SRAM counter.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/gb.json",
+    "quirks": {
+      "mapper": "mbc1",
+      "cgbFlag": "0x00",
+      "hasBatterySram": true
+    },
+    "keyMap": {
+      "ArrowRight": "Right",
+      "ArrowLeft": "Left",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "A (toggle sprite & increment SRAM)",
+      "x": "B",
+      "Shift": "Select",
+      "Enter": "Start"
+    },
+    "deepLink": "/try/system/gb/cart/homebrew-beacon/?sha256=78b7f0cf3159"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "gbc/homebrew-prism",
+    "systemId": "gbc",
+    "profileId": "cgb-homebrew",
+    "title": "Homebrew Prism (CGB)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "8b4f0beb2d42b444937f075999914579cd7ea4bd137f233d40b23d3989401978",
+    "sizeBytes": 65536,
+    "description": "Original clean-room Game Boy Color (CGB-only) SM83 homebrew ROM with MBC5 + 32 KiB battery SRAM, RGB555 multi-palette quadrants, VRAM bank 1 tile attributes, controllable OAM DMA sprite, and palette-switching A-button SRAM counter.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/gb.json",
+    "quirks": {
+      "mapper": "mbc5",
+      "cgbFlag": "0xC0",
+      "hasBatterySram": true
+    },
+    "keyMap": {
+      "ArrowRight": "Right",
+      "ArrowLeft": "Left",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "A (cycle RGB palette & increment SRAM)",
+      "x": "B",
+      "Shift": "Select",
+      "Enter": "Start"
+    },
+    "deepLink": "/try/system/gbc/cart/homebrew-prism/?sha256=8b4f0beb2d42"
+  }
+]

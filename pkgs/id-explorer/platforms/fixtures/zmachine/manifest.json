@@ -1,0 +1,48 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zmachine/beacon-z3",
+    "systemId": "zmachine",
+    "profileId": "zmachine-v3-v5-v8",
+    "title": "Beacon Station (v3)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+    "sizeBytes": 1116,
+    "description": "Original clean-room Z-machine v3 interactive fiction fixture with objects, attributes, dictionary tokenization, state branching, and quit.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zmachine.json",
+    "quirks": {
+      "version": 3
+    },
+    "keyMap": {
+      "Enter": "Submit command (look, take, go, quit)"
+    },
+    "deepLink": "/try/system/zmachine/cart/beacon-z3/?sha256=db8c6c64b30b"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zmachine/beacon-z5",
+    "systemId": "zmachine",
+    "profileId": "zmachine-v3-v5-v8",
+    "title": "Beacon Station (v5)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "f592752e5a55d25246f295edd7848562e318e892d4858009842643565ce29bab",
+    "sizeBytes": 1200,
+    "description": "Original clean-room Z-machine v5 interactive fiction fixture exercising v5 object tables, 9-char dictionary encoding, read store variable, and state branching.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zmachine.json",
+    "quirks": {
+      "version": 5
+    },
+    "keyMap": {
+      "Enter": "Submit command (look, take, go, quit)"
+    },
+    "deepLink": "/try/system/zmachine/cart/beacon-z5/?sha256=f592752e5a55"
+  }
+]

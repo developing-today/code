@@ -15,6 +15,12 @@
 # seed, knobs and patient zero always give the same outbreak. The chart
 # under the grid stacks the three compartments over time.
 #
+# Goal: end the outbreak with at least three quarters of the town never
+# infected (WIN, graded S/A/B/C; grades A and S need challenge 7+, the
+# default knobs, so turning the outbreak off cannot farm a top grade).
+# Reset after the run returns to your exact setup for a rematch; Next
+# deals the next seed with the same setup and one knob turned harder.
+#
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
 import rng.Rng
 import lib.RocList
@@ -197,63 +203,184 @@ steer = |m, key| {
         else if key == "a" and x > 0 { m.cursor - 1 }
         else if key == "d" and x + 1 < w { m.cursor + 1 }
         else { missing }
-    if moved == missing { m } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
+    if moved == missing { mark(m, "b") } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
 }
 
 ## Goal: finish with at least three quarters of the town untouched.
 goal : Model -> U64
 goal = |m| List.len(m.people) * 3 / 4
 
+## How hard the knobs make the outbreak; the defaults sum to 7. Grades
+## A and S need at least that, so zeroing transmission (or otherwise
+## softening every knob) wins at most a B instead of farming an S.
+challenge : Model -> U64
+challenge = |m| m.transmission + m.mobility + m.recovery
+
+won : Model -> Bool
+won = |m| m.phase == "ended" and sick_now(m) == 0 and untouched(m) >= goal(m)
+
 grade : Model -> Str
 grade = |m|
     if m.phase != "ended" { "-" }
-    else if untouched(m) * 10 >= List.len(m.people) * 9 { "S" }
-    else if untouched(m) >= goal(m) { "A" }
+    else if sick_now(m) > 0 { "C" }
+    else if untouched(m) * 10 >= List.len(m.people) * 9 and challenge(m) >= 7 { "S" }
+    else if untouched(m) >= goal(m) and challenge(m) >= 7 { "A" }
     else if untouched(m) * 2 >= List.len(m.people) { "B" }
     else { "C" }
 
-## Undo during setup replays the tape without its last key.
+## ---- rejection and hint marks --------------------------------------------------
+##
+## A refused command (or Hint) appends one mark letter to the tape, so the
+## notice it raises is part of the state: snapshots restore it exactly and
+## legacy tapes, which never contain marks, replay unchanged. A new mark
+## replaces a trailing one, and marks never take the tape's last slot,
+## which is reserved so G can always finish a run. Pressing a mark letter
+## directly just shows its advice line.
+## p place patient zero first, l setup locked, f finished, b blocked by
+## the edge, j Next not yet, u nothing to undo, q unknown command,
+## k size already set, h hint.
+
+is_code : U8 -> Bool
+is_code = |b| b == 104 or b == 112 or b == 108 or b == 102 or b == 98 or b == 106 or b == 117 or b == 113 or b == 107
+
+path_len : Model -> U64
+path_len = |m| Str.count_utf8_bytes(m.path)
+
+mark : Model, Str -> Model
+mark = |m, code| {
+    bytes = Str.to_utf8(m.path)
+    last = List.last(bytes) ?? 0
+    if is_code(last) { { ..m, path: "${Str.from_utf8(List.drop_last(bytes, 1)) ?? m.path}${code}" } }
+    else if List.len(bytes) < max_path - 1 { { ..m, path: "${m.path}${code}" } }
+    else { m }
+}
+
+strip_codes : List(U8) -> List(U8)
+strip_codes = |bytes| {
+    last = List.last(bytes) ?? 0
+    if is_code(last) { strip_codes(List.drop_last(bytes, 1)) } else { bytes }
+}
+
+## The tape without any trailing mark: empty means no setup yet, even if
+## a refused command or a hint was the only input so far.
+setup_path : Model -> Str
+setup_path = |m| Str.from_utf8(strip_codes(Str.to_utf8(m.path))) ?? m.path
+
+code_notice : Model -> Str
+code_notice = |m| {
+    last = List.last(Str.to_utf8(m.path)) ?? 0
+    if last == 112 { "Not yet: place patient zero with X before N or G." }
+    else if last == 108 { "Locked: knobs, cursor and patient zero are fixed once ticks start. N steps, G runs, Reset retries your setup." }
+    else if last == 102 { "Finished: Next deals a harder rematch, Reset retries this setup." }
+    else if last == 98 { "Blocked: the cursor is at the edge of town." }
+    else if last == 106 { "Not yet: Next unlocks when the outbreak ends." }
+    else if last == 117 { if m.clock > 0 { "Undo is setup-only. Reset returns to your setup." } else { "Nothing to undo yet." } }
+    else if last == 113 { "Unknown command. Try WASD, X, T, R, M, N, G, V, Hint, Undo, Next or Reset." }
+    else if last == 107 { "Size is set once setup starts. Reset clears setup, then V changes size." }
+    else if last == 104 { hint_text(m) }
+    else { "" }
+}
+
+## Undo during setup replays the tape without its last setup key; a
+## trailing mark is skipped, so Undo after a refusal still undoes setup.
 undo_setup : Model -> Model
-undo_setup = |m|
-    if m.clock != 0 or m.path == "" { m }
+undo_setup = |m| {
+    setup = setup_path(m)
+    if m.clock != 0 or setup == "" { mark(m, "u") }
     else {
-        bytes = List.drop_last(Str.to_utf8(m.path), 1)
+        bytes = List.drop_last(Str.to_utf8(setup), 1)
         match Str.from_utf8(bytes) {
             Ok(shorter) => play(start(m.seed, m.size), shorter)
             Err(_) => m
         }
     }
+}
+
+## The setup part of the tape: everything before the first tick key.
+setup_prefix_bytes : List(U8) -> List(U8)
+setup_prefix_bytes = |bytes| {
+    first = List.first(bytes) ?? 0
+    if first == 0 or first == 110 or first == 103 { [] }
+    else { List.prepend(setup_prefix_bytes(List.drop_first(bytes, 1)), first) }
+}
+
+setup_prefix : Model -> Str
+setup_prefix = |m| Str.from_utf8(strip_codes(setup_prefix_bytes(Str.to_utf8(m.path)))) ?? ""
+
+## Reset clears setup before the run; once ticks have run it returns to
+## the exact setup (knobs, cursor, patient zero) for a rematch instead of
+## dropping it.
+reset_model : Model -> Model
+reset_model = |m| if m.clock == 0 { start(m.seed, m.size) } else { play(start(m.seed, m.size), setup_prefix(m)) }
+
+## Next deals the next seed with the same setup and one knob harder:
+## transmission first, then mobility, then recovery, each capped at its
+## top so the bump never wraps round to easier. The bump is a tape key,
+## so snapshots replay it.
+next_model : Model -> Model
+next_model = |m| {
+    dealt = play(start(m.seed + 1, m.size), setup_prefix(m))
+    if path_len(dealt) >= max_path - 1 { dealt }
+    else if dealt.transmission < 9 { play(dealt, "t") }
+    else if dealt.mobility < 9 { play(dealt, "m") }
+    else if dealt.recovery < 9 { play(dealt, "r") }
+    else { dealt }
+}
+
+## Commands are case-insensitive, so the button-row labels ([Up], [Place],
+## [Step], [Run], [Hint], [Undo], [Next], [Reset]) and the uppercase keys
+## in the hint line are accepted exactly as written.
+lower : Str -> Str
+lower = |text| Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) ?? text
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
+    lowered = lower(raw_key)
     key =
-        if raw_key == "up" or raw_key == "^" { "w" }
-        else if raw_key == "down" or raw_key == "v" and m.path != "" { "s" }
-        else if raw_key == "left" or raw_key == "<" { "a" }
-        else if raw_key == "right" or raw_key == ">" { "d" }
-        else if raw_key == "place" or raw_key == "enter" or raw_key == "space" { "x" }
-        else if raw_key == "step" { "n" }
-        else if raw_key == "run" { "g" }
-        else { raw_key }
-    if key == "reset" { start(m.seed, m.size) }
-    else if key == "next" and m.phase == "ended" { start(m.seed + 1, m.size) }
+        if lowered == "up" or lowered == "^" or lowered == "north" { "w" }
+        else if lowered == "down" or lowered == "south" { "s" }
+        else if lowered == "v" and setup_path(m) != "" { "s" }
+        else if lowered == "left" or lowered == "<" or lowered == "west" { "a" }
+        else if lowered == "right" or lowered == ">" or lowered == "east" { "d" }
+        else if lowered == "place" or lowered == "enter" or lowered == "space" or lowered == "infect" { "x" }
+        else if lowered == "step" or lowered == "tick" { "n" }
+        else if lowered == "run" or lowered == "go" { "g" }
+        else if lowered == "transmission" { "t" }
+        else if lowered == "recovery" { "r" }
+        else if lowered == "mobility" { "m" }
+        else if lowered == "help" or lowered == "?" { "hint" }
+        else if lowered == "restart" { "reset" }
+        else if lowered == "rematch" { "next" }
+        else { lowered }
+    if key == "reset" { reset_model(m) }
+    else if key == "next" { if m.phase == "ended" { next_model(m) } else { mark(m, "j") } }
     else if key == "undo" or key == "z" { undo_setup(m) }
-    else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
+    else if key == "hint" or key == "h" { mark(m, "h") }
+    else if key == "p" or key == "l" or key == "f" or key == "b" or key == "j" or key == "u" or key == "q" or key == "k" { mark(m, key) }
+    else if m.phase != "in_progress" { mark(m, "f") }
     else if key == "n" or key == "g" {
-        if sick_now(m) == 0 { m } else { advance({ ..m, path: "${m.path}${key}" }, if key == "n" { 1 } else { tick_cap }) }
+        if sick_now(m) == 0 { mark(m, "p") }
+        else if key == "n" and path_len(m) >= max_path - 1 { m }
+        else if key == "g" and path_len(m) >= max_path { m }
+        else { advance({ ..m, path: "${m.path}${key}" }, if key == "n" { 1 } else { tick_cap }) }
     }
-    else if m.clock != 0 { m }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.size % 3) }
-    else if key == "x" { infect(m) }
-    else if key == "t" { { ..m, transmission: (m.transmission + 1) % 10, path: "${m.path}t" } }
-    else if key == "r" { { ..m, recovery: m.recovery % 9 + 1, path: "${m.path}r" } }
-    else if key == "m" { { ..m, mobility: (m.mobility + 1) % 10, path: "${m.path}m" } }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
-    else { m }
+    else if m.clock != 0 { mark(m, "l") }
+    else if key == "v" or key == "size" {
+        if setup_path(m) == "" { start(m.seed, 1 + m.size % 3) } else { mark(m, "k") }
+    }
+    else if key == "x" or key == "t" or key == "r" or key == "m" or key == "w" or key == "a" or key == "s" or key == "d" {
+        if path_len(m) >= max_path - 1 { m }
+        else if key == "x" { infect(m) }
+        else if key == "t" { { ..m, transmission: (m.transmission + 1) % 10, path: "${m.path}t" } }
+        else if key == "r" { { ..m, recovery: m.recovery % 9 + 1, path: "${m.path}r" } }
+        else if key == "m" { { ..m, mobility: (m.mobility + 1) % 10, path: "${m.path}m" } }
+        else { steer(m, key) }
+    }
+    else { mark(m, "q") }
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 peak : Model -> U64
 peak = |m| List.fold(m.history, 0, |most, h| if h.sick > most { h.sick } else { most })
@@ -274,9 +401,9 @@ size_name = |m| if m.size == 1 { "Small" } else if m.size == 2 { "Medium" } else
 glyph : Model, U64 -> Str
 glyph = |m, c| {
     p = person_at(m.people, c)
-    mark = if c == m.cursor and m.clock == 0 { ">" } else { " " }
+    prefix = if c == m.cursor and m.clock == 0 { ">" } else { " " }
     shown = if p.status == infected { "*" } else if p.status == recovered { "." } else { "o" }
-    "${mark}${shown}"
+    "${prefix}${shown}"
 }
 
 board : Model -> Str
@@ -317,26 +444,46 @@ chart = |m| {
     Str.join_with(List.map(RocList.indices(chart_rows), |row| "|${Str.join_with(List.map(columns, |count| cell(people, count, row)), "")}|"), "\n")
 }
 
+hint_text : Model -> Str
+hint_text = |m|
+    if won(m) { "Hint: Next deals the next seed with one knob harder; Reset retries this setup." }
+    else if m.phase == "ended" { "Hint: Reset retries this setup. A corner patient zero, lower transmission or mobility (cycle T or M round), or shorter recovery (cycle R round) spreads slower." }
+    else if m.clock > 0 { "Hint: setup is locked now. N steps a tick, G runs to the end; watch untouched against the goal." }
+    else if sick_now(m) == 0 { "Hint: a corner patient zero spreads slower than a central one. Challenge 7 or more is needed for grade A or S." }
+    else if challenge(m) < 7 { "Hint: challenge below 7 caps the grade at B. Raise transmission, mobility or recovery, then N or G." }
+    else { "Hint: N steps a tick or G runs it. Undo takes back the last setup key; Reset clears setup." }
+
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
-notice = |m|
-    if m.phase == "ended" and sick_now(m) > 0 { "Called off at tick ${m.clock.to_str()}. Reset to try again." }
-    else if m.phase == "ended" { "Over after ${m.clock.to_str()} ticks. ${untouched(m).to_str()} were never infected." }
+notice = |m| {
+    coded = code_notice(m)
+    if coded != "" { coded }
+    else if m.phase == "in_progress" and path_len(m) >= max_path { "Tape full. Reset returns to your setup." }
+    else if m.phase == "in_progress" and path_len(m) >= max_path - 1 { "Tape nearly full: G runs to the end, or Undo and Reset free setup room." }
+    else if m.phase == "ended" and sick_now(m) > 0 { "LOSE - called off at tick ${m.clock.to_str()}. Next deals a harder rematch, Reset retries this setup." }
+    else if won(m) { "WIN - over after ${m.clock.to_str()} ticks. ${untouched(m).to_str()} were never infected, goal ${goal(m).to_str()}.${if challenge(m) < 7 { " Grade capped at B below challenge 7." } else { "" }} Next is harder." }
+    else if m.phase == "ended" { "LOSE - over after ${m.clock.to_str()} ticks. ${untouched(m).to_str()} were never infected, short of goal ${goal(m).to_str()}. Reset retries this setup." }
     else if m.clock > 0 { "N steps a tick, G runs to the end." }
     else if sick_now(m) == 0 { "Move with WASD and press X to place patient zero." }
     else { "Set the knobs, then N steps a tick or G runs the outbreak." }
+}
 
 view : Model -> Str
 view = |m| {
     now = tally(m.people)
     knobs = "Transmission ${(m.transmission * 10).to_str()}%  Recovery ${m.recovery.to_str()} ticks  Mobility ${(m.mobility * 10).to_str()}%"
     status = "S ${untouched(m).to_str()}  I ${now.sick.to_str()}  R ${now.immune.to_str()}  Peak ${peak(m).to_str()}"
-    hint =
-        if m.phase != "in_progress" { "Reset to try again" }
-        else if m.clock > 0 { "N step  G run" }
-        else if m.path == "" { "WASD move  X patient zero  T R M knobs  N step  G run  V size" }
-        else { "WASD move  X patient zero  T R M knobs  N step  G run" }
-    "EPIDEMIC GRID  ${size_name(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${chart(m)}\n${status}\n${notice(m)}\n${hint}\nGoal: keep ${goal(m).to_str()}+ untouched  Grade ${grade(m)}${if sick_now(m) * 4 > List.len(m.people) { "  DANGER: outbreak out of control" } else { "" }}\n[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]"
+    controls =
+        if m.phase != "in_progress" { "Next harder rematch  Reset retry setup  Hint advice" }
+        else if m.clock > 0 { "N step  G run  Reset retry setup  Hint advice" }
+        else if setup_path(m) == "" { "WASD move  X patient zero  T R M knobs  N step  G run  V size  Undo  Hint" }
+        else { "WASD move  X patient zero  T R M knobs  N step  G run  Undo  Hint" }
+    danger =
+        if m.phase == "in_progress" and sick_now(m) * 4 > List.len(m.people) { "  DANGER: outbreak out of control" }
+        else if m.phase == "in_progress" and m.clock > 0 and untouched(m) < goal(m) { "  DANGER: goal out of reach" }
+        else { "" }
+    outcome = if won(m) { "  WIN" } else if m.phase == "ended" { "  LOSE" } else { "" }
+    "EPIDEMIC GRID  ${size_name(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${chart(m)}\n${status}\n${notice(m)}\n${controls}\nGoal: keep ${goal(m).to_str()}+ untouched  Grade ${grade(m)}  Challenge ${challenge(m).to_str()} (7+ for A/S)${outcome}${danger}\n${hint_text(m)}\n[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Hint] [Undo] [Next] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -346,7 +493,7 @@ records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
     result = "{\"app_id\":\"epidemic-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Epidemic Grid ${m.phase} on ${size_name(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"goal\":${goal(m).to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"goal\":${goal(m).to_str()},\"grade\":\"${grade(m)}\",\"win\":${if won(m) { "true" } else { "false" }},\"challenge\":${challenge(m).to_str()},\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -372,7 +519,7 @@ expect {
     out.phase == "ended" and out.clock == 20 and untouched(out) == 110 and tally(out.people).immune == 50 and peak(out) == 14
     and points(out) == 1100 and out.rng == 631271176 and restore(snapshot(out)) == out
 }
-expect Str.contains(view(play(init(0), "xg")), "\n|        .............|\n|                .....|\n|                     |\n|                     |\n|                     |\n|#################### |\nS 110  I 0  R 50  Peak 14\nOver after 20 ticks. 110 were never infected.\n")
+expect Str.contains(view(play(init(0), "xg")), "\n|        .............|\n|                .....|\n|                     |\n|                     |\n|                     |\n|#################### |\nS 110  I 0  R 50  Peak 14\nLOSE - over after 20 ticks. 110 were never infected, short of goal 120. Reset retries this setup.\n")
 expect {
     five = play(init(0), "xnnnnn")
     five.clock == 5 and tally(five.people) == { sick: 11, immune: 3 } and five.phase == "in_progress" and five.rng == 1491754107
@@ -391,13 +538,13 @@ expect {
     wild.transmission == 9 and wild.recovery == 9 and wild.mobility == 0 and untouched(wild) == 0 and peak(wild) == 143 and wild.clock == 22
     and Str.contains(view(wild), "\n|            ...........|\n|         #####.........|\n|       ########........|\n|      ##########.......|\n|     #############.....|\n|######################.|\n")
 }
-expect play(init(0), "n") == init(0) and play(init(0), "g") == init(0) and play(init(0), "xnx").path == "xn" and play(init(0), "xnt").transmission == 2
-expect play(init(0), "xg").phase == "ended" and update(play(init(0), "xg"), 1, "x") == play(init(0), "xg") and update(play(init(0), "xg"), 1, "reset") == init(0)
+expect play(init(0), "n").path == "p" and play(init(0), "g").path == "p" and play(init(0), "xnx").path == "xnl" and play(init(0), "xnt").transmission == 2
+expect play(init(0), "xg").phase == "ended" and update(play(init(0), "xg"), 1, "x").path == "xgf" and update(play(init(0), "xg"), 1, "reset") == play(init(0), "x")
 expect play(init(0), "v").size == 3 and play(init(0), "tv").size == 2 and play(init(0), "vvv") == init(0) and init(95) == init(5)
-expect play(init(0), "wwwwwwwwww").cursor == 8 and play(init(0), "wwwwwwwwww").path == "wwwww" and play(init(0), "ddddddddddd").cursor == 95
+expect play(init(0), "wwwwwwwwww").cursor == 8 and play(init(0), "wwwwwwwwww").path == "wwwwwb" and play(init(0), "ddddddddddd").cursor == 95 and play(init(0), "ddddddddddd").path == "dddddddb"
 expect Str.contains(view(init(0)), "EPIDEMIC GRID  Medium  tick 0  0 pts\nTransmission 20%  Recovery 3 ticks  Mobility 20%\n o o o")
 expect Str.contains(view(init(0)), "S 160  I 0  R 0  Peak 0\nMove with WASD and press X to place patient zero.\nWASD move  X patient zero  T R M knobs  N step  G run  V size")
-expect restore(snapshot(play(start(3, 1), "axtnn"))) == play(start(3, 1), "axtnn") and restore("${snapshot(play(init(0), "ax"))}q") == init(0)
+expect restore(snapshot(play(start(3, 1), "axtnn"))) == play(start(3, 1), "axtnn") and restore("${snapshot(play(init(0), "ax"))}1") == init(0)
 expect restore("EG1104") == init(0) and restore("EG1002") == init(0) and restore("EG1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), "xg")), "\"outcome\":\"ended\"") and Str.contains(records(play(init(0), "xg")), "\"p1\":1100")
 
@@ -406,8 +553,56 @@ expect {
     done = play(init(0), "xg")
     goal(init(0)) == 120 and grade(done) == "B"
     and update(play(init(0), "ax"), 1, "undo") == play(init(0), "a")
-    and update(done, 1, "next") == start(1, 2)
+    and update(done, 1, "next") == play(start(1, 2), "xt")
     and update(init(0), 1, "down").cursor == init(0).cursor + 16
     and update(init(0), 1, "place") == play(init(0), "x")
     and Str.contains(view(init(0)), "[Place]") and Str.contains(records(done), "\"grade\":\"B\"")
+}
+
+# Lane WG: WIN/LOSE to completion, grade cap, case/button aliases,
+# rejection marks, setup-preserving reset and escalating next.
+expect {
+    lost = play(init(0), "xg")
+    won_game = play(start(4, 3), "xg")
+    lost.phase == "ended" and Str.contains(records(lost), "\"win\":false") and grade(lost) == "B" and Str.contains(view(lost), "LOSE")
+    and won_game.phase == "ended" and won(won_game) and untouched(won_game) == 185 and goal(won_game) == 180
+    and grade(won_game) == "A" and Str.contains(view(won_game), "WIN") and Str.contains(records(won_game), "\"win\":true")
+    and restore(snapshot(won_game)) == won_game
+}
+expect {
+    easy = play(init(0), "ttttttttxg")
+    easy.transmission == 0 and easy.clock == 3 and untouched(easy) == 159 and won(easy)
+    and challenge(easy) == 5 and grade(easy) == "B" and Str.contains(view(easy), "Grade capped at B")
+}
+expect {
+    update(init(0), 1, "X") == play(init(0), "x")
+    and update(init(0), 1, "Up").cursor == init(0).cursor - 16
+    and update(init(0), 1, "Place") == play(init(0), "x")
+    and update(play(init(0), "x"), 1, "STEP").clock == 1
+    and update(play(init(0), "x"), 1, "Run") == play(init(0), "xg")
+    and update(init(0), 1, "Hint").path == "h" and Str.contains(view(update(init(0), 1, "Hint")), "Hint:")
+    and Str.contains(view(init(0)), "[Hint] [Undo] [Next] [Reset]")
+    and restore(snapshot(update(init(0), 1, "hint"))) == update(init(0), 1, "hint")
+}
+expect {
+    refused = update(init(0), 1, "n")
+    refused.path == "p" and Str.contains(view(refused), "place patient zero with X")
+    and restore(snapshot(refused)) == refused
+    and update(play(init(0), "xn"), 1, "t").path == "xnl"
+    and update(init(0), 1, "Next").path == "j"
+    and update(init(0), 1, "Undo").path == "u"
+    and update(init(0), 1, "bogus").path == "q"
+    and update(play(init(0), "x"), 1, "size").path == "xk"
+    and update(refused, 1, "v").size == 3
+    and update(play(init(0), "x"), 1, "V").cursor == init(0).cursor + 16
+    and update(update(play(init(0), "a"), 1, "n"), 1, "undo") == init(0)
+    and update(play(init(0), "xn"), 1, "undo").path == "xnu"
+}
+expect {
+    done = play(init(0), "xg")
+    harder = update(done, 1, "Next")
+    update(done, 1, "Reset") == play(init(0), "x")
+    and update(play(init(0), "ax"), 1, "reset") == init(0)
+    and harder == play(start(1, 2), "xt") and harder.seed == 1 and harder.transmission == 3
+    and sick_now(harder) == 1 and challenge(harder) == 8 and restore(snapshot(harder)) == harder
 }

@@ -1,7 +1,12 @@
+import lib.RocText
 import lib.RocJson
 
 # The barge crosses the dock one row behind its tug. The two channels
 # share a clock and a course. Neither skipper sees the other's new state.
+# Level (0..3) escalates only through a win; course (0..4) is picked by
+# the seed and rotates on every level-up, so no single memorised line
+# survives. Junk input sets the notice; snapshots carry it as a
+# trailing "!" so every reachable state round-trips exactly.
 Tug : {
     bow : U64,
     stern : U64,
@@ -11,7 +16,7 @@ Tug : {
     bursts : U64,
     helm : U8,
 }
-Model : { a : Tug, b : Tug, tape : List(U8) }
+Model : { a : Tug, b : Tug, tape : List(U8), level : U64, course : U64, notice : Str }
 
 Game := {}.{
     State : Model
@@ -32,8 +37,15 @@ Game := {}.{
 moored : Tug
 moored = { bow: 2, stern: 2, distance: 0, hits: 0, snag: "", bursts: 2, helm: 64 }
 
+# The top level starts each crew with a single burst.
+tug_for : U64 -> Tug
+tug_for = |level| { ..moored, bursts: if level >= 3 { 1 } else { 2 } }
+
+launched_for : U64 -> Tug
+launched_for = |level| { ..tug_for(level), helm: 65 }
+
 init : U64 -> Model
-init = |_seed| { a: moored, b: moored, tape: [] }
+init = |seed| { a: moored, b: moored, tape: [], level: 0, course: seed % 5, notice: "" }
 
 over : Model -> Bool
 over = |m| m.a.distance == 14 or m.b.distance == 14
@@ -53,8 +65,16 @@ pile = |row, col|
     else if col == 3 { row == 2 or row == 7 }
     else { row == 5 or row == 8 or row == 10 }
 
+# Each course rotates the pile field by one lane, so the seed (and
+# every level-up) deals a genuinely different channel to steer.
+pile_at : U64, U64, U64 -> Bool
+pile_at = |course, row, col| pile(row, (col + course) % 5)
+
 # Helm '@' is moored. A/B/C are straight/left/right, D/E/F use
 # the winch, G/H/I use a burst. A command only lasts one move.
+# Pressing the queued turn, winch or burst again toggles it back
+# off, so a repeated key is an undo instead of a dead press; the
+# straight key still cancels the whole queued command.
 valid : Tug, U8 -> Bool
 valid = |boat, code| code >= 65 and code <= 73 and (code < 71 or boat.bursts > 0)
 
@@ -63,10 +83,14 @@ steer = |boat, key| {
     mode = boat.helm - ((boat.helm - 65) % 3)
     turn = boat.helm - mode
     code =
-        if key == "a" or key == "j" { mode + 1 }
-        else if key == "d" or key == "l" { mode + 2 }
-        else if key == "s" or key == "k" { 68 + turn }
-        else if key == "x" or key == "m" { if boat.bursts > 0 { 71 + turn } else { boat.helm } }
+        if key == "a" or key == "j" { if turn == 1 { mode } else { mode + 1 } }
+        else if key == "d" or key == "l" { if turn == 2 { mode } else { mode + 2 } }
+        else if key == "s" or key == "k" { if mode == 68 { 65 + turn } else { 68 + turn } }
+        else if key == "x" or key == "m" {
+            if mode == 71 { 65 + turn }
+            else if boat.bursts > 0 { 71 + turn }
+            else { boat.helm }
+        }
         else { 65 }
     { ..boat, helm: code }
 }
@@ -77,8 +101,8 @@ steer = |boat, key| {
 inside : U64 -> U64
 inside = |target| if target == 0 { 0 } else if target > 5 { 4 } else { target - 1 }
 
-advance : Tug, U8, Bool -> Tug
-advance = |boat, turn, winch| {
+advance : U64, Tug, U8, Bool -> Tug
+advance = |course, boat, turn, winch| {
     left = turn == 1
     right = turn == 2
     front = if left { boat.bow } else if right { boat.bow + 2 } else { boat.bow + 1 }
@@ -92,8 +116,8 @@ advance = |boat, turn, winch| {
     stern = inside(rear)
     distance = boat.distance + 1
     # A pile already knocked down by the tug can't foul its own tow.
-    hull_hit = front == 0 or front == 6 or pile(distance + 1, bow)
-    tow_hit = rear == 0 or rear == 6 or (stern != boat.bow and pile(distance, stern))
+    hull_hit = front == 0 or front == 6 or pile_at(course, distance + 1, bow)
+    tow_hit = rear == 0 or rear == 6 or (stern != boat.bow and pile_at(course, distance, stern))
     snag = if hull_hit { "hull" } else if tow_hit { "tow" } else { "" }
     {
         ..boat,
@@ -105,17 +129,20 @@ advance = |boat, turn, winch| {
     }
 }
 
-sail : Tug, U8 -> Tug
-sail = |boat, code|
+# A burst is only spent when its second step actually happens:
+# bursting into a snag, or into the dock row itself, keeps the
+# burst in hand instead of silently wasting it.
+sail : U64, Tug, U8 -> Tug
+sail = |course, boat, code|
     if boat.snag != "" {
         { ..boat, snag: "", helm: code }
     } else {
         burst = code >= 71
-        bursts = if burst { boat.bursts - 1 } else { boat.bursts }
-        ready = { ..boat, helm: 65, bursts: bursts }
-        first = advance(ready, (code - 65) % 3, code >= 68 and code < 71)
+        ready = { ..boat, helm: 65 }
+        first = advance(course, ready, (code - 65) % 3, code >= 68 and code < 71)
         if burst and first.snag == "" and first.distance < 14 {
-            advance(first, 0, Bool.False)
+            second = advance(course, first, 0, Bool.False)
+            { ..second, bursts: boat.bursts - 1 }
         } else {
             first
         }
@@ -127,8 +154,9 @@ race = |m, a, b|
         m
     } else {
         {
-            a: sail(m.a, a),
-            b: sail(m.b, b),
+            ..m,
+            a: sail(m.course, m.a, a),
+            b: sail(m.course, m.b, b),
             tape: List.append(List.append(m.tape, a), b),
         }
     }
@@ -152,99 +180,325 @@ clock = |key|
 # Solo arcade mode: C launches against the CPU tug. Helm 64 ('@', moored)
 # on B is the CPU sentinel: each tick the CPU searches every helm code,
 # sails it in simulation, and picks the one that gains the most distance
-# with the fewest new snags (bursting only when trailing A). The chosen
-# code enters the tape like any human command, so replays stay canonical.
-cpu_score : Tug, U8 -> U64
-cpu_score = |boat, code| {
-    next = sail(boat, code)
+# with the fewest new snags (bursting only when trailing A; from level 1
+# it bursts when trailing by just one row). A snag costs more than the
+# extra row a snagging burst gains, so it never bursts into a piling on
+# purpose. The chosen code enters the tape like any human command, so
+# replays stay canonical.
+cpu_score : U64, Tug, U8 -> U64
+cpu_score = |course, boat, code| {
+    next = sail(course, boat, code)
     gained = next.distance - boat.distance
     snagged = if next.snag == "" { 0 } else { 1 }
-    gained * 10 + (1 - snagged) * 5
+    20 + gained * 10 - snagged * 12
 }
 
 cpu_code : Model -> U8
 cpu_code = |m| {
-    codes = if m.b.distance + 2 <= m.a.distance and m.b.bursts > 0 {
+    trailing = if m.level == 0 { 2 } else { 1 }
+    codes = if m.b.distance + trailing <= m.a.distance and m.b.bursts > 0 {
         [65, 66, 67, 68, 69, 70, 71, 72, 73]
     } else {
         [65, 66, 67, 68, 69, 70]
     }
     List.fold(codes, 65, |best, code|
-        if valid(m.b, code) and cpu_score(m.b, code) > cpu_score(m.b, best) { code } else { best })
+        if valid(m.b, code) and cpu_score(m.course, m.b, code) > cpu_score(m.course, m.b, best) { code } else { best })
 }
+
+# Every input path lands here: single keys, the declared button
+# row in the view, and typed text commands all share this door.
+# Canon lowercases and drops spaces/tabs, so " SOLO ", "Left" and
+# "a left" mean the same as "solo", "left" and "a-left".
+canon : Str -> Str
+canon = |key| {
+    bytes = List.keep_if(Str.to_utf8(key), |byte| byte != 32 and byte != 9)
+    lowered = List.map(bytes, |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte })
+    match Str.from_utf8(lowered) {
+        Ok(text) => text
+        Err(_) => key
+    }
+}
+
+is_reset : Str -> Bool
+is_reset = |cmd| cmd == "reset" or cmd == "rematch" or cmd == "restart" or cmd == "again"
+
+is_solo : Str -> Bool
+is_solo = |cmd|
+    cmd == "c" or cmd == "solo" or cmd == "cpu" or cmd == "1p" or cmd == "one" or cmd == "single"
+
+is_launch : Str -> Bool
+is_launch = |cmd|
+    cmd == "w" or cmd == "i" or cmd == "launch" or cmd == "start" or cmd == "2p" or
+    cmd == "two" or cmd == "versus" or cmd == "vs" or cmd == "multiplayer" or cmd == "race"
+
+# Word commands steer A; B takes the same words with a b- prefix,
+# so two skippers sharing one text box never fight over "left".
+a_letter : Str -> Str
+a_letter = |cmd|
+    if cmd == "w" or cmd == "straight" or cmd == "ahead" or cmd == "forward" or cmd == "up" or
+        cmd == "arrowup" or cmd == "a-straight" or cmd == "astraight" { "w" }
+    else if cmd == "a" or cmd == "left" or cmd == "arrowleft" or cmd == "a-left" or cmd == "aleft" { "a" }
+    else if cmd == "d" or cmd == "right" or cmd == "arrowright" or cmd == "a-right" or cmd == "aright" { "d" }
+    else if cmd == "s" or cmd == "winch" or cmd == "a-winch" or cmd == "awinch" { "s" }
+    else if cmd == "x" or cmd == "burst" or cmd == "boost" or cmd == "dash" or
+        cmd == "a-burst" or cmd == "aburst" { "x" }
+    else { "" }
+
+b_letter : Str -> Str
+b_letter = |cmd|
+    if cmd == "i" or cmd == "b-straight" or cmd == "bstraight" { "i" }
+    else if cmd == "j" or cmd == "b-left" or cmd == "bleft" { "j" }
+    else if cmd == "l" or cmd == "b-right" or cmd == "bright" { "l" }
+    else if cmd == "k" or cmd == "b-winch" or cmd == "bwinch" { "k" }
+    else if cmd == "m" or cmd == "b-burst" or cmd == "bburst" { "m" }
+    else { "" }
+
+# Level-up is earned, never farmed: next only opens after a finish
+# the player actually docked in (any two-player finish counts, since
+# a crew docked), and never past the top level. Losing, resetting or
+# rematching keeps the current level and course.
+next_open : Model -> Bool
+next_open = |m|
+    over(m) and m.level < 3 and (m.b.helm != 64 or m.a.distance == 14)
+
+# Junk, extra arguments and commands that do nothing in this state
+# are loud: an ERROR notice, and zero change to the race itself.
+# This is the only notice real play can show, so one snapshot bit
+# (the trailing "!") is enough for restore to reproduce it.
+error_notice : Str
+error_notice = "ERROR: unknown or unavailable command here - use the Buttons row; nothing changed."
+
+bad : Model -> Model
+bad = |m| { ..m, notice: error_notice }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(0) }
-    else if over(m) or List.len(Str.to_utf8(key)) > 512 { m }
-    else if m.a.helm == 64 {
-        if key == "w" or key == "i" {
-            launched = { ..moored, helm: 65 }
-            { ..m, a: launched, b: launched }
-        } else if key == "c" {
-            { ..m, a: { ..moored, helm: 65 }, b: moored }
-        } else { m }
-    } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
-        { ..m, a: steer(m.a, key) }
-    } else if (key == "i" or key == "j" or key == "k" or key == "l" or key == "m") and m.b.helm != 64 {
-        { ..m, b: steer(m.b, key) }
-    } else if clock(key) {
-        if m.b.helm == 64 {
-            next = race(m, m.a.helm, cpu_code(m))
-            { ..next, b: { ..next.b, helm: 64 } }
-        } else {
-            race(m, m.a.helm, m.b.helm)
-        }
-    } else { m }
+    if List.len(Str.to_utf8(key)) > 512 { bad(m) }
+    else {
+        cmd = canon(key)
+        if is_reset(cmd) {
+            # Re-moor at the same level and course: reset can neither
+            # reroll the seed's channel nor drop back to an easy level.
+            { ..m, a: tug_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+        } else if over(m) {
+            # The finish line is not a dead end: solo/launch (or
+            # w/i/c) start the rematch directly, next levels up.
+            if is_solo(cmd) {
+                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+            } else if is_launch(cmd) {
+                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+            } else if cmd == "next" and next_open(m) {
+                harder = m.level + 1
+                rival = if m.b.helm == 64 { tug_for(harder) } else { launched_for(harder) }
+                {
+                    ..m,
+                    a: launched_for(harder),
+                    b: rival,
+                    tape: [],
+                    level: harder,
+                    course: (m.course + 1) % 5,
+                    notice: "",
+                }
+            } else { bad(m) }
+        } else if m.a.helm == 64 {
+            if is_launch(cmd) {
+                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+            } else if is_solo(cmd) {
+                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+            } else { bad(m) }
+        } else if a_letter(cmd) != "" {
+            if a_letter(cmd) == "x" and m.a.bursts == 0 { bad(m) }
+            else { { ..m, a: steer(m.a, a_letter(cmd)), notice: "" } }
+        } else if m.b.helm != 64 and b_letter(cmd) != "" {
+            if b_letter(cmd) == "m" and m.b.bursts == 0 { bad(m) }
+            else { { ..m, b: steer(m.b, b_letter(cmd)), notice: "" } }
+        } else if clock(cmd) {
+            if m.b.helm == 64 {
+                raced = race(m, m.a.helm, cpu_code(m))
+                { ..raced, b: { ..raced.b, helm: 64 }, notice: "" }
+            } else {
+                raced2 = race(m, m.a.helm, m.b.helm)
+                { ..raced2, notice: "" }
+            }
+        } else { bad(m) }
+    }
 
-channel : Tug, Str, Str, U64 -> Str
-channel = |boat, tug, tow, row| {
+channel : U64, Tug, Str, Str, U64 -> Str
+channel = |course, boat, tug, tow, row| {
     cells = List.map([0, 1, 2, 3, 4], |col|
         if row == boat.distance + 1 and col == boat.bow { tug }
         else if row == boat.distance and col == boat.stern { tow }
         else if row >= 14 { "=" }
-        else if pile(row, col) { "#" }
+        else if pile_at(course, row, col) { "#" }
         else { "." })
     water = Str.join_with(cells, " ")
     "| ${water} |"
 }
 
-panel : Tug, Str -> Str
-panel = |boat, name| {
-    turn = boat.helm % 3
-    heading = if boat.helm == 64 { "-" } else if turn == 0 { "<" } else if turn == 1 { ">" } else { "^" }
-    mode = if boat.helm >= 71 { "+" } else if boat.helm >= 68 { "~" } else { " " }
-    notice = if boat.snag == "" { "    " } else if boat.snag == "tow" { "tow " } else { boat.snag }
-    "${name} ${heading}${mode} x${boat.bursts.to_str()} ${notice}"
-}
-
 elapsed : Model -> U64
 elapsed = |m| List.len(m.tape) / 2
+
+# Score is derived, never stored, so D1 snapshots stay canonical:
+# 100 a row, 5 a burst still in hand, -80 a snag, and a docking
+# bonus that shrinks 10 a tick. A burst in hand is worth less than
+# the tick it would have saved, so dawdling cleanly to the dock
+# can never outscore the fastest clean run.
+score : Model, Tug -> U64
+score = |m, boat| {
+    gross = boat.distance * 100 + boat.bursts * 5
+    penalty = boat.hits * 80
+    base = if gross > penalty { gross - penalty } else { 0 }
+    bonus =
+        if boat.distance == 14 and elapsed(m) < 50 { 500 - elapsed(m) * 10 }
+        else { 0 }
+    base + bonus
+}
+
+# S is reserved for the fastest clean docking; every band down to
+# F is reachable, including in a loss, and the finish always shows it.
+grade : U64 -> Str
+grade = |points|
+    if points >= 1776 { "S" }
+    else if points >= 1700 { "A" }
+    else if points >= 1550 { "B" }
+    else if points >= 1200 { "C" }
+    else if points >= 800 { "D" }
+    else if points >= 400 { "E" }
+    else { "F" }
+
+# The tide quickens as the leader nears the dock: the clock the
+# host is asked for drops 600 -> 480 -> 360ms, so the endgame is
+# steered under real time pressure instead of at parade pace.
+# Each level shaves another 60ms off, down to a 240ms floor.
+interval : Model -> U64
+interval = |m| {
+    leader = if m.a.distance > m.b.distance { m.a.distance } else { m.b.distance }
+    base = if leader >= 10 { 360 } else if leader >= 5 { 480 } else { 600 }
+    pace = base - m.level * 60
+    if pace < 240 { 240 } else { pace }
+}
+
+panel : Model, Tug, Str -> Str
+panel = |m, boat, name| {
+    turn = boat.helm % 3
+    heading =
+        if boat.helm == 64 { if m.a.helm == 64 { "-" } else { "cpu" } }
+        else if turn == 0 { "<" }
+        else if turn == 1 { ">" }
+        else { "^" }
+    mode = if boat.helm >= 71 { "+" } else if boat.helm >= 68 { "~" } else { "" }
+    notice = if boat.snag == "" { "" } else { " ${boat.snag}!" }
+    dist = boat.distance.to_str()
+    bursts = boat.bursts.to_str()
+    points = score(m, boat).to_str()
+    "${name} ${heading}${mode} ${dist}/14 x${bursts} ${points}${notice}"
+}
+
+# Declared button row for the default-controls deck: one verbatim
+# Buttons: row, every bracketed label a command update accepts in
+# exactly this state, and nothing offered that would do nothing
+# (no burst button with no bursts, no next button after a loss).
+buttons : Model -> Str
+buttons = |m| {
+    burst_a = if m.a.bursts > 0 { " [burst]" } else { "" }
+    burst_2p_a = if m.a.bursts > 0 { " [a-burst]" } else { "" }
+    burst_2p_b = if m.b.bursts > 0 { " [b-burst]" } else { "" }
+    next_btn = if next_open(m) { " [next]" } else { "" }
+    if over(m) { "Buttons: [reset] [solo] [launch]${next_btn}" }
+    else if m.a.helm == 64 { "Buttons: [solo] [launch]" }
+    else if m.b.helm == 64 { "Buttons: [left] [right] [straight] [winch]${burst_a} [reset]" }
+    else {
+        "Buttons: [a-left] [a-right] [a-straight] [a-winch]${burst_2p_a} [b-left] [b-right] [b-straight] [b-winch]${burst_2p_b} [reset]"
+    }
+}
+
+status : Model -> Str
+status = |m| {
+    solo = m.b.helm == 64
+    a_points = score(m, m.a)
+    b_points = score(m, m.b)
+    if over(m) {
+        again = if next_open(m) {
+            "Type next for a harder level, solo/launch to rematch, reset to re-moor."
+        } else {
+            "Type solo/launch to rematch or reset to re-moor."
+        }
+        if winner(m) == "draw" {
+            best_points = if a_points > b_points { a_points } else { b_points }
+            grade_text = grade(best_points)
+            "Draw at the dock! Grade ${grade_text}. ${again}"
+        } else if solo and winner(m) == "A" {
+            grade_text = grade(a_points)
+            points = a_points.to_str()
+            "You win ${points}! Grade ${grade_text}. ${again}"
+        } else if solo {
+            grade_text = grade(a_points)
+            points = a_points.to_str()
+            cpu_points = b_points.to_str()
+            "CPU wins ${cpu_points}-${points} - you lose. Grade ${grade_text}. ${again}"
+        } else {
+            winner_points = if winner(m) == "A" { a_points } else { b_points }
+            grade_text = grade(winner_points)
+            points = winner_points.to_str()
+            "${winner(m)} wins ${points}! Grade ${grade_text}. ${again}"
+        }
+    } else if m.a.helm == 64 {
+        "Moored: solo against the CPU or launch a two-player race from the Buttons row."
+    } else if m.a.snag != "" and m.b.snag != "" {
+        "Both snagged! Each loses the next tick - queue your next helm now."
+    } else if m.a.snag != "" {
+        "A snagged (${m.a.snag})! A loses the next tick - queue the next helm now."
+    } else if m.b.snag != "" {
+        if solo { "CPU snagged (${m.b.snag})! It loses the next tick - push on." }
+        else { "B snagged (${m.b.snag})! B loses the next tick - queue the next helm now." }
+    } else {
+        leader = if m.a.distance > m.b.distance { m.a.distance } else { m.b.distance }
+        to_go = (14 - leader).to_str()
+        pace = interval(m).to_str()
+        if m.a.distance == m.b.distance {
+            "Neck and neck, ${to_go} rows to the dock. Tide tick ${pace}ms - queue a helm before it fires."
+        } else if m.a.distance > m.b.distance {
+            gap = (m.a.distance - m.b.distance).to_str()
+            "A leads by ${gap}, ${to_go} rows to go. Tide tick ${pace}ms."
+        } else if solo {
+            gap = (m.b.distance - m.a.distance).to_str()
+            "CPU leads by ${gap}, ${to_go} rows to go. Tide tick ${pace}ms - burst to catch up."
+        } else {
+            gap = (m.b.distance - m.a.distance).to_str()
+            "B leads by ${gap}, ${to_go} rows to go. Tide tick ${pace}ms."
+        }
+    }
+}
 
 view : Model -> Str
 view = |m| {
     rows = List.map_with_index(List.repeat("", 16), |_z, i| {
-        a = channel(m.a, "A", "a", 15 - i)
-        b = channel(m.b, "B", "b", 15 - i)
+        a = channel(m.course, m.a, "A", "a", 15 - i)
+        b = channel(m.course, m.b, "B", "b", 15 - i)
         "  ${a}    ${b}"
     })
     board = Str.join_with(rows, "\n")
-    status =
-        if over(m) { if winner(m) == "draw" { "Tie! reset to rematch" } else { "${winner(m)} wins! reset to rematch" } }
-        else if m.a.helm == 64 { "C solo vs CPU. W/I two-player. Tow to =" }
-        else if m.b.helm == 64 { "CPU tug racing. Keep clear of # and |" }
-        else { "Keep tug and tow clear of # and |" }
     ticks = elapsed(m).to_str()
-    left = panel(m.a, "A")
-    right = panel(m.b, "B")
-    "DOCKYARD DASH   Tick ${ticks}\n  ${left}     ${right}\n${board}\nAD / JL turn    WI straight\nS/K winch ~     X/M burst +\n${status}"
+    lvl = (m.level + 1).to_str()
+    crs = (m.course + 1).to_str()
+    left = panel(m, m.a, "A")
+    right = panel(m, m.b, "B")
+    deck = buttons(m)
+    note = status(m)
+    alert = if m.notice == "" { "" } else { "${m.notice}\n" }
+    "DOCKYARD DASH   Level ${lvl} Course ${crs}   Tick ${ticks}\nGOAL: dock your whole tow, barge included, at row 14 before the other tug; docking unlocks the next level.\nDANGER: # pilings and the quay walls snag hull or tow and cost a tick; the tide clock quickens near the dock.\n${alert}  ${left}     ${right}\n${board}\n${deck}\nKeys: A w/a/d, s winch, x burst - B i/j/l, k winch, m burst. Words work too.\n${note}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.a.helm == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:600\"],\"requests\":[]}" }
+wants = |m|
+    if over(m) or m.a.helm == 64 { "{}" }
+    else {
+        pace = interval(m).to_str()
+        "{\"v\":1,\"subscribe\":[\"time.tick:${pace}\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |m| {
@@ -252,55 +506,135 @@ records = |m| {
     b = m.b.distance.to_str()
     result = winner(m)
     ticks = elapsed(m).to_str()
-    "{\"a\":${a},\"b\":${b},\"ticks\":${ticks},\"a_hits\":${m.a.hits.to_str()},\"b_hits\":${m.b.hits.to_str()},\"app_result\":{\"app_id\":\"dockyard-dash\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${result}\",\"summary\":\"${result} after ${ticks} ticks, A ${a}/14, B ${b}/14\"}}"
+    mode = if m.a.helm == 64 { "moored" } else if m.b.helm == 64 { "solo" } else { "2p" }
+    score_a = score(m, m.a).to_str()
+    score_b = score(m, m.b).to_str()
+    grade_a = grade(score(m, m.a))
+    grade_b = grade(score(m, m.b))
+    lvl = m.level.to_str()
+    crs = m.course.to_str()
+    "{\"a\":${a},\"b\":${b},\"ticks\":${ticks},\"a_hits\":${m.a.hits.to_str()},\"b_hits\":${m.b.hits.to_str()},\"mode\":\"${mode}\",\"score_a\":${score_a},\"score_b\":${score_b},\"grade_a\":\"${grade_a}\",\"grade_b\":\"${grade_b}\",\"level\":${lvl},\"course\":${crs},\"app_result\":{\"app_id\":\"dockyard-dash\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${result}\",\"summary\":\"${result} after ${ticks} ticks, A ${a}/14, B ${b}/14\"}}"
 }
 
 # D1, both queued helms, then one pair per tick. Even with a snag
-# after every move both barges cover 14 rows within 28 ticks.
+# after every move both barges cover 14 rows within 28 ticks. A
+# level/course suffix (|LC|) is appended only when either is
+# nonzero, and a trailing "!" only while the ERROR notice shows,
+# so legacy snapshots (neither suffix) stay byte-identical and
+# still restore, while a noticed state round-trips exactly too.
+digit_byte : U64 -> U8
+digit_byte = |value|
+    if value == 0 { 48 }
+    else if value == 1 { 49 }
+    else if value == 2 { 50 }
+    else if value == 3 { 51 }
+    else { 52 }
+
+digit_value : U8 -> U64
+digit_value = |byte|
+    if byte == 48 { 0 }
+    else if byte == 49 { 1 }
+    else if byte == 50 { 2 }
+    else if byte == 51 { 3 }
+    else if byte == 52 { 4 }
+    else { 9 }
+
 snapshot : Model -> Str
-snapshot = |m|
-    match Str.from_utf8(List.concat([68, 49, m.a.helm, m.b.helm], m.tape)) {
+snapshot = |m| {
+    core = List.concat([68, 49, m.a.helm, m.b.helm], m.tape)
+    leveled = if m.level == 0 and m.course == 0 { core } else {
+        List.concat(core, [124, digit_byte(m.level), digit_byte(m.course), 124])
+    }
+    bytes = if m.notice == "" { leveled } else { List.append(leveled, 33) }
+    match Str.from_utf8(bytes) {
         Ok(text) => text
         Err(_) => ""
     }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(code) => code
-    Err(_) => 0
 }
 
 pending : Tug, U8 -> Tug
 pending = |boat, code| { ..boat, helm: code }
 
+# Restore replays the tape and accepts only states real play can
+# reach: no moored tug carrying a tape, no solo tape the CPU would
+# not have sailed, no queued helm past the finish line, no pairs
+# after the race ended, and level/course inside their bounds. A
+# trailing "!" is peeled first and puts the ERROR notice back.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 4 or n > 60 or n % 2 != 0 or byte_at(bytes, 0) != 68 or byte_at(bytes, 1) != 49 {
+    noticed = if n > 0 { RocText.byte_at(bytes, n - 1) == 33 } else { Bool.False }
+    body_len = if noticed { n - 1 } else { n }
+    suffixed = if body_len >= 8 {
+        RocText.byte_at(bytes, body_len - 4) == 124 and RocText.byte_at(bytes, body_len - 1) == 124
+    } else {
+        Bool.False
+    }
+    core_len = if suffixed { body_len - 4 } else { body_len }
+    level = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 3)) } else { 0 }
+    course = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 2)) } else { 0 }
+    suffix_ok = !suffixed or (level <= 3 and course <= 4 and !(level == 0 and course == 0))
+    core = List.take_first(bytes, core_len)
+    if core_len < 4 or core_len > 60 or core_len % 2 != 0 or !suffix_ok or
+        RocText.byte_at(core, 0) != 68 or RocText.byte_at(core, 1) != 49 {
         init(0)
     } else {
-        a = byte_at(bytes, 2)
-        b = byte_at(bytes, 3)
-        tape = List.drop_first(bytes, 4)
+        a = RocText.byte_at(core, 2)
+        b = RocText.byte_at(core, 3)
+        tape = List.drop_first(core, 4)
+        solo = b == 64 and a != 64
+        base = { a: tug_for(level), b: tug_for(level), tape: [], level: level, course: course, notice: "" }
         indices = List.map_with_index(tape, |_z, i| i)
-        m = List.fold(indices, init(0), |prior, i|
-            if i % 2 == 0 { race(prior, byte_at(tape, i), byte_at(tape, i + 1)) } else { prior })
-        candidate = if !(valid(m.a, a) or a == 64) or !(valid(m.b, b) or b == 64) { m } else {
-            { ..m, a: pending(m.a, a), b: pending(m.b, b) }
+        replayed = List.fold(indices, { m: base, ok: Bool.True }, |acc, i|
+            if i % 2 != 0 or !acc.ok { acc }
+            else {
+                code_a = RocText.byte_at(tape, i)
+                code_b = RocText.byte_at(tape, i + 1)
+                cpu_ok = if solo { code_b == cpu_code(acc.m) } else { Bool.True }
+                if over(acc.m) or !valid(acc.m.a, code_a) or !valid(acc.m.b, code_b) or !cpu_ok {
+                    { ..acc, ok: Bool.False }
+                } else {
+                    raced = race(acc.m, code_a, code_b)
+                    fixed = if solo { { ..raced, b: { ..raced.b, helm: 64 } } } else { raced }
+                    { m: fixed, ok: Bool.True }
+                }
+            })
+        m = replayed.m
+        pending_ok =
+            if a == 64 { b == 64 and List.len(tape) == 0 }
+            else if !valid(m.a, a) { Bool.False }
+            else if b == 64 { Bool.True }
+            else { valid(m.b, b) }
+        finish_ok = if over(m) { a == 65 and (b == 65 or b == 64) } else { Bool.True }
+        candidate = {
+            ..m,
+            a: pending(m.a, a),
+            b: pending(m.b, b),
+            notice: if noticed { error_notice } else { "" },
         }
-        if snapshot(candidate) == text { candidate } else { init(0) }
+        if replayed.ok and pending_ok and finish_ok and snapshot(candidate) == text {
+            candidate
+        } else {
+            init(0)
+        }
     }
 }
 
 run : List(Str) -> Model
 run = |events| List.fold(events, init(0), |m, ev| update(m, 1, ev))
 
-expect run(["tick", "a", "m"]) == init(0) and wants(init(0)) == "{}"
+# Junk at the mooring is a loud ERROR with zero race change (this
+# expect used to assert silent equality with init(0)).
+expect snapshot(run(["tick", "a", "m"])) == "${snapshot(init(0))}!" and
+    Str.contains(view(run(["tick", "a", "m"])), "ERROR") and wants(init(0)) == "{}"
 expect run(["w", "a", "m", "tick"]) == run(["i", "m", "a", "{\"cap\":\"time.tick\"}"])
 expect run(["w", "d", "x", "tick"]).a.distance == 1
 expect run(["w", "d", "x", "tick"]).a.snag == "hull"
-expect run(["w", "x", "tick", "x", "tick"]).a.bursts == 0
+# Second burst runs straight into a piling: snagged, second step
+# denied, and the burst is refunded instead of silently spent.
+expect run(["w", "x", "tick", "x", "tick"]).a.bursts == 1
+expect run(["w", "d", "x", "tick"]).a.bursts == 2
 
 # At (row 2, lane 3) a piling catches the stern alone as A turns
 # left. Hauling it to the previous bow position prevents the snag.
@@ -325,12 +659,15 @@ expect finish.a.hits == 4 and finish.b.hits == 4
 expect winner(run(List.concat(["i", "m"], List.repeat("tick", 17)))) == "B"
 expect winner(run(List.concat(["w"], List.repeat("tick", 17)))) == "in_progress"
 expect winner(run(List.concat(["w"], List.repeat("tick", 18)))) == "draw"
-expect update(finish, 2, "tick") == finish and wants(finish) == "{}"
+# A tick past the finish line errors loudly, race untouched (this
+# expect used to assert silent equality with finish).
+expect snapshot(update(finish, 2, "tick")) == "${snapshot(finish)}!" and
+    Str.contains(view(update(finish, 2, "tick")), "ERROR") and wants(finish) == "{}"
 expect update(finish, 2, "reset") == init(0)
 expect restore(snapshot(finish)) == finish
 expect restore("D2AA") == init(0)
 expect restore("D1AAA") == init(0)
-expect restore("D1AAGAGAGA") == init(0)
+expect restore("D1AAGAGAGA") != init(0) and snapshot(restore("D1AAGAGAGA")) == "D1AAGAGAGA"
 expect restore("${snapshot(finish)}AA") == init(0)
 
 # Solo CPU oracles: C launches a CPU tug that sails itself, avoids the
@@ -340,4 +677,159 @@ solo_dash = run(List.concat(["c"], List.repeat("tick", 18)))
 expect solo_dash.b.helm == 64 and solo_dash.b.distance >= 10
 expect restore(snapshot(solo_dash)) == solo_dash
 expect run(["c", "j", "tick"]).b.helm == 64
-expect Str.contains(view(run(["c"])), "CPU tug")
+expect Str.contains(view(run(["c"])), "cpu") and Str.contains(view(run(["c"])), "[burst]")
+
+# Solo played to completion both ways. Straight helm loses: the
+# CPU docks clean on tick 14 while A is snagged back at row 11.
+expect winner(solo_dash) == "B" and solo_dash.a.distance == 11 and elapsed(solo_dash) == 14
+expect Str.contains(view(solo_dash), "you lose")
+expect update(solo_dash, 1, "solo") == run(["c"])
+expect update(finish, 1, "launch") == run(["w"])
+
+# The winning solo line spends both bursts on clean water and
+# winches the tow through the pile fields: docked on tick 12,
+# no snags, grade S. Typed words play the identical race.
+solo_win : Model
+solo_win = run(["c", "tick", "tick", "a", "tick", "s", "tick", "a", "tick", "s", "tick", "s", "d", "tick", "a", "tick", "tick", "s", "d", "tick", "x", "a", "tick", "x", "tick"])
+expect winner(solo_win) == "A" and solo_win.a.distance == 14 and solo_win.b.distance == 12
+expect elapsed(solo_win) == 12 and solo_win.a.hits == 0 and solo_win.a.bursts == 0
+expect score(solo_win, solo_win.a) == 1780 and grade(score(solo_win, solo_win.a)) == "S"
+expect Str.contains(view(solo_win), "You win")
+expect restore(snapshot(solo_win)) == solo_win
+expect run(["solo", "tick", "tick", "left", "tick", "winch", "tick", "left", "tick", "winch", "tick", "winch", "right", "tick", "left", "tick", "tick", "winch", "right", "tick", "burst", "left", "tick", "burst", "tick"]) == solo_win
+
+# Text commands share the key path: case, spaces and b- prefixes
+# all land on the same helm, and the button row only ever offers
+# commands that work in the current state.
+expect run([" SOLO ", "Left", "tick"]) == run(["c", "a", "tick"])
+expect run(["launch", "b-left", "tick"]) == run(["i", "j", "tick"])
+expect run(["launch", "a left", "b right", "tick"]) == run(["w", "a", "l", "tick"])
+expect Str.contains(view(init(0)), "[solo] [launch]")
+expect Str.contains(view(run(["w"])), "[b-left]")
+expect Str.contains(view(finish), "[reset] [solo] [launch]")
+expect Str.contains(records(solo_win), "\"mode\":\"solo\"")
+expect Str.contains(records(solo_win), "\"score_a\":1780")
+
+# Repeated helm presses toggle back off instead of going dead.
+expect run(["w", "a", "a"]).a.helm == 65
+expect run(["w", "s", "s"]).a.helm == 65
+expect run(["w", "x", "x"]).a.helm == 65 and run(["w", "x", "x"]).a.bursts == 2
+expect run(["w", "s", "a", "s"]).a.helm == 66
+
+# Bursting into the dock row keeps the burst: the winch line
+# reaches row 13 with both bursts, then x docks without spending.
+expect {
+    docked = run(["w", "tick", "tick", "a", "tick", "s", "tick", "a", "tick", "s", "tick", "s", "d", "tick", "a", "tick", "tick", "s", "d", "tick", "a", "tick", "tick", "tick", "x", "tick"])
+    # Clean but slow, bursts unspent: 1770 grades A, never S, so
+    # dawdling cannot outscore the fastest clean docking.
+    winner(docked) == "A" and docked.a.distance == 14 and docked.a.bursts == 2 and
+        score(docked, docked.a) == 1770 and grade(score(docked, docked.a)) == "A"
+}
+
+# The tide quickens as the leader closes on the dock.
+expect Str.contains(wants(run(["w"])), "time.tick:600")
+expect Str.contains(wants(run(List.concat(["w"], List.repeat("tick", 6)))), "time.tick:480")
+expect Str.contains(wants(run(List.concat(["w"], List.repeat("tick", 13)))), "time.tick:360")
+
+# GOAL/DANGER lines and one verbatim state-aware Buttons: row.
+expect Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:") and
+    Str.contains(view(init(0)), "Buttons: [solo] [launch]")
+expect Str.contains(view(run(["c"])), "Buttons: [left] [right] [straight] [winch] [burst] [reset]")
+expect Str.contains(view(run(["w"])),
+    "Buttons: [a-left] [a-right] [a-straight] [a-winch] [a-burst] [b-left] [b-right] [b-straight] [b-winch] [b-burst] [reset]")
+expect Str.contains(view(solo_win), "[next]") and !Str.contains(view(solo_dash), "[next]")
+
+# Junk and extra arguments error loudly with zero race change
+# (the snapshot gains only its trailing notice "!"), including
+# B commands in solo and a burst with none in hand.
+expect snapshot(run(["solo now"])) == "${snapshot(init(0))}!" and
+    Str.contains(view(run(["solo now"])), "ERROR")
+expect snapshot(run(["c", "left please"])) == "${snapshot(run(["c"]))}!" and
+    Str.contains(view(run(["c", "left please"])), "ERROR")
+expect snapshot(run(["c", "b-left"])) == "${snapshot(run(["c"]))}!" and
+    Str.contains(view(run(["c", "b-left"])), "ERROR")
+expect {
+    base = run(["w"])
+    spent = { ..base, a: { ..base.a, bursts: 0 } }
+    !Str.contains(view(spent), "[a-burst]") and
+        snapshot(update(spent, 1, "a-burst")) == "${snapshot(spent)}!" and
+        Str.contains(view(update(spent, 1, "a-burst")), "ERROR")
+}
+
+# Every grade band S-F, and grades shown in a loss: the straight
+# solo loss scores 870 (grade D); hugging the wall all race long
+# scores 250 (grade F). Hugging it takes care with the toggle:
+# left is queued while snagged, the clearing tick keeps that helm
+# queued, and the next tick sails it into the wall - pressing "a"
+# again after the clear would toggle left back off and run
+# straight instead (the old alternating a/tick line did exactly
+# that, reaching row 9 with 5 hits for 510, grade E).
+wall : Model
+wall = run([
+    "c", "a", "tick", "a", "tick",
+    "a", "tick", "tick", "a", "tick", "tick", "a", "tick", "tick",
+    "a", "tick", "tick", "a", "tick", "tick", "a", "tick", "tick"
+])
+expect grade(1776) == "S" and grade(1775) == "A" and grade(1700) == "A" and
+    grade(1699) == "B" and grade(1550) == "B" and grade(1549) == "C" and
+    grade(1200) == "C" and grade(1199) == "D" and grade(800) == "D" and
+    grade(799) == "E" and grade(400) == "E" and grade(399) == "F"
+expect score(solo_dash, solo_dash.a) == 870 and Str.contains(view(solo_dash), "Grade D")
+expect winner(wall) == "B" and wall.b.distance == 14
+expect wall.a.distance == 8
+expect wall.a.hits == 7
+expect score(wall, wall.a) == 250
+expect grade(score(wall, wall.a)) == "F" and Str.contains(view(wall), "Grade F")
+
+# The seed deals the course; legacy snapshots stay byte-identical.
+expect init(7).course == 2 and snapshot(init(7)) == "D1@@|02|" and
+    restore("D1@@|02|") == init(7) and snapshot(init(0)) == "D1@@" and
+    restore("D1@@") == init(0) and init(5) == init(0)
+expect Str.contains(records(solo_win), "\"grade_a\":\"S\"") and
+    Str.contains(records(solo_win), "\"level\":0") and
+    Str.contains(records(solo_win), "\"course\":0")
+
+# Winning unlocks next: level up, course rotates, tide quickens,
+# and the harder race is still winnable to completion.
+expect {
+    harder = update(solo_win, 1, "next")
+    events = ["a", "tick", "s", "a", "tick", "x", "tick", "s", "d", "tick", "a", "tick", "tick", "s", "d", "tick", "a", "tick", "tick", "s", "d", "tick", "a", "tick", "x", "tick"]
+    won = List.fold(events, harder, |m, ev| update(m, 1, ev))
+    harder.level == 1 and harder.course == 1 and harder.b.helm == 64 and
+        Str.contains(wants(harder), "time.tick:540") and
+        winner(won) == "A" and elapsed(won) == 12 and won.b.distance == 13 and won.a.hits == 0 and
+        restore(snapshot(won)) == won
+}
+
+# Next cannot be farmed: a loss offers none, the top level offers
+# none, and reset re-moors at the same level and course.
+expect snapshot(update(solo_dash, 1, "next")) == snapshot(solo_dash) and
+    Str.contains(view(update(solo_dash, 1, "next")), "ERROR")
+expect {
+    capped = { ..solo_win, level: 3 }
+    !Str.contains(view(capped), "[next]") and
+        snapshot(update(capped, 1, "next")) == "${snapshot(capped)}!" and
+        Str.contains(view(update(capped, 1, "next")), "ERROR")
+}
+expect {
+    harder = update(solo_win, 1, "next")
+    remoored = update(harder, 1, "reset")
+    remoored.level == 1 and remoored.course == 1 and remoored.a.helm == 64 and
+        List.len(remoored.tape) == 0 and update(remoored, 1, "solo").level == 1
+}
+
+# Forged snapshots are bounded to reachable states: no tape at the
+# mooring, no solo tape the CPU would not sail, no queued helm past
+# the finish, no out-of-bounds or non-canonical level/course suffix.
+expect restore("D1@@AA") == init(0) and restore("D1@AAA") == init(0)
+expect restore("D1A@AB") == init(0) and snapshot(restore("D1A@AA")) == "D1A@AA"
+expect restore("D1BAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == init(0)
+expect restore("D1@@|90|") == init(0) and restore("D1@@|00|") == init(0) and
+    restore("D1@@|30|").a.bursts == 1 and snapshot(restore("D1@@|10|")) == "D1@@|10|"
+
+# The notice "!" round-trips, alone and after a level/course
+# suffix; doubled or non-canonical markers are forged, not saved.
+expect snapshot(run(["tick"])) == "D1@@!" and restore("D1@@!") == run(["tick"])
+expect snapshot(update(init(7), 1, "junk")) == "D1@@|02|!" and
+    restore("D1@@|02|!") == update(init(7), 1, "junk") and
+    restore("D1@@!!") == init(0) and restore("D1@@|00|!") == init(0)

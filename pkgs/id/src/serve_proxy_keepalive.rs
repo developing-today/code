@@ -560,6 +560,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::panic)] // test-only divergence on an impossible keepalive state
     fn endpoint_and_broker_observability_helpers_track_headroom_and_closure() {
         let mut k = fixed(secs(10), 0); // 20 s interval -> due at 30 s
         assert_eq!(k.remaining_until_ping(secs(15)), Some(secs(15)));
@@ -572,10 +573,13 @@ mod tests {
         assert_eq!(k.poll(secs(50)), KeepaliveAction::SendPing);
         assert_eq!(k.poll(secs(70)), KeepaliveAction::SendPing);
         assert_eq!(k.remaining_unanswered_budget(), 0);
-        let KeepaliveAction::Dead(window) = k.poll(secs(90)) else {
-            panic!("expected Dead after MAX_UNANSWERED_PINGS");
+        let action = k.poll(secs(90));
+        assert!(matches!(action, KeepaliveAction::Dead(_)));
+        let expected_window = match action {
+            KeepaliveAction::Dead(window) => Some(window),
+            _ => None,
         };
-        assert_eq!(k.resume_window(), Some(window));
+        assert_eq!(k.resume_window(), expected_window);
         assert_eq!(k.remaining_until_ping(secs(90)), None);
 
         let mut b = BrokerIdle::new(secs(10));

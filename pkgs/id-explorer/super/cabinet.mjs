@@ -7,7 +7,7 @@ export function cabinetURL(game,origin){
   try{url=new URL(game.launch,origin)}catch{return null}
   if(url.origin!==origin||url.protocol!==new URL(origin).protocol||url.username||url.password||!url.pathname.startsWith('/try/'))return null
   url.searchParams.set('return','super')
-  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal)\//.test(url.pathname))
+  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
     url.searchParams.set('cabinet','1')
   return url
 }
@@ -24,6 +24,8 @@ const CATEGORY_GENRE_MAP=Object.freeze({
   social:'social',
   simulation:'simulation',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
 })
 
 export const GENRE_SCREEN_MOTIFS=Object.freeze([
@@ -81,6 +83,8 @@ const GENRE_MOTIF_MAP=Object.freeze({
   calculator:'utility',
   'everyday-tool':'utility',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
   default:'arcade',
 })
 
@@ -998,10 +1002,14 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     else enter()
   }
   if(frame){
-    frame.addEventListener('load',()=>{
+    let detachFrame=null
+    const onFrameLoad=()=>{
+      detachFrame?.()
+      detachFrame=null
       if(disposed)return
       try{
         const win=frame.contentWindow
+        if(!win)return
         let awaitingRank=false
         const finished=()=>{
           if(disposed)return
@@ -1020,24 +1028,36 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           awaitingRank=false
           refresh()
         }
+        const onKeydown=e=>{
+          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
+            e.preventDefault();api.close()
+          }
+        }
         if(!hideScores){
           win.addEventListener('id-sync-state',synced)
           win.addEventListener('id-cabinet-finished',finished)
           win.addEventListener('id-cabinet-ready',refresh)
-          api.onClose(()=>{
-            win.removeEventListener('id-sync-state',synced)
-            win.removeEventListener('id-cabinet-finished',finished)
-            win.removeEventListener('id-cabinet-ready',refresh)
-          })
         }
-        win.addEventListener('keydown',e=>{
-          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
-            e.preventDefault();api.close()
-          }
-        })
+        win.addEventListener('keydown',onKeydown)
+        detachFrame=()=>{
+          try{
+            if(!hideScores){
+              win.removeEventListener('id-sync-state',synced)
+              win.removeEventListener('id-cabinet-finished',finished)
+              win.removeEventListener('id-cabinet-ready',refresh)
+            }
+            win.removeEventListener('keydown',onKeydown)
+          }catch{}
+        }
         if(document.activeElement===exit||document.activeElement===dialog||document.activeElement===document.body)win.focus()
       }catch{} // The return control remains available even if a frame navigates.
-    },{once:true})
+    }
+    frame.addEventListener('load',onFrameLoad)
+    api.onClose(()=>{
+      frame.removeEventListener('load',onFrameLoad)
+      detachFrame?.()
+      detachFrame=null
+    })
   }
   const onCabinetMessage=e=>{
     if(disposed||!frame)return

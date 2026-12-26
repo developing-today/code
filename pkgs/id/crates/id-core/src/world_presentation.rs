@@ -53,6 +53,8 @@
 //! and bold of overlapping style spans and retain their background. Text
 //! strips styling. Rendering and dithering are trusted adapter operations.
 
+use std::fmt::Write as _;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -367,16 +369,17 @@ impl ScreenSurface {
             let start = y * usize::from(self.width);
             let mut row = self.cells[start..start + width].to_vec();
             if row.last().is_some_and(|cell| cell.columns == 2)
-                && let Some(last) = row.last_mut() {
-                    *last = ScreenCell {
-                        symbol: " ".to_owned(),
-                        fg: 0,
-                        bg: 0,
-                        bold: false,
-                        columns: 1,
-                        token: None,
-                    };
-                }
+                && let Some(last) = row.last_mut()
+            {
+                *last = ScreenCell {
+                    symbol: " ".to_owned(),
+                    fg: 0,
+                    bg: 0,
+                    bold: false,
+                    columns: 1,
+                    token: None,
+                };
+            }
             cells.extend(row);
         }
         Self {
@@ -739,16 +742,16 @@ impl AudioSurface {
         for (index, cue) in self.cues.iter().enumerate() {
             let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
             if let Some(bus) = cue.bus {
-                details.push_str(&format!("; bus {}", bus.as_str()));
+                let _ = write!(details, "; bus {}", bus.as_str());
             }
             if let Some(gain) = cue.gain_percent {
-                details.push_str(&format!("; {gain}%"));
+                let _ = write!(details, "; {gain}%");
             }
             if let Some(bpm) = cue.tempo_bpm {
-                details.push_str(&format!("; {bpm} BPM"));
+                let _ = write!(details, "; {bpm} BPM");
             }
             if let Some([x, y, z]) = cue.spatial {
-                details.push_str(&format!("; at {x}, {y}, {z}"));
+                let _ = write!(details, "; at {x}, {y}, {z}");
             }
             if cue.repeat {
                 details.push_str("; repeats");
@@ -3089,7 +3092,7 @@ mod tests {
             .is_err()
         );
         assert!(parse_surface(&scene(serde_json::json!([
-            {"id": "a", "label": "A", "shape": "box", "position": [1000001, 0, 0], "size": [1, 1, 1]}
+            {"id": "a", "label": "A", "shape": "box", "position": [1_000_001, 0, 0], "size": [1, 1, 1]}
         ])))
         .is_err());
         // Oversize document: the serialized cap is 65536 bytes
@@ -3242,7 +3245,7 @@ mod tests {
         );
         assert!(
             parse_surface(&audio(serde_json::json!([
-                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3600001, "repeat": false}
+                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3_600_001, "repeat": false}
             ])))
             .is_err()
         );
@@ -3402,7 +3405,7 @@ mod tests {
         assert!(
             parse_surface(&media(serde_json::json!([
                 {"id": "a", "label": "A", "sort": "video", "artifact": "artifact_a",
-                 "duration_ms": 86400001}
+                 "duration_ms": 86_400_001}
             ])))
             .is_err()
         );

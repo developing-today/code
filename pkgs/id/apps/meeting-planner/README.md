@@ -19,6 +19,15 @@ python3 planner.py calendar --at 2026-03-12T08:30 --from-zone America/Chicago --
 
 The first common slot in that example is 09:00 in Chicago and 14:00 in London. Use a listed offset to export a suggestion, or leave it at zero to export the requested time. Both interfaces emit a UTC iCalendar event with a stable UID for the same start, end and title. Import the file into your preferred calendar. Local daylight-saving results depend on the installed timezone database.
 
+### Arcade Quarter (challenge mode)
+
+```sh
+python3 planner.py arcade            # interactive, fresh shuffle; --seed N for a fixed one
+python3 planner.py arcade --seed 1 --actions Z,H,R,Q   # scripted button presses
+```
+
+Five escalating scheduling-puzzle rounds (more zones, longer meetings, more candidate starts, including a US/UK daylight-saving divergence week). Each round lists candidate starts with their local time in every zone; exactly one fits Monday–Friday, 09:00–17:00 everywhere for the full meeting, computed with the same working-hours logic as `plan`. The prompt never marks which start fits, and shows the goal, the danger, score and lives above a state-aware `Buttons:` row listing exactly the single-letter commands accepted right now (type one and press Enter; there are no hidden word commands). Press a start letter (`A`, `B`, …) to choose: a correct start scores 100 points plus 50 per round reached, a wrong start costs 25 points and one of three lives and is eliminated. `H` buys a hint that eliminates one wrong start for points (30, rising by round, per hint and per level; the score can go negative, and once only two starts remain, further hints are refused uncharged). `N` advances after solving a round, `R` restarts, `Q` quits; invalid buttons are reported and cost nothing. Solve all five rounds to win — a perfect run scores 1000 and grades S (A from 800, B from 600, C from 400, D from 0, F below 0, all reachable by spending on hints and wrong picks); lose all three lives and the game ends, revealing the fitting start and grading at best D, while quitting an unfinished run grades F. Restarting keeps the seed setup but reshuffles every round, so a revealed or memorised answer cannot be replayed; restarting after a win starts the next level with pricier hints.
+
 ### Open a typed date selection
 
 The versioned selection contract is `pkgs/id/contract/calendar-date-selection.v1.schema.json`; a synthetic fixture is in `pkgs/id/contract/examples/calendar-date-selection.v1.json`. It carries one calendar date and an expiry, not a note body or account details. To preview a local draft from the fixture:
@@ -81,7 +90,7 @@ Run `python3 -m unittest -v` from the application directory on Fleet for the par
 | `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                             |
 | `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                            |
 | `program.kind` / `program.source`     | `local-service` / `planner.py`                                              |
-| `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve` |
+| `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, `arcade` |
 | `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
 | `resources.files`                     | `meeting.py`, `selection.py`                                                |
 | `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |

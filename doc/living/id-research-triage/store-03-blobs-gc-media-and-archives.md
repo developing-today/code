@@ -64,17 +64,17 @@
 - **Dedupe evidence**: Checked open import issues; no open issue covers fetching Notion comment attachment blobs.
 - **Acceptance sketch**:
   1. Fetch comment attachment blobs during Notion import, store them via the blob store, and bind content hashes to the comment claims.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0164` | 3 | **Clustered -> Packet S3-D** | Fetch Notion comment attachment blobs (`id-import-notion/src/comments.rs:25`). |
-| `IDEA-0169` | 3 | **Clustered -> Packet S3-C** | Hosted blob garbage collection of underlying R2 bytes (`#9935` family). |
-| `IDEA-0175` | 3 | **Clustered -> Packet S3-A** | Old-bytes import contract: identify signed artifact input profile before interpreting fields, retain original bytes, derive upgraded views explicitly. |
-| `IDEA-0185` | 3 | **Clustered -> Packet S3-A** | Whole-node `id backup` / `id restore` verbs and hosted import/restore route. |
-| `IDEA-0450` | 3 | **Deduped -> open `#21506`** | First-class graph `BlobObject` (`id.blob/v1`) with content hash and typed lineage links is tracked in `#21506`. |
-| `IDEA-0560` | 3 | **Clustered -> Packet S3-C** | Three-tier blob deduplication policy (local BLAKE3, per-(tenant,jurisdiction) keyed-locator AEAD, opt-in public) + unified fenced physical GC activation. |
-| `IDEA-0563` | 3 | **Deduped -> open `#21512`** | Tiered Parquet + Apache Iceberg cold-history compactor on `ObjectBucketPort` is verbatim `#21512`. |
-| `IDEA-0564` | 3 | **Deduped -> open `#21512`** | SQLite-in-S3/R2 Litestream backup and read-only HTTP-VFS archive adapters are verbatim `#21512`. |
-| `IDEA-0565` | 3 | **Deduped -> open `#21516`** | Refresh stale `research-media.md:11` ceiling finding & clarify `MediaStream` oversize abort semantics is verbatim `#21516`. |
-| `IDEA-0643` | 2 | **Clustered -> Packet S3-B** | Chunked ABR streaming media manifests (`media.manifest/1`) over `bao-tree` and CMAF/fMP4 + capability-scoped WebVTT. |
-| `IDEA-0647` | 2 | **Clustered -> Packet S3-A** | Streaming `IDBUNDLE/2` (CARv2-class) binary whole-world archive format with trailing BLAKE3 offset index and optional BagIt wrapper. |
-| `IDEA-0654` | 2 | **Clustered -> Packet S3-C** | Idempotent `BlobObjectV1` re-encryption, dedup-tier promotion, and residency-scope migration emitting `BlobLineageKind::Succeeds` without premature GC. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0164` | 3 | **Clustered -> Packet S3-D** | Fetch Notion comment attachment blobs (`id-import-notion/src/comments.rs:25`). |
+     | `IDEA-0169` | 3 | **Clustered -> Packet S3-C** | Hosted blob garbage collection of underlying R2 bytes (`#9935` family). |
+     | `IDEA-0175` | 3 | **Clustered -> Packet S3-A** | Old-bytes import contract: identify signed artifact input profile before interpreting fields, retain original bytes, derive upgraded views explicitly. |
+     | `IDEA-0185` | 3 | **Clustered -> Packet S3-A** | Whole-node `id backup` / `id restore` verbs and hosted import/restore route. |
+     | `IDEA-0450` | 3 | **Deduped -> open `#21506`** | First-class graph `BlobObject` (`id.blob/v1`) with content hash and typed lineage links is tracked in `#21506`. |
+     | `IDEA-0560` | 3 | **Clustered -> Packet S3-C** | Three-tier blob deduplication policy (local BLAKE3, per-(tenant,jurisdiction) keyed-locator AEAD, opt-in public) + unified fenced physical GC activation. |
+     | `IDEA-0563` | 3 | **Deduped -> open `#21512`** | Tiered Parquet + Apache Iceberg cold-history compactor on `ObjectBucketPort` is verbatim `#21512`. |
+     | `IDEA-0564` | 3 | **Deduped -> open `#21512`** | SQLite-in-S3/R2 Litestream backup and read-only HTTP-VFS archive adapters are verbatim `#21512`. |
+     | `IDEA-0565` | 3 | **Deduped -> open `#21516`** | Refresh stale `research-media.md:11` ceiling finding & clarify `MediaStream` oversize abort semantics is verbatim `#21516`. |
+     | `IDEA-0643` | 2 | **Clustered -> Packet S3-B** | Chunked ABR streaming media manifests (`media.manifest/1`) over `bao-tree` and CMAF/fMP4 + capability-scoped WebVTT. |
+     | `IDEA-0647` | 2 | **Clustered -> Packet S3-A** | Streaming `IDBUNDLE/2` (CARv2-class) binary whole-world archive format with trailing BLAKE3 offset index and optional BagIt wrapper. |
+     | `IDEA-0654` | 2 | **Clustered -> Packet S3-C** | Idempotent `BlobObjectV1` re-encryption, dedup-tier promotion, and residency-scope migration emitting `BlobLineageKind::Succeeds` without premature GC. |

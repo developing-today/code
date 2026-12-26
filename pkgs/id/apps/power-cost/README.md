@@ -10,7 +10,7 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 
 ## Platforms and build
 
-`app.toml` (`id = "power-cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web route `/power-cost`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/power-cost-web.wasm"`. In `core/App.roc`, `wants = |_model| "{}"` (no runtime capability subscriptions or requests) and defines 30 `expect` checks.
+`app.toml` (`id = "power-cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web route `/power-cost`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/power-cost-web.wasm"`. In `core/App.roc`, `wants = |_model| "{}"` (no runtime capability subscriptions or requests) and defines 37 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -20,3 +20,17 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Challenge mode
+
+Type `play` for the 8-job arcade challenge: exact electricity cost in cents for eight escalating loads (watts, hours, days and cents per kWh given). Answer exactly with
+`answer <n>` (or a bare number, or set a pick with `+`/`-` then `answer`);
+too low falls short and too high overshoots. Three tries per job, three
+lives per campaign, streak bonuses, and three staged `hint`s per job that
+shave 15 points each off the award. `undo` takes back one move, `next`
+restarts after a win or loss (final grade S/A/B/C), and `quit` returns to
+the calculator, which is paused mid-job. The declared button row
+(`[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]`) and Panel
+actions drive the same commands as the text box and terminal. A running
+campaign is carried in the snapshot as a trailing `game ...` record;
+legacy calculator snapshots restore unchanged.

@@ -8,11 +8,7 @@
     />
     <meta name="referrer" content="no-referrer" />
     <title>Launchpad · ID Explorer</title>
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b111c'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2380f1c6' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='14' font-weight='bold' fill='%23edf4ff'%3EID%3C/text%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="../community/appearance.css" />
     <link rel="stylesheet" href="./store.css" />
     <link rel="stylesheet" href="./publish.css" />
@@ -35,7 +31,9 @@
         <button id="audio-prefs" type="button" aria-haspopup="dialog">
           Audio
         </button>
-        <button type="button" id="publish" class="primary" disabled>+ Publish</button>
+        <button type="button" id="publish" class="primary" disabled>
+          + Publish
+        </button>
       </div>
     </header>
     <main id="main-content" tabindex="-1">
@@ -66,10 +64,21 @@
       ></section>
       <div class="tools">
         <nav aria-label="Browse">
-          <button type="button" aria-pressed="true" data-tab="all">Discover</button>
-          <button type="button" aria-pressed="false" data-tab="featured">Featured</button>
-          <button type="button" aria-pressed="false" data-tab="platform">Platforms</button>
-          <button type="button" aria-pressed="false" data-tab="saved">Library</button>
+          <button type="button" aria-pressed="true" data-tab="all">
+            Discover
+          </button>
+          <button type="button" aria-pressed="false" data-tab="featured">
+            Featured
+          </button>
+          <button type="button" aria-pressed="false" data-tab="platform">
+            Platforms
+          </button>
+          <button type="button" aria-pressed="false" data-tab="machine">
+            Cartridge machines
+          </button>
+          <button type="button" aria-pressed="false" data-tab="saved">
+            Library
+          </button>
         </nav>
         <input
           type="search"
@@ -106,7 +115,8 @@
       <div class="layout">
         <aside>
           <div class="rail">
-            <button type="button"
+            <button
+              type="button"
               id="all-apps"
               aria-haspopup="dialog"
               aria-controls="directory"
@@ -114,7 +124,8 @@
             >
               All apps
             </button>
-            <button type="button"
+            <button
+              type="button"
               id="games"
               aria-haspopup="dialog"
               aria-controls="directory"
@@ -124,8 +135,16 @@
             </button>
             <button id="random-app" type="button" disabled>Surprise me</button>
             <span id="step-listing" hidden>
-              <button type="button" id="prev" aria-label="Previous listing"></button>
-              <button type="button" id="next" aria-label="Next listing"></button>
+              <button
+                type="button"
+                id="prev"
+                aria-label="Previous listing"
+              ></button>
+              <button
+                type="button"
+                id="next"
+                aria-label="Next listing"
+              ></button>
             </span>
             <span id="count" role="status"></span>
           </div>
@@ -138,7 +157,8 @@
         <article id="detail" aria-live="polite"></article>
       </div>
       <footer>
-        <span id="identity"></span><button type="button" id="copy" hidden>Copy my ID</button>
+        <span id="identity"></span
+        ><button type="button" id="copy" hidden>Copy my ID</button>
       </footer>
     </main>
     <dialog id="directory" aria-labelledby="directory-title">
@@ -179,7 +199,8 @@
     </dialog>
     <dialog id="player" aria-label="Current session">
       <div class="bar">
-        <strong id="playing"></strong><button type="button" id="stop">End session</button>
+        <strong id="playing"></strong
+        ><button type="button" id="stop">End session</button>
       </div>
       <iframe title="Running app" id="session" hidden></iframe>
       <p id="external" hidden></p>

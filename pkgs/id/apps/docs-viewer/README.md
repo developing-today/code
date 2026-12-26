@@ -21,6 +21,8 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - Container validation for PDF (`parse_pdf <raw>` -> `corrupt_pdf` on
   truncated/invalid input) and EPUB (`parse_epub <raw>` -> `corrupt_epub` on
   invalid zip/mimetype input).
+- Doc Hunt arcade challenge (`challenge`): a 6-round quiz on the built-in
+  guide (see below).
 
 ## Commands
 
@@ -33,6 +35,23 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session
+- `help` — list commands (including Doc Hunt)
+
+## Doc Hunt challenge
+
+`challenge` (or `play`) starts Doc Hunt: 6 escalating rounds quizzing the
+built-in guide — how many sections it has, which page a section or fact is on,
+the 20-byte xref entries, the PDF 1.4 version choice, and more. Answer with
+`answer <n>` or a bare number. Correct answers score escalating points plus a
+streak bonus; a wrong answer costs one of 3 lives (the HUD warns `DANGER` on
+the last life) and the round retries. `hint` gives a clue for 30 points off
+that round's score (once per round). Paging and search keep working mid-hunt,
+so hunt through the document for answers. Clearing all 6 rounds wins with a
+grade (S/A/B/C; losing all lives grades F); `next` after a finished run
+starts a harder level (new questions, multiplied scoring), and
+`challenge off` exits. While active, the view shows a Doc Hunt HUD, goal,
+question, and `[Challenge] [Hint] [Next] [Help]` buttons, and `records`
+gains `challenge_*` fields; idle output is unchanged.
 
 ## Platforms and manifest
 
@@ -52,3 +71,20 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

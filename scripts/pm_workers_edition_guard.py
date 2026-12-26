@@ -11,7 +11,9 @@ Exactly one reconcile writer of record at a time (D1 lease), a V1
 parity list with explicit deferrals, and a declared ingest path.
 This guard names each violation of that contract.
 """
+
 DO_ROLES = {"reconcile-writer", "live-board-state", "presence"}
+
 
 def evaluate(snap):
     f = []
@@ -38,18 +40,23 @@ def evaluate(snap):
         f.append("ingest-path-undeclared")
     return f
 
+
 def _self_check():
-    ok = {"worker_count": 1, "language": "typescript",
-          "durable_object_roles": ["reconcile-writer", "live-board-state"],
-          "data_model": "laptop-stack-9060", "silent_divergences": [],
-          "writers_of_record": 1,
-          "v1_parity_list": ["board-views", "needs-attention"],
-          "deferred_surfaces": ["quota-views"],
-          "ingest_path": "scheduled-worker"}
+    ok = {
+        "worker_count": 1,
+        "language": "typescript",
+        "durable_object_roles": ["reconcile-writer", "live-board-state"],
+        "data_model": "laptop-stack-9060",
+        "silent_divergences": [],
+        "writers_of_record": 1,
+        "v1_parity_list": ["board-views", "needs-attention"],
+        "deferred_surfaces": ["quota-views"],
+        "ingest_path": "scheduled-worker",
+    }
     assert evaluate(ok) == []
-    assert "writer-of-record-not-single" in evaluate(
-        dict(ok, writers_of_record=2))
+    assert "writer-of-record-not-single" in evaluate(dict(ok, writers_of_record=2))
     print("pm_workers_edition_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

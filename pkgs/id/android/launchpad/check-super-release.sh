@@ -17,7 +17,10 @@ if [[ ! -f $apk || ! -r $apk ]]; then
   exit 2
 fi
 for cmd in adb apksigner sha256sum curl; do
-  command -v "$cmd" >/dev/null 2>&1 || { echo "Missing required tool on PATH: $cmd" >&2; exit 2; }
+  command -v "$cmd" >/dev/null 2>&1 || {
+    echo "Missing required tool on PATH: $cmd" >&2
+    exit 2
+  }
 done
 pkg=today.developing.id.launchpad
 expected=8ac18c10788a8fcc48eb53197eb5fb4c1d93ac08931a35a37405e7be0121c4c5
@@ -36,7 +39,10 @@ if [[ ! $expected_version_code =~ ^[0-9]+$ ]]; then
   echo "Invalid EXPECTED_VERSION_CODE: $expected_version_code" >&2
   exit 2
 fi
-[[ -r /dev/kvm && -w /dev/kvm ]] || { echo 'KVM unavailable; not trying software rendering'; exit 3; }
+[[ -r /dev/kvm && -w /dev/kvm ]] || {
+  echo 'KVM unavailable; not trying software rendering'
+  exit 3
+}
 adbq() { adb -s "$serial" "$@"; }
 [[ "$(adbq shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || exit 3
 actual=$(sha256sum -- "$apk")

@@ -733,8 +733,14 @@ mod tests {
             edges[0].from,
             schema_id(r.get("note.post", 1).unwrap()).unwrap()
         );
-        assert_eq!(succession(&r, "doc.article").unwrap(), [] as [crate::graph::schema_lineage::Succession; 0]);
-        assert_eq!(succession(&r, "nothing").unwrap(), [] as [crate::graph::schema_lineage::Succession; 0]);
+        assert_eq!(
+            succession(&r, "doc.article").unwrap(),
+            [] as [crate::graph::schema_lineage::Succession; 0]
+        );
+        assert_eq!(
+            succession(&r, "nothing").unwrap(),
+            [] as [crate::graph::schema_lineage::Succession; 0]
+        );
     }
 
     #[test]
@@ -843,17 +849,17 @@ mod tests {
         assert_eq!(notified, vec![1, 2]);
         assert_eq!(watches.fan_out(&submission, first)[0].seq, 0);
         assert_eq!(
-            watches
-                .fan_out(&submission, ledger.admit("k1", 9, 0)), [] as [crate::graph::schema_lineage::Notification; 0]
+            watches.fan_out(&submission, ledger.admit("k1", 9, 0)),
+            [] as [crate::graph::schema_lineage::Notification; 0]
         );
         assert_eq!(
-            watches
-                .fan_out(&submission, ledger.admit("k1", 10, 0)), [] as [crate::graph::schema_lineage::Notification; 0]
+            watches.fan_out(&submission, ledger.admit("k1", 10, 0)),
+            [] as [crate::graph::schema_lineage::Notification; 0]
         );
         ledger.advance_epoch(5);
         assert_eq!(
-            watches
-                .fan_out(&submission, ledger.admit("k2", 1, 4)), [] as [crate::graph::schema_lineage::Notification; 0]
+            watches.fan_out(&submission, ledger.admit("k2", 1, 4)),
+            [] as [crate::graph::schema_lineage::Notification; 0]
         );
 
         assert!(watches.unwatch(2, "note.post"));
@@ -888,7 +894,10 @@ mod tests {
 
         let again = pipeline.submit(&submission, "k1", 0).unwrap();
         assert_eq!(again.outcome, AdmitOutcome::Duplicate(0));
-        assert_eq!(again.notifications, [] as [crate::graph::schema_lineage::Notification; 0]);
+        assert_eq!(
+            again.notifications,
+            [] as [crate::graph::schema_lineage::Notification; 0]
+        );
 
         let mut changed = submission.clone();
         changed

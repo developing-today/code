@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import graph.Graph
 import lib.RocList
@@ -31,6 +32,11 @@ import lib.RocText
 ## Deliveries score live, winning adds a time bonus reduced by painting
 ## (and by clearing), quotas rise and deadlines shrink per level, and a
 ## win unlocks the next level while running out of ticks loses the level.
+## `hint` gives a contextual next move and `help` the full command list;
+## while either (or blueprints/graph) is open the host clock is held, so
+## reading never burns the deadline. Editing the collector itself (paint,
+## rect, clear, blueprint load) cannot keep credit for delivered cells
+## that are no longer there: progress and its points are clamped back.
 
 Blueprint : {
     name : Str,
@@ -222,26 +228,20 @@ init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), 
 
 ## ---- arcade contracts ----------------------------------------------------------
 
-smaller : U64, U64 -> U64
-smaller = |a, b| if a < b { a } else { b }
-
-minus_floor : U64, U64 -> U64
-minus_floor = |a, b| if a > b { a - b } else { 0 }
-
 ## Target element per level, cycling sand, oil, acid, water.
 target_of : U64 -> U64
-target_of = |level| List.get([sand, oil, acid, water], minus_floor(level, 1) % 4) ?? sand
+target_of = |level| List.get([sand, oil, acid, water], RocNum.sub_floor(level, 1) % 4) ?? sand
 
 ## Cells to deliver: 8 on level 1, two more per level, capped at 22
 ## (the collector holds 24).
 quota_of : U64 -> U64
-quota_of = |level| smaller(6 + 2 * smaller(level, 100), 22)
+quota_of = |level| RocNum.min_u64(6 + 2 * RocNum.min_u64(level, 100), 22)
 
 ## Tick deadline: 600 on level 1 (60 s on the host clock), 40 fewer per
 ## level, floored at 240.
 deadline_of : U64 -> U64
 deadline_of = |level| {
-    cut = 40 * minus_floor(smaller(level, 100), 1)
+    cut = 40 * RocNum.sub_floor(RocNum.min_u64(level, 100), 1)
     if cut >= 360 { 240 } else { 600 - cut }
 }
 
@@ -266,6 +266,23 @@ next_level = |model| {
     next_seed = if model.seed >= 999999 { 0 } else { model.seed + 1 }
     next_lvl = model.level + 1
     { ..init(next_seed), level: next_lvl, score: model.score, start_score: model.score, ticks_left: deadline_of(next_lvl), element: model.element, brush: model.brush, blueprints: model.blueprints }
+}
+
+## Does a painted rectangle touch the collector (x 28-39, rows 17-18)?
+touches_collector : U64, U64, U64, U64 -> Bool
+touches_collector = |x0, y0, x1, y1| x1 >= 28 and x0 <= 39 and y1 >= 17 and y0 <= 18
+
+## Credit only for delivered cells still in the collector. Applied after
+## edits that touch the collector (and after clear / blueprint load), so
+## erasing, clearing or reloading cannot bank progress and then deliver
+## the same cells twice; the 25 points per lost cell roll back too,
+## never below the score the level started with. Cells that flow out of
+## the collector on their own during ticks keep their credit.
+clamp_progress : Model -> Model
+clamp_progress = |model| {
+    kept = RocNum.min_u64(model.progress, collector_count(model.grid, target_of(model.level)))
+    rolled = RocNum.sub_floor(model.score, 25 * RocNum.sub_floor(model.progress, kept))
+    { ..model, progress: kept, score: if rolled < model.start_score { model.start_score } else { rolled } }
 }
 
 ## ---- the tick ------------------------------------------------------------------
@@ -437,12 +454,12 @@ advance_one = |model| {
         quota = quota_of(model.level)
         before = collector_count(model.grid, target)
         grid = step_grid(model.grid, model.seed, model.tick)
-        gained = smaller(minus_floor(collector_count(grid, target), before), minus_floor(quota, model.progress))
+        gained = RocNum.min_u64(RocNum.sub_floor(collector_count(grid, target), before), RocNum.sub_floor(quota, model.progress))
         progress = model.progress + gained
-        left = minus_floor(model.ticks_left, 1)
+        left = RocNum.sub_floor(model.ticks_left, 1)
         delivered_score = model.score + 25 * gained
         if progress >= quota {
-            bonus = minus_floor(left / 5, model.paints)
+            bonus = RocNum.sub_floor(left / 5, model.paints)
             { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score + bonus, status: 1 }
         } else if left == 0 {
             { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score, status: 2 }
@@ -460,7 +477,8 @@ advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| advance_one(m
 ## Plain-word aliases canonicalise to the existing command tokens, so
 ## button taps, typed words and old tapes all drive the same commands:
 ## step/play/go/wait -> tick, retry/again -> restart, continue -> next,
-## eraser -> erase (then picked like any element name). Element names on
+## eraser -> erase (then picked like any element name); hint/help are
+## their own toggle commands. Element names on
 ## their own (sand, water, ...) canonicalise to pick <element>, and a
 ## bare brush cycles the brush size.
 canonical : Str -> Str
@@ -508,21 +526,24 @@ update = |model, _player, raw| {
             { ..paint(model, arg(0), arg(1), model.element), inspect: "" }
         } else if command == "rect" and count == 5 and arg(0) <= arg(2) and arg(1) <= arg(3) and arg(2) < width and arg(3) < height and playing {
             changed = fill_rect(model.grid, { e: model.element, x0: arg(0), y0: arg(1), x1: arg(2), y1: arg(3) })
-            { ..model, grid: changed, paints: model.paints + (arg(2) - arg(0) + 1) * (arg(3) - arg(1) + 1), inspect: "" }
+            edited = { ..model, grid: changed, paints: model.paints + (arg(2) - arg(0) + 1) * (arg(3) - arg(1) + 1), inspect: "" }
+            if touches_collector(arg(0), arg(1), arg(2), arg(3)) { clamp_progress(edited) } else { edited }
         } else if command == "clear" and count == 1 and playing {
-            { ..model, grid: List.repeat(empty, width * height), paints: model.paints + 20, inspect: "" }
+            clamp_progress({ ..model, grid: List.repeat(empty, width * height), paints: model.paints + 20, inspect: "" })
         } else if (command == "restart" or command == "reset") and count == 1 {
             restart_level(model)
         } else if command == "next" and count == 1 and model.status == 1 {
             next_level(model)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
-            init(arg(0))
+            { ..init(arg(0)), blueprints: model.blueprints }
+        } else if command == "hint" and count == 1 {
+            { ..model, inspect: if model.inspect == "hint" { "" } else { "hint" } }
         } else if command == "graph" and count == 1 {
             { ..model, inspect: if model.inspect == "graph" { "" } else { "graph" } }
         } else if command == "blueprints" and count == 1 {
             { ..model, inspect: "blueprints" }
         } else if command == "help" and count == 1 {
-            { ..model, inspect: "" }
+            { ..model, inspect: if model.inspect == "help" { "" } else { "help" } }
         } else if command == "blueprint" {
             handle_blueprint(model, List.drop_first(args, 1))
         } else {
@@ -561,7 +582,7 @@ handle_blueprint = |model, args| {
         { ..model, blueprints: capped, inspect: "" }
     } else if sub == "load" and name != "" and model.status == 0 {
         match List.find_first(model.blueprints, |bp| bp.name == name) {
-            Ok(bp) => { ..model, grid: bp.grid, tick: bp.tick, inspect: "" }
+            Ok(bp) => clamp_progress({ ..model, grid: bp.grid, tick: bp.tick, inspect: "" })
             Err(_) => model
         }
     } else if sub == "delete" and name != "" {
@@ -576,14 +597,21 @@ handle_blueprint = |model, args| {
 element_index : Str -> U64
 element_index = |name| List.fold(RocList.range(0, 8), 8, |found, k| if found == 8 and (List.get(names, k) ?? "") == name { k } else { found })
 
-## Host ticks advance one step. A primary click, press or drag paints with
+## Host ticks advance one step, except while an inspection view (hint,
+## help, blueprints, graph) is open: the clock is held so reading never
+## burns the deadline or makes the view vanish. A typed tick/play still
+## advances and closes the view. A primary click, press or drag paints with
 ## the current element and brush; a secondary one erases. x and y are the
 ## grid column and row.
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if RocJson.get_string_or(doc, "cap", "") == "time.tick" and model.status == 0 {
-            { ..advance(model, 1), inspect: "" }
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+            if model.status == 0 and model.inspect == "" {
+                advance(model, 1)
+            } else {
+                model
+            }
         } else {
             event = RocJson.get_string_or(doc, "event", "")
             button = RocJson.get_string_or(doc, "button", "")
@@ -607,9 +635,10 @@ paint = |model, x, y, e| {
     reach = model.brush - 1
     x0 = if x >= reach { x - reach } else { 0 }
     y0 = if y >= reach { y - reach } else { 0 }
-    x1 = smaller(width - 1, x + reach)
-    y1 = smaller(height - 1, y + reach)
-    { ..model, grid: fill_rect(model.grid, { e, x0, y0, x1, y1 }), paints: model.paints + (x1 - x0 + 1) * (y1 - y0 + 1) }
+    x1 = RocNum.min_u64(width - 1, x + reach)
+    y1 = RocNum.min_u64(height - 1, y + reach)
+    edited = { ..model, grid: fill_rect(model.grid, { e, x0, y0, x1, y1 }), paints: model.paints + (x1 - x0 + 1) * (y1 - y0 + 1) }
+    if touches_collector(x0, y0, x1, y1) { clamp_progress(edited) } else { edited }
 }
 
 ## ---- views -----------------------------------------------------------------------
@@ -703,9 +732,72 @@ blueprints_view = |model| {
     Str.join_with(List.concat([head], List.concat(items, [help])), "\n")
 }
 
+## Contextual next move for the current contract. Shown while the host
+## clock is held (inspect == "hint"); hint again, or tick/play, resumes.
+hint_view : Model -> Str
+hint_view = |model| {
+    target = target_of(model.level)
+    target_name = List.get(names, target) ?? "?"
+    need = RocNum.sub_floor(quota_of(model.level), model.progress)
+    drop_x1 = 27 + RocNum.min_u64(need, 8)
+    tip =
+        if target == sand {
+            "Sand sinks through water, oil and acid, so drop it straight through the basin."
+        } else if target == oil {
+            "Oil floats on water and catches fire at once - keep fire away from the drop zone."
+        } else if target == acid {
+            "Acid dissolves sand and wood (and itself), so clear a clean fall line first."
+        } else {
+            "Water sinks below oil and puts out fire, so douse flames before they spread."
+        }
+    move_line =
+        if model.status == 1 {
+            "Level won. Press [Next] (next/continue) for level ${(model.level + 1).to_str()}, or [Restart] to replay for a better bonus."
+        } else if model.status == 2 {
+            "Time up at ${model.progress.to_str()}/${quota_of(model.level).to_str()}. Press [Restart] (restart/retry), then drop ${target_name} from above the collector right away."
+        } else if model.ticks_left <= 30 {
+            "DANGER: ${model.ticks_left.to_str()} ticks left. Drop now: pick ${target_name}, then rect 28 8 ${drop_x1.to_str()} 8, then tick - painting straight into rows 17-18 scores nothing."
+        } else if model.progress == 0 {
+            "Nothing delivered yet. Try: pick ${target_name}, then rect 28 8 ${drop_x1.to_str()} 8, then tick 40 and watch it fall into the collector (x28-39, rows 17-18)."
+        } else {
+            "${need.to_str()} more ${target_name} to go. Drop the next batch above the collector: rect 28 8 ${drop_x1.to_str()} 8, then tick. Erasing or clearing the collector gives the credit back."
+        }
+    Str.join_with([
+        "HINT level ${model.level.to_str()}: deliver ${quota_of(model.level).to_str()} ${target_name} into the collector (x28-39, rows 17-18). Progress ${model.progress.to_str()}/${quota_of(model.level).to_str()}  score ${model.score.to_str()}  ticks-left ${model.ticks_left.to_str()}  ${target_name} on grid ${count_of(model.grid, target).to_str()}",
+        move_line,
+        tip,
+        "Deliveries score 25 each; the win bonus is ticks-left/5 minus cells painted (clear counts 20), so using material already in the scene scores best.",
+        "PAUSED: the host clock is held while this is open. Type hint again to close, or tick/play to resume.",
+        "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next] [Hint] [Help]",
+    ], "\n")
+}
+
+## Full command list. Shown while the host clock is held
+## (inspect == "help"); help again, or tick/play, resumes.
+help_view : Model -> Str
+help_view = |model| {
+    target_name = List.get(names, target_of(model.level)) ?? "?"
+    Str.join_with([
+        "HELP - Falling Sand Lab, level ${model.level.to_str()}",
+        "GOAL: deliver ${quota_of(model.level).to_str()} ${target_name} into the collector (x28-39, rows 17-18) before the ticks run out. Drop it in from above; painting straight in does not count. Progress ${model.progress.to_str()}/${quota_of(model.level).to_str()}  score ${model.score.to_str()}  ticks-left ${model.ticks_left.to_str()}",
+        "tick/step/play/go/wait [n] - advance the simulation (typed ticks also close this view)",
+        "pick <sand|water|oil|fire|wood|acid|wall|erase>, or just the element name - choose what to paint; brush [1-3] cycles or sets the brush",
+        "paint x y, rect x0 y0 x1 y1 - paint cells (counted against the win bonus); clear empties the grid (counts 20, gives back collector credit)",
+        "hint - a contextual next move; help - this list; both hold the host clock while open",
+        "restart/retry/again/reset - retry this level, score rolled back; next/continue - next level, only after a win; new <seed> - fresh level 1, blueprints kept",
+        "blueprint save|load|list|export|delete <name>, blueprints, graph - saved contraptions and ID-graph export (loading cannot bank collector credit)",
+        "PAUSED: the host clock is held while this is open. Type help again to close, or tick/play to resume.",
+        "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next] [Hint] [Help]",
+    ], "\n")
+}
+
 view : Model -> Str
 view = |model| {
-    if model.inspect == "blueprints" {
+    if model.inspect == "hint" {
+        hint_view(model)
+    } else if model.inspect == "help" {
+        help_view(model)
+    } else if model.inspect == "blueprints" {
         blueprints_view(model)
     } else if model.inspect == "graph" {
         graph_records_json(model, "")
@@ -727,13 +819,15 @@ view = |model| {
                 "YOU WIN level ${model.level.to_str()}! Score ${model.score.to_str()}. Press [Next] (or type next/continue) for level ${(model.level + 1).to_str()}, or [Restart] to replay this level."
             } else if model.status == 2 {
                 "TIME UP - level ${model.level.to_str()} failed at ${model.progress.to_str()}/${quota_of(model.level).to_str()} ${target_name} delivered. Press [Restart] (or type restart/retry) to try again."
+            } else if model.ticks_left <= 30 {
+                "DANGER: only ${model.ticks_left.to_str()} ticks left - drop ${RocNum.sub_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} above the collector NOW (see [Hint]), or [Restart]."
             } else if model.ticks_left <= 100 {
-                "WARNING: only ${model.ticks_left.to_str()} ticks left - deliver ${minus_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} into the collector, or [Restart]."
+                "WARNING: only ${model.ticks_left.to_str()} ticks left - deliver ${RocNum.sub_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} into the collector, or [Restart]."
             } else {
-                "Deliveries score 25 each; winning adds ticks-left/5 minus cells painted (clear counts 20), so drop the ${target_name} you already have. [Next] unlocks on a win."
+                "Deliveries score 25 each; winning adds ticks-left/5 minus cells painted (clear counts 20), so drop the ${target_name} you already have. [Hint] suggests a move; [Next] unlocks on a win."
             }
-        buttons = "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next]"
-        help = "tick/step [n], pick <sand|water|oil|fire|wood|acid|wall|erase> or just the element name, brush [1-3], paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, restart/retry/reset, next/continue, new <seed>"
+        buttons = "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next] [Hint] [Help]"
+        help = "hint, help, tick/step/play [n], pick <sand|water|oil|fire|wood|acid|wall|erase> or just the element name, brush [1-3], paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, restart/retry/reset, next/continue, new <seed>"
         Str.join_with(List.concat(List.concat([head, goal, edge], body), [edge, tally, status_line, buttons, help]), "\n")
     }
 }
@@ -882,7 +976,7 @@ restore = |text| match RocJson.decode(text) {
         level = if has_arcade { RocJson.get_number_u64_or(doc, "level", 0) } else { 1 }
         score = RocJson.get_number_u64_or(doc, "score", 0)
         progress = RocJson.get_number_u64_or(doc, "progress", 0)
-        ticks_left = if has_arcade { RocJson.get_number_u64_or(doc, "ticks_left", 0) } else { minus_floor(deadline_of(1), saved_tick) }
+        ticks_left = if has_arcade { RocJson.get_number_u64_or(doc, "ticks_left", 0) } else { RocNum.sub_floor(deadline_of(1), saved_tick) }
         status = if has_arcade { RocJson.get_number_u64_or(doc, "status", 0) } else if saved_tick >= deadline_of(1) { 2 } else { 0 }
         paints = RocJson.get_number_u64_or(doc, "paints", 0)
         start_score = RocJson.get_number_u64_or(doc, "start_score", 0)
@@ -1115,7 +1209,7 @@ expect {
     m.element == empty and m.brush == 2 and m.tick == 1 and
         play(init(0), ["go 3"]) == play(init(0), ["tick 3"]) and
         Str.contains(v, "GOAL level 1: deliver 8 sand into the collector") and
-        Str.contains(v, "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next]")
+        Str.contains(v, "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next] [Hint] [Help]")
 }
 
 ## Arcade state survives a snapshot round-trip mid-level and after a
@@ -1130,3 +1224,56 @@ expect {
         Str.contains(records(won), "\"outcome\":\"won\"")
 }
 
+## Hint/help are real views (help used to just clear the inspection),
+## and while any inspection view is open the host clock is held, so
+## reading never burns the deadline; a typed play resumes and the
+## level can still be played to a win.
+expect {
+    hinted = play(init(0), ["hint", host_tick, host_tick])
+    helped = play(hinted, ["help", host_tick])
+    closed = update(helped, 0, "help")
+    won = play(closed, ["rect 28 8 35 8", "tick 40"])
+    hinted.inspect == "hint" and hinted.tick == 0 and hinted.ticks_left == 600 and
+        Str.contains(view(hinted), "HINT level 1: deliver 8 sand") and
+        Str.contains(view(hinted), "rect 28 8 35 8") and
+        Str.contains(view(hinted), "PAUSED") and
+        helped.inspect == "help" and helped.tick == 0 and
+        Str.contains(view(helped), "HELP - Falling Sand Lab") and
+        closed.inspect == "" and
+        won.status == 1 and won.progress == 8 and won.score > 200
+}
+
+## The last 30 ticks escalate WARNING to DANGER, running out loses,
+## and restart/retry starts the same contract over.
+expect {
+    danger = play(init(0), ["tick 500", "tick 70"])
+    lost = play(danger, ["tick 30"])
+    retried = update(lost, 0, "retry")
+    danger.ticks_left == 30 and Str.contains(view(danger), "DANGER: only 30 ticks left") and
+        Str.contains(view(update(danger, 0, "hint")), "DANGER: 30 ticks left. Drop now") and
+        lost.status == 2 and lost.ticks_left == 0 and Str.contains(view(lost), "TIME UP") and
+        retried.status == 0 and retried.level == 1 and retried.ticks_left == 600 and retried.grid == (init(0)).grid
+}
+
+## Collector credit cannot be banked: delivering, then clearing or
+## reloading a blueprint taken before the delivery, gives the progress
+## and its points back - and the level can still be won honestly.
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    reloaded = update(saved, 0, "blueprint load start")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    saved.progress == 4 and saved.score == 100 and
+        cleared.progress == 0 and cleared.score == 0 and
+        reloaded.progress == 0 and reloaded.score == 0 and reloaded.ticks_left == saved.ticks_left and
+        won.status == 1 and won.progress == 8
+}
+
+## A fresh seed keeps saved blueprints (like restart/next do), and
+## hint toggles closed again.
+expect {
+    m = play(init(0), ["blueprint save keep", "new 2"])
+    toggled = play(m, ["hint", "hint"])
+    m.level == 1 and m.seed == 2 and m.tick == 0 and List.len(m.blueprints) == 1 and
+        toggled.inspect == "" and toggled.tick == 0
+}

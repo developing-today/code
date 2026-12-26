@@ -35,8 +35,8 @@ Because F1 runs across many stateless servers in multiple datacenters with in-me
 
 - Explicit parent-child table interleaving turns expensive distributed joins into single-directory local reads.
 - Hidden last-modification lock columns allow optimistic and pessimistic transactions to coexist safely without holding long-lived distributed locks during client think time.
-- **Primary Source**: [Shute et al., *F1: A Distributed SQL Database That Scales*, Proc. VLDB Endowment Vol. 6 No. 11 (2013), pp. 1068-1079](http://www.vldb.org/pvldb/vol6/p1068-shute.pdf)
-| Transaction Mode | Concurrency Mechanism | Operational Role |
-| --- | --- | --- |
-| **Snapshot** | Read-only repeatable reads at a fixed Spanner snapshot timestamp. | Lock-free consistent reads independent of concurrent writers. |
-| **Pessimistic** | Maps directly onto Spanner's underlying locking transactions. | High-contention updates where upfront locks reduce abort retries. |
+- **Primary Source**: [Shute et al., _F1: A Distributed SQL Database That Scales_, Proc. VLDB Endowment Vol. 6 No. 11 (2013), pp. 1068-1079](http://www.vldb.org/pvldb/vol6/p1068-shute.pdf)
+  | Transaction Mode | Concurrency Mechanism | Operational Role |
+  | --- | --- | --- |
+  | **Snapshot** | Read-only repeatable reads at a fixed Spanner snapshot timestamp. | Lock-free consistent reads independent of concurrent writers. |
+  | **Pessimistic** | Maps directly onto Spanner's underlying locking transactions. | High-contention updates where upfront locks reduce abort retries. |

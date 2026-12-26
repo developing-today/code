@@ -30,18 +30,28 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 | `drawer`                                                                                       | Toggle navigation drawer open/closed                                    |
 | `launch [app_id]`                                                                              | Append a background live session (defaults to `decks`)                  |
 | `tick`                                                                                         | Increment session counters across all live sessions                     |
-| `post <text>`                                                                                  | Append a sanitized `[chat] user: ...` entry to the stream               |
+| `post <text...>`                                                                                  | Append a sanitized `[chat] user: ...` entry to the stream               |
 | `step`                                                                                         | Advance step counter                                                    |
-| `quit`                                                                                         | Emit `BYE` status message                                               |
+| `challenge`                                                                                    | Start (or re-show) the challenge game below                             |
+| `answer <region-or-setting>`                                                                   | Answer the current challenge scenario                                   |
+| `hint`                                                                                         | Show a real clue for the current scenario, costing 5 points            |
+| `next`                                                                                         | After a win/loss, bank the score and start a harder round               |
+| `restart`                                                                                      | Replay/start the current round (setup + banked preserved; rejected mid-round) |
+| `help` / `status`                                                                              | Show GOAL/DANGER, state-aware `Buttons:` row, and status                |
+| `quit`                                                                                         | Mid-round: forfeit score, counts as a loss; after win/loss: bank and go back; otherwise emit `BYE` |
+
+## Challenge Game
+
+`challenge` starts a deterministic scenario quiz over this view's own domain (the `init` seed rotates the starting scenario): each round presents scenarios (e.g. "merged Recent + Recommendations + Live Activity — which region?", the smallest breakpoint, the command that advances session counters) and you reply `answer <region-or-setting>` (page aliases/numbers like `answer 3` work too, case-insensitively). **GOAL:** reach the round goal before the strike limit (3 strikes, 2 from round 4). **DANGER:** a wrong answer costs `3 + (round − 1)` points plus a strike and the correct answer is withheld; `hint` shows a real clue for `5 × round` points, charged once per scenario, and is rejected if your score cannot pay (no free hints). Correct answers score base points plus a streak bonus (`10 + 2 × streak` in round 1). Terminal rounds get a grade (`S` flawless/no hints, `A`/`B` win, `C`/`D` loss). `next` after a win/loss banks the score and starts a harder round (goal `30 + 20 × (round − 1)`, base `10 + 5 × (round − 1)`, scenario sequence continues); `restart` replays the same round banking once and preserving page/breakpoint/sessions/stream setup, and is rejected mid-round so strikes cannot be reset for free. `challenge` after a terminal round does not reset to round 1 or re-bank — use `next`/`restart`/`quit`. `quit` mid-round forfeits the score and counts as a loss; after a win/loss it banks and returns to the workspace; outside the challenge it still emits `BYE`. Unknown commands and bad `page`/`bp`/`resize`/`post`/`answer` input are rejected with a notice and change nothing. The semantic and stdio views always show the GOAL/DANGER line, `round`/`goal`/`score`/`banked`/`lives`/`streak`/`hints`/`grade`/`status`, the current scenario, and a state-aware verbatim `Buttons:` row (e.g. `Buttons: [Challenge] [Hint] [Quit] [Answer discover] …` while playing, `[Next] [Restart] [Quit] [Help]` after a round) — every declared button, page tab, and `+ Launch App` works typed verbatim.
 
 ## Records & Snapshots
 
-- **Records (`records`)**: JSON object with `app_id`, `preset` (`"id_default_home"`), `purity` (`"pure"`), `breakpoint`, `active_page`, `active_page_idx`, `restarts`, `drawer_open`, `bg_count`, `sessions`, and `steps`.
-- **Snapshot / Restore**: Versioned JSON object (`"v": 1`) persisting `active_page`, `breakpoint`, `drawer_open`, `restarts`, `sessions`, `next_session_num`, `qotd`, `stream_entries`, `steps`, and `last_msg`. Malformed or non-`v: 1` payloads fall back to `init(0)`.
+- **Records (`records`)**: JSON object with `app_id`, `preset` (`"id_default_home"`), `purity` (`"pure"`), `breakpoint`, `active_page`, `active_page_idx`, `restarts`, `drawer_open`, `bg_count`, `sessions`, `steps`, `score` (banked + current challenge score), and `challenge_score`/`challenge_banked`/`challenge_goal`/`challenge_round`/`challenge_lives`/`challenge_streak`/`challenge_status`/`challenge_grade`/`challenge_hints_used`.
+- **Snapshot / Restore**: Versioned JSON object (`"v": 1`) persisting `active_page`, `breakpoint`, `drawer_open`, `restarts`, `sessions`, `next_session_num`, `qotd`, `stream_entries`, `steps`, `last_msg`, and additive `challenge_*` keys (active/status/round/score/banked/goal/lives/strikes/streak/q_idx/hint/hints_used). Restore clamps/re-derives forged values (round ≤ 20, goal/lives/active/hint text recomputed, inconsistent won/lost downgraded). Legacy pre-challenge snapshots without `challenge_*` keys restore with an idle challenge. Malformed or non-`v: 1` payloads fall back to `init(0)`.
 
 ## Adapters & Build
 
-All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 3 inline `expect` tests):
+All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 14 inline `expect` tests (challenge win/lose/grade/escalation, verbatim buttons, exploit regressions, forged/legacy restore)):
 
 - `program/main.roc` — pure `roc-world` entrypoint (`platform-pure.roc`, `App.program_pure`)
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)

@@ -66,7 +66,7 @@ proptest! {
         prop_assert!(matches!(
             c.plan("peer-1", vec!["local".to_owned(), "peer-1".to_owned()]),
             Err(FanoutError::DuplicatePeer(_))
-        ));
+        ), "expected Err(FanoutError::DuplicatePeer)");
         c.plan("peer-2", vec!["local".to_owned(), "peer-2".to_owned()])
             .expect("plan peer-2");
         prop_assert_eq!(c.planned_count(), 2);
@@ -76,7 +76,7 @@ proptest! {
         prop_assert!(matches!(
             c.record_status("peer-1", HopStatus::Answered, 20),
             Err(FanoutError::StatusNeedsResponse(HopStatus::Answered))
-        ));
+        ), "expected Err(FanoutError::StatusNeedsResponse)");
 
         c.record_answer(
             "peer-1",
@@ -161,7 +161,7 @@ proptest! {
         prop_assert_eq!(metrics.receive_pause_count(ReceivePause::ByteLimit), expected_byte_pauses);
         prop_assert_eq!(metrics.total_pauses(), expected_obj_pauses + expected_byte_pauses);
         prop_assert_eq!(metrics.total_events(), metrics.total_pauses());
-        prop_assert_eq!(metrics.has_recorded_events(), metrics.total_events() > 0);
+        prop_assert_eq!(metrics.has_refusals(), metrics.total_events() > 0);
         prop_assert_eq!(
             budget.is_exhausted(),
             budget.remaining_objects() == 0 || budget.remaining_bytes() == 0

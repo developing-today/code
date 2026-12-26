@@ -1,0 +1,67 @@
+# Z-machine (v3/v5/v8) cartridge machine declaration (Epic #31813,
+# issue #31698; classified as a cartridge machine under #32083).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT implementation supporting Z-machine story versions 3, 5,
+# and 8 (fail-closed on v1/v2/v4/v6/v7 and unknown versions). No GPL Frotz
+# or commercial story files are included. Not an ID/Roc app execution
+# platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "zmachine"
+display_name = "Z-machine (v3/v5/v8) interactive fiction VM"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Z-Machine"
+tier = "clean-room-subset"
+guest_format = "Z-code interactive fiction story (.z3, .z5, .z8)"
+scope = "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID/Roc app platform."
+
+[components.cpu]
+kind = "story-vm"
+versions = [3, 5, 8]
+max_call_depth = 64
+max_eval_stack = 1024
+deterministic_prng = true
+
+[components.display]
+kind = "text-stream"
+preview_width = 320
+preview_height = 200
+columns = 40
+rows = 16
+
+[components.cartridge]
+kind = "program"
+format = "zcode"
+extensions = ["z3", "z5", "z8"]
+max_bytes = 524288
+
+[components.input]
+kind = "keyboard-text"
+line_buffered = true
+
+[capabilities]
+required = [
+  "display.text-stream",
+  "input.keyboard-text",
+  "program.story",
+  "step.turn",
+]
+optional = [
+  "storage.snapshot",
+]
+
+[specializations]
+optional = ["storage.snapshot"]
+
+[performance]
+class = "ecs-turn-based"
+iteration = "bounded-instruction-budget-per-turn"

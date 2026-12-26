@@ -14,6 +14,7 @@
 #
 # Board squares are 0 for blank, 1 for a lantern and 2 for a dot, a note that
 # the square is dark. Windows are 0 for none, else one more than the count.
+import lib.RocNum
 import kit.Record
 import kit.Tape
 import rng.Rng
@@ -23,6 +24,7 @@ Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), windows : List(U64),
     row_clues : List(U64), col_clues : List(U64), board : List(U64),
     cx : U64, cy : U64, marks : U64, phase : Str, path : Str,
+    msg : Str, hints_total : U64, presses_total : U64, undos_total : U64,
 }
 
 Game := {}.{
@@ -47,12 +49,8 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
-
 
 ## ---- puzzles -----------------------------------------------------------------
 
@@ -63,7 +61,7 @@ side_of = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 6 } el
 
 ## The squares around square i, corners included.
 around : U64, U64 -> List(U64)
-around = |n, i| List.keep_if(RocList.indices(n * n), |j| j != i and gap(j / n, i / n) <= 1 and gap(j % n, i % n) <= 1)
+around = |n, i| List.keep_if(RocList.indices(n * n), |j| j != i and RocNum.abs_diff(j / n, i / n) <= 1 and RocNum.abs_diff(j % n, i % n) <= 1)
 
 ## How many of the squares around i are set in a 0/1 grid.
 lit_around : U64, List(U64), U64 -> U64
@@ -203,6 +201,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, side: pz.side, truth: dealt.truth, windows: pz.windows,
         row_clues: pz.row_clues, col_clues: pz.col_clues, board: List.repeat(0, pz.side * pz.side),
         cx: 0, cy: 0, marks: 0, phase: "in_progress", path: "",
+        msg: "", hints_total: 0, presses_total: 0, undos_total: 0,
     }
 }
 
@@ -254,6 +253,22 @@ switches = |m| total(m.truth)
 window_count : Model -> U64
 window_count = |m| List.count_if(m.windows, |w| w != 0)
 
+## Lantern presses allowed per attempt; spending them all without a
+## solve loses the puzzle. Hints and undos are capped per puzzle too,
+## and their counts survive undo and reset, so neither is a free oracle.
+press_budget : Model -> U64
+press_budget = |m| 3 * switches(m)
+
+hint_cap : U64
+hint_cap = 3
+
+undo_cap : U64
+undo_cap = 10
+
+## Carry the hint/press/undo debt onto a fresh board of the same seed.
+with_meta : Model, Model -> Model
+with_meta = |m, fresh| { ..fresh, hints_total: m.hints_total, presses_total: m.presses_total, undos_total: m.undos_total }
+
 ## ---- play ----------------------------------------------------------------------
 
 step : Model, Str -> Model
@@ -265,7 +280,7 @@ step = |m, key| {
     } else {
         cx = if key == "a" { m.cx - 1 } else if key == "d" { m.cx + 1 } else { m.cx }
         cy = if key == "w" { m.cy - 1 } else if key == "s" { m.cy + 1 } else { m.cy }
-        { ..m, cx, cy, path: "${m.path}${key}" }
+        { ..m, cx, cy, path: "${m.path}${key}", msg: "" }
     }
 }
 
@@ -280,8 +295,11 @@ mark = |m, key| {
         next_value = if key == "x" { if now == 1 { 0 } else { 1 } } else if now == 2 { 0 } else { 2 }
         board = List.set(m.board, i, next_value) ?? m.board
         counted = if key == "x" { m.marks + 1 } else { m.marks }
-        marked = { ..m, board, marks: counted, path: "${m.path}${key}" }
-        if lamps(marked) == m.truth { { ..marked, phase: "won" } } else { marked }
+        pressed = if key == "x" { m.presses_total + 1 } else { m.presses_total }
+        marked = { ..m, board, marks: counted, presses_total: pressed, path: "${m.path}${key}", msg: "" }
+        if lamps(marked) == m.truth { { ..marked, phase: "won" } }
+        else if counted >= press_budget(m) { { ..marked, phase: "lost" } }
+        else { marked }
     }
 }
 
@@ -290,17 +308,39 @@ capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
 ## Buttons, arrows, words and capitals canonicalise to the tape keys.
+## Case, surrounding [brackets] and a leading / are ignored, so the
+## button deck, the text box and the terminal drive the same commands.
+lower_ascii : Str -> Str
+lower_ascii = |text| match Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+    Ok(lowered) => lowered
+    Err(_) => ""
+}
+
+unbracket : Str -> Str
+unbracket = |word|
+    if Str.starts_with(word, "[") and Str.ends_with(word, "]") and Str.count_utf8_bytes(word) > 2 {
+        Str.drop_suffix(Str.drop_prefix(word, "["), "]")
+    } else if Str.starts_with(word, "/") and Str.count_utf8_bytes(word) > 1 {
+        Str.drop_prefix(word, "/")
+    } else { word }
+
+normalize : Str -> Str
+normalize = |raw| unbracket(lower_ascii(Str.trim(raw)))
+
 canon : Str -> Str
 canon = |key|
-    if key == "^" or key == "up" or key == "W" { "w" }
-    else if key == "down" or key == "S" { "s" }
-    else if key == "<" or key == "left" or key == "A" { "a" }
-    else if key == ">" or key == "right" or key == "D" { "d" }
-    else if key == "lantern" or key == "enter" or key == "space" or key == "X" { "x" }
-    else if key == "dot" or key == "Z" { "z" }
-    else if key == "hint" or key == "H" { "h" }
-    else if key == "undo" or key == "U" { "u" }
-    else if key == "level" or key == "V" { "v" }
+    if key == "^" or key == "up" or key == "north" or key == "w" { "w" }
+    else if key == "down" or key == "south" or key == "s" { "s" }
+    else if key == "<" or key == "left" or key == "west" or key == "a" { "a" }
+    else if key == ">" or key == "right" or key == "east" or key == "d" { "d" }
+    else if key == "lantern" or key == "light" or key == "toggle" or key == "enter" or key == "space" or key == "x" { "x" }
+    else if key == "dot" or key == "mark" or key == "z" { "z" }
+    else if key == "hint" or key == "clue" or key == "h" { "h" }
+    else if key == "undo" or key == "back" or key == "u" { "u" }
+    else if key == "level" or key == "difficulty" or key == "v" { "v" }
+    else if key == "reset" or key == "restart" or key == "retry" or key == "r" { "reset" }
+    else if key == "next" or key == "continue" or key == "n" { "next" }
+    else if key == "help" or key == "commands" or key == "?" { "help" }
     else { key }
 
 ## Hint: jump the cursor to the first switch still dark (or, when all
@@ -312,11 +352,16 @@ hint = |m| {
     dark = List.keep_if(cells, |i| (List.get(m.truth, i) ?? 0) == 1 and (List.get(m.board, i) ?? 0) != 1)
     wrong = List.keep_if(cells, |i| (List.get(m.truth, i) ?? 0) == 0 and (List.get(m.board, i) ?? 0) == 1)
     target = List.first(dark) ?? (List.first(wrong) ?? (m.cy * m.side + m.cx))
-    { ..m, cx: target % m.side, cy: target / m.side, path: "${m.path}h" }
+    note = if List.is_empty(dark) { "Hint: that lantern stands on no switch. Clear it." } else { "Hint: the cursor is on a switch still dark." }
+    { ..m, cx: target % m.side, cy: target / m.side, path: "${m.path}h", hints_total: m.hints_total + 1, msg: note }
 }
 
+## Hints ever taken on this seed, undone and reset ones included.
 hints_used : Model -> U64
-hints_used = |m| List.count_if(Str.to_utf8(m.path), |b| b == 104)
+hints_used = |m| m.hints_total
+
+hints_on_tape : Model -> U64
+hints_on_tape = |m| List.count_if(Str.to_utf8(m.path), |b| b == 104)
 
 ## Undo replays the tape minus its last input, so snapshots stay exact.
 undo : Model -> Model
@@ -324,31 +369,62 @@ undo = |m|
     if m.path == "" { m }
     else {
         kept = Str.join_with(List.drop_last(Str.split_on(m.path, ""), 1), "")
-        play(start(m.seed, m.difficulty), kept)
+        replayed = play(start(m.seed, m.difficulty), kept)
+        { ..with_meta(m, replayed), undos_total: m.undos_total + 1, msg: "" }
     }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    key = canon(raw)
-    if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" { if m.phase == "won" { start(m.seed + 1, m.difficulty) } else { m } }
-    else if key == "u" { undo(m) }
-    else if m.phase != "in_progress" { m }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
-    else if key == "x" or key == "z" { capped(mark(m, key)) }
-    else if key == "h" { capped(hint(m)) }
-    else { m }
+    text = if raw == " " { "space" } else { normalize(raw) }
+    key = canon(text)
+    refuse = |note| { ..m, msg: "NOTICE: ${note}" }
+    if Str.contains(text, " ") {
+        refuse("one command at a time; '${Str.trim(raw)}' has extra words and nothing changed.")
+    } else if key == "help" {
+        { ..m, msg: "Move with w/a/s/d or the arrow buttons, lantern (x) lights or clears, dot (z) notes a dark square, level (v) before play, hint (h, ${hint_cap.to_str()} max, 100 pts each), undo (u, ${undo_cap.to_str()} max), reset retries this seed, next after a solve or a loss. Solve within ${press_budget(m).to_str()} lantern presses." }
+    } else if key == "reset" {
+        with_meta(m, start(m.seed, m.difficulty))
+    } else if key == "next" {
+        if m.phase == "won" {
+            start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 })
+        } else if m.phase == "lost" {
+            start(m.seed + 1, if m.difficulty > 1 { m.difficulty - 1 } else { 1 })
+        } else {
+            refuse("next unlocks once this puzzle is solved or lost.")
+        }
+    } else if key == "u" {
+        if m.phase == "lost" { refuse("this puzzle is lost; reset to retry it or next for an easier one.") }
+        else if m.path == "" { refuse("nothing to undo yet.") }
+        else if m.undos_total >= undo_cap { refuse("no undos left on this puzzle (${undo_cap.to_str()} max).") }
+        else { undo(m) }
+    } else if m.phase != "in_progress" {
+        refuse("this puzzle is ${m.phase}; reset to retry it or next to move on.")
+    } else if key == "v" {
+        if m.path == "" { with_meta(m, start(m.seed, 1 + m.difficulty % 3)) }
+        else { refuse("the level is locked once play starts; reset first to change it.") }
+    } else if key == "w" or key == "a" or key == "s" or key == "d" {
+        moved = step(m, key)
+        if moved.path == m.path { refuse("the cursor is already at that edge of the grid.") } else { capped(moved) }
+    } else if key == "x" or key == "z" {
+        if (List.get(m.windows, m.cy * m.side + m.cx) ?? 0) != 0 {
+            refuse("a window never holds a lantern or a dot; it counts the switches around it.")
+        } else { capped(mark(m, key)) }
+    } else if key == "h" {
+        if m.hints_total >= hint_cap { refuse("no hints left on this puzzle (${hint_cap.to_str()} max, and undo or reset does not refund them).") }
+        else { capped(hint(m)) }
+    } else {
+        refuse("unknown command '${Str.trim(raw)}'. Try lantern, dot, hint, undo, level, reset, next or help.")
+    }
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## 500 for a solve, plus 25 for every lantern press under twice the switch count.
 points : Model -> U64
 points = |m| {
     par = 2 * switches(m)
-    base = if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    base = if m.presses_total >= par { 500 } else { 500 + 25 * (par - m.presses_total) }
     penalty = 100 * hints_used(m)
     if m.phase != "won" { 0 } else if base > penalty + 100 { base - penalty } else { 100 }
 }
@@ -356,12 +432,16 @@ points = |m| {
 ## Live score while playing: 50 per lantern standing, so the number
 ## moves before the solve lands.
 live_score : Model -> U64
-live_score = |m| if m.phase == "won" { points(m) } else { 50 * total(lamps(m)) }
+live_score = |m|
+    if m.phase == "won" { points(m) }
+    else if m.phase == "lost" { 0 }
+    else { 50 * (if total(lamps(m)) > switches(m) { switches(m) } else { total(lamps(m)) }) }
 
 grade : Model -> Str
 grade = |m|
-    if hints_used(m) == 0 and m.marks <= switches(m) { "S" }
-    else if hints_used(m) <= 1 and m.marks <= 2 * switches(m) { "A" }
+    if m.phase == "lost" { "F" }
+    else if hints_used(m) == 0 and m.presses_total <= switches(m) { "S" }
+    else if hints_used(m) <= 1 and m.presses_total <= 2 * switches(m) { "A" }
     else if hints_used(m) <= 3 { "B" }
     else { "C" }
 
@@ -398,8 +478,9 @@ grid_text = |m| {
 notice : Model -> Str
 notice = |m| {
     i = m.cy * m.side + m.cx
-    if m.phase == "won" { "Solved! Every lantern is lit." }
-    else if m.phase == "lost" { "Out of moves. Reset to retry." }
+    if m.msg != "" { m.msg }
+    else if m.phase == "won" { "Solved! Every lantern is lit." }
+    else if m.phase == "lost" { "Out of lantern presses. Reset to retry this seed, or next for an easier puzzle." }
     else if touching(m) { "Two lanterns touch. Switches never do." }
     else if any_over(m) { "Too many lanterns where ! shows." }
     else if m.path == "" { "Light a lantern on every hidden switch. Numbers count switches per row and column." }
@@ -407,12 +488,31 @@ notice = |m| {
     else { "Switches never touch, not even at corners." }
 }
 
+## The declared button row: only commands that work right now, each
+## label working exactly as shown when typed, bracketed or not.
+buttons_line : Model -> Str
+buttons_line = |m|
+    if m.phase == "won" {
+        if m.undos_total < undo_cap { "Buttons: [next] [undo] [reset] [help]" } else { "Buttons: [next] [reset] [help]" }
+    } else if m.phase == "lost" {
+        "Buttons: [reset] [next] [help]"
+    } else {
+        hint_button = if m.hints_total < hint_cap { " [hint]" } else { "" }
+        undo_button = if m.path != "" and m.undos_total < undo_cap { " [undo]" } else { "" }
+        level_button = if m.path == "" { " [level]" } else { "" }
+        reset_button = if m.path != "" { " [reset]" } else { "" }
+        "Buttons: [^] [<] [down] [>] [lantern] [dot]${level_button}${hint_button}${undo_button}${reset_button} [help]"
+    }
+
 view : Model -> Str
 view = |m| {
     lit = total(lamps(m))
-    controls_line = if m.path == "" { "[^] [down] [<] [>] [lantern] [dot] [level] before play" } else { "[^] [down] [<] [>] [lantern] [dot] [hint] [undo] [next] [reset]" }
-    won_line = if m.phase == "won" { "  Grade ${grade(m)}" } else { "" }
-    "LANTERN LOGIC  ${level_name(m)}  Score ${live_score(m).to_str()} pts${won_line}\n${grid_text(m)}\nLanterns ${lit.to_str()} of ${switches(m).to_str()}  Presses ${m.marks.to_str()}  Hints ${hints_used(m).to_str()}\n${notice(m)}\n${controls_line}"
+    remaining = if press_budget(m) > m.marks { press_budget(m) - m.marks } else { 0 }
+    grade_line = if m.phase == "won" or m.phase == "lost" { "  Grade ${grade(m)}" } else { "" }
+    danger_line = if m.phase == "lost" { "\nDANGER: puzzle lost - out of lantern presses." }
+        else if m.phase == "in_progress" and remaining <= 3 { "\nDANGER: only ${remaining.to_str()} lantern presses left before this puzzle is lost." }
+        else { "" }
+    "LANTERN LOGIC  ${level_name(m)}  Score ${live_score(m).to_str()} pts${grade_line}\nGOAL: light a lantern on every hidden switch and nowhere else, within ${press_budget(m).to_str()} lantern presses.${danger_line}\n${grid_text(m)}\nLanterns ${lit.to_str()} of ${switches(m).to_str()}  Presses ${m.marks.to_str()}/${press_budget(m).to_str()}  Hints ${hints_used(m).to_str()}/${hint_cap.to_str()}  Undos ${m.undos_total.to_str()}/${undo_cap.to_str()}\n${notice(m)}\n${buttons_line(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -430,12 +530,48 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore deals the same puzzle and replays every mark.
+# input, so restore deals the same puzzle and replays every mark. A plain
+# run saves exactly as it always has. Only when hint/press/undo debt
+# outruns what the tape itself shows (an undone hint, a reset after
+# pressing) is an additive ";hints,presses,undos" suffix appended, and
+# restore clamps it to reachable counts and demands an exact re-save.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("LL1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("LL1", m.seed, m.difficulty, m.path)
+    if m.hints_total == hints_on_tape(m) and m.presses_total == m.marks and m.undos_total == 0 {
+        base
+    } else {
+        "${base};${m.hints_total.to_str()},${m.presses_total.to_str()},${m.undos_total.to_str()}"
+    }
+}
+
+bad_save : Model
+bad_save = { ..init(0), msg: "NOTICE: that save was not recognised; started a fresh Normal puzzle." }
+
+clamp : U64, U64, U64 -> U64
+clamp = |value, low, high| if value < low { low } else if value > high { high } else { value }
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "LL1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
+restore = |text| {
+    parts = Str.split_on(text, ";")
+    if List.len(parts) == 1 {
+        Tape.replay(text, "LL1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? bad_save
+    } else if List.len(parts) == 2 {
+        base_text = List.get(parts, 0) ?? ""
+        fields = Str.split_on(List.get(parts, 1) ?? "", ",")
+        rebuilt = Tape.replay(base_text, "LL1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot)
+        match rebuilt {
+            Ok(m) => {
+                hints = clamp(U64.from_str(List.get(fields, 0) ?? "") ?? 999, hints_on_tape(m), hint_cap)
+                presses = clamp(U64.from_str(List.get(fields, 1) ?? "") ?? 999999, m.marks, 100000)
+                undos = clamp(U64.from_str(List.get(fields, 2) ?? "") ?? 999, 0, undo_cap)
+                restored = { ..m, hints_total: hints, presses_total: presses, undos_total: undos }
+                if List.len(fields) == 3 and snapshot(restored) == text { restored } else { bad_save }
+            }
+            Err(_) => bad_save
+        }
+    } else { bad_save }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -509,11 +645,20 @@ expect {
     harder.difficulty == 3 and harder.side == 7 and List.len(harder.board) == 49 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
 expect Str.contains(view(init(0)), "[.] .  . (1)(1) .   2\n . (2) .  . (1) .   0\n")
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
-expect update(play(init(0), "vvx"), 1, "reset") == start(0, 1)
+expect {
+    won = play(init(0), route_zero)
+    reset = update(won, 1, "reset")
+    refused = update(won, 1, "x")
+    reset.board == init(0).board and reset.path == "" and reset.phase == "in_progress" and reset.presses_total == 6
+    and refused.board == won.board and refused.phase == "won" and Str.contains(refused.msg, "NOTICE:")
+}
+expect {
+    reset = update(play(init(0), "vvx"), 1, "reset")
+    reset.seed == 0 and reset.difficulty == 1 and reset.board == start(0, 1).board and reset.path == "" and reset.presses_total == 1 and restore(snapshot(reset)) == reset
+}
 expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdz"))) == play(init(5), "vxdz")
-expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
-expect restore("LL1104") == init(0) and restore("LL1002") == init(0) and restore("LL1") == init(0) and restore("bad") == init(0)
+expect Str.contains(restore("${snapshot(play(init(0), "x"))}q").msg, "NOTICE: that save was not recognised")
+expect Str.contains(restore("LL1104").msg, "not recognised") and Str.contains(restore("LL1002").msg, "not recognised") and Str.contains(restore("LL1").msg, "not recognised") and Str.contains(restore("bad").msg, "not recognised") and restore("bad").seed == 0 and restore("bad").difficulty == 2
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":650") and Str.contains(view(play(init(0), route_zero)), "Solved!")
 
 # Hint jumps to the first dark switch, costs points, undoes cleanly;
@@ -523,11 +668,72 @@ expect {
     hinted = update(m, 1, "hint")
     won = play(m, route_zero)
     hinted.cx == 2 and hinted.cy == 0 and hints_used(hinted) == 1
-    and restore(snapshot(hinted)) == hinted and update(hinted, 1, "undo") == m
-    and points({ ..won, path: "${won.path}h" }) == 550
+    and restore(snapshot(hinted)) == hinted
+    and update(hinted, 1, "undo").path == "" and update(hinted, 1, "undo").hints_total == 1 and update(hinted, 1, "undo").undos_total == 1
+    and points({ ..won, hints_total: 1 }) == 550
     and update(won, 1, "undo").phase == "in_progress"
-    and update(won, 1, "next").seed == 1 and update(won, 1, "next").difficulty == 2
-    and update(m, 1, "next") == m and update(m, 1, "left") == m
+    and update(won, 1, "next").seed == 1 and update(won, 1, "next").difficulty == 3
+    and update(m, 1, "next").path == "" and Str.contains(update(m, 1, "next").msg, "NOTICE")
+    and update(m, 1, "left").path == "" and Str.contains(update(m, 1, "left").msg, "edge")
     and update(m, 1, "right") == play(m, "d") and live_score(play(m, "ddx")) == 50
-    and Str.contains(view(won), "Grade S") and Str.contains(view(m), "[hint]") == Bool.False
+    and Str.contains(view(won), "Grade S") and Str.contains(view(m), "Buttons: [^] [<] [down] [>] [lantern] [dot] [level] [hint] [help]")
+}
+
+# Buttons, brackets, case and aliases canonicalise; extra words and
+# unknown commands are refused with a NOTICE and change no state.
+expect {
+    m = init(0)
+    bracketed = update(m, 1, " [HINT] ")
+    extra = update(m, 1, "hint now")
+    unknown = update(m, 1, "bogus")
+    bracketed.cx == 2 and bracketed.hints_total == 1 and bracketed.path == "h"
+    and extra.path == "" and extra.hints_total == 0 and Str.contains(extra.msg, "extra words")
+    and unknown.path == "" and Str.contains(unknown.msg, "unknown command")
+    and update(m, 1, "/Lantern").path == "x" and update(m, 1, " ").path == "x"
+    and Str.contains(view(m), "GOAL:") and Str.contains(update(m, 1, "help").msg, "lantern presses")
+    and Str.contains(view(play(m, "d")), "[level]") == Bool.False
+    and Str.contains(update(play(m, "d"), 1, "level").msg, "locked")
+    and Str.contains(update(play(m, "ddd"), 1, "lantern").msg, "window")
+}
+
+# Hint debt is capped at three and survives undo and reset; undo never
+# refunds a press. h/u three times spends every hint, the fourth refuses.
+expect {
+    spent = play(init(0), "huhuhuh")
+    pressed = update(play(init(0), "ddx"), 1, "undo")
+    spent.hints_total == 3 and spent.path == "" and Str.contains(spent.msg, "no hints left")
+    and update(spent, 1, "reset").hints_total == 3
+    and pressed.marks == 0 and pressed.presses_total == 1 and pressed.undos_total == 1
+    and restore(snapshot(pressed)) == pressed
+    and snapshot(play(init(0), "ddx")) == "LL1102ddx"
+    and Str.contains(restore("LL1102;99,0,0").msg, "not recognised")
+}
+
+# Losing: 18 lantern presses (3 per switch on Normal) toggling one dark
+# square spends the budget. Next then deals an easier puzzle, reset
+# retries the same seed with the press debt kept, undo cannot resurrect.
+expect {
+    lost = play(init(0), "xxxxxxxxxxxxxxxxxx")
+    danger = play(init(0), "xxxxxxxxxxxxxxx")
+    lost.phase == "lost" and lost.marks == 18 and grade(lost) == "F" and live_score(lost) == 0
+    and Str.contains(view(lost), "DANGER: puzzle lost") and Str.contains(view(lost), "Buttons: [reset] [next] [help]")
+    and Str.contains(view(danger), "DANGER: only 3 lantern presses left")
+    and update(lost, 1, "next").seed == 1 and update(lost, 1, "next").difficulty == 1
+    and update(lost, 1, "reset").seed == 0 and update(lost, 1, "reset").difficulty == 2
+    and update(lost, 1, "reset").presses_total == 18 and update(lost, 1, "reset").phase == "in_progress"
+    and Str.contains(update(lost, 1, "undo").msg, "lost") and Str.contains(update(lost, 1, "lantern").msg, "lost")
+    and restore(snapshot(lost)) == lost
+}
+
+# A button-only solve of seed 0: the route_zero moves as button labels.
+# Six presses, no hints: 500 + 25 * (12 - 6) = 650, grade S. Winning on
+# Hard keeps Hard at the next seed; live score caps at 50 per switch.
+expect {
+    words = ["right", "right", "[lantern]", "right", "right", "right", "lantern", "down", "down", "left", "left", "left", "left", "left", "lantern", "down", "right", "right", "right", "right", "lantern", "down", "down", "left", "left", "left", "left", "lantern", "right", "right", "lantern"]
+    won = List.fold(words, init(0), |m, word| update(m, 1, word))
+    hard_next = update({ ..start(0, 3), phase: "won" }, 1, "next")
+    won.phase == "won" and won.marks == 6 and points(won) == 650 and grade(won) == "S"
+    and Str.contains(view(won), "Buttons: [next] [undo] [reset] [help]")
+    and hard_next.seed == 1 and hard_next.difficulty == 3
+    and live_score({ ..init(0), board: List.repeat(1, 36) }) == 300
 }

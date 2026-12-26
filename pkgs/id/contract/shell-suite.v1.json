@@ -66,10 +66,40 @@
       "name": "android",
       "session": "sessions/android.jsonl",
       "statement": {
-        "presents": ["event", "form_result_status", "module_info", "snapshot", "view"],
-        "providers": [],
-        "sends": ["chat", "form_result", "info", "input", "join", "paste", "pointer", "resize"],
-        "workflow": ["join", "pointer", "resize", "paste"]
+        "presents": [
+          "blob_stored",
+          "document",
+          "documents",
+          "event",
+          "form_result_status",
+          "invite",
+          "module_info",
+          "provider_request",
+          "records",
+          "snapshot",
+          "view",
+          "worlds"
+        ],
+        "providers": ["client.file.read", "client.notify"],
+        "sends": [
+          "attenuate",
+          "blob_put",
+          "chat",
+          "directory",
+          "document",
+          "documents",
+          "form_result",
+          "info",
+          "input",
+          "join",
+          "paste",
+          "pointer",
+          "provider_offer",
+          "provider_reply",
+          "records",
+          "resize"
+        ],
+        "workflow": ["join", "pointer", "resize", "paste", "chat", "records"]
       }
     }
   ],

@@ -5,6 +5,10 @@ use id_sync::fileops::{FileOpError, FileOps, archive_tag_timestamp};
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -24,7 +28,7 @@ proptest! {
         prop_assert!(ok_last.is_ok());
 
         let count_find = RankedFind::new(&query, true, Some(FindWindow::Count), &[])
-            .expect("count window constructs");
+            .map_err(failed("count window constructs"))?;
         let (total, matches) = count_find.finish();
         prop_assert_eq!(total, 0);
         prop_assert!(matches.is_empty());
