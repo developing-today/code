@@ -346,6 +346,18 @@ The `d1-journal-poc/` subfolder is a second, local-only D1 fit probe. It uses th
 
 The two proofs of concept have their own chapters, which carry their full surfaces and results: [id-worker-poc: the World Durable Object proof of concept](worker-poc.md) and [id-d1-journal-poc: the D1 journal proof of concept](d1-journal-poc.md). A third Worker belongs to ID but is not part of the hosted edition at all: the production mail Worker covered in [The mail Worker API](mail-worker.md).
 
+## Hosted world author contract
+
+Do not use Worker storage availability as evidence of guest execution. These three paths have different contracts:
+
+| Path | What authors can rely on | What it does not promise |
+| --- | --- | --- |
+| Standard hosted front door | The Worker handles admission and can route session requests to a bound world service. Its [standard deployment manifest](https://github.com/developing-today/code/blob/8da8e7f7d6f4af6e65d2cf61f74f37dea2eb736e/pkgs/id/hosted-worker/wrangler.deploy.toml) does not bind `WORLD_SESSION_SERVICE`. Unconfigured session requests fail closed with `503 world_session_unavailable` after the request reaches that branch. | A deployed world VM, even when world blob storage is configured. |
+| Optional world session service | The front door forwards `/ws/world` and `/id/session` routes to the service and mints the caller context for it. Authors need a configured service and that service's runtime contract. | A session forwarding route does not execute a guest in the front-door Worker. |
+| Worker-isolate proof of concept | The [Plaza guest experiment](https://github.com/developing-today/code/blob/8da8e7f7d6f4af6e65d2cf61f74f37dea2eb736e/pkgs/id/worker-poc/README.md) admits a portable Wasm guest under its 64 MiB declared-memory limit and rejects `portability=native`. Its matched input traces include a cold start. | The compared state transitions do not establish native fuel-meter parity, arbitrary guest compatibility, production capacity or public guest execution. |
+
+For release decisions, qualify each intended runtime separately. Keep an exact guest revision, its manifest, a shared input trace and the resulting views, records and snapshot hashes. Report startup or execution-budget measurements separately from equality of state. Do not list standard hosted world execution as available until the actual session binding and guest run are verified.
+
 ## Worked example
 
 Toy data: a bound user with `binding_id` written here as `BINDING_ID`, run under the local test harness, where the ceiling is `1073741824` bytes.
