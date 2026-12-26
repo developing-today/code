@@ -314,12 +314,18 @@ proptest! {
 
         // Reject forbidden forms.
         prop_assert!(validate_http_fetch_entry("").is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}/api", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}:{}", host, bad_port)).is_err());
+        let bad_entry_1 = format!("https://{}", host);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_1).is_err());
+        let bad_entry_2 = format!("{}/api", host);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_2).is_err());
+        let bad_entry_3 = format!("user@{}", host);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_3).is_err());
+        let bad_entry_4 = format!("*.{}", host);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_4).is_err());
+        let bad_entry_5 = format!(" {}", host);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_5).is_err());
+        let bad_entry_6 = format!("{}:{}", host, bad_port);
+        prop_assert!(validate_http_fetch_entry(&bad_entry_6).is_err());
         prop_assert!(validate_http_fetch_entry(&"a".repeat(MAX_HTTP_FETCH_URL_BYTES + 1)).is_err());
     }
 
