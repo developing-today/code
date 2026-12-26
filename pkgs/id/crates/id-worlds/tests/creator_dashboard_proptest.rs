@@ -133,7 +133,7 @@ proptest! {
         world_id in world_id_strategy(),
         other_suffix in "[a-z0-9]{1,6}",
         bad_version in prop_oneof![Just(0_u32), (MAX_JOURNAL_VERSION + 1)..=(MAX_JOURNAL_VERSION + 100)],
-        torn_fragment in "[a-z0-9 _:{}\[\]]{1,24}",
+        torn_fragment in r"[a-z0-9 _:{}\[\]]{1,24}",
     ) {
         let records = Records::new();
 
