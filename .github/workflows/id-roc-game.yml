@@ -537,6 +537,9 @@ jobs:
       - name: Build the same apps' browser modules
         # web/world parity compares each app's browser module with its world
         # program, so this shard builds the web modules of the same apps.
+        # Bundle size is the web-catalog job's gate, not this one's.
+        env:
+          ROC_WASM_BUDGET_BYTES: "99999999"
         run: |
           nix develop ./pkgs/id --command bash -c '
             failed=()
