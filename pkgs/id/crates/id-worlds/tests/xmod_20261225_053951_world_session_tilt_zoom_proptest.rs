@@ -7,12 +7,12 @@ use id_worlds::world_session::graph_zoom::{
 use id_worlds::world_session::{AngularRateSample, AngularRateSampleError};
 use proptest::prelude::*;
 
-fn finite_rate() -> impl Strategy<Value = f32> {
-    -1_000.0f32..=1_000.0f32
+fn finite_rate() -> impl Strategy<Value = f64> {
+    -1_000.0f64..=1_000.0f64
 }
 
-fn non_finite_f32() -> impl Strategy<Value = f32> {
-    prop_oneof![Just(f32::NAN), Just(f32::INFINITY), Just(f32::NEG_INFINITY)]
+fn non_finite_rate() -> impl Strategy<Value = f64> {
+    prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(f64::NEG_INFINITY)]
 }
 
 fn finite_coord() -> impl Strategy<Value = f64> {
@@ -44,7 +44,7 @@ proptest! {
     fn prop_angular_rate_sample_rejects_any_non_finite_axis(
         a in finite_rate(),
         b in finite_rate(),
-        bad in non_finite_f32(),
+        bad in non_finite_rate(),
         axis in 0u8..=2u8,
         elapsed_us in any::<u64>(),
     ) {
