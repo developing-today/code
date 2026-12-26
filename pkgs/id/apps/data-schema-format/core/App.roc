@@ -1907,24 +1907,37 @@ jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
 ## survives quitting); idle snapshots stay byte-identical to before, and
 ## legacy snapshots without the key restore with the challenge off.
 chal_snapshot_pair : Model -> Str
-chal_snapshot_pair = |model| "\"chal\":${jobj([
-    "\"state\":${model.chal_state.to_str()}",
-    "\"level\":${model.chal_level.to_str()}",
-    "\"round\":${model.chal_round.to_str()}",
-    "\"score\":${model.chal_score.to_str()}",
-    "\"banked\":${model.chal_banked.to_str()}",
-    "\"lives\":${model.chal_lives.to_str()}",
-    "\"streak\":${model.chal_streak.to_str()}",
-    "\"hint\":${jbool(model.chal_hint)}",
-    "\"seed\":${model.chal_seed.to_str()}",
-    "\"debt\":${model.chal_debt.to_str()}",
-    "\"ok\":${jbool(model.ok)}",
-    "\"message\":${jq(model.message)}",
-    "\"output\":${jarr(List.map(model.output, jq))}",
-    "\"saved_message\":${jq(model.chal_saved_message)}",
-    "\"saved_output\":${jarr(List.map(model.chal_saved_output, jq))}",
-    "\"saved_ok\":${jbool(model.chal_saved_ok)}",
-])}"
+chal_snapshot_pair = |model| {
+    ## Idle challenge state restores from the workspace and deliberately
+    ## discards the old challenge view. Serialize that same canonical base,
+    ## retaining only challenge progress that the idle restore path keeps.
+    saved = if model.chal_state == 0 {
+        match settle_restored(model.syntax, model.lines, model.action, model.rev, model.pinned) {
+            Ok(base) => { ..base, chal_banked: model.chal_banked, chal_level: model.chal_level, chal_seed: model.chal_seed }
+            Err(_) => model
+        }
+    } else {
+        model
+    }
+    "\"chal\":${jobj([
+        "\"state\":${saved.chal_state.to_str()}",
+        "\"level\":${saved.chal_level.to_str()}",
+        "\"round\":${saved.chal_round.to_str()}",
+        "\"score\":${saved.chal_score.to_str()}",
+        "\"banked\":${saved.chal_banked.to_str()}",
+        "\"lives\":${saved.chal_lives.to_str()}",
+        "\"streak\":${saved.chal_streak.to_str()}",
+        "\"hint\":${jbool(saved.chal_hint)}",
+        "\"seed\":${saved.chal_seed.to_str()}",
+        "\"debt\":${saved.chal_debt.to_str()}",
+        "\"ok\":${jbool(saved.ok)}",
+        "\"message\":${jq(saved.message)}",
+        "\"output\":${jarr(List.map(saved.output, jq))}",
+        "\"saved_message\":${jq(saved.chal_saved_message)}",
+        "\"saved_output\":${jarr(List.map(saved.chal_saved_output, jq))}",
+        "\"saved_ok\":${jbool(saved.chal_saved_ok)}",
+    ])}"
+}
 
 workspace_snapshot_json : Model -> Str
 workspace_snapshot_json = |model| jobj(List.concat([
