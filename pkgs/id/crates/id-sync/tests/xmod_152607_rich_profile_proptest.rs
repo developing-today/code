@@ -58,7 +58,7 @@ fn arb_unique_ids(max_len: usize) -> impl Strategy<Value = Vec<String>> {
 }
 
 fn arb_valid_mime() -> impl Strategy<Value = String> {
-    ("[a-z][a-z0-9.+-]{0,12}", "[a-z][a-z0-9.+-_]{0,16}")
+    ("[a-z][a-z0-9.+-]{0,12}", "[a-z][a-z0-9.+_\\-]{0,16}")
         .prop_map(|(ty, sub)| format!("{ty}/{sub}"))
 }
 
