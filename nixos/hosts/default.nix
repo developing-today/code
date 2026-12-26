@@ -238,6 +238,14 @@ in
         };
       }
       {
+        # Daily lane-share report (code#1657): refresh the eight-day
+        # document before the morning readout from the terminal ledger.
+        home-manager.users.user = {
+          imports = [ ../home/lane-share-daily.nix ];
+          services.lane-share-daily.enable = true;
+        };
+      }
+      {
         # Laptop autocommit (code#1723): every-minute tracked-file
         # sweeps for openclaw, hatch and hatch-personal, plus the
         # daily untracked-file review.
