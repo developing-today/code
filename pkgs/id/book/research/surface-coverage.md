@@ -90,6 +90,42 @@ stops only its own scratch writer process. These receipts do not prove
 power-loss durability, torn-write behavior, hosted backup recovery, or
 parity with other backends or deployed stores.
 
+## Separate ledger: native REPL dispatch
+
+This table counts **19 named command families** in the
+[dispatcher at `03f49ee5c97d`](https://github.com/developing-today/code/blob/03f49ee5c97d1b6072eb45361929e7701cb1b650/pkgs/id/crates/id-cli/src/repl/runner.rs#L243-L451).
+It is separate from the 302-row source ledger above. “Untargeted” means no
+explicit `@NODE_ID` in the command; it does not prove all work is local.
+An em dash in the last column means the dispatcher has no explicit
+node-targeted arm for that family. The table does not inventory subcommands,
+arguments, shell and input preprocessing, authorizations, or live reachability.
+
+| Untargeted command | Untargeted aliases | Explicit node-targeted spellings |
+| --- | --- | --- |
+| `list` | `ls` | `list`, `ls` |
+| `put` | `in` | `put` |
+| `get` | — | `get` |
+| `cat` | `output`, `out` | `cat` |
+| `gethash` | — | — |
+| `delete` | `rm` | `delete`, `rm` |
+| `rename` | — | — |
+| `send` | — | — |
+| `copy` | `cp` | — |
+| `peers` | — | `peers` |
+| `find` | — | — |
+| `search` | — | — |
+| `tag` | `label`, `link` | — |
+| `tags` | `labels`, `links` | — |
+| `migrate-tags` | `migrate` | — |
+| `show` | `view` | — |
+| `peek` | — | — |
+| `help` | `?` | — |
+| `quit` | `exit`, `q` | — |
+
+Six families have an explicit node-targeted arm. These are source declarations,
+not test or deployment results. Web routes, Rust types, CLI flags and the
+physical-device matrix remain separate inventory gaps.
+
 ## Reproducing the ledger
 
 Use a checkout or archive at the commit above as the first argument to `python3 extract-surface-coverage.py REPOSITORY_ROOT OUTPUT_DIRECTORY`. The extraction script uses Python's standard library. It identifies Clap `Subcommand` enums, checks the known parent mapping against the set of declarations, checks that every nested group has its canonical parent, and extracts explicit names/aliases and local feature gates. It reads workspace and frame schemas as TOML/JSON, scans the normal/declared client manifests, identifies both literal and patterned Worker routes, and explicitly expands the PoC gateway's two union branches. Each pair of surface type and name must be unique. This parser is specific to the reviewed source conventions; a renamed enum, changed attribute form, generated command or router change requires reviewing its extraction coverage. For a release proof, compare the static names with deployed feature-specific help and handler tests through Fleet and require each row to link to a stable chapter anchor before release. [Generator](evidence/extract-surface-coverage.py)
