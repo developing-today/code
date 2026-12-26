@@ -143,7 +143,7 @@ proptest! {
 
         let policy = has_policy.then(both_ops_policy);
         let gate = GateEvidence::all_pass();
-        let res = crossing(&rec, kind, &cfg, policy.as_ref(), Direction::Send, &gate, now);
+        let res = crossing(&rec, kind, &cfg, policy.as_ref(), Direction::Outbound, &gate, now);
         match (exc, has_policy) {
             (Some(reason), _) => {
                 prop_assert!(!res.is_cross());
