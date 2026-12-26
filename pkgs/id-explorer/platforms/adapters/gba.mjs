@@ -45,6 +45,15 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "gba-hle-homebrew",
   displayName: "Game Boy Advance (Homebrew)",
   runtimeId: "gba-arm7tdmi-wasm",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Game Boy Advance",
+    tier: "homebrew-subset",
+    guestFormat: "Game Boy Advance homebrew ROM (.gba)",
+    scope:
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
   status: "experimental",

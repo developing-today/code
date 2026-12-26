@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for check_declarations.py (stdlib unittest)."""
 
+import copy
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -18,10 +20,36 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(MOD)
 
 
+def valid_roc_platform_decl():
+    decl = copy.deepcopy(MOD.load("wasm4.toml"))
+    decl["kind"] = "roc-app-platform"
+    decl["roc_app_platform"] = True
+    decl["compatibility"] = {
+        "upstream_name": "Example Roc Platform",
+        "tier": "id-roc-catalog",
+        "guest_format": "Plaza ABI v1 Wasm32 guest (.wasm)",
+        "scope": "Runs measured majority of eligible catalog Roc apps.",
+    }
+    decl["conformance"] = {
+        "gate": "id-platform-conformance",
+        "issue": 21467,
+        "catalog": "pkgs/id/apps",
+        "eligible_count": 100,
+        "runnable_count": 51,
+        "exclusions": [
+            {"reason": "requires unsupported host audio stream", "count": 30},
+            {"reason": "requires interactive terminal tty", "count": 19},
+        ],
+        "evidence_ref": "issue #21467 platform_conformance_kit report digest sha256:test",
+    }
+    return decl
+
+
 class CheckDeclarationsTests(unittest.TestCase):
     def test_repo_declarations_pass_cli(self):
         # Oracle: running check_declarations.py with no args against the repo
-        # exits 0 and reports CHECK_OK including chip8, pyxel, tic80, wasm4.
+        # exits 0 and reports CHECK_OK covering all 18 cartridge machine declarations
+        # with roc_app_platform = false.
         res = subprocess.run(
             [sys.executable, "-B", str(SCRIPT)],
             capture_output=True,
@@ -30,8 +58,14 @@ class CheckDeclarationsTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertIn("CHECK_OK", res.stdout)
-        for name in ("chip8", "pyxel", "tic80", "wasm4"):
+        self.assertIn("18 cartridge machine declarations", res.stdout)
+        for name in ("chip8", "gb", "gba", "gbc", "nes", "pyxel", "tic80", "wasm4"):
             self.assertIn(name, res.stdout)
+        for path in MOD.discover_declaration_files(HERE):
+            decl = MOD.load_path(path)
+            self.assertEqual(decl["kind"], "cartridge-machine", msg=path.name)
+            self.assertIs(decl["roc_app_platform"], False, msg=path.name)
+            self.assertNotIn("conformance", decl, msg=path.name)
 
     def test_cli_rejects_stray_arguments_exit_2(self):
         # Oracle (#3352 strict CLI contract): any CLI argument exits 2 before
@@ -68,7 +102,7 @@ class CheckDeclarationsTests(unittest.TestCase):
         self.assertIn("fs.File", joined)
         self.assertIn("imports changed", joined)
 
-    def test_generic_discovery_validates_new_platform_and_rejects_forbidden_prefix(self):
+    def test_generic_discovery_validates_new_machine_and_rejects_forbidden_prefix(self):
         # Oracle: any *.toml file other than minimal-profile.toml is discovered
         # and validated; forbidden ambient prefixes and invalid TOML fail closed.
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,7 +110,7 @@ class CheckDeclarationsTests(unittest.TestCase):
             for name in ("wasm4.toml", "chip8.toml", "minimal-profile.toml"):
                 shutil.copy2(HERE / name, tmp_path / name)
 
-            # Adding a valid extra platform passes.
+            # Adding a valid extra cartridge machine passes.
             shutil.copy2(HERE / "tic80.toml", tmp_path / "custom.toml")
             names, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
             self.assertEqual(errs, [])
@@ -86,13 +120,20 @@ class CheckDeclarationsTests(unittest.TestCase):
             (tmp_path / "evil.toml").write_text(
                 """
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "evil"
 display_name = "Evil"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
 companions = []
+
+[compatibility]
+upstream_name = "Evil"
+tier = "clean-room-subset"
+guest_format = "evil (.evl)"
+scope = "Test fixture with forbidden fs.read capability."
 
 [components.display]
 kind = "framebuffer"
@@ -119,20 +160,129 @@ class = "ecs-frame-locked"
             _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
             self.assertTrue(any("broken: failed to parse TOML" in e for e in errs))
 
-    def test_pyxel_honesty_flag_required(self):
-        # Oracle: pyxel.toml must declare fixed_bytecode_vm = false; flipping it
-        # to true triggers a check failure.
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            for name in ("wasm4.toml", "chip8.toml", "minimal-profile.toml"):
-                shutil.copy2(HERE / name, tmp_path / name)
-            pyxel_text = (HERE / "pyxel.toml").read_text(encoding="utf-8")
-            (tmp_path / "pyxel.toml").write_text(
-                pyxel_text.replace("fixed_bytecode_vm = false", "fixed_bytecode_vm = true"),
-                encoding="utf-8",
-            )
-            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
-            self.assertTrue(any("fixed_bytecode_vm = false" in e for e in errs))
+    def test_non_fixed_bytecode_vm_honesty_flags_required(self):
+        # Oracle: pyxel, liko12, and lowres-nx must each declare fixed_bytecode_vm = false;
+        # flipping any of them to true triggers a check failure.
+        for filename in ("pyxel.toml", "liko12.toml", "lowres-nx.toml"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                for name in ("wasm4.toml", "chip8.toml", "minimal-profile.toml"):
+                    shutil.copy2(HERE / name, tmp_path / name)
+                text = (HERE / filename).read_text(encoding="utf-8")
+                (tmp_path / filename).write_text(
+                    text.replace("fixed_bytecode_vm = false", "fixed_bytecode_vm = true"),
+                    encoding="utf-8",
+                )
+                _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+                self.assertTrue(
+                    any("fixed_bytecode_vm = false" in e and Path(filename).stem in e for e in errs),
+                    msg=f"expected fixed_bytecode_vm failure for {filename}, got {errs}",
+                )
+
+    def test_legacy_kind_platform_rejected_fail_closed(self):
+        # Oracle (#32083): legacy kind = "platform" is rejected fail-closed with a #32083 message.
+        decl = copy.deepcopy(MOD.load("wasm4.toml"))
+        decl["kind"] = "platform"
+        MOD.failures.clear()
+        MOD.check_format(decl, "legacy")
+        self.assertTrue(
+            any("legacy kind 'platform' is rejected (#32083)" in e for e in MOD.failures),
+            msg=MOD.failures,
+        )
+
+    def test_missing_or_invalid_compatibility_table_rejected(self):
+        # Oracle (#32083): [compatibility] with upstream_name, valid tier, guest_format,
+        # and scope is mandatory on every declaration.
+        decl = copy.deepcopy(MOD.load("wasm4.toml"))
+        del decl["compatibility"]
+        MOD.failures.clear()
+        MOD.check_format(decl, "no-compat")
+        self.assertTrue(any("[compatibility] table is required" in e for e in MOD.failures))
+
+        bad_tier = copy.deepcopy(MOD.load("wasm4.toml"))
+        bad_tier["compatibility"]["tier"] = "full-roc-platform"
+        MOD.failures.clear()
+        MOD.check_format(bad_tier, "bad-tier")
+        self.assertTrue(any("compatibility.tier must be one of" in e for e in MOD.failures))
+
+    def test_contradictory_kind_and_roc_app_platform_rejected(self):
+        # Oracle (#32083): cartridge-machine with roc_app_platform=true or [conformance],
+        # and roc-app-platform with roc_app_platform=false, must all fail closed.
+        cm_true = copy.deepcopy(MOD.load("wasm4.toml"))
+        cm_true["roc_app_platform"] = True
+        MOD.failures.clear()
+        MOD.check_format(cm_true, "cm-true")
+        self.assertTrue(any("requires roc_app_platform = false" in e for e in MOD.failures))
+        self.assertTrue(any("requires a [conformance] table" in e for e in MOD.failures))
+
+        cm_conf = copy.deepcopy(MOD.load("wasm4.toml"))
+        cm_conf["conformance"] = valid_roc_platform_decl()["conformance"]
+        MOD.failures.clear()
+        MOD.check_format(cm_conf, "cm-conf")
+        self.assertTrue(
+            any("must not carry a [conformance] promotion claim" in e for e in MOD.failures)
+        )
+
+        rp_false = valid_roc_platform_decl()
+        rp_false["roc_app_platform"] = False
+        MOD.failures.clear()
+        MOD.check_format(rp_false, "rp-false")
+        self.assertTrue(any("requires roc_app_platform = true" in e for e in MOD.failures))
+
+    def test_promotion_gate_enforces_21467_majority_exclusions_and_evidence(self):
+        # Oracle (#32083 + #21467): a roc-app-platform declaration passes ONLY with
+        # gate="id-platform-conformance", issue=21467, strict majority
+        # (runnable_count * 2 > eligible_count), exact exclusion sum, and #21467 evidence_ref.
+        good = valid_roc_platform_decl()
+        MOD.failures.clear()
+        MOD.check_format(good, "good-roc")
+        self.assertEqual(MOD.failures, [])
+
+        # Missing [conformance] rejected.
+        no_conf = valid_roc_platform_decl()
+        del no_conf["conformance"]
+        MOD.failures.clear()
+        MOD.check_format(no_conf, "no-conf")
+        self.assertTrue(any("requires a [conformance] table" in e for e in MOD.failures))
+
+        # Exact 50% tie rejected (must be strict majority).
+        tie = valid_roc_platform_decl()
+        tie["conformance"]["eligible_count"] = 100
+        tie["conformance"]["runnable_count"] = 50
+        tie["conformance"]["exclusions"] = [{"reason": "unsupported", "count": 50}]
+        MOD.failures.clear()
+        MOD.check_format(tie, "tie")
+        self.assertTrue(any("strict catalog majority" in e for e in MOD.failures))
+
+        # Minority rejected.
+        minority = valid_roc_platform_decl()
+        minority["conformance"]["eligible_count"] = 10
+        minority["conformance"]["runnable_count"] = 4
+        minority["conformance"]["exclusions"] = [{"reason": "unsupported", "count": 6}]
+        MOD.failures.clear()
+        MOD.check_format(minority, "minority")
+        self.assertTrue(any("strict catalog majority" in e for e in MOD.failures))
+
+        # Mismatched exclusions count sum rejected.
+        bad_sum = valid_roc_platform_decl()
+        bad_sum["conformance"]["exclusions"] = [{"reason": "only partial", "count": 10}]
+        MOD.failures.clear()
+        MOD.check_format(bad_sum, "bad-sum")
+        self.assertTrue(any("exclusions count sum" in e for e in MOD.failures))
+
+        # Missing or non-#21467 evidence_ref rejected.
+        bad_ref = valid_roc_platform_decl()
+        bad_ref["conformance"]["evidence_ref"] = "anecdotal-demo-worked"
+        MOD.failures.clear()
+        MOD.check_format(bad_ref, "bad-ref")
+        self.assertTrue(any("evidence_ref" in e for e in MOD.failures))
+
+        # Bool masquerading as int for issue / counts rejected.
+        bool_issue = valid_roc_platform_decl()
+        bool_issue["conformance"]["issue"] = True
+        MOD.failures.clear()
+        MOD.check_format(bool_issue, "bool-issue")
+        self.assertTrue(any("conformance.issue must be integer 21467" in e for e in MOD.failures))
 
     def test_import_extractor_handles_indented_and_skips_triple_quoted_strings(self):
         # Oracle: indented imports (including hyphenated module names) are
@@ -224,6 +374,204 @@ class = "ecs-frame-locked"
                 any("profile: the step clock must be 60 Hz" in e for e in MOD.failures),
                 msg=f"expected step.hz failure for {bad_hz!r}",
             )
+
+    def test_bidirectional_compatibility_tier_id_roc_catalog_invariant(self):
+        # Oracle (#32083 R2): compatibility.tier == 'id-roc-catalog' is forbidden on
+        # cartridge-machine / fixture-subset, and required on roc-app-platform.
+        cm_catalog = copy.deepcopy(MOD.load("wasm4.toml"))
+        cm_catalog["compatibility"]["tier"] = "id-roc-catalog"
+        MOD.failures.clear()
+        MOD.check_format(cm_catalog, "cm-catalog")
+        self.assertTrue(
+            any("must not use compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+            msg=MOD.failures,
+        )
+
+        fs_catalog = copy.deepcopy(MOD.load("wasm4.toml"))
+        fs_catalog["kind"] = "fixture-subset"
+        fs_catalog["roc_app_platform"] = False
+        fs_catalog["compatibility"]["tier"] = "id-roc-catalog"
+        MOD.failures.clear()
+        MOD.check_format(fs_catalog, "fs-catalog")
+        self.assertTrue(
+            any("must not use compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+            msg=MOD.failures,
+        )
+
+        for bad_tier in ("fixture-preview", "cartridge-runtime", "clean-room-subset"):
+            rp_bad_tier = valid_roc_platform_decl()
+            rp_bad_tier["compatibility"]["tier"] = bad_tier
+            MOD.failures.clear()
+            MOD.check_format(rp_bad_tier, f"rp-{bad_tier}")
+            self.assertTrue(
+                any("requires compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+                msg=f"expected tier failure for {bad_tier}, got {MOD.failures}",
+            )
+
+    def test_placeholder_evidence_ref_and_malformed_non_table_sections_fail_cleanly(self):
+        # Oracle (#32083 R2/R3): standalone and composite placeholder evidence_ref tokens
+        # fail closed while genuine #21467 refs pass; malformed non-table TOML sections
+        # emit clean FAIL diagnostics without raising unhandled tracebacks.
+        for bad_ref in (
+            "none",
+            "TODO",
+            "TBD",
+            "N/A",
+            "pending",
+            "unknown",
+            "placeholder",
+            "TODO #21467",
+            "none #21467",
+            "TBD #21467",
+            "N/A #21467",
+            "pending #21467",
+            "unknown #21467",
+            "placeholder #21467",
+            "TODO: id-platform-conformance",
+            "none (platform_conformance_kit.rs)",
+            "#21467 TODO",
+            "#21467 placeholder",
+            "#21467 (pending)",
+            "TBD - run #21467 later",
+            "214670",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = bad_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "bad-ref")
+            self.assertTrue(
+                any("evidence_ref" in e for e in MOD.failures),
+                msg=f"expected reject for evidence_ref={bad_ref!r}",
+            )
+
+        for good_ref in (
+            "#21467",
+            "id-platform-conformance",
+            "platform_conformance_kit.rs",
+            "issue #21467 platform_conformance_kit report digest sha256:abc",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = good_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "good-ref")
+            self.assertEqual(
+                MOD.failures,
+                [],
+                msg=f"expected pass for evidence_ref={good_ref!r}, got {MOD.failures}",
+            )
+
+        for field in ("capabilities", "performance", "specializations"):
+            malformed = copy.deepcopy(MOD.load("wasm4.toml"))
+            malformed[field] = "not-a-table"
+            MOD.failures.clear()
+            MOD.check_format(malformed, f"malformed-{field}")
+            self.assertTrue(
+                any(field in e for e in MOD.failures),
+                msg=f"expected clean FAIL for {field}='not-a-table', got {MOD.failures}",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for name in ("chip8.toml", "minimal-profile.toml"):
+                shutil.copy2(HERE / name, tmp_path / name)
+            wasm4_text = (HERE / "wasm4.toml").read_text(encoding="utf-8")
+            # Remove [components.display] section completely from wasm4.toml.
+            broken_wasm4 = re.sub(
+                r"\[components\.display\][\s\S]*?(?=\[components\.)",
+                "",
+                wasm4_text,
+                count=1,
+            )
+            (tmp_path / "wasm4.toml").write_text(broken_wasm4, encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("wasm4: display must be 160x160" in e for e in errs),
+                msg=f"expected clean wasm4 display FAIL, got {errs}",
+            )
+
+        tic80 = MOD.load("tic80.toml")
+        self.assertEqual(tic80["components"]["cartridge"]["supported_script_modes"], ["lua"])
+        self.assertEqual(
+            tic80["components"]["cartridge"]["unsupported_script_modes"],
+            ["wasm", "js", "wren", "fennel", "janet", "python"],
+        )
+
+    def test_missing_and_malformed_minimal_profile_fail_cleanly_without_tracebacks(self):
+        # Oracle (#32083 R3): missing minimal-profile.toml, invalid TOML syntax,
+        # and non-table sections (e.g. capabilities = "bad") must record clean
+        # FAIL diagnostics with zero uncaught exceptions.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for name in ("wasm4.toml", "chip8.toml"):
+                shutil.copy2(HERE / name, tmp_path / name)
+
+            # 1. Missing minimal-profile.toml
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for missing minimal-profile.toml, got {errs}",
+            )
+
+            # 2. Broken TOML syntax in minimal-profile.toml
+            (tmp_path / "minimal-profile.toml").write_text("[[[broken profile\n", encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for broken TOML syntax, got {errs}",
+            )
+
+            # 2b. Invalid UTF-8 bytes in minimal-profile.toml and a declaration *.toml file
+            (tmp_path / "minimal-profile.toml").write_bytes(b"\xff\xfe\x00\x80")
+            bad_utf8_decl = tmp_path / "bad-utf8.toml"
+            bad_utf8_decl.write_bytes(b"\xff\xfe\x00\x80")
+            try:
+                _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+                self.assertTrue(
+                    any("minimal-profile.toml" in e for e in errs),
+                    msg=f"expected clean FAIL for invalid UTF-8 minimal-profile.toml, got {errs}",
+                )
+                self.assertTrue(
+                    any("bad-utf8: failed to parse TOML" in e for e in errs),
+                    msg=f"expected clean FAIL for invalid UTF-8 declaration, got {errs}",
+                )
+            finally:
+                bad_utf8_decl.unlink(missing_ok=True)
+
+            # 3. Non-table sections in minimal-profile.toml (capabilities = "bad", etc.)
+            for bad_body, expected_substr in (
+                (
+                    'format_version = 1\nkind = "profile"\nversion = 1\ncapabilities = "bad"\n',
+                    "[capabilities] table is required",
+                ),
+                (
+                    'format_version = 1\nkind = "profile"\nversion = 1\n'
+                    'capabilities = "bad"\nbounds = "bad"\nstep = "bad"\nsnapshot = "bad"\nforbidden = "bad"\n',
+                    "[bounds] table is required",
+                ),
+            ):
+                (tmp_path / "minimal-profile.toml").write_text(bad_body, encoding="utf-8")
+                _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+                self.assertTrue(
+                    any(expected_substr in e for e in errs),
+                    msg=f"expected clean FAIL containing {expected_substr!r}, got {errs}",
+                )
+
+            # 4. Direct profile_gaps() call with malformed profile sections returns gap strings, never raises.
+            wasm4 = MOD.load("wasm4.toml")
+            gaps = MOD.profile_gaps(
+                {
+                    "capabilities": "bad",
+                    "forbidden": "bad",
+                    "bounds": "bad",
+                    "step": "bad",
+                    "snapshot": "bad",
+                },
+                wasm4,
+            )
+            self.assertTrue(any("capabilities.required is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("forbidden.capability_prefixes is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("bounds table is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("snapshot.max_bytes is malformed" in g for g in gaps), msg=gaps)
 
 
 if __name__ == "__main__":

@@ -17,12 +17,16 @@ const BASE_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
 fn make_artefacts(seed: [u8; 32], entropy_salt: u8, day_offset: u16) -> GenesisArtefacts {
     let key = SigningKey::from_bytes(&seed);
     let identity = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
-        [entropy_salt ^ slot.index(); 13]
-    });
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| [entropy_salt ^ slot.index(); 13]);
     let day = BASE_DAY.saturating_add(u64::from(day_offset).saturating_mul(86_400));
-    GenesisArtefacts::sign(&key, CustodyVariant::B, &codes, AdvisoryDay::containing(day))
-        .expect("valid genesis artefacts")
+    GenesisArtefacts::sign(
+        &key,
+        CustodyVariant::B,
+        &codes,
+        AdvisoryDay::containing(day),
+    )
+    .expect("valid genesis artefacts")
 }
 
 proptest! {

@@ -292,12 +292,18 @@ fn empty_policy_and_u64_max_clock_boundaries() {
         backoff_cap_ms: u64::MAX,
     };
     mem.remember_failure("peer-max", "iroh-direct", u64::MAX);
-    assert_eq!(mem.ready_at("peer-max", "iroh-direct", &max_policy), u64::MAX);
+    assert_eq!(
+        mem.ready_at("peer-max", "iroh-direct", &max_policy),
+        u64::MAX
+    );
 
     let mut max_neg = Negotiation::start("peer-max", &max_policy, &mem, u64::MAX);
     assert_eq!(max_neg.next_probe(u64::MAX), None);
     assert_eq!(max_neg.state(), &NegotiationState::Exhausted);
 
     mem.remember_success("peer-max", "wss", u64::MAX);
-    assert_eq!(mem.fresh_success("peer-max", &max_policy, u64::MAX), Some("wss"));
+    assert_eq!(
+        mem.fresh_success("peer-max", &max_policy, u64::MAX),
+        Some("wss")
+    );
 }

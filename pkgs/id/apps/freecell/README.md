@@ -43,7 +43,7 @@ A snapshot holds the same table plus additive `level`, `hints_used`, `undos_used
 
 ## Manifest metadata (`app.toml`)
 
-- **App ID / Route:** `freecell` (`FreeCell`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/freecell`)
+- **App ID / Route:** `freecell` (`name = "FreeCell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/freecell"`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 27 inline `expect` tests in `core/App.roc`)

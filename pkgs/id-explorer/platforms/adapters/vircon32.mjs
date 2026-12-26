@@ -52,6 +52,15 @@ export const VIRCON32_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "vircon32-v1",
   displayName: "Vircon32 virtual console (clean-room subset)",
   runtimeId: "vircon32-cleanroom-cpu",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Vircon32",
+    tier: "clean-room-subset",
+    guestFormat: "Clean-room V32-CART subset binary (.v32)",
+    scope:
+      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
   status: "experimental",

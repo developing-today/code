@@ -26,6 +26,7 @@ Three immediate operational changes matter for `launchpad`, `fleet`, `id`, and a
 ## Architecture & Control-Plane Shift
 
 ### From Application-Level Rollouts (`default`) to Request-Time Code (`durable_object`)
+
 Under the deprecated `default` policy, each `(image, instance_type)` tuple required its own Container application, Durable Object namespace, and `wrangler deploy`, and image updates triggered platform-managed fleet rollouts that could interrupt in-flight agent tasks.
 
 Under `durable_object` (`schedulingPolicy: "durable-object"` in `cloudflare.config.ts` / `scheduling_policy: "durable_object"` in `wrangler.jsonc`):
@@ -36,8 +37,9 @@ Under `durable_object` (`schedulingPolicy: "durable-object"` in `cloudflare.conf
 - **Explicit Durable Object Controller ("Decoupling the Brain from the Hands"):** Every Container is a compute extension of its Durable Object. The Durable Object stays awake or hibernates on WebSockets/alarms/SQLite storage while the Linux Container sleeps (paying zero compute when idle), and can program the Container's security boundary via Outbound Request Handlers (`interceptAllOutboundHttp()` or per-host/IP intercepts, up to 64 hostname targets or 128 IP/CIDR targets).
 
 ### Native `ctx.container` API & Dec 2026 CLI Additions
+
 - **`start(options)`:** Required for `durable_object`. Accepts `image` (or `containerSnapshot`, mutually exclusive), `instance` (`"lite"`, `"basic"`, `"standard-1"` through `"standard-4"`, or custom `{ vcpu, memoryMib, diskMb }`), `enableInternet` (defaults to `false`), `entrypoint`, `env` (up to 16,000 UTF-8 bytes per variable), and up to 10 `labels`.
-- **Lifecycle Hooks:** `ctx.container.running` becomes `true` *before* the container process accepts traffic—Durable Objects must still check port readiness. `monitor()` resolves on exit code `0` and rejects with an `Error` carrying `exitCode` on non-zero exit.
+- **Lifecycle Hooks:** `ctx.container.running` becomes `true` _before_ the container process accepts traffic—Durable Objects must still check port readiness. `monitor()` resolves on exit code `0` and rejects with an `Error` carrying `exitCode` on non-zero exit.
 - **Dec 8, 2026 CLI & API Additions ([Containers Changelog](https://developers.cloudflare.com/changelog/product/containers/)):**
   - **Snapshot Management:** `cf containers snapshots list/delete` and REST `/accounts/$ACCOUNT_ID/containers/snapshots` endpoints (previously, snapshots could only be tracked in DO state and left to expire).
   - **Keyless SSH:** `cf containers ssh <INSTANCE_ID>` and `wrangler containers ssh` open interactive terminals or run remote commands (`-- ls /`) on `durable_object` Containers without OpenSSH or `authorized_keys` (jurisdictional Containers, `default` policy Containers, port forwarding, and SFTP still require OpenSSH).
@@ -48,26 +50,28 @@ Under `durable_object` (`schedulingPolicy: "durable-object"` in `cloudflare.conf
 ## Instance Types, Pricing & Benchmarks
 
 ### Startup Latency Benchmarks
-*Note: ComputeSDK Burst TTI is an independent third-party benchmark (100 concurrent sandboxes, client-observed TTI); the 100k burst figure is Cloudflare's own preliminary vendor test.*
 
-| Metric | Previous (`default`) | New (`durable_object`) | Speedup | Attribution |
-| :--- | :--- | :--- | :--- | :--- |
-| Median TTI (100 concurrent) | 4.049 s | 648 ms | 6.2x faster | ComputeSDK Burst TTI (independent) |
-| p95 TTI (100 concurrent) | 5.839 s | 910 ms | 6.4x faster | ComputeSDK Burst TTI (independent) |
-| p99 TTI (100 concurrent) | 6.717 s | 1,129 ms | 5.9x faster | ComputeSDK Burst TTI (independent) |
-| Account burst scale | — | 100,000 starts in 5.387 s (6 locations) | — | Cloudflare preliminary internal test |
+_Note: ComputeSDK Burst TTI is an independent third-party benchmark (100 concurrent sandboxes, client-observed TTI); the 100k burst figure is Cloudflare's own preliminary vendor test._
+
+| Metric                      | Previous (`default`) | New (`durable_object`)                  | Speedup     | Attribution                          |
+| :-------------------------- | :------------------- | :-------------------------------------- | :---------- | :----------------------------------- |
+| Median TTI (100 concurrent) | 4.049 s              | 648 ms                                  | 6.2x faster | ComputeSDK Burst TTI (independent)   |
+| p95 TTI (100 concurrent)    | 5.839 s              | 910 ms                                  | 6.4x faster | ComputeSDK Burst TTI (independent)   |
+| p99 TTI (100 concurrent)    | 6.717 s              | 1,129 ms                                | 5.9x faster | ComputeSDK Burst TTI (independent)   |
+| Account burst scale         | —                    | 100,000 starts in 5.387 s (6 locations) | —           | Cloudflare preliminary internal test |
 
 ### Instance Sizing & Billing (Workers Paid Plan — \$5/month base, Dec 7, 2026)
+
 Billed in **10 ms increments** while active; stops automatically when the Container sleeps:
 
-| Instance Type | vCPU | Memory | Disk |
-| :--- | :--- | :--- | :--- |
-| `lite` *(default)* | 1/16 | 256 MiB | 2 GB |
-| `basic` | 1/4 | 1 GiB | 4 GB |
-| `standard-1` | 1/2 | 4 GiB | 8 GB |
-| `standard-2` | 1 | 6 GiB | 12 GB |
-| `standard-3` | 2 | 8 GiB | 16 GB |
-| `standard-4` | 4 | 12 GiB | 20 GB |
+| Instance Type      | vCPU | Memory  | Disk  |
+| :----------------- | :--- | :------ | :---- |
+| `lite` _(default)_ | 1/16 | 256 MiB | 2 GB  |
+| `basic`            | 1/4  | 1 GiB   | 4 GB  |
+| `standard-1`       | 1/2  | 4 GiB   | 8 GB  |
+| `standard-2`       | 1    | 6 GiB   | 12 GB |
+| `standard-3`       | 2    | 8 GiB   | 16 GB |
+| `standard-4`       | 4    | 12 GiB  | 20 GB |
 
 - **Included Monthly Allotments + Overage:** 25 GiB-hours memory (+\$0.0000025/GiB-sec), 375 vCPU-minutes (+\$0.000020/vCPU-sec), 200 GB-hours disk (+\$0.00000007/GB-sec).
 - **Network Egress:** \$0.025/GB in North America & Europe (1 TB included), \$0.05/GB in Oceania/Korea/Taiwan (500 GB included), \$0.04/GB elsewhere (500 GB included). **Gotcha:** Egress from a Container to an **R2 bucket is billed at standard egress rates** (unlike zero-egress Worker-to-R2 bindings).

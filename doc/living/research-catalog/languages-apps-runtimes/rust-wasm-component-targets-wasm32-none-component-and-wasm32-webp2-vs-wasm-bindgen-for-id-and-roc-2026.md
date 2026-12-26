@@ -24,12 +24,12 @@ For `developing-today/code`, the near-term architectural takeaway is split clean
 
 ## The 2026 Rust WebAssembly Component Target Triad
 
-| Target Triple | Tier (Late 2026) | `std` Support | Host World / ABI | Primary Role | Key Caveat |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `wasm32-wasip3` | Tier 2 (Rust 1.100.0+) | Full `std` | WASI 0.3 (`0.3.3`/`0.3.4`) | Cloud, CLI, server & edge components with async streams/futures | Heavy host surface if you only need a minimal custom ABI |
-| `wasm32-none-component` | Tier 3 (`rust#162615`) | `no_std` only | None (100% opt-in via `wit-bindgen`) | Minimal custom SDKs, deterministic game cartridges, new-target testing | Must supply `#[global_allocator]` & `#[panic_handler]`; `cfg` does not uniquely separate from `wasm32v1-none` |
-| `wasm32-webp2` | Tier 3 (`compiler-team#1037` / `rust#163487`) | Full `std` (partial stubs) | Browser `web.wit` / `browser.wit` + `wasi-libc` | Browser-native WebAssembly Components with working `std::time` / `std::random` | Needs `-Zbuild-std`; early Firefox tech preview; `std::fs`, `std::net`, `std::thread` return errors |
-| `wasm32-unknown-unknown` *(baseline)* | Tier 2 | Partial `std` (panics on time/OS) | Core Wasm module + `wasm-bindgen` | Production browser apps across Chrome, Firefox, Safari | `std` cannot depend on `wasm-bindgen`, causing runtime panics in third-party crates |
+| Target Triple                         | Tier (Late 2026)                              | `std` Support                     | Host World / ABI                                | Primary Role                                                                   | Key Caveat                                                                                                    |
+| :------------------------------------ | :-------------------------------------------- | :-------------------------------- | :---------------------------------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `wasm32-wasip3`                       | Tier 2 (Rust 1.100.0+)                        | Full `std`                        | WASI 0.3 (`0.3.3`/`0.3.4`)                      | Cloud, CLI, server & edge components with async streams/futures                | Heavy host surface if you only need a minimal custom ABI                                                      |
+| `wasm32-none-component`               | Tier 3 (`rust#162615`)                        | `no_std` only                     | None (100% opt-in via `wit-bindgen`)            | Minimal custom SDKs, deterministic game cartridges, new-target testing         | Must supply `#[global_allocator]` & `#[panic_handler]`; `cfg` does not uniquely separate from `wasm32v1-none` |
+| `wasm32-webp2`                        | Tier 3 (`compiler-team#1037` / `rust#163487`) | Full `std` (partial stubs)        | Browser `web.wit` / `browser.wit` + `wasi-libc` | Browser-native WebAssembly Components with working `std::time` / `std::random` | Needs `-Zbuild-std`; early Firefox tech preview; `std::fs`, `std::net`, `std::thread` return errors           |
+| `wasm32-unknown-unknown` _(baseline)_ | Tier 2                                        | Partial `std` (panics on time/OS) | Core Wasm module + `wasm-bindgen`               | Production browser apps across Chrome, Firefox, Safari                         | `std` cannot depend on `wasm-bindgen`, causing runtime panics in third-party crates                           |
 
 ---
 
@@ -38,17 +38,20 @@ For `developing-today/code`, the near-term architectural takeaway is split clean
 Documented in [The `rustc` Book (`wasm32-none-component`)](https://doc.rust-lang.org/nightly/rustc/platform-support/wasm32-none-component.html) and maintained by `@alexcrichton`, `wasm32-none-component` fills the gap between bare core modules (`wasm32-unknown-unknown`, `wasm32v1-none`) and full WASI targets (`wasm32-wasip2`, `wasm32-wasip3`).
 
 ### Semantics & Toolchain Requirements
+
 - **Component Output Without WASI Baggage:** Emits a **WebAssembly Component** (not a core module) with zero default environment or host API assumptions. All host imports and guest exports are strictly opt-in via WIT and `wit-bindgen`.
 - **Mandatory `no_std` Hooks:** Because there is no default OS or WASI runtime, guest crates must provide their own `#[global_allocator]` (e.g., `dlmalloc` or `talc` over linear memory) and `#[panic_handler]`.
 - **Zero Extra Linker Dependencies:** Cross-compiled using only the base LLVM toolchain and `wasm-component-ld` (built on LLD from the Rust source tree and shipped by default with compiler builds).
 - **Default Wasm Features:** Inherits the same default WebAssembly feature set as `wasm32-unknown-unknown`.
 
 ### Critical Conditional Compilation Pitfall
+
 The `rustc` Book recommends `#[cfg(all(target_family = "wasm", target_os = "none"))]` for bare-metal Wasm targets, **but explicitly warns that this predicate does not uniquely distinguish `wasm32-none-component` from `wasm32v1-none`**.
 
 When a crate must emit component-specific WIT glue or disable core-module-only shims exclusively on `wasm32-none-component`, inspect the `TARGET` environment variable inside `build.rs` and emit a custom `rustc-cfg` flag (registered via `cargo::rustc-check-cfg`).
 
 ### Why This Matters for `roc-arcade` and `id` Plugin Sandboxes
+
 - **Zero Ambient Authority:** In `roc-arcade` or sandboxed `id` extensions, accidental WASI imports (`wasi:filesystem`, `wasi:clocks`, `wasi:cli`) break strict determinism or force host runtimes to wire dummy adapters. `wasm32-none-component` guarantees the compiled `.wasm` component imports **only** the exact WIT interfaces declared by our host world (e.g., frame tick, controller input bitmask, audio ring buffer, framebuffer handle).
 - **Leaner Footprint:** Eliminating `std` + WASI adapter scaffolding reduces binary size before `wasm-opt` (`binaryen`) passes and simplifies AOT precompilation (`.cwasm`) and fuel metering in `wasmtime`.
 
@@ -59,6 +62,7 @@ When a crate must emit component-specific WIT glue or disable core-module-only s
 Proposed on September 11, 2026 by `@alexcrichton`, seconded on September 19, 2026 by `@Mark-Simulacrum`, and accepted on September 29, 2026 (`major-change-accepted`, tracked in `rust-lang/rust#163487`), [`compiler-team#1037`](https://github.com/rust-lang/compiler-team/issues/1037) introduces a browser-specialized Tier 3 Component target.
 
 ### Target Configuration & `web.wit` Architecture
+
 - **Target Attributes:** `target_os = "web"`, `target_env = "p2"` (emits a WebAssembly Component modeled like `wasm32-wasip2`, intentionally excluding WASI 0.3 async features initially).
 - **Browser Specialization (Not Generic JS):** Explicitly scoped to the **web browser platform**, not WASI and not non-browser JS runtimes.
 - **Joint `web.wit` / `browser.wit` Effort:** Backed by a formalized `web.wit` / `browser.wit` interface co-developed by the Bytecode Alliance and Mozilla SpiderMonkey/Firefox, targeting a late-2026 Firefox browser tech preview.
@@ -70,11 +74,12 @@ Proposed on September 11, 2026 by `@alexcrichton`, seconded on September 19, 202
   - Long-term bindings path: a `wit-bindgen`-generated `web.wit` crate analogous to `web-sys`, where early Firefox measurements indicate potential binding-call speedups over `web-sys` JS glue.
 
 ### The `wasm-bindgen` vs. `wasm32-webp2` Debate
+
 The MCP discussion in [`compiler-team#1037`](https://github.com/rust-lang/compiler-team/issues/1037) surfaced a core architectural fault line that directly affects our browser roadmap:
 
 - **The `wasm-bindgen` Critique (`@syrusakbary`):** Argued that `wasm-bindgen` already supports browser capabilities—including Web Worker threads and JSPI coroutines—questioned diverging Rust target triples from upstream LLVM target semantics, and objected to omitting `"component"` from the `wasm32-webp2` triple name.
 - **The `std` Ecosystem Counterargument (`@kpreid`):** Pointed out that `wasm-bindgen` **cannot** make `std::time::Instant` or future `std::random` work transparently on `wasm32-unknown-unknown` because `std` cannot depend on `wasm-bindgen`. As a result, unmodified third-party crates silently compile and then panic at runtime in browsers (noting Externally Implementable Items as an alternative mechanism).
-- *(Process note: `@oli-obk` locked `#1037` on Sept 17, 2026 as off-topic to keep deep technical debate on Zulip per compiler-team MCP procedure.)*
+- _(Process note: `@oli-obk` locked `#1037` on Sept 17, 2026 as off-topic to keep deep technical debate on Zulip per compiler-team MCP procedure.)_
 
 ---
 

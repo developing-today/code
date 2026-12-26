@@ -30,14 +30,14 @@ RFC 9794 establishes a shared vocabulary across IETF protocols and external stan
 
 ## 4. Protocol Constructions (Section 4)
 
-A **PQ/T hybrid protocol** uses two or more component algorithms for the **same** cryptographic functionality (at least one PQ and one traditional). A protocol that negotiates *either* traditional *or* PQ (never both), or pairs different functionalities (e.g., PQ KEM + PSK), is **not** a PQ/T hybrid protocol.
+A **PQ/T hybrid protocol** uses two or more component algorithms for the **same** cryptographic functionality (at least one PQ and one traditional). A protocol that negotiates _either_ traditional _or_ PQ (never both), or pairs different functionalities (e.g., PQ KEM + PSK), is **not** a PQ/T hybrid protocol.
 
-| Protocol Class | Wire / Library Impact | Examples |
-| :--- | :--- | :--- |
+| Protocol Class                                        | Wire / Library Impact                                                                                                      | Examples                                                                                   |
+| :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
 | Composite key establishment / data auth / entity auth | Changes concentrate in cryptographic element formats and crypto libraries; protocol fields and message flow stay unchanged | Hybrid TLS 1.3 KEM keyshare; PQ/T composite signatures; PQ/T Composite Hybrid certificates |
-| Non-composite key establishment / authentication | Changes concentrate in protocol fields, message flows, and protocol libraries; element formats stay single-algorithm | IKEv2 multiple key exchanges (RFC 9370); PQ/T parallel PKI with separate chains |
-| PQ/T hybrid composite protocol | Uses *only* composite constructions across its hybrid functions | Protocol with composite key establishment and composite data auth |
-| PQ/T hybrid non-composite protocol | Uses at least one non-composite hybrid construction (may mix composite key agreement with non-composite auth) | Composite KEM + parallel PKI |
+| Non-composite key establishment / authentication      | Changes concentrate in protocol fields, message flows, and protocol libraries; element formats stay single-algorithm       | IKEv2 multiple key exchanges (RFC 9370); PQ/T parallel PKI with separate chains            |
+| PQ/T hybrid composite protocol                        | Uses _only_ composite constructions across its hybrid functions                                                            | Protocol with composite key establishment and composite data auth                          |
+| PQ/T hybrid non-composite protocol                    | Uses at least one non-composite hybrid construction (may mix composite key agreement with non-composite auth)              | Composite KEM + parallel PKI                                                               |
 
 ## 5. Security and Migration Properties (Section 5)
 

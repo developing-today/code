@@ -233,5 +233,66 @@ test("oracle: createToolForm syncs programmatic select/input values on submit ev
   }
 });
 
+test("oracle: restored snapshot commands select matching tool jobs and inputs", () => {
+  const makeEl = tag => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(), className: "", textContent: "", type: "", value: "",
+      hidden: false, disabled: false, noValidate: false, dataset: {}, children: [], attrs: new Map(),
+      setAttribute(k, v) { this.attrs.set(k, String(v)); },
+      getAttribute(k) { return this.attrs.get(k) ?? null; },
+      append(...nodes) { for (const n of nodes) if (n && typeof n === "object") this.children.push(n); },
+      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      dispatchEvent(ev) { for (const fn of listeners.get(ev.type) ?? []) fn(ev); },
+      focus() {},
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => { for (const c of n.children ?? []) {
+          if (c.tagName === sel.toUpperCase()) out.push(c);
+          walk(c);
+        } };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+    };
+    return el;
+  };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldOpt = Object.getOwnPropertyDescriptor(globalThis, "Option");
+  Object.defineProperty(globalThis, "document", { value: { createElement: makeEl }, configurable: true });
+  Object.defineProperty(globalThis, "Option", {
+    value: function Option(text, value) {
+      const opt = makeEl("option");
+      opt.textContent = String(text ?? "");
+      opt.value = String(value ?? text ?? "");
+      return opt;
+    },
+    configurable: true,
+  });
+  try {
+    for (const [id, command, jobName, values] of [
+      ["subnet-cidr", "cidr 192.0.2.129/26", "Network", ["192.0.2.129/26"]],
+      ["resistor-code", "bands4 red red red gold", "4 bands", ["red", "red", "red", "gold"]],
+    ]) {
+      const root = createToolForm(id, () => {}, { initialCommand: command });
+      const active = root.querySelectorAll("button").find(button => button.getAttribute("aria-pressed") === "true");
+      assert.equal(active?.textContent, jobName, id + " active job");
+      const controls = [
+        ...root.querySelectorAll("input"),
+        ...root.querySelectorAll("select"),
+        ...root.querySelectorAll("textarea"),
+      ];
+      assert.deepEqual(controls.map(control => control.value), values, id + " restored inputs");
+    }
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+    if (oldOpt) Object.defineProperty(globalThis, "Option", oldOpt);
+    else delete globalThis.Option;
+  }
+});
+
 
 

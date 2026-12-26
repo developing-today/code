@@ -18,6 +18,9 @@ import foundation.RateScale
 import foundation.WindowStep
 import foundation.RingIndex
 import foundation.Align
+import foundation.HistogramBucket
+import foundation.Stride
+import foundation.AspectRatio
 
 Consumer := {}.{}
 
@@ -173,5 +176,20 @@ expect WindowStep.init(0, 0, 10) == Err(InvalidConfig)
 
 expect RingIndex.init(0) == Err(InvalidCapacity)
 
-## Align: one public behaviour each, through the package.
-expect Align.is_aligned(0, 0) == Err(InvalidAlignment)
+expect Align.align_up(17, 8) == Ok(24)
+
+expect HistogramBucket.init(0, 0, 4) == Err(InvalidConfig)
+
+expect {
+    match Stride.init(3, 4) {
+        Ok(grid) => Stride.to_index(grid, 2, 1) == Ok(9)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match AspectRatio.init(16, 9) {
+        Ok(wide) => AspectRatio.scale_to_width(wide, 1600) == Ok({ width: 1600, height: 900 })
+        Err(_) => Bool.False
+    }
+}
