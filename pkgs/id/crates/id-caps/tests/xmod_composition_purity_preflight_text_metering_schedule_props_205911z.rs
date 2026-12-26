@@ -183,7 +183,8 @@ proptest! {
                 prop_assert!(
                     vec.breaches
                         .iter()
-                        .any(|b| matches!(b, EmbedBreach::SharedWritableChannel { .. }))
+                        .any(|b| matches!(b, EmbedBreach::SharedWritableChannel { .. })),
+                    "expected a SharedWritableChannel breach"
                 );
             }
             if vec.escalated_to_integrate {
@@ -467,7 +468,7 @@ proptest! {
 
         prop_assert!(history.publish(s1.clone()).is_ok());
         let priced_v1 = history.price(&sample);
-        prop_assert_eq!(priced_v1, s1.price(&sample));
+        prop_assert_eq!(&priced_v1, &s1.price(&sample));
 
         // Re-publishing same or lower version must fail with VersionNotNewer.
         prop_assert_eq!(
