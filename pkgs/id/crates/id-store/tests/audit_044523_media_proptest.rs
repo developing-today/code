@@ -87,10 +87,13 @@ proptest! {
         prop_assert_eq!(media.verify_content(&tampered), Err(MediaError::Hash));
 
         // Truncated bytes must fail with MediaError::Size.
-        prop_assert!(matches!(
-            media.verify_content(&bytes[..bytes.len() - 1]),
-            Err(MediaError::Size { .. })
-        ));
+        prop_assert!(
+            matches!(
+                media.verify_content(&bytes[..bytes.len() - 1]),
+                Err(MediaError::Size { .. })
+            ),
+            "expected MediaError::Size"
+        );
 
         // Header size > MAX_MEDIA_BYTES fails check() before any bytes move.
         let oversize = MediaRef {
