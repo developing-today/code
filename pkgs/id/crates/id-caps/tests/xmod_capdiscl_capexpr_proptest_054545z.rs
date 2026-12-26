@@ -22,8 +22,9 @@ use proptest::prelude::*;
 
 fn known_cap_name() -> impl Strategy<Value = String> {
     let names: Vec<String> = PROVIDER_REGISTRY
-        .iter()
-        .map(|m| m.name.to_owned())
+        .ordered_names()
+        .into_iter()
+        .map(|n| n.to_owned())
         .filter(|n| n != "RegistryProbe")
         .collect();
     prop::sample::select(names)
@@ -117,7 +118,7 @@ proptest! {
             optional: Vec::new(),
         };
         let res = validate_requirements_doc(&deep_doc);
-        prop_assert!(matches!(res, Err(CapExprParseError::DepthLimitExceeded { .. })));
+        prop_assert!(matches!(res, Err(CapExprParseError::DepthLimitExceeded { .. })), "expected DepthLimitExceeded");
     }
 
     #[test]

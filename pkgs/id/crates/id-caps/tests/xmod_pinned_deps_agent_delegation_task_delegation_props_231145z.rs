@@ -798,7 +798,8 @@ proptest! {
         }) else {
             return Ok(());
         };
-        prop_assert_eq!(closure.dep_read().by_name("schema"), Some(dep_payload.as_slice()));
+        let read = closure.dep_read();
+        prop_assert_eq!(read.by_name("schema"), Some(dep_payload.as_slice()));
 
         let owner_key = signing_key(owner_seed);
         let agent_key = signing_key(1);
