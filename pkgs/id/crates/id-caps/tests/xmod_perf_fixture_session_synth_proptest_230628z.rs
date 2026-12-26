@@ -14,7 +14,10 @@ use id_caps::platform_performance_fixture::{
     ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture,
     PerformanceFixtureError,
 };
-use id_caps::session_synth::{intersect_offer_sets, narrow_client_offers, web_html_platform_declaration};
+use id_caps::session_synth::{
+    BuiltinSurface, default_surface_identity, intersect_offer_sets, narrow_client_offers,
+    web_html_platform_declaration,
+};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -122,7 +125,11 @@ proptest! {
     fn narrow_client_offers_rejects_unoffered_capability(
         _seed in any::<u32>(),
     ) {
-        let decl = web_html_platform_declaration();
+        let decl = web_html_platform_declaration(
+            default_surface_identity(BuiltinSurface::WebHtml),
+            4,
+            1_700_000_000,
+        );
         let base = narrow_client_offers(&decl, None, &PROVIDER_REGISTRY);
         prop_assert!(base.is_ok());
 
