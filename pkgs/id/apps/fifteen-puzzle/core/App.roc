@@ -447,7 +447,8 @@ warning_text = |model| {
         ""
     } else {
         close = add_warn("", manhattan(model.tiles) <= 8, "CLOSE distance=${U64.to_str(manhattan(model.tiles))} (${U64.to_str(in_place(model))}/15 home)")
-        over = add_warn(close, model.moves > par(model), "OVER PAR by ${U64.to_str(model.moves - par(model))}")
+        over_text = if model.moves > par(model) { "OVER PAR by ${U64.to_str(model.moves - par(model))}" } else { "" }
+        over = add_warn(close, model.moves > par(model), over_text)
         add_warn(over, moves_left(model) <= 25, "DANGER ${U64.to_str(moves_left(model))} moves left in budget")
     }
 }

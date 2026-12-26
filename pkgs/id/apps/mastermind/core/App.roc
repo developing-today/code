@@ -775,7 +775,7 @@ expect {
     m = play(init(3), List.map(RocList.indices(10), |_| "guess RRRR"))
     r = play(init(3), ["guess RRRR", "resign"])
     lost(m)
-    and m.last_msg == "LOST: the code was PGGY"
+    and m.last_msg == "LOST: the code was PGGY (repeat: no new information)"
     and play(m, ["guess PGGY"]).last_msg == "ERROR: game_over lost"
     and Str.contains(records(m), "\"secret\":\"PGGY\"")
     and lost(r)
