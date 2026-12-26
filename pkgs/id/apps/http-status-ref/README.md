@@ -48,3 +48,20 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 
 - Summaries follow RFC 9110 and the IANA HTTP Status Code Registry. The 12 heuristically cacheable codes (RFC 9110 section 15.1) are `200`, `203`, `204`, `206`, `300`, `301`, `308`, `404`, `405`, `410`, `414`, and `501`.
 - `snapshot` emits the canonical command form: `status <code>`, `codes <digit>xx`, `header <CanonicalName>`, or `header <CanonicalName>: <value>` (or `""` before any lookup). `restore` replays only strings prefixed with `status `, `header `, or `codes `, falling back to `init(0)` on unrecognized input; legacy snapshots restore with the challenge off. While a challenge runs (or after it finishes), `snapshot` instead emits an `hsq1 ...` form carrying the game fields plus a length-prefixed payload (message, previous message, and the legacy utility snapshot), so a mid-challenge snapshot restores the exact model, undo state included.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
