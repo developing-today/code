@@ -1,5 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+// ABI scope: Rust host-side integration test verifying `AuthorIndex`,
+// `AuthorIndexBuilder`, and `fresh_or_rebuild` over JSONL `JournalEntry`
+// streams in `id-worlds`. Exercises host Rust types only and invokes no
+// Wasm32 guest exports from `../../../examples/roc-world/ABI.md` (`plaza_*`),
+// `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
+// `../../../examples/roc-stdio/platform.roc`.
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;

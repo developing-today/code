@@ -18,7 +18,7 @@ The two ore are conserved across the board, the pack and the stockpile. Deliveri
 
 The colony asks the host for no timer or other capability, and host events (participant 0) never drive it. `records` publishes the domain state as JSON with keys `worker`, `ore_cells`, `pack_ore`, `stored_ore`, `phase` (`"working"` or `"supplied"`), and `outcome`. `snapshot` adds `"v":1` and `"folded":[...]` (at most 32 valid event ids), which is replay memory rather than domain state. Restoring a snapshot into a fresh instance gives byte-identical records, view and snapshot. A snapshot that fails validation (wrong version, out-of-bounds or duplicate `ore_cells`, ore under the worker, `pack_ore` outside `0..=1`, `stored_ore` outside `0..=2`, ore not conserved, a phase that does not match the stockpile, or more than 32 / invalid `folded` ids) restores the starting layout; `outcome` strings are truncated to 64 characters on restore. `view` is presentation only: a 32×6 `plaza_sdk::screen::Screen` JSON document showing the `"Colony"` header, the 4×2 grid, `pack=P/1 stored=S/2`, the `@ worker * ore S stockpile` legend, and `<phase> <outcome>` (`-` when empty).
 
-The pure domain (`Colony::step`) is kept apart from the Plaza entry points, so the oracle tests check it directly as well as through the guest.
+The pure domain (`Colony::step`) is kept apart from the [Plaza ABI v1](../roc-world/ABI.md) entry points (`plaza_sdk::plaza_guest!`, exporting the 14 core `plaza_*` symbols plus `memory` and omitting the two optional paired guest-profile getters `plaza_compiler_dialect_version` and `plaza_state_codec_version` under legacy unprofiled admission), so the oracle tests check it directly as well as through the guest.
 
 ## Build and verify
 

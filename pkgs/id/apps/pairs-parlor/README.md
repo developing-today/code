@@ -21,7 +21,7 @@ The final score is Rose 6, Teal 0 in six attempts.
 
 ## Platforms and build
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pairs-parlor` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pairs-parlor-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 13 inline `expect` tests).
+`app.toml` (`id = "pairs-parlor"`, `name = "Pairs Parlor"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/pairs-parlor`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pairs-parlor-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 18 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -31,3 +31,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arcade pass (lane RJ): matched pairs pay 100 pts plus 25 per streak step (points break a pairs tie), pairs/turns-left and closing/streak warnings in view, arrows + enter/space aliases, button row in view, and `next` after a result deals the next seed. Points/streak are derived from the P2 journal on restore, so old saves still load.

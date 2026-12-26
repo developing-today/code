@@ -16,12 +16,17 @@ import argparse
 import hashlib
 import html
 import json
+import re
+import shutil
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 META_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 OUT_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "store" / "cabinet-icons"
+PROFILES_MJS = REPO_ROOT / "pkgs" / "id-explorer" / "platforms" / "profiles.mjs"
 
 GENRES_DIR = OUT_DIR / "genres"
 
@@ -96,6 +101,7 @@ GENRE_TO_MOTIF = {
     "strategy": "strategy",
     "tactics": "strategy",
     "platform": "platform",
+    "platformer": "platform",
     "precision-platformer": "platform",
     "utility": "utility",
     "everyday-tool": "utility",
@@ -169,6 +175,93 @@ BUILTIN_APPS = (
 )
 
 
+HANDCRAFTED_BUILTIN_IDS = frozenset({
+    "powder-gates",
+    "skyline-roll",
+    "summit-circuit",
+    "windward",
+})
+
+# Bespoke game SVGs that live in app-metadata.json / pkgs/id/apps/ and must be
+# preserved (validated for existence, XML validity, and aria-label) instead of
+# overwritten by render_svg(). Kept separate from HANDCRAFTED_BUILTIN_IDS.
+BESPOKE_GAME_ICON_IDS = frozenset({
+    "bubble-keep",
+    "ember-quest",
+    "girder-climb",
+    "star-swarm",
+})
+
+BUILTIN_PLATFORMS = (
+    {"id": "roc-world", "title": "Roc World", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-world-pure", "title": "Roc World Pure", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "rust-world", "title": "Rust World SDK", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "zig-sdk", "title": "Zig Guest SDK", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-stdio", "title": "Roc Stdio", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-html", "title": "Roc HTML", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-gopher", "title": "Roc Gopher", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-gemini", "title": "Roc Gemini", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-telnet", "title": "Roc Telnet", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-ssh", "title": "Roc SSH", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-egui", "title": "egui", "primaryGenre": "platform", "genres": ["platform", "productivity"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-iced", "title": "Iced", "primaryGenre": "platform", "genres": ["platform", "productivity"], "category": "tool", "qualityTier": "utility"},
+    {"id": "chip-8", "title": "CHIP-8", "primaryGenre": "platform", "genres": ["platform", "programming"], "category": "tool", "qualityTier": "utility"},
+    {"id": "wasm-4", "title": "WASM-4", "primaryGenre": "platform", "genres": ["platform", "arcade"], "category": "tool", "qualityTier": "utility"},
+    {"id": "flock-roc", "title": "Flock Observatory", "primaryGenre": "platform", "genres": ["platform", "simulation"], "category": "tool", "qualityTier": "utility"},
+)
+
+
+def load_platform_profile_ids(profiles_path: Path = PROFILES_MJS) -> list[str]:
+    if not profiles_path.is_file():
+        return []
+    node_bin = shutil.which("node")
+    if node_bin:
+        proc = subprocess.run(
+            [
+                node_bin,
+                "--input-type=module",
+                "-e",
+                f"import {{ profiles }} from {json.dumps(profiles_path.as_uri())}; console.log(JSON.stringify(profiles.map(p => p.id)));",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            ids = json.loads(proc.stdout)
+            if isinstance(ids, list) and all(isinstance(x, str) for x in ids):
+                return ids
+    text = profiles_path.read_text(encoding="utf-8")
+    ids: list[str] = []
+    for m in re.finditer(r'world\("([a-z0-9-]+)"', text):
+        lang = m.group(1)
+        ids.append("zig-sdk" if lang == "zig" else f"{lang}-world")
+    for m in re.finditer(r'protocol\("([a-z0-9-]+)"', text):
+        ids.append(f"roc-{m.group(1)}")
+    for m in re.finditer(r'desktop\("([a-z0-9-]+)"', text):
+        ids.append(f"roc-{m.group(1)}")
+    for m in re.finditer(r'\bid\s*:\s*"([a-z0-9-]+)"', text):
+        ids.append(m.group(1))
+    return ids
+
+
+def validate_handcrafted_svg(target: Path, app_id: str) -> str | None:
+    if not target.is_file():
+        return f"{app_id} (missing handcrafted SVG)"
+    content = target.read_text(encoding="utf-8").strip()
+    if not content:
+        return f"{app_id} (empty handcrafted SVG)"
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError as exc:
+        return f"{app_id} (invalid XML: {exc})"
+    if not root.tag.endswith("svg"):
+        return f"{app_id} (root tag is {root.tag}, expected svg)"
+    if not (root.attrib.get("aria-label") or "").strip():
+        return f"{app_id} (missing aria-label)"
+    return None
+
+
 def pick_motif(row: dict) -> str:
     primary = row.get("primaryGenre")
     if isinstance(primary, str) and primary in GENRE_TO_MOTIF:
@@ -235,6 +328,8 @@ def collect_app_rows(meta: dict) -> dict[str, dict]:
     merged = dict(meta)
     for row in BUILTIN_APPS:
         merged.setdefault(row["id"], row)
+    for row in BUILTIN_PLATFORMS:
+        merged.setdefault(row["id"], row)
     return merged
 
 
@@ -263,13 +358,28 @@ def main(argv: list[str] | None = None) -> int:
     if not META_JSON.is_file():
         print(f"generate_cabinet_icons: missing {META_JSON}; run enrich_app_metadata.py --write first", file=sys.stderr)
         return 1
+    profile_ids = load_platform_profile_ids()
+    builtin_platform_ids = [row["id"] for row in BUILTIN_PLATFORMS]
+    if profile_ids and set(profile_ids) != set(builtin_platform_ids):
+        missing = sorted(set(profile_ids) - set(builtin_platform_ids))
+        extra = sorted(set(builtin_platform_ids) - set(profile_ids))
+        print(
+            f"generate_cabinet_icons: BUILTIN_PLATFORMS out of sync with {PROFILES_MJS} "
+            f"(missing={missing}, extra={extra})",
+            file=sys.stderr,
+        )
+        return 1
     meta = json.loads(META_JSON.read_text(encoding="utf-8"))
     app_rows = collect_app_rows(meta)
     genres = collect_genres(meta)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     GENRES_DIR.mkdir(parents=True, exist_ok=True)
     missing_or_stale = []
+    generated_count = 0
     for app_id, row in sorted(app_rows.items()):
+        if app_id in BESPOKE_GAME_ICON_IDS:
+            continue
+        generated_count += 1
         svg = render_svg(row)
         target = OUT_DIR / f"{app_id}.svg"
         if args.check:
@@ -277,6 +387,11 @@ def main(argv: list[str] | None = None) -> int:
                 missing_or_stale.append(app_id)
         else:
             target.write_text(svg, encoding="utf-8")
+    for app_id in sorted(HANDCRAFTED_BUILTIN_IDS | BESPOKE_GAME_ICON_IDS):
+        target = OUT_DIR / f"{app_id}.svg"
+        err = validate_handcrafted_svg(target, app_id)
+        if err:
+            missing_or_stale.append(err)
     for genre in genres:
         svg = render_genre_svg(genre)
         target = GENRES_DIR / f"{genre}.svg"
@@ -289,9 +404,23 @@ def main(argv: list[str] | None = None) -> int:
         if missing_or_stale:
             print(f"generate_cabinet_icons: missing/stale {len(missing_or_stale)} icons: {', '.join(missing_or_stale[:10])}", file=sys.stderr)
             return 1
-        print(f"cabinet icons ok: {len(app_rows)} app SVGs ({len(BUILTIN_APPS)} built-ins) + {len(genres)} genre SVGs")
+        print(
+            f"cabinet icons ok: {generated_count} generated app SVGs "
+            f"({len(BUILTIN_APPS)} built-ins + {len(BUILTIN_PLATFORMS)} platforms) "
+            f"+ {len(BESPOKE_GAME_ICON_IDS)} bespoke game SVGs "
+            f"+ {len(HANDCRAFTED_BUILTIN_IDS)} handcrafted SVGs + {len(genres)} genre SVGs"
+        )
         return 0
-    print(f"wrote {len(app_rows)} app SVGs ({len(BUILTIN_APPS)} built-ins) and {len(genres)} genre fallback SVGs to {OUT_DIR}")
+    if missing_or_stale:
+        print(f"generate_cabinet_icons: handcrafted SVG validation failed: {', '.join(missing_or_stale)}", file=sys.stderr)
+        return 1
+    print(
+        f"wrote {generated_count} app SVGs "
+        f"({len(BUILTIN_APPS)} built-ins + {len(BUILTIN_PLATFORMS)} platforms), "
+        f"verified {len(BESPOKE_GAME_ICON_IDS)} bespoke game SVGs "
+        f"and {len(HANDCRAFTED_BUILTIN_IDS)} handcrafted SVGs, "
+        f"and wrote {len(genres)} genre fallback SVGs to {OUT_DIR}"
+    )
     return 0
 
 

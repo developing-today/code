@@ -262,7 +262,7 @@ fn answer_verify_and_check_presence() {
     );
     // The right digest with a response over other content also fails:
     // the response binds challenge AND content, not the digest alone.
-    let mut forged = ack.body.clone();
+    let mut forged = ack.body;
     forged.response = model_presence(&CHALLENGE, b"other bytes");
     assert_eq!(
         check_presence(&forged, CONTENT),
@@ -390,7 +390,7 @@ fn encode_decode_round_trip_and_wire_refusals() {
     }
 
     // A tag outside the three B19 kinds is unknown, not wrong.
-    let mut unknown = wire.clone();
+    let mut unknown = wire;
     let tag_at = MODEL_RECEIPT_DOMAIN.len() + 32;
     unknown[tag_at] = 9;
     assert_eq!(

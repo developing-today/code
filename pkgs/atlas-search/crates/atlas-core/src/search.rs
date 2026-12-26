@@ -17,6 +17,7 @@ use crate::embed::QueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, Sensitivity};
 use crate::fusion::{FusedEntry, fts_match_expr, fuse_with_parameters};
+use crate::launchpad::{CandidateFacts, LaunchpadScope};
 use crate::query_embed::{QueryEmbedInput, QueryEmbedStore};
 use crate::trace::{
     Provenance, TraceContext, TraceSink, build_trace_record, new_query_id, rfc3339_utc,
@@ -96,6 +97,15 @@ pub struct SearchOptions {
     /// state its surface's context gets the strictest outbound
     /// treatment. Front-ends state their context explicitly.
     pub context: DisclosureContext,
+    /// The Launchpad per-user scope (#30921): when present, the
+    /// output boundary additionally requires every candidate to
+    /// satisfy the scope's classification policy (public GitHub +
+    /// graph-internal + the scoped user's own data), and
+    /// full-content payloads (parent message, hydration, neighbor
+    /// expansion) are withheld, since they carry text beyond the
+    /// classified chunk. Absent for every pre-Launchpad caller —
+    /// behavior is then unchanged byte for byte.
+    pub launchpad: Option<LaunchpadScope>,
 }
 
 impl Default for SearchOptions {
@@ -114,6 +124,7 @@ impl Default for SearchOptions {
             vector_backend: VectorBackend::Scan,
             parameters: SearchParametersV1::default(),
             context: DisclosureContext::PublicSurface,
+            launchpad: None,
         }
     }
 }
@@ -471,13 +482,44 @@ fn run_search_impl(
     // `span_filter_payload`).
     let all_ids: Vec<i64> = ranked.iter().map(|e| e.chunk_id).collect();
     let all_details = details_map(backend, &all_ids)?;
+    // The Launchpad scope's owner facts (#30921): read once for
+    // the whole candidate set, only when a scope is present — an
+    // unscoped search pays nothing and changes nothing.
+    let owner_map = match &opts.launchpad {
+        Some(_) => backend.chunk_owners(&all_ids)?,
+        None => std::collections::HashMap::new(),
+    };
     let mut permitted: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut withheld = 0usize;
+    let mut launchpad_withheld = 0usize;
     for e in &ranked {
         // No detail row: the candidate renders nowhere (the
         // flat/grouped paths already skip it), and it is not a
         // disclosure decision, so it is not counted as withheld.
         if let Some(d) = all_details.get(&e.chunk_id) {
+            if let Some(scope) = &opts.launchpad {
+                // Scoped surface (#30921): the scope predicate is
+                // the boundary rule. It is strictly narrower than
+                // the hosted-per-user context for shared content,
+                // and its one widening — the owner's own `private`
+                // content — is the owner case, restricted to
+                // chunks stamped with the requester's identity.
+                // The context intersection is not applied on top:
+                // its `internal` cap would silently empty the own
+                // class the scope exists to serve.
+                let owners = owner_map.get(&e.chunk_id).cloned().unwrap_or_default();
+                let facts = CandidateFacts::from_detail(
+                    d,
+                    pools.candidate_corpora.get(&e.chunk_id).map(String::as_str),
+                    owners,
+                );
+                if scope.admits(&facts) {
+                    permitted.insert(e.chunk_id);
+                } else {
+                    launchpad_withheld += 1;
+                }
+                continue;
+            }
             let class = chunk_classification(d.eff_sensitivity.as_deref());
             if opts
                 .context
@@ -498,18 +540,37 @@ fn run_search_impl(
             filters.max_sensitivity.name(),
         ));
     }
+    if launchpad_withheld > 0 {
+        notes.push(format!(
+            "disclosure: launchpad scope withheld {} candidate(s) (classes public-github + graph-internal + own; secret tier and other users' private content are never served)",
+            launchpad_withheld,
+        ));
+    }
     // Full-content payloads (the parent message, hydration)
     // carry text beyond the classified chunk itself; a public
     // surface cannot safely filter them at chunk granularity,
     // so they are withheld there outright (design section 4:
     // "if an output cannot be safely filtered, withhold it").
-    let withhold_full_content = opts.context == DisclosureContext::PublicSurface
-        && (opts.with_message || opts.parameters.hydrate > 0);
+    let withhold_full_content = opts.launchpad.is_some()
+        || (opts.context == DisclosureContext::PublicSurface
+            && (opts.with_message || opts.parameters.hydrate > 0));
     if withhold_full_content {
-        notes.push(
-            "disclosure: context public-surface withholds full-content message/hydration payloads"
-                .to_string(),
-        );
+        if opts.launchpad.is_some()
+            && (opts.with_message || opts.parameters.hydrate > 0 || opts.expand > 0)
+        {
+            notes.push(
+                "disclosure: launchpad scope withholds full-content message/hydration/expansion payloads"
+                    .to_string(),
+            );
+        }
+        if opts.context == DisclosureContext::PublicSurface
+            && (opts.with_message || opts.parameters.hydrate > 0)
+        {
+            notes.push(
+                "disclosure: context public-surface withholds full-content message/hydration payloads"
+                    .to_string(),
+            );
+        }
     }
 
     let mut out = if opts.parameters.raw_mode == RawMode::Branches {
@@ -636,6 +697,15 @@ fn run_search_impl(
     out.as_object_mut()
         .expect("envelope is an object")
         .insert("versions".into(), provenance.versions_short_form());
+    // The Launchpad scope is always stated on its answer (#30921):
+    // a scoped envelope names the user and the classes it ran
+    // under, so a served answer can never be mistaken for an
+    // unscoped one downstream.
+    if let Some(scope) = &opts.launchpad {
+        out.as_object_mut()
+            .expect("envelope is an object")
+            .insert("launchpad".into(), scope.describe());
+    }
     if let (Some(job), Some((instant, started_ms))) = (trace, trace_started) {
         // Trace capture (issue #9973): resolve details for EVERY
         // pool entrant (not only the served top-k), build the
@@ -856,6 +926,39 @@ pub fn run_get_chunk_with_context(
     Ok(Json::Object(out))
 }
 
+/// The by-id lookup under a Launchpad scope (#30921): the chunk
+/// must satisfy the scope predicate, and a withheld chunk reads
+/// exactly like a missing one — the lookup must not confirm that
+/// classified content exists. Neighbor expansion is withheld
+/// under a scope (neighbor text is classified by sensitivity
+/// only, so it cannot be safely filtered by source/owner class);
+/// the served payload is the admitted chunk itself, under the
+/// local-owner context like the unscoped explicit-id path.
+pub fn run_get_chunk_scoped(
+    backend: &dyn SearchBackend,
+    chunk_id: i64,
+    scope: &LaunchpadScope,
+    grant: Sensitivity,
+) -> Result<Json> {
+    let details = backend.chunk_details(&[chunk_id])?;
+    let Some(d) = details.iter().find(|d| d.chunk_id == chunk_id) else {
+        return Err(Error::fatal(format!("chunk {chunk_id} not found")));
+    };
+    let owners = backend
+        .chunk_owners(&[chunk_id])?
+        .remove(&chunk_id)
+        .unwrap_or_default();
+    let facts = CandidateFacts::from_detail(d, None, owners);
+    if !scope.admits(&facts) {
+        return Err(Error::fatal(format!("chunk {chunk_id} not found")));
+    }
+    // `grant` bounds the derived payloads (occurrence
+    // provenance) exactly as on the unscoped path: the scope
+    // narrows what may be served, it never widens the caller's
+    // ceiling.
+    run_get_chunk_with_context(backend, chunk_id, 0, DisclosureContext::LocalOwner, grant)
+}
+
 fn details_map(backend: &dyn SearchBackend, ids: &[i64]) -> Result<HashMap<i64, ChunkDetail>> {
     let rows = backend.chunk_details(ids)?;
     Ok(rows.into_iter().map(|d| (d.chunk_id, d)).collect())
@@ -963,7 +1066,14 @@ fn entry_chunk_extras(
     if let Some(Some(dist)) = vec_dist.get(&e.chunk_id) {
         entry.insert("vector_distance".into(), json!(round6(*dist)));
     }
-    if opts.expand > 0 {
+    // Under a Launchpad scope (#30921) both payloads below are
+    // withheld outright: neighbor text and the parent message
+    // carry content beyond the classified chunk, and the span /
+    // neighbor filters classify by sensitivity only — they
+    // cannot apply the scope's source/owner classes. An output
+    // that cannot be safely filtered is withheld (design
+    // section 4); the withholding is noted at the boundary.
+    if opts.expand > 0 && opts.launchpad.is_none() {
         entry.insert(
             "context".into(),
             neighbor_map(backend, d, opts.expand, opts.context, grant)?,
@@ -975,7 +1085,10 @@ fn entry_chunk_extras(
     // contexts gate it on the served chunk's own classification
     // via the disclosure pass that admitted the chunk, and
     // span-filter it per sibling chunk (#12624).
-    if opts.with_message && opts.context != DisclosureContext::PublicSurface {
+    if opts.with_message
+        && opts.context != DisclosureContext::PublicSurface
+        && opts.launchpad.is_none()
+    {
         entry.insert(
             "message".into(),
             message_obj(backend, d, opts.context, grant, record)?,
@@ -1928,5 +2041,196 @@ mod session_obj_tests {
 
         let absent = session_obj(&detail(None));
         assert_eq!(absent["sensitivity"], Json::Null);
+    }
+}
+
+#[cfg(test)]
+mod launchpad_tests {
+    use super::*;
+    use crate::types::{BranchHit, MessageRow, NeighborRow};
+
+    const ALICE: &str = "alice-graph-id";
+    const BOB: &str = "bob-graph-id";
+
+    /// The #30921 design supplement section 5 matrix as a stub
+    /// corpus. Chunk ids and their classification:
+    ///   1  public GitHub comment            -> serve (class a)
+    ///   2  Bob's internal graph forum post  -> serve (class b)
+    ///   3  Alice's own private chat         -> serve (class c)
+    ///   4  Bob's private chat               -> WITHHOLD
+    ///   5  secret-tier chunk (GitHub signal)-> WITHHOLD
+    ///   6  untiered chunk stamped Alice     -> WITHHOLD (fail closed)
+    ///   7  GitHub content at internal       -> WITHHOLD
+    ///   8  Alice's excluded personal life   -> WITHHOLD
+    ///   9  Bob's private graph content      -> WITHHOLD
+    ///  10  Alice's own public profile       -> serve (own class)
+    struct LaunchpadStub;
+
+    fn lp_detail(id: i64, client: &str, sensitivity: Option<&str>) -> ChunkDetail {
+        ChunkDetail {
+            chunk_id: id,
+            text: format!("chunk {id} text"),
+            chunk_idx: 0,
+            message_id: format!("m{id}"),
+            m_role: Some("user".to_string()),
+            session_id: format!("s{id}"),
+            s_title: None,
+            s_client: Some(client.to_string()),
+            s_created_at: None,
+            l_kind: Some("chat".to_string()),
+            l_topics: None,
+            l_projects: None,
+            eff_sensitivity: sensitivity.map(str::to_string),
+        }
+    }
+
+    impl SearchBackend for LaunchpadStub {
+        fn name(&self) -> &'static str {
+            "local"
+        }
+        fn vec_table(&self) -> &str {
+            "vec_stub"
+        }
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools> {
+            Ok(BranchPools {
+                fts: (1..=10)
+                    .map(|chunk_id| BranchHit {
+                        chunk_id,
+                        dist: None,
+                    })
+                    .collect(),
+                vector: Vec::new(),
+                candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
+                corpus_watermark: None,
+            })
+        }
+        fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
+            Ok(ids
+                .iter()
+                .filter_map(|&id| {
+                    Some(match id {
+                        1 => lp_detail(1, "github-comments", Some("public")),
+                        2 => lp_detail(2, "id", Some("internal")),
+                        3 => lp_detail(3, "claude-code", Some("private")),
+                        4 => lp_detail(4, "claude-code", Some("private")),
+                        5 => lp_detail(5, "github-issues", Some("sensitive")),
+                        6 => lp_detail(6, "claude-code", None),
+                        7 => lp_detail(7, "github-issues", Some("internal")),
+                        8 => lp_detail(8, "claude-code", Some("excluded_personal_life")),
+                        9 => lp_detail(9, "id", Some("private")),
+                        10 => lp_detail(10, "claude-code", Some("public")),
+                        _ => return None,
+                    })
+                })
+                .collect())
+        }
+        fn chunk_owners(
+            &self,
+            _ids: &[i64],
+        ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+            Ok([
+                (2, vec![BOB.to_string()]),
+                (3, vec![ALICE.to_string()]),
+                (4, vec![BOB.to_string()]),
+                (6, vec![ALICE.to_string()]),
+                (8, vec![ALICE.to_string()]),
+                (9, vec![BOB.to_string()]),
+                (10, vec![ALICE.to_string()]),
+            ]
+            .into_iter()
+            .collect())
+        }
+        fn neighbors(&self, _m: &str, _i: i64, _n: i64) -> Result<Vec<NeighborRow>> {
+            Ok(Vec::new())
+        }
+        fn message(&self, _m: &str) -> Result<Option<MessageRow>> {
+            Ok(None)
+        }
+    }
+
+    struct LpEmbedder;
+    impl QueryEmbedder for LpEmbedder {
+        fn embed_query(&self, _t: &str, _trunc: usize) -> Result<Vec<f32>> {
+            Ok(vec![0.1, 0.2])
+        }
+    }
+
+    fn lp_filters() -> Filters {
+        // The pool bound the Launchpad door runs under: the
+        // widest SQL pre-filter, with the scope predicate as the
+        // deciding rule at the boundary.
+        Filters::new(vec![], vec![], vec![], vec![], "secret-bearing", None, None).expect("filters")
+    }
+
+    fn served_ids(out: &Json) -> Vec<i64> {
+        let mut ids: Vec<i64> = out["results"]
+            .as_array()
+            .expect("results array")
+            .iter()
+            .filter_map(|e| e["chunk_id"].as_i64())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn launchpad_scope_serves_exactly_the_three_classes() {
+        // Oracle: the #30921 spec — a query as Alice returns her
+        // own chats/comments + public GitHub + graph-internal,
+        // and NOT Bob's private content, secret-tier content, or
+        // any fail-closed edge (design supplement section 5).
+        let scope = LaunchpadScope::new(ALICE).expect("valid identity");
+        let opts = SearchOptions {
+            mode: SearchMode::Fts,
+            k: 10,
+            context: DisclosureContext::HostedPerUser,
+            launchpad: Some(scope),
+            ..SearchOptions::new("atlas")
+        };
+        let out = run_search(&LaunchpadStub, &LpEmbedder, &lp_filters(), &opts).unwrap();
+        assert_eq!(served_ids(&out), vec![1, 2, 3, 10]);
+        assert_eq!(out["launchpad"]["user"], ALICE);
+        let notes = out["notes"].to_string();
+        assert!(
+            notes.contains("launchpad scope withheld 6 candidate(s)"),
+            "withholding is on the record: {notes}"
+        );
+    }
+
+    #[test]
+    fn unscoped_search_keeps_the_context_rule_unchanged() {
+        // Oracle: without a scope the boundary is the pre-#30921
+        // context rule alone — the local owner's ceiling serves
+        // everything but the excluded chunk, and no launchpad
+        // block appears on the envelope.
+        let opts = SearchOptions {
+            mode: SearchMode::Fts,
+            k: 10,
+            context: DisclosureContext::LocalOwner,
+            ..SearchOptions::new("atlas")
+        };
+        let out = run_search(&LaunchpadStub, &LpEmbedder, &lp_filters(), &opts).unwrap();
+        assert_eq!(served_ids(&out), vec![1, 2, 3, 4, 5, 6, 7, 9, 10]);
+        assert!(out.get("launchpad").is_none());
+    }
+
+    #[test]
+    fn scoped_get_chunk_applies_the_same_predicate() {
+        // Oracle: the by-id path under a scope serves an admitted
+        // chunk and reads every withheld chunk — Bob's private,
+        // secret-tier, untiered — exactly like a missing one.
+        let scope = LaunchpadScope::new(ALICE).expect("valid identity");
+        let own = run_get_chunk_scoped(&LaunchpadStub, 3, &scope, Sensitivity::Sensitive);
+        assert!(own.is_ok(), "Alice's own private chunk serves: {own:?}");
+        let public = run_get_chunk_scoped(&LaunchpadStub, 1, &scope, Sensitivity::Sensitive);
+        assert!(public.is_ok(), "public GitHub serves: {public:?}");
+        for id in [4, 5, 6, 9] {
+            let miss = run_get_chunk_scoped(&LaunchpadStub, id, &scope, Sensitivity::Sensitive);
+            assert!(miss.is_err(), "chunk {id} must be withheld under the scope");
+        }
     }
 }

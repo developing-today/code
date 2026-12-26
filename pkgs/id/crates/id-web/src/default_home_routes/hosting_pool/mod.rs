@@ -35,6 +35,7 @@ fn default_sync_coordinator() -> HostedGraphSyncCoordinator {
 
 /// JSON-safe persisted pinned host entry (`host_key_hex` + label).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PersistedPinnedHost {
     pub(crate) host_key_hex: String,
     pub(crate) label: String,
@@ -43,6 +44,7 @@ pub(crate) struct PersistedPinnedHost {
 /// Persisted snapshot of hosting pool, LAN directory, custody sync, and
 /// cross-host multi-node session state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct HostingPoolInner {
     #[serde(default = "default_host_key_bytes")]
     pub(crate) host_key_bytes: [u8; 32],
@@ -239,4 +241,19 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/hosting/multi-node/sessions",
             get(handlers::api_multi_node_sessions_get),
         )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn persisted_hosting_pool_types_reject_unknown_fields() {
+        let pinned_extra = r#"{"host_key_hex":"abcd","label":"primary","injected":true}"#;
+        assert!(serde_json::from_str::<PersistedPinnedHost>(pinned_extra).is_err());
+
+        let inner_extra = r#"{"next_instance_seq":2,"unauthorized_cap":"all"}"#;
+        assert!(serde_json::from_str::<HostingPoolInner>(inner_extra).is_err());
+    }
 }

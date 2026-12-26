@@ -18,6 +18,16 @@
 //!   now live in `id-groups` (`id_groups::blob_gate`, with
 //!   `FoldedWorlds` in `id-worlds`), and the facade re-exports them
 //!   alongside [`world_access::WorldAccess`].
+//! - [`event_store`], [`event_sync`], [`local_events`]: the verified
+//!   redb event store, `/id-range-sync/1` session handler, and
+//!   single-node signed local-event ingestion.
+//! - [`admission`], [`graph_admission`], [`entity_creation`],
+//!   [`link_creation`]: retained-event ingress, append-list
+//!   admission, and capability-scoped typed entity/link creation.
+//! - [`residency_sync`], [`residency_routes`]: residency policy
+//!   gates for native sync, federation, relays, and metadata egress.
+//! - [`attestation`]: proof-of-concept mutual-concession match
+//!   attestation.
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed.

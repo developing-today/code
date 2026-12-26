@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pkgs/id/benchmarks/vm/vm-result-v1.schema.json",
+  "title": "id-vm-bench result v1",
+  "description": "One VM/cartridge benchmark result document for #31724 (Contract #5). Extends pkgs/id/benchmarks/result-v1.schema.json conventions with phase timings, privacy enforcement, remote-phase honesty, and repeated-p95 regression samples.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "workload",
+    "target",
+    "environment",
+    "timings",
+    "remotePhases",
+    "budget",
+    "repetitions",
+    "p95SamplesMs",
+    "privacy",
+    "status"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "id.vm-bench-result/v1" },
+    "schemaVersion": { "const": 1 },
+    "workload": {
+      "type": "object",
+      "required": [
+        "id",
+        "systemId",
+        "profileId",
+        "fixtureDigest",
+        "seed",
+        "inputStreamHash",
+        "expectedFinalDigest",
+        "actualFinalDigest",
+        "frameCount",
+        "ticksExecuted",
+        "ticksSkipped"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "systemId": { "type": "string", "minLength": 1 },
+        "profileId": { "type": "string", "minLength": 1 },
+        "fixtureDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "seed": { "type": "integer", "minimum": 0 },
+        "inputStreamHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "expectedFinalDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "actualFinalDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "frameCount": { "type": "integer", "minimum": 1 },
+        "ticksExecuted": { "type": "integer", "minimum": 0 },
+        "ticksSkipped": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "tier",
+        "isolation",
+        "locality",
+        "runtimeName",
+        "runtimeVersion",
+        "buildId",
+        "guestHash",
+        "supportedMode",
+        "degradedReason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tier": {
+          "enum": [
+            "browser-wasm",
+            "wasmtime-aot",
+            "wasmtime-interp",
+            "wasmi",
+            "native",
+            "tui",
+            "android-webview"
+          ]
+        },
+        "isolation": { "enum": ["isolated", "emulated", "physical"] },
+        "locality": { "enum": ["local", "remote-hosted", "offline", "native"] },
+        "runtimeName": { "type": "string", "minLength": 1 },
+        "runtimeVersion": { "type": "string", "minLength": 1 },
+        "buildId": { "type": "string", "minLength": 1 },
+        "guestHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "supportedMode": { "enum": ["full", "degraded"] },
+        "degradedReason": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "supportedMode": { "const": "degraded" } }
+      },
+      "then": {
+        "properties": {
+          "degradedReason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "hardwareModel",
+        "cpuCount",
+        "memoryBytes",
+        "osKernel",
+        "runnerVersion",
+        "gitRevision",
+        "startTimeUtc"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hardwareModel": { "type": "string", "minLength": 1 },
+        "cpuCount": { "type": "integer", "minimum": 1 },
+        "memoryBytes": { "type": "integer", "minimum": 1 },
+        "osKernel": { "type": "string", "minLength": 1 },
+        "runnerVersion": { "type": "string", "minLength": 1 },
+        "gitRevision": { "type": "string", "minLength": 1 },
+        "startTimeUtc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        }
+      }
+    },
+    "timings": {
+      "type": "object",
+      "required": [
+        "coldLaunchMs",
+        "validateMs",
+        "compileMs",
+        "warmFrameP50Ms",
+        "warmFrameP95Ms",
+        "warmFrameP99Ms",
+        "warmFrameMaxMs",
+        "guestMs",
+        "guestP95Ms",
+        "abiMs",
+        "renderMs",
+        "snapshotMs",
+        "restoreMs",
+        "inputToVisibleMs",
+        "audioUnderruns",
+        "frameDeadlineMisses",
+        "peakMemoryBytes",
+        "fuelUsed",
+        "fuelLimit",
+        "artifactBytes",
+        "firstPlayableMs",
+        "cpuWallRatio"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "coldLaunchMs": { "type": "number", "minimum": 0 },
+        "validateMs": { "type": "number", "minimum": 0 },
+        "compileMs": { "type": "number", "minimum": 0 },
+        "warmFrameP50Ms": { "type": "number", "minimum": 0 },
+        "warmFrameP95Ms": { "type": "number", "minimum": 0 },
+        "warmFrameP99Ms": { "type": "number", "minimum": 0 },
+        "warmFrameMaxMs": { "type": "number", "minimum": 0 },
+        "guestMs": { "type": "number", "minimum": 0 },
+        "guestP95Ms": { "type": "number", "minimum": 0 },
+        "abiMs": { "type": "number", "minimum": 0 },
+        "renderMs": { "type": "number", "minimum": 0 },
+        "snapshotMs": { "type": "number", "minimum": 0 },
+        "restoreMs": { "type": "number", "minimum": 0 },
+        "inputToVisibleMs": { "type": "number", "minimum": 0 },
+        "audioUnderruns": { "type": "integer", "minimum": 0 },
+        "frameDeadlineMisses": { "type": "integer", "minimum": 0 },
+        "peakMemoryBytes": { "type": "integer", "minimum": 0 },
+        "fuelUsed": { "type": "integer", "minimum": 0 },
+        "fuelLimit": { "type": "integer", "minimum": 0 },
+        "artifactBytes": { "type": "integer", "minimum": 0 },
+        "firstPlayableMs": { "type": "number", "minimum": 0 },
+        "cpuWallRatio": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "remotePhases": {
+      "type": "object",
+      "required": [
+        "state",
+        "workerMs",
+        "doMs",
+        "d1Ms",
+        "queueMs",
+        "networkMs",
+        "wallEqualsCpuClaimed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["measured", "unknown"] },
+        "workerMs": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "doMs": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "d1Ms": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "queueMs": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "networkMs": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "wallEqualsCpuClaimed": { "const": false }
+      },
+      "if": {
+        "properties": { "state": { "const": "unknown" } }
+      },
+      "then": {
+        "properties": {
+          "workerMs": { "const": null },
+          "doMs": { "const": null },
+          "d1Ms": { "const": null },
+          "queueMs": { "const": null },
+          "networkMs": { "const": null }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "budgetClass",
+        "targetFrameMs",
+        "maxGuestP95Ms",
+        "maxActionLatencyMs",
+        "passed",
+        "noSilentTickSkip",
+        "reasons"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "budgetClass": { "enum": ["60hz", "30hz", "turn"] },
+        "targetFrameMs": { "type": "number", "exclusiveMinimum": 0 },
+        "maxGuestP95Ms": { "type": "number", "exclusiveMinimum": 0 },
+        "maxActionLatencyMs": {
+          "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "passed": { "type": "boolean" },
+        "noSilentTickSkip": { "type": "boolean" },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "repetitions": { "type": "integer", "minimum": 1 },
+    "p95SamplesMs": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "number", "minimum": 0 }
+    },
+    "privacy": {
+      "type": "object",
+      "required": ["sanitized", "strippedFieldCount"],
+      "additionalProperties": false,
+      "properties": {
+        "sanitized": { "const": true },
+        "strippedFieldCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "budget-exceeded",
+        "physical-pending",
+        "unsupported-runtime",
+        "quota-refused"
+      ]
+    }
+  }
+}

@@ -3,8 +3,8 @@ id = "defender-scroll"
 name = "Defender Scroll"
 version = "0.1.0"
 description = "Wrap-around 64x10 side-scrolling planetary rescue shooter with live radar minimap, Lander abductions, Mutant mutations, mid-air humanoid catches, smart-bombs, and seeded-cooldown hyperspace."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

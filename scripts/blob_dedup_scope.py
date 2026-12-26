@@ -10,6 +10,7 @@ refcount zero, no waiting-pool or upload-intent leases, and a
 current generation-authority epoch. The host wires this to
 id-store ReferenceIndex + GenerationAuthority.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -46,9 +47,12 @@ class DedupScope:
         content derives a different locator and learns nothing."""
         digest = hashlib.blake2b(content, digest_size=32, person=b"id-blob1").digest()
         if self.kind == "tenant":
-            return _hmac(self.scope_key,
-                         b"\x00".join([self.tenant.encode(),
-                                       self.jurisdiction.encode(), digest]))
+            return _hmac(
+                self.scope_key,
+                b"\x00".join(
+                    [self.tenant.encode(), self.jurisdiction.encode(), digest]
+                ),
+            )
         return digest
 
     def convergent_key_allowed(self) -> bool:
@@ -82,7 +86,11 @@ def deletion_eligible(gate: DeletionGate) -> tuple[bool, str]:
     under an older authority epoch than current) also blocks until
     revalidated, so a fenced-off writer's blobs are not reaped
     under the new authority by mistake."""
-    if gate.refcount < 0 or gate.waiting_pool_leases < 0 or gate.upload_intent_leases < 0:
+    if (
+        gate.refcount < 0
+        or gate.waiting_pool_leases < 0
+        or gate.upload_intent_leases < 0
+    ):
         raise ValueError("counts must be non-negative")
     if gate.refcount > 0:
         return False, "referenced"

@@ -9,6 +9,7 @@ terminating Pod still holds its allocation. Quota-sensitive and GPU
 batch Jobs should set spec.podReplacementPolicy: Failed so replacements
 wait for graceful termination to finish.
 """
+
 import sys
 
 VALID_POLICIES = ("Failed", "TerminatingOrFailed")
@@ -17,15 +18,14 @@ VALID_POLICIES = ("Failed", "TerminatingOrFailed")
 def _containers(job):
     template = (job.get("spec") or {}).get("template") or {}
     pod_spec = template.get("spec") or {}
-    return (pod_spec.get("containers") or []) + (
-        pod_spec.get("initContainers") or [])
+    return (pod_spec.get("containers") or []) + (pod_spec.get("initContainers") or [])
 
 
 def _requests_gpu(job):
     for container in _containers(job):
         resources = container.get("resources") or {}
         for section in ("limits", "requests"):
-            for name in (resources.get(section) or {}):
+            for name in resources.get(section) or {}:
                 if name.endswith("/gpu") or name == "gpu":
                     return True
     return False
@@ -36,7 +36,8 @@ def _kueue_managed(job):
     labels = metadata.get("labels") or {}
     annotations = metadata.get("annotations") or {}
     return any(k.startswith("kueue.x-k8s.io/") for k in labels) or any(
-        k.startswith("kueue.x-k8s.io/") for k in annotations)
+        k.startswith("kueue.x-k8s.io/") for k in annotations
+    )
 
 
 def audit_job(job, *, quota_sensitive=False):
@@ -49,7 +50,8 @@ def audit_job(job, *, quota_sensitive=False):
     if policy is not None and policy not in VALID_POLICIES:
         findings.append(
             f"podReplacementPolicy {policy!r} is invalid: "
-            f"expected one of {VALID_POLICIES}")
+            f"expected one of {VALID_POLICIES}"
+        )
         return findings
     sensitive = quota_sensitive or _requests_gpu(job) or _kueue_managed(job)
     if sensitive and policy != "Failed":
@@ -64,12 +66,17 @@ def audit_job(job, *, quota_sensitive=False):
             "quota-sensitive Job (" + ", ".join(reasons) + ") must set "
             "spec.podReplacementPolicy: Failed so replacement Pods wait "
             "for termination instead of double-consuming quota; got "
-            + (repr(policy) if policy else "unset (TerminatingOrFailed)"))
-    if policy == "Failed" and spec.get("completionMode") == "Indexed" \
-            and (spec.get("parallelism") or 1) == 1:
+            + (repr(policy) if policy else "unset (TerminatingOrFailed)")
+        )
+    if (
+        policy == "Failed"
+        and spec.get("completionMode") == "Indexed"
+        and (spec.get("parallelism") or 1) == 1
+    ):
         findings.append(
             "Indexed Job with parallelism 1 gains nothing from "
-            "podReplacementPolicy: Failed; drop it or raise parallelism")
+            "podReplacementPolicy: Failed; drop it or raise parallelism"
+        )
     return findings
 
 
@@ -77,8 +84,7 @@ def audit_jobs(jobs, *, quota_sensitive_names=()):
     findings = []
     for job in jobs:
         name = (job.get("metadata") or {}).get("name", "<unnamed>")
-        for finding in audit_job(
-                job, quota_sensitive=name in quota_sensitive_names):
+        for finding in audit_job(job, quota_sensitive=name in quota_sensitive_names):
             findings.append(f"{name}: {finding}")
     return findings
 
@@ -87,8 +93,11 @@ def _job(policy=None, gpu=False, kueue=False):
     container = {"name": "main", "resources": {}}
     if gpu:
         container["resources"] = {"limits": {"nvidia.com/gpu": 1}}
-    job = {"kind": "Job", "metadata": {"name": "train"},
-           "spec": {"template": {"spec": {"containers": [container]}}}}
+    job = {
+        "kind": "Job",
+        "metadata": {"name": "train"},
+        "spec": {"template": {"spec": {"containers": [container]}}},
+    }
     if policy:
         job["spec"]["podReplacementPolicy"] = policy
     if kueue:

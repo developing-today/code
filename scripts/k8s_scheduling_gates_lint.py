@@ -9,12 +9,12 @@ removed afterwards -- a controller that re-adds a gate (or adds one
 post-creation) fights the scheduler and can wedge the pod.  Alerting
 must keep queue="gated" distinct from genuinely unschedulable pods.
 """
+
 from __future__ import annotations
 
 import re
 
-_PREFIX = re.compile(
-    r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
+_PREFIX = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
 _NAME = re.compile(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
 MAX_PREFIX = 253
 MAX_NAME = 63
@@ -30,17 +30,19 @@ def validate_gate_name(name: str) -> str:
     if not isinstance(name, str) or name.count("/") != 1:
         raise LintError(
             f"scheduling gate {name!r} is not domain-qualified "
-            "(expected '<domain>/<name>')")
+            "(expected '<domain>/<name>')"
+        )
     prefix, _, segment = name.partition("/")
-    if len(prefix) > MAX_PREFIX or not _PREFIX.match(prefix) \
-            or "." not in prefix:
+    if len(prefix) > MAX_PREFIX or not _PREFIX.match(prefix) or "." not in prefix:
         raise LintError(
             f"scheduling gate prefix {prefix!r} is not a DNS "
-            "subdomain with at least one dot")
+            "subdomain with at least one dot"
+        )
     if len(segment) > MAX_NAME or not _NAME.match(segment):
         raise LintError(
             f"scheduling gate name segment {segment!r} is not a "
-            "valid qualified-name segment (<=63 chars)")
+            "valid qualified-name segment (<=63 chars)"
+        )
     return name
 
 
@@ -70,9 +72,11 @@ def audit_gate_mutation(old_gates: list, new_gates: list) -> list[str]:
     re-added) gate name is a finding."""
     old = {g.get("name") for g in old_gates if isinstance(g, dict)}
     new = {g.get("name") for g in new_gates if isinstance(g, dict)}
-    return [f"scheduling gate {name!r} added after pod creation; "
-            "gates are creation-time only and may only be removed"
-            for name in sorted(new - old)]
+    return [
+        f"scheduling gate {name!r} added after pod creation; "
+        "gates are creation-time only and may only be removed"
+        for name in sorted(new - old)
+    ]
 
 
 def audit_alert(expr: str) -> list[str]:
@@ -83,12 +87,14 @@ def audit_alert(expr: str) -> list[str]:
         return []
     if 'queue="gated"' in expr and "!=" not in expr:
         return []
-    if 'queue!="gated"' in expr or 'queue=~' in expr:
+    if 'queue!="gated"' in expr or "queue=~" in expr:
         return []
     if 'queue="' in expr:
         return []
-    return ["scheduler_pending_pods alert does not distinguish "
-            'queue="gated" from unschedulable pods']
+    return [
+        "scheduler_pending_pods alert does not distinguish "
+        'queue="gated" from unschedulable pods'
+    ]
 
 
 def _self_check() -> None:

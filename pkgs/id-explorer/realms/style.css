@@ -10,8 +10,7 @@
   --mono: var(--id-code-font, ui-monospace, "SFMono-Regular", Consolas, monospace);
   background: var(--id-bg, #0b111c);
   color: var(--id-text, #edf4ff);
-  font:
-    16px / 1.5 var(--id-font, system-ui, sans-serif);
+  font: 16px / 1.5 var(--id-font, system-ui, sans-serif);
 }
 [hidden] {
   display: none !important;
@@ -27,11 +26,8 @@ dd {
 body {
   min-height: 100vh;
   min-height: 100dvh;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(0px, env(safe-area-inset-right, 0px))
-    max(0px, env(safe-area-inset-bottom, 0px))
-    max(0px, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 a {
   color: var(--mint);
@@ -106,10 +102,12 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-button:not(:disabled):hover,
-select:hover {
-  border-color: var(--mint);
-  filter: brightness(1.1);
+@media (hover: hover) {
+  button:not(:disabled):hover,
+  select:hover {
+    border-color: var(--mint);
+    filter: brightness(1.1);
+  }
 }
 :focus-visible {
   outline: 2px solid var(--gold);
@@ -454,7 +452,7 @@ details > summary {
 #ram small {
   color: inherit;
   letter-spacing: 0;
-  font-size: 10px;
+  font-size: 11px;
   min-height: 13px;
 }
 #era {
@@ -896,4 +894,46 @@ summary,
   #ram {
     font-size: 18px;
   }
+}
+
+/* Keep Loomdeep's dark chrome and links readable when community/appearance.css
+   is injected after style.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --muted: #a6b9cc;
+  --mint: #80f1c6;
+  --gold: #ffce7f;
+  --line: #314054;
+  background-color: #0b111c;
+  color: #edf4ff;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #0b111c;
+  color: #edf4ff;
+}
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #80f1c6;
+}
+html[data-id-theme][data-id-theme] body a.logo {
+  background: #80f1c6;
+  color: #132335;
+  text-shadow: none;
+}
+html[data-id-theme][data-id-theme] body button.primary {
+  background: #80f1c6;
+  border-color: transparent;
+  color: #0f2025;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] body button.primary:hover {
+    background: #80f1c6;
+    border-color: transparent;
+    color: #0f2025;
+  }
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 2px solid #ffce7f;
+  outline-offset: 2px;
 }

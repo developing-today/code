@@ -1,6 +1,8 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from dpad_focus_tour import *
+
 
 def grid():
     return [
@@ -9,6 +11,7 @@ def grid():
         Control("c", 0, 100, 100, 50, "C", "C fallback", "act-c"),
         Control("d", 200, 100, 100, 50, "D", "D fallback"),
     ]
+
 
 class T(unittest.TestCase):
     def test_validate_requires_label_and_fallback(self):
@@ -56,10 +59,15 @@ class T(unittest.TestCase):
         self.assertEqual(s.back(), "at-root")
 
     def test_projection_never_leaks_private(self):
-        payload = {"title": "Poll", "voter_identity": "v1",
-                   "private_search_history": ["x"], "extra": 1}
+        payload = {
+            "title": "Poll",
+            "voter_identity": "v1",
+            "private_search_history": ["x"],
+            "extra": 1,
+        }
         out = project_payload(payload, frozenset({"title", "voter_identity", "extra"}))
         self.assertEqual(out, {"title": "Poll", "extra": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

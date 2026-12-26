@@ -1,12 +1,17 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker whose route modules
-are the component-C front doors — stamping, query, queue, ingestion,
-sync — over one shared auth/tenancy plumbing layer.
+The hosted fleet front door: one Cloudflare Worker putting twelve live
+front doors over one shared auth/tenancy plumbing layer — the five
+original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
+`sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
+`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224), and
+`feed` (#18229) (inventory of record: `HOSTED_DOORS` in
+`src/capabilities.ts`).
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
-(component C of epic #9078, design issue #9081), §3.1. This package is
-the service skeleton from #12583; each door is filled by its own issue.
+(component C of epic #9078, design issue #9081), §3.1. Started as the
+service skeleton from #12583; all twelve doors are now implemented (see
+`## What is a stub` below).
 
 ## Read-only live identity and RP verification (#16086)
 
@@ -158,12 +163,14 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   GitHub comments carry the claim when the queue backend is down —
   is performed as a service under `/v1/queue/fallback/*` over the
   GitHub comment surface, with the native CLI's marker format and
-  result shapes unchanged. Not ported: the claim-flow composite
-  (a client-side composite of claim+lane+bind), the sweep /
-  quarantine-recheck background verbs (dep-recheck is ported),
-  and the creation-outbox write, signal-count and coverage verbs
-  of other stacks. The merge-intent stack family is ported
-  (#18276).
+  result shapes unchanged. Ported background and stack verbs
+  include `dep-recheck`,
+  `quarantine-recheck`, `time-recheck`, `signal-count`, the
+  `actions-exec-*` seat verbs, and the merge-intent stack family
+  (#18276) (see `HOSTED_DOORS` in `src/capabilities.ts`). Not
+  ported: the claim-flow composite (a client-side composite of
+  claim+lane+bind), the background `sweep` verb, and the
+  creation-outbox write and coverage verbs of other stacks.
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -235,9 +242,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `compiled_capabilities` / `domains` fields, native registry values —
   with hosted additions (`domains[].hosted` disposition from design
   §2, `filling_issue`, and a `doors` list). A domain reports
-  available only when its filling issue landed: so far the
-  hosted-transformed `gh` domain, via the stamping and query doors,
-  and the `queue` domain, via the queue door.
+  available only when its filling issue landed: currently `queue`
+  (#12589), `secrets` (#17180), `gh` (#12585, via the stamping and
+  query doors), and `bridge` (#14373) report `available: true` in
+  `NATIVE_DOMAINS` (`src/capabilities.ts`).
 - **Kv door** (#13316, `src/kv-door.ts`, `src/routes/kv.ts`):
   `POST /v1/kv/v2/pipeline` is the `fleet kv` central plane. A host
   posts the Hrana transaction its client crate builds; the door
@@ -338,6 +346,19 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   order: this door → local aggregator → laptop; plus the
   door-only `list`, `import --store <path>`, `draft` and
   `draft-put` verbs).
+- **Feed door** (#18229, `src/feed-door.ts`, `src/feed-builder.ts`):
+  serves the published fleet-feed consumer projection via
+  `POST /v1/feed/publish`, `GET /v1/feed`, and `GET /v1/feed/health`,
+  stored in the `FEED_KV` namespace binding when declared
+  (else the local/dev fixture store). The Worker's `*/5 * * * *` cron
+  trigger (#20764) runs the hosted feed builder to regenerate
+  `decisionResolutions` and hosted sections from D1 into `FEED_KV`.
+  The door also serves `GET /v1/feed/ainventory-sources` (#17051)
+  via `src/routes/ainventory.ts` and `src/ainventory-sources.ts`, a
+  query-free read-only route over `FLEET_CONFIG_D1` (`ainventory_sources`)
+  that returns `{ route: "fleet-config-ainventory-sources", batches }` and
+  fails closed with `503 ainventory_source_store_not_configured` or
+  `503 ainventory_source_read_failed` when unconfigured or unreadable.
 
 ## What is a stub
 
@@ -347,9 +368,10 @@ by #12591 — whose routes previously authenticated, then answered
 `501 not_implemented`. They are implemented now; the smoke suite
 exercises both end to end.
 
-Stamp signing (#12586) is a separate slice, deliberately not
-absorbed here. The session registry (#12584) is real, above — it is
-a §4.2 service surface rather than one of the five §3.1 front doors,
+Stamp signing (#12586, `src/stamp-sig.ts`) is implemented and wired
+into the stamping and query paths above. The session registry
+(#12584) is real, above — it is a §4.2 service surface rather than
+one of the twelve `HOSTED_DOORS` entries in `src/capabilities.ts`,
 so it does not appear in the capabilities `doors` list.
 
 ## Seams left for later slices
@@ -357,8 +379,8 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`
-  — secrets) whose records — per-caller service tokens issued after
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON`
+  in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new
   source rather than rewriting an older one whose full contents
@@ -367,12 +389,10 @@ so it does not appear in the capabilities `doors` list.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).
-- **Session store**: the registry's production home is the fleet
-  metadata DB's session table (#9074's DB), so `SessionRegistry` is
-  an interface with a fixture in-memory implementation
-  (`FixtureSessionRegistry`; the worker entry holds one instance at
-  module scope). A DB-backed implementation replaces it behind the
-  same interface.
+- **Session store**: `QUEUE_D1` selects `D1SessionRegistry`
+  (`src/d1-session-registry.ts`, wired by `buildDeps` in `src/worker.ts`);
+  only unbound local/dev runs fall back to the module-scoped
+  `FixtureSessionRegistry`.
 - **Metadata and backfill stores**: `QUEUE_D1` selects `D1MetadataStore`
   and `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456).
   Stamp create, query, ingestion and backfill share `fleet_metadata`
@@ -396,19 +416,19 @@ so it does not appear in the capabilities `doors` list.
 - **Queue store**: the queue door's backend is the `QueueStore`
   interface (`src/queue-store.ts`) — task/ledger/lease/lane/event
   rows plus the one conditional-update primitive claim atomicity
-  rests on. Its production home is the existing fleet-queue Turso
-  DB (#6741), the same backend the native broker serves, behind a
-  libSQL implementation of the same interface; until it lands the
-  Worker wires the fixture in-memory store at module scope, like
-  the other seams. The dep-recheck probe is the same posture: the
+  rests on. When `QUEUE_D1` is bound (as in `wrangler.toml`,
+  `fleet-queue`, #14870), `buildDeps` selects `D1QueueStore`
+  (`src/d1-queue-store.ts`); otherwise it falls back to optional
+  libSQL (`QUEUE_LIBSQL_URL` / `QUEUE_LIBSQL_FILE`) or the
+  module-scoped `FixtureQueueStore` for unbound local/dev runs.
+  The dep-recheck probe is the same posture: the
   native broker runs with no GitHub probe configured, and so does
   this door by default (task deps resolve from the store; GitHub
   deps stay blocked until their TTL).
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev semantics — this
-  package is not deployed).
+  and the fixture writer otherwise (local/dev semantics).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement

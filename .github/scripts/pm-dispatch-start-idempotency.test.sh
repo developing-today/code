@@ -11,13 +11,13 @@ mkdir -p "$TMP/bin"
 
 cat >"$TMP/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+if [[ -n ${FAKE_CURL_ARGS:-} ]]; then printf '%s\n' "$*" >>"$FAKE_CURL_ARGS"; fi
 for arg in "$@"; do
   if [[ "$arg" == *"audience=pm-dispatch"* ]]; then
     printf '{"value":"fresh-token"}'
     exit 0
   fi
 done
-if [[ -n ${FAKE_CURL_ARGS:-} ]]; then printf '%s\n' "$*" >>"$FAKE_CURL_ARGS"; fi
 n=$(($(cat "$FAKE_CURL_STATE" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$FAKE_CURL_STATE"
 key=""
@@ -122,10 +122,10 @@ echo "pass: action accepts or creates one key before calling the retry helper"
 # Slow 502s outlive the pre-minted OIDC token (runs 51634442508 /
 # 51641388718 ended 401 "oidc: token expired"): a 401 token-expired
 # response retries with a re-minted token, same idempotency key.
-rm -f "$TMP/state" "$TMP/keys" "$TMP/auths"
+rm -f "$TMP/state" "$TMP/keys" "$TMP/auths" "$TMP/args"
 printf '%s\n' '401|{"error":"oidc: token expired"}' '201|{"task_id":17,"issue_number":19}' >"$TMP/seq"
 response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
-  FAKE_CURL_KEYS="$TMP/keys" FAKE_CURL_AUTHS="$TMP/auths" \
+  FAKE_CURL_KEYS="$TMP/keys" FAKE_CURL_AUTHS="$TMP/auths" FAKE_CURL_ARGS="$TMP/args" \
   ACTIONS_ID_TOKEN_REQUEST_URL='https://example.invalid/token?x=1' \
   ACTIONS_ID_TOKEN_REQUEST_TOKEN=request-token \
   OIDC_TOKEN=stale-token PAYLOAD='{}' \
@@ -144,7 +144,13 @@ response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP
   cat "$TMP/keys" >&2
   exit 1
 }
+grep -Fq -- '--connect-timeout 10 --max-time 30' "$TMP/args" || {
+  echo "OIDC re-mint curl is not time-bounded" >&2
+  cat "$TMP/args" >&2
+  exit 1
+}
 echo "pass: HTTP 401 token-expired retries with a re-minted token"
+echo "pass: OIDC re-mint curl is connect/total time-bounded"
 
 # Each attempt is time-bounded (#28781): an unbounded curl let one slow
 # 502 hold the step ~110s and expire the OIDC token mid-retry.

@@ -125,6 +125,12 @@
 #partyRoster [data-online="true"] small {
   color: var(--mint);
 }
-#partyRoster button:hover {
-  border-color: var(--gold);
+@media (hover: hover) {
+  #partyRoster button:hover {
+    border-color: var(--gold);
+  }
+}
+:is(#privateWorld, #publicRealm, #partyRoster button, #partyRoster a):focus-visible {
+  outline: 2px solid var(--gold, #ffd58a);
+  outline-offset: 2px;
 }

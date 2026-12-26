@@ -101,3 +101,7 @@
   min-width: 0;
   max-width: 100%;
 }
+.circles :is(button, summary, input, select, textarea, a):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

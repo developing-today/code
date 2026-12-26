@@ -36,3 +36,4 @@ When reclaiming a starved resource (e.g., `memory.available`), the kubelet ranks
   2. Verify `Burstable` Pod consuming memory above its `requests.memory` is ranked for eviction ahead of a `Burstable` Pod staying below its request.
   3. Verify `evictionHard` triggers immediate Pod termination without honoring `PodDisruptionBudget` (`minAvailable`).
   4. Verify Node condition `MemoryPressure=True` adds taint `node.kubernetes.io/memory-pressure:NoSchedule` and remains set for at least `evictionPressureTransitionPeriod`.
+- **Primary Source**: Kubernetes Documentation, _Node-pressure Eviction_ -- https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/

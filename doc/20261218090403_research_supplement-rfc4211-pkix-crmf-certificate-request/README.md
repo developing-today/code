@@ -28,3 +28,4 @@ CRMF defines four `ProofOfPossession` choices:
 
 - **Substitution prevention**: In indirect `challengeResponse` PoP, the initial enrollment message's proof of identity MUST bind to the requested public key so an attacker cannot substitute their own public key mid-exchange.
 - **Key archival**: When `pkiArchiveOptions` requests server-side private-key archival, the encrypted key must use `id-ct-encKeyWithID` (`EnvelopedData`) to bind the archived private key to the subject's identity.
+- **Primary Source**: J. Schaad, _RFC 4211: Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)_ (Standards Track, September 2005): https://www.rfc-editor.org/info/rfc4211/

@@ -6,6 +6,7 @@ unions in deterministic order, optional capabilities forced to declare a
 refusal path, purity level carried as a comment annotation. Composer
 wiring stays on the umbrella.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,8 +19,7 @@ PURITY_LEVELS = ("L1", "L2", "L3", "L4", "L5", "L6")
 
 def _tag(name: str) -> str:
     """net.connect -> NetConnect (Roc union tag)."""
-    return "".join(part.capitalize()
-                   for part in re.split(r"[._]", name) if part)
+    return "".join(part.capitalize() for part in re.split(r"[._]", name) if part)
 
 
 def validate_entries(entries) -> list:
@@ -38,9 +38,16 @@ def validate_entries(entries) -> list:
         optional = bool(e.get("optional", False))
         if optional and not e.get("refusal"):
             raise ValueError(
-                f"{name}: optional capability must declare refusal handling")
-        out.append({"name": name, "purity": purity, "optional": optional,
-                    "refusal": e.get("refusal")})
+                f"{name}: optional capability must declare refusal handling"
+            )
+        out.append(
+            {
+                "name": name,
+                "purity": purity,
+                "optional": optional,
+                "refusal": e.get("refusal"),
+            }
+        )
     return sorted(out, key=lambda e: e["name"])
 
 
@@ -50,14 +57,18 @@ def generate(entries, module: str = "CapReq") -> str:
     caps = validate_entries(entries)
     if not caps:
         raise ValueError("empty registry generates nothing")
-    lines = [f"module [{module}, CapResult]",
-             "",
-             "# Generated from PROVIDER_REGISTRY; do not edit by hand.",
-             "",
-             f"{module} : ["]
+    lines = [
+        f"module [{module}, CapResult]",
+        "",
+        "# Generated from PROVIDER_REGISTRY; do not edit by hand.",
+        "",
+        f"{module} : [",
+    ]
     for c in caps:
-        lines.append(f"    {_tag(c['name'])}, # {c['name']} purity={c['purity']}"
-                     + (" optional" if c["optional"] else ""))
+        lines.append(
+            f"    {_tag(c['name'])}, # {c['name']} purity={c['purity']}"
+            + (" optional" if c["optional"] else "")
+        )
     lines += ["]", "", "CapResult : ["]
     for c in caps:
         lines.append(f"    {_tag(c['name'])}Ok,")
@@ -68,11 +79,17 @@ def generate(entries, module: str = "CapReq") -> str:
 
 
 def self_check() -> dict:
-    text = generate([
-        {"name": "net.connect", "purity": "L5", "optional": True,
-         "refusal": "fall back to offline queue"},
-        {"name": "clock.now", "purity": "L2"},
-    ])
+    text = generate(
+        [
+            {
+                "name": "net.connect",
+                "purity": "L5",
+                "optional": True,
+                "refusal": "fall back to offline queue",
+            },
+            {"name": "clock.now", "purity": "L2"},
+        ]
+    )
     assert "NetConnectRefused" in text and "ClockNow," in text
     assert text.index("ClockNow") < text.index("NetConnect")  # sorted
     try:

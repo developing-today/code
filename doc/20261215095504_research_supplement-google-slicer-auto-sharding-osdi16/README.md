@@ -26,3 +26,8 @@ Rather than relying on consistent hashing (which the authors found produced frag
 - Adya et al., _Slicer: Auto-Sharding for Datacenter Applications_, 12th USENIX Symposium on Operating Systems Design and Implementation (OSDI '16), pp. 739--753: https://www.usenix.org/conference/osdi16/technical-sessions/presentation/adya
 - USENIX OSDI '16 Paper PDF: https://files.usenix.org/s3fs-public/cdn/osdi16-adya.pdf
 - Google Research Publication Page: https://research.google/pubs/slicer-auto-sharding-for-datacenter-applications/
+  Slicer (Adya et al., _OSDI 2016_) is Google's general-purpose auto-sharding service, handling 2--7M req/s in production across web front-ends, write-coalescing pipelines, and caches while cutting median resource usage by **63%** relative to static sharding:
+
+3. **Hot-slice splitting & cold-slice merging**: Splits hot slices (at least 2x mean slice load while staying below 150 slices/task in aggregate) _without_ moving them immediately so finer-grained load measurements unlock better moves in the next round; merges cold slices when >50 slices/task exist, the merged load stays below mean slice load, max task load is not exceeded, and <=1% of the keyspace moves.
+
+- Adya et al., _Slicer: Auto-Sharding for Datacenter Applications_, 12th USENIX Symposium on Operating Systems Design and Implementation (OSDI '16), pp. 739--753: https://www.usenix.org/conference/osdi16/technical-sessions/presentation/adya

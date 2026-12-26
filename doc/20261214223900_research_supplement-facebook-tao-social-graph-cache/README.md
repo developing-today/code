@@ -38,3 +38,5 @@ This supplement synthesizes Nathan Bronson et al., [_"TAO: Facebook's Distribute
 
 - [USENIX ATC '13: TAO: Facebook's Distributed Data Store for the Social Graph (Bronson et al.)](https://files.usenix.org/s3fs-public/cdn/atc13-bronson.pdf)
 - [Paper Insights: Facebook TAO](https://pi.skgupta.io/2025/01/paper-insights-facebook-tao.html)
+  This supplement synthesizes Nathan Bronson et al., [_"TAO: Facebook's Distributed Data Store for the Social Graph"_ (USENIX ATC '13, pp. 49-60)](https://files.usenix.org/s3fs-public/cdn/atc13-bronson.pdf), alongside [Paper Insights: Facebook TAO](https://pi.skgupta.io/2025/01/paper-insights-facebook-tao.html), focusing on its graph data model, two-tier write-through caching architecture, and multi-region invalidation design.
+- **Ordering guarantee**: A slave region's leader invalidates or refills its follower caches only _after_ the corresponding transaction has replicated to the slave MySQL database, preventing stale read-through refills.

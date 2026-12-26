@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Measured pool-expiry ordering classification (#18656)."""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -102,7 +103,10 @@ def assess_order(
 def _self_check() -> None:
     result = assess_order(
         chains=[{"name": "summit", "order": ["opus-plan", "sol-plan"]}],
-        resets={"opus-plan": "2026-12-08T00:00:00Z", "sol-plan": "2026-12-03T00:00:00Z"},
+        resets={
+            "opus-plan": "2026-12-08T00:00:00Z",
+            "sol-plan": "2026-12-03T00:00:00Z",
+        },
         reserve_plans=["sol-plan"],
     )
     assert result["status"] == "ready" and result["notes"], result

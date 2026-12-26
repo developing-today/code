@@ -56,7 +56,7 @@ fn chunk_intervals_match_enumerated_bytes_at_boundaries() {
                     (start..end).map(|offset| offset / CHUNK_BYTES).collect();
                 match (touched.first(), touched.last()) {
                     (Some(first), Some(last)) => {
-                        assert_eq!(mapped, (*first, *last + 1), "range {start}..{end}")
+                        assert_eq!(mapped, (*first, *last + 1), "range {start}..{end}");
                     }
                     _ => assert_eq!(mapped.0, mapped.1, "range {start}..{end}"),
                 }

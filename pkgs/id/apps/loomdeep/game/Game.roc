@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Loomdeep. Each colony addresses the same ring from its own origin.
@@ -12,6 +13,10 @@ Colony : {
 Model : {
     moss : Colony, iris : Colony,
     seed : U64, day : U64, arena : Bool, auto : Bool, wins : U64,
+    # Campaign state: difficulty level (rises after a win), paid hints
+    # taken (each is a 25-point score debt that survives reset/next),
+    # and the last refusal notice code (0 = none).
+    level : U64, hints : U64, notice : U64,
 }
 
 Game := {}.{
@@ -61,11 +66,26 @@ start = |code| {
 opponent : U64 -> Str
 opponent = |seed| if seed % 3 == 0 { keeper } else if seed % 3 == 1 { builder } else { raider }
 
-init : U64 -> Model
-init = |seed| {
-    moss: start(builder), iris: start(opponent(seed)),
-    seed: seed % 3, day: 0, arena: Bool.False, auto: Bool.False, wins: 0,
+# Seeds 0-2 are the original three rivals, untouched. Seeds 3-11 keep
+# the same rival program rotated by seed / 3 slots, so the seed keeps
+# varying the round after the first cycle instead of repeating it.
+rotated : Str, U64 -> Str
+rotated = |code, by| Str.join_with(List.map(slots, |i| letter(code, (i + by) % 12)), "")
+
+fresh : U64, Bool, U64, U64 -> Model
+fresh = |seed, arena, level, hints| {
+    s = seed % 12
+    rival = start(rotated(opponent(s), s / 3))
+    {
+        moss: start(builder),
+        iris: { ..rival, hp: cap(rival.hp + level, 20), food: rival.food + 2 * level, ore: rival.ore + 2 * level },
+        seed: s, day: 0, arena: arena, auto: Bool.False, wins: 0,
+        level: level, hints: hints, notice: 0,
+    }
 }
+
+init : U64 -> Model
+init = |seed| fresh(seed, Bool.False, 0, 0)
 
 letter : Str, U64 -> Str
 letter = |s, i| match List.get(Str.to_utf8(s), i) {
@@ -99,9 +119,6 @@ valid = |s, live| {
 
 cap : U64, U64 -> U64
 cap = |n, limit| if n < limit { n } else { limit }
-
-sub : U64, U64 -> U64
-sub = |n, amount| if n >= amount { n - amount } else { 0 }
 
 crew : Colony -> U64
 crew = |h| if h.depth >= 3 { 3 } else { 2 }
@@ -137,16 +154,45 @@ score = |h| 10 * h.depth + 2 * h.hp + h.food + h.ore
 versus : Model -> Bool
 versus = |m| m.iris.owner != 0
 
+# Each paid hint is a 25-point debt against Moss's score. It is taken
+# from the score, not the stock, so it cannot be farmed back, and the
+# hint count survives reset/next (see update).
+debt : Model -> U64
+debt = |m| 25 * m.hints
+
+eff_score : Model -> U64
+eff_score = |m| RocNum.sub_floor(score(m.moss), debt(m))
+
+# Arena: collapse, or highest score at day 48. Expedition: collapse,
+# downing three rivals, completing all three works, or highest score
+# at day 480 (ten years) - no endless score farming.
 outcome : Model -> Str
 outcome = |m|
     if m.moss.hp == 0 and m.iris.hp == 0 { "draw" }
     else if m.moss.hp == 0 { "Iris" }
     else if m.iris.hp == 0 { "Moss" }
-    else if (m.arena and m.day >= 48) or m.day >= 480000 {
-        left = score(m.moss)
+    else if !m.arena and m.moss.works >= 3 and m.iris.works >= 3 { "draw" }
+    else if !m.arena and (m.wins >= 3 or m.moss.works >= 3) { "Moss" }
+    else if !m.arena and m.iris.works >= 3 { "Iris" }
+    else if (m.arena and m.day >= 48) or m.day >= 480 {
+        left = eff_score(m)
         right = score(m.iris)
         if left > right { "Moss" } else if left < right { "Iris" } else { "draw" }
     } else { "in_progress" }
+
+# Grade points cap the raw score so a long farm cannot buy an S; rival
+# downs and works are worth fixed credit on top.
+grade : Model -> Str
+grade = |m| {
+    points = cap(eff_score(m), 200) + 30 * m.wins + 20 * m.moss.works
+    if outcome(m) == "Iris" { "F" }
+    else if outcome(m) == "draw" { "D" }
+    else if points >= 170 { "S" }
+    else if points >= 140 { "A" }
+    else if points >= 110 { "B" }
+    else if points >= 80 { "C" }
+    else { "D" }
+}
 
 # All reads use the pre-tick image. Workers spend shared stock in A/B/C
 # order. A patch shields the entire home segment at the commit boundary.
@@ -187,7 +233,7 @@ run_worker = |w, ring, pc, home, day| {
         { ..base, hall: { ..moved, ore: h.ore - 1 },
             incoming: write(w.incoming, (pc + 3) % 12, copied) }
     } else if op == "." {
-        { ..base, hall: { ..moved, hp: sub(h.hp, 2) } }
+        { ..base, hall: { ..moved, hp: RocNum.sub_floor(h.hp, 2) } }
     } else {
         base
     }
@@ -207,12 +253,12 @@ commit : Work, Work, U64 -> Colony
 commit = |own, other, day| {
     h = own.hall
     need = if day % 2 == 0 { crew(h) } else { 0 }
-    hungry = sub(need, h.food)
+    hungry = RocNum.sub_floor(need, h.food)
     quake = if day % 48 == 0 { 5 } else if day % 12 == 0 { 2 } else { 0 }
-    shock = if h.works == 3 { sub(quake, 1) } else { quake }
+    shock = if h.works == 3 { RocNum.sub_floor(quake, 1) } else { quake }
     {
         ..h, ready: 0, ram: if own.shield { h.plan } else { other.incoming },
-        food: sub(h.food, need), hp: sub(h.hp, other.hit + shock + 2 * hungry),
+        food: RocNum.sub_floor(h.food, need), hp: RocNum.sub_floor(h.hp, other.hit + shock + 2 * hungry),
     }
 }
 
@@ -238,7 +284,6 @@ step = |m|
 
 advance : Model, U64 -> Model
 advance = |m, count| if count == 1 { step(m) } else { List.fold(slots, m, |state, _| step(state)) }
-
 
 # Installing code never clears damaged memory. Only a P instruction
 # repairs corruption. New instructions take effect at the current PC.
@@ -274,8 +319,7 @@ edit = |h, key|
     else if key == "w" or key == "s" {
         op = rotate(letter(h.plan, h.cursor), if key == "w" { 1 } else { List.len(Str.to_utf8(alphabet)) - 1 })
         install(h, write(h.plan, h.cursor, op))
-    } else if key == "g" { install(h, architect) }
-    else if key == "b" { install(h, builder) }
+    } else if key == "b" { install(h, builder) }
     else if key == "f" { install(h, keeper) }
     else if key == "h" { install(h, raider) }
     else if valid(key, Bool.False) { install(h, key) }
@@ -326,36 +370,164 @@ clock = |m, key|
 assign : Colony, U64 -> Colony
 assign = |h, pid| { ..h, owner: pid }
 
+# Plain words, arrows, capitals and [bracketed] labels canonicalise to
+# the single-letter orders below, so button rows, the text box and the
+# terminal all drive the same tape. A twelve-letter plan canonicalises
+# to its uppercase instruction string (either case typed). Anything
+# else - unknown words, extra words after a command - canonicalises to
+# "" or keeps its spaces, and update refuses it with a NOTICE instead
+# of silently ignoring it or acting on stray arguments.
+lower_byte : U8 -> U8
+lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
+
+upper_byte : U8 -> U8
+upper_byte = |b| if b >= 97 and b <= 122 { b - 32 } else { b }
+
+map_bytes : Str, (U8 -> U8) -> Str
+map_bytes = |s, f| match Str.from_utf8(List.map(Str.to_utf8(s), f)) {
+    Ok(t) => t
+    Err(_) => s
+}
+
+slice_bytes : Str, U64, U64 -> Str
+slice_bytes = |s, lo, hi| {
+    kept = List.fold(List.map_with_index(Str.to_utf8(s), |b, i| { b: b, i: i }), [], |acc, p|
+        if p.i >= lo and p.i <= hi { List.append(acc, p.b) } else { acc })
+    match Str.from_utf8(kept) {
+        Ok(t) => t
+        Err(_) => s
+    }
+}
+
+trimmed : Str -> Str
+trimmed = |s| {
+    positions = List.map_with_index(Str.to_utf8(s), |b, i| if b == 32 or b == 9 { 999 } else { i })
+    lo = List.fold(positions, 999, |acc, i| if i < acc { i } else { acc })
+    hi = List.fold(positions, 0, |acc, i| if i != 999 and i > acc { i } else { acc })
+    if lo == 999 { "" } else { slice_bytes(s, lo, hi) }
+}
+
+unbracketed : Str -> Str
+unbracketed = |s| {
+    n = List.len(Str.to_utf8(s))
+    if n >= 2 and letter(s, 0) == "[" and letter(s, n - 1) == "]" {
+        trimmed(slice_bytes(s, 1, n - 2))
+    } else { s }
+}
+
+canonical : Str -> Str
+canonical = |raw| {
+    key = map_bytes(unbracketed(trimmed(raw)), lower_byte)
+    plan = map_bytes(key, upper_byte)
+    if valid(plan, Bool.False) { plan }
+    else if key == "day" or key == "step" or key == "x" { "x" }
+    else if key == "season" or key == "z" { "z" }
+    else if key == "run" or key == "r" { "r" }
+    else if key == "stop" or key == "pause" or key == "c" { "c" }
+    else if key == "mode" or key == "t" { "t" }
+    else if key == "join" or key == "p" { "p" }
+    else if key == "left" or key == "<" or key == "a" { "a" }
+    else if key == "right" or key == ">" or key == "d" { "d" }
+    else if key == "up" or key == "^" or key == "w" { "w" }
+    else if key == "down" or key == "v" or key == "s" { "s" }
+    else if key == "builder" or key == "build" or key == "b" { "b" }
+    else if key == "keeper" or key == "keep" or key == "f" { "f" }
+    else if key == "raider" or key == "raid" or key == "h" { "h" }
+    else if key == "architect" or key == "works" or key == "hint" or key == "g" { "g" }
+    else if key == "reset" or key == "next" or key == "tick" { key }
+    else if Str.starts_with(key, "slot ") { key }
+    else { "" }
+}
+
+notice_text : U64 -> Str
+notice_text = |code|
+    if code == 1 { "NOTICE unknown command - use a Buttons label, a plan name, slot 0-11, or a 12-letter plan; extra words are not accepted" }
+    else if code == 2 { "NOTICE hint cap reached (2 per campaign) - edit the plan yourself" }
+    else if code == 3 { "NOTICE hint taken: Works plan installed, 25-point score debt (survives reset)" }
+    else if code == 4 { "NOTICE mode is locked once play starts or a second player joins" }
+    else if code == 5 { "NOTICE join is only before day 1 and only for a free seat" }
+    else if code == 6 { "NOTICE reset/next are locked during a versus match in progress" }
+    else if code == 7 { "NOTICE editor locked while the clock runs or your order is ready - stop first" }
+    else if code == 8 { "NOTICE match over - next for the next rival, reset to replay" }
+    else if code == 9 { "NOTICE saved game was malformed or unreachable - started fresh" }
+    else if code == 10 { "NOTICE Works plan already installed - hint not charged" }
+    else if code == 11 { "NOTICE nothing to stop - clock is not running and no order is ready" }
+    else if code == 12 { "NOTICE slot needs a number 0-11, e.g. slot 3" }
+    else if code == 13 { "NOTICE hint is solo only - versus plans are your own work" }
+    else if code == 14 { "NOTICE that seat belongs to another player" }
+    else if code == 15 { "NOTICE command too long" }
+    else if code == 16 { "NOTICE no change - that plan is already installed, or the slot is damaged and needs a patch (P) first" }
+    else { "" }
+
+refuse : Model, U64 -> Model
+refuse = |m, code| { ..m, notice: code }
+
 # The host supplies identities. The first order claims Moss. A second
 # participant may join Iris explicitly before the first tick. Shorter
 # orders win, so either player can insist on single stepping.
 update : Model, U64, Str -> Model
-update = |m, pid, key|
-    if List.len(Str.to_utf8(key)) > 512 { m }
-    else if pid == 0 { clock(m, key) }
-    else if key == "p" and m.day == 0 and !m.auto and !versus(m) {
-        if m.moss.owner == 0 { { ..m, moss: assign(m.moss, pid) } }
-        else if m.moss.owner != pid { { ..m, iris: assign(start(builder), pid) } }
-        else { m }
+update = |m, pid, raw_key| {
+    key = canonical(raw_key)
+    if List.len(Str.to_utf8(raw_key)) > 512 {
+        if pid == 0 { m } else { refuse(m, 15) }
+    } else if pid == 0 { clock(m, trimmed(raw_key)) }
+    else if key == "tick" { m }
+    else if key == "" { refuse(m, 1) }
+    else if key == "p" {
+        if m.day == 0 and !m.auto and !versus(m) and m.moss.owner == 0 {
+            { ..m, notice: 0, moss: assign(m.moss, pid) }
+        } else if m.day == 0 and !m.auto and !versus(m) and m.moss.owner != pid {
+            { ..m, notice: 0, iris: assign(start(builder), pid) }
+        } else { refuse(m, 5) }
     } else {
         left = m.moss.owner == 0 or pid == m.moss.owner
         h = if left { m.moss } else { m.iris }
-        claimed = seat(m, left, { ..h, owner: pid })
-        if !left and pid != m.iris.owner { m }
-        else if key == "reset" and (!versus(m) or outcome(m) != "in_progress") { init(m.seed) }
-        else if outcome(m) != "in_progress" { m }
-        else if key == "c" { seat({ ..m, auto: Bool.False }, left, { ..h, ready: 0 }) }
-        else if m.auto or h.ready != 0 { m }
-        else if key == "t" and m.day == 0 and left and !versus(m) {
-            { ..claimed, arena: !m.arena }
-        } else if key == "x" { order(claimed, left, 1) }
+        claimed = seat({ ..m, notice: 0 }, left, { ..h, owner: pid })
+        if !left and pid != m.iris.owner { refuse(m, 14) }
+        # Reset/next preserve the setup: mode, level and hint debt.
+        # Next after a Moss win raises the level (a hardier rival);
+        # after a loss or draw it retries at the same level.
+        else if key == "reset" or key == "next" {
+            if versus(m) and outcome(m) == "in_progress" { refuse(m, 6) }
+            else if key == "reset" { fresh(m.seed, m.arena, m.level, m.hints) }
+            else {
+                raised = if outcome(m) == "Moss" { cap(m.level + 1, 5) } else { m.level }
+                fresh(m.seed + 1, m.arena, raised, m.hints)
+            }
+        }
+        else if outcome(m) != "in_progress" { refuse(m, 8) }
+        else if key == "c" {
+            if !m.auto and h.ready == 0 { refuse(m, 11) }
+            else { seat({ ..m, auto: Bool.False, notice: 0 }, left, { ..h, ready: 0, owner: pid }) }
+        }
+        else if m.auto or h.ready != 0 { refuse(m, 7) }
+        else if key == "t" {
+            if m.day == 0 and left and !versus(m) { { ..claimed, arena: !m.arena } }
+            else { refuse(m, 4) }
+        }
+        else if key == "x" { order(claimed, left, 1) }
         else if key == "z" { order(claimed, left, 12) }
         else if key == "r" { order(claimed, left, 48) }
+        # The Works plan is a paid hint, not a free preset: at most two
+        # per campaign, 25 score points of debt each, solo only.
+        else if key == "g" {
+            if versus(m) { refuse(m, 13) }
+            else if m.hints >= 2 { refuse(m, 2) }
+            else if h.plan == architect { refuse(m, 10) }
+            else { seat({ ..m, hints: m.hints + 1, notice: 3 }, left, { ..install(h, architect), owner: pid }) }
+        }
+        else if Str.starts_with(key, "slot ") {
+            i = num(Str.split_on(key, " "), 1)
+            if i < 12 and key == "slot ${i.to_str()}" {
+                seat({ ..m, notice: 0 }, left, { ..edit(h, key), owner: pid })
+            } else { refuse(m, 12) }
+        }
         else {
             next = edit(h, key)
-            if next == h { m } else { seat(m, left, { ..next, owner: pid }) }
+            if next == h { refuse(m, 16) } else { seat({ ..m, notice: 0 }, left, { ..next, owner: pid }) }
         }
     }
+}
 
 wants : Model -> Str
 wants = |m| if m.auto {
@@ -376,11 +548,17 @@ pack = |h| Str.join_with([
 bit : Bool -> Str
 bit = |yes| if yes { "1" } else { "0" }
 
+# Legacy L1 snapshots stay byte-identical while campaign state is at
+# its defaults; level/hints/notice ride in an additive suffix field.
 snapshot : Model -> Str
-snapshot = |m| Str.join_with([
-    "L1", m.seed.to_str(), m.day.to_str(), bit(m.arena), bit(m.auto),
-    m.wins.to_str(), pack(m.moss), pack(m.iris),
-], "|")
+snapshot = |m| {
+    base = Str.join_with([
+        "L1", m.seed.to_str(), m.day.to_str(), bit(m.arena), bit(m.auto),
+        m.wins.to_str(), pack(m.moss), pack(m.iris),
+    ], "|")
+    if m.level == 0 and m.hints == 0 and m.notice == 0 { base }
+    else { "${base}|${m.level.to_str()},${m.hints.to_str()},${m.notice.to_str()}" }
+}
 
 at : List(Str), U64 -> Str
 at = |parts, i| match List.get(parts, i) {
@@ -418,8 +596,14 @@ legal = |m| {
     a = m.moss
     b = m.iris
     pending = a.ready != 0 or b.ready != 0
-    m.seed < 3 and m.day <= 480000 and (!m.arena or m.day <= 48)
-    and m.wins <= m.day and (m.wins == 0 or (!versus(m) and !m.arena))
+    # Reachable-state bounds, tighter than sane (which realm shares):
+    # a floor a day is already generous, works take seasons to carve,
+    # three rival downs end the expedition, campaign fields are capped.
+    m.seed < 12 and m.day <= 480 and (!m.arena or m.day <= 48)
+    and m.level <= 5 and m.hints <= 2 and m.notice <= 16
+    and a.depth <= m.day + 2 and b.depth <= m.day + 2
+    and a.works * 12 <= m.day and b.works * 12 <= m.day
+    and m.wins <= 3 and m.wins <= m.day and (m.wins == 0 or (!versus(m) and !m.arena))
     and sane(a, m.day) and sane(b, m.day)
     and (a.owner != 0 or (!versus(m) and m.day == 0 and !m.auto))
     and (!versus(m) or a.owner != b.owner)
@@ -428,15 +612,20 @@ legal = |m| {
 }
 
 restore : Str -> Model
-restore = |s| if List.len(Str.to_utf8(s)) > 256 { init(0) } else {
-    fields = Str.split_on(s, "|")
-    m = {
-        seed: num(fields, 1), day: num(fields, 2), arena: at(fields, 3) == "1",
-        auto: at(fields, 4) == "1", wins: num(fields, 5),
-        moss: unpack(at(fields, 6)), iris: unpack(at(fields, 7)),
+restore = |s|
+    if s == "" { init(0) }
+    else if List.len(Str.to_utf8(s)) > 288 { { ..init(0), notice: 9 } }
+    else {
+        fields = Str.split_on(s, "|")
+        campaign = Str.split_on(at(fields, 8), ",")
+        m = {
+            seed: num(fields, 1), day: num(fields, 2), arena: at(fields, 3) == "1",
+            auto: at(fields, 4) == "1", wins: num(fields, 5),
+            moss: unpack(at(fields, 6)), iris: unpack(at(fields, 7)),
+            level: num(campaign, 0), hints: num(campaign, 1), notice: num(campaign, 2),
+        }
+        if legal(m) and snapshot(m) == s { m } else { { ..init(0), notice: 9 } }
     }
-    if legal(m) and snapshot(m) == s { m } else { init(0) }
-}
 
 mode : Model -> Str
 mode = |m| if m.arena { "Arena" } else { "Expedition" }
@@ -453,14 +642,33 @@ view : Model -> Str
 view = |m| {
     year = m.day / 48 + 1
     label = if versus(m) { "Versus" } else { "Solo" }
-    status = if outcome(m) != "in_progress" { "Result ${outcome(m)}  reset to replay" }
-        else if m.auto { "Running   C stops the clock" }
+    next_label = if outcome(m) == "Moss" { "harder rival" } else { "retry" }
+    status = if outcome(m) != "in_progress" {
+            "Result ${outcome(m)}  Grade ${grade(m)}  next = ${next_label}, reset = replay"
+        }
+        else if m.auto { "Running - stop halts the clock" }
         else if m.arena { "Highest score at day 48 wins" }
-        else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
-    title = "LOOMDEEP  ${mode(m)}  ${label}"
+        else { "Quake in ${RocNum.sub_floor(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}/3" }
+    goal = if m.arena { "GOAL outscore Iris by day 48 or down Iris first; Moss collapse loses" }
+        else if versus(m) { "GOAL down Iris or finish 3 works before day 480; collapse loses" }
+        else { "GOAL down 3 rivals (${m.wins.to_str()}/3) or finish 3 works (${m.moss.works.to_str()}/3) before day 480; Moss collapse loses" }
+    title = "LOOMDEEP  ${mode(m)}  ${label}  Level ${m.level.to_str()}"
     time = "Y${year.to_str()} ${season(m.day)}  Day ${m.day.to_str()}"
-    help = "X day  Z +12  R run  C stop\nA/D select  W/S change  B/F/H/G plans\nT mode  P join before day 1\nF farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? food 14 / O ore 9 / D intact skip\nV works at floor 6/18/36, 10 F+M"
-    "${title}\n${time}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${status}\n${help}"
+    danger = if outcome(m) == "in_progress" and m.moss.hp <= 4 { "\nDANGER Moss HP ${m.moss.hp.to_str()} - a G (guard) or P (patch) instruction before the quake" }
+        else if outcome(m) == "in_progress" and m.moss.food <= 2 { "\nDANGER Moss food ${m.moss.food.to_str()} - an F (farm) instruction before upkeep starves the crew" }
+        else if outcome(m) == "in_progress" and (m.day + 1) % 12 == 0 { "\nDANGER quake tomorrow - a P (patch) instruction shields the home segment" }
+        else { "" }
+    debt_note = if m.hints == 0 { "" } else { " (hint debt -${debt(m).to_str()})" }
+    scores = "Score Moss ${eff_score(m).to_str()}${debt_note}  Iris ${score(m.iris).to_str()}"
+    notice = if m.notice == 0 { "" } else { "\n${notice_text(m.notice)}" }
+    help = "day/season/run advance, stop halts\nleft/right select, up/down change\nbuilder/keeper/raider plans, hint = paid Works plan (2 max, -25 each)\nmode/join before day 1; slot 0-11 selects\nInstructions: F farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? food 14 / O ore 9 / D intact skip\nV works at floor 6/18/36, 10 F+M"
+    hint_button = if !versus(m) and m.hints < 2 and m.moss.plan != architect { " | hint" } else { "" }
+    buttons = if outcome(m) != "in_progress" { "Buttons: next | reset" }
+        else if m.auto { if versus(m) { "Buttons: stop" } else { "Buttons: stop | reset" } }
+        else if versus(m) { "Buttons: day | season | run | stop | left | right | up | down | builder | keeper | raider" }
+        else if m.day == 0 { "Buttons: day | season | run | left | right | up | down | builder | keeper | raider${hint_button} | mode | join | next | reset" }
+        else { "Buttons: day | season | run | left | right | up | down | builder | keeper | raider${hint_button} | next | reset" }
+    "${title}\n${time}\n${goal}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${scores}\n${status}${danger}${notice}\n${buttons}\n${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -491,7 +699,7 @@ records = |m| {
         { key: "app_id", value: RocJson.String("loomdeep") },
         { key: "result_kind", value: RocJson.String("match") },
         { key: "players", value: RocJson.Array([RocJson.String("Moss"), RocJson.String("Iris")]) },
-        { key: "score", value: number(score(m.moss)) },
+        { key: "score", value: number(eff_score(m)) },
         { key: "outcome", value: RocJson.String(outcome(m)) },
         { key: "summary", value: RocJson.String(summary) },
     ])
@@ -504,6 +712,8 @@ records = |m| {
         { key: "harvest", value: number(harvest(m.moss, m.day)) },
         { key: "iris_harvest", value: number(harvest(m.iris, m.day)) },
         { key: "auto", value: RocJson.Bool(m.auto) },
+        { key: "level", value: number(m.level) }, { key: "hints", value: number(m.hints) },
+        { key: "grade", value: RocJson.String(if outcome(m) == "in_progress" { "" } else { grade(m) }) },
     ])
     match RocJson.encode(doc) {
         Ok(text) => text
@@ -524,10 +734,10 @@ expect {
     m = update(update(init(0), 7, "CJNNNNFNNNNN"), 7, "x")
     letter(m.iris.ram, 3) == "J" and m.moss.ore == 3
 }
-expect update(init(0), 5, "FM") == init(0)
-expect update(init(0), 5, "FMFMFMFMFMF.") == init(0)
+expect update(init(0), 5, "FM").notice == 1 and update(init(0), 5, "FM").day == 0
+expect update(init(0), 5, "FMFMFMFMFMF.").notice == 1
 expect update(init(0), 0, "x") == init(0)
-expect restore("bad") == init(0)
+expect restore("bad").notice == 9 and restore("bad").day == 0 and restore("") == init(0)
 expect restore(snapshot(update(init(2), 17, "z"))) == update(init(2), 17, "z")
 
 # Oracles: simultaneous patching, seat separation and order symmetry.
@@ -540,8 +750,8 @@ expect {
     ready = update(right, 11, "z")
     after = update(ready, 37, "x")
     after.day == 1 and after.iris.ram == after.iris.plan and after.iris.hp == 15
-    and ready.day == 0 and update(ready, 11, "h") == ready
-    and update(ready, 23, "x") == ready and update(ready, 37, "reset") == ready
+    and ready.day == 0 and update(ready, 11, "h").notice == 7 and update(ready, 11, "h").moss == ready.moss
+    and update(ready, 23, "x").notice == 14 and update(ready, 37, "reset").notice == 6
     and restore(snapshot(ready)) == ready
     and after == update(update(right, 37, "x"), 11, "z")
 }
@@ -559,8 +769,8 @@ expect {
 }
 expect {
     camp = update(init(1), 5, "slot 11")
-    update(camp, 5, "d").moss.cursor == 0 and update(camp, 5, "slot 12") == camp
-    and update(camp, 5, "slot nope") == camp and update(camp, 6, "x") == camp
+    update(camp, 5, "d").moss.cursor == 0 and update(camp, 5, "slot 12").notice == 12
+    and update(camp, 5, "slot nope").notice == 12 and update(camp, 6, "x").notice == 14
 }
 expect {
     m = update(init(0), 1, "NNNNNNNNNNNN")
@@ -576,7 +786,7 @@ expect {
 }
 expect {
     good = snapshot(paired)
-    restore(Str.concat(good, "!")) == init(0) and restore("L1|2|4") == init(0)
+    restore(Str.concat(good, "!")).notice == 9 and restore("L1|2|4").notice == 9
 }
 
 # Project gates and benefits. The same stock pays exactly once per tier.
@@ -620,4 +830,100 @@ expect {
     and expedition.day == 12 and expedition.moss == arena.moss
     and restore(snapshot(expedition)) == expedition
     and arena.wins == 0 and outcome(arena) == "Moss"
+}
+
+# Arcade pass: aliases canonicalise, next rotates the rival, view carries
+# live score, danger and button rows.
+expect {
+    base = update(init(0), 7, "p")
+    update(base, 7, "day") == update(base, 7, "x")
+    and update(base, 7, "X") == update(base, 7, "x")
+    and update(base, 7, "right").moss.cursor == 1
+    and update(base, 7, "hint").moss.plan == architect
+    and update(base, 7, "next") == init(1)
+    and Str.contains(view(base), "Score Moss")
+    and Str.contains(view(base), "Buttons: day | season | run")
+    and Str.contains(view(base), "GOAL down 3 rivals")
+    and Str.contains(view({ ..base, moss: { ..base.moss, hp: 3 } }), "DANGER")
+    and restore(snapshot(update(base, 7, "day"))) == update(base, 7, "x")
+}
+
+# Second arcade pass regressions.
+press : Model, List(Str) -> Model
+press = |m, keys| List.fold(keys, m, |state, key| update(state, 7, key))
+
+# Button-only arena win: builder outscores keeper 193-149 at day 48
+# (depth 12, HP 15, food 37, ore 6 = 120+30+37+6), grade S (>= 170).
+expect {
+    won = press(init(0), ["mode", "season", "season", "season", "season"])
+    won.day == 48 and outcome(won) == "Moss" and eff_score(won) == 193
+    and score(won.iris) == 149 and grade(won) == "S"
+    and Str.contains(view(won), "Grade S") and Str.contains(view(won), "Buttons: next | reset")
+    and update(won, 7, "day").notice == 8
+    # Next after a win: same mode, seed advances, level rises and the
+    # rival starts hardier (HP 16+1, food 16+2, ore 4+2).
+    and press(won, ["next"]).arena and press(won, ["next"]).level == 1
+    and press(won, ["next"]).seed == 1 and press(won, ["next"]).iris.hp == 17
+    and press(won, ["next"]).iris.food == 18 and press(won, ["next"]).iris.ore == 6
+    and restore(snapshot(won)) == won
+}
+
+# Button-only arena loss: keeper collapses to the raider on day 26.
+expect {
+    lost = press(init(2), ["mode", "keeper", "season", "season", "season"])
+    lost.day == 26 and outcome(lost) == "Iris" and lost.moss.hp == 0 and grade(lost) == "F"
+    and press(lost, ["next"]).level == 0 and press(lost, ["reset"]).arena
+    and press(lost, ["reset"]).seed == 2
+}
+
+# Hint is capped and costed; debt survives reset; no free Works preset.
+expect {
+    hinted = press(init(0), ["mode", "hint"])
+    hinted.moss.plan == architect and hinted.hints == 1 and hinted.notice == 3
+    # Opening score 2*16+16+4 = 52; one hint leaves 52-25 = 27.
+    and eff_score(hinted) == 27
+    and update(hinted, 7, "hint").notice == 10 and update(hinted, 7, "hint").hints == 1
+    and press(hinted, ["reset"]).hints == 1 and press(hinted, ["reset"]).arena
+    and press(init(0), ["Works"]).hints == 1
+    and press(init(0), ["hint", "builder", "hint", "builder", "hint"]).notice == 2
+    and press(init(0), ["hint", "builder", "hint", "builder"]).hints == 2
+    and restore(snapshot(hinted)) == hinted
+}
+
+# Canonicalisation: case/brackets/space, lowercase plans, capital plan
+# keys; extra words and unknowns refuse with a notice and do not act.
+expect {
+    base = init(0)
+    update(base, 7, "[Day]") == update(base, 7, "day")
+    and update(base, 7, " DAY ") == update(base, 7, "day")
+    and update(base, 7, "day please").notice == 1 and update(base, 7, "day please").day == 0
+    and update(base, 7, "dance").notice == 1
+    and update(base, 7, "mfsmsjfgmfpj").moss.plan == raider
+    and press(base, ["keeper", "B"]).moss.plan == builder
+    and update(base, 7, "slot 3 please").notice == 12
+    and update(base, 7, "stop").notice == 11
+    and press(base, ["day", "mode"]).notice == 4
+    and press(base, ["day", "join"]).notice == 5
+}
+
+# Seed varies past the first cycle; seeds 0-2 are the original rivals.
+expect {
+    init(0).iris.plan == keeper and init(3).iris.plan == "MMGPJMF?FBJF"
+    and init(3).seed == 3 and init(12) == init(0)
+    and restore(snapshot(init(3))) == init(3)
+}
+
+# Expedition ends: third rival down wins; legacy snapshot is unchanged
+# byte-for-byte, forged campaign/depth/wins states are refused.
+expect {
+    camp = update(init(0), 1, "p")
+    before = { ..camp, day: 11, wins: 2, iris: { ..camp.iris, hp: 2 } }
+    ended = step(before)
+    outcome(ended) == "Moss" and ended.wins == 3
+    and snapshot(init(0)) == "L1|0|0|0|0|0|0,0,0,FMFMBJMGFMPJ,FMFMBJMGFMPJ,0,6,3,16,16,4,0,0|0,0,0,FMMGPJMF?FBJ,FMMGPJMF?FBJ,0,6,3,16,16,4,0,0"
+    and restore(snapshot(init(0))) == init(0)
+    and restore(snapshot({ ..init(0), hints: 3 })).notice == 9
+    and restore(snapshot({ ..init(0), level: 6 })).notice == 9
+    and restore(snapshot({ ..camp, moss: { ..camp.moss, depth: 40 } })).notice == 9
+    and restore(snapshot({ ..camp, wins: 3 })).notice == 9
 }

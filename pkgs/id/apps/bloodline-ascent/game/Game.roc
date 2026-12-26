@@ -119,6 +119,7 @@ Model : {
     command_log : List(Str),
     notice : Str,
     inspect : Str,
+    boon_used : Bool,
 }
 
 Game := {}.{
@@ -158,7 +159,7 @@ grid_max : I64
 grid_max = 4
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 20
@@ -477,13 +478,15 @@ build_floor = |seed, floor, heat| {
     flank_y : I64
     flank_y = if ((w2 / 2) % 2) == 0 { 1 } else { 2 }
 
-    e1_hp = 20 + (floor - 1) * 8
-    e1_atk = 11 + (floor - 1) * 3
-    e1_def = 2 + (floor - 1)
+    # Ascension heat is real escalation, not just a label: foes (and the
+    # Sovereign below) gain HP/ATK/DEF with heat, and pay more XP/score.
+    e1_hp = 20 + (floor - 1) * 8 + heat * 4
+    e1_atk = 11 + (floor - 1) * 3 + heat * 2
+    e1_def = 2 + (floor - 1) + heat
 
-    e2_hp = 26 + (floor - 1) * 10
-    e2_atk = 14 + (floor - 1) * 3
-    e2_def = 3 + (floor - 1)
+    e2_hp = 26 + (floor - 1) * 10 + heat * 6
+    e2_atk = 14 + (floor - 1) * 3 + heat * 2
+    e2_def = 3 + (floor - 1) + heat
 
     enemies : List(FloorEnemy)
     enemies = if floor >= max_spire_floor {
@@ -493,13 +496,13 @@ build_floor = |seed, floor, heat| {
                 name: "Royal Guard",
                 x: flank_x,
                 y: 2,
-                hp: 46,
-                max_hp: 46,
-                attack: 20,
-                defense: 6,
+                hp: 46 + heat * 8,
+                max_hp: 46 + heat * 8,
+                attack: 20 + heat * 2,
+                defense: 6 + heat,
                 speed: 11,
-                xp: 45,
-                score: 55,
+                xp: 45 + heat * 10,
+                score: 55 + heat * 15,
                 elite: Bool.True,
                 alive: Bool.True,
             },
@@ -516,8 +519,8 @@ build_floor = |seed, floor, heat| {
                 attack: e1_atk,
                 defense: e1_def,
                 speed: 9 + floor,
-                xp: 20 + floor * 6,
-                score: 20 + floor * 8,
+                xp: 20 + floor * 6 + heat * 5,
+                score: 20 + floor * 8 + heat * 10,
                 elite: Bool.False,
                 alive: Bool.True,
             },
@@ -531,8 +534,8 @@ build_floor = |seed, floor, heat| {
                 attack: e2_atk,
                 defense: e2_def,
                 speed: 10 + floor,
-                xp: 30 + floor * 7,
-                score: 35 + floor * 10,
+                xp: 30 + floor * 7 + heat * 5,
+                score: 35 + floor * 10 + heat * 10,
                 elite: Bool.True,
                 alive: Bool.True,
             },
@@ -588,8 +591,9 @@ init = |raw_seed| {
         run_frames: [{ tick: 0, x: 2, y: 4, state: "f1:start" }],
         events: ["Gen 1 enters Floor 1 (${fl.biome})."],
         command_log: [],
-        notice: "Gen 1 ascends! Move n/s/e/w, attack/a, guard/g, skill/k, loot/t, help.",
+        notice: "Gen 1 ascends! Climb to F6, slay the Sovereign. [Hint] if stuck.",
         inspect: "",
+        boon_used: Bool.False,
     }
 }
 
@@ -624,6 +628,33 @@ hero_speed = |m| {
     eq = Inventory.total_stats(m.inv)
     10 + (m.level - 1) + trait.bonus_spd + i64_bonus_to_u64(eq.speed)
 }
+
+armor_hp_bonus : Model -> U64
+armor_hp_bonus = |m| match m.inv.equipment.armor {
+    Equipped(slot) => i64_bonus_to_u64(slot.def.stats.max_hp)
+    Empty => 0
+}
+
+# Skill scale grows with equipped magic (relic MAG was a dead stat).
+skill_scale : Model -> U64
+skill_scale = |m| 180 + i64_bonus_to_u64(Inventory.total_stats(m.inv).magic) * 5
+
+# Run grade from score: full-clear wins land S/A, guard-only wins B/C.
+grade_letter : Model -> Str
+grade_letter = |m|
+    if m.score >= 900 {
+        "S"
+    } else if m.score >= 700 {
+        "A"
+    } else if m.score >= 550 {
+        "B"
+    } else if m.score >= 400 {
+        "C"
+    } else if m.score >= 250 {
+        "D"
+    } else {
+        "E"
+    }
 
 weapon_id : Model -> Str
 weapon_id = |m| match m.inv.equipment.weapon {
@@ -698,7 +729,7 @@ record_cmd = |m, raw_cmd| {
 
 clip_ascii : Str, U64 -> Str
 clip_ascii = |s, max_len| {
-    bytes = List.map(Str.to_utf8(s), |b| if b == 27 or b == 10 or b == 13 or b < 32 { 32 } else { b })
+    bytes = List.map(Str.to_utf8(s), |b| if b == 27 or b == 10 or b == 13 or b < 32 { 32 } else if b > 127 { 63 } else { b })
     trimmed = if List.len(bytes) > max_len {
         List.sublist(bytes, { start: 0, len: max_len })
     } else {
@@ -788,19 +819,25 @@ gain_xp = |m, amt| {
         next_lvl = m.level + 1
         trait = find_trait(m.trait_id)
         relic = find_relic(m.relic_id)
-        new_max_hp = compute_base_hp(next_lvl, trait, relic)
+        new_max_hp = compute_base_hp(next_lvl, trait, relic) + armor_hp_bonus(m)
         grown_hp = {
             ..m.hero_hp,
             max_hp: if new_max_hp > m.hero_hp.max_hp { new_max_hp } else { m.hero_hp.max_hp },
             hp: if m.hero_hp.hp + 12 > new_max_hp { new_max_hp } else { m.hero_hp.hp + 12 },
             mana: if m.hero_hp.mana + 10 > m.hero_hp.max_mana { m.hero_hp.max_mana } else { m.hero_hp.mana + 10 },
         }
-        {
+        leveled = {
             ..m,
             level: next_lvl,
             xp: total - needed,
             hero_hp: grown_hp,
             events: append_event(m.events, "G${m.generation.to_str()} reached LVL ${next_lvl.to_str()}."),
+        }
+        # A big kill can earn more than one level; carry the remainder.
+        if leveled.xp >= xp_for_next(next_lvl) {
+            gain_xp(leveled, 0)
+        } else {
+            leveled
         }
     } else {
         { ..m, xp: total }
@@ -816,7 +853,8 @@ make_hero_combatant = |m| {
     id: "heir_g${m.generation.to_str()}",
     name: "Heir Gen ${m.generation.to_str()}",
     health: m.hero_hp,
-    attack: hero_attack(m),
+    # Combat adds buff_total itself; hero_attack already includes it.
+    attack: hero_attack(m) - Health.buff_total(m.hero_hp),
     defense: hero_defense(m),
     speed: hero_speed(m),
     target_priority: LowestHp,
@@ -828,9 +866,9 @@ make_sovereign_boss = |m| {
     boss = {
         id: "spire_sovereign",
         name: "Spire Sovereign",
-        health: make_health(110, 40),
-        attack: 20,
-        defense: 5,
+        health: make_health(110 + m.heat_level * 20, 40),
+        attack: 20 + m.heat_level * 2,
+        defense: 5 + m.heat_level,
         speed: 12,
         target_priority: HighestAttack,
     }
@@ -846,14 +884,15 @@ make_sovereign_boss = |m| {
         { item_id: "astral_shard", min_qty: 1, max_qty: 2, drop_chance_pct: 75 },
     ]
     hero = make_hero_combatant(m)
-    match Combat.init_boss_fight(boss, [hero], phases, 14, loot_table, m.rng) {
+    enrage_at = if m.heat_level >= 6 { 8 } else { 14 - m.heat_level }
+    match Combat.init_boss_fight(boss, [hero], phases, enrage_at, loot_table, m.rng) {
         Ok(bf) => bf
         Err(_) => {
             boss,
             party: [hero],
             phases,
             current_phase: 1,
-            enrage_tick: 14,
+            enrage_tick: enrage_at,
             enraged: Bool.False,
             tick: 0,
             telegraph: None,
@@ -889,9 +928,15 @@ record_heir_outcome = |m, outcome, cause| {
         Cleared => Bool.True
         _ => Bool.False
     }
-    meta_reward = match Progression.compute_meta_reward(m.max_floor, m.heat_level, cleared) {
-        Ok(r) => r
-        Err(_) => m.max_floor * 10
+    # No meta currency for a run that never progressed: retry-spam at
+    # floor 1 must not farm the profile (ancestor echo is still recorded).
+    meta_reward = if (cleared or m.max_floor > 1) and outcome != Abandoned {
+        match Progression.compute_meta_reward(m.max_floor, m.heat_level, cleared) {
+            Ok(r) => r
+            Err(_) => m.max_floor * 10
+        }
+    } else {
+        0
     }
     prof0 = Progression.earn_currency(m.profile, meta_reward)
     prof1 = if cleared { Progression.advance_ascension(prof0, m.heat_level) } else { prof0 }
@@ -963,16 +1008,23 @@ spawn_next_heir = |m, trait_id, relic_id, ancestor_att| {
     next_gen = m.generation + 1
     next_tick = m.tick + 1
     next_rng = Combat.step_seed(m.rng)
-    fl = build_floor(m.seed, 1, m.heat_level)
+    next_heat = m.profile.max_ascension
+    fl = build_floor(m.seed, 1, next_heat)
     trait = find_trait(trait_id)
     relic = find_relic(relic_id)
     hp = make_health(compute_base_hp(1, trait, relic), 30 + trait.bonus_mana)
-    reset_ancestors = List.map(m.ancestors, |a| { ..a, resolved: Bool.False })
+    # Honored ghosts stay honored across heirs: resetting `resolved`
+    # let sacrifice/bless (or duel) loops farm meta currency forever.
     {
         ..m,
         rng: next_rng,
         tick: next_tick,
         generation: next_gen,
+        won: Bool.False,
+        score: 0,
+        kills: 0,
+        max_floor: 1,
+        heat_level: next_heat,
         floor: 1,
         biome: fl.biome,
         px: 2,
@@ -989,10 +1041,11 @@ spawn_next_heir = |m, trait_id, relic_id, ancestor_att| {
         enemies: fl.enemies,
         shrine: fl.shrine,
         loot: fl.loot,
-        ancestors: reset_ancestors,
+        ancestors: m.ancestors,
         run_frames: [{ tick: next_tick, x: 2, y: 4, state: "f1:start" }],
         events: append_event(m.events, "Gen ${next_gen.to_str()} inherits ${trait.id}+${relic.id}."),
-        notice: "Gen ${next_gen.to_str()} rises! Trait: ${trait.name}, Relic: ${relic.name}.",
+        boon_used: Bool.False,
+        notice: "Gen ${next_gen.to_str()} rises! ${trait.name} + ${relic.name}${if next_heat > 0 { ", heat ${next_heat.to_str()}" } else { "" }}. Climb!",
         inspect: "",
     }
 }
@@ -1014,25 +1067,159 @@ default_inheritance = |m| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
+# Button decks send the bracket label itself ("[Attack]"); strip brackets
+# for parsing; new commands tape in canonical form (canonical_cmd), while
+# legacy BA1 tapes keep verbatim tokens through restore.
+strip_brackets : Str -> Str
+strip_brackets = |s| {
+    bytes = List.keep_if(Str.to_utf8(s), |b| b != 91 and b != 93)
+    match Str.from_utf8(bytes) {
+        Ok(out) => out
+        Err(_) => s
+    }
+}
+
+# Canonical tape form: case/bracket-insensitive aliases are normalised
+# before recording, so "[North]", "n" and "move n" all tape as "north"
+# (likewise fight->[attack], heir #1->heir 1, ghosts bless->bless).
+# Legacy BA1 tapes keep their verbatim tokens on restore (see restore).
+canonical_verb : Str -> Str
+canonical_verb = |verb| match verb {
+    "n" | "north" | "up" => "north"
+    "s" | "south" | "down" => "south"
+    "e" | "east" | "right" => "east"
+    "w" | "west" | "left" => "west"
+    "a" | "attack" | "fight" | "hit" | "strike" => "attack"
+    "g" | "guard" | "block" | "defend" | "brace" | "wait" => "guard"
+    "k" | "skill" | "cast" | "spell" => "skill"
+    "t" | "loot" | "take" | "open" | "pray" | "search" | "use" | "heal" => "loot"
+    "flee" | "run" | "retreat" | "escape" => "flee"
+    "u" | "ascend" | "climb" | "stairs" => "ascend"
+    "bless" | "commune" => "bless"
+    "duel" | "challenge" => "duel"
+    "?" | "help" | "commands" => "help"
+    "legend" | "map" => "legend"
+    "i" | "inv" | "inventory" | "bag" | "equipment" => "inv"
+    "lineage" | "ancestors" => "lineage"
+    "overlay" | "replay" => "overlay"
+    "hint" | "suggest" | "tip" => "hint"
+    "status" | "score" | "look" | "goal" | "examine" | "x" => "status"
+    "quit" | "exit" | "q" => "quit"
+    "next" | "continue" | "again" | "ascension" => "next"
+    "retry" | "newheir" | "new-heir" => "retry"
+    _ => verb
+}
+
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    parts = List.keep_if(Str.split_on(RocText.lowercase(Str.trim(raw)), " "), |p| p != "")
+    verb = strip_brackets(List.first(parts) ?? "")
+    arg1 = strip_brackets(List.get(parts, 1) ?? "")
+    takes_arg = verb == "seed" or verb == "heir" or verb == "move" or verb == "go" or verb == "walk" or verb == "ghosts" or verb == "ghost"
+    too_many = List.len(parts) > 2 or (List.len(parts) == 2 and !takes_arg)
+    if List.len(parts) == 0 {
+        "hint"
+    } else if too_many {
+        Str.join_with(List.map(parts, |part| strip_brackets(part)), " ")
+    } else if verb == "move" or verb == "go" or verb == "walk" {
+        dir = canonical_verb(arg1)
+        if dir == "north" or dir == "south" or dir == "east" or dir == "west" {
+            dir
+        } else if arg1 == "" {
+            "move"
+        } else {
+            "move ${arg1}"
+        }
+    } else if verb == "heir" {
+        choice = match arg1 {
+            "iron_vow" | "iron" => "warden"
+            "keen_edge" | "keen" => "duelist"
+            "spirit_bond" | "spirit" => "mystic"
+            "ember_will" => "ember"
+            _ =>
+                if Str.starts_with(arg1, "#") {
+                    List.get(Str.split_on(arg1, "#"), 1) ?? arg1
+                } else {
+                    arg1
+                }
+        }
+        if choice == "" { "heir" } else { "heir ${choice}" }
+    } else if verb == "ghosts" or verb == "ghost" {
+        if arg1 == "bless" or arg1 == "duel" {
+            arg1
+        } else if arg1 == "" {
+            "ghosts"
+        } else {
+            "ghosts ${arg1}"
+        }
+    } else if verb == "seed" {
+        if arg1 == "" { "seed" } else { "seed ${arg1}" }
+    } else {
+        canonical_verb(verb)
+    }
+}
+
+# Reset/seed keep the chosen starting crest pair (setup), wiping lineage,
+# ancestors, profile and tape. Ember Will / Sovereign Seal never carry:
+# they must be re-earned by clearing the spire in the new bloodline.
+fresh_with_crest : U64, Model -> Model
+fresh_with_crest = |seed, m| {
+    base = init(seed)
+    is_crest =
+        (m.trait_id == "iron_vow" and m.relic_id == "ward_pendant") or
+        (m.trait_id == "keen_edge" and m.relic_id == "ember_shard") or
+        (m.trait_id == "spirit_bond" and m.relic_id == "echo_lantern")
+    if is_crest {
+        trait = find_trait(m.trait_id)
+        relic = find_relic(m.relic_id)
+        {
+            ..base,
+            trait_id: trait.id,
+            relic_id: relic.id,
+            hero_hp: make_health(compute_base_hp(1, trait, relic), 30 + trait.bonus_mana),
+            inv: build_starter_inv(relic.id),
+            notice: "Fresh Gen 1 (seed ${base.seed.to_str()}): ${trait.name} crest kept. Climb!",
+        }
+    } else {
+        base
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
-    if cmd == "" or cmd == "tick" {
+    trimmed = RocText.lowercase(Str.trim(raw))
+    # Empty input is a player action, not a host heartbeat: answer with a
+    # hint (recorded as "hint" so snapshot replay reproduces it). The
+    # explicit "tick" heartbeat stays a silent no-op.
+    cmd = if trimmed == "" { "hint" } else { trimmed }
+    if cmd == "tick" {
         m
-    } else if cmd == "reset" {
-        init(m.seed)
+    } else if strip_brackets(cmd) == "reset" {
+        # Restart: wipes lineage/ancestors/profile, keeps seed + crest.
+        # The lineage-keeping path after a run ends is `next`, not reset.
+        fresh_with_crest(m.seed, m)
     } else {
         parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
-        verb = List.first(parts) ?? ""
-        arg1 = List.get(parts, 1) ?? ""
-        if verb == "seed" {
+        raw_verb = List.first(parts) ?? ""
+        raw_arg1 = List.get(parts, 1) ?? ""
+        verb = strip_brackets(raw_verb)
+        arg1 = strip_brackets(raw_arg1)
+        takes_arg = verb == "seed" or verb == "heir" or verb == "move" or verb == "go" or verb == "walk" or verb == "ghosts" or verb == "ghost"
+        too_many = List.len(parts) > 2 or (List.len(parts) == 2 and !takes_arg)
+        canonical = canonical_cmd(cmd)
+        if verb == "seed" and !too_many {
             match RocText.canonical_u64(arg1) {
-                Ok(n) => init(n)
-                Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
+                Ok(n) => fresh_with_crest(n, m)
+                Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer> (wipes lineage)." }
             }
+        } else if List.len(m.command_log) >= max_command_log {
+            { ..m, inspect: "", notice: "Tape full (${max_command_log.to_str()}). [Reset] or 'seed <n>' for a new tape." }
+        } else if too_many {
+            # Extra words are never silently ignored (or acted on).
+            record_cmd({ ..m, inspect: "", notice: "Too many words: '${canonical}'. One command at a time; [Hint]/[Help]." }, canonical)
         } else {
-            next = dispatch(m, cmd, verb, arg1)
-            record_cmd(next, cmd)
+            next = dispatch(m, canonical, verb, arg1)
+            record_cmd(next, canonical)
         }
     }
 }
@@ -1040,8 +1227,8 @@ update = |m, _pid, raw| {
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
     cmd = RocText.lowercase(Str.trim(line))
-    if cmd == "records" {
-        { ..m, inspect: "records" }
+    if strip_brackets(cmd) == "records" {
+        { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else {
         update(m, 1, line)
     }
@@ -1056,21 +1243,25 @@ apart = |m, step| RocApart.run(m.floor == 1, m, step)
 dispatch : Model, Str, Str, Str -> Model
 dispatch = |m, _cmd, verb, arg1| {
     # Inspect toggles work anytime (including fallen/won)
-    if verb == "help" or verb == "?" {
+    if verb == "help" or verb == "?" or verb == "commands" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
     } else if verb == "legend" or verb == "map" {
         { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
-    } else if verb == "inv" or verb == "inventory" or verb == "bag" {
+    } else if verb == "inv" or verb == "i" or verb == "inventory" or verb == "bag" or verb == "equipment" {
         { ..m, inspect: if m.inspect == "inv" { "" } else { "inv" } }
     } else if verb == "lineage" or verb == "ancestors" {
         { ..m, inspect: if m.inspect == "lineage" { "" } else { "lineage" } }
     } else if verb == "ghosts" or verb == "ghost" {
-        if arg1 == "bless" {
-            cmd_bless(m)
+        if (arg1 == "bless" or arg1 == "duel") and m.phase != "in_progress" {
+            { ..m, inspect: "", notice: "Run ended (${m.phase}). [Next] new heir, 'heir <n>', or [Lineage]." }
+        } else if arg1 == "bless" {
+            cmd_bless({ ..m, inspect: "" })
         } else if arg1 == "duel" {
-            apart(m, cmd_duel)
-        } else {
+            apart({ ..m, inspect: "" }, cmd_duel)
+        } else if arg1 == "" {
             { ..m, inspect: if m.inspect == "ghosts" { "" } else { "ghosts" } }
+        } else {
+            { ..m, inspect: "", notice: "Usage: ghosts | ghosts bless | ghosts duel." }
         }
     } else if verb == "graph" {
         { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
@@ -1078,34 +1269,53 @@ dispatch = |m, _cmd, verb, arg1| {
         { ..m, inspect: if m.inspect == "overlay" { "" } else { "overlay" } }
     } else if verb == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
-    } else if verb == "retry" or verb == "newheir" {
+    } else if verb == "hint" or verb == "suggest" or verb == "tip" {
+        { ..m, inspect: "", notice: "Hint: ${hint_text(m)}" }
+    } else if verb == "status" or verb == "score" or verb == "look" or verb == "goal" or verb == "examine" or verb == "x" {
+        { ..m, inspect: "", notice: goal_line(m) }
+    } else if verb == "quit" or verb == "exit" or verb == "q" {
+        { ..m, inspect: "", notice: "No quit here: [Next] after a run, [Reset] wipes (seed+crest kept)." }
+    } else if verb == "restart" {
+        # Not an alias for reset: a legacy tape may hold "restart" as a
+        # recorded unknown, and reset clears the tape (restore would fail).
+        # Explain the two real paths instead of silently wiping lineage.
+        { ..m, inspect: "", notice: "[Next] keeps lineage after a run; [Reset] wipes it (seed+crest kept)." }
+    } else if verb == "next" or verb == "continue" or verb == "again" or verb == "ascension" {
+        if m.phase == "fallen" or m.phase == "won" {
+            apart(m, cmd_new_heir)
+        } else {
+            { ..m, inspect: "", notice: "Run still live on F${m.floor.to_str()}. [Hint] for a move; 'retry' sacrifices this heir." }
+        }
+    } else if verb == "retry" or verb == "newheir" or verb == "new-heir" {
         apart(m, cmd_new_heir)
     } else if verb == "heir" {
-        apart(m, |x| cmd_heir(x, arg1))
+        apart({ ..m, inspect: "" }, |x| cmd_heir(x, arg1))
     } else if m.phase == "fallen" or m.phase == "won" {
-        { ..m, notice: "Run ended (${m.phase}). Type 'retry'/'newheir', 'heir <n>', or 'lineage'." }
+        { ..m, inspect: "", notice: "Run ended (${m.phase}). [Next] new heir, 'heir <n>', or [Lineage]." }
     } else {
         base = { ..m, inspect: "" }
         match verb {
-            "n" | "north" => cmd_move(base, 0, -1)
-            "s" | "south" => cmd_move(base, 0, 1)
-            "e" | "east" => cmd_move(base, 1, 0)
-            "w" | "west" => cmd_move(base, -1, 0)
-            "move" => match arg1 {
-                "n" | "north" => cmd_move(base, 0, -1)
-                "s" | "south" => cmd_move(base, 0, 1)
-                "e" | "east" => cmd_move(base, 1, 0)
-                "w" | "west" => cmd_move(base, -1, 0)
-                _ => { ..base, notice: "Usage: move <n|s|e|w>" }
+            "n" | "north" | "up" => cmd_move(base, 0, -1)
+            "s" | "south" | "down" => cmd_move(base, 0, 1)
+            "e" | "east" | "right" => cmd_move(base, 1, 0)
+            "w" | "west" | "left" => cmd_move(base, -1, 0)
+            "move" | "go" | "walk" => match arg1 {
+                "n" | "north" | "up" => cmd_move(base, 0, -1)
+                "s" | "south" | "down" => cmd_move(base, 0, 1)
+                "e" | "east" | "right" => cmd_move(base, 1, 0)
+                "w" | "west" | "left" => cmd_move(base, -1, 0)
+                _ => { ..base, notice: "Usage: move <n|s|e|w> (or north/south/east/west)." }
             }
-            "attack" | "a" => apart(base, cmd_attack)
-            "guard" | "g" => apart(base, cmd_guard)
-            "skill" | "k" => apart(base, cmd_skill)
-            "loot" | "t" => apart(base, cmd_loot)
-            "ascend" | "u" => apart(base, cmd_ascend)
-            "bless" => cmd_bless(base)
-            "duel" => apart(base, cmd_duel)
-            _ => { ..base, notice: "Unknown command '${verb}'. Type 'help' for controls." }
+            "attack" | "a" | "fight" | "hit" | "strike" => apart(base, cmd_attack)
+            "guard" | "g" | "block" | "defend" | "brace" | "wait" => apart(base, cmd_guard)
+            "skill" | "k" | "cast" | "spell" => apart(base, cmd_skill)
+            "loot" | "t" | "take" | "open" | "pray" | "search" | "use" | "heal" => apart(base, cmd_loot)
+            "flee" | "run" | "retreat" | "escape" => apart(base, cmd_flee)
+            "boon" => cmd_boon(base)
+            "ascend" | "u" | "climb" | "stairs" => apart(base, cmd_ascend)
+            "bless" | "commune" => cmd_bless(base)
+            "duel" | "challenge" => apart(base, cmd_duel)
+            _ => { ..base, notice: "Unknown '${verb}'. Try [Hint]/[Help]; n/s/e/w move, a attack." }
         }
     }
 }
@@ -1121,30 +1331,51 @@ cmd_new_heir = |m| {
     } else {
         m
     }
-    inh = default_inheritance(recorded)
+    # After a clear, the ascension heir bears the unlocked Ember Will +
+    # Sovereign Seal (ancestors/profile/heat all kept); after a fall, the
+    # newest ancestor's trait + relic. `heir <n>` still picks explicitly.
+    inh = if recorded.phase == "won" {
+        { trait_id: "ember_will", relic_id: "sovereign_seal", ancestor_att: 0 }
+    } else {
+        default_inheritance(recorded)
+    }
     spawn_next_heir(recorded, inh.trait_id, inh.relic_id, inh.ancestor_att)
 }
 
 cmd_heir : Model, Str -> Model
-cmd_heir = |m, choice| {
+cmd_heir = |m, raw_choice| {
+    # Lineage view numbers ancestors #1..N; accept that spelling verbatim.
+    choice = if Str.starts_with(raw_choice, "#") {
+        List.get(Str.split_on(raw_choice, "#"), 1) ?? ""
+    } else {
+        raw_choice
+    }
     if choice == "" {
         anc_count = List.len(m.ancestors)
-        { ..m, notice: "Usage: heir <warden|duelist|mystic|1..${anc_count.to_str()}> (cur: ${m.trait_id}/${m.relic_id})" }
+        picks = if anc_count == 0 { "warden|duelist|mystic|firstborn" } else { "warden|duelist|mystic|1..${anc_count.to_str()}" }
+        { ..m, notice: "Usage: heir <${picks}> (cur: ${m.trait_id}/${m.relic_id})" }
     } else {
         match choice {
-            "warden" | "iron_vow" => apply_heir_choice(m, "iron_vow", "ward_pendant", 0)
-            "duelist" | "keen_edge" => apply_heir_choice(m, "keen_edge", "ember_shard", 0)
-            "mystic" | "spirit_bond" => apply_heir_choice(m, "spirit_bond", "echo_lantern", 0)
+            "warden" | "iron_vow" | "iron" => apply_heir_choice(m, "iron_vow", "ward_pendant", 0)
+            "duelist" | "keen_edge" | "keen" => apply_heir_choice(m, "keen_edge", "ember_shard", 0)
+            "mystic" | "spirit_bond" | "spirit" => apply_heir_choice(m, "spirit_bond", "echo_lantern", 0)
             "firstborn" => apply_heir_choice(m, "firstborn", "bronze_signet", 0)
-            "ember" | "ember_will" => apply_heir_choice(m, "ember_will", "sovereign_seal", 0)
-            _ => match RocText.canonical_u64(choice) {
-                Ok(n) => {
-                    idx = if n == 0 { 0 } else { n - 1 }
-                    match List.get(m.ancestors, idx) {
-                        Ok(anc) => apply_heir_choice(m, anc.trait_id, anc.relic_id, anc.attempt)
-                        Err(_) => { ..m, notice: "No ancestor #${choice} recorded yet. Type 'lineage'." }
-                    }
+            "ember" | "ember_will" =>
+                if m.profile.max_ascension >= 1 {
+                    apply_heir_choice(m, "ember_will", "sovereign_seal", 0)
+                } else {
+                    { ..m, notice: "Ember Will is sealed: clear the spire once to unlock heir ember." }
                 }
+            _ => match RocText.canonical_u64(choice) {
+                Ok(n) =>
+                    if n == 0 {
+                        { ..m, notice: "Ancestor numbers start at #1. Type 'lineage' to list them." }
+                    } else {
+                        match List.get(m.ancestors, n - 1) {
+                            Ok(anc) => apply_heir_choice(m, anc.trait_id, anc.relic_id, anc.attempt)
+                            Err(_) => { ..m, notice: "No ancestor #${choice} recorded yet. Type 'lineage'." }
+                        }
+                    }
                 Err(_) => { ..m, notice: "Unknown heir choice '${choice}'. Try warden/duelist/mystic or 1..N." }
             }
         }
@@ -1155,7 +1386,7 @@ apply_heir_choice : Model, Str, Str, U64 -> Model
 apply_heir_choice = |m, trait_id, relic_id, anc_att| {
     if m.phase == "fallen" or m.phase == "won" {
         spawn_next_heir(m, trait_id, relic_id, anc_att)
-    } else if m.tick <= 2 and m.floor == 1 and m.kills == 0 {
+    } else if m.tick <= 2 and m.floor == 1 and m.kills == 0 and m.score == 0 and !m.boon_used and m.mode == Explore {
         trait = find_trait(trait_id)
         relic = find_relic(relic_id)
         hp = make_health(compute_base_hp(m.level, trait, relic), 30 + trait.bonus_mana)
@@ -1178,14 +1409,14 @@ apply_heir_choice = |m, trait_id, relic_id, anc_att| {
 cmd_move : Model, I64, I64 -> Model
 cmd_move = |m, dx, dy| {
     if m.mode != Explore {
-        { ..m, notice: "Finish combat first! Use attack/a, guard/g, or skill/k." }
+        { ..m, notice: "Finish combat first! attack/a, guard/g, skill/k, or flee." }
     } else {
         nx = m.px + dx
         ny = m.py + dy
         if nx < grid_min or nx > grid_max or ny < grid_min or ny > grid_max {
-            { ..m, notice: "Spire wall blocks your path." }
+            { ..m, notice: "Spire wall blocks you at (${I64.to_str(m.px)},${I64.to_str(m.py)}). Try [Hint]." }
         } else {
-            ticked = { ..m, tick: m.tick + 1, rng: Combat.step_seed(m.rng) }
+            ticked = { ..m, tick: m.tick + 1, rng: Combat.step_seed(m.rng), hero_hp: Health.restore_stamina(m.hero_hp, 1) }
             moved = { ..ticked, px: nx, py: ny, run_frames: push_frame(ticked, "move") }
 
             # Floor 6 Spire Sovereign occupies (2, 1)
@@ -1228,10 +1459,27 @@ tile_hint = |m| {
     } else if !m.loot.used and m.px == m.loot.x and m.py == m.loot.y {
         { ..m, notice: "Relic Cache glints here! Type 'loot' or 't' to open." }
     } else if m.floor < max_spire_floor and m.px == 2 and m.py == 0 {
-        { ..m, notice: "Stairs up await! Type 'ascend' or 'u' for Floor ${(m.floor + 1).to_str()}." }
+        match living_floor_guard(m) {
+            Ok(e) => { ..m, notice: "Stairs sealed by ${e.name} at (2,2)! Slay it to climb." }
+            Err(_) => { ..m, notice: "Stairs up await! Type 'ascend' or 'u' for Floor ${(m.floor + 1).to_str()}." }
+        }
     } else {
         { ..m, notice: "Moved to (${I64.to_str(m.px)},${I64.to_str(m.py)}) on Floor ${m.floor.to_str()}." }
     }
+}
+
+# The center guard seals the stairs on Floors 1-5: sidestepping every foe
+# is no longer a free climb. Elites stay optional risk/reward.
+living_floor_guard : Model -> Try(FloorEnemy, [NotFound])
+living_floor_guard = |m|
+    List.fold_until(m.enemies, Err(NotFound), |_, e| {
+        if e.alive and !e.elite { Break(Ok(e)) } else { Continue(Err(NotFound)) }
+    })
+
+stairs_sealed : Model -> Bool
+stairs_sealed = |m| match living_floor_guard(m) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
 }
 
 cmd_loot : Model -> Model
@@ -1263,16 +1511,21 @@ cmd_loot = |m| {
         slot = if give_weapon { Weapon } else { Armor }
         next_inv = replace_slot_gear(m.inv, slot, new_item)
         healed = Health.heal(m.hero_hp, 10)
+        # Armor +HP is real: raising max HP also grants that much HP.
+        new_bonus = i64_bonus_to_u64(new_item.stats.max_hp)
+        old_bonus = if give_weapon { 0 } else { armor_hp_bonus(m) }
+        hp_delta = if new_bonus > old_bonus { new_bonus - old_bonus } else { 0 }
+        grown = { ..healed.state, max_hp: healed.state.max_hp + hp_delta, hp: healed.state.hp + hp_delta }
         t_m = { ..m, tick: m.tick + 1 }
         {
             ..t_m,
             inv: next_inv,
-            hero_hp: healed.state,
+            hero_hp: grown,
             loot: { ..m.loot, used: Bool.True },
             score: m.score + 20,
             run_frames: push_frame(t_m, "loot"),
             events: append_event(m.events, "Looted ${new_item.name} on F${m.floor.to_str()}."),
-            notice: "Looted & equipped ${new_item.name}! (+${healed.restored.to_str()} HP)",
+            notice: "Looted & equipped ${new_item.name}! (+${healed.restored.to_str()} HP${if hp_delta > 0 { ", +${hp_delta.to_str()} max HP" } else { "" }})",
         }
     } else {
         match find_nearby_ghost(m) {
@@ -1292,20 +1545,28 @@ cmd_bless = |m| {
             Ok(g) => {
                 healed = Health.heal(m.hero_hp, 18)
                 shielded = Health.restore_shield(healed.state, 8)
-                buffed = match Health.add_effect(shielded.state, { kind: Buff, magnitude: 3, remaining_ticks: 4 }) {
-                    Ok(s) => s
-                    Err(_) => shielded.state
+                # Blessings do not stack ATK without bound, and only the
+                # first ghost honored ever pays score/meta (no farm
+                # by blessing a crowd of sacrificed ancestors at spawn).
+                first_honor = !List.any(m.ancestors, |a| a.resolved)
+                buffed = if Health.buff_total(shielded.state) >= 3 {
+                    shielded.state
+                } else {
+                    match Health.add_effect(shielded.state, { kind: Buff, magnitude: 3, remaining_ticks: 4 }) {
+                        Ok(s) => s
+                        Err(_) => shielded.state
+                    }
                 }
                 t_m = { ..m, tick: m.tick + 1 }
                 {
                     ..t_m,
                     hero_hp: buffed,
                     ancestors: mark_ghost_resolved(m.ancestors, g.attempt),
-                    score: m.score + 20,
-                    profile: Progression.earn_currency(m.profile, 5),
+                    score: m.score + if first_honor { 20 } else { 0 },
+                    profile: if first_honor { Progression.earn_currency(m.profile, 5) } else { m.profile },
                     run_frames: push_frame(t_m, "bless"),
                     events: append_event(m.events, "Blessed by Gen ${g.generation.to_str()} ghost echo."),
-                    notice: "Gen ${g.generation.to_str()} echoes strength: +${healed.restored.to_str()} HP, +8 SHD, +3 ATK!",
+                    notice: "Gen ${g.generation.to_str()} echoes strength: +${healed.restored.to_str()} HP, +8 SHD${if first_honor { ", +3 ATK!" } else { " (honored: no score)" }}",
                 }
             }
         }
@@ -1359,11 +1620,17 @@ cmd_ascend = |m| {
         { ..m, notice: "Floor 6 is the summit! Approach the Spire Sovereign at (2,1)." }
     } else if m.px != 2 or m.py != 0 {
         { ..m, notice: "Reach the stairs '>' at (2,0) to ascend." }
+    } else if stairs_sealed(m) {
+        match living_floor_guard(m) {
+            Ok(e) => { ..m, notice: "Stairs sealed by ${e.name} at (2,2): slay it first ([Hint])." }
+            Err(_) => { ..m, notice: "Stairs sealed: slay the floor guard first." }
+        }
     } else {
         next_floor = m.floor + 1
         fl = build_floor(m.seed, next_floor, m.heat_level)
         new_max = if next_floor > m.max_floor { next_floor } else { m.max_floor }
-        t_m = { ..m, tick: m.tick + 1, rng: Combat.step_seed(m.rng) }
+        rested = Health.restore_mana({ ..m.hero_hp, stamina: m.hero_hp.max_stamina }, 6)
+        t_m = { ..m, tick: m.tick + 1, rng: Combat.step_seed(m.rng), hero_hp: rested }
         moved = {
             ..t_m,
             floor: next_floor,
@@ -1380,7 +1647,45 @@ cmd_ascend = |m| {
         {
             ..moved,
             run_frames: push_frame(moved, "ascend"),
-            notice: "Floor ${next_floor.to_str()} (${fl.biome}) reached! ${if next_floor == 6 { "Spire Sovereign waits at (2,1)!" } else { "Find stairs '>' at (2,0)." }}",
+            notice: "Floor ${next_floor.to_str()} (${fl.biome}) reached (stamina restored)! ${if next_floor == 6 { "Spire Sovereign waits at (2,1)!" } else { "Find stairs '>' at (2,0)." }}",
+        }
+    }
+}
+
+cmd_flee : Model -> Model
+cmd_flee = |m| match m.mode {
+    Explore => { ..m, notice: "Nothing to flee: no combat here. [Hint] for a move." }
+    EnemyFight(eid) => enemy_counter_only({ ..m, mode: Explore, tick: m.tick + 1 }, eid, "You flee!")
+    GhostDuel(_att, _duel) => {
+        ..m,
+        mode: Explore,
+        tick: m.tick + 1,
+        notice: "You break off the duel; the echo waits, unresolved.",
+    }
+    BossBattle(_fight) => { ..m, notice: "The Sovereign bars escape! [Guard] to recover, then strike." }
+}
+
+# Meta currency has a sink: one boon per heir, bought in Explore.
+cmd_boon : Model -> Model
+cmd_boon = |m| {
+    if m.mode != Explore {
+        { ..m, notice: "Boons are bought out of combat. Finish or [Flee] first." }
+    } else if m.boon_used {
+        { ..m, notice: "This heir already bears a boon. The next heir may buy one." }
+    } else {
+        match Progression.spend_currency(m.profile, 20) {
+            Err(_) => { ..m, notice: "Boon costs 20 meta (have ${m.profile.currency.to_str()}). Fall deeper or honor ghosts." }
+            Ok(prof) => {
+                shielded = Health.restore_shield(m.hero_hp, 8)
+                grown = { ..shielded.state, max_hp: shielded.state.max_hp + 10, hp: shielded.state.hp + 10 }
+                t_m = { ..m, tick: m.tick + 1, hero_hp: grown, profile: prof, boon_used: Bool.True }
+                {
+                    ..t_m,
+                    run_frames: push_frame(t_m, "boon"),
+                    events: append_event(m.events, "Gen ${m.generation.to_str()} bought a boon (+10 max HP)."),
+                    notice: "Boon bought for 20 meta: +10 max HP, +${shielded.restored.to_str()} SHD.",
+                }
+            }
         }
     }
 }
@@ -1399,7 +1704,7 @@ cmd_attack = |m| match m.mode {
                     boss = make_sovereign_boss(m)
                     resolve_boss_turn({ ..m, mode: BossBattle(boss) }, 100, "Strike")
                 } else {
-                    { ..m, notice: "No foe in reach. Move toward E or B." }
+                    { ..m, notice: "No foe in reach. Move toward E/X/B, or [Hint]." }
                 }
         }
     }
@@ -1410,14 +1715,22 @@ cmd_attack = |m| match m.mode {
 
 cmd_guard : Model -> Model
 cmd_guard = |m| {
-    shielded = Health.restore_shield(m.hero_hp, 8)
-    recovered = Health.restore_mana(Health.restore_stamina(shielded.state, 6), 4)
+    # Guard raises shield TO 8 (never stacks past it) in every mode, and
+    # MP refills only in combat, where the foe counters: explore guard
+    # farming must not refill skill MP or stack a 24-shield wall for free.
+    shield_want = if m.hero_hp.shield >= 8 { 0 } else { 8 - m.hero_hp.shield }
+    shielded = Health.restore_shield(m.hero_hp, shield_want)
+    stamina_up = Health.restore_stamina(shielded.state, 12)
+    recovered = match m.mode {
+        Explore => stamina_up
+        _ => Health.restore_mana(stamina_up, 4)
+    }
     g_m = { ..m, hero_hp: recovered, tick: m.tick + 1 }
     match m.mode {
         Explore => {
             ..g_m,
             run_frames: push_frame(g_m, "guard"),
-            notice: "Guard raised: +${shielded.restored.to_str()} SHD, +4 MP.",
+            notice: "Guard raised: +${shielded.restored.to_str()} SHD, stamina ${recovered.stamina.to_str()}/${recovered.max_stamina.to_str()} (MP: combat/shrine).",
         }
         EnemyFight(eid) => enemy_counter_only(g_m, eid, "Guard raised (+${shielded.restored.to_str()} SHD).")
         GhostDuel(att, duel) => {
@@ -1434,33 +1747,33 @@ cmd_guard = |m| {
 cmd_skill : Model -> Model
 cmd_skill = |m| {
     cost = 10
-    match Health.spend_mana(m.hero_hp, cost) {
-        Err(_) => { ..m, notice: "Need ${cost.to_str()} MP for Bloodline Skill (have ${m.hero_hp.mana.to_str()})." }
-        Ok(spent) => {
-            s_m = { ..m, hero_hp: spent }
-            match s_m.mode {
-                Explore => {
-                    match find_adjacent_enemy(s_m.enemies, s_m.px, s_m.py) {
-                        Ok(enemy) => resolve_enemy_turn({ ..s_m, mode: EnemyFight(enemy.id) }, enemy.id, 180, "Heirloom Skill")
-                        Err(_) =>
-                            if s_m.floor >= max_spire_floor and manhattan(s_m.px, s_m.py, 2, 1) <= 1 and !s_m.won {
-                                boss = make_sovereign_boss(s_m)
-                                resolve_boss_turn({ ..s_m, mode: BossBattle(boss) }, 180, "Heirloom Skill")
-                            } else {
-                                { ..m, notice: "No foe in reach for skill." }
-                            }
+    if m.hero_hp.mana < cost {
+        { ..m, notice: "Need ${cost.to_str()} MP for Bloodline Skill (have ${m.hero_hp.mana.to_str()})." }
+    } else if m.hero_hp.stamina < 6 {
+        { ..m, notice: "Exhausted: skill needs 6 stamina (have ${m.hero_hp.stamina.to_str()}). [Guard] to recover." }
+    } else {
+        match Health.spend_mana(m.hero_hp, cost) {
+            Err(_) => { ..m, notice: "Need ${cost.to_str()} MP for Bloodline Skill (have ${m.hero_hp.mana.to_str()})." }
+            Ok(spent0) => {
+                spent = { ..spent0, stamina: spent0.stamina - 6 }
+                s_m = { ..m, hero_hp: spent }
+                match s_m.mode {
+                    Explore => {
+                        match find_adjacent_enemy(s_m.enemies, s_m.px, s_m.py) {
+                            Ok(enemy) => resolve_enemy_turn({ ..s_m, mode: EnemyFight(enemy.id) }, enemy.id, skill_scale(s_m), "Heirloom Skill")
+                            Err(_) =>
+                                if s_m.floor >= max_spire_floor and manhattan(s_m.px, s_m.py, 2, 1) <= 1 and !s_m.won {
+                                    boss = make_sovereign_boss(s_m)
+                                    resolve_boss_turn({ ..s_m, mode: BossBattle(boss) }, skill_scale(s_m), "Heirloom Skill")
+                                } else {
+                                    { ..m, notice: "No foe in reach for skill (MP/stamina kept). Move to E/X/B." }
+                                }
+                        }
                     }
+                    EnemyFight(eid) => resolve_enemy_turn(s_m, eid, skill_scale(s_m), "Heirloom Skill")
+                    GhostDuel(att, duel) => resolve_ghost_duel_turn(s_m, att, duel, 2)
+                    BossBattle(_fight) => resolve_boss_turn(s_m, skill_scale(s_m), "Heirloom Skill")
                 }
-                EnemyFight(eid) => resolve_enemy_turn(s_m, eid, 180, "Heirloom Skill")
-                GhostDuel(att, duel) => {
-                    buffed = match Health.add_effect(s_m.hero_hp, { kind: Buff, magnitude: 5, remaining_ticks: 1 }) {
-                        Ok(h) => h
-                        Err(_) => s_m.hero_hp
-                    }
-                    synced = { ..duel, challenger: { ..duel.challenger, health: buffed } }
-                    resolve_ghost_duel_turn({ ..s_m, hero_hp: buffed }, att, synced, 2)
-                }
-                BossBattle(_fight) => resolve_boss_turn(s_m, 180, "Heirloom Skill")
             }
         }
     }
@@ -1468,6 +1781,20 @@ cmd_skill = |m| {
 
 resolve_enemy_turn : Model, Str, U64, Str -> Model
 resolve_enemy_turn = |m, eid, scale_pct, label| {
+    if scale_pct == 100 and m.hero_hp.stamina < 3 {
+        { ..m, notice: "Exhausted: attack needs 3 stamina (have ${m.hero_hp.stamina.to_str()}). [Guard] or [Flee]." }
+    } else {
+        paid = if scale_pct == 100 {
+            { ..m, hero_hp: { ..m.hero_hp, stamina: m.hero_hp.stamina - 3 } }
+        } else {
+            m
+        }
+        resolve_enemy_turn_paid(paid, eid, scale_pct, label)
+    }
+}
+
+resolve_enemy_turn_paid : Model, Str, U64, Str -> Model
+resolve_enemy_turn_paid = |m, eid, scale_pct, label| {
     match find_enemy_by_id(m.enemies, eid) {
         Err(_) => { ..m, mode: Explore, notice: "Foe already vanished." }
         Ok(enemy) => {
@@ -1507,7 +1834,7 @@ enemy_counter_only = |m, eid, prefix| {
             ticked = Health.tick(hit.state).state
             if hit.died or !Health.is_alive(ticked) {
                 fallen = record_heir_outcome({ ..m, hero_hp: hit.state }, Failed, enemy.name)
-                { ..fallen, notice: "${prefix} ${enemy.name} struck for ${edmg.to_str()} — you fell! Type 'retry'." }
+                { ..fallen, notice: "${prefix} ${enemy.name} struck for ${edmg.to_str()} — you fell! [Next] for a new heir." }
             } else {
                 {
                     ..m,
@@ -1521,8 +1848,32 @@ enemy_counter_only = |m, eid, prefix| {
 }
 
 resolve_ghost_duel_turn : Model, U64, Combat.DuelState, U64 -> Model
-resolve_ghost_duel_turn = |m, att, duel, _kind| {
-    synced = { ..duel, challenger: make_hero_combatant(m) }
+resolve_ghost_duel_turn = |m, att, duel, kind| {
+    if kind == 0 and m.hero_hp.stamina < 3 {
+        { ..m, notice: "Exhausted: attack needs 3 stamina (have ${m.hero_hp.stamina.to_str()}). [Guard] or [Flee]." }
+    } else {
+        paid = if kind == 0 {
+            { ..m, hero_hp: { ..m.hero_hp, stamina: m.hero_hp.stamina - 3 } }
+        } else {
+            m
+        }
+        resolve_ghost_duel_paid(paid, att, duel, kind)
+    }
+}
+
+resolve_ghost_duel_paid : Model, U64, Combat.DuelState, U64 -> Model
+resolve_ghost_duel_paid = |m, att, duel, kind| {
+    # Guard (kind 1) deals no damage this round; skill (kind 2) strikes at
+    # skill scale. Previously kind was ignored, so guard was a free attack.
+    base_c = make_hero_combatant(m)
+    duel_atk = if kind == 1 {
+        0
+    } else if kind == 2 {
+        base_c.attack * skill_scale(m) / 100
+    } else {
+        base_c.attack
+    }
+    synced = { ..duel, challenger: { ..base_c, attack: duel_atk } }
     t_m = { ..m, tick: m.tick + 1, rng: Combat.step_seed(m.rng) }
     match Combat.duel_step_round(synced) {
         Err(_) => { ..t_m, mode: Explore, notice: "Ghost duel ended unexpectedly." }
@@ -1533,22 +1884,26 @@ resolve_ghost_duel_turn = |m, att, duel, _kind| {
                     Resolved(out) =>
                         if out.winner == Challenger {
                             upgraded_inv = replace_slot_gear(t_m.inv, Trinket, echo_lantern_relic.item)
+                            first_honor = !List.any(t_m.ancestors, |a| a.resolved)
+                            old_bonus = i64_bonus_to_u64(find_relic(t_m.relic_id).item.stats.max_hp)
+                            hp_delta = if 6 > old_bonus { 6 - old_bonus } else { 0 }
+                            grown = { ..h_after, max_hp: h_after.max_hp + hp_delta, hp: h_after.hp + hp_delta }
                             won_m = {
                                 ..t_m,
-                                hero_hp: h_after,
+                                hero_hp: grown,
                                 inv: upgraded_inv,
                                 relic_id: "echo_lantern",
                                 mode: Explore,
                                 ancestors: mark_ghost_resolved(t_m.ancestors, att),
-                                score: t_m.score + 40,
-                                profile: Progression.earn_currency(t_m.profile, 10),
+                                score: t_m.score + if first_honor { 40 } else { 0 },
+                                profile: if first_honor { Progression.earn_currency(t_m.profile, 10) } else { t_m.profile },
                                 events: append_event(t_m.events, "Won duel vs ancestor echo #${att.to_str()}."),
-                                notice: "Ghost duel won! Claimed Echo Lantern (+40 score, +20 XP).",
+                                notice: "Ghost duel won! Claimed Echo Lantern${if first_honor { " (+40 score, +20 XP)" } else { " (honored: no score/XP)" }}.",
                             }
-                            gain_xp({ ..won_m, run_frames: push_frame(won_m, "duel_win") }, 20)
+                            gain_xp({ ..won_m, run_frames: push_frame(won_m, "duel_win") }, if first_honor { 20 } else { 0 })
                         } else {
                             fallen = record_heir_outcome({ ..t_m, hero_hp: h_after }, Failed, "Ancestor Echo")
-                            { ..fallen, notice: "Your ancestor echo struck you down! Type 'retry' for next heir." }
+                            { ..fallen, notice: "Your ancestor echo struck you down! [Next] for a new heir." }
                         }
                     Pending => { ..t_m, mode: Explore, hero_hp: h_after, notice: "Ghost duel paused." }
                 }
@@ -1573,6 +1928,20 @@ sync_hero_into_boss = |m, fight| {
 
 resolve_boss_turn : Model, U64, Str -> Model
 resolve_boss_turn = |m, scale_pct, label| {
+    if scale_pct == 100 and m.hero_hp.stamina < 3 {
+        { ..m, notice: "Exhausted: attack needs 3 stamina (have ${m.hero_hp.stamina.to_str()}). [Guard] to recover." }
+    } else {
+        paid = if scale_pct == 100 {
+            { ..m, hero_hp: { ..m.hero_hp, stamina: m.hero_hp.stamina - 3 } }
+        } else {
+            m
+        }
+        resolve_boss_turn_paid(paid, scale_pct, label)
+    }
+}
+
+resolve_boss_turn_paid : Model, U64, Str -> Model
+resolve_boss_turn_paid = |m, scale_pct, label| {
     match m.mode {
         BossBattle(fight) => {
             synced = sync_hero_into_boss(m, fight)
@@ -1583,11 +1952,14 @@ resolve_boss_turn = |m, scale_pct, label| {
                 Ok(atk_res) => {
                     if atk_res.fight.status == Defeated {
                         won_inv = replace_slot_gear(t_m.inv, Trinket, sovereign_seal_relic.item)
+                        old_bonus = i64_bonus_to_u64(find_relic(t_m.relic_id).item.stats.max_hp)
+                        hp_delta = if 14 > old_bonus { 14 - old_bonus } else { 0 }
                         pre_win = {
                             ..t_m,
+                            hero_hp: { ..t_m.hero_hp, max_hp: t_m.hero_hp.max_hp + hp_delta, hp: t_m.hero_hp.hp + hp_delta },
                             inv: won_inv,
                             relic_id: "sovereign_seal",
-                            score: t_m.score + 250,
+                            score: t_m.score + 250 + t_m.heat_level * 50,
                             kills: t_m.kills + 1,
                             max_floor: max_spire_floor,
                             won: Bool.True,
@@ -1596,7 +1968,7 @@ resolve_boss_turn = |m, scale_pct, label| {
                         recorded = record_heir_outcome(pre_win, Cleared, "Spire Sovereign Slain")
                         {
                             ..recorded,
-                            notice: "${label} dealt ${atk_res.damage.to_str()}! Spire Sovereign defeated! Bloodline victorious!",
+                            notice: "${label} dealt ${atk_res.damage.to_str()}! Spire Sovereign defeated! [Next] ascension heir.",
                         }
                     } else {
                         # Queue periodic telegraph every 3rd tick
@@ -1631,12 +2003,15 @@ resolve_boss_enemy_tick = |m, fight, prefix| {
     }
     if ticked_res.status == Defeated {
         won_inv = replace_slot_gear(m.inv, Trinket, sovereign_seal_relic.item)
-        pre_win = { ..m, inv: won_inv, relic_id: "sovereign_seal", score: m.score + 250, kills: m.kills + 1, max_floor: max_spire_floor, won: Bool.True, mode: Explore }
+        old_bonus = i64_bonus_to_u64(find_relic(m.relic_id).item.stats.max_hp)
+        hp_delta = if 14 > old_bonus { 14 - old_bonus } else { 0 }
+        grown = { ..m.hero_hp, max_hp: m.hero_hp.max_hp + hp_delta, hp: m.hero_hp.hp + hp_delta }
+        pre_win = { ..m, hero_hp: grown, inv: won_inv, relic_id: "sovereign_seal", score: m.score + 250 + m.heat_level * 50, kills: m.kills + 1, max_floor: max_spire_floor, won: Bool.True, mode: Explore }
         recorded = record_heir_outcome(pre_win, Cleared, "Spire Sovereign Slain")
-        { ..recorded, notice: "${prefix} Sovereign falls! Victory!" }
+        { ..recorded, notice: "${prefix} Sovereign falls! Victory! [Next] ascension heir." }
     } else if !Health.is_alive(hero_after_tick) {
         fallen = record_heir_outcome({ ..m, hero_hp: hero_after_tick }, Failed, "Spire Sovereign")
-        { ..fallen, notice: "${prefix} Sovereign Judgment felled you! Type 'retry'." }
+        { ..fallen, notice: "${prefix} Sovereign Judgment felled you! [Next] new heir." }
     } else {
         phase_bonus = match Combat.current_boss_phase(ticked_res) {
             Phase(p) => p.attack_bonus_pct
@@ -1648,7 +2023,7 @@ resolve_boss_enemy_tick = |m, fight, prefix| {
         hit = Health.apply_damage(hero_after_tick, bdmg)
         if hit.died {
             fallen = record_heir_outcome({ ..m, hero_hp: hit.state }, Failed, "Spire Sovereign")
-            { ..fallen, notice: "${prefix} Sovereign struck for ${bdmg.to_str()} — you fell! Type 'retry'." }
+            { ..fallen, notice: "${prefix} Sovereign struck for ${bdmg.to_str()} — you fell! [Next] for a new heir." }
         } else {
             next_fight = { ..ticked_res, party: [{ ..make_hero_combatant(m), health: hit.state }] }
             {
@@ -1690,7 +2065,8 @@ view = |m| {
     if m.inspect == "records" {
         raw
     } else {
-        lines = Str.split_on(raw, "\n")
+        shown = if m.inspect == "" { raw } else { "${raw}\n> ${m.notice}" }
+        lines = Str.split_on("${shown}\n${button_row(m)}", "\n")
         Str.join_with(List.map(lines, |l| clip_ascii(l, 78)), "\n")
     }
 }
@@ -1702,16 +2078,189 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
+
+# Live goal + score/progress readout, shown in every (non-records) view.
+goal_line : Model -> Str
+goal_line = |m| {
+    heat = if m.heat_level > 0 { " Heat ${m.heat_level.to_str()}" } else { "" }
+    prog = "Score ${m.score.to_str()} Kills ${m.kills.to_str()}${heat}"
+    if m.phase == "won" {
+        "GOAL: done! Grade ${grade_letter(m)} [Next]=ascension | ${prog}"
+    } else if m.phase == "fallen" {
+        "GOAL: heir fell F${m.floor.to_str()} Grade ${grade_letter(m)} [Next]=new heir | ${prog}"
+    } else if m.floor >= max_spire_floor {
+        "GOAL: slay Spire Sovereign at (2,1) | ${prog}"
+    } else if stairs_sealed(m) {
+        "GOAL: slay F${m.floor.to_str()} guard E (2,2) to unseal > | ${prog}"
+    } else {
+        "GOAL: climb to F6, slay Sovereign; > at (2,0) | ${prog}"
+    }
+}
+
+low_hp : Model -> Bool
+low_hp = |m| m.hero_hp.hp * 4 <= m.hero_hp.max_hp
+
+hurt_hp : Model -> Bool
+hurt_hp = |m| m.hero_hp.hp * 2 <= m.hero_hp.max_hp
+
+dir_to : Model, I64, I64 -> Str
+dir_to = |m, tx, ty|
+    if m.py > ty {
+        "north"
+    } else if m.py < ty {
+        "south"
+    } else if m.px < tx {
+        "east"
+    } else if m.px > tx {
+        "west"
+    } else {
+        "here"
+    }
+
+# Deterministic next-move suggestion for [Hint]; never mutates the run.
+hint_text : Model -> Str
+hint_text = |m|
+    if m.phase == "won" {
+        "[Next] ascension heir (Ember+Seal, heat up) or [Reset] to wipe."
+    } else if m.phase == "fallen" {
+        "[Next] new heir inherits trait+relic; 'heir <n>' picks an ancestor."
+    } else {
+        match m.mode {
+            BossBattle(fight) =>
+                match fight.telegraph {
+                    Charging(_) => "[Guard] now: Sovereign Judgment is charging!"
+                    None =>
+                        if low_hp(m) {
+                            "[Guard] for shield; HP is low vs the Sovereign."
+                        } else if m.hero_hp.mana >= 10 and m.hero_hp.stamina >= 6 {
+                            "[Skill] (10 MP+6 STA, 180%+MAG) to burn the Sovereign down."
+                        } else {
+                            "[Attack] the Sovereign; [Guard] restores MP/shield."
+                        }
+                }
+            Explore =>
+                match find_nearby_ghost(m) {
+                    Ok(_) =>
+                        if hurt_hp(m) {
+                            "'bless' the ghost G to heal+buff before pushing on."
+                        } else {
+                            "'bless' G to heal+buff, or 'duel' G for Echo Lantern."
+                        }
+                    Err(_) =>
+                        match find_adjacent_enemy(m.enemies, m.px, m.py) {
+                            Ok(e) => "[Attack]/[Skill] the adjacent ${e.name}, or [Guard]/move away."
+                            Err(_) =>
+                                if (!m.shrine.used and manhattan(m.px, m.py, m.shrine.x, m.shrine.y) <= 1) or (!m.loot.used and manhattan(m.px, m.py, m.loot.x, m.loot.y) <= 1) {
+                                    "[Loot] here: shrine S heals/buffs, cache $ upgrades gear."
+                                } else if m.floor < max_spire_floor and m.px == 2 and m.py == 0 and stairs_sealed(m) {
+                                    "stairs sealed: go south, slay the guard E at (2,2), then climb."
+                                } else if m.floor < max_spire_floor and m.px == 2 and m.py == 0 {
+                                    "[Ascend] the stairs > to Floor ${(m.floor + 1).to_str()}."
+                                } else if hurt_hp(m) and !m.shrine.used {
+                                    "go ${dir_to(m, m.shrine.x, m.shrine.y)} to shrine S, then [Loot] to heal."
+                                } else if hurt_hp(m) and !m.loot.used {
+                                    "go ${dir_to(m, m.loot.x, m.loot.y)} to cache $ for gear+heal, then push on."
+                                } else if hurt_hp(m) and !m.boon_used and m.profile.currency >= 20 {
+                                    "'boon' (20 meta) for +10 max HP/shield before pushing on."
+                                } else if m.floor >= max_spire_floor and !m.loot.used {
+                                    "go ${dir_to(m, m.loot.x, m.loot.y)} to cache $ for summit gear, then Sovereign (2,1)."
+                                } else if m.floor >= max_spire_floor and !m.shrine.used {
+                                    "go ${dir_to(m, m.shrine.x, m.shrine.y)} to shrine S, then Sovereign at (2,1)."
+                                } else if m.floor >= max_spire_floor {
+                                    "go ${dir_to(m, 2, 1)} to the Sovereign (2,1); [Guard] first for shield."
+                                } else if m.px == 2 and m.py > 2 {
+                                    "north to guard E at (2,2): it seals the stairs, so [Attack] it."
+                                } else if stairs_sealed(m) {
+                                    "go ${dir_to(m, 2, 2)} to guard E (2,2); slay it to unseal stairs >."
+                                } else {
+                                    "go ${dir_to(m, 2, 0)} toward stairs > (2,0), then [Ascend]."
+                                }
+                        }
+                }
+            _ =>
+                if low_hp(m) {
+                    "[Guard] for +shield/MP, then [Attack] or [Skill]."
+                } else if m.hero_hp.mana >= 10 and m.hero_hp.stamina >= 6 {
+                    "[Skill] (10 MP+6 STA) or [Attack] (3 STA); [Guard] recovers."
+                } else {
+                    "[Attack]; [Guard] restores shield and MP."
+                }
+        }
+    }
+
+# One-line DANGER warning in every non-records view (via status_header);
+# "none immediate" when nothing is urgent, so the line is never missing.
+danger_line : Model -> Str
+danger_line = |m|
+    if m.phase != "in_progress" {
+        "DANGER: run ended - [Next] new heir or [Reset] wipe lineage."
+    } else if low_hp(m) {
+        "DANGER: HP low ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} - [Guard], shrine S/loot $/bless G heal."
+    } else {
+        match m.mode {
+            BossBattle(fight) =>
+                match fight.telegraph {
+                    Charging(_) => "DANGER: Sovereign Judgment charging - [Guard] now!"
+                    None =>
+                        if fight.enraged {
+                            "DANGER: Sovereign ENRAGED - finish fast or [Guard]."
+                        } else {
+                            "DANGER: Sovereign fight - watch for Judgment telegraph."
+                        }
+                }
+            Explore =>
+                if m.floor < max_spire_floor and m.px == 2 and m.py == 0 and stairs_sealed(m) {
+                    "DANGER: stairs sealed by floor guard at (2,2) - slay it."
+                } else if m.floor >= max_spire_floor {
+                    "DANGER: F6 Sovereign at (2,1) - heal/loot before engaging."
+                } else {
+                    match find_adjacent_enemy(m.enemies, m.px, m.py) {
+                        Ok(_) => "DANGER: foe adjacent - [Attack], move away, or [Guard]."
+                        Err(_) =>
+                            if stairs_sealed(m) {
+                                "DANGER: guard E at (2,2) seals stairs > - loot/heal first if hurt."
+                            } else {
+                                "DANGER: none immediate - loot/heal, then push north."
+                            }
+                    }
+                }
+            _ =>
+                if hurt_hp(m) {
+                    "DANGER: HP under half in combat - [Guard] raises shield."
+                } else {
+                    "DANGER: in combat - foe counters each round; [Guard] recovers."
+                }
+        }
+    }
+
+# Declared button row(s): every bracket label is an accepted command token
+# (case-insensitive), and the row follows the current phase/mode.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "fallen" or m.phase == "won" {
+        "Buttons: [Next] [Heir] [Lineage] [Status] [Hint] [Help] [Reset]"
+    } else {
+        match m.mode {
+            Explore =>
+                if m.floor >= max_spire_floor {
+                    "Buttons: [North] [South] [East] [West] [Attack]\nButtons: [Loot] [Status] [Hint] [Help] [Reset]\nButtons: [Guard] [Skill] [Bless] [Duel] [Boon] [Lineage]"
+                } else {
+                    "Buttons: [North] [South] [East] [West] [Attack]\nButtons: [Loot] [Ascend] [Hint] [Help] [Reset]\nButtons: [Guard] [Skill] [Bless] [Duel] [Boon] [Lineage]"
+                }
+            BossBattle(_) => "Buttons: [Attack] [Guard] [Skill] [Hint] [Help] [Reset]"
+            _ => "Buttons: [Attack] [Guard] [Skill] [Flee] [Hint] [Help] [Reset]"
+        }
+    }
 
 status_header : Model -> Str
 status_header = |m| {
     t = find_trait(m.trait_id)
     r = find_relic(m.relic_id)
     h1 = "=== BLOODLINE ASCENT === Gen ${m.generation.to_str()} | F${m.floor.to_str()}/6 (${m.biome}) | Seed ${m.seed.to_str()}"
-    h2 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} SHD ${m.hero_hp.shield.to_str()} MP ${m.hero_hp.mana.to_str()}/${m.hero_hp.max_mana.to_str()} | LVL ${m.level.to_str()} XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()}"
+    h2 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} SHD ${m.hero_hp.shield.to_str()} MP ${m.hero_hp.mana.to_str()}/${m.hero_hp.max_mana.to_str()} STA ${m.hero_hp.stamina.to_str()}/${m.hero_hp.max_stamina.to_str()} | LVL ${m.level.to_str()} XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()}"
     h3 = "ATK ${hero_attack(m).to_str()} DEF ${hero_defense(m).to_str()} | ${t.name} | ${r.name} | Anc ${List.len(m.ancestors).to_str()}"
-    "${h1}\n${h2}\n${h3}"
+    "${h1}\n${h2}\n${h3}\n${goal_line(m)}\n${danger_line(m)}"
 }
 
 cell_glyph : Model, I64, I64 -> Str
@@ -1757,7 +2306,7 @@ view_main = |m| {
                 Str.join_with([
                     "--- COMBAT: ${e.name} ---",
                     "Foe HP ${e.hp.to_str()}/${e.max_hp.to_str()} | ATK ${e.attack.to_str()} DEF ${e.defense.to_str()}",
-                    "Actions: attack/a | guard/g | skill/k (10 MP)",
+                    "Actions: attack/a (3 STA) | guard/g | skill/k (10 MP+6 STA) | flee",
                 ], "\n")
             Err(_) => "Combat resolved."
         }
@@ -1765,7 +2314,7 @@ view_main = |m| {
             Str.join_with([
                 "--- ANCESTOR GHOST DUEL (#${att.to_str()}, R${duel.round.to_str()}/${duel.max_rounds.to_str()}) ---",
                 "Hero ${duel.challenger.health.hp.to_str()}/${duel.challenger.health.max_hp.to_str()} vs Echo ${duel.opponent.health.hp.to_str()}/${duel.opponent.health.max_hp.to_str()}",
-                "Actions: attack/a | guard/g | skill/k (10 MP)",
+                "Actions: attack/a (3 STA) | guard/g | skill/k (10 MP+6 STA) | flee",
             ], "\n")
         BossBattle(fight) => {
             p_name = match Combat.current_boss_phase(fight) {
@@ -1777,7 +2326,7 @@ view_main = |m| {
                 Charging(t) => "\nWARN: ${t.attack_name} in ${t.remaining_ticks.to_str()} tick(s)!"
                 None => ""
             }
-            "--- FLOOR 6 BOSS: SPIRE SOVEREIGN ---\nPhase: ${p_name}${enr} | HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()} (${Combat.boss_hp_pct(fight).to_str()}%)${tel}\nActions: attack/a | guard/g | skill/k (10 MP)"
+            "--- FLOOR 6 BOSS: SPIRE SOVEREIGN ---\nPhase: ${p_name}${enr} | HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()} (${Combat.boss_hp_pct(fight).to_str()}%)${tel}\nActions: attack/a (3 STA) | guard/g | skill/k (10 MP+6 STA)"
         }
         Explore => {
             grid = render_grid(m)
@@ -1790,7 +2339,7 @@ view_main = |m| {
             Str.join_with(List.concat(grid, side), "\n")
         }
     }
-    hint = "Cmd: n/s/e/w | a/g/k | loot/t | ascend/u | bless | duel | heir | help"
+    hint = "Cmd: n/s/e/w | a/g/k/flee | loot/t | ascend/u | bless/duel/boon | hint"
     "${header}\n${body}\n> ${m.notice}\n${hint}"
 }
 
@@ -1803,6 +2352,7 @@ view_inv = |m| {
         "Weapon : ${weapon_name(m)}",
         "Armor  : ${armor_name(m)}",
         "Relic  : ${r.name} (${r.summary})",
+        "Gear   : +${I64.to_str(Inventory.total_stats(m.inv).attack)} ATK +${I64.to_str(Inventory.total_stats(m.inv).defense)} DEF +${I64.to_str(Inventory.total_stats(m.inv).magic)} MAG +${I64.to_str(Inventory.total_stats(m.inv).max_hp)} HP",
         "Bag    : ${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, wt ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()}",
         "Type 'inv' to close.",
     ]
@@ -1891,15 +2441,21 @@ view_help : Model -> Str
 view_help = |m|
     Str.join_with([
         status_header(m),
-        "--- COMMANDS ---",
-        "  n/s/e/w | move <dir>      Move on 5x5 spire floor",
-        "  attack|a  guard|g  skill|k Combat (skill costs 10 MP)",
-        "  loot|t    ascend|u        Open cache/shrine; climb '>'",
-        "  bless     duel            Commune or duel ancestor ghost (G)",
-        "  heir <choice>             warden|duelist|mystic|1..N",
-        "  retry | newheir           Start next generation heir",
-        "  lineage | ghosts | overlay | graph | inv | legend | records",
-        "  seed <n> | reset | help   Deterministic seed & reset",
+        "--- COMMANDS (buttons like [Attack] work too) ---",
+        "  GOAL: slay each floor guard (seals stairs), climb F1-F6,",
+        "        slay Sovereign; heirs inherit trait+relic; grade by score",
+        "  n/s/e/w | north.. | move <dir>  Move on 5x5 spire floor",
+        "  attack|a (3 STA) guard|g (recover) skill|k (10 MP+6 STA)",
+        "  flee|run  loot|t|pray  ascend|u   Escape foe; cache/shrine; '>'",
+        "  bless|commune  duel|challenge   Ghost echo (G): heal or 1v1",
+        "  boon (20 meta, once/heir)         +10 max HP and shield",
+        "  hint|suggest   status|score|goal  Next-move tip; goal readout",
+        "  heir <choice>             warden|duelist|mystic|#1..N",
+        "  next|continue             After fall/win: new heir, lineage kept",
+        "  retry|newheir             Sacrifice heir, start next generation",
+        "  lineage|ghosts|overlay|graph|inv|legend|records",
+        "  reset                     Wipe lineage, keep seed+crest",
+        "  seed <n> | help           New seed (wipes) | toggle this help",
     ], "\n")
 
 # ---------------------------------------------------------------------------
@@ -1967,6 +2523,10 @@ records = |m| {
         "\"max_hp\":${m.hero_hp.max_hp.to_str()}",
         "\"kills\":${m.kills.to_str()}",
         "\"score\":${m.score.to_str()}",
+        "\"grade\":${JsonText.quote(grade_letter(m))}",
+        "\"heat_level\":${m.heat_level.to_str()}",
+        "\"goal\":${JsonText.quote(goal_line(m))}",
+        "\"hint\":${JsonText.quote(hint_text(m))}",
         "\"graph_records\":[${triples_json}]",
         "\"run_history\":${RunHistory.encode_ledger_json(m.ledger)}",
         "\"progression\":${Progression.encode_profile_json(m.profile)}",
@@ -1982,8 +2542,41 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| CommandLog.write("BA1", m.seed, m.command_log)
 
+# Strict restore: canonical seed/count, exact tape length, every token
+# already sanitised (lowercase, no :/;/newline, non-empty), and replaying
+# it must reproduce exactly the canonical form of each token -- so forged
+# tapes smuggling reset/seed/tick (which never tape) are rejected.
+# Legacy verbatim tokens ("[north]", "fight") replay via aliases and the
+# original token list is kept, so snapshot(restore(legacy)) == legacy.
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "BA1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| {
+    parts = Str.split_on(raw, ":")
+    tag = List.get(parts, 0) ?? ""
+    seed_str = List.get(parts, 1) ?? ""
+    count_str = List.get(parts, 2) ?? ""
+    tape = List.get(parts, 3) ?? ""
+    if List.len(parts) != 4 or tag != "BA1" {
+        init(0)
+    } else {
+        match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
+            (Ok(seed), Ok(count)) => {
+                cmds = if tape == "" { [] } else { Str.split_on(tape, ";") }
+                tokens_ok = List.all(cmds, |c| c != "" and sanitize_cmd(c) == c)
+                if seed >= 1000000 or count > max_command_log or count != List.len(cmds) or !tokens_ok {
+                    init(0)
+                } else {
+                    replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
+                    if replayed.seed == seed and replayed.command_log == List.map(cmds, |c| canonical_cmd(c)) {
+                        { ..replayed, command_log: cmds }
+                    } else {
+                        init(0)
+                    }
+                }
+            }
+            _ => init(0)
+        }
+    }
+}
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
@@ -2029,7 +2622,7 @@ climb_with_shrine_loot = |m| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit, Property & Integration Expect Tests (34 tests)
+# Unit, Property & Integration Expect Tests (57 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants for Gen 1 on Floor 1 with starter crest.
@@ -2340,11 +2933,357 @@ expect {
     s = init(0)
     l = layout(s, 80, 24)
     w = wants(s)
-    l == view(s) and !has_escape_byte(l) and Str.contains(w, "\"subscribe\":[]")
+    l == view(s) and !has_escape_byte(l) and w == "{}"
 }
 
 # 34. `reset` clears bloodline back to Gen 1 while keeping current seed.
 expect {
     s = play(init(21), ["n", "newheir", "n", "reset"])
     s.seed == 21 and s.generation == 1 and List.len(s.ancestors) == 0 and snapshot(s) == "BA1:21:0:"
+}
+
+# 35. Quarter-test regressions: post-win heir can refight boss (won/score/
+# max_floor reset, heat rises), ember locked pre-clear, retry farm closed.
+expect {
+    s0 = init(0)
+    locked = update(s0, 1, "heir ember")
+    locked.trait_id != "ember_will" and Str.contains(locked.notice, "sealed")
+}
+expect {
+    s0 = init(0)
+    farmed = play(s0, ["retry", "retry", "retry", "retry", "retry"])
+    farmed.profile.currency == s0.profile.currency
+}
+expect {
+    s0 = init(0)
+    f6 = play(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(s0))))), ["n", "n", "n"])
+    champ = { ..f6, level: 8, hero_hp: make_health(180, 60) }
+    won_run = play(champ, repeat_cmd("a", 8))
+    heir = update(won_run, 1, "retry")
+    won_run.won and !heir.won and heir.score == 0 and heir.max_floor == 1 and
+        heir.heat_level == 1 and heir.phase == "in_progress"
+}
+
+# 36. Bracket button labels are accepted tokens (case-insensitive), taped
+# in canonical form, and the combat button row is state-sensitive.
+expect {
+    s = play(init(0), ["[North]", "[north]", "[ATTACK]"])
+    h = update(s, 1, "[Help]")
+    r = update(s, 1, "[Reset]")
+    s.py == 2 and Str.contains(s.notice, "Hollow Sentry") and
+        snapshot(s) == "BA1:0:3:north;north;attack" and same_model(restore(snapshot(s)), s) and
+        h.inspect == "help" and Str.contains(view(h), "[Attack] [Guard] [Skill]") and
+        Str.contains(view(h), "GOAL:") and Str.contains(view(h), "Score") and
+        r.generation == 1 and snapshot(r) == "BA1:0:0:"
+}
+
+# 37. `next` after a fall starts the inheriting heir (lineage kept); `next`
+# mid-run and post-fall actions give feedback instead of silently acting.
+expect {
+    dead = update({ ..play(init(0), ["n", "n"]), hero_hp: { ..play(init(0), ["n", "n"]).hero_hp, hp: 1 } }, 1, "a")
+    nxt = update(dead, 1, "[Next]")
+    live = update(init(0), 1, "next")
+    blocked = play(dead, ["lineage", "attack"])
+    ghost_blocked = update(dead, 1, "ghosts bless")
+    dead.phase == "fallen" and Str.contains(view(dead), "[Next]") and
+        Str.contains(view(dead), "heir fell") and
+        nxt.generation == 2 and nxt.phase == "in_progress" and
+        List.len(nxt.ancestors) == 1 and nxt.trait_id != "firstborn" and
+        live.generation == 1 and List.len(live.ancestors) == 0 and
+        Str.contains(live.notice, "still live") and
+        blocked.inspect == "" and Str.contains(blocked.notice, "[Next]") and
+        ghost_blocked.phase == "fallen" and Str.contains(ghost_blocked.notice, "[Next]")
+}
+
+# 38. Completion path: `next` after slaying the Sovereign starts the
+# ascension heir with Ember Will + Sovereign Seal at raised heat.
+expect {
+    s0 = init(0)
+    f6 = play(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(s0))))), ["n", "n", "n"])
+    champ = { ..f6, level: 8, hero_hp: make_health(180, 60) }
+    won_run = play(champ, repeat_cmd("a", 8))
+    nxt = update(won_run, 1, "next")
+    won_run.phase == "won" and Str.contains(view(won_run), "GOAL: done") and
+        Str.contains(view(won_run), "[Next]") and
+        nxt.generation == 2 and nxt.phase == "in_progress" and !nxt.won and
+        nxt.trait_id == "ember_will" and nxt.relic_id == "sovereign_seal" and
+        nxt.heat_level == 1 and nxt.score == 0 and nxt.floor == 1
+}
+
+# 39. `hint` is state-sensitive (explore/combat/low-HP/fallen), empty input
+# answers with a recorded hint, and `status` reads out goal + score.
+expect {
+    combat = play(init(0), ["n", "n"])
+    low = { ..combat, hero_hp: { ..combat.hero_hp, hp: 1 } }
+    dead = update(low, 1, "a")
+    empty = update(init(0), 1, "")
+    status = update(init(0), 1, "status")
+    Str.contains(update(init(0), 1, "hint").notice, "north") and
+        Str.contains(update(combat, 1, "hint").notice, "[Skill]") and
+        Str.contains(update(low, 1, "hint").notice, "[Guard]") and
+        Str.contains(update(dead, 1, "hint").notice, "[Next]") and
+        Str.contains(empty.notice, "Hint:") and snapshot(empty) == "BA1:0:1:hint" and
+        same_model(restore(snapshot(empty)), empty) and
+        Str.contains(status.notice, "GOAL:") and Str.contains(status.notice, "Score 0")
+}
+
+# 40. Word aliases drive play; illegal/unknown input is visible feedback
+# (never hidden behind an inspect view) and replays from the tape.
+expect {
+    moved = play(init(0), ["up", "left"])
+    combat = play(init(0), ["n", "n"])
+    unknown = play(init(0), ["help", "frobnicate"])
+    moved.px == 1 and moved.py == 3 and
+        Str.contains(update(combat, 1, "fight").notice, "Hollow Sentry") and
+        Str.contains(update(combat, 1, "block").notice, "Guard raised") and
+        Str.contains(update(combat, 1, "cast").notice, "Heirloom Skill") and
+        Str.contains(update(init(0), 1, "take").notice, "Nothing to loot") and
+        Str.contains(update(init(0), 1, "climb").notice, "Reach the stairs") and
+        unknown.inspect == "" and Str.contains(unknown.notice, "Unknown") and
+        Str.contains(unknown.notice, "[Hint]") and same_model(restore(snapshot(unknown)), unknown)
+}
+
+# 41. Main view carries goal, live score, danger warnings, and the declared
+# explore button row, all within 78 columns.
+expect {
+    v0 = view(init(0))
+    combat_v = view(play(init(0), ["n", "n"]))
+    low_v = view({ ..init(0), hero_hp: { ..init(0).hero_hp, hp: 5 } })
+    f6_v = view({ ..init(0), floor: 6, max_floor: 6 })
+    help_v = view(update(init(0), 1, "help"))
+    Str.contains(v0, "GOAL: slay F1 guard") and Str.contains(v0, "Score 0") and
+        Str.contains(v0, "[North] [South] [East] [West] [Attack]") and
+        Str.contains(v0, "[Loot] [Ascend] [Hint] [Help] [Reset]") and
+        Str.contains(combat_v, "[Attack] [Guard] [Skill]") and
+        Str.contains(low_v, "DANGER: HP low") and
+        Str.contains(f6_v, "GOAL: slay Spire Sovereign") and
+        Str.contains(f6_v, "DANGER: F6 Sovereign") and
+        Str.contains(help_v, "next|continue") and
+        all_lines_within(v0, 78) and all_lines_within(combat_v, 78) and
+        all_lines_within(f6_v, 78) and all_lines_within(help_v, 78)
+}
+
+# 42. `heir` usage with no ancestors, `restart` guidance (no silent wipe),
+# and invalid `seed` feedback escaping the help view.
+expect {
+    heir = update(init(0), 1, "heir")
+    restarted = play(init(0), ["n", "restart"])
+    bad_seed = play(init(0), ["help", "seed nope"])
+    Str.contains(heir.notice, "warden") and !Str.contains(heir.notice, "1..0") and
+        restarted.generation == 1 and restarted.py == 3 and
+        Str.contains(restarted.notice, "[Reset]") and
+        Str.contains(restarted.notice, "[Next]") and
+        same_model(restore(snapshot(restarted)), restarted) and
+        bad_seed.inspect == "" and Str.contains(bad_seed.notice, "Usage:")
+}
+
+# 43. Records gain additive heat/goal/hint fields; legacy BA1 tapes (plain,
+# bracket-token, and formerly-unknown alias words) still restore.
+# Legacy restore is byte-identical while new play tapes canonically, so
+# the plain legacy tape cannot same_model the canonical play (same_model
+# compares snapshots: "n;n" vs "north;north"); compare state instead and
+# pin both snapshot spellings explicitly.
+expect {
+    r = records(play(init(42), ["n", "hint"]))
+    legacy = restore("BA1:0:2:n;n")
+    played = play(init(0), ["n", "n"])
+    bracket = restore("BA1:0:1:[north]")
+    alias = restore("BA1:0:1:fight")
+    Str.contains(r, "\"heat_level\":0") and Str.contains(r, "\"goal\":") and
+        Str.contains(r, "\"hint\":") and
+        snapshot(legacy) == "BA1:0:2:n;n" and
+        snapshot(played) == "BA1:0:2:north;north" and
+        records(legacy) == records(played) and view(legacy) == view(played) and
+        legacy.px == played.px and legacy.py == played.py and
+        legacy.phase == played.phase and legacy.score == played.score and
+        bracket.py == 3 and snapshot(bracket) == "BA1:0:1:[north]" and
+        alias.phase == "in_progress" and snapshot(alias) == "BA1:0:1:fight"
+}
+
+# 44. Legitimate win to completion (no stat cheats): full-clear climb with
+# shrine+loot each floor, then skill/attack the Sovereign down. Grade S.
+expect {
+    f6 = climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(init(0))))))
+    won_run = play(f6, ["n", "n", "n", "k", "k", "k", "a", "a"])
+    nxt = update(won_run, 1, "next")
+    f6.floor == 6 and won_run.phase == "won" and won_run.won and
+        won_run.score >= 900 and grade_letter(won_run) == "S" and
+        Str.contains(view(won_run), "Grade S") and
+        Str.contains(records(won_run), "\"grade\":\"S\"") and
+        nxt.generation == 2 and nxt.heat_level == 1 and
+        nxt.trait_id == "ember_will" and same_model(restore(snapshot(won_run)), won_run)
+}
+
+# 45. Legitimate lose to completion (no stat cheats): attack-only climb
+# with no shrine/loot/guard/skill falls to the Floor 4 guard; [Next] then
+# starts the inheriting heir and the tape replays.
+expect {
+    floor_seq = ["n", "n", "a", "a", "a", "a", "n", "n", "u"]
+    dead = play(play(play(play(init(0), floor_seq), floor_seq), floor_seq), ["n", "n", "a", "a"])
+    nxt = update(dead, 1, "[Next]")
+    dead.phase == "fallen" and dead.floor == 4 and dead.max_floor == 4 and
+        List.len(dead.ancestors) == 1 and Str.contains(view(dead), "Grade") and
+        nxt.generation == 2 and nxt.phase == "in_progress" and nxt.floor == 1 and
+        List.len(nxt.ancestors) == 1 and same_model(restore(snapshot(dead)), dead)
+}
+
+# 46. Stairs are sealed by the living floor guard (no sidestep climb);
+# flee escapes a foe at counter cost; stamina gates attacks and guard
+# recovers it, while explore guard only raises shield to 8.
+expect {
+    at_stairs = play(init(0), ["e", "n", "n", "n", "n", "w"])
+    sealed = update(at_stairs, 1, "ascend")
+    combat = play(init(0), ["n", "n"])
+    fled = update(combat, 1, "flee")
+    tired = { ..combat, hero_hp: { ..combat.hero_hp, stamina: 2 } }
+    exhausted = update(tired, 1, "a")
+    recovered = update(exhausted, 1, "guard")
+    prepped = play(init(0), ["guard", "guard", "guard"])
+    at_stairs.px == 2 and at_stairs.py == 0 and sealed.floor == 1 and
+        Str.contains(sealed.notice, "sealed") and
+        Str.contains(update(at_stairs, 1, "hint").notice, "sealed") and
+        fled.mode == Explore and Str.contains(fled.notice, "flee") and
+        Str.contains(exhausted.notice, "Exhausted") and
+        recovered.hero_hp.stamina > exhausted.hero_hp.stamina and
+        prepped.hero_hp.shield == 8
+}
+
+# 47. Every declared button label works verbatim in its phase, including
+# the explore Guard/Skill/Bless/Duel/Boon/Lineage row and combat [Flee];
+# boon spends meta once per heir and then refuses with feedback.
+expect {
+    explore = play(init(0), ["[Guard]", "[Skill]", "[Bless]", "[Duel]", "[Boon]", "[Lineage]"])
+    combat = play(init(0), ["n", "n", "[Flee]"])
+    rich = { ..init(0), profile: Progression.earn_currency(init(0).profile, 25) }
+    booned = update(rich, 1, "[Boon]")
+    again = update(booned, 1, "boon")
+    Str.contains(view(init(0)), "[Guard] [Skill] [Bless] [Duel] [Boon] [Lineage]") and
+        explore.inspect == "lineage" and combat.mode == Explore and
+        booned.boon_used and booned.hero_hp.max_hp == init(0).hero_hp.max_hp + 10 and
+        booned.profile.currency == 5 and Str.contains(again.notice, "already") and
+        Str.contains(update(init(0), 1, "boon").notice, "20 meta")
+}
+
+# 48. Input honesty: heir #1 spelling, heir 0 invalid, extra words never
+# silently act, reset/seed keep the chosen crest, stdio records toggles.
+expect {
+    dead = update({ ..play(init(0), ["n", "n"]), hero_hp: { ..play(init(0), ["n", "n"]).hero_hp, hp: 1 } }, 1, "a")
+    by_hash = update(dead, 1, "heir #1")
+    zero = update(dead, 1, "heir 0")
+    extra = play(init(0), ["attack now", "seed 5 junk"])
+    crest = play(init(0), ["heir duelist", "reset"])
+    reseeded = play(init(0), ["heir warden", "seed 77"])
+    rec_on = stdio_update(stdio_init(3), "records")
+    rec_off = stdio_update(rec_on, "records")
+    by_hash.generation == 2 and zero.generation == 1 and
+        Str.contains(zero.notice, "#1") and extra.seed == 0 and extra.kills == 0 and
+        Str.contains(extra.notice, "Too many words") and
+        crest.trait_id == "keen_edge" and crest.relic_id == "ember_shard" and
+        crest.generation == 1 and List.len(crest.ancestors) == 0 and
+        reseeded.seed == 77 and reseeded.trait_id == "iron_vow" and
+        rec_on.inspect == "records" and rec_off.inspect == "" and
+        same_model(restore(snapshot(extra)), extra)
+}
+
+# 49. Heat actually escalates foes; armor +HP raises max HP; only the
+# first ghost honored per run pays bless score (no ancestor-crowd farm).
+expect {
+    hot = build_floor(0, 1, 2)
+    cold = build_floor(0, 1, 0)
+    armored = play({ ..init(0), floor: 2, px: init(0).loot.x, py: 2 }, ["t"])
+    dead = update({ ..play(init(0), ["n", "n"]), hero_hp: { ..play(init(0), ["n", "n"]).hero_hp, hp: 1 } }, 1, "a")
+    gen2 = update(dead, 1, "retry")
+    at_spot = play(gen2, ["n", "n", "k", "a", "a"])
+    blessed = update(at_spot, 1, "bless")
+    crowd = { ..blessed, ancestors: List.append(blessed.ancestors, { attempt: 2, generation: 1, floor: 1, x: 2, y: 2, cause: "test", trait_id: "iron_vow", relic_id: "ward_pendant", max_hp: 32, attack: 12, defense: 4, speed: 10, resolved: Bool.False }) }
+    reblessed = update(crowd, 1, "bless")
+    match (List.get(hot.enemies, 0), List.get(cold.enemies, 0)) {
+        (Ok(h), Ok(c)) =>
+            h.hp > c.hp and h.attack > c.attack and h.defense > c.defense and
+                armored.hero_hp.max_hp > init(0).hero_hp.max_hp and
+                blessed.score == at_spot.score + 20 and
+                reblessed.score == blessed.score and
+                Str.contains(reblessed.notice, "no score")
+        _ => Bool.False
+    }
+}
+
+# 50. Verbatim Buttons:/GOAL:/DANGER: rows are state-aware in every
+# non-records view; F6 explore drops [Ascend], boss drops [Flee].
+expect {
+    v0 = view(init(0))
+    f6_v = view({ ..init(0), floor: 6, max_floor: 6 })
+    combat_v = view(play(init(0), ["n", "n"]))
+    help_v = view(update(init(0), 1, "help"))
+    Str.contains(v0, "Buttons: [North] [South] [East] [West] [Attack]") and
+        Str.contains(v0, "Buttons: [Loot] [Ascend] [Hint] [Help] [Reset]") and
+        Str.contains(v0, "GOAL:") and Str.contains(v0, "DANGER: guard E") and
+        Str.contains(f6_v, "Buttons: [Loot] [Status]") and !Str.contains(f6_v, "[Ascend]") and
+        Str.contains(combat_v, "Buttons: [Attack] [Guard] [Skill] [Flee]") and
+        Str.contains(combat_v, "DANGER:") and Str.contains(help_v, "DANGER:") and
+        Str.contains(help_v, "Buttons:") and all_lines_within(v0, 78) and
+        all_lines_within(f6_v, 78) and all_lines_within(combat_v, 78)
+}
+
+# 51. Aliases canonicalise before the tape; legacy verbatim tapes restore
+# byte-identical; forged reset/seed/tick/uppercase/empty tokens reject.
+expect {
+    aliased = play(init(0), ["[North]", "move n", "FIGHT", "heir #1"])
+    legacy = restore("BA1:0:2:[north];fight")
+    forged = ["BA1:0:1:reset", "BA1:0:1:tick", "BA1:0:1:seed 5", "BA1:0:1:N", "BA1:0:2:n;", "BA1:0:1: n"]
+    snapshot(aliased) == "BA1:0:4:north;north;attack;heir 1" and
+        same_model(restore(snapshot(aliased)), aliased) and
+        snapshot(legacy) == "BA1:0:2:[north];fight" and legacy.py == 3 and
+        List.all(forged, |raw| same_model(restore(raw), init(0))) and
+        Str.contains(update(init(0), 1, "ghosts foo").notice, "Usage: ghosts")
+}
+
+# 52. Ghost meta farm closed: honored ghosts stay honored across heirs,
+# so sacrifice/bless loops pay score/meta only for the first honor ever.
+expect {
+    gen2 = update(init(0), 1, "retry")
+    blessed = update(gen2, 1, "bless")
+    gen3 = update(blessed, 1, "retry")
+    reblessed = update(gen3, 1, "bless")
+    blessed.score == 20 and blessed.profile.currency == 5 and
+        gen3.generation == 3 and reblessed.score == 0 and
+        reblessed.profile.currency == 5 and
+        Str.contains(reblessed.notice, "no score")
+}
+
+# 53. Guard cannot farm MP/shield in explore or stack shield in combat;
+# early heir swap is setup-only (no free heal/score-keeping crest swap).
+expect {
+    drained = { ..init(0), hero_hp: { ..init(0).hero_hp, mana: 10 } }
+    guarded = play(drained, ["guard", "guard", "guard"])
+    combat = play(init(0), ["n", "n"])
+    swapped = update(combat, 1, "heir warden")
+    guarded.hero_hp.mana == 10 and guarded.hero_hp.shield == 8 and
+        update(combat, 1, "guard").hero_hp.shield <= 8 and
+        swapped.generation == 2 and swapped.phase == "in_progress"
+}
+
+# 54. Button-label-only win to completion: every input is a declared
+# [Label] token; full-clear climb, Sovereign slain, grade S, tape replays.
+expect {
+    floor_btns = ["[North]", "[North]", "[Skill]", "[Attack]", "[Attack]", "[Attack]", "[Attack]", "[West]", "[Attack]", "[Attack]", "[Attack]", "[Attack]", "[West]", "[Loot]", "[East]", "[East]", "[East]", "[Attack]", "[Attack]", "[Attack]", "[Attack]", "[East]", "[Loot]", "[West]", "[West]", "[North]", "[North]", "[Ascend]"]
+    f6 = play(play(play(play(play(init(0), floor_btns), floor_btns), floor_btns), floor_btns), floor_btns)
+    won_run = play(f6, ["[North]", "[North]", "[North]", "[Skill]", "[Skill]", "[Skill]", "[Attack]", "[Attack]"])
+    f6.floor == 6 and won_run.phase == "won" and won_run.won and
+        grade_letter(won_run) == "S" and Str.contains(view(won_run), "GOAL: done") and
+        Str.contains(view(won_run), "Buttons: [Next]") and
+        same_model(restore(snapshot(won_run)), won_run)
+}
+
+# 55. Button-label-only lose to completion: attack-only climb falls to
+# the Floor 4 guard; [Next] starts the inheriting heir, tape replays.
+expect {
+    floor_btns = ["[North]", "[North]", "[Attack]", "[Attack]", "[Attack]", "[Attack]", "[North]", "[North]", "[Ascend]"]
+    dead = play(play(play(play(init(0), floor_btns), floor_btns), floor_btns), ["[North]", "[North]", "[Attack]", "[Attack]"])
+    nxt = update(dead, 1, "[Next]")
+    dead.phase == "fallen" and dead.floor == 4 and
+        Str.contains(view(dead), "GOAL: heir fell") and
+        Str.contains(view(dead), "DANGER: run ended") and
+        nxt.generation == 2 and nxt.phase == "in_progress" and
+        same_model(restore(snapshot(dead)), dead)
 }

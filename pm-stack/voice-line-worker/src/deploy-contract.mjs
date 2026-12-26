@@ -151,6 +151,24 @@ export function validatePromotionInputs({ versionId, sourceSha, uploadRunId, upl
   if (expectedCurrentVersionId && !uuid.test(expectedCurrentVersionId)) throw new Error("expected_current_version_id must be a Cloudflare Version UUID");
 }
 
+// Name the failure class for the environment guard (#28813): a 404 is
+// the live failure -- the protected environment does not exist, which
+// only a repo admin can fix, and the guard must never create it
+// implicitly by attaching the job. 401/403 is an auth finding, not a
+// missing environment. Anything else stays a named HTTP failure.
+export function environmentLookupError(environment, status) {
+  if (status === 404) {
+    return `Voice Line environment "${environment}" does not exist (HTTP 404): `
+      + "a repo admin must create it under Settings > Environments with the required "
+      + "reviewer and main-only branch policy; this guard never creates it implicitly";
+  }
+  if (status === 401 || status === 403) {
+    return `Voice Line environment "${environment}" lookup was refused (HTTP ${status}): `
+      + "the read token lacks access to environment protection rules";
+  }
+  return `Voice Line environment "${environment}" protection is unavailable (HTTP ${status})`;
+}
+
 export function validateEnvironment(environment, structure, policies) {
   if (!(environment === uploadEnvironment || environment === promotionEnvironment)
     || structure?.name !== environment || !Number.isSafeInteger(structure.id) || structure.id <= 0

@@ -21,9 +21,9 @@ const room = (x,y) => plans.find(p=>x>=p.left && (x<p.right || (p.right===3072 &
 const exterior = {left:-1460,top:220,right:3072,bottom:5336}
 function bounds(x,y) {
   const name = room(x,y)
-  if(name==='Arcade'||name==='Den') return plans.find(p=>p.name===name)
   if(name==='Backroom') return {...plans[1],top:y<780?220:780}
-  return exterior
+  const plan = plans.find(p=>p.name===name)
+  return plan ? {...plan} : {...exterior}
 }
 
 const base = {
@@ -41,11 +41,20 @@ export function floor(api) {
   }
   const dynamic=(o,when)=>Object.defineProperty(o,'solid',{enumerable:true,get:when})
   function wall(x,y,u,v) {
-    return place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
+    const vertical=x===u&&y!==v
+    const w=Math.abs(x-u)||20,h=Math.abs(y-v)||20,cy=(y+v)/2
+    // Vertical walls sort at their north edge so characters along the whole span stay unoccluded.
+    // Horizontal walls sort at the top of their 54px cutaway extrusion (preserving fridge paintY=1841 > 1786).
+    const paintY=vertical?cy-h/2:cy-54
+    return place('wall',(x+u)/2,cy,w,h,'',{paintY,vertical})
   }
   function shutter(key,x,y,w,h) {
     const door=place('shutter',x,y,w,h,'',{key})
     dynamic(door,()=>api.read?.(key,false)??false)
+    Object.defineProperty(door,'paintY',{
+      enumerable:true,
+      get:()=>!door.solid?-1e9:(door.h>door.w?door.y-door.h/2:door.y-54)
+    })
     // A closed service door is its own control. Once open, let taps walk
     // through it and leave closing to the existing occupancy timer.
     if(key==='breakroom'){
@@ -69,7 +78,7 @@ export function floor(api) {
   const corridorWall=wall(72,220,72,780); corridorWall.backroomOnly=true
   const backroomCeilingWall=wall(72,780,840,780); backroomCeilingWall.backroomOnly=true
   wall(840,220,840,274)
-  place('locked',840,310,20,72,'Locked')
+  place('locked',840,310,20,72,'Locked',{paintY:274})
   wall(840,346,840,1840)
   wall(-1460,1840,-1180,1840)
   const atriumWall=wall(-348,1840,840,1840)
@@ -79,11 +88,13 @@ export function floor(api) {
   wall(-1460,3792,840,3792)
   shutter('den',1956,1300,2232,20)
   place('button',884,1340,32,24,'Shutter',{key:'den'})
-  for(const x of [-1090,-480,240,1140,1630,2130,2630]) place('window',x,5306,230,20)
+  for(const x of [-1090,-480,240,1140,1630,2130,2630]) place('window',x,5306,230,20,'',{paintY:5283})
   for(const [x,y] of [[1450,259],[3001,3000],[3001,4710],[2480,259]]) place('fire',x,y,122,58)
 
   const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,facing:'s',...extra})
-  const couch=(x,y,tone,facing='s')=>[-46,0,46].forEach(d=>seat(x+d,y,tone,{facing}))
+  const couch=(x,y,tone,facing='s')=>(facing==='e'||facing==='w'
+    ?[-38,0,38].forEach(d=>seat(x,y+d,tone,{facing}))
+    :[-46,0,46].forEach(d=>seat(x+d,y,tone,{facing})))
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
     couch(x,y-84,tone,'s')
@@ -163,7 +174,7 @@ export function floor(api) {
   for(const [x,y] of [[2050,830],[2860,802]]) lounge(x,y,'plum')
   for(const y of [550,910,2480,3780,4250,5090]) {
     couch(y<1300?1120:2850,y,'teal',y<1300?'e':'w')
-    plant(y<1300?1240:2730,y)
+    plant(y<1300?1120:2850,y-84)
   }
   for(const x of [1210,1700,2190]) couch(x,5120,'wine','n')
   for(const x of [2130,2320,2510]) seat(x,370,'plum',{facing:'s'})
@@ -176,6 +187,10 @@ export function floor(api) {
       const gateLabel=side==='w'?'West gate':side==='s'?'South gate':side==='e'?'East gate':'Gate'
       const o=place(side?'gate':'rail',(x1+x2)/2,(y1+y2)/2,Math.abs(x1-x2)||10,Math.abs(y1-y2)||10,side?gateLabel:'',{key,gateKey})
       dynamic(o,()=>api.read(gateKey,true)&&(!side||api.read(key,true)))
+      Object.defineProperty(o,'paintY',{
+        enumerable:true,
+        get:()=>!o.solid?-1e9:(o.h>o.w?o.y-o.h/2:o.y-26)
+      })
     }
     for(const edge of [l,r]) {
       place('net',edge+(edge===l?-22:22),y,43,136,'',{solid:false})
@@ -194,14 +209,16 @@ export function floor(api) {
   })
 
   // Paint seamless exterior void across the entire Backroom wing and northern
-  // pocket when viewed from the hotel, then repaint the raised Atrium wall.
-  function coverInterior(c,x,y,w,h,alpha){
+  // pocket when viewed from the hotel. Callers in the live render loop pass
+  // { repaintAtrium: false, stopAtAtriumRim: true } so atriumWall never
+  // overpaints actors standing south of y=1840.
+  function coverInterior(c,x,y,w,h,alpha,opts={}){
     c.save()
     c.globalAlpha=alpha
     c.fillStyle='#130e22'
-    c.fillRect(-62,154,892,1676)
+    c.fillRect(-62,154,892,opts?.stopAtAtriumRim?1620:1676)
     c.restore()
-    paint(c,atriumWall)
+    if(opts?.repaintAtrium!==false) paint(c,atriumWall)
   }
 
   function draw(c,x,y,w,h,opts={}) {
@@ -291,7 +308,7 @@ export function floor(api) {
   }
 
   let lastTable,table
-  function paint(c,o) {
+  function paint(c,o,opts={}) {
     const {x,y,kind}=o,w=o.topW??o.w,h=o.topH??o.h
     const a=-w/2,b=-h/2
     if(kind==='cabinet'&&o.game) return api.cabinet(c,o)
@@ -323,10 +340,11 @@ export function floor(api) {
         rect(i,b+h-e+5,3,e-9,'#ffe19647')
       }
     }
-    if(kind!=='wall'&&kind!=='shutter'&&kind!=='net'&&o.solid)rect(a+5,b+5,w,h,'#09081963')
+    const chairLayer=kind==='chair'?(opts?.layer||''):''
+    if(chairLayer!=='backrest'&&kind!=='wall'&&kind!=='shutter'&&kind!=='net'&&o.solid)rect(a+5,b+5,w,h,'#09081963')
     switch(kind) {
       case 'wall': {
-        if(w<h)block(a,b,w,h,23,p.stone,p.dark,p.metal)
+        if(o.vertical??(w<h))block(a,b,w,h,23,p.stone,p.dark,p.metal)
         else {
           const ml=x-w/2<=-1460||x-w/2===840?10:0,mr=x+w/2>=3072||x+w/2===-72?10:0
           const mw=Math.max(0,w-ml-mr)
@@ -391,10 +409,14 @@ export function floor(api) {
         const rim=p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose']
         const facing=o.facing||'s'
         if(facing==='n'){
-          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
-          block(a,b+h-7,w,11,33,color,color,rim)
-          rect(a+5,b+h-11,w-10,4,'#0002')
-          rect(a+5,b+h-30,w-10,12,'#ffedcf27')
+          if(chairLayer!=='backrest'){
+            block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          }
+          if(chairLayer!=='base'){
+            block(a,b+h-7,w,11,33,color,color,rim)
+            rect(a+5,b+h-11,w-10,4,'#0002')
+            rect(a+5,b+h-30,w-10,12,'#ffedcf27')
+          }
         }else if(facing==='e'){
           block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
           block(a-2,b,11,h,33,color,color,rim)

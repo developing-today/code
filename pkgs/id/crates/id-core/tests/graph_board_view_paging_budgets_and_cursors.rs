@@ -55,7 +55,7 @@ fn board_page_respects_depth_and_node_budgets_and_rejects_bad_or_stale_cursors()
         project_board_page(&board, &topics, &comments, &HashSet::new(), budgets, None).unwrap();
     assert_eq!(p1.visited_nodes, 1);
     assert!(p1.view.topics[0].children[0].folded);
-    let cursor = p1.next_cursor.clone().unwrap();
+    let cursor = p1.next_cursor.unwrap();
 
     // Resume page 2 -> comment 23, end of stream.
     let p2 = project_board_page(

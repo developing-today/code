@@ -42,8 +42,9 @@ try {
   await page.evaluate(async()=>{
     const m=await import("/try/store/device-id.mjs");
     m.rememberSignOut(false);
-    for(const path of ["/try/player/?peer=other","/try/store/?android=abc","/try/store/?account=1","/try/player/?cabinet=1"])
+    for(const path of ["/try/player/?peer=other","/try/store/?android=abc","/try/player/?cabinet=1"])
       if(m.automaticRoute(new URL(path,location.href)))throw Error(path);
+    if(!m.automaticRoute(new URL("/try/store/?account=1",location.href)))throw Error("/try/store/?account=1");
   });
   console.log("PASS: verified device ID, public forum post, session renewal, logout and route isolation");
 } finally {await browser?.close();await mf.dispose()}

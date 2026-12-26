@@ -7,9 +7,14 @@ from tcp_wsopt_tsopt_check import evaluate, required_shift  # noqa: E402
 
 
 def ev(**kw):
-    base = {"bandwidth_mbps": 1000, "rtt_ms": 80, "local_wscale": 9,
-            "remote_wscale": 9, "local_timestamps": True,
-            "remote_timestamps": True}
+    base = {
+        "bandwidth_mbps": 1000,
+        "rtt_ms": 80,
+        "local_wscale": 9,
+        "remote_wscale": 9,
+        "local_timestamps": True,
+        "remote_timestamps": True,
+    }
     base.update(kw)
     return evaluate(**base)
 
@@ -35,8 +40,7 @@ class TestWSopt(unittest.TestCase):
         self.assertIn("wscale-not-negotiated", codes(r))
 
     def test_undersized_shift_flagged(self):
-        self.assertIn("wscale-undersized",
-                      codes(ev(local_wscale=2, remote_wscale=2)))
+        self.assertIn("wscale-undersized", codes(ev(local_wscale=2, remote_wscale=2)))
 
     def test_shift_out_of_range(self):
         self.assertIn("wscale-out-of-range", codes(ev(local_wscale=15)))
@@ -47,8 +51,7 @@ class TestWSopt(unittest.TestCase):
         self.assertIn("tsopt-asymmetric", codes(r))
 
     def test_small_bdp_needs_no_scaling(self):
-        r = ev(bandwidth_mbps=10, rtt_ms=5, local_wscale=None,
-               remote_wscale=None)
+        r = ev(bandwidth_mbps=10, rtt_ms=5, local_wscale=None, remote_wscale=None)
         self.assertTrue(r["fills_pipe"])
         self.assertNotIn("wscale-not-negotiated", codes(r))
 

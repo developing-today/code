@@ -132,7 +132,11 @@ browser approval in both the hosted store and a live discussion.
   validated view, returns to `"connected"` with a resumed notice on
   success, and surfaces `"relay dropped and 3 reconnect attempts failed"`
   if the budget is spent; host refusals and contract violations still end
-  the session immediately. The APK requests Android's
+  the session immediately. The rejoin presents the last applied event as
+  `after`, with the last view's resume token, so the host replays only what
+  the drop missed and the chat panel and an open form carry on (#31398). A
+  host that no longer has that history answers with a fresh snapshot, and the
+  app starts afresh. The APK requests Android's
   `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
   with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
   `VpnService`.
@@ -194,7 +198,10 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 
 - **Host address:** an Iroh endpoint ID, `node-id@ip:port` for a direct socket,
   or a serialized Iroh `EndpointAddr` for other direct transport addresses.
-- **World:** optional world name; blank uses the host default.
+- **World:** optional world name; blank uses the host default. "Find worlds"
+  lists the host's public world directory (#32081, `directory.rs`): each world
+  with its default mark and whether it is asleep, open or how many are present.
+  A tap fills the name. Listing needs no capability and opens no world.
 - **Join capability:** supplied by the operator for this session; it is not
   saved by the app.
 
@@ -218,9 +225,77 @@ lines, each named by the participant's display name from the join's snapshot
 multi-line or over-2048-byte line stays on the phone with its reason, and a
 line the host rate-limits shows as a refusal while the session stays connected.
 
+The Records button lists the world's records, the structured state its program
+projects, as `key = value` lines in key order (#30665, `records.rs`). The box
+beside it narrows the list to keys that start with a prefix, and More asks for
+the next page when the host has one. Values that are not text show as compact
+JSON. A failed records fetch shows its reason and the session stays connected,
+and so does any refusal the host marks retryable.
+
+The Documents button lists the world's public text documents (`.md`,
+`.markdown`, `.txt`) as one button per name, and its own box narrows the list to
+names that start with a prefix (#30953, `documents.rs`). Tapping a name opens
+the document's text below the list, and More asks for the next page of names. A
+missing or unreadable document shows the host's reason, such as "document not
+found", and the session stays connected.
+
+The "Let this world nudge me" switch, off for every new session, lets the world
+send `client.notify` re-sync hints, the phone's first capability provider
+(#31492, `provider.rs`). While it is on, the bridge offers the provider after
+each join and answers the host's requests the way the native shell does: a hint
+may name a world head and nothing else, at most 30 a minute. An accepted hint
+shows as a notice while the app is open. It never becomes a system
+notification, a background wake or a push, and turning the switch off withdraws
+the offer at once.
+
+The "Let this world read files from a folder I pick" switch, also off for every
+new session, opens the system folder picker and then lets the world read files
+from that folder with `client.file.read` (#32203, `file_read.rs`). A line under
+it says that what the world reads becomes part of its history. The bridge checks
+each path as the native shell does (relative, no `..`, no root) and hands the app
+its names; the app looks each name up among the picked folder's children, so no
+path can leave the folder. A file over 32 KiB, a folder, or a missing file is
+refused with the native shell's codes, one read is open at a time, and turning
+the switch off withdraws the offer and refuses any read still open. The folder
+is kept in memory for the session only.
+
+The bridge joins with `screen_patches`, so after the first full screen the host
+can send each change as the cells that changed (#31584). The bridge applies the
+patch to the screen it holds, with the same id-core code the host diffs with, and
+the app draws the whole screen as before. A patch that does not fit the held
+screen is never guessed at: the bridge rejoins and gets a full screen. The join
+also offers `screen_msgpack` and `screen_compress` (#32055), so a patch travels
+as a binary MessagePack frame, DEFLATE-compressed when that is smaller still,
+rather than JSON text. The bridge decodes it with id-core's `screen_codec`, and
+a frame that does not decode is handled like a patch that does not fit.
+
+The join also carries the phone's `device_input` (#32177): a keyboard for text,
+touch for pointing, any key byte, and no rotary encoder. When a world presents a
+form while it handles the phone's input, the host checks the form's fields
+against these inputs rather than its own, so a host with no text entry of its own
+can still ask the phone for a name or a date.
+
+"Share this world for a day" asks the world for a capability for a friend,
+named for them, to watch, to play, or to play and chat (#32141, `share.rs`). The
+world mints it from the session's own, so it can do no more, and only a session
+that may delegate can share; any other gets a notice and stays joined. The app
+opens the Android share sheet with the host, the world and the new capability,
+and keeps none of it.
+
+"Put a small file into this world" opens the system file picker and stores the
+chosen file, 4 KiB at most, in the joined world's private blob store (#32029,
+`blobs.rs`). The bridge sends the file's Iroh content hash with its bytes; the
+host checks the hash, applies the world's `blob.put` capability and limits, and
+answers with the hash and size it stored, shown under the button. A larger file
+is refused on the phone, and a world that does not grant `blob.put` refuses
+with a notice while the session goes on.
+
 The native session
 continues while the activity is open and stops when the user disconnects or
-leaves the activity.
+leaves the activity. Turning the phone, or any other configuration change that
+recreates the activity, keeps the session: the new activity takes it up and
+redraws from its snapshot, and the nudge switch keeps its setting. So does
+the system file picker while it is in front.
 
 ## Scheduled release & nightly CI
 

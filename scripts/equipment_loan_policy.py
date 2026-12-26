@@ -7,6 +7,7 @@ before a second holder is assigned, CSV export omits private borrower
 fields unless separately requested, and the public glance card shows
 availability only. Host wiring (web/terminal presenters) stays on #22588.
 """
+
 from __future__ import annotations
 
 import csv
@@ -38,23 +39,44 @@ class LoanDesk:
         self.items[item_id] = name
         self.versions[item_id] = 0
 
-    def checkout(self, item_id, borrower, due, event_id, via="typed",
-                 authorized=False, base_version=None):
+    def checkout(
+        self,
+        item_id,
+        borrower,
+        due,
+        event_id,
+        via="typed",
+        authorized=False,
+        base_version=None,
+    ):
         if via not in IDENTIFY_VIA:
             return {"ok": False, "refusal": "unknown-identification"}
         if not authorized:
             # A tag/scan identifies; it cannot grant authority.
             return {"ok": False, "refusal": "tag-grants-no-authority"}
         if event_id in self.seen_events:
-            return {"ok": True, "duplicate": True, "outcome": self.seen_events[event_id]}
+            return {
+                "ok": True,
+                "duplicate": True,
+                "outcome": self.seen_events[event_id],
+            }
         if item_id not in self.items:
             return {"ok": False, "refusal": "unknown-item"}
         if base_version is not None and base_version != self.versions[item_id]:
-            return {"ok": False, "refusal": "offline-conflict",
-                    "holder": self.loans[item_id].borrower if item_id in self.loans else None}
+            return {
+                "ok": False,
+                "refusal": "offline-conflict",
+                "holder": self.loans[item_id].borrower
+                if item_id in self.loans
+                else None,
+            }
         active = self.loans.get(item_id)
         if active and not active.returned:
-            return {"ok": False, "refusal": "already-on-loan", "holder": active.borrower}
+            return {
+                "ok": False,
+                "refusal": "already-on-loan",
+                "holder": active.borrower,
+            }
         self.loans[item_id] = Loan(item_id, borrower, due, event_id)
         self.versions[item_id] += 1
         self.seen_events[event_id] = f"loan:{item_id}:{borrower}"
@@ -64,7 +86,11 @@ class LoanDesk:
         if not authorized:
             return {"ok": False, "refusal": "tag-grants-no-authority"}
         if event_id in self.seen_events:
-            return {"ok": True, "duplicate": True, "outcome": self.seen_events[event_id]}
+            return {
+                "ok": True,
+                "duplicate": True,
+                "outcome": self.seen_events[event_id],
+            }
         loan = self.loans.get(item_id)
         if loan is None or loan.returned:
             return {"ok": False, "refusal": "not-on-loan"}
@@ -74,34 +100,51 @@ class LoanDesk:
         return {"ok": True, "duplicate": False, "version": self.versions[item_id]}
 
     def public_glance(self):
-        return [{"item": i, "name": n,
-                 "available": not (i in self.loans and not self.loans[i].returned)}
-                for i, n in sorted(self.items.items())]
+        return [
+            {
+                "item": i,
+                "name": n,
+                "available": not (i in self.loans and not self.loans[i].returned),
+            }
+            for i, n in sorted(self.items.items())
+        ]
 
     def export_csv(self, include_private=False):
         out = io.StringIO()
-        cols = ["item", "name", "available", "due"] + (["borrower"] if include_private else [])
+        cols = ["item", "name", "available", "due"] + (
+            ["borrower"] if include_private else []
+        )
         w = csv.DictWriter(out, fieldnames=cols)
         w.writeheader()
         for item_id, name in sorted(self.items.items()):
             loan = self.loans.get(item_id)
             active = loan is not None and not loan.returned
-            row = {"item": item_id, "name": name, "available": not active,
-                   "due": loan.due if active else ""}
+            row = {
+                "item": item_id,
+                "name": name,
+                "available": not active,
+                "due": loan.due if active else "",
+            }
             if include_private:
                 row["borrower"] = loan.borrower if active else ""
             w.writerow(row)
         return out.getvalue()
 
     def snapshot(self):
-        return {"items": dict(self.items), "versions": dict(self.versions),
-                "seen_events": dict(self.seen_events),
-                "loans": {k: vars(v) for k, v in self.loans.items()}}
+        return {
+            "items": dict(self.items),
+            "versions": dict(self.versions),
+            "seen_events": dict(self.seen_events),
+            "loans": {k: vars(v) for k, v in self.loans.items()},
+        }
 
     @classmethod
     def restore(cls, snap):
-        desk = cls(items=dict(snap["items"]), versions=dict(snap["versions"]),
-                   seen_events=dict(snap["seen_events"]))
+        desk = cls(
+            items=dict(snap["items"]),
+            versions=dict(snap["versions"]),
+            seen_events=dict(snap["seen_events"]),
+        )
         desk.loans = {k: Loan(**v) for k, v in snap["loans"].items()}
         return desk
 
@@ -110,10 +153,12 @@ def _self_check():
     d = LoanDesk()
     d.add_item("DRILL-01", "Drill")
     assert d.checkout("DRILL-01", "alice", "2026-12-28", "e1", via="qr")["refusal"]
-    assert d.checkout("DRILL-01", "alice", "2026-12-28", "e1", via="qr",
-                      authorized=True)["ok"]
-    assert d.checkout("DRILL-01", "alice", "2026-12-28", "e1", via="typed",
-                      authorized=True)["duplicate"]
+    assert d.checkout(
+        "DRILL-01", "alice", "2026-12-28", "e1", via="qr", authorized=True
+    )["ok"]
+    assert d.checkout(
+        "DRILL-01", "alice", "2026-12-28", "e1", via="typed", authorized=True
+    )["duplicate"]
     print("equipment_loan_policy self-check ok")
 
 

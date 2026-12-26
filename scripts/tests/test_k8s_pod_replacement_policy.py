@@ -10,8 +10,11 @@ def job(policy=None, gpu=False, kueue=False, **spec):
     container = {"name": "main", "resources": {}}
     if gpu:
         container["resources"] = {"limits": {"nvidia.com/gpu": 2}}
-    manifest = {"kind": "Job", "metadata": {"name": "train"},
-                "spec": {"template": {"spec": {"containers": [container]}}}}
+    manifest = {
+        "kind": "Job",
+        "metadata": {"name": "train"},
+        "spec": {"template": {"spec": {"containers": [container]}}},
+    }
     if policy:
         manifest["spec"]["podReplacementPolicy"] = policy
     if kueue:
@@ -28,8 +31,7 @@ class PodReplacementPolicyTest(unittest.TestCase):
         self.assertEqual(k.audit_job(job(policy="Failed", gpu=True)), [])
 
     def test_gpu_job_terminating_or_failed_flagged(self):
-        self.assertTrue(k.audit_job(
-            job(policy="TerminatingOrFailed", gpu=True)))
+        self.assertTrue(k.audit_job(job(policy="TerminatingOrFailed", gpu=True)))
 
     def test_kueue_job_flagged(self):
         findings = k.audit_job(job(kueue=True))

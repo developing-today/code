@@ -11,6 +11,12 @@ import java.nio.file.Paths;
 import static org.junit.Assert.*;
 
 public final class CatalogCopyAndNavTest {
+    // Files.readString is Java 11; the Android unit-test compile
+    // classpath does not provide it (#30751, run 51651446385).
+    private static String readSource(Path path) throws Exception {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+    }
+
     @Test public void launchOptionsHintReflectsCloudflareSyncAndLocalOfflineCache() throws Exception {
         JSONObject item = new JSONObject()
                 .put("id", "chess")
@@ -33,7 +39,7 @@ public final class CatalogCopyAndNavTest {
         if (!Files.isRegularFile(path)) {
             path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/LaunchpadActivity.java");
         }
-        String source = Files.readString(path, StandardCharsets.UTF_8);
+        String source = readSource(path);
         assertTrue("LaunchpadActivity bottom nav must wrap in HorizontalScrollView",
                 source.contains("HorizontalScrollView navScroll = new HorizontalScrollView(this);")
                         && source.contains("navScroll.setHorizontalFadingEdgeEnabled(true);")
@@ -60,7 +66,7 @@ public final class CatalogCopyAndNavTest {
         if (!Files.isRegularFile(path)) {
             path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/PlayerActivity.java");
         }
-        String source = Files.readString(path, StandardCharsets.UTF_8);
+        String source = readSource(path);
         assertTrue("PlayerActivity must hide .shelf-download offline",
                 source.contains(".shelf-download,#offline"));
         assertTrue("PlayerActivity CSP must allow connect-src 'self' blob:",
@@ -78,7 +84,7 @@ public final class CatalogCopyAndNavTest {
         if (!Files.isRegularFile(path)) {
             path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/HostedActivity.java");
         }
-        String source = Files.readString(path, StandardCharsets.UTF_8);
+        String source = readSource(path);
         assertFalse("HostedActivity must not show external browser download prompt",
                 source.contains("Download in your browser?"));
         assertFalse("HostedActivity must not show misleading 'Saving inside Launchpad…' toast",
@@ -102,7 +108,7 @@ public final class CatalogCopyAndNavTest {
         if (!Files.isRegularFile(path)) {
             path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/AppDownloads.java");
         }
-        String source = Files.readString(path, StandardCharsets.UTF_8);
+        String source = readSource(path);
         assertTrue("AppDownloads must expose downloadUrl and saveBase64 on window.idNativeDownload",
                 source.contains("window.idNativeDownload = { saveBlob, saveDataUrl, saveUrl, downloadUrl, saveBase64 };"));
         int start = source.indexOf("private static final String JS_SHIM_TEMPLATE =");

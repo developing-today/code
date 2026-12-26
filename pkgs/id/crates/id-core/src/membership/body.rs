@@ -432,7 +432,7 @@ mod tests {
         for action in every_kind() {
             let body = encode_body(&action).unwrap();
             assert!(body.starts_with(CLAIM), "the claim opens every body");
-            assert_eq!(decode_body(&body).unwrap(), Some(action.clone()));
+            assert_eq!(decode_body(&body).unwrap(), Some(action));
             // Canonical: encoding the decoded action gives the same bytes.
             let decoded = decode_body(&body).unwrap().unwrap();
             assert_eq!(encode_body(&decoded).unwrap(), body);

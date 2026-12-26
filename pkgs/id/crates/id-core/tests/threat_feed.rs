@@ -203,7 +203,7 @@ fn a_genesis_must_be_signed_by_the_pinned_key() {
         FeedState::subscribe(&genesis, key(2).verifying_key().to_bytes(), Caps::default()).err(),
         Some(FeedError::KeyMismatch)
     );
-    let mut newer = genesis.clone();
+    let mut newer = genesis;
     newer.body.protocol = 2;
     assert_eq!(
         FeedState::subscribe(&newer, key(1).verifying_key().to_bytes(), Caps::default()).err(),
@@ -367,7 +367,7 @@ fn a_set_hash_or_count_mismatch_is_refused() {
         }),
         Err(FeedError::SetHash)
     );
-    let mut miscounted = head.body.clone();
+    let mut miscounted = head.body;
     miscounted.entry_count = 5;
     let miscounted = Signed::sign(miscounted, &key(1)).unwrap();
     assert_eq!(
@@ -781,7 +781,10 @@ fn a_clear_suppresses_only_from_a_strictly_higher_rank() {
     equal.list(1, vec![clear], T0);
     let decision = equal.decide(&domain("x.example"), T0 + 1, &LocalLists::default());
     assert_eq!(decision.action, LocalAction::Block);
-    assert!(decision.suppressed.is_empty());
+    assert_eq!(
+        decision.suppressed,
+        [] as [id_core::threat_feed::EntryId; 0]
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ Each room displays two synchronized **7×5** planes side-by-side (or stacked whe
 
 ## Manifest & Capabilities (`app.toml`)
 
-- **App ID / Version:** `axiom-blocks` (`0.1.0`)
+- **App ID / Version:** `axiom-blocks` (`Axiom Blocks`, `0.1.0`), `primary_genre = "puzzle"`, `genres = ["puzzle", "logic", "replay-overlay"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/axiom-blocks"`
 - **WASM bundle:** `web/axiom-blocks-web.wasm`
@@ -158,7 +158,7 @@ Canonical format: `AB1:<seed>:<view>:<history>`
 
 ## Verification
 
-`game/Game.roc` includes 34 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
+`game/Game.roc` includes 36 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
@@ -168,3 +168,11 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.r
 nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```
+
+## Arcade pass (2026-12-24, lane TE)
+
+`hint`/`h` shows the room hint for -10 points (recorded in history, so
+snapshot replay and score agree); the board declares a button row
+`[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]` for the
+default-controls deck, auto text box and Quake terminal, states the goal
+with par danger warnings, and grades a full clear S/A/B/C/D.

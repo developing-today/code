@@ -56,3 +56,10 @@ soundness obligations in unsafe code.
 
 - Rust Standard Library Documentation -- `std::ptr::NonNull`:
   https://doc.rust-lang.org/std/ptr/struct.NonNull.html
+  | Property | `*mut T` | `NonNull<T>` |
+  | --- | --- | --- |
+  | **Null Allowed?** | Yes | **No** (constructing a null `NonNull<T>` via `new_unchecked` is immediate UB even if never dereferenced) |
+  | **Option Size (`Option<P>`)** | `2 * size_of::<*mut T>()` (needs tag) | **`size_of::<*mut T>()`** (null bit pattern used as `None` niche; FFI ABI-compatible with `*mut T`) |
+  | **Variance over `T`** | Invariant | **Covariant** (matches safe owning/shared containers like `Box<T>` and `Vec<T>`) |
+  | **Dangling Allowed?** | Yes (if not dereferenced) | Yes (`NonNull::dangling()` creates a well-aligned, non-null dangling pointer for ZSTs or empty collections) |
+  _not_ imply alignment, liveness, validity, or exclusive access. Calling

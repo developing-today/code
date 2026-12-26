@@ -3,8 +3,13 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sdp_dcmap_check import (apply_negotiation, parse_dcmap, parse_dcsa,
-                             parity_ok, validate_negotiation)
+from sdp_dcmap_check import (
+    apply_negotiation,
+    parse_dcmap,
+    parse_dcsa,
+    parity_ok,
+    validate_negotiation,
+)
 
 
 class SdpDcmapTests(unittest.TestCase):
@@ -14,9 +19,13 @@ class SdpDcmapTests(unittest.TestCase):
         self.assertEqual(c.params["label"], "chat")
 
     def test_parse_dcmap_rejects_garbage(self):
-        for line in ["a=dcmap:", "a=dcmap:99999", "a=dcmap:0 label",
-                     'a=dcmap:0 label="a" label="b"',
-                     "a=dcmap:0 max-message-size=-1"]:
+        for line in [
+            "a=dcmap:",
+            "a=dcmap:99999",
+            "a=dcmap:0 label",
+            'a=dcmap:0 label="a" label="b"',
+            "a=dcmap:0 max-message-size=-1",
+        ]:
             with self.assertRaises(ValueError, msg=line):
                 parse_dcmap(line)
 
@@ -37,15 +46,16 @@ class SdpDcmapTests(unittest.TestCase):
 
     def test_answer_cannot_invent_or_relabel(self):
         offer = ['a=dcmap:0 label="chat"']
-        self.assertTrue(validate_negotiation(
-            offer, ['a=dcmap:2 label="chat"'], "client"))
-        self.assertTrue(validate_negotiation(
-            offer, ['a=dcmap:0 label="other"'], "client"))
+        self.assertTrue(
+            validate_negotiation(offer, ['a=dcmap:2 label="chat"'], "client")
+        )
+        self.assertTrue(
+            validate_negotiation(offer, ['a=dcmap:0 label="other"'], "client")
+        )
 
     def test_dcep_collision_rejected(self):
         offer = ['a=dcmap:0 label="chat"']
-        errors = validate_negotiation(offer, offer, "client",
-                                      dcep_stream_ids={0})
+        errors = validate_negotiation(offer, offer, "client", dcep_stream_ids={0})
         self.assertTrue(any("DCEP" in e for e in errors))
 
     def test_dcsa_unknown_stream_rejected(self):
@@ -57,7 +67,8 @@ class SdpDcmapTests(unittest.TestCase):
         offer = ['a=dcmap:0 label="chat"']
         bad_answer = ['a=dcmap:0 label="chat"', 'a=dcmap:1 label="x"']
         self.assertEqual(
-            apply_negotiation(current, offer, bad_answer, "client"), current)
+            apply_negotiation(current, offer, bad_answer, "client"), current
+        )
         good = apply_negotiation(current, offer, offer, "client")
         self.assertEqual(sorted(good), [0, 2])
 

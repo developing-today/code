@@ -32,3 +32,5 @@ Because the stdout format is stable JSON, tooling and pre-commit checks can insp
 
 - The Cargo Book, _`cargo verify-project`_: https://doc.rust-lang.org/cargo/commands/cargo-verify-project.html
 - Rust Project Goals, _Prototype a new set of Cargo "plumbing" commands_: https://goals.rust-lang.org/2025h1/cargo-plumbing.html
+- The Cargo Book, _`cargo verify-project`_: https://doc.rust-lang.org/cargo/commands/cargo-verify-project.html
+- Rust Project Goals, _Prototype a new set of Cargo "plumbing" commands_: https://goals.rust-lang.org/2025h1/cargo-plumbing.html

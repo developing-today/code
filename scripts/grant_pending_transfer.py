@@ -110,9 +110,7 @@ class GrantService:
         grant.state = "voided"
         return "voided"
 
-    def partial_refund(
-        self, grant_id: int, refund_amount: int, *, now: float
-    ) -> Grant:
+    def partial_refund(self, grant_id: int, refund_amount: int, *, now: float) -> Grant:
         grant = self.get(grant_id)
         if grant.state != "pending":
             raise Conflict(f"grant {grant_id} is {grant.state}, not pending")

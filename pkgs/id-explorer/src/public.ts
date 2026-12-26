@@ -42,7 +42,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
-import { authenticateStoreToken, storeResponse } from "./store.mjs";
+import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
@@ -85,6 +85,10 @@ interface Env {
   SUPER_JOBS_DLQ?: QueueLike;
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
+  SUPER_ADMIN_EMAILS?: string;
+  AI?: { run(model: string, input: { text: string[] }): Promise<{ data?: number[][] }> };
+  ATLAS_DOOR_URL?: string;
+  ATLAS_DOOR_TOKEN?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -633,6 +637,16 @@ export class PublicLaunchpad {
           { headers: { "cache-control": "private, no-store" } },
         );
       }
+      if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-super-auth-lookup") === "1") {
+        const actor = await this.accounts.actor(request);
+        const rootAdmin =
+          !actor.guest &&
+          (actor.admin === true || this.accounts.isSuperRootAdmin(actor.id, this.env?.SUPER_ADMIN_EMAILS));
+        return Response.json(
+          { id: actor.guest ? null : actor.id, rootAdmin },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       const actor = await this.accounts.actor(request);
       return Response.json(
         !actor.guest && request.headers.get("accept") === "application/vnd.launchpad.badge+json"
@@ -698,7 +712,11 @@ export class PublicLaunchpad {
     } else {
       actor = await this.accounts.actor(request);
     }
-    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
+      graph: this.env.GRAPH,
+      waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
+      admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
+    });
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
   }
@@ -941,13 +959,18 @@ export default {
         )
           return superRequest(request, env, null);
         let actor = null;
+        let rootAdmin = false;
         if (signedIn) {
           const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
-            new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")!, "x-super-auth-lookup": "1" },
+            }),
           );
-          actor = (await profile.json<{ id: string | null }>()).id;
+          const data = await profile.json<{ id: string | null; rootAdmin?: boolean }>();
+          actor = data.id;
+          rootAdmin = data.rootAdmin === true;
         }
-        return superRequest(request, env, actor);
+        return superRequest(request, env, actor, { rootAdmin });
       }
       if (url.pathname === chatPath) {
         const headers = new Headers(request.headers);
@@ -1112,6 +1135,24 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === "/try/store/api/semantic") {
+        return semanticSearchResponse(request, env, { ctx });
+      }
+      if (url.pathname === "/try/store/api/atlas") {
+        let actor: { id: string; guest?: boolean } | null = null;
+        if (signedIn) {
+          const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")! },
+            }),
+          );
+          if (profile.ok) {
+            const info = await profile.json<{ id: string | null }>();
+            if (info?.id) actor = { id: info.id, guest: false };
+          }
+        }
+        return atlasSearchResponse(request, env, actor);
+      }
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
@@ -1157,6 +1198,17 @@ export default {
             );
           }
           headers.set("authorization", auth);
+        }
+        if (url.pathname === "/try/store/api" && request.method === "POST") {
+          const minute = Math.floor(Date.now() / 60000);
+          const key = new TextEncoder().encode(
+            minute + ":store:" + (request.headers.get("cf-connecting-ip") || "anonymous"),
+          );
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+          headers.set(
+            "x-catalog-bucket",
+            Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
+          );
         }
         if (url.pathname === savePath) {
           const command = request.headers.get("x-id-save");
@@ -1319,7 +1371,9 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
-            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+            } else if (
+              /^\/try\/(?:store|community|player|reach|live|system|platforms)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
+            ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
               headers.set("Cache-Control", "no-cache");
@@ -1348,7 +1402,7 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
             url.pathname,
           );
         const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);
@@ -1443,10 +1497,7 @@ export default {
               if (/(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(content)) {
                 localOnly = true;
                 if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
-                  el.setAttribute(
-                    "content",
-                    content.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
-                  );
+                  el.setAttribute("content", content.replace(/connect-src\s+'none'/i, "connect-src 'self'"));
               }
             }
           },
@@ -1512,7 +1563,7 @@ export default {
           rewrite.on("#midway", {
             element(el) {
               el.prepend(
-                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms</a>',
                 { html: true },
               );
             },
@@ -1654,9 +1705,13 @@ export default {
           rewrite.on(discussionHost, {
             element(el) {
               el.append(
-                '<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+                "<a data-discuss-app" +
+                  (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
+                  ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +
-                  '">Discuss this app ↗</a>',
+                  '">Discuss this app' +
+                  (localOnly ? " ↗" : "") +
+                  "</a>",
                 { html: true },
               );
             },

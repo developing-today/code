@@ -3,11 +3,17 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from pg_ios_heap_fetches import (assess, parse_explain, post_etl_step,  # noqa: E402
-                                 recommend_autovacuum)
+from pg_ios_heap_fetches import (
+    assess,
+    parse_explain,
+    post_etl_step,  # noqa: E402
+    recommend_autovacuum,
+)
 
-PLAN = ("Index Only Scan using idx on t  (cost=0.42..8.44 rows=100 loops=2)\n"
-        "  Heap Fetches: 40\n")
+PLAN = (
+    "Index Only Scan using idx on t  (cost=0.42..8.44 rows=100 loops=2)\n"
+    "  Heap Fetches: 40\n"
+)
 
 
 class TestPgIos(unittest.TestCase):
@@ -33,8 +39,12 @@ class TestPgIos(unittest.TestCase):
         self.assertIn("autovacuum_vacuum_scale_factor", r["autovacuum"]["sql"])
 
     def test_autovacuum_scale_by_size(self):
-        self.assertEqual(recommend_autovacuum("t", 5_000_000)["autovacuum_vacuum_scale_factor"], 0.02)
-        self.assertEqual(recommend_autovacuum("t", 10_000)["autovacuum_vacuum_scale_factor"], 0.05)
+        self.assertEqual(
+            recommend_autovacuum("t", 5_000_000)["autovacuum_vacuum_scale_factor"], 0.02
+        )
+        self.assertEqual(
+            recommend_autovacuum("t", 10_000)["autovacuum_vacuum_scale_factor"], 0.05
+        )
 
     def test_unsafe_table_rejected(self):
         with self.assertRaises(ValueError):

@@ -35,4 +35,30 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 - `import <ics text>` (the whole calendar in one event, line breaks kept)
 - `ics <content line>` (one line at a time; `ics END:VCALENDAR` imports what was collected)
 - `export`
-- `quit`
+- `help` (show the command summary and idle button row)
+- `quit` (end the session with `BYE cal-personal`, or exit Date Quest if active)
+- `challenge` (aliases `play`, `quest`, `restart`), `answer <n>` (aliases `guess`, `ans`; or a bare number), `hint` (alias `clue`), `challenge off` (Date Quest; see below). Commands are case-insensitive, bracketed button labels such as `[challenge off]` work as typed, and extra words after a fixed-arity command are rejected with a notice instead of being ignored.
+
+## Date Quest (challenge mode)
+
+`challenge` starts Date Quest, an arcade run of six escalating calendar-maths rounds — days in February, weeks-and-days totals, weekday offsets, recurrence counts, month spans, and year spans — seeded by the app seed (so runs differ between seeds, including seeds past the small moduli cycle) and never touching your events. The view shows a `GOAL:` line, the HUD (`SCORE=`, `DEBT=`, lives, streak, tries, hints), the current question, and a state-aware `Buttons: [...]` row whose labels are exact commands accepted verbatim, brackets included (`Buttons: [challenge] [help]` when idle, `[hint] [help] [challenge off]` mid-round, `[next] [challenge] [challenge off] [help]` after a finish). Answer with `answer <n>` or a bare number; you get too-high/too-low feedback, three tries per round, and three lives (running out of tries costs a life and reveals the answer, with a `DANGER` warning whenever you are on your last try or life). Correct answers score more in later rounds and build a streak bonus, but each wrong try already spent cuts the round's gain by 20 and a sloppy correct answer does not build the streak, so probing is not free. `hint` costs 30 points, once per round and at most three per run; any shortfall becomes debt that survives quit, restart and snapshot restore and is repaid from later gains (and deducted for the grade), so it is never free. While a round is unfinished the calendar tool is locked — month/agenda/export/import and event edits are refused and the grid, agenda, `.ics` and raw game state are hidden — so it cannot be used as an oracle; it unlocks as soon as the run finishes or exits, with events and month cursor preserved. Junk, extra words and locked commands are `ERROR:` replies that change nothing but the message. Surviving all six rounds wins, losing all three lives loses, and either finish shows `SCORE=` and a `GRADE=` (S/A/B/C/D/F, on the score net of debt); `next` after a win starts the next, harder level (capped at 50) and after a loss an easier one (floored at 1), `challenge` restarts at level 1 with re-rolled questions (abandoning a progressed run adds 25 debt, so revealed answers cannot be replayed for free), and `challenge off` or `quit` leaves the game and returns to the calendar. The stored game state carries the seed, run nonce, hint count and debt with a checksum, and implausible states (score past the completed rounds' maximum, zero tries, a streak surviving a spent try, over-cap hints/debt) are rejected on restore; legacy seven- and nine-field snapshots without them still restore unchanged and upgrade on their next move, and the debt/run counters travel as additive snapshot keys only when nonzero.
+
+## Records, Snapshots, and Restore
+
+Implemented in `core/App.roc`:
+
+- **`records`**: emits JSON with `app_id` (`"cal-personal"`), `buttons`, `month`, `events`, `month_occurrences`, `steps`, `alarms_scheduled`, `alarms_fired`, `alarms_refused`, `last_msg`, and `ics`, plus additive `challenge_hud`, `challenge_goal`, `challenge_prompt`, and `challenge_buttons` fields while Date Quest is active. While a Date Quest round is unfinished, `month` and `ics` are masked as `"locked"` and `month_occurrences` is `0`.
+- **`snapshot` / `restore`**: encodes JSON tagged `"v": "CAL1"` with `ics`, `next_id`, `month`, `agenda_from`, `agenda_days`, `pending`, `exported`, `steps`, `last_msg`, `counter`, `requests`, `has_now`, `now_ms`, `next_sid`, `scheduled` (each alarm with `sid`, `req`, `uid`, `at`, `start`), `fired`, and `refused`, plus additive `game`, `seed`, `quest_debt`, and `quest_runs` keys when non-default. `restore` validates `"CAL1"`, re-imports `ics`, keeps only scheduled alarms with valid app-generated identifiers (`sid` starting with `alarm-` up to 26 UTF-8 bytes, `req` starting with `r`, non-empty `uid`), validates Date Quest reachability, and falls back to `init(0)` on decode or version failure.
+
+## Build & Verification
+
+`core/App.roc` includes `112` inline `expect` tests covering recurrence, iCalendar import/export, time zones and RFC 9557 (IXDTF) timestamps, host alarms, snapshots, and Date Quest.
+
+From `pkgs/id/apps/cal-personal/` inside the pinned `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh   # -> program/cal-personal.wasm
+bash web/build.sh       # -> web/cal-personal-web.wasm
+bash stdio/build.sh     # -> stdio/cal-personal-stdio
+```

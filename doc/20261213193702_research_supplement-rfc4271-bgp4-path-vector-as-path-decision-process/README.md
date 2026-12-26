@@ -38,3 +38,8 @@ This supplement synthesizes classless inter-domain path-vector routing, core pat
 ## 5. Sources
 
 - [RFC 4271: A Border Gateway Protocol 4 (BGP-4) -- RFC Editor](https://www.rfc-editor.org/info/rfc4271/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Control-plane memory exhaustion from peer route leaks | Accepting unbounded `UPDATE` prefix counts from eBGP neighbors | Enforce strict per-peer `maximum-prefix` thresholds and prefix-list / RPKI origin filters |
+  | Suboptimal or asymmetric exit routing inside an AS | Inconsistent `LOCAL_PREF` policies or unresolved iBGP `NEXT_HOP` recursion | Standardize `LOCAL_PREF` tiers at AS edges and verify IGP reachability for all `NEXT_HOP` addresses |
+  | Session hijacking or TCP RST spoofing on peering links | Running unauthenticated BGP TCP sessions across shared IXPs | Enable TCP MD5 / TCP-AO authentication plus GTSM (TTL security) on eBGP sessions |

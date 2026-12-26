@@ -51,3 +51,9 @@ Primary references:
    database transaction as the mutation so retries replay the exact status and body.
 3. **Document & Enforce Bounded TTLs**: Publish a clear key retention window (e.g.,
    24-72 hours) and purge expired idempotency records via scheduled cleanup.
+   | Mechanism | Specification Guidance (`draft-ietf-httpapi-idempotency-key-header-09`) | Operational Purpose |
+   | --- | --- | --- |
+   | **`Idempotency-Key` Header** | Opaque client-generated unique token (UUID per RFC 9562 or high-entropy random string recommended) sent on `POST`/`PATCH` | Lets the server recognize retries of the exact same logical mutation |
+   | **Idempotency Fingerprint** | Server-computed checksum/digest of request payload (or selected fields) stored alongside the key | Detects accidental key reuse with a _different_ payload and rejects with `422 Unprocessable Content` |
+   | **Composite Cache Lookup Key** | Combine client-supplied `Idempotency-Key` with server-known client/tenant attributes | Prevents cross-tenant key collisions and stops predictable keys from being guessed across accounts |
+   | **Expiration Policy** | Time-based TTL published in API documentation | Bounds idempotency store growth so expired keys can be purged cleanly |

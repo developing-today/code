@@ -119,7 +119,7 @@ mod tests {
             ('\u{E0020}', '\u{E007F}'),
         ];
         let expected = |c: char| UNICODE_16_CF.iter().any(|&(lo, hi)| (lo..=hi).contains(&c));
-        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        for c in (0..=0x0010_FFFF).filter_map(char::from_u32) {
             assert_eq!(
                 is_format_char(c),
                 expected(c),

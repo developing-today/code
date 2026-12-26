@@ -88,4 +88,5 @@ public class DocumentSelectionTest {
         assertFalse(DocumentSelection.isImageOnly(new String[]{"image/png", "application/json"}));
         assertFalse(DocumentSelection.isImageOnly(null));
     }
+
 }

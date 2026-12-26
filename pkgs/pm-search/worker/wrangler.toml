@@ -9,8 +9,16 @@
 #   CALLER_TOKEN_SHA256  JSON table { "<sha256hex>": { "label": "...",
 #                        "routes": ["pm:search"], "active": true } };
 #                        the PM app token's plaintext is vaulted as
-#                        pm-search.app-token. ABSENT here on purpose:
-#                        an unconfigured deployment fails closed (503).
+#                        pm-search.app-token. A second row scoped
+#                        ["launchpad:search"] is the ID Launchpad
+#                        app's door credential (#31062); its
+#                        plaintext is vaulted as
+#                        pm-search.launchpad-app-token and reaches
+#                        the app as the LAUNCHPAD_ATLAS_DOOR_TOKEN
+#                        build secret (id-explorer-deploy.yml ->
+#                        build-release.sh -> -PlaununchpadAtlasDoorToken).
+#                        ABSENT here on purpose: an unconfigured
+#                        deployment fails closed (503).
 name = "pm-search-door"
 main = "src/worker.js"
 compatibility_date = "2025-06-01"

@@ -54,3 +54,17 @@ When a world declares a disjunction such as `(render.kitty_graphics AND audio.pc
 - **S3:** Bytecode Alliance, _WebAssembly Component Model — WIT Design_ — <https://component-model.bytecodealliance.org/design/wit.html>
 - **S4:** PubGrub-rs, _PubGrub Version Solving & Explainable Error Reporting_ — <https://github.com/pubgrub-rs/pubgrub>
 - **S5:** Linux Kernel Documentation, _Seccomp BPF (Secure Computing with Filters)_ — <https://docs.kernel.org/userspace-api/seccomp_filter.html>
+- **Capability mode (`cap_enter`) + explicit rights per descriptor:** Capsicum drops ambient global filesystem/network namespaces entirely and attaches fine-grained bitmasks (`CAP_READ`, `CAP_WRITE`, `CAP_LOOKUP`) to individual file descriptors (source S2). **Lesson for ID:** Pre-flight capability probes must distinguish between _ambient host features_ (e.g., terminal supports Kitty graphics) and _attenuated resource handles_ (e.g., read-only handle to one graph subtree).
+- **Minimal failing witness:** Instead of dumping every missing optional branch, report the **shortest unsatisfied conjunction** or the **closest satisfiable alternative** (e.g., _"World requires `render.kitty_graphics` OR `render.web_canvas`; your shell `id-tui` lacks both, and fallback `render.ascii_grid` is not declared by this world"_).
+  | Precedent | Core Mechanism | Direct Application to ID Track D |
+  |---|---|---|
+  | Linux Landlock (S1) | Kernel ABI query + monotonic non-widening rulesets | Versioned host capability-profile negotiation + zero-widening check |
+  | FreeBSD Capsicum (S2) | Drop ambient namespace; per-handle rights mask | Separate shell-feature probes from attenuated object handles |
+  | WASI WIT Worlds (S3) | Static typed import/export world contracts | Pre-flight manifest validation before bytecode fetch/instantiation |
+  | PubGrub (S4) | Conflict-driven minimal incompatibility trees | Structured `RefusalNode` diagnostics for failed pre-flight handshakes |
+  | Linux seccomp-bpf (S5) | Irreversible filter stacking (`NO_NEW_PRIVS`) | Composed platform layers can only narrow, never expand, child grants |
+- **S1:** Linux Kernel Documentation, _Landlock LSM: Unprivileged Access Control_ — <https://docs.kernel.org/userspace-api/landlock.html>
+- **S2:** University of Cambridge, _Capsicum: Practical Capabilities for UNIX_ — <https://www.cl.cam.ac.uk/research/security/capsicum/>
+- **S3:** Bytecode Alliance, _WebAssembly Component Model — WIT Design_ — <https://component-model.bytecodealliance.org/design/wit.html>
+- **S4:** PubGrub-rs, _PubGrub Version Solving & Explainable Error Reporting_ — <https://github.com/pubgrub-rs/pubgrub>
+- **S5:** Linux Kernel Documentation, _Seccomp BPF (Secure Computing with Filters)_ — <https://docs.kernel.org/userspace-api/seccomp_filter.html>

@@ -28,15 +28,18 @@ class BackupDrillTest(unittest.TestCase):
             m.boot_order({"a": ["ghost"]})
 
     def test_stale_drill(self):
-        r = self.record(); r["restore_drill"]["age_days"] = 90
+        r = self.record()
+        r["restore_drill"]["age_days"] = 90
         self.assertTrue(any("stale" in f for f in m.validate_record(r)))
 
     def test_unverified_restore(self):
-        r = self.record(); r["restore_drill"]["verified_rows"] = 0
+        r = self.record()
+        r["restore_drill"]["verified_rows"] = 0
         self.assertTrue(any("rows" in f for f in m.validate_record(r)))
 
     def test_snapshot_must_be_encrypted_offsite(self):
-        r = self.record(); r["snapshot"] = {"encrypted": False, "offsite": False}
+        r = self.record()
+        r["snapshot"] = {"encrypted": False, "offsite": False}
         findings = m.validate_record(r)
         self.assertTrue(any("encrypted" in f for f in findings))
         self.assertTrue(any("offsite" in f for f in findings))

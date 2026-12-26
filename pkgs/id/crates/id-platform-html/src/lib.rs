@@ -6,9 +6,10 @@
 //! lowers that slot to `<roc-wasm-app>` paired with a `<noscript>` semantic
 //! fallback (embedding the WASM platform cleanly inside the HTML platform).
 //!
-//! Website-equivalents serving (`#21555`, `IDEA-0605` — declarative
-//! SEO/OpenGraph/Atom metadata and explicit public-anonymous mode) lives
-//! in [`site_equivalents`].
+//! The [`site_equivalents`] module (#21555, `IDEA-0605`) adds the
+//! website-equivalents serving leg: escaped declarative SEO, OpenGraph, and
+//! Atom `<head>` metadata (rejecting non-`http(s)`/non-root-relative URLs)
+//! and an explicit, fail-closed public-anonymous read-only spectator mode.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

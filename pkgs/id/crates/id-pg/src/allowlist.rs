@@ -64,6 +64,7 @@ pub fn is_usable_field_name(name: &str) -> bool {
 
 /// One declared column of a collection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ColumnDecl {
     /// The column name as PostgREST addresses it.
     pub name: String,
@@ -75,6 +76,7 @@ pub struct ColumnDecl {
 
 /// The allowlist for one collection (one table or view).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CollectionAllowlist {
     /// The exposed schema the endpoint was registered with. Sent as
     /// the request's `Accept-Profile`; a request naming any other
@@ -133,6 +135,12 @@ impl CollectionAllowlist {
     /// so a bad configuration is refused at construction and never
     /// reaches a request.
     pub fn validate(&self) -> Result<(), String> {
+        if !is_plain_identifier(&self.schema) {
+            return Err(format!(
+                "schema {:?} is not a plain identifier",
+                self.schema
+            ));
+        }
         if !is_plain_identifier(&self.relation) {
             return Err(format!(
                 "relation {:?} is not a plain identifier",
@@ -300,5 +308,24 @@ mod tests {
         let err = collection.validate().unwrap_err();
         assert!(err.contains("duplicate unique_key"), "{err}");
         assert!(err.contains("id"), "{err}");
+    }
+
+    #[test]
+    fn validate_refuses_non_identifier_schema() {
+        for bad in ["", "public\r\nX-Injected: 1", "public/evil", "9bad"] {
+            let mut collection = collection();
+            collection.schema = bad.to_string();
+            let err = collection.validate().unwrap_err();
+            assert!(err.contains("schema"), "{err}");
+        }
+    }
+
+    #[test]
+    fn allowlist_types_reject_unknown_fields() {
+        let bad_col = r#"{"name":"id","filterable":true,"orderable":true,"extra":1}"#;
+        assert!(serde_json::from_str::<ColumnDecl>(bad_col).is_err());
+
+        let bad_list = r#"{"schema":"public","relation":"items","columns":[],"unique_key":["id"],"max_limit":null,"bypass":true}"#;
+        assert!(serde_json::from_str::<CollectionAllowlist>(bad_list).is_err());
     }
 }

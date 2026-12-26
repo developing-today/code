@@ -13,6 +13,7 @@ Required is reserved strictly for handlers that genuinely require
 upfront Content-Length; everyone else accepts chunked bodies under
 the same streaming cap.
 """
+
 import sys
 
 __all__ = ["decide", "audit_endpoint", "validate_rejection"]
@@ -58,24 +59,25 @@ def validate_rejection(status, reason, headers):
     if status == 413 and reason == "size_cap" and retry_after is not None:
         findings.append(
             "413 for a permanent size cap must not carry Retry-After: "
-            "the identical request can never succeed")
-    if status == 413 and reason == "backpressure" \
-            and retry_after is None:
+            "the identical request can never succeed"
+        )
+    if status == 413 and reason == "backpressure" and retry_after is None:
         findings.append(
             "413 for transient backpressure should carry Retry-After "
-            "so clients back off instead of hammering")
+            "so clients back off instead of hammering"
+        )
     if retry_after is not None:
         try:
             seconds = int(retry_after)
             if seconds < 0 or seconds > 86400:
-                findings.append(
-                    f"Retry-After {seconds}s out of sane bounds 0..86400")
+                findings.append(f"Retry-After {seconds}s out of sane bounds 0..86400")
         except ValueError:
             pass  # HTTP-date form is also legal.
     if status == 411 and reason != "requires_content_length":
         findings.append(
             "411 Length Required is only for handlers that require "
-            "upfront Content-Length")
+            "upfront Content-Length"
+        )
     return findings
 
 
@@ -84,29 +86,34 @@ def audit_endpoint(endpoint):
     findings = []
     cap = endpoint.get("max_body_bytes")
     if not isinstance(cap, int) or isinstance(cap, bool) or cap <= 0:
-        findings.append("upload endpoint needs a positive "
-                        "max_body_bytes streaming cap")
+        findings.append("upload endpoint needs a positive max_body_bytes streaming cap")
     if endpoint.get("buffers_whole_body"):
         findings.append(
             "buffers whole body before cap check: cap must be "
-            "enforced while streaming, aborting at the cap")
+            "enforced while streaming, aborting at the cap"
+        )
     if not endpoint.get("streaming", True):
         findings.append(
             "non-streaming body handling cannot reject early; "
-            "count bytes as they arrive")
-    if endpoint.get("requires_content_length") \
-            and not endpoint.get("content_length_reason"):
+            "count bytes as they arrive"
+        )
+    if endpoint.get("requires_content_length") and not endpoint.get(
+        "content_length_reason"
+    ):
         findings.append(
             "requires_content_length (411) needs a recorded reason; "
-            "default is to accept chunked under the streaming cap")
+            "default is to accept chunked under the streaming cap"
+        )
     if endpoint.get("retry_after_on_size_cap"):
         findings.append(
             "Retry-After on size-cap 413 invites futile retries; "
-            "reserve it for transient backpressure")
+            "reserve it for transient backpressure"
+        )
     if endpoint.get("drain_body_on_reject"):
         findings.append(
             "draining an over-cap body before responding defeats "
-            "early rejection; respond 413 and close/reset")
+            "early rejection; respond 413 and close/reset"
+        )
     return findings
 
 
@@ -115,8 +122,10 @@ def _self_check():
     assert decide(ep, {"Content-Length": "2048"}) == ("reject_early", 413)
     assert decide(ep, {"Content-Length": "512"}) == ("accept", None)
     assert decide(ep, {}, bytes_seen=2048) == ("abort_stream", 413)
-    assert decide(dict(ep, requires_content_length=True), {}) == \
-        ("length_required", 411)
+    assert decide(dict(ep, requires_content_length=True), {}) == (
+        "length_required",
+        411,
+    )
     assert audit_endpoint(ep) == []
     print("http_413_early_rejection self-check ok")
 

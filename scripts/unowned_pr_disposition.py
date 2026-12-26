@@ -7,6 +7,7 @@ follow-on fix task. Duplicate families must be resolved pairwise
 before either member is routed, and triage itself never counts as
 done. No GitHub I/O; callers supply the census.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,19 +22,25 @@ HOLD_STALE = "hold-needs-revalidation"
 class PullRequest:
     number: int
     repo: str
-    real_changes: bool        # ahead with real changes, not merge commits only
-    current: bool             # still applies / premise still holds on main
+    real_changes: bool  # ahead with real changes, not merge commits only
+    current: bool  # still applies / premise still holds on main
     duplicate_family: str | None = None
     pair_resolved: bool = False  # family winner picked pairwise
 
 
 def disposition(pr: PullRequest) -> tuple[str, str]:
     if pr.duplicate_family and not pr.pair_resolved:
-        return HOLD_PAIR, f"duplicate family {pr.duplicate_family!r} unresolved pairwise"
+        return (
+            HOLD_PAIR,
+            f"duplicate family {pr.duplicate_family!r} unresolved pairwise",
+        )
     if not pr.real_changes:
         return CLOSE, "no real changes ahead of origin (merge commits / behind only)"
     if not pr.current:
-        return HOLD_STALE, "premise no longer current on main; revalidate before routing"
+        return (
+            HOLD_STALE,
+            "premise no longer current on main; revalidate before routing",
+        )
     return ROUTE, "real and current; route to impl/finish/merge follow-on"
 
 
@@ -49,7 +56,8 @@ def plan(prs: list[PullRequest]) -> dict:
         reasons[pr.number] = reason
     families = {pr.duplicate_family for pr in prs if pr.duplicate_family}
     unresolved = sorted(
-        f for f in families
+        f
+        for f in families
         if any(pr.duplicate_family == f and not pr.pair_resolved for pr in prs)
     )
     return {

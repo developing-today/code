@@ -32,3 +32,4 @@ RFC 8901 specifies **two operational models** that ensure any resolver caching `
   2. Verify omitting Provider B's `ZSK` from Provider A's `DNSKEY` RRset causes cross-provider validation to fail (`BOGUS` / `SERVFAIL`).
   3. Verify parent `DS` RRset containing an algorithm not signed by Provider B fails RFC 6840 algorithm-completeness validation.
   4. Verify adding a new provider follows safe key-import order (`ZSK` pre-publication -> `DS` publication -> `NS` delegation).
+- **Primary Source**: S. Huque, P. Aras, J. Dickinson, J. Vcelak, and D. Blacka, _Multi-Signer DNSSEC Models_, RFC 8901 -- https://www.rfc-editor.org/rfc/rfc8901

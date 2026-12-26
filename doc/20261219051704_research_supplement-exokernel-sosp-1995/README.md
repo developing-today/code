@@ -21,3 +21,4 @@ Traditional monolithic and microkernel operating systems force applications to p
 
 - In SOSP '95 benchmarks, the `Aegis` prototype achieved at least 5x faster exception dispatching and IPC compared to state-of-the-art literature implementations, while `ExOS` demonstrated that traditional abstractions can run efficiently in user space.
 - Modern kernel-bypass stacks (DPDK, `io_uring`, eBPF downloaded filters, and user-space schedulers like `sched_ext`) directly echo Exokernel's separation of safe hardware multiplexing from application-specific policy.
+  - Dawson R. Engler, M. Frans Kaashoek, and James O'Toole Jr., _Exokernel: An Operating System Architecture for Application-Level Resource Management_, Proceedings of the 15th ACM Symposium on Operating Systems Principles (SOSP '95), December 1995: https://sites.cs.ucsb.edu/~rich/class/cs270/papers/dawson-exokernel.pdf

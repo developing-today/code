@@ -1,5 +1,11 @@
 //! Cross-module property-based tests for `world_cache`, `world_caller_context`,
 //! and `runtime_memo` (run 20261223-064449, Refs #20785).
+//!
+//! ABI scope: host-side native Rust property test exercising `id_worlds`
+//! cache, caller-context, and runtime-memo primitives in-process. Does not
+//! export or invoke Wasm32 guest `plaza_*` (`../../../examples/roc-world/ABI.md`),
+//! browser Wasm32 `web_*` (`../../../examples/roc-web-wasm/ABI.md`), or native
+//! `x64musl` stdio (`../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};

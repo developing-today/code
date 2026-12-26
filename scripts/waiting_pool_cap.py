@@ -13,6 +13,7 @@ expired rows first, then oldest-first until the pool is back under
 every cap, so a pool persisted during a flood reopens bounded.
 Pure policy core; event-store wiring remains on #22173.
 """
+
 import sys
 
 DEFAULT_MAX_ROWS = 10000
@@ -22,10 +23,13 @@ DEFAULT_TTL_SECONDS = 7 * 24 * 3600
 
 
 class WaitingPool:
-    def __init__(self, max_rows=DEFAULT_MAX_ROWS,
-                 max_bytes=DEFAULT_MAX_BYTES,
-                 per_sender=DEFAULT_PER_SENDER,
-                 ttl=DEFAULT_TTL_SECONDS):
+    def __init__(
+        self,
+        max_rows=DEFAULT_MAX_ROWS,
+        max_bytes=DEFAULT_MAX_BYTES,
+        per_sender=DEFAULT_PER_SENDER,
+        ttl=DEFAULT_TTL_SECONDS,
+    ):
         if min(max_rows, max_bytes, per_sender, ttl) <= 0:
             raise ValueError("caps and ttl must be positive")
         self.max_rows = max_rows
@@ -44,8 +48,9 @@ class WaitingPool:
             del self._per_sender[row["sender"]]
 
     def _fits(self, size):
-        return (len(self.rows) + 1 <= self.max_rows
-                and self._bytes + size <= self.max_bytes)
+        return (
+            len(self.rows) + 1 <= self.max_rows and self._bytes + size <= self.max_bytes
+        )
 
     def admit(self, sender, size, now, authenticated=False):
         """Returns (True, evicted_count) or (False, reason)."""
@@ -57,16 +62,21 @@ class WaitingPool:
             return False, "per-sender cap reached"
         evicted = 0
         while not self._fits(size):
-            victim = next((r for r in self.rows
-                           if not r["authenticated"]), None)
+            victim = next((r for r in self.rows if not r["authenticated"]), None)
             if victim is None:
                 return False, "pool full of authenticated rows"
             if authenticated is False and victim["at"] > now:
                 return False, "pool full"
             self._drop(victim)
             evicted += 1
-        self.rows.append({"sender": sender, "size": size, "at": now,
-                          "authenticated": bool(authenticated)})
+        self.rows.append(
+            {
+                "sender": sender,
+                "size": size,
+                "at": now,
+                "authenticated": bool(authenticated),
+            }
+        )
         self._bytes += size
         self._per_sender[sender] = self._per_sender.get(sender, 0) + 1
         return True, evicted
@@ -83,8 +93,7 @@ class WaitingPool:
             self._drop(row)
             pruned += 1
         while len(self.rows) > self.max_rows or self._bytes > self.max_bytes:
-            victim = next((r for r in self.rows
-                           if not r["authenticated"]), None)
+            victim = next((r for r in self.rows if not r["authenticated"]), None)
             if victim is None:
                 victim = self.rows[0]
             self._drop(victim)
@@ -92,8 +101,11 @@ class WaitingPool:
         return pruned
 
     def stats(self):
-        return {"rows": len(self.rows), "bytes": self._bytes,
-                "senders": len(self._per_sender)}
+        return {
+            "rows": len(self.rows),
+            "bytes": self._bytes,
+            "senders": len(self._per_sender),
+        }
 
 
 def _self_check():

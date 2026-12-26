@@ -2,9 +2,17 @@
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
+export const INTERSECTION_DROP_DX = 176
+export const INTERSECTION_DROP_DY = -76
 const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WAREHOUSE_HALF_H
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
+export function intersectionDrop(iris) {
+  const gx = Math.max(0, Math.round((iris?.x ?? 0) / W))
+  const gy = Math.max(0, Math.round(-(iris?.y ?? 0) / H))
+  const tileX = gx * W, tileY = -gy * H
+  return { x: tileX + INTERSECTION_DROP_DX, y: tileY + INTERSECTION_DROP_DY, tileX, tileY }
+}
 // The suffixes are outlet numbers, never decimal fractions.
 const outlets=[
   {port:1,a:1,b:17,dx:-744,dy:0},
@@ -126,6 +134,21 @@ function listWalkIns(registeredWalkIns) {
   }
   return out
 }
+// Use the actual disc, including its numbered outlet's displacement.
+// A grid-only tie can otherwise send an eastbound rider back west.
+function closestWalkIn(from,walkIns) {
+  const disc=stationPoint(from)
+  let best=null,distance=Infinity
+  for(const candidate of walkIns) {
+    const d=dist(disc,stationPoint(candidate,true))
+    if(d<distance || (d===distance && (candidate.x<best.x ||
+      (candidate.x===best.x && candidate.y<best.y)))) {
+      best=candidate
+      distance=d
+    }
+  }
+  return best
+}
 // Closest discovered/registered walk-in routing: iris-to-iris trips always route
 // underground to the closest known walk-in first, then lift out to the target iris.
 export function routeTrip(fromIris, toDest, registeredWalkIns) {
@@ -135,9 +158,10 @@ export function routeTrip(fromIris, toDest, registeredWalkIns) {
   const walkIns = listWalkIns(registeredWalkIns)
   const walkInSet = new Set(walkIns.map(key))
   const toIsRegisteredWalkIn = toDest?.kind !== 'iris' && entry(to) && walkInSet.has(key(to))
+  // An explicit return can never silently turn into a disc transfer.
+  if (toDest?.kind==='tube' && (!fromIsIris || !toIsRegisteredWalkIn)) return []
   if (!fromIsIris) {
     // Direct walk-in tube dispatch.
-    if (key(from) === key(to) && toDest?.kind === 'tube') return []
     return [{from, to, fromKind:'tube', toKind:'iris', returning:false, underground:false}]
   }
   if (toIsRegisteredWalkIn) {
@@ -147,15 +171,7 @@ export function routeTrip(fromIris, toDest, registeredWalkIns) {
   // Iris-to-iris (or iris-to-unregistered): stop over at the closest registered walk-in.
   if (!walkIns.length) return []
   if (key(from) === key(to) && toDest?.kind !== 'tube') return []
-  let via = walkIns[0], best = Math.hypot((via.x-from.x)*W,(via.y-from.y)*H)
-  for (let i = 1; i < walkIns.length; i++) {
-    const cand = walkIns[i]
-    const d = Math.hypot((cand.x-from.x)*W,(cand.y-from.y)*H)
-    if (d < best || (d === best && (cand.x < via.x || (cand.x === via.x && cand.y < via.y)))) {
-      via = cand
-      best = d
-    }
-  }
+  const via=closestWalkIn(from,walkIns)
   return [
     {from, to:via, fromKind:'iris', toKind:'tube', returning:true, underground:true},
     {from:via, to, fromKind:'tube', toKind:'iris', returning:false, underground:false}
@@ -184,14 +200,15 @@ const tracks=new Map()
 function track(walk,iris){
   const id=[walk.x,walk.y,iris.x,iris.y].join('/')
   if(tracks.has(id))return tracks.get(id)
-  const top=walk.y-310, row=iris.y-310, spine=walk.x+360
-  const east=iris.x>spine,drop=iris.x+(east?-176:176)
+  const dropPt=intersectionDrop(iris)
+  const top=walk.y-310, row=dropPt.tileY-310, spine=walk.x+360
+  const drop=dropPt.x, east=drop>spine
   const points=[[walk.x,walk.y],[walk.x,top]]
   // Every entrance feeds the eastbound ceiling header. For a same-row
   // westbound trip switch onto its parallel rail before turning back.
   const line=!east&&row===top?row-192:row
   if(line!==top)points.push([spine,top],[spine,line])
-  points.push([drop,line],[drop,iris.y+32])
+  points.push([drop,line],[drop,dropPt.y])
   const pieces=[]
   let x=walk.x,y=walk.y
   function straight(u,v){
@@ -207,7 +224,7 @@ function track(walk,iris){
     pieces.push({x,y,u,v,turn,angle:Math.atan2(dy,dx),cx:x+ex*62,cy:y+ey*62})
     x=u;y=v
   }
-  straight(drop,iris.y+32)
+  straight(drop,dropPt.y)
   // Reserve time for every junction, even on an express run.
   const last=pieces.length-1
   const weight=p=>p.turn ? .48 : Math.min(4,Math.sqrt(p.length/220))
@@ -238,8 +255,10 @@ export function tubeFrame(from,to,t){
   const pieces=track(walk,iris)
   if(clock>=3.6)return {x:iris.x,y:iris.y,angle:-Math.PI/2,clock}
   if(clock>=3.39){
-    const end=pieces.at(-1), f=smooth((clock-3.39)/.21)
-    return {x:end.u+(iris.x-end.u)*f,y:end.v+(iris.y-end.v)*f,angle:-Math.PI/2,clock}
+    // Travel orthogonally underground from the central-intersection shaft
+    // to the target iris circle, reversing symmetrically on return legs.
+    const end=pieces.at(-1), along=smooth((clock-3.39)/.12), rise=smooth((clock-3.51)/.09)
+    return {x:end.u+(iris.x-end.u)*along,y:end.v+(iris.y-end.v)*rise,angle:-Math.PI/2,clock}
   }
   const p=pieces.find(p=>clock<=p.end)||pieces.at(-1)
   const u=clamp((clock-p.start)/(p.end-p.start))
@@ -248,7 +267,9 @@ export function tubeFrame(from,to,t){
 }
 function flight(from,to,t,still) {
   if(still||t>=LEG_SEC) {
-    const {x,y}=t<3.65?from:to
+    const back=from.kind==='iris'
+    const beforeIris=(back?LEG_SEC-t:t)<3.65
+    const {x,y}=beforeIris!==back?from:to
     return {x,y}
   }
   const {x,y}=tubeFrame(from,to,t)
@@ -425,10 +446,15 @@ export function layoutForStation(p) {
     return Math.floor(seed/4294967296*n)
   }
   const layout=[]
-  const bays=p.y?4:2, perBay=BANK/bays
+  const bays=p.y?4:2
+  // Redistribute one side of some interior stations. Keep the 24 canonical
+  // slots, alternating west/east hands and leaving a broad open quadrant.
+  const sparse=p.y && (seed&4) ? seed%4 : -1
   const ring=Math.min(6,Math.floor(Math.max(p.x,p.y)/4))
   for(let bay=0;bay<bays;bay++){
     const points=[]
+    const dense=sparse>=0&&(bay+2)%4===sparse
+    const perBay=bay===sparse?3:dense?9:BANK/bays
     const right=bay%2===1, south=p.y!==0&&(bay===1||bay===2)
     // The front wall cuts off the southern half of row zero. Alternate
     // staggered shelves and two concentric islands there. Interior stations
@@ -436,24 +462,34 @@ export function layoutForStation(p) {
     const stagger=next(2), transpose=next(2), phase=next(360)*Math.PI/180
     for(let i=0;i<perBay;i++){
       let dx,dy
-      if(stagger){
+      if(bay===sparse){
+        const angle=phase+2*Math.PI*i/3
+        dx=286*Math.cos(angle)
+        dy=286*Math.sin(angle)
+      }else if(dense){
+        dx=(i%3-1)*260+(Math.floor(i/3)%2?22:-22)
+        dy=(Math.floor(i/3)-1)*267
+      }else if(stagger){
         const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
         dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
-        dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
+        dy=(row-(rows-1)/2)*(p.y?490:266)+(i%2?(p.y?23:16):(p.y?-23:-16))
       }else{
-        const radius=p.y?282:i<8?318:133
+        const radius=p.y?282:i<8?307:130
         const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
         dx=radius*Math.cos(angle)
         dy=radius*Math.sin(angle)
       }
       if(transpose)[dx,dy]=[dy,dx]
-      const x=482+Math.round(dx)+next(19)-9+(p.y?ring*6:0)
-      const y=465+Math.round(dy)+next(19)-9+(p.y?ring*6:0)
+      const jitter=p.y?19:15, halfJitter=jitter>>1
+      const x=482+Math.round(dx)+next(jitter)-halfJitter+(p.y?ring*6:0)
+      const y=(p.y?465:500)+Math.round(dy)+next(jitter)-halfJitter+(p.y?ring*6:0)
       points.push([right?x:-x,south?y:-y])
     }
     for(let i=0;i<perBay;i++){
       const index=next(points.length)
-      layout[i*bays+bay]=points.splice(index,1)[0]
+      // Fill the three vacant slots on the same side from the larger bay.
+      const slot=i>=6&&dense?(i-3)*bays+sparse:i*bays+bay
+      layout[slot]=points.splice(index,1)[0]
     }
   }
   return layout
@@ -529,6 +565,7 @@ function tile(p, catalog) {
   }
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
+    add('drop','',INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,64,40,{solid:false})
     for(const v of outlets){
       const station={...p,port:v.port}
       if(outlet(station))add('iris',dot(station),v.dx,v.dy,60,40,{solid:false,station})
@@ -639,16 +676,48 @@ function drawItem(c,o,active,open,shut,time) {
     const lw=Math.max(44,String(o.label).length*10+12)
     box(c,-lw/2,27,lw,18,'#0d1e2bcc')
     lettering(c,o.label,0,41,15,silver,lw-4)
+  } else if(o.kind==='drop') {
+    const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-310-o.y
+    oval(c,0,0,36,20,iron)
+    oval(c,0,-2,30,16,dark)
+    oval(c,0,-3,24,12,'#19404f')
+    box(c,-31,headerTop+62,62,-headerTop-62,'#a7ffff18')
+    box(c,-10,headerTop+62,8,-headerTop-62,'#e2ffff14')
+    for(const s of [-1,1]) {
+      box(c,s*30-2,headerTop+62,4,-headerTop-62,silver)
+      box(c,s*20-2,headerTop+68,3,-headerTop-70,'#c3fcff44')
+    }
+    oval(c,0,-106,33,9,iron)
+    oval(c,0,-110,32,8,silver)
+    oval(c,0,-111,26,6,'#a7ffff22')
+    if(c.beginPath && c.arc && c.stroke) {
+      c.save()
+      c.lineCap='butt'
+      c.strokeStyle='#a7ffff24'
+      c.lineWidth=60
+      c.beginPath()
+      c.arc(62,headerTop+62,62,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.strokeStyle=silver
+      c.lineWidth=4
+      c.beginPath()
+      c.arc(62,headerTop+62,92,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.beginPath()
+      c.arc(62,headerTop+62,32,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.restore()
+    }
   } else if(o.kind==='tube') {
     oval(c,0,0,42,24,iron)
     oval(c,0,-3,36,20,dark)
     oval(c,0,-4,30,16,'#285561')
-    // Vertical glass riser extending continuously into the overhead ceiling header run.
-    box(c,-34,-272,68,272,'#a7ffff22')
-    box(c,-12,-272,10,272,'#e2ffff18')
+    // Vertical glass riser extending continuously into the overhead ceiling header run (-310 centerline).
+    box(c,-34,-248,68,248,'#a7ffff22')
+    box(c,-12,-248,10,248,'#e2ffff18')
     for(const s of [-1,1]) {
-      box(c,s*33-2,-272,4,274,silver)
-      box(c,s*23-2,-256,4,254,'#c3fcff58')
+      box(c,s*33-2,-248,4,250,silver)
+      box(c,s*23-2,-232,4,230,'#c3fcff58')
       box(c,s<0?-32:32-shut*32,-100,32*shut,105,'#90d3d5b0')
     }
     // Open collar flange rings (translucent glass center, never a closed cap on top).
@@ -665,30 +734,30 @@ function drawItem(c,o,active,open,shut,time) {
       c.strokeStyle='#a7ffff28'
       c.lineWidth=64
       c.beginPath()
-      c.arc(62,-272,62,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,62,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.strokeStyle=silver
       c.lineWidth=4
       c.beginPath()
-      c.arc(62,-272,94,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,94,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.beginPath()
-      c.arc(62,-272,30,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,30,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.restore()
     } else {
-      box(c,-34,-334,96,62,'#a7ffff28')
+      box(c,-34,-310,96,62,'#a7ffff28')
     }
     // Ceiling header run (soft faded outer sections, never an abrupt capped top).
-    box(c,62,-366,188,64,'#a7ffff22')
-    box(c,250,-366,76,64,'#a7ffff10')
-    box(c,62,-368,240,4,silver)
-    box(c,62,-304,240,4,silver)
-    box(c,62,-356,220,3,'#e7ffff66')
+    box(c,62,-342,188,64,'#a7ffff22')
+    box(c,250,-342,76,64,'#a7ffff10')
+    box(c,62,-344,240,4,silver)
+    box(c,62,-280,240,4,silver)
+    box(c,62,-332,220,3,'#e7ffff66')
     for(const hx of [118,218]) {
-      box(c,hx,-384,6,18,iron)
-      box(c,hx-4,-370,14,70,iron)
-      box(c,hx-2,-368,10,66,'#7ea3b066')
+      box(c,hx,-360,6,18,iron)
+      box(c,hx-4,-346,14,70,iron)
+      box(c,hx-2,-344,10,66,'#7ea3b066')
     }
   } else if(o.kind==='terminal') {
     oval(c,0,4,26,12,iron)
@@ -833,7 +902,68 @@ export function warehouse(api) {
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
         paintFixture(c,o,{time})
       }
+      drawOverhead(c,x,y,w,h)
     }
+    c.restore()
+  }
+  function drawOverhead(c,x,y,w,h) {
+    if(!c?.beginPath||!c?.stroke)return
+    const silver='#b4c6cc',iron='#53657a'
+    const drawPipe=(x1,y1,x2,y2)=>{
+      const horiz=y1===y2
+      c.beginPath()
+      c.moveTo(x1,y1)
+      c.lineTo(x2,y2)
+      for(const [width,col] of [[68,'#132f4399'],[62,'#78bacb88'],[55,'#204c6688'],[49,'#31667788'],[43,'#193d5288']]){
+        c.lineWidth=width;c.strokeStyle=col;c.stroke()
+      }
+      c.lineWidth=3;c.strokeStyle=silver
+      c.beginPath()
+      if(horiz){
+        c.moveTo(x1,y1-31);c.lineTo(x2,y2-31)
+        c.moveTo(x1,y1+31);c.lineTo(x2,y2+31)
+      }else{
+        c.moveTo(x1-31,y1);c.lineTo(x2-31,y2)
+        c.moveTo(x1+31,y1);c.lineTo(x2+31,y2)
+      }
+      c.stroke()
+      const lo=horiz?Math.min(x1,x2):Math.min(y1,y2)
+      const hi=horiz?Math.max(x1,x2):Math.max(y1,y2)
+      c.strokeStyle='#9cf5eb88';c.lineWidth=4
+      for(let d=lo+71;d<hi;d+=142){
+        c.beginPath()
+        if(horiz){c.moveTo(d,y1-34);c.lineTo(d,y1+34)}
+        else{c.moveTo(x1-34,d);c.lineTo(x1+34,d)}
+        c.stroke()
+      }
+    }
+    c.save()
+    c.lineCap='butt'
+    c.lineJoin='round'
+    visible(x,y,w+400,h+1020,p=>{
+      const X=p.x*W,Y=-p.y*H
+      const left=p.x===0?X:X-HALF_W
+      const right=X+HALF_W
+      // Persistent east-west ceiling header at y = Y - 310.
+      if(Math.abs(Y-310-y)<=h/2+120) drawPipe(left,Y-310,right,Y-310)
+      // Persistent parallel westbound return header on walk-in rows.
+      if(p.y%4===0&&Math.abs(Y-502-y)<=h/2+120) drawPipe(left,Y-502,right,Y-502)
+      // Persistent north-south distribution spine on walk-in columns.
+      if(p.x%4===0&&Math.abs(X+360-x)<=w/2+120){
+        const bottom=p.y===0?Y-310:Y+HALF_H
+        drawPipe(X+360,Y-HALF_H,X+360,bottom)
+        for(const jy of (p.y%4===0?[Y-310,Y-502]:[Y-310])){
+          c.fillStyle=iron
+          c.beginPath()
+          c.ellipse(X+360,jy,38,38,0,0,Math.PI*2)
+          c.fill()
+          c.fillStyle='#a7ffff22'
+          c.beginPath()
+          c.ellipse(X+360,jy,30,30,0,0,Math.PI*2)
+          c.fill()
+        }
+      }
+    })
     c.restore()
   }
 
@@ -852,7 +982,7 @@ export function warehouse(api) {
         stops=history?history.stops:registered(current)
       }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
-      if(!plan.length) return
+      if(!plan.length){api.say('NOT FOUND');return}
     } else {
       plan=[{from:o.station,to:target,fromKind:'tube',toKind:'iris',returning:false,underground:false}]
     }
@@ -881,7 +1011,7 @@ export function warehouse(api) {
       recent=registered(current)
       snapshot=back&&api.stationPage?current:null
     }catch{api.say('Maintenance');return true}
-    let confirmed=recent,history=null
+    let displayed=recent,confirmed=recent,history=null
     let message='WELCOME'
     if((full||mode==='activate')&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
@@ -923,7 +1053,11 @@ export function warehouse(api) {
     let chosen=s, hits=[], focused='', pages=16
     function remember(p){
       if(!full||!p)return
+      // Keep the legacy last choice for old clients. A different walk-in
+      // must not overwrite this entrance's preselected outlet.
+      const saved=Array.isArray(prefs.selections)?prefs.selections:[prefs.selection]
       prefs.selection={walkIn:k,...p}
+      prefs.selections=[prefs.selection,...saved.filter(v=>v?.walkIn&&v.walkIn!==k).slice(0,31)]
       save()
     }
     function choose(p,text,focus='',selected=true) {
@@ -1004,6 +1138,7 @@ export function warehouse(api) {
     }
     function button(title,fn) {
       const b=document.createElement('button')
+      b.type='button'
       b.textContent=title
       b.onclick=fn
       list.append(b)
@@ -1024,8 +1159,11 @@ export function warehouse(api) {
            !page.entries.every(p=>validPt(p)&&entry(p))||
            (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
           throw Error('Invalid station page')
-        confirmed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
-        if(recent['0,0'])confirmed['0,0']=recent['0,0']
+        displayed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])displayed['0,0']=recent['0,0']
+        // Paging changes the rows on screen, not the validity of the
+        // prefilled return address or the nearest transfer in the welcome.
+        confirmed={...recent,...displayed}
         history={snapshot,stops:confirmed}
         cursor=page.hasMore?page.nextCursor:null
         pages=16
@@ -1056,7 +1194,7 @@ export function warehouse(api) {
           if(quick)form.onsubmit({preventDefault(){}})
         })
       }
-      for(const p of Object.values(back?confirmed:prefs.marks)){
+      for(const p of Object.values(back?displayed:prefs.marks)){
         if(quick&&!prefs.visited[key(p)])continue
         row(p,back?'↩':'★')
       }
@@ -1089,7 +1227,7 @@ export function warehouse(api) {
       if(cursor)button('Older stops',older)
       if(history)button('Recent stops',()=>{
         if(loading)return
-        history=null;confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        history=null;displayed=confirmed=recent;cursor=snapshot.nextCursor;pages=16
         refresh()
         status.textContent='Recent stops'
       })
@@ -1145,15 +1283,15 @@ export function warehouse(api) {
         api.say('Alrighty')
       }
       const disc=back&&(p.port||!entry(p)||String(X.value).endsWith('.'))
-      begin(o,disc?{...p,kind:'iris'}:p,history)
+      begin(o,back?{...p,kind:disc?'iris':'tube'}:p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
-    const preset=prefs.selection
-    const distance=p=>Math.abs(s.x-p.x)*W+Math.abs(s.y-p.y)*H
-    const nearest=back?Object.values(confirmed).sort((a,b)=>distance(a)-distance(b))[0]:null
-    const initial=back?nearest:quick&&preset?.walkIn===k?validPt(preset):null
-    choose(initial||s,initial&&!back?dot(initial):message,'',false)
+    const preset=prefs.selection?.walkIn===k?prefs.selection:
+      Array.isArray(prefs.selections)?prefs.selections.find(v=>v?.walkIn===k):null
+    const nearest=back?closestWalkIn(s,listWalkIns(confirmed)):null
+    const initial=back?nearest:(quick||full)?validPt(preset):null
+    choose(initial||s,initial&&quick?dot(initial):message,'',false)
     if(full||init) {
       let hasFreight=false
       try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
@@ -1204,6 +1342,9 @@ export function warehouse(api) {
     if(!trip)return
     if(reset) Object.assign(player,trip.start)
     signal('cancel')
+    trip=null
+  }
+  function abort() {
     trip=null
   }
   function visit(p){
@@ -1284,6 +1425,19 @@ export function warehouse(api) {
     c.save()
     c.translate(subject.x,subject.y)
     if(clock>=3.39&&clock<3.86){
+      if(clock<3.6){
+        // Keep the buried spur fixed in world space as the indicator travels.
+        // An iris is a floor opening, with no vertical intake of its own.
+        const walk=returning?to:from,iris=returning?from:to
+        const end=track(walk,iris).at(-1)
+        c.beginPath()
+        c.moveTo(end.u-subject.x,end.v-subject.y)
+        c.lineTo(iris.x-subject.x,end.v-subject.y)
+        c.lineTo(iris.x-subject.x,iris.y-subject.y)
+        c.lineJoin='round'
+        c.strokeStyle='#072536aa';c.lineWidth=14;c.stroke()
+        c.strokeStyle='#7bf8c099';c.lineWidth=3;c.stroke()
+      }
       const progress=clamp((clock-3.39)/.47)
       oval(c,0,-2,28+progress*10,16+progress*6,'#08242b99')
       oval(c,0,-2,18+progress*14,11+progress*8,'#94ffd633')
@@ -1310,5 +1464,5 @@ export function warehouse(api) {
   function drawRemote(c,subject,avatar) {
     drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
   }
-  return {objects,draw,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
+  return {objects,draw,drawOverhead,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel,abort}
 }

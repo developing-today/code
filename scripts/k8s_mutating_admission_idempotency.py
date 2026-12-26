@@ -14,6 +14,7 @@ paired with a ValidatingAdmissionPolicy covering the same resources,
 so a mutation cannot silently produce an object validation would
 reject.
 """
+
 import copy
 import sys
 
@@ -124,7 +125,8 @@ def check_idempotent(obj, mutations, rounds=3):
             errors.append(
                 f"mutation set is not idempotent: round {round_no} "
                 f"changed the object again ({fixed!r} -> {current!r}); "
-                "reinvocationPolicy IfNeeded would corrupt it")
+                "reinvocationPolicy IfNeeded would corrupt it"
+            )
             break
     return errors
 
@@ -144,23 +146,28 @@ def validate_policy(policy, validating_policies=()):
     errors = []
     reinvocation = policy.get("reinvocationPolicy", "Never")
     if reinvocation not in REINVOCATION_POLICIES:
-        errors.append(f"reinvocationPolicy must be one of "
-                      f"{REINVOCATION_POLICIES}: {reinvocation!r}")
+        errors.append(
+            f"reinvocationPolicy must be one of "
+            f"{REINVOCATION_POLICIES}: {reinvocation!r}"
+        )
     if policy.get("failurePolicy", "Fail") not in ("Fail", "Ignore"):
         errors.append("failurePolicy must be Fail or Ignore")
     if reinvocation == "IfNeeded" and policy.get("failurePolicy") == "Ignore":
         errors.append(
             "reinvocationPolicy IfNeeded with failurePolicy Ignore can "
-            "silently skip the reinvocation that keeps the object valid")
+            "silently skip the reinvocation that keeps the object valid"
+        )
     resources = set(policy.get("resources") or ())
     if not resources:
         errors.append("mutating policy must declare matched resources")
-    paired = any(resources <= set(v.get("resources") or ())
-                 for v in validating_policies)
+    paired = any(
+        resources <= set(v.get("resources") or ()) for v in validating_policies
+    )
     if resources and not paired:
         errors.append(
             "no paired ValidatingAdmissionPolicy covers "
-            f"{sorted(resources)}; mutations must be validated")
+            f"{sorted(resources)}; mutations must be validated"
+        )
     return errors
 
 
@@ -182,15 +189,25 @@ def _self_check():
         "resources": ["deployments"],
         "mutations": [
             {"apply": {"metadata": {"labels": {"team": "core"}}}},
-            {"jsonpatch": [{"op": "add", "path": "/metadata/annotations",
-                            "value": {"example.com/seen": "yes"}}]},
+            {
+                "jsonpatch": [
+                    {
+                        "op": "add",
+                        "path": "/metadata/annotations",
+                        "value": {"example.com/seen": "yes"},
+                    }
+                ]
+            },
         ],
     }
     validating = [{"resources": ["deployments", "statefulsets"]}]
     assert audit(obj, policy, validating) == []
-    append_policy = dict(policy, mutations=[
-        {"jsonpatch": [{"op": "add", "path": "/spec/args/-",
-                        "value": "--flag"}]}])
+    append_policy = dict(
+        policy,
+        mutations=[
+            {"jsonpatch": [{"op": "add", "path": "/spec/args/-", "value": "--flag"}]}
+        ],
+    )
     bad_obj = {"spec": {"args": []}}
     assert check_idempotent(bad_obj, append_policy["mutations"])
     assert reinvocation_needed(policy, True)

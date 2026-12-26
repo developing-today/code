@@ -94,6 +94,46 @@ final class Edges {
         return !hasAnyInset(insets[0], insets[1], insets[2], insets[3]);
     }
 
+    static int[] zeroInsets() {
+        return new int[]{0, 0, 0, 0};
+    }
+
+    static int[] normalizeInsets(int[] insets) {
+        if (insets == null || insets.length != 4) return zeroInsets();
+        return new int[]{
+                clampInset(insets[0]),
+                clampInset(insets[1]),
+                clampInset(insets[2]),
+                clampInset(insets[3])
+        };
+    }
+
+    static int[] addInsets(int[] first, int[] second) {
+        int[] a = normalizeInsets(first);
+        int[] b = normalizeInsets(second);
+        return new int[]{
+                (int) Math.min(Integer.MAX_VALUE, (long) a[0] + b[0]),
+                (int) Math.min(Integer.MAX_VALUE, (long) a[1] + b[1]),
+                (int) Math.min(Integer.MAX_VALUE, (long) a[2] + b[2]),
+                (int) Math.min(Integer.MAX_VALUE, (long) a[3] + b[3])
+        };
+    }
+
+    static int[] safeBounds(int totalWidth, int totalHeight, int[] insets) {
+        int[] n = normalizeInsets(insets);
+        return new int[]{
+                safeWidth(totalWidth, n[0], n[2]),
+                safeHeight(totalHeight, n[1], n[3])
+        };
+    }
+
+    static boolean fitsWithinSafeArea(int contentWidth, int contentHeight,
+            int totalWidth, int totalHeight, int[] insets) {
+        if (contentWidth < 0 || contentHeight < 0) return false;
+        int[] bounds = safeBounds(totalWidth, totalHeight, insets);
+        return contentWidth <= bounds[0] && contentHeight <= bounds[1];
+    }
+
     static void apply(View root) {
         if (root == null || Build.VERSION.SDK_INT < 35) return;
         int left = root.getPaddingLeft(), top = root.getPaddingTop();

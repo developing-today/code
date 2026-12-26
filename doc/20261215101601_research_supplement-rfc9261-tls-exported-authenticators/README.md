@@ -30,3 +30,5 @@ Certificate || CertificateVerify || Finished
 
 - RFC 9261 -- Exported Authenticators in TLS: https://www.rfc-editor.org/info/rfc9261/
 - RFC 9261 Full Text: https://www.rfc-editor.org/rfc/rfc9261
+  RFC 9261 defines **Exported Authenticators (EAs)**, a mechanism allowing either peer on an established TLS or DTLS connection to generate a structured, connection-bound proof of certificate possession _after_ the initial handshake and transmit it at the application layer (for example, over HTTP/2 or HTTP/3 frames or secondary channels):
+- **Protocol prerequisites**: Works with **TLS 1.3 / DTLS 1.3** (RFC 8446) and **TLS 1.2 / DTLS 1.2** _only_ when the **RFC 7627** extended session-hash extension was negotiated (to prevent key-synchronization attacks). Older TLS/DTLS 1.0 and 1.1 connections are excluded.

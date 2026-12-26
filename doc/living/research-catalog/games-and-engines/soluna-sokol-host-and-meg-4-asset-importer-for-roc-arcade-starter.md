@@ -20,5 +20,6 @@ tags:
 > **Status**: `r1` starter draft seeded from [MEG-4 Fantasy Console & Soluna (Sokol + Lua): Minimal 2D/Retro Game Runtimes (2026)](./meg-4-fantasy-console-and-soluna-sokol-lua-2d-runtimes-2026.md).
 
 ## Starter Checklist
+
 - Study [cloudwu/soluna](https://github.com/cloudwu/soluna)'s minimal `Sokol + Lua` draw-batch boundary as a reference for a thin `Sokol + Roc` ROC Arcade host.
 - Adopt MEG-4's open asset-import ergonomics (Tiled TMX, BDF bitmap fonts, tracker audio) and dependency-free `/dev/gpiochipX` cabinet button I/O concepts without incorporating GPLv3+ MEG-4 code ([MEG-4 User Manual](https://bztsrc.gitlab.io/meg4/manual_en.html)).

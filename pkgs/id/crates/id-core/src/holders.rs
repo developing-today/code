@@ -78,6 +78,7 @@ pub struct HolderEntry {
 /// `None` for a node-wide aggregate. `truncated` signals that `hashes`
 /// contains only the first [`HOLDER_ANNOUNCEMENT_CAP`] entries.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HolderAnnouncement {
     /// The announcing node's identity.
     pub node_id: EndpointId,
@@ -217,7 +218,7 @@ impl ProviderTable {
                 endpoint,
                 ranges,
                 last_seen: now,
-                world: world.clone(),
+                world: world,
             },
         );
     }
@@ -262,8 +263,7 @@ impl ProviderTable {
             for h in &ann.hashes {
                 let ranges = summaries
                     .get(h)
-                    .map(|r| (*r).clone())
-                    .unwrap_or(HeldRanges::Unknown);
+                    .map_or(HeldRanges::Unknown, |r| (*r).clone());
                 let hash_map = world_map.entry(*h).or_default();
                 hash_map.insert(
                     ann.node_id,
@@ -289,14 +289,14 @@ impl ProviderTable {
     /// Snapshot of holders for `(world, hash)`, freshest first.
     pub fn holders(&self, world: Option<&str>, hash: &Hash) -> Vec<HolderEntry> {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_owned());
+        let world_key = world.map(std::borrow::ToOwned::to_owned);
         guard
             .worlds
             .get(&world_key)
             .and_then(|m| m.get(hash))
             .map(|hm| {
                 let mut v: Vec<HolderEntry> = hm.values().cloned().collect();
-                v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+                v.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
                 v
             })
             .unwrap_or_default()
@@ -305,8 +305,11 @@ impl ProviderTable {
     /// Number of distinct hashes tracked for a world.
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_owned());
-        guard.worlds.get(&world_key).map(|m| m.len()).unwrap_or(0)
+        let world_key = world.map(std::borrow::ToOwned::to_owned);
+        guard
+            .worlds
+            .get(&world_key)
+            .map_or(0, std::collections::HashMap::len)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -314,7 +317,7 @@ impl ProviderTable {
         let mut guard = self.write_entries();
         let mut removed = 0usize;
         let mut pruned: Vec<(Option<String>, EndpointId, Hash)> = Vec::new();
-        for (world, world_map) in guard.worlds.iter_mut() {
+        for (world, world_map) in &mut guard.worlds {
             for (hash, hash_map) in world_map.iter_mut() {
                 let before = hash_map.len();
                 let doomed: Vec<EndpointId> = hash_map
@@ -352,7 +355,11 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| wm.values().map(|hm| hm.len()).sum::<usize>())
+            .map(|wm| {
+                wm.values()
+                    .map(std::collections::HashMap::len)
+                    .sum::<usize>()
+            })
             .sum()
     }
 
@@ -372,8 +379,7 @@ impl Default for ProviderTable {
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Build a holder announcement for a public world from a set of held hashes.
@@ -687,5 +693,15 @@ mod tests {
         );
         let hs = t.holders(None, &h(3));
         assert_eq!(hs[0].endpoint, b);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_holder_announcement() {
+        let ann = HolderAnnouncement::new(node(8), None, [h(1)], 1_700_000_000);
+        let mut val = serde_json::to_value(&ann).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<HolderAnnouncement>(val).is_err());
     }
 }

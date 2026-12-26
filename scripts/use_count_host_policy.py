@@ -6,6 +6,7 @@ partition (each side decrements independently), so the protocol record
 must not carry one. The hosting node enforces its own local counter;
 divergent local counts across hosts are expected, not an error.
 """
+
 from __future__ import annotations
 
 PROTOCOL_FORBIDDEN_FIELDS = frozenset(

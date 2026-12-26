@@ -30,3 +30,4 @@ Unlike RFC 5656's SEC1 point conversion, RFC 8731 defines explicit handling for 
   2. Verify feeding a known RFC 7748 low-order point (producing an all-zero shared secret `X`) forces immediate key-exchange abort.
   3. Verify `mpint` shared-secret encoding strips leading zeros and prepends `0x00` when the high bit is set (`0x80..0xff`), matching RFC 4251 `mpint` canonical form.
   4. Verify `curve25519-sha256` and `curve25519-sha256@libssh.org` produce identical exchange hashes `H` and session keys for identical transcripts.
+- **Primary Source**: A. Adamantiadis, S. Josefsson, and M. D. Baushke, _Secure Shell (SSH) Key Exchange Method Using Curve25519 and Curve448_, RFC 8731 (February 2020) -- https://www.rfc-editor.org/info/rfc8731/

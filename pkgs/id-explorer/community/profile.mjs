@@ -49,6 +49,7 @@ async function show(){
     return inspectPerson(id,id,mount,false,appId);
   }catch{
     const retry=document.createElement("button");
+    retry.type="button";
     retry.textContent="Retry";retry.onclick=show;
     mount.replaceChildren("Couldn’t check your sign-in. ",retry);
   }

@@ -83,6 +83,19 @@ export function isCorpusId(value: unknown): value is string {
 }
 
 /**
+ * Launchpad user identities (#30921): the signed-in user's graph
+ * identity as the Launchpad door states it — the same shape the
+ * search service accepts (`atlas_core::launchpad`): 1–128 chars
+ * of `[A-Za-z0-9._:-]` (hex graph keys and login-shaped ids).
+ */
+const LAUNCHPAD_USER = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** True for a well-formed Launchpad user identity. */
+export function isLaunchpadUser(value: unknown): value is string {
+  return typeof value === "string" && LAUNCHPAD_USER.test(value);
+}
+
+/**
  * The canonical form of a corpus scope: sorted, deduplicated.
  * Scopes are sets — order and repetition carry no meaning — so
  * every key, request, and effective-scope comparison uses this

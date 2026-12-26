@@ -33,7 +33,10 @@ fi
 remint_oidc() {
   [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || return 1
   local fresh
-  fresh="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  # Bound the re-mint like the POST leg (#28781): an unbounded curl
+  # here can hold the step past the job timeout on a slow token
+  # endpoint, defeating the per-attempt bound below.
+  fresh="$(curl -fsS --connect-timeout 10 --max-time 30 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
     "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')" || return 1
   [[ -n $fresh ]] || return 1
   OIDC_TOKEN="$fresh"
@@ -70,7 +73,7 @@ while :; do
   case "$http_code" in
   000 | 429 | 502 | 503 | 504 | 530) ;;
   401)
-    [[ $body == *"token expired"* && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] || break
+    [[ $body == *"token expired"* && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || break
     ;;
   *) break ;;
   esac

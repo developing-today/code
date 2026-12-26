@@ -101,18 +101,25 @@ def _rows(pending: int = 0, waived: int = 0) -> list[Row]:
             status = "waived"
             reason = "not applicable to stdio transport"
         rows.append(
-            Row(f"auth/{i:02d}", "client" if i % 2 else "server",
-                "2025-03-26", status, reason)
+            Row(
+                f"auth/{i:02d}",
+                "client" if i % 2 else "server",
+                "2025-03-26",
+                status,
+                reason,
+            )
         )
     return rows
 
 
 def _self_check() -> None:
-    done = audit(_rows(waived=3), decision_recorded=True,
-                 mcp_rejects_unauthenticated=True)
+    done = audit(
+        _rows(waived=3), decision_recorded=True, mcp_rejects_unauthenticated=True
+    )
     assert done.complete and done.counts["pass"] == 58
-    open_audit = audit(_rows(pending=2), decision_recorded=True,
-                       mcp_rejects_unauthenticated=True)
+    open_audit = audit(
+        _rows(pending=2), decision_recorded=True, mcp_rejects_unauthenticated=True
+    )
     assert not open_audit.complete and len(open_audit.pending) == 2
     print("mcpx_oauth_conformance self-check ok")
 

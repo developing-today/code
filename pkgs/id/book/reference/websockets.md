@@ -106,7 +106,7 @@ Toy data: a file named `report.txt` in the `global` namespace.
 
 Socket: `/ws/world` by default. The path is the app's `[interfaces.web]` `socket` value; see [Configuration and environment](configuration.md). The adapter is `crates/id-web/src/world_ws.rs`. The protocol itself is owned by `id_worlds::world_session` and is shared with the Iroh transport, so the same frames travel over both.
 
-`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE). It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`.
+`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE) with monotonic `id` sequence numbers for `Last-Event-ID` resume. It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`; if a reconnecting client's `Last-Event-ID` has already been evicted from the held session's ring buffer, the stream first emits a named `event: resnapshot` message with JSON payload `{"type":"gap_reset","after":<seq>,"oldest_retained":<oldest>}` before streaming the retained tail.
 
 Rules that apply to every frame:
 
@@ -221,7 +221,7 @@ Rules that apply to every frame:
 | `module_installed`         | A module was installed.                                                                                                                          |
 | `revoked`                  | A capability was revoked.                                                                                                                        |
 | `program_changed`          | The program changed.                                                                                                                             |
-| `error`                    | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
+| `error`                    | An error. May carry a stable `code` (for example `actor_denied` or `rate_limited`) and an optional `retryable` boolean (added in revision 30).   |
 | `input_refused`            | An `input` frame was refused.                                                                                                                    |
 | `preflight_manifest`       | Read-only reply to `preflight_query`: canonical `manifest`, `manifest_digest`, `etag`, and optional `agreement_digest` / `parity_card`.          |
 | `selected_records`         | Request-scoped reply to `selected_records`: `requestId`, optional `sequence`, per-ID `selection` statuses, and granted `records`.                |
@@ -265,7 +265,8 @@ The world WebSocket uses version 1 of the [shell contract](https://github.com/de
 - **Revision 25** — lock dry run (#21488): `test_world_lock`, answered by `world_lock_test`.
 - **Revision 26** — request-scoped working-set record queries (`selected_records` client/server frames, see above).
 - **Revision 28** — joined-session content-addressed blob uploads (`blob_put` up to 4096 decoded / 5464 base64 bytes, answered by `blob_stored`).
-- **Revision 29** (current `shell-contract.v1.json`) — pre-connect capability pre-flight (`preflight_query` / `preflight_manifest` and `join.expected_agreement_digest` / `preflight_surface`), idempotent form submission tracking (`attempt_id` and `revision` on `form_result` / `form_result_status`), and signed bundle update discovery/application (`discover_updates` / `updates_discovered`, `apply_update` / `update_applied` / `update_approval_required`).
+- **Revision 29** — pre-connect capability pre-flight (`preflight_query` / `preflight_manifest` and `join.expected_agreement_digest` / `preflight_surface`), idempotent form submission tracking (`attempt_id` and `revision` on `form_result` / `form_result_status`), and signed bundle update discovery/application (`discover_updates` / `updates_discovered`, `apply_update` / `update_applied` / `update_approval_required`).
+- **Revision 30** (current `shell-contract.v1.json`) — optional `retryable` boolean on `error` server frames (`message`, `code?`, `retryable?`, e.g., `code: "rate_limited", retryable: true`), allowing shells to distinguish transient refusals from terminal session errors.
 
 ### Worked example
 
@@ -281,4 +282,4 @@ Toy data: a guest joining the world `lobby` with capability `CAP`.
 {"type":"error","code":"actor_denied"}
 ```
 
-The last frame shows the failure shape: an `error` server frame whose `code` is a stable string (`actor_denied`), not free text to parse. A refused `input` frame is reported separately, as an `input_refused` frame, not as an `error`. A failed paginated `records` request uses `code: "records_fetch_failed"`; clients may release that records fetch's pending state on this code without treating unrelated errors as the end of pagination.
+The last frame shows the failure shape: an `error` server frame whose `code` is a stable string (`actor_denied`), not free text to parse. A refused `input` frame is reported separately, as an `input_refused` frame, not as an `error`. A failed paginated `records` request uses `code: "records_fetch_failed"`; clients may release that records fetch's pending state on this code without treating unrelated errors as the end of pagination. In a joined session, a failed `documents` listing uses `code: "documents_fetch_failed"` and a failed `document` read uses `code: "document_fetch_failed"`; the message keeps the shell's own words, and the session stays up. A refused `blob_put` uses `code: "blob_put_failed"` and leaves the session up as well. So does a refused `attenuate` or `delegate_to_friend`, with `code: "delegation_failed"`. When an `input`, `chat`, `paste`, `form_result`, or `pointer` frame carries a `screen_revision` that no longer matches the session's current screen revision (contract revision 11, #6300), the host rejects it before dispatch without journaling or exercising authority, sends `code: "stale_decision"`, and immediately follows with a fresh `view` frame so the client can re-decide against current state. When host capacity is temporarily saturated (`refuse_new_guest_work`), guest work frames are refused with `code: "capacity_overload"` and `retryable: true` while leaving the session up.

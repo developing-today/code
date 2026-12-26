@@ -15,6 +15,10 @@ between hex, RGB and HSL, and build a palette from one colour. It runs on
 | `save`                     | Keep the last checked pair, up to 8                                |
 | `forget`                   | Clear the saved pairs                                              |
 | `example`, `help`, `reset` | Run the worked example, show the formats or start over             |
+| `challenge [<seed>]`       | Start the arcade challenge (below)                                 |
+| `answer <n>` or `<n>`      | Answer by choice number (the word itself also works)               |
+| `hint` / `next` / `undo`   | Paid hint / skip, harder or eased run / take back one move (debt)  |
+| `restart` / `quit`, `off`  | Fresh board at the same seed / forfeit mid-run, leave at the end   |
 
 A colour is `#RRGGBB`, `#RGB`, `rgb(r,g,b)` with channels 0 to 255, or
 `hsl(h,s%,l%)` with a hue of 0 to 360. Write rgb and hsl with no spaces.
@@ -51,7 +55,11 @@ shades differ.
 A snapshot is the list of commands that rebuilds the state, separated by
 semicolons, for example
 `contrast #000000 #FFFFFF;save;palette #336699`. Restore replays it and
-accepts only that canonical form.
+accepts only that canonical form. A challenge snapshot prefixes its
+numeric state to that same text (below); an idle state carrying a debt
+tab or board salt prefixes `tab-state <debt> <attempt>` instead.
+Debt-free idle snapshots are exactly the legacy form and restore and
+re-snapshot byte-identically.
 
 ## Manifest and platforms
 
@@ -74,4 +82,65 @@ bash apps/color-contrast-palette/stdio/build.sh
 node apps/color-contrast-palette/test-web.mjs
 ```
 
-`core/App.roc` contains 35 `expect` checks.
+`core/App.roc` contains 140 `expect` checks.
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 (rounds 1-3) pick the better text colour (`1=black`, `2=white`),
+level 2 (rounds 4-6) judge AA normal text at 4.5:1 (`1=yes`, `2=no`),
+level 3 (rounds 7-9) name the rating (`1=aaa`, `2=aa`, `3=aa-large`,
+`4=fails`). Answer with `answer <n>`, a bare number, or the word itself
+(`guess` is an alias); an out-of-range number is rejected with an
+`ERROR:` and no state change, as is any junk or inapplicable command
+(bracketed labels like `[Hint]` included). You have 3 lives; a wrong
+answer loses one and resets the streak, and at 1 life the view shows a
+`DANGER` warning. The colour tools (`contrast`, `convert`, `palette`,
+`save`, `example`) lock while a run is live — and while an undo could
+still return to it — because they would compute the answer; the last
+calculator result and saved ratios are hidden for the same reason.
+
+Scoring is exact: a correct answer pays `50 + 50 x level + streak bonus
++ 10 x tier`, where the streak bonus is `10 x current streak` capped at
+50 and tier is 0 on the first run, and pays any debt tab before it
+scores. The goal is `600 + 150 x tier` net points, with tier capped at
+5 for both goal and bonus, so a perfect first run scores 1650 against a
+goal of 600. `hint` costs 25 points once per round; any part the score
+cannot cover becomes debt instead of a free hint. `undo` takes back the
+last answer, hint or skip (including the move that ended the run) for
+100 debt, so it never refunds what a move revealed or charged. The
+end-of-run grade is on the net score: S at 200% of goal, A at 150%,
+B at 125%, C at 100% (a win), D at 50%, otherwise F; every band is
+reachable in play. The view shows `GOAL:`, `DANGER:` (while running),
+`SCORE:` (with debt and net) and `GRADE:` lines, plus a verbatim
+state-aware `Buttons:` row of exact tokens that currently fire (for
+example `Buttons: 1 2 hint next restart quit help` in a level-1 round,
+`Buttons: challenge example help reset` at idle, with `save`/`forget`
+only when they would succeed) for the default-controls deck, auto text
+box and Quake terminal.
+
+`next` skips a round without revealing the answer. After a win it banks
+the net score and starts a harder run (next seed, tier + 1, higher goal,
+finer colour channels: 51-steps, then 17, 5, then any channel value, so
+ratios land nearer the thresholds); after a loss it banks nothing and
+eases instead: same tier, next seed, 4 lives. `restart` deals a fresh
+board at the same seed, tier and bank via an attempt salt (attempt 0 is
+the legacy board), so a memorised board cannot be farmed. Abandoning a
+live run — `quit`/`off` (recorded as a loss on the end screen; quit
+again to leave), `restart`, a new `challenge`, or `reset` — forfeits for
+50 debt. The debt tab and board salt survive quit, restart, reset and
+snapshot restore, and settle against the finished score when a run ends
+normally.
+
+With no challenge running and no debt or salt, the snapshot is exactly
+the legacy form; legacy snapshots restore with the challenge off. A
+challenge snapshot prefixes its numeric state (`challenge-state seed
+round score lives streak gmode hinted bank tier has_undo undo_gmode
+undo_round undo_score undo_lives undo_streak undo_hinted`, plus
+`debt attempt` only when either is nonzero, so debt-free first-attempt
+snapshots stay byte-identical) ahead of the same legacy text, and the
+earlier 7-field challenge snapshot form still restores with
+bank/tier/undo/debt/attempt off. Snapshot fields are bounds-checked
+against reachable play before any arithmetic: score by the rounds that
+can have paid it, bank by 1740 per tier, streak by rounds played, and a
+win only at round 9 with the goal met net of debt.

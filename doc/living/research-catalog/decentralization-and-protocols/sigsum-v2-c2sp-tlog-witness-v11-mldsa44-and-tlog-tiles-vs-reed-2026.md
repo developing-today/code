@@ -20,6 +20,7 @@ Crucially, **`c2sp.org/tlog-witness` v1.1.0** (released Oct 7, 2026) standardize
 ## Architecture & Protocol Mechanics
 
 ### 1. `c2sp.org/tlog-witness` v1.1.0 (Oct 7, 2026)
+
 - **Stateless-per-entry, latest-checkpoint-only witness**: For each configured log origin, a witness stores only the latest verified checkpoint (tree size + root hash). Authentication relies solely on validating the log's signature on the submitted checkpoint ([C2SP `tlog-witness` v1.1.0](https://c2sp.org/tlog-witness)).
 - **`POST <submission prefix>/add-checkpoint`**:
   - Body: `old <size>`, up to 63 canonical RFC 4648 base64 consistency-proof hashes (RFC 6962 §2.1.2), blank line, and a `c2sp.org/signed-note` checkpoint.
@@ -30,17 +31,19 @@ Crucially, **`c2sp.org/tlog-witness` v1.1.0** (released Oct 7, 2026) standardize
 - **Monitor retrieval (`GET <monitoring prefix>/<origin hash>/checkpoint`)**: Keyed by lowercase hex SHA-256 of the origin string; witnesses MAY delay updates up to 1 hour, allowing the monitoring prefix to sit behind a CDN ([C2SP `tlog-witness` v1.1.0](https://c2sp.org/tlog-witness)).
 
 ### 2. `c2sp.org/tlog-tiles` (Oct 7, 2026)
+
 - **Immutable static tile layout**: Uses SHA-256. Checkpoints live at `<prefix>/checkpoint` (`text/plain; charset=utf-8`, short cache). Merkle tiles live at `<prefix>/tile/<L>/<N>[.p/<W>]` (`application/octet-stream`, long-lived immutable cache), with `<L>` in `0..63` and `<N>` split into 3-digit `x`-prefixed path segments (`1234067` -> `x001/x234/067`) for filesystem/object-store friendliness ([C2SP `tlog-tiles`](https://c2sp.org/tlog-tiles)).
 - **Tile geometry**: Full tiles are exactly **256 hashes (`8,192` bytes)** covering a subtree of height 8 (`n * 256**(l+1)` to `(n + 1) * 256**(l+1)`). Rightmost partial tiles use `.p/<W>` (`1..255` hashes) and MUST NOT be hashed upward. Pruning is supported via a `minimum index` without altering entry indices or Merkle roots ([C2SP `tlog-tiles`](https://c2sp.org/tlog-tiles)).
 
 ### 3. Sigsum `v2.0.0` vs. Reed Prefix-Authentication
-| Dimension | Sigsum v2 + C2SP Witness Quorum | Reed Prefix-Authentication (`lane2-b062`) |
-| --- | --- | --- |
-| **Split-view defense** | Independent external HTTP witnesses (`tlog-witness`) + CDN monitor endpoints | Local/P2P prefix-authenticated Merkle commitments without global witness quorum |
-| **Hash / Signature** | SHA-256 (`tlog-tiles`), `ML-DSA-44` recommended for witness cosignatures; PQ v2 leaf in progress | Arbitrary/BLAKE3-compatible prefix trees for local-first streams |
-| **Offline verification** | Self-contained inclusion proof + threshold witness cosignatures | Incremental prefix proofs verified directly against peer state |
-| **Serving model** | Static immutable 8 KiB tiles on CDN/object storage + small witness state | Peer-to-peer / embedded log sync |
-| **Best fit in our stack** | Public release/Nix binary cache & artifact signing (`Launchpad`, `Fleet`, Cloudflare R2) | Local-first audit logs & P2P device state (`id`, Iroh/Willow) |
+
+| Dimension                 | Sigsum v2 + C2SP Witness Quorum                                                                  | Reed Prefix-Authentication (`lane2-b062`)                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| **Split-view defense**    | Independent external HTTP witnesses (`tlog-witness`) + CDN monitor endpoints                     | Local/P2P prefix-authenticated Merkle commitments without global witness quorum |
+| **Hash / Signature**      | SHA-256 (`tlog-tiles`), `ML-DSA-44` recommended for witness cosignatures; PQ v2 leaf in progress | Arbitrary/BLAKE3-compatible prefix trees for local-first streams                |
+| **Offline verification**  | Self-contained inclusion proof + threshold witness cosignatures                                  | Incremental prefix proofs verified directly against peer state                  |
+| **Serving model**         | Static immutable 8 KiB tiles on CDN/object storage + small witness state                         | Peer-to-peer / embedded log sync                                                |
+| **Best fit in our stack** | Public release/Nix binary cache & artifact signing (`Launchpad`, `Fleet`, Cloudflare R2)         | Local-first audit logs & P2P device state (`id`, Iroh/Willow)                   |
 
 ## Failure Modes & Design Trade-Offs
 

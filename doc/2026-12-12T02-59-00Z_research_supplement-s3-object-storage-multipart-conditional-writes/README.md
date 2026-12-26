@@ -54,3 +54,7 @@ Large blob backups and packfiles use multipart uploads (`CreateMultipartUpload` 
 3. **Abort Stale Multipart Uploads**: Configure bucket lifecycle rules to abort
    incomplete multipart uploads (e.g., after 24 hours) so interrupted client backups
    do not leak orphaned part storage.
+   | Header | Condition Checked | Success Case | Failure / Conflict Response |
+   | --- | --- | --- | --- |
+   | `If-None-Match: *` | Key does not yet exist | Creates immutable blob/manifest atomically | `412 Precondition Failed` (already exists) or `409 ConditionalRequestConflict` (concurrent write race) |
+   | `If-Match: "<etag>"` | Current object ETag matches supplied ETag | Atomically advances mutable pointer/manifest | `412 Precondition Failed` (stale ETag) or `409 ConditionalRequestConflict` (concurrent race) |

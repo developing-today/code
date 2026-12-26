@@ -39,3 +39,8 @@ This supplement synthesizes `apps/v1` `Deployment` rollout strategies, percentag
 
 - [Deployments -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 - [Deployment (`apps/v1`) -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Zero-downtime rollout stalls on bad image without auto-recovery | Assuming `ProgressDeadlineExceeded` triggers an automatic Kubernetes rollback | Wire CI/CD (`kubectl rollout status --timeout`) or a GitOps controller to detect `ProgressDeadlineExceeded` and explicitly roll back |
+  | Capacity dip during rollout of small replica sets | Leaving `maxUnavailable: 25%` on 4-replica workloads when strict 100% capacity is required | Set `maxUnavailable: 0` and `maxSurge: 1` (or `25%`) for surge-first zero-capacity-loss rollouts |
+  | Rollback unavailable during incident response | Setting `spec.revisionHistoryLimit: 0` to tidy ReplicaSets | Retain at least `3`-`10` old ReplicaSets in production manifests |

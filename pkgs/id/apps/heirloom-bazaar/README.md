@@ -21,7 +21,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+`game/Game.roc` returns `"{}"` from `wants` (no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
 
 ## Economy & Accounts
 
@@ -39,9 +39,11 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 
 ## Controls
 
+Season goal: reach `3000g` net worth by day 30 (win), otherwise the season is lost after day 30. Every view header shows the live goal line — worth, gold still to go, score, and days left — switching to a `DANGER …d left!` warning in the final 4 days and to a `[next] seed <n> bazaar` line once the season ends. The main view ends with the button row `[market] [inv] [bid] [list] [trade] [hint] [nextday] [help] [next]` (78 columns).
+
 | Command                                 | Effect                                                                               |
 | --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `mint <name> <slot>`                    | Mint/import a new heirloom relic (`weapon\|armor\|helm\|ring\|trinket\|tool`)        |
+| `mint <name> <slot>`                    | Mint/import a new heirloom relic (60% of appraised value import fee to house)        |
 | `appraise <id>`                         | Show integer basis-point valuation with lineage, owner, deed, and demand multipliers |
 | `list <id> <ask> [buyout]`              | List an owned relic on the auction house (2-day window, 2% listing fee)              |
 | `bid <lot> <amt>`                       | Place a bid on an active lot with automatic escrow hold & prior-bidder refund        |
@@ -56,7 +58,7 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 | `trade cancel`                          | Cancel the active trade session                                                      |
 | `accept`                                | Execute two-phase lock -> confirm -> atomic `Trade.execute` & append provenance      |
 | `provenance <id>`                       | View full heirloom lineage chain, deeds, stats, and appraisal                        |
-| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (increases provenance value)            |
+| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (25g fee; increases provenance value). Season: reach 3000g net worth by day 30; expired lots auto-settle at dawn            |
 | `market`                                | View all auction lots, status, escrow, and daily demand multipliers                  |
 | `inv`                                   | View player relics, `id-rpg-core` bag capacity/weight, and net worth                 |
 | `chat` / `say <msg>`                    | View or post in the `id-social` `Trade` channel (rate limited)                       |
@@ -64,6 +66,8 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 | `graph`                                 | Toggle `id.heirloom-bazaar/v1:...` graph triples view                                |
 | `audit`                                 | Verify ledger conservation, escrow exactness, inventory & provenance invariants      |
 | `nextday`                               | Advance market day, shift slot demand multipliers, and trigger NPC bids/listings     |
+| `hint`                                  | Suggest one concrete profitable/safe move from current state (pending-trade `accept`/`trade cancel`, expired-lot `settle`, affordable `deed`, under-appraisal `bid`, hot-demand/low-gold `list`, else `nextday`; after the season, `next`). Notice-only — no state mutation beyond the notice — and logged on the command tape like other non-mutating commands, so snapshot replay reproduces it exactly |
+| `next`                                  | After a won/lost season, start a fresh bazaar at `seed + 1` (wrapping past `999999` to `0`) on a new command tape, like `seed`/`reset`. While the season is still active it only explains that and is logged for replay; it never wipes a live season |
 | `seed <n>`                              | Re-initialize deterministically with seed `n` (`n % 1000000`)                        |
 | `help` / `legend` / `records` / `reset` | Show help, legend, toggle JSON export, or reset current seed                         |
 
@@ -74,24 +78,43 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 Emits a single JSON object containing:
 
 - `app_id`: `"heirloom-bazaar"`
-- `seed`, `day`, `gold`, `escrow`, `house_fees`, `net_worth`, `lots_settled`, `provenance_links`, `relic_count`
+- `seed`, `day`, `gold`, `escrow`, `house_fees`, `net_worth`, `lots_settled`, `trades_executed`, `provenance_links`, `relic_count`
 - `conserved`: boolean from `Currency.conserved(m.auction.bank)`
 - `audit_ok`: boolean verifying conservation, escrow-to-listing parity, and inventory invariants
+- `score`: integer score matching `app_result.score`
 - `graph_records`: `{ "subject", "predicate", "object" }` triples using `id.heirloom-bazaar/v1:player`, `id.heirloom-bazaar/v1:relic:<id>`, `id.heirloom-bazaar/v1:provenance:<id>:<hop>`, `id.heirloom-bazaar/v1:lot:<id>`, and `id.heirloom-bazaar/v1:guild:bazaar`
 - `app_result`: standard score block (`result_kind: "score"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
 
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `HB1:<seed>:<command_count>:<semicolon_separated_commands>`.
-`restore` validates the `HB1` tag, canonical decimal `seed` (`< 1000000`), and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`restore` validates the `HB1` tag, canonical decimal `seed` (`< 1000000`), and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`. `hint` (and `next` while active) are ordinary logged commands on the tape; `next` after the season ends instead starts a fresh tape at `seed + 1`, exactly like `seed`/`reset`.
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 42 inline `expect` checks in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/heirloom-bazaar/game/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/program/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/heirloom-bazaar/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

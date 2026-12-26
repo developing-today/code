@@ -13,6 +13,7 @@ Acceptance from the issue: 6-byte magic prefix detection (55799 tag plus
 the following item head must be present), tag 55800 content-format
 extraction, and rejection of truncated headers.
 """
+
 from __future__ import annotations
 
 import sys
@@ -46,7 +47,7 @@ def _read_tag_head(data: bytes) -> tuple[int, int] | None:
     width = {24: 1, 25: 2, 26: 4, 27: 8}.get(info)
     if width is None or len(data) < 1 + width:
         return None
-    return int.from_bytes(data[1:1 + width], "big"), 1 + width
+    return int.from_bytes(data[1 : 1 + width], "big"), 1 + width
 
 
 def _read_uint(data: bytes) -> tuple[int, int] | None:
@@ -60,7 +61,7 @@ def _read_uint(data: bytes) -> tuple[int, int] | None:
     width = {24: 1, 25: 2, 26: 4, 27: 8}.get(info)
     if width is None or len(data) < 1 + width:
         return None
-    return int.from_bytes(data[1:1 + width], "big"), 1 + width
+    return int.from_bytes(data[1 : 1 + width], "big"), 1 + width
 
 
 def detect_magic(data: bytes) -> bool:

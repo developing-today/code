@@ -8,6 +8,7 @@ serving a semantic ID app as a normal website — explicit opt-in,
 spectator/guest capabilities only, deep links and SEO/OpenGraph/
 Atom metadata declared, never an implicit public mode.
 """
+
 from __future__ import annotations
 
 TIERS = {"static-bundle", "sandboxed-spa", "fetch-wrapper"}
@@ -45,8 +46,10 @@ def public_anonymous_gate(app):
     requested = set(app.get("anonymous_capabilities") or [])
     over = requested - ANONYMOUS_CEILING
     if over:
-        return {"allowed": False,
-                "reason": f"capabilities above ceiling: {sorted(over)}"}
+        return {
+            "allowed": False,
+            "reason": f"capabilities above ceiling: {sorted(over)}",
+        }
     if not app.get("deep_link_routes"):
         return {"allowed": False, "reason": "deep-link routes required"}
     return {"allowed": True, "capabilities": sorted(requested)}
@@ -55,8 +58,7 @@ def public_anonymous_gate(app):
 def metadata_check(meta):
     """Declarative SEO/OpenGraph/Atom metadata must be complete
     before a public page is served; missing fields are named."""
-    required = ("title", "description", "canonical_url",
-                "og_type", "atom_feed")
+    required = ("title", "description", "canonical_url", "og_type", "atom_feed")
     missing = [f for f in required if not (meta or {}).get(f)]
     return {"complete": not missing, "missing": missing}
 
@@ -64,9 +66,12 @@ def metadata_check(meta):
 def _self_check():
     assert classify_ingestion({"static_assets": True}) == "static-bundle"
     gate = public_anonymous_gate(
-        {"public_anonymous_opt_in": True,
-         "anonymous_capabilities": ["spectate"],
-         "deep_link_routes": ["/"]})
+        {
+            "public_anonymous_opt_in": True,
+            "anonymous_capabilities": ["spectate"],
+            "deep_link_routes": ["/"],
+        }
+    )
     assert gate["allowed"]
     print("website_equivalent_policy self-check ok")
 

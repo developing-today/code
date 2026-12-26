@@ -30,20 +30,49 @@ import re
 import sys
 
 _PRIMITIVES = {
-    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128",
-    "isize", "u8", "u16", "u32", "u64", "u128", "usize", "str",
-    "c_char", "c_schar", "c_uchar", "c_short", "c_ushort", "c_int",
-    "c_uint", "c_long", "c_ulong", "c_longlong", "c_ulonglong",
-    "c_float", "c_double", "c_void", "VaList",
+    "bool",
+    "char",
+    "f32",
+    "f64",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "str",
+    "c_char",
+    "c_schar",
+    "c_uchar",
+    "c_short",
+    "c_ushort",
+    "c_int",
+    "c_uint",
+    "c_long",
+    "c_ulong",
+    "c_longlong",
+    "c_ulonglong",
+    "c_float",
+    "c_double",
+    "c_void",
+    "VaList",
 }
 _DEF = re.compile(
     r"(?P<attrs>(?:#\[[^\]]*\]\s*)*)"
     r"(?:pub(?:\([^)]*\))?\s+)?(?P<kind>struct|enum|union)\s+"
-    r"(?P<name>[A-Z][A-Za-z0-9_]*)")
+    r"(?P<name>[A-Z][A-Za-z0-9_]*)"
+)
 _EXTERN_FN = re.compile(
     r"extern\s+\"C\"\s+(?:fn\s+\w+\s*\((?P<params>[^)]*)\)"
     r"(?:\s*->\s*(?P<ret>[^{;]+))?|{\s*(?P<block>.*?)})",
-    re.DOTALL)
+    re.DOTALL,
+)
 _TYPE_NAME = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\b")
 _TRANSMUTE = re.compile(r"\btransmute\s*(?:::)?\s*(?:<[^>]*>)?\s*\(")
 _PACKED_REF = re.compile(r"&(?:mut\s+)?[A-Za-z_][\w.]*\.([a-z_][\w]*)")
@@ -78,34 +107,44 @@ def audit_source(source, name="<rust>"):
             unresolved.append(type_name)
         elif not ({"C", "transparent"} & reprs):
             errors.append(
-                f"{name}: extern \"C\" boundary type {type_name} lacks "
-                "#[repr(C)]/#[repr(transparent)]")
+                f'{name}: extern "C" boundary type {type_name} lacks '
+                "#[repr(C)]/#[repr(transparent)]"
+            )
 
     packed_bindings = set()
     for type_name in packed:
-        packed_bindings.update(re.findall(
-            r"\b([a-z_]\w*)\s*:\s*&?(?:mut\s+)?" + re.escape(type_name)
-            + r"\b", source))
+        packed_bindings.update(
+            re.findall(
+                r"\b([a-z_]\w*)\s*:\s*&?(?:mut\s+)?" + re.escape(type_name) + r"\b",
+                source,
+            )
+        )
 
     for lineno, line in enumerate(source.splitlines(), 1):
         if _TRANSMUTE.search(line) and "ffi-audit: justified" not in line:
             errors.append(
                 f"{name}:{lineno}: transmute at FFI boundary; replace "
                 "with checked TryFrom decoding or mark "
-                "'// ffi-audit: justified <reason>'")
+                "'// ffi-audit: justified <reason>'"
+            )
         if packed and "addr_of" not in line:
             # Flag &binding.field where binding is declared with a
             # packed type (parameter, let, or field), or the packed
             # type name appears on the line itself.
             ref = re.search(r"&(?:mut\s+)?([A-Za-z_]\w*)\.([a-z_]\w*)", line)
-            if ref and (ref.group(1) in packed_bindings
-                        or any(p in line for p in packed)):
+            if ref and (
+                ref.group(1) in packed_bindings or any(p in line for p in packed)
+            ):
                 errors.append(
                     f"{name}:{lineno}: reference to #[repr(packed)] "
-                    "field; use addr_of! + read_unaligned or copy")
-    return {"errors": errors, "unresolved": unresolved,
-            "boundary_types": sorted(boundary),
-            "packed_types": sorted(packed)}
+                    "field; use addr_of! + read_unaligned or copy"
+                )
+    return {
+        "errors": errors,
+        "unresolved": unresolved,
+        "boundary_types": sorted(boundary),
+        "packed_types": sorted(packed),
+    }
 
 
 GOOD = """
@@ -135,7 +174,8 @@ def _self_check() -> None:
     assert any("packed" in e for e in bad["errors"]), bad
     justified = audit_source(
         "fn g(v: i32) { let _e = unsafe { transmute(v) }; "
-        "// ffi-audit: justified same-layout newtype }\n")
+        "// ffi-audit: justified same-layout newtype }\n"
+    )
     assert justified["errors"] == [], justified
     print("ffi_repr_audit self-check ok")
 
@@ -150,7 +190,6 @@ if __name__ == "__main__":
                 print(error)
                 failed = True
             if result["unresolved"]:
-                print(f"{path}: unresolved boundary types "
-                      f"{result['unresolved']}")
+                print(f"{path}: unresolved boundary types {result['unresolved']}")
         sys.exit(1 if failed else 0)
     _self_check()

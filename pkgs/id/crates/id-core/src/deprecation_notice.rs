@@ -524,15 +524,15 @@ mod tests {
         assert_eq!(NoticePhase::Deprecated.to_string(), "deprecated");
 
         let inner = NoticeError::SunsetBeforeDeprecation;
-        assert!(!inner.to_string().is_empty());
-        assert!(!NoticeError::DateOutOfRange.to_string().is_empty());
+        assert_ne!(inner.to_string(), "");
+        assert_ne!(NoticeError::DateOutOfRange.to_string(), "");
 
         let wrapped = NoticeReviewError::InvalidSchedule(inner);
         assert!(wrapped.to_string().contains(&inner.to_string()));
         assert!(wrapped.source().is_some());
         assert!(NoticeReviewError::AmbiguousSubject.source().is_none());
-        assert!(!NoticeReviewError::AmbiguousSubject.to_string().is_empty());
-        assert!(!NoticeIndexTooLarge.to_string().is_empty());
+        assert_ne!(NoticeReviewError::AmbiguousSubject.to_string(), "");
+        assert_ne!(NoticeIndexTooLarge.to_string(), "");
     }
 
     #[test]

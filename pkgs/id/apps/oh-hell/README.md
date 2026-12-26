@@ -39,10 +39,35 @@ Every view is a projection for one viewer, picked with `as p1` to `as p5` or `as
 | `seats <3-5>`          | Set the number of seats before the first bid |
 | `bid <0-hand size>`    | Bid on your turn during the bidding phase    |
 | `play <card>`          | Play a card on your turn                     |
+| `cpu`                  | CPU bids/plays the seat on turn (not your own turn), for solo play |
+| `hint`                 | Suggest your bid/card, on your turn, once per hand |
+| `next`                 | After the match: a win escalates (+1 seat, to 5), a loss retries the same seats, both on a fresh deal |
+| `reset`                | Restart the same setup (seed, seats, viewer) at any point |
 | `new <seed>`           | Start a new match with the same seats        |
 | `help`, `quit`         | Show the commands, or end the session        |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
+
+**Goal:** the highest total after hand 19 wins; an exact bid scores
+10+bid, a miss 0. The view always shows a `GOAL:` line and a state-aware
+button row — `Buttons: [Cpu] [Hint] [Help] [Reset]` during the match,
+`Buttons: [Next] [Reset] [Help]` once it is over — plus a viewer-scoped
+`DANGER:` line when your exact bid is gone, must be ducked home, or you
+trail the leader in the final hand, and a `RESULT: YOU WIN` / `YOU LOSE`
+line at the end. Button labels work verbatim; capitals, brackets,
+one-letter keys (`c`/`h`/`n`/`r`), word numbers (`bid one`, `seats
+three`) and capital seats (`as P2`) canonicalise to the same commands.
+Empty, malformed, extra-argument and unknown input is always refused
+with an `ERROR:` message, never silently ignored.
+
+## Manifest and capabilities
+
+Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
+
+- **Identity**: `id = "oh-hell"`, `name = "Oh Hell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
+- **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/oh-hell"`).
+- **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `core/App.roc` exports `wants = |_model| "{}"` (accepted as an empty wants payload by `id_caps::world_caps::parse_wants`) and defines 19 inline `expect` checks.
 
 ## Build and test
 
@@ -54,3 +79,18 @@ bash apps/oh-hell/program/build.sh
 bash apps/oh-hell/web/build.sh
 bash apps/oh-hell/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/oh-hell/app.toml` (`id = "oh-hell"`, `version = "0.1.0"`, `route = "/oh-hell"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (19 `expect` checks via `roc test pkgs/id/apps/oh-hell/core/main.roc`)
+
+Solo play (2026-12-24, hardened lane WK): `cpu` bids/plays the other
+seats (it refuses your own turn), so one human can play against CPU
+seats; `hint` suggests your bid/card on your turn, once per hand;
+`next` after the match escalates a win (+1 seat) or retries a loss;
+`reset` restarts the same setup. Button row is state-aware:
+`Buttons: [Cpu] [Hint] [Help] [Reset]`, then
+`Buttons: [Next] [Reset] [Help]`.

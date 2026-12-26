@@ -490,6 +490,46 @@ def _task_ids_from_turso(rows: list[list[object]]) -> list[int]:
     return ids
 
 
+def compare_worker_identity(
+    d1_worker_ids: list[str], turso_worker_ids: list[str]
+) -> dict[str, object]:
+    """Compare worker primary keys; the oracle is exact string-key membership."""
+    if any(
+        not isinstance(value, str) or not value
+        for value in (*d1_worker_ids, *turso_worker_ids)
+    ):
+        raise ParityError("worker ID query returned an invalid primary key")
+    d1, turso = set(d1_worker_ids), set(turso_worker_ids)
+    if len(d1) != len(d1_worker_ids) or len(turso) != len(turso_worker_ids):
+        raise ParityError("worker ID query returned a duplicate primary key")
+    return {
+        "table": "workers",
+        "key": "worker_id",
+        "d1_rows": len(d1),
+        "turso_rows": len(turso),
+        "shared_keys": len(d1 & turso),
+        "d1_only_keys": len(d1 - turso),
+        "turso_only_keys": len(turso - d1),
+        "values_compared": False,
+    }
+
+
+def _worker_ids_from_d1(rows: list[dict[str, object]]) -> list[str]:
+    worker_ids = [row.get("worker_id") for row in rows]
+    if any(not isinstance(value, str) or not value for value in worker_ids):
+        raise ParityError("D1 worker ID query returned an invalid primary key")
+    return worker_ids
+
+
+def _worker_ids_from_turso(rows: list[list[object]]) -> list[str]:
+    worker_ids: list[str] = []
+    for row in rows:
+        if len(row) != 1 or not isinstance(row[0], str) or not row[0]:
+            raise ParityError("Turso worker ID query returned an invalid primary key")
+        worker_ids.append(row[0])
+    return worker_ids
+
+
 def _lane_ids_from_d1(rows: list[dict[str, object]]) -> list[str]:
     lane_ids = [row.get("lane_id") for row in rows]
     if any(not isinstance(value, str) or not value for value in lane_ids):
@@ -734,13 +774,21 @@ def build_report(
         )
     else:
         lane_identity = None
+    if "workers" in d1_names and "workers" in turso_names:
+        worker_id_sql = "SELECT worker_id FROM workers ORDER BY worker_id"
+        worker_identity = compare_worker_identity(
+            _worker_ids_from_d1(_read_d1(worker_id_sql, d1_token, post)),
+            _worker_ids_from_turso(_read_turso(worker_id_sql, turso_token, post)),
+        )
+    else:
+        worker_identity = None
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": D1_DATABASE_ID,
         "turso_database": TURSO_DATABASE,
-        "interpretation": "Counts plus task, lease and lane key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
+        "interpretation": "Counts plus task, lease, lane and worker key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
         "d1_tables": len(d1_names),
         "turso_tables": len(turso_names),
         "count_query_chunk": COUNT_QUERY_CHUNK,
@@ -750,6 +798,7 @@ def build_report(
         "ledger_identity": ledger_identity,
         "lease_identity": lease_identity,
         "lane_identity": lane_identity,
+        "worker_identity": worker_identity,
         "summary": summary,
     }
 

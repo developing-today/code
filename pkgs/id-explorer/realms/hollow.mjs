@@ -461,7 +461,7 @@ for (const b of all("button[data-key]")) {
   b.onpointerdown = e=>{
     if (e.button !== 0) return;
     e.preventDefault();
-    b.setPointerCapture(e.pointerId);
+    try { b.setPointerCapture?.(e.pointerId); } catch {}
     hold(e.pointerId,b.dataset.key);
   };
   b.onlostpointercapture = e=>release(e.pointerId);
@@ -469,6 +469,7 @@ for (const b of all("button[data-key]")) {
 }
 function aim(e) {
   const r = $("shaft").getBoundingClientRect();
+  if (!(r.width > 0) || !(r.height > 0)) return;
   const target = targetAt(mine,shaft,(e.clientX-r.left)*shaft.canvas.width/r.width,
     (e.clientY-r.top)*shaft.canvas.height/r.height);
   if (e.type==="pointerdown") {
@@ -482,7 +483,7 @@ $("shaft").oncontextmenu = e=>e.preventDefault();
 $("shaft").onpointerdown = e=>{
   if (!mine || paused || e.button !== 0) return;
   e.preventDefault();
-  $("shaft").setPointerCapture(e.pointerId);
+  try { $("shaft").setPointerCapture?.(e.pointerId); } catch {}
   aim(e);
 };
 $("shaft").onpointermove = e=>{

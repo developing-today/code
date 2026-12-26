@@ -5,7 +5,11 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from k8s_indexed_job_check import (  # noqa: E402
-    GOOD_JOB, failjob_exit_codes, simulate, validate_job)
+    GOOD_JOB,
+    failjob_exit_codes,
+    simulate,
+    validate_job,
+)
 
 
 class TestValidate(unittest.TestCase):
@@ -40,15 +44,13 @@ class TestValidate(unittest.TestCase):
         job["spec"]["backoffLimitPerIndex"] = 99
         findings = validate_job(job)
         self.assertTrue(any("maxFailedIndexes" in f for f in findings))
-        self.assertTrue(any("backoffLimitPerIndex exceeds" in f
-                            for f in findings))
+        self.assertTrue(any("backoffLimitPerIndex exceeds" in f for f in findings))
 
 
 class TestSimulate(unittest.TestCase):
     def test_all_succeed(self):
         outcomes = {i: [0] for i in range(8)}
-        self.assertEqual(simulate(GOOD_JOB, outcomes)["result"],
-                         "succeeded")
+        self.assertEqual(simulate(GOOD_JOB, outcomes)["result"], "succeeded")
 
     def test_non_retriable_fails_fast(self):
         outcomes = {i: [0] for i in range(8)}
@@ -60,8 +62,7 @@ class TestSimulate(unittest.TestCase):
     def test_disruption_does_not_consume_retries(self):
         outcomes = {i: [0] for i in range(8)}
         outcomes[0] = ["disrupted"] * 5 + [0]
-        self.assertEqual(simulate(GOOD_JOB, outcomes)["result"],
-                         "succeeded")
+        self.assertEqual(simulate(GOOD_JOB, outcomes)["result"], "succeeded")
 
     def test_per_index_budget_and_max_failed(self):
         outcomes = {i: [0] for i in range(8)}
@@ -71,8 +72,7 @@ class TestSimulate(unittest.TestCase):
         self.assertEqual(result["result"], "budget-exhausted")
 
     def test_incomplete_outcomes(self):
-        self.assertEqual(simulate(GOOD_JOB, {0: [0]})["result"],
-                         "incomplete")
+        self.assertEqual(simulate(GOOD_JOB, {0: [0]})["result"], "incomplete")
 
 
 if __name__ == "__main__":

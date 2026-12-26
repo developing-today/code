@@ -9,6 +9,7 @@ epoch-fenced (a stale writer epoch is refused, never merged).
 Admitted records update WriterSet projections and emit live
 notifications exactly once per admission.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -52,7 +53,11 @@ class SchemaRegistry:
         for fname, ftype in fields.items():
             if fname not in payload:
                 raise PipelineError(f"missing field {fname}")
-            if not isinstance(payload[fname], ftype) or isinstance(payload[fname], bool) and ftype is int:
+            if (
+                not isinstance(payload[fname], ftype)
+                or isinstance(payload[fname], bool)
+                and ftype is int
+            ):
                 raise PipelineError(f"field {fname} has wrong type")
         extra = set(payload) - set(fields)
         if extra:
@@ -106,15 +111,22 @@ class AppendAdmission:
             raise PipelineError("bad record signature")
         if epoch < self.epoch:
             raise PipelineError("stale writer epoch fenced")
-        self.registry.validate(record["schema"], record["schema_version"], record["payload"])
+        self.registry.validate(
+            record["schema"], record["schema_version"], record["payload"]
+        )
         digest = record_digest(record)
         prior = self._admitted.get(record["id"])
         if prior is not None:
             if prior[0] != digest:
                 raise PipelineError("record id conflict: different digest")
             return {**prior[1], "admitted": False, "replayed": True}
-        receipt = {"id": record["id"], "digest": digest, "epoch": epoch,
-                   "admitted": True, "replayed": False}
+        receipt = {
+            "id": record["id"],
+            "digest": digest,
+            "epoch": epoch,
+            "admitted": True,
+            "replayed": False,
+        }
         self._admitted[record["id"]] = (digest, receipt)
         self.projections[record["id"]] = dict(record)
         self.notifications.append({"type": "created", "id": record["id"], "kind": kind})
@@ -125,8 +137,13 @@ def self_check() -> None:
     reg = SchemaRegistry()
     reg.register("note", 1, {"title": str, "count": int})
     pipe = AppendAdmission(reg, {"cli": b"k1"}, {"cli": {"entity"}})
-    rec = {"id": "r1", "kind": "entity", "schema": "note", "schema_version": 1,
-           "payload": {"title": "hi", "count": 2}}
+    rec = {
+        "id": "r1",
+        "kind": "entity",
+        "schema": "note",
+        "schema_version": 1,
+        "payload": {"title": "hi", "count": 2},
+    }
     sig = sign_record(b"k1", rec)
     assert pipe.submit("cli", 0, rec, sig)["admitted"] is True
     assert pipe.submit("cli", 0, rec, sig)["replayed"] is True

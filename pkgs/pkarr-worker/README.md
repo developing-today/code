@@ -40,6 +40,13 @@ is trusted for availability, not integrity.
   parsing, DoH response building.
 - `src/index.ts` — the Worker fetch handler and the `PkarrStore`
   Durable Object.
+- `src/retention.ts` — `RETENTION_SECONDS` validation (positive whole
+  base-10 seconds with 7-day fallback and `MAX_ALARM_TIMESTAMP` bound,
+  covered by `test/worker.retention.test.ts`).
+- `gha-publish.mjs` — GitHub Actions release/publish helper used by
+  `.github/workflows/pkarr-worker-auto-release.yml` and
+  `.github/workflows/pkarr-worker-deploy.yml` (tested by
+  `gha-publish.test.mjs`).
 - `wrangler.jsonc` — config for local dev and the test suite.
 - `cloudflare.config.ts` — the same Worker in cf's config format; this
   is the deployment source of truth. Keep the two in step.
@@ -161,7 +168,7 @@ need the same env `deploy.sh` sets up).
 - **Nightly tests (`.github/workflows/pkarr-worker-tests.yml`):** runs the
   vitest suite (`@cloudflare/vitest-plugin`) daily at `07:17 UTC`
   (`17 7 * * *`) and on `workflow_dispatch` (`#17379`; tracked in
-  `doc/fleet-schedule-registry.md` Surface 6).
+  `doc/fleet-schedule-registry.md` Surface 4).
 - **Release workflows:** `.github/workflows/pkarr-worker-auto-release.yml`
   runs tests and promotes on `main` pushes touching `pkgs/pkarr-worker/**`
   (plus `workflow_dispatch`); `.github/workflows/pkarr-worker-deploy.yml`

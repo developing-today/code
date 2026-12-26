@@ -56,3 +56,8 @@ let counter = std::iter::from_fn(move || {
 
 - Rust Standard Library, `std::iter::from_fn`: https://doc.rust-lang.org/std/iter/fn.from_fn.html
 - Rust Standard Library, `std::iter::successors`: https://doc.rust-lang.org/std/iter/fn.successors.html
+  | Property | `std::iter::from_fn` | `std::iter::successors` |
+  | --- | --- | --- |
+  | State storage | Closure captures (`FnMut()`) | Previous yielded `T` stored inside `Successors` |
+  | `size_hint` | Always `(0, None)` | `(0, Some(0))` when exhausted, otherwise `(1, None)` |
+  | Best fit | Arbitrary state machines, draining queues, reading I/O chunks | Recurrence relations, parent/pointer chains (`|n| n.parent()`), checked arithmetic series |

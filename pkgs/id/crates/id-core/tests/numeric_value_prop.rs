@@ -452,7 +452,7 @@ proptest! {
         e in any::<i64>(),
     ) {
         // core | (2*low + 1) is odd; appending zero bytes multiplies by 256^n.
-        let mut odd = core.clone();
+        let mut odd = core;
         odd.push(low * 2 + 1);
         let mut shifted = odd.clone();
         shifted.extend(std::iter::repeat_n(0u8, zero_bytes));

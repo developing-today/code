@@ -3,8 +3,8 @@ id = "berzerk-rooms"
 name = "Berzerk Rooms"
 version = "0.1.0"
 description = "Shoot your way out of three seeded robot rooms. Walls are live, shots turn back once off a wall, and Otto walks in through the walls if you linger."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "action", "maze"]
 
 [program]
 kind = "roc-world"

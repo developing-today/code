@@ -17,7 +17,7 @@ fn registry_facts_exposes_disguise_and_shader_metadata() {
     reg.register(FilterDef {
         reference: r.clone(),
         applies_to: AppliesTo::Whole,
-        capabilities: [Capability::Shader(fmt)].into_iter().collect(),
+        capabilities: std::iter::once(Capability::Shader(fmt)).collect(),
         cost: CostInputs::default(),
         fallback: Rung::Static,
         authority: Authority::World,

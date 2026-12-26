@@ -135,6 +135,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Unified search (#30595; in this app since #30919): one box
+             over Atlas, the Atlas Ledger, Drive and GitHub, answered by
+             the search door. A screen of the app's own, not the site's,
+             so it carries a real theme, not the translucent one the
+             site screens use. -->
+        <activity
+            android:name=".SearchActivity"
+            android:exported="true"
+            android:label="@string/sc_search_long"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="today.developing.pmconsole.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Links this phone so the widget can read its summary. The address
              pmconsole://finish carries nothing: it only says "collect now". -->
         <activity
@@ -173,6 +189,18 @@
             android:exported="true"
             android:icon="@drawable/ic_mic"
             android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- A quick-settings tile that opens unified search. -->
+        <service
+            android:name=".SearchTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_search"
+            android:label="@string/tile_search_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

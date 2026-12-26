@@ -73,14 +73,24 @@ export function bindFileListKeyboard(): () => void {
     if (live) live.textContent = message;
   };
 
-  let active = 0;
+  let active = -1;
   const applyActive = (index: number, focus: boolean): void => {
-    active = Math.max(0, Math.min(index, rows.length - 1));
-    rows.forEach((row, i) => {
-      row.setAttribute("role", "option");
-      row.setAttribute("aria-selected", String(i === active));
-      row.tabIndex = i === active ? 0 : -1;
-    });
+    const next = Math.max(0, Math.min(index, rows.length - 1));
+    if (active < 0) {
+      // Establish listbox state once; later moves only touch the two active rows.
+      rows.forEach((row, i) => {
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === next));
+        row.tabIndex = i === next ? 0 : -1;
+      });
+      active = next;
+    } else if (active !== next) {
+      rows[active].setAttribute("aria-selected", "false");
+      rows[active].tabIndex = -1;
+      active = next;
+      rows[active].setAttribute("aria-selected", "true");
+      rows[active].tabIndex = 0;
+    }
     const name = rows[active].getAttribute("data-name") ?? "";
     announce(`${folder}: ${name}, ${active + 1} of ${rows.length}`);
     if (focus) rows[active].focus();

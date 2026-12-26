@@ -7,6 +7,7 @@ unsorted or duplicate dictionary keys, non-string dictionary keys,
 trailing bytes after the top-level value, and nesting past a depth cap.
 Encoding is canonical: dictionary keys are emitted in raw byte order.
 """
+
 from __future__ import annotations
 
 MAX_DEPTH = 100
@@ -20,7 +21,7 @@ def _parse_int(data: bytes, pos: int) -> tuple[int, int]:
     end = data.find(b"e", pos)
     if end < 0:
         raise BencodeError("unterminated integer")
-    raw = data[pos + 1:end]
+    raw = data[pos + 1 : end]
     if not raw:
         raise BencodeError("empty integer")
     if raw == b"-0":
@@ -57,7 +58,7 @@ def _parse(data: bytes, pos: int, depth: int):
         raise BencodeError(f"nesting deeper than {MAX_DEPTH}")
     if pos >= len(data):
         raise BencodeError("unexpected end of input")
-    token = data[pos:pos + 1]
+    token = data[pos : pos + 1]
     if token == b"i":
         return _parse_int(data, pos)
     if token.isdigit():
@@ -67,7 +68,7 @@ def _parse(data: bytes, pos: int, depth: int):
         while True:
             if pos >= len(data):
                 raise BencodeError("unterminated list")
-            if data[pos:pos + 1] == b"e":
+            if data[pos : pos + 1] == b"e":
                 return items, pos + 1
             value, pos = _parse(data, pos, depth + 1)
             items.append(value)
@@ -78,9 +79,9 @@ def _parse(data: bytes, pos: int, depth: int):
         while True:
             if pos >= len(data):
                 raise BencodeError("unterminated dictionary")
-            if data[pos:pos + 1] == b"e":
+            if data[pos : pos + 1] == b"e":
                 return result, pos + 1
-            if not data[pos:pos + 1].isdigit():
+            if not data[pos : pos + 1].isdigit():
                 raise BencodeError("dictionary key is not a string")
             key, pos = _parse_string(data, pos)
             if previous is not None:
@@ -118,7 +119,9 @@ def encode(value) -> bytes:
         return b"l" + b"".join(encode(v) for v in value) + b"e"
     if isinstance(value, dict):
         parts = [b"d"]
-        for key in sorted(value, key=lambda k: k.encode() if isinstance(k, str) else bytes(k)):
+        for key in sorted(
+            value, key=lambda k: k.encode() if isinstance(k, str) else bytes(k)
+        ):
             parts.append(encode(key))
             parts.append(encode(value[key]))
         parts.append(b"e")
@@ -128,12 +131,30 @@ def encode(value) -> bytes:
 
 # Negative corpus named by the issue, plus canonical positives.
 NEGATIVE_VECTORS = [
-    b"i-0e", b"i03e", b"i-e", b"ie", b"03:abc", b"d1:bi1e1:ai2ee",
-    b"d1:ai1e1:ai2ee", b"i1etrailing", b"l" * (MAX_DEPTH + 2) + b"e" * (MAX_DEPTH + 2),
-    b"di1ei2ee", b"5:abc", b"l1:a", b"d1:a",
+    b"i-0e",
+    b"i03e",
+    b"i-e",
+    b"ie",
+    b"03:abc",
+    b"d1:bi1e1:ai2ee",
+    b"d1:ai1e1:ai2ee",
+    b"i1etrailing",
+    b"l" * (MAX_DEPTH + 2) + b"e" * (MAX_DEPTH + 2),
+    b"di1ei2ee",
+    b"5:abc",
+    b"l1:a",
+    b"d1:a",
 ]
-POSITIVE_VECTORS = [b"i0e", b"i-3e", b"0:", b"4:spam", b"l4:spam4:eggse",
-                    b"d3:cow3:moo4:spam4:eggse", b"le", b"de"]
+POSITIVE_VECTORS = [
+    b"i0e",
+    b"i-3e",
+    b"0:",
+    b"4:spam",
+    b"l4:spam4:eggse",
+    b"d3:cow3:moo4:spam4:eggse",
+    b"le",
+    b"de",
+]
 
 
 def main() -> int:
@@ -145,8 +166,10 @@ def main() -> int:
         except BencodeError:
             continue
         raise AssertionError(f"accepted non-canonical {vector!r}")
-    print(f"bencode_strict ok: {len(POSITIVE_VECTORS)} positive, "
-          f"{len(NEGATIVE_VECTORS)} negative vectors")
+    print(
+        f"bencode_strict ok: {len(POSITIVE_VECTORS)} positive, "
+        f"{len(NEGATIVE_VECTORS)} negative vectors"
+    )
     return 0
 
 

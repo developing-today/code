@@ -59,3 +59,8 @@ plain `&mut T` values allocated in the arena:
 3. **Avoid Global Allocator in Library Crates**: Only set `#[global_allocator]` in
    top-level binary crates (`bin`), never in reusable library crates, so downstream
    consumers and test harnesses remain composable.
+   | Strategy | Crate | Mechanism | Best Fit | Trade-offs |
+   | --- | --- | --- | --- | --- |
+   | **Bump Arena** | `bumpalo` | Monotonic pointer bump inside contiguous chunks; en-masse reset | Phase-scoped parsing, AST construction, Markdown rendering, request scratch | No individual free; `Drop` not run unless wrapped in `bumpalo::boxed::Box<T>` |
+   | **`mimalloc`** | `mimalloc` | Thread-local sharded free lists; optional `secure` mode (~10% overhead) | Cross-platform CLI & server binaries (Linux/macOS/Windows/musl) | Slight binary size addition; C library build via `cc` |
+   | **`jemalloc`** | `tikv-jemallocator` | Size-classed arenas, thread caches, rich heap profiling | Linux long-running daemons needing heap profiling and bounded fragmentation | Not supported on MSVC Windows; heavier build footprint than `mimalloc` |

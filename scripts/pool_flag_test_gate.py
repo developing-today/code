@@ -7,6 +7,7 @@ decision: evidence completeness, probe success rate, completion parity
 against the incumbent lead, pool-window budget headroom, and recorded
 steward approval. Missing evidence fails closed; no config is touched.
 """
+
 import sys
 
 MIN_PROBE_RATE = 0.85
@@ -38,8 +39,7 @@ def evaluate(flag, test):
     if not (_num(cand) and _num(lead)):
         reasons.append("controlled test batch not run (no completion rates)")
     elif cand < lead - PARITY_EPSILON:
-        reasons.append(
-            f"completion {cand:.2f} not at parity with lead {lead:.2f}")
+        reasons.append(f"completion {cand:.2f} not at parity with lead {lead:.2f}")
     if not _num(test.get("wall_clock_per_task")):
         reasons.append("wall-clock per completed task not recorded")
     headroom = test.get("window_headroom_pct")
@@ -51,11 +51,20 @@ def evaluate(flag, test):
 
 
 def demo():
-    flag = {"model": "opencode-go/kimi-k3.1-pro", "aa_score": 55,
-            "probe_successes": 53, "probe_total": 57, "cost_per_task": 2.11}
-    test = {"candidate_completion": 0.91, "lead_completion": 0.92,
-            "wall_clock_per_task": 640, "window_headroom_pct": 34.67,
-            "steward_approved": True}
+    flag = {
+        "model": "opencode-go/kimi-k3.1-pro",
+        "aa_score": 55,
+        "probe_successes": 53,
+        "probe_total": 57,
+        "cost_per_task": 2.11,
+    }
+    test = {
+        "candidate_completion": 0.91,
+        "lead_completion": 0.92,
+        "wall_clock_per_task": 640,
+        "window_headroom_pct": 34.67,
+        "steward_approved": True,
+    }
     return flag, test
 
 

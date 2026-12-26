@@ -25,8 +25,9 @@ TRANSITIONS = {
 ATTESTATION_EVENTS = ("refund", "chargeback", "publisher_revocation")
 
 
-def registration_decision(*, fingerprint_seen: bool, publisher_revoked: bool,
-                          window_config: dict | None) -> dict:
+def registration_decision(
+    *, fingerprint_seen: bool, publisher_revoked: bool, window_config: dict | None
+) -> dict:
     """One grant per fingerprint; revoked or unconfigured sources reject."""
     if fingerprint_seen:
         return {"state": "Rejected", "reason": "fingerprint already registered"}
@@ -66,11 +67,21 @@ def validate_transition(current: str, target: str, context: dict) -> list[str]:
     return findings
 
 
-def attestation_decision(*, authenticated: bool, event_type: str, source: str,
-                         external_ref: str, seen: set[tuple[str, str]]) -> dict:
+def attestation_decision(
+    *,
+    authenticated: bool,
+    event_type: str,
+    source: str,
+    external_ref: str,
+    seen: set[tuple[str, str]],
+) -> dict:
     """Authenticated, idempotent external-event intake."""
     if not authenticated:
-        return {"accepted": False, "duplicate": False, "reason": "unauthenticated source"}
+        return {
+            "accepted": False,
+            "duplicate": False,
+            "reason": "unauthenticated source",
+        }
     if event_type not in ATTESTATION_EVENTS:
         return {"accepted": False, "duplicate": False, "reason": "unknown event type"}
     if not source.strip() or not external_ref.strip():
@@ -86,8 +97,9 @@ def attestation_decision(*, authenticated: bool, event_type: str, source: str,
     return {"accepted": True, "duplicate": False, "action": action, "key": key}
 
 
-def clawback_plan(*, amount_outstanding: int, available_balance: int,
-                  existing_debt: int = 0) -> dict:
+def clawback_plan(
+    *, amount_outstanding: int, available_balance: int, existing_debt: int = 0
+) -> dict:
     """Partial clawback first; any shortfall becomes explicit debt."""
     for name, value in (
         ("amount_outstanding", amount_outstanding),
@@ -122,11 +134,14 @@ def fifo_offsets(debts: list[dict], payment: int) -> list[dict]:
 
 
 def main() -> int:
-    assert registration_decision(
-        fingerprint_seen=False,
-        publisher_revoked=False,
-        window_config={"hold_seconds": 3600},
-    )["state"] == "PendingHold"
+    assert (
+        registration_decision(
+            fingerprint_seen=False,
+            publisher_revoked=False,
+            window_config={"hold_seconds": 3600},
+        )["state"]
+        == "PendingHold"
+    )
     blocked = validate_transition("PendingHold", "Active", {})
     assert any("clawback/debt" in item for item in blocked)
     assert clawback_plan(amount_outstanding=10, available_balance=4)["debt_after"] == 6

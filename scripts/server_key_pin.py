@@ -13,6 +13,7 @@ in the pin history. Pins go stale: a pin not seen within the stale
 window is reported, not dropped, so silence cannot reset trust.
 Pure policy core; transport wiring remains on #22208.
 """
+
 import hashlib
 import sys
 
@@ -23,7 +24,7 @@ def fingerprint(public_key):
     if not isinstance(public_key, (bytes, bytearray)) or not public_key:
         raise ValueError("public_key must be non-empty bytes")
     digest = hashlib.sha256(bytes(public_key)).hexdigest()
-    return ":".join(digest[i:i + 4] for i in range(0, 32, 4))
+    return ":".join(digest[i : i + 4] for i in range(0, 32, 4))
 
 
 class PinStore:
@@ -42,47 +43,58 @@ class PinStore:
         fp = fingerprint(public_key)
         pin = self.pins.get(server)
         if pin is None:
-            self.pins[server] = {"key": bytes(public_key),
-                                  "fingerprint": fp,
-                                  "first_seen": now, "last_seen": now}
-            self.history.append({"server": server, "event": "pinned",
-                                 "fingerprint": fp, "at": now})
+            self.pins[server] = {
+                "key": bytes(public_key),
+                "fingerprint": fp,
+                "first_seen": now,
+                "last_seen": now,
+            }
+            self.history.append(
+                {"server": server, "event": "pinned", "fingerprint": fp, "at": now}
+            )
             return "pinned", fp
         if pin["key"] != bytes(public_key):
-            self.history.append({"server": server, "event": "mismatch",
-                                 "fingerprint": fp, "at": now})
+            self.history.append(
+                {"server": server, "event": "mismatch", "fingerprint": fp, "at": now}
+            )
             return "mismatch", (
                 f"{server} presented {fp}, pinned is "
-                f"{pin['fingerprint']} since {pin['first_seen']}")
+                f"{pin['fingerprint']} since {pin['first_seen']}"
+            )
         pin["last_seen"] = now
         return "match", fp
 
-    def rotate(self, server, new_key, now, signed_by_old=False,
-               operator_reason=None):
+    def rotate(self, server, new_key, now, signed_by_old=False, operator_reason=None):
         """Rotate a pin. Requires a statement signed by the old key,
         or an explicit operator re-pin with a recorded reason."""
         pin = self.pins.get(server)
         if pin is None:
             return False, "no pin to rotate; use first contact"
         if not signed_by_old and not operator_reason:
-            return False, ("rotation requires old-key signature or "
-                           "operator reason")
+            return False, ("rotation requires old-key signature or operator reason")
         old_fp = pin["fingerprint"]
         pin["key"] = bytes(new_key)
         pin["fingerprint"] = fingerprint(new_key)
         pin["last_seen"] = now
-        self.history.append({
-            "server": server, "event": "rotated", "at": now,
-            "from": old_fp, "to": pin["fingerprint"],
-            "signed_by_old": bool(signed_by_old),
-            "operator_reason": operator_reason,
-        })
+        self.history.append(
+            {
+                "server": server,
+                "event": "rotated",
+                "at": now,
+                "from": old_fp,
+                "to": pin["fingerprint"],
+                "signed_by_old": bool(signed_by_old),
+                "operator_reason": operator_reason,
+            }
+        )
         return True, pin["fingerprint"]
 
     def stale_pins(self, now):
         return sorted(
-            server for server, pin in self.pins.items()
-            if now - pin["last_seen"] > self.stale_after)
+            server
+            for server, pin in self.pins.items()
+            if now - pin["last_seen"] > self.stale_after
+        )
 
 
 def _self_check():
@@ -92,8 +104,7 @@ def _self_check():
     assert store.contact("relay.example", b"key-b", now=1020)[0] == "mismatch"
     ok, _ = store.rotate("relay.example", b"key-b", now=1030)
     assert not ok
-    ok, _ = store.rotate("relay.example", b"key-b", now=1030,
-                         signed_by_old=True)
+    ok, _ = store.rotate("relay.example", b"key-b", now=1030, signed_by_old=True)
     assert ok and store.contact("relay.example", b"key-b", now=1040)[0] == "match"
     assert store.stale_pins(now=1040 + 101) == ["relay.example"]
     print("server_key_pin self-check ok")

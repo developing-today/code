@@ -48,6 +48,33 @@ BitBoard := { mask : U64 }.{
     difference : BitBoard, BitBoard -> BitBoard
     difference = |left, right| { mask: U64.bitwise_and(left.mask, U64.bitwise_not(right.mask)) }
 
+    is_empty : BitBoard -> Bool
+    is_empty = |board| board.mask == 0
+
+    symmetric_difference : BitBoard, BitBoard -> BitBoard
+    symmetric_difference = |left, right| { mask: U64.bitwise_xor(left.mask, right.mask) }
+
+    ## True when every occupied cell in left is also occupied in right.
+    is_subset : BitBoard, BitBoard -> Bool
+    is_subset = |left, right| U64.bitwise_and(left.mask, U64.bitwise_not(right.mask)) == 0
+
+    ## True when left and right share at least one occupied cell.
+    overlaps : BitBoard, BitBoard -> Bool
+    overlaps = |left, right| U64.bitwise_and(left.mask, right.mask) != 0
+
+    ## Return all occupied slot indices (0..63) in ascending row-major order.
+    to_slots : BitBoard -> List(U64)
+    to_slots = |board| collect_slots(board.mask, 0, [])
+
+    collect_slots : U64, U64, List(U64) -> List(U64)
+    collect_slots = |remaining, index, acc| {
+        if remaining == 0 { acc }
+        else {
+            next_acc = if U64.bitwise_and(remaining, 1) == 0 { acc } else { List.append(acc, index) }
+            collect_slots(U64.shr_zf_wrap(remaining, 1), index + 1, next_acc)
+        }
+    }
+
     count : BitBoard -> U64
     count = |board| population(board.mask, 0)
 
@@ -81,9 +108,17 @@ BitBoard := { mask : U64 }.{
     rotate_clockwise : BitBoard -> BitBoard
     rotate_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| x * 8 + (7 - y)) }
 
+    ## Counter-clockwise quarter-turn with y increasing down the board.
+    rotate_counter_clockwise : BitBoard -> BitBoard
+    rotate_counter_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| (7 - x) * 8 + y) }
+
     ## Reflect left/right within each row; top and bottom do not move.
     mirror_columns : BitBoard -> BitBoard
     mirror_columns = |board| { mask: remap(board.mask, 0, 0, |x, y| y * 8 + (7 - x)) }
+
+    ## Reflect top/bottom within each column; left and right do not move.
+    mirror_rows : BitBoard -> BitBoard
+    mirror_rows = |board| { mask: remap(board.mask, 0, 0, |x, y| (7 - y) * 8 + x) }
 
     remap : U64, U64, U64, (U64, U64 -> U64) -> U64
     remap = |remaining, index, output, destination| {

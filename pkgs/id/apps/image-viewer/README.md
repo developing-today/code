@@ -29,11 +29,44 @@ also supports `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 - `ladder kitty` / `ladder sixel` / `ladder halfblock` / `ladder ascii` — select render ladder
 - `inspect <mime> <header_text> <w> <h>` — verify magic bytes and pixel ceiling
 - `quit` — exit session
+- `challenge` / `play` — start Pixel Quest (see below); `answer <n>` or a bare number, `hint`, `next`, `challenge off`
+
+## Pixel Quest (challenge mode)
+
+`challenge` (or `play`) starts an arcade quiz over image/viewer maths: 6
+escalating rounds, 3 lives, and streak scoring (`round*100 + streak*25` per
+correct answer). Answer with `answer <n>` or a bare number; a wrong answer
+costs 150 points and a life, and `hint` costs 30 once per round. Unpaid
+costs become debt (capped at 300) that survives `challenge off`, restarting,
+and losing, and is repaid from future gains first — hints cannot be farmed
+by quitting. The last life (or debt near the cap) raises a `DANGER` warning
+next to the `GOAL` line.
+
+Every phase shows a verbatim, state-aware `Buttons: [cmd] [cmd]...` row
+whose bracketed tokens are exact accepted commands — answer choices while
+playing, `[next]`/`[challenge]`/`[challenge off]` after a finish, viewer
+commands while idle — so buttons, typed commands, and terminals all drive
+the same game, and both winning and losing are reachable by buttons alone.
+Questions vary by seed and by restart cycle (seed 0's first run is the
+legacy set); quitting or losing advances to a fresh variant instead of
+replaying memorised answers. Clearing round 6 wins with an S/A/B/C/D grade
+(all reachable in real play); losing all lives caps the grade at F. `next`
+after a win starts a harder level, after a loss an easier retry.
+
+While a round is live the viewer locks (`info`/`zoom`/`pan`/`ladder`/
+`display`/`inspect`/`help` refuse with a zero-change `NOTICE`) and
+dimensions/zoom/pan/BLAKE3 mask in stdio, semantic view, and records, so
+the viewer cannot be used as an answer oracle; everything unlocks when the
+run finishes. Junk or extra-argument input is likewise a zero-change
+`NOTICE`. Game state rides in snapshots only while a run is active, with
+seed/debt/cycle as additive keys omitted at their legacy defaults, so
+legacy snapshots restore byte-compatibly; forged snapshot state is
+validated against reachable play and normalised or dropped.
 
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "image-viewer"`, `name = "Image Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/image-viewer"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/image-viewer-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 7 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 18 inline `expect` tests)
 - **Build & test:** `roc test apps/image-viewer/core/main.roc`, `program/build.sh` (`program/image-viewer.wasm`), `web/build.sh` (`web/image-viewer-web.wasm`), and `stdio/build.sh` (`stdio/image-viewer-stdio`)

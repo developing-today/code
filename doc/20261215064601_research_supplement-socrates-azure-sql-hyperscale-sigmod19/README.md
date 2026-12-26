@@ -29,3 +29,5 @@ Socrates (Antonopoulos et al., _ACM SIGMOD 2019_), shipped as Azure SQL Database
 
 - Antonopoulos et al., _Socrates: The New SQL Server in the Cloud_, ACM SIGMOD 2019: https://www.microsoft.com/en-us/research/wp-content/uploads/2019/05/socrates.pdf
 - Microsoft Research Publication Page: https://www.microsoft.com/en-us/research/publication/socrates-the-new-sql-server-in-the-cloud/
+  Socrates (Antonopoulos et al., _ACM SIGMOD 2019_), shipped as Azure SQL Database Hyperscale, replaces monolithic log-replicated state machines (HADR, which suffered `O(size-of-data)` seeding, backup, and scaling limits around 4 TB) with a **four-tier disaggregated architecture** designed for 100 TB+ databases and bounded-time operations:
+- Antonopoulos et al., _Socrates: The New SQL Server in the Cloud_, ACM SIGMOD 2019: https://www.microsoft.com/en-us/research/wp-content/uploads/2019/05/socrates.pdf

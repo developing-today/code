@@ -17,12 +17,12 @@ fn make_genesis(scope: JournalScope, writer: [u8; 32], witness: [u8; 32]) -> Jou
         app_module_hash: raw_content_id(b"app-module-v1"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [writer].into_iter().collect(),
+            writers: std::iter::once(writer).collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 32,
             quorum_m: 1,
-            witness_keys: [witness].into_iter().collect(),
+            witness_keys: std::iter::once(witness).collect(),
         },
     }
 }

@@ -58,6 +58,7 @@
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
+//!   atlas        Search Atlas, the hosted cross-database search surface, with the operator scope
 //!   writer-sets  Writer sets in the event store (show, expand, discover)
 //!   migrate-tags Migrate existing files to name/file auto-tags (alias: migrate)
 //! ```
@@ -123,6 +124,7 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
+pub mod atlas;
 pub mod backup;
 pub mod claim;
 pub mod doc;
@@ -146,6 +148,7 @@ pub mod walk;
 pub mod world;
 pub mod writer_sets;
 
+pub use atlas::{AtlasCommand, AtlasTarget};
 pub use backup::{BackupCommand, InstanceCommand, RestoreArgs};
 pub use claim::{ClaimCommand, ClaimScope};
 pub use doc::DocCommand;
@@ -572,6 +575,24 @@ pub struct ServeArgs {
     /// for several.
     #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
     pub registry_keys: Vec<String>,
+    /// Gossip the maintenance records (witness handovers, prune tombstones
+    /// and writer fences) of journals in this `GraphJournalStore` over
+    /// Iroh (`IDEA-0686`). Peers learn the rotations they missed. Every
+    /// record received is checked against its journal before it is held.
+    #[arg(
+        long = "journal-gossip-store",
+        value_name = "PATH",
+        requires = "journal_gossip_journals"
+    )]
+    pub journal_gossip_store: Option<PathBuf>,
+    /// A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID.
+    /// Repeat for several.
+    #[arg(
+        long = "journal-gossip-journal",
+        value_name = "HEX",
+        requires = "journal_gossip_store"
+    )]
+    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -1820,6 +1841,29 @@ pub enum Command {
         /// The hosted action to run.
         #[command(subcommand)]
         command: HostedCommand,
+    },
+    /// Search Atlas, the fleet's cross-database search surface,
+    /// through its hosted Worker.
+    ///
+    /// This is the operator scope: the call states no Launchpad
+    /// user, so the answer is the unscoped one the Worker pins for
+    /// gate-token callers — the same surface the PM search door
+    /// fans out to. The per-user Launchpad ceiling is enforced on
+    /// the door's `launchpad:search` route, never here.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id atlas search provider quota registry
+    /// ID_ATLAS_TOKEN=<gate token> id atlas search provider quota registry
+    /// ```
+    Atlas {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The atlas action to run.
+        #[command(subcommand)]
+        command: AtlasCommand,
     },
     /// Writer sets stored in the event store: show one, expand it, or discover
     /// sets by scope (writer-set spec §§4–5; issue #6690).

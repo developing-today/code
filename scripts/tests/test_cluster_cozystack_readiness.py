@@ -4,7 +4,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from cluster_cozystack_readiness import (  # noqa: E402
-    example_plan, validate_cozystack_plan)
+    example_plan,
+    validate_cozystack_plan,
+)
 
 
 class ClusterCozystackReadinessTest(unittest.TestCase):

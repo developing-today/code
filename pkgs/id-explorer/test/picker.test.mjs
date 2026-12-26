@@ -81,7 +81,7 @@ test('bundled selections tolerate a graph outage and cancelled references never 
   await assert.rejects(cancel.selection(item,sprite,controller.signal),{name:'AbortError'});
 });
 
-import { fitPilot,localPilot } from '../graph/pilot.mjs';
+import { fitPilot,localPilot,pilotPatch } from '../graph/pilot.mjs';
 import { applyDiff } from '../../id/packages/id-sprites/web/assets.mjs';
 
 test('Pacifism fits local stills, unmodified Studio animations and dense sprites to the actual guest budget',async()=>{
@@ -120,4 +120,20 @@ test('a single visible pixel survives a reduction, and a transparent custom imag
   input.frames[0].pixels[0]='#d8d8d8';
   input.frames[0].pixels[65535]='#d8d8d8';
   assert.equal(fitPilot(input).frames[0].pixels.filter(Boolean).length,2);
+});
+
+test('pilot visibility oracle: an exact-size hero must survive indexed alpha conversion',async()=>{
+  const blank={...scout,name:'user/ghost',frames:scout.frames.map(({ms})=>({
+    ms,pixels:Array(24*24).fill('#1234567f')
+  }))};
+  assert.throws(()=>fitPilot(blank),/transparent/);
+  await assert.rejects(pilotPatch(blank),/transparent/);
+  // Each animation position in turn is the only frame with visible ink.
+  for(const [i,frame] of blank.frames.entries()){
+    frame.pixels[i]='#12345680';
+    const fitted=fitPilot(blank);
+    assert.equal(fitted.frames.length,8);
+    assert.ok(fitted.frames.every(f=>f.pixels.some(Boolean)));
+    frame.pixels[i]='#1234567f';
+  }
 });

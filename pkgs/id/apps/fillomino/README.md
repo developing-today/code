@@ -31,7 +31,12 @@ case-insensitive.
 | web, world  | Primary click counts a cell up (empty, 1 to 9, empty); secondary counts down. Pointer `x` is the column and `y` the row. |
 
 The view shows clues in parentheses and draws borders between cells whose
-numbers differ, so finished regions appear as outlined shapes. Illegal moves
+numbers differ, so finished regions appear as outlined shapes. Cells in a
+region that can never be completed by filling empties alone — already larger
+than its number, or smaller and sealed in by filled cells — are marked
+`!n!` and counted as `conflicts` in the status line, so a doomed region is
+visible at a glance instead of only at a full, wrong grid. `undo` takes
+back the last move (including after a win). Illegal moves
 (out of range, malformed, a clue cell, a cell already holding that value,
 or any move after the win) leave the state unchanged.
 
@@ -39,7 +44,8 @@ or any move after the win) leave the state unchanged.
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"fillomino"`), `seed`, `size`,
-  `clues`, `cells`, `settled` (cells in finished regions), `moves`, `won`,
+  `clues`, `cells`, `settled` (cells in finished regions), `conflicts` (cells in regions that
+  can no longer be completed), `moves`, `won`,
   and `app_result` (`app_id: "fillomino"`, `result_kind: "completion"`,
   `players: ["player"]`, `outcome` in `"won" | "in_progress"`, `summary`).
   The solution never appears.
@@ -71,7 +77,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/fillomino/stdio/build.sh
 node pkgs/id/apps/fillomino/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 34 inline `expect`
+- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 35 inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
   outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,

@@ -14,6 +14,7 @@
 ## Executive Summary
 
 Between August and November 2026, the Automerge ecosystem underwent a major architectural shift across core CRDT provenance, sync transport, and multi-language interoperability. Following `Automerge v3.5.0` (JS) / `automerge v0.12.0` (Rust) and `samod v0.15.0` in September 2026 ([This Month in Automerge: September '26](https://automerge.org/blog/2026-september/)), October–November 2026 delivered:
+
 1. **Non-destructive author masking (`#1581`, `#1595`)** via `Automerge.maskAuthor(doc, author, heads)` / `revealAuthor`, letting replicas hide post-revocation or rogue-agent edits without breaking causal history.
 2. **`automerge-repo v3.0.0-alpha.1`**, rebuilt on a **Subduction + Sedimentree** backend with loose commit storage, parallel single-read loading, 32-byte document IDs, and fail-loud writes ([This Month in Automerge: November '26](https://automerge.org/blog/2026-november/)).
 3. **Ecosystem interop expansion**: `subduction_hyper` (Axum extractor), upstream-only subscription propagation (`#298`), Probo's pure-Go Automerge V2 implementation with differential fuzzing against Rust/JS, `automerge-py 0.2.0.dev` async `automerge.repo`, and `pushwork@3.0.0-sk.0` E2EE directory sync over Subduction + Keyhive ([This Month in Automerge: November '26](https://automerge.org/blog/2026-november/)).
@@ -21,11 +22,13 @@ Between August and November 2026, the Automerge ecosystem underwent a major arch
 ## Architecture & Key Changes
 
 ### 1. Author Provenance & Non-Destructive Masking (`maskAuthor`)
+
 - **Two-stage rollout**: Automerge `v3.5.0` / `0.12.0` (Sep 2026) introduced per-change author attribution while sealing Hexane internal types out of the public Rust API (`0.11.0`, Aug 2026) ([This Month in Automerge: August '26](https://automerge.org/blog/2026-august/), [September '26](https://automerge.org/blog/2026-september/)). In Oct/Nov 2026, Fintan Halpenny landed **`Automerge.maskAuthor(doc, author, heads)`**, `isAuthorMasked`, and `revealAuthor` (`#1581`) ([November '26](https://automerge.org/blog/2026-november/)).
-- **Write frontier semantics**: `heads` defines a *write frontier*—changes by `author` up to the frontier remain visible while subsequent changes are hidden locally without deleting ops or mutating document heads. Alex Good extended masking to work with *partial* write frontiers (`#1595`) so replicas need not wait for every head before rendering.
+- **Write frontier semantics**: `heads` defines a _write frontier_—changes by `author` up to the frontier remain visible while subsequent changes are hidden locally without deleting ops or mutating document heads. Alex Good extended masking to work with _partial_ write frontiers (`#1595`) so replicas need not wait for every head before rendering.
 - **Performance**: Masked reads query Automerge's internal indexes instead of full-document scans, and document load skips reindexing when a mask hides nothing. Separately, `get_marks` (`#1571`) switched to the mark index, cutting end-of-100k-char mark reads from **`9.05ms` to `1.6µs`** ([September '26](https://automerge.org/blog/2026-september/)).
 
 ### 2. `automerge-repo v3.0.0-alpha.1` & Subduction / Sedimentree
+
 - **Architectural simplification**: Replaces direct network/storage adapter wiring and the old scheduler with a **Sedimentree** backend (first implementation on **Subduction**). Each document owns its state; `Repo` maps IDs to documents ([November '26](https://automerge.org/blog/2026-november/)).
 - **Storage & API upgrades**:
   - **Loose commits + deferred compaction**: Edits persist as loose commits and compact asynchronously later; write failures stop and surface explicitly rather than retrying silently.
@@ -36,6 +39,7 @@ Between August and November 2026, the Automerge ecosystem underwent a major arch
   - **Relay & transport hardening**: Subscriptions propagate upstream-only (`#298`) so hubs stop fanning subscriptions out to every client; relays wait for upstream fetches before answering (`#334`); Sedimentree fragment-boundary sync bugs fixed (`#325`, `#326`); oversized wire metadata returns an error instead of panicking (`#348`); `subduction_hyper` mounts Subduction WebSockets directly inside Rust `hyper`/`axum` servers alongside WebSocket, HTTP long-poll, and **Iroh/QUIC** transports ([September '26](https://automerge.org/blog/2026-september/), [November '26](https://automerge.org/blog/2026-november/)).
 
 ### 3. Multi-Language Interop (`samod`, Go, Python)
+
 - **Rust (`samod v0.15.0`)**: Wire-compatible with JS `automerge-repo` and adds binding transports to authenticated peer IDs ([September '26](https://automerge.org/blog/2026-september/)).
 - **Go (Probo)**: Pure-Go Automerge V2 implementation reporting full V2 wire/state parity with Rust & JS via differential fuzzing, plus an `automerge-repo` client and ProseMirror bridge.
 - **Python (`automerge-py 0.2.0.dev`)**: Async `automerge.repo` interoperating with JS `automerge-repo`, adding authors/commit metadata, ephemeral messages, read-only sync, and per-peer share policies on `main` ([November '26](https://automerge.org/blog/2026-november/)).

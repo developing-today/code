@@ -1003,6 +1003,7 @@ fn proto_search_request(args: &SearchArgs) -> SearchRequest {
         page_limit: None,
         context: Some(args.context.clone()),
         corpora: Vec::new(),
+        launchpad_user: None,
     }
 }
 
@@ -1268,6 +1269,7 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         },
         parameters: parameters_from_args(&args),
         context,
+        launchpad: None,
     };
     // Trace capture (issue #9973): every executed search persists
     // an atlas-query-trace/v1 record and returns its query_id in

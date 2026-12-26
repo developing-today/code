@@ -29,3 +29,4 @@
   2. Verify `localEndpoint.serviceName` groups spans into distinct OTel `ResourceSpans` with `service.name` set accurately.
   3. Verify `parse_string_tags: true` converts `"true"`/`"42"`/`"3.14"` to bool/int/float attributes while `parse_string_tags: false` preserves all tag values as strings.
   4. Verify invalid JSON/Protobuf payloads return HTTP `400` without crashing or poisoning subsequent valid requests on the same listener.
+- **Primary Source**: OpenTelemetry Collector Contrib, _Zipkin Receiver (`zipkinreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/zipkinreceiver/README.md

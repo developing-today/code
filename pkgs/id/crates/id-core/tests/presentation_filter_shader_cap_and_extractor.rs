@@ -59,7 +59,7 @@ fn shader_capability_is_extracted_and_enforced_during_compose() {
 
     let with_shader = ClientCaps {
         tier: Tier::Tier1,
-        has: [Capability::Shader(fmt)].into_iter().collect(),
+        has: std::iter::once(Capability::Shader(fmt)).collect(),
     };
     assert!(matches!(
         reg.compose(&[fref("fx/glow@1")], Target::Whole, &with_shader),

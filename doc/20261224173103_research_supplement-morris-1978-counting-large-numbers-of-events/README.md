@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A850-A852`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Robert Morris, *Counting Large Numbers of Events in Small Registers*, Communications of the ACM (CACM), Vol. 21, No. 10 (October 1978), pp. 840--842 (DOI: `10.1145/359619.359627`): https://www.semanticscholar.org/paper/Counting-large-numbers-of-events-in-small-registers-Morris/777df8324470704f0a2907e7db22e7b14218550f
+  - Robert Morris, _Counting Large Numbers of Events in Small Registers_, Communications of the ACM (CACM), Vol. 21, No. 10 (October 1978), pp. 840--842 (DOI: `10.1145/359619.359627`): https://www.semanticscholar.org/paper/Counting-large-numbers-of-events-in-small-registers-Morris/777df8324470704f0a2907e7db22e7b14218550f
   - NDLI / ACM Digital Library bibliographic record: https://ndl.iitkgp.ac.in/re_document/acm_dl/1234567_acm_magaz/9529
 
 ## Overview

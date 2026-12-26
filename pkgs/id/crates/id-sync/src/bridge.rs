@@ -76,6 +76,14 @@ pub const TAG_TOKEN: u8 = TAG_RESUMED + 1;
 pub const TAG_ACK: u8 = 0x18;
 /// Message tag: a side has answered a want in full.
 pub const TAG_WANT_END: u8 = 0x19;
+/// Message tag: HELLO without this side's heads; the server answers
+/// in [`TAG_HEADS`] pages (#30609).
+pub const TAG_HELLO_PAGED: u8 = 0x1a;
+/// Message tag: RESUME by token alone; the server answers in
+/// [`TAG_HEADS`] pages (#30609).
+pub const TAG_RESUME_PAGED: u8 = 0x1b;
+/// Message tag: one page of the server's heads, `{ heads, more }`.
+pub const TAG_HEADS: u8 = 0x1c;
 /// Message tag: a named session failure (JSON payload).
 pub const TAG_ERROR: u8 = 0x1f;
 
@@ -164,12 +172,12 @@ pub fn summarize_outcomes(outcomes: &[Ingest]) -> OutcomeSummary {
     };
     for outcome in outcomes {
         match outcome {
-            Ingest::Accepted { .. } => summary.accepted += 1,
-            Ingest::Duplicate { .. } => summary.duplicate += 1,
-            Ingest::Fork { .. } => summary.fork += 1,
-            Ingest::Waiting { .. } => summary.waiting += 1,
-            Ingest::Refused(_) => summary.refused += 1,
-            Ingest::Voided { .. } => summary.voided += 1,
+            Ingest::Accepted { .. } => summary.accepted = summary.accepted.saturating_add(1),
+            Ingest::Duplicate { .. } => summary.duplicate = summary.duplicate.saturating_add(1),
+            Ingest::Fork { .. } => summary.fork = summary.fork.saturating_add(1),
+            Ingest::Waiting { .. } => summary.waiting = summary.waiting.saturating_add(1),
+            Ingest::Refused(_) => summary.refused = summary.refused.saturating_add(1),
+            Ingest::Voided { .. } => summary.voided = summary.voided.saturating_add(1),
         }
     }
     summary
@@ -180,7 +188,7 @@ pub fn summarize_outcomes(outcomes: &[Ingest]) -> OutcomeSummary {
 pub fn encode_batch(events: &[Vec<u8>]) -> Vec<u8> {
     let mut size = 4usize;
     for event in events {
-        size += 4 + event.len();
+        size = size.saturating_add(4).saturating_add(event.len());
     }
     let mut out = Vec::with_capacity(size);
     // The wire count and length fields are u32. A batch anywhere
@@ -219,17 +227,17 @@ pub fn decode_batch(bytes: &[u8], limits: &BridgeLimits) -> Result<Vec<Vec<u8>>>
     let mut events = Vec::with_capacity(count);
     let mut at = 4usize;
     for _ in 0..count {
-        ensure!(at + 4 <= bytes.len(), "batch is truncated");
+        ensure!(at.saturating_add(4) <= bytes.len(), "batch is truncated");
         let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap_or([0; 4])) as usize;
-        at += 4;
+        at = at.saturating_add(4);
         ensure!(
             len <= limits.max_event_bytes,
             "event of {len} bytes is over the {}-byte bound",
             limits.max_event_bytes
         );
-        ensure!(at + len <= bytes.len(), "batch is truncated");
+        ensure!(at.saturating_add(len) <= bytes.len(), "batch is truncated");
         events.push(bytes[at..at + len].to_vec());
-        at += len;
+        at = at.saturating_add(len);
     }
     ensure!(at == bytes.len(), "trailing bytes after the batch");
     Ok(events)
@@ -388,6 +396,14 @@ pub struct ConnectedBridgeWebSocket {
     peer_id: Option<String>,
 }
 
+impl std::fmt::Debug for ConnectedBridgeWebSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectedBridgeWebSocket")
+            .field("peer_id", &self.peer_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl BridgeTransport for ConnectedBridgeWebSocket {
     async fn send(&mut self, data: Vec<u8>) -> Result<()> {
         BridgeTransport::send(&mut self.stream, data).await
@@ -505,6 +521,7 @@ pub struct BridgeDialer {
     params: Params,
     limits: BridgeLimits,
     resume_token: Option<String>,
+    paged_heads: bool,
 }
 
 impl std::fmt::Debug for BridgeDialer {
@@ -532,7 +549,19 @@ impl BridgeDialer {
             params: Params::default(),
             limits: BridgeLimits::default(),
             resume_token: None,
+            paged_heads: false,
         }
+    }
+
+    /// Opens sessions with the paged heads exchange (#30609, #30610):
+    /// this side sends no heads, and the server's arrive in pages, so
+    /// no opening frame grows with the author count. Needs a server
+    /// that knows [`TAG_HELLO_PAGED`]; one that does not ends the
+    /// session with `unknown_tag`.
+    #[must_use]
+    pub fn with_paged_heads(mut self, paged: bool) -> Self {
+        self.paged_heads = paged;
+        self
     }
 
     /// Attaches the fixed admission pipeline required for inbound V2
@@ -665,8 +694,30 @@ impl BridgeDialer {
         )
         .await?;
 
-        // HELLO, or RESUME when a token is held.
-        let server_heads: Vec<Head> = if let Some(token) = &self.resume_token {
+        // HELLO, or RESUME when a token is held; paged, both send no
+        // heads and read the server's in pages.
+        let server_heads: Vec<Head> = if self.paged_heads {
+            match &self.resume_token {
+                Some(token) => {
+                    send_json(
+                        transport,
+                        TAG_RESUME_PAGED,
+                        &serde_json::json!({ "token": token }),
+                    )
+                    .await?;
+                }
+                None => send_json(transport, TAG_HELLO_PAGED, &serde_json::json!({})).await?,
+            }
+            let mut heads: Vec<Head> = Vec::new();
+            loop {
+                let page: HeadsPage = parse_json(&next_tag(transport, TAG_HEADS).await?)?;
+                heads.extend(page.heads);
+                if !page.more {
+                    break;
+                }
+            }
+            heads
+        } else if let Some(token) = &self.resume_token {
             let positions = store.bridge_heads()?;
             send_json(transport, TAG_RESUME, &ResumeBody { token, positions }).await?;
             let resumed: ResumedBody = parse_json(&next_tag(transport, TAG_RESUMED).await?)?;
@@ -696,7 +747,9 @@ impl BridgeDialer {
             let mut flight_frames: Vec<Vec<u8>> = Vec::new();
             loop {
                 let payload = next_tag(transport, TAG_RANGE).await?;
-                spent += payload.len() + frame_entry_count(&payload)? * ENTRY_CHARGE;
+                spent = spent
+                    .saturating_add(payload.len())
+                    .saturating_add(frame_entry_count(&payload)?.saturating_mul(ENTRY_CHARGE));
                 ensure!(
                     spent <= self.params.session_budget(),
                     "range session budget exceeded"
@@ -922,20 +975,21 @@ async fn send_batches<T: BridgeTransport>(
     for event in events {
         if !batch.is_empty()
             && (batch.len() >= limits.max_batch_events
-                || batch_bytes + 4 + event.len() > limits.max_batch_bytes)
+                || batch_bytes.saturating_add(4).saturating_add(event.len())
+                    > limits.max_batch_bytes)
         {
             send_frame(transport, TAG_BATCH, &encode_batch(&batch)).await?;
             batch.clear();
             batch_bytes = 4;
         }
         ensure!(
-            batch_bytes + 4 + event.len() <= limits.max_batch_bytes,
+            batch_bytes.saturating_add(4).saturating_add(event.len()) <= limits.max_batch_bytes,
             "event of {} bytes cannot fit the {}-byte batch bound",
             event.len(),
             limits.max_batch_bytes
         );
         batch.push(event.clone());
-        batch_bytes += 4 + event.len();
+        batch_bytes = batch_bytes.saturating_add(4).saturating_add(event.len());
     }
     if !batch.is_empty() {
         send_frame(transport, TAG_BATCH, &encode_batch(&batch)).await?;
@@ -1007,6 +1061,12 @@ struct ResumeBody<'a> {
 #[derive(Deserialize)]
 struct ResumedBody {
     positions: Vec<Head>,
+}
+
+#[derive(Deserialize)]
+struct HeadsPage {
+    heads: Vec<Head>,
+    more: bool,
 }
 
 #[derive(Deserialize)]
@@ -1310,6 +1370,39 @@ mod tests {
                         self.saw_hello.store(true, Ordering::SeqCst);
                         let heads = self.store.bridge_heads()?;
                         send_json(&mut transport, TAG_HELLO, &heads).await?;
+                    }
+                    TAG_HELLO_PAGED | TAG_RESUME_PAGED => {
+                        if tag == TAG_RESUME_PAGED {
+                            let body: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+                            let token = body["token"].as_str().unwrap_or_default().to_owned();
+                            if self.tokens.get(&token) != Some(&self.binding_id) {
+                                self.fail(&mut transport, "resume_rejected").await?;
+                                return Ok(self);
+                            }
+                            self.saw_resume.store(true, Ordering::SeqCst);
+                        } else {
+                            self.saw_hello.store(true, Ordering::SeqCst);
+                        }
+                        // Pages of two, so a test with a few authors
+                        // reads more than one.
+                        let heads = self.store.bridge_heads()?;
+                        let pages: Vec<&[Head]> = heads.chunks(2).collect();
+                        if pages.is_empty() {
+                            send_json(
+                                &mut transport,
+                                TAG_HEADS,
+                                &serde_json::json!({ "heads": [], "more": false }),
+                            )
+                            .await?;
+                        }
+                        for (i, page) in pages.iter().enumerate() {
+                            send_json(
+                                &mut transport,
+                                TAG_HEADS,
+                                &serde_json::json!({ "heads": page, "more": i + 1 < pages.len() }),
+                            )
+                            .await?;
+                        }
                     }
                     TAG_RESUME => {
                         let body: ResumeIn = serde_json::from_slice(&payload).unwrap();
@@ -1677,6 +1770,57 @@ mod tests {
         assert_eq!(record.announced_next_seq, 3);
         assert_eq!(record.actual_next_seq, 0);
         assert_eq!(record.undelivered, vec![hex_encode(b_head.id.as_bytes())]);
+        let _server = handle.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn paged_heads_sessions_sync_and_resume() {
+        let (_dir_a, mut client_store) = open_store();
+        let (_dir_b, server_store) = open_store();
+        client_store
+            .bridge_ingest(&make_events(9, 3), NOW_MS)
+            .unwrap();
+        let mut server = TestServer::new(server_store, dalek_key(9).verifying_key(), false);
+        // Five authors on the server: three pages of two.
+        for seed in [3u8, 4, 5, 6, 8] {
+            server
+                .store
+                .bridge_ingest(&make_events(seed, 2), NOW_MS)
+                .unwrap();
+        }
+        let saw_hello = server.saw_hello.clone();
+        let saw_resume = server.saw_resume.clone();
+        let (mut client_transport, server_transport) = pair();
+        let handle = tokio::spawn(server.run(server_transport));
+        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9))
+            .with_admission(test_bridge_admission(BINDING))
+            .with_paged_heads(true);
+        let result = dialer
+            .sync(&mut client_store, &mut client_transport, NOW_MS)
+            .await
+            .unwrap();
+        assert!(saw_hello.load(Ordering::SeqCst));
+        assert_eq!(result.server_heads.len(), 5);
+        assert!(
+            result.withholding.is_empty(),
+            "withholding: {:?}",
+            result.withholding
+        );
+        assert_eq!(client_store.bridge_sync_entries().unwrap().len(), 13);
+        let token = result.token.clone().expect("a resume token");
+        let server = handle.await.unwrap().unwrap();
+
+        // A paged RESUME with that token answers every author's head.
+        let (mut client_transport, server_transport) = pair();
+        let handle = tokio::spawn(server.run(server_transport));
+        assert_eq!(dialer.resume_token(), Some(token.as_str()));
+        let resumed = dialer
+            .sync(&mut client_store, &mut client_transport, NOW_MS)
+            .await
+            .unwrap();
+        assert!(saw_resume.load(Ordering::SeqCst));
+        assert_eq!(resumed.server_heads.len(), 6);
+        assert!(resumed.withholding.is_empty());
         let _server = handle.await.unwrap().unwrap();
     }
 

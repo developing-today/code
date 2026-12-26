@@ -9,6 +9,7 @@ Pins the encodings that are easy to conflate:
   field carries its value in the field-header type nibble (1/2) with
   no separate value byte.
 """
+
 from __future__ import annotations
 
 PROTOCOL_ID = 0x82
@@ -88,8 +89,11 @@ def message_header(msg_type: int, seq_id: int, name: str) -> bytes:
         raise ValueError(f"bad message type {msg_type}")
     if seq_id < 0:
         raise ValueError("seq_id is a raw uvarint, never negative/ZigZag")
-    return (bytes([PROTOCOL_ID, VERSION_2 | (msg_type << 5)])
-            + write_uvarint(seq_id) + write_binary(name.encode()))
+    return (
+        bytes([PROTOCOL_ID, VERSION_2 | (msg_type << 5)])
+        + write_uvarint(seq_id)
+        + write_binary(name.encode())
+    )
 
 
 def container_bool(value: bool) -> bytes:

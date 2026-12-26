@@ -23,8 +23,8 @@ Inputs are ASCII-trimmed before matching:
 ## Records, Wants, and Snapshots
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
-- **`records`**: Emits JSON with `round`, `score`, `burnt`, `baked`, `active_cook` (`"A"` or `"B"`), `ticket` (`"Soup"`, `"Stew"`, or `"Tart"`), `done`, and `app_result` (`app_id: "galley-rush"`, `result_kind: "match"`, `players: ["Cook A", "Cook B"]`, `outcome` in `"in_progress" | "service_saved" | "service_failed"`, `summary`).
-- **`snapshot` / `restore`**: Version-1 JSON save (`<= 256` UTF-8 bytes) containing `version` (`1`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), and `active` (`0` or `1`). `restore` validates all counter and pending-claim invariants and falls back to `init(0)` on invalid or oversized saves.
+- **`records`**: Emits JSON with `round`, `score`, `burnt`, `points`, `best_streak`, `baked`, `active_cook` (`"A"` or `"B"`), `ticket` (`"Soup"`, `"Stew"`, or `"Tart"`), `done`, and `app_result` (`app_id: "galley-rush"`, `result_kind: "match"`, `players: ["Cook A", "Cook B"]`, `outcome` in `"in_progress" | "service_saved" | "service_failed"`, `summary`).
+- **`snapshot` / `restore`**: Version-3 JSON save (`<= 384` UTF-8 bytes) containing `version` (`3`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), `active` (`0` or `1`), `points`, `streak`, `best_streak`, and `solo` (`0` or `1`). `restore` also accepts legacy `version` `1` and `2` saves (defaulting `points`/`streak`/`best_streak` to `0` on `v1` and `solo` to `false` on `v1`/`v2`), validates all counter and pending-claim invariants, and falls back to `init(0)` on invalid or oversized saves.
 
 ## Platforms, Build, and Check
 
@@ -37,7 +37,7 @@ Declared in `app.toml`:
 Build and test commands:
 
 ```sh
-cd game && roc test main.roc   # 14 inline expect tests in game/Game.roc
+cd game && roc test main.roc   # 27 inline expect tests in game/Game.roc
 cd ../program && ./build.sh
 cd ../web && ./build.sh
 cd ../stdio && ./build.sh
@@ -45,3 +45,10 @@ cd ../stdio && ./build.sh
 
 Build and test the compiled hosts on Fleet; no generated WebAssembly binaries
 are committed.
+
+Second pass (lane UB): `solo` toggles a CPU cook who locks with you
+(reads ticket names early, rush clues can fool it); `next` after service
+starts a new shift instead of replaying identical tickets; `hint`
+names the dish for 25 pts; goal/DANGER line tracks the 6-of-8 target;
+invalid text input explains the choices. Snapshot v3 carries solo;
+v1/v2 saves restore as two-cook.

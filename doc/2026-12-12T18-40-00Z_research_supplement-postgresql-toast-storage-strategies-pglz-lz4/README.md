@@ -62,3 +62,9 @@ auxiliary TOAST table referenced by an inline pointer.
   https://www.postgresql.org/docs/current/sql-createtable.html
 - Crunchy Data -- Postgres 19 Compression: From pglz to lz4:
   https://www.crunchydata.com/blog/postgres-19-compression-from-pglz-to-lz4
+  | Strategy | Compression | Out-of-Line Storage | Typical Use Case |
+  | --- | --- | --- | --- |
+  | **`PLAIN`** | Forbidden | Forbidden | Fixed-width types (e.g., `integer`); prevents any TOASTing |
+  | **`EXTENDED`** | Allowed (tried first) | Allowed (if still too large) | Default for most TOASTable types (`TEXT`, `JSONB`, `BYTEA`) |
+  | **`EXTERNAL`** | Forbidden | Allowed | Already-compressed binary payloads (JPEG, gzip, Parquet) or workloads doing frequent `substring()` slice reads without decompressing the full datum |
+  | **`MAIN`** | Allowed | Allowed only as a last resort | Keeps compressed values inline on the main heap page whenever possible to avoid extra TOAST-table I/O |

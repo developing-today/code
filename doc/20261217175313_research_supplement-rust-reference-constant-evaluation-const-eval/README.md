@@ -32,3 +32,5 @@
 
 - A `const fn` (plus tuple struct and tuple enum variant constructors) can be called from both const contexts (interpreted by the compiler at compile time) and runtime contexts (behaving like a normal function). Its body may use only constant expressions.
 - Inside `rustc`, constant evaluation runs on borrow-checked, optimized MIR, producing either a **valtree** (for type-system constants like array lengths and const generics) or a **MIR constant value** (for `static` and value-level `const` items).
+- **Outside const contexts**: Constant expressions _may_ be evaluated at compile time, but evaluation at compile time is not guaranteed.
+- **Casts**: Cast expressions are permitted _except_ pointer-to-address casts and function-pointer-to-address casts.

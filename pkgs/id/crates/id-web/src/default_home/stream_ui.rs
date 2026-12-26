@@ -193,8 +193,13 @@ pub fn render_default_home_html_with_doc(
         .and_then(Value::as_str)
         .unwrap_or("Simplicity is prerequisite for reliability.");
 
+    // The default-view artifact is optional on disk. Do not start a fetch
+    // for a missing fallback when serving a standalone ID binary.
+    let has_default_wasm = !zero_js_only && find_disk_web_wasm("default-view").is_some();
     let embed_pane_html = if zero_js_only {
         "<div id=\"child-pane-static\" data-containment=\"embed\">Embedded child pane (pure semantic fallback)</div>"
+    } else if !has_default_wasm {
+        r#"<roc-wasm-app id="child-embed-pane" app="default-view" session-id="sess-embed-default-view" caps="layout.self" mode="embed" data-containment="embed">Default view module is not installed.<noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"#
     } else {
         "<roc-wasm-app id=\"child-embed-pane\" app=\"default-view\" session-id=\"sess-embed-default-view\" caps=\"layout.self\" src=\"/static/default-view-web.wasm\" mode=\"embed\" data-containment=\"embed\"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"
     };
@@ -263,6 +268,7 @@ function renderTabs() {
       li.setAttribute('data-session-id', meta.session_id);
       li.setAttribute('data-slot-id', meta.slot_id);
       li.textContent = `${meta.app_id} (${meta.session_id} #${count})`;
+      if (meta.wasm_src === null) li.textContent += ' — unavailable';
       list.appendChild(li);
     }
   }
@@ -323,7 +329,7 @@ async function mountRealSession({
 
 function waitForChildEmbedReady() {
   const childEl = document.getElementById('child-embed-pane');
-  if (!childEl || childEl.sessionState === 'ready') {
+  if (!childEl || !childEl.hasAttribute('src') || childEl.sessionState === 'ready') {
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
@@ -338,6 +344,11 @@ const readyPromise = (async () => {
     const seeds = Array.isArray(initialSessionsPayload.sessions) ? initialSessionsPayload.sessions : [];
     for (const s of seeds) {
       if (pageUnloading) { return false; }
+      if (s.wasm_src === null) {
+        // Retain the tab without claiming an unavailable app is running.
+        trackedSessions.set(s.session_id, { ...s, mounts: 0, inputSteps: 0 });
+        continue;
+      }
       await mountRealSession({
         session_id: s.session_id,
         slot_id: s.slot_id || '',
@@ -615,9 +626,9 @@ window.__idWasmHost = Object.freeze({
                 let wasm_src = if is_valid_wasm_app_slug(&s.app_id)
                     && find_disk_web_wasm(&s.app_id).is_some()
                 {
-                    format!("/apps/{}-web.wasm", s.app_id)
+                    Some(format!("/apps/{}-web.wasm", s.app_id))
                 } else {
-                    "/static/default-view-web.wasm".to_owned()
+                    has_default_wasm.then(|| "/static/default-view-web.wasm".to_owned())
                 };
                 let status_str = match s.status {
                     SessionStatus::Foreground => "foreground",

@@ -158,11 +158,11 @@ impl Inventory {
         let mut by_id = BTreeMap::new();
         let mut conflicting = BTreeSet::new();
         for record in &self.resources {
-            if let Some(previous) = by_id.insert(&record.id, record.kind) {
-                if previous != record.kind {
-                    conflicting.insert(previous);
-                    conflicting.insert(record.kind);
-                }
+            if let Some(previous) = by_id.insert(&record.id, record.kind)
+                && previous != record.kind
+            {
+                conflicting.insert(previous);
+                conflicting.insert(record.kind);
             }
         }
         for kind in conflicting {

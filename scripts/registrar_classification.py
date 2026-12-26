@@ -7,10 +7,10 @@ domains may move DNS hosting to Cloudflare, a subset may fully
 transfer. This prepares the classification Drew picks from; it
 never performs a move and every recommendation needs his pick.
 """
+
 from __future__ import annotations
 
-RECOMMENDATIONS = {"stay-porkbun", "move-dns-cloudflare",
-                   "full-transfer"}
+RECOMMENDATIONS = {"stay-porkbun", "move-dns-cloudflare", "full-transfer"}
 
 
 class ClassificationError(ValueError):
@@ -25,18 +25,28 @@ def classify(domain):
     if not registrar or not dns:
         raise ClassificationError(f"{name}: registrar + DNS host required")
     if domain.get("needs_cloudflare_features") and dns != "cloudflare":
-        rec, why = "move-dns-cloudflare", \
-            "needs Cloudflare DNS features; registrar layer kept"
-    elif domain.get("transfer_benefit") and \
-            domain.get("lock_in_accepted"):
-        rec, why = "full-transfer", \
-            "named transfer benefit with lock-in explicitly accepted"
+        rec, why = (
+            "move-dns-cloudflare",
+            "needs Cloudflare DNS features; registrar layer kept",
+        )
+    elif domain.get("transfer_benefit") and domain.get("lock_in_accepted"):
+        rec, why = (
+            "full-transfer",
+            "named transfer benefit with lock-in explicitly accepted",
+        )
     else:
-        rec, why = "stay-porkbun", \
-            "Porkbun is the deliberate default layer (2026-11-06 ruling)"
-    return {"name": name, "registrar": registrar, "dns_host": dns,
-            "recommendation": rec, "reason": why,
-            "drew_pick": domain.get("drew_pick")}
+        rec, why = (
+            "stay-porkbun",
+            "Porkbun is the deliberate default layer (2026-11-06 ruling)",
+        )
+    return {
+        "name": name,
+        "registrar": registrar,
+        "dns_host": dns,
+        "recommendation": rec,
+        "reason": why,
+        "drew_pick": domain.get("drew_pick"),
+    }
 
 
 def classification(register):
@@ -61,8 +71,9 @@ def ready_to_execute(rows):
 
 
 if __name__ == "__main__":
-    rows = classification([{"name": "a.example", "registrar": "porkbun",
-                            "dns_host": "porkbun"}])
+    rows = classification(
+        [{"name": "a.example", "registrar": "porkbun", "dns_host": "porkbun"}]
+    )
     assert rows[0]["recommendation"] == "stay-porkbun"
     assert ready_to_execute(rows) == []
     print("registrar_classification self-check ok")

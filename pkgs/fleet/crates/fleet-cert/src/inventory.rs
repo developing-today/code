@@ -378,16 +378,17 @@ fn audit_one(
                                         ),
                                     });
                                 } else if let Ok(info) = parse_cert(&der)
-                                    && info.subject_dn != record.subject_dn {
-                                        drift.push(DriftFinding {
-                                            kind: "subject-mismatch".to_string(),
-                                            path: record.cert_path.clone(),
-                                            detail: format!(
-                                                "on-disk subject '{}' != record '{}'",
-                                                info.subject_dn, record.subject_dn
-                                            ),
-                                        });
-                                    }
+                                    && info.subject_dn != record.subject_dn
+                                {
+                                    drift.push(DriftFinding {
+                                        kind: "subject-mismatch".to_string(),
+                                        path: record.cert_path.clone(),
+                                        detail: format!(
+                                            "on-disk subject '{}' != record '{}'",
+                                            info.subject_dn, record.subject_dn
+                                        ),
+                                    });
+                                }
                             }
                             None => drift.push(DriftFinding {
                                 kind: "cert-unparseable".to_string(),
@@ -485,25 +486,27 @@ fn filter_hit(filter: &SearchFilter, cert: &CertStatus) -> bool {
             .subject_dn
             .to_ascii_lowercase()
             .contains(&sub.to_ascii_lowercase())
-        {
-            return false;
-        }
+    {
+        return false;
+    }
     if let Some(fp) = &filter.fingerprint
         && !cert
             .fingerprint_sha256
             .to_ascii_lowercase()
             .starts_with(&fp.to_ascii_lowercase())
-        {
-            return false;
-        }
+    {
+        return false;
+    }
     if let Some(role) = &filter.role
-        && cert.role != *role {
-            return false;
-        }
+        && cert.role != *role
+    {
+        return false;
+    }
     if let Some(algo) = &filter.algorithm
-        && cert.algorithm != *algo {
-            return false;
-        }
+        && cert.algorithm != *algo
+    {
+        return false;
+    }
     !(filter.expired && cert.status != ExpiryStatus::Expired)
 }
 

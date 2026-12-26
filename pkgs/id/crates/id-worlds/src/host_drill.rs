@@ -281,8 +281,13 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
         if line.is_empty() {
             continue;
         }
-        let record: DrillRecord = serde_json::from_str(line)
-            .with_context(|| format!("parsing {} line {}", path.display(), index.saturating_add(1)))?;
+        let record: DrillRecord = serde_json::from_str(line).with_context(|| {
+            format!(
+                "parsing {} line {}",
+                path.display(),
+                index.saturating_add(1)
+            )
+        })?;
         records.push(record);
     }
     Ok(records)
@@ -722,7 +727,7 @@ pub async fn delete_world(
     let sets = list_sets(&snapshot_root, world)?;
     let snapshot_sets_removed = sets.len();
     remove_sets(&sets)?;
-    let _ = std::fs::remove_dir(world_snapshot_dir(&snapshot_root, world));
+    let _ = std::fs::remove_dir(world_snapshot_dir(&snapshot_root, world)?);
     // §3.1: the live state, then the host file's record of it.
     let live_dir = root.join(world);
     let live_state_removed = live_dir.is_dir();
@@ -1614,7 +1619,14 @@ mod tests {
                 proptest::option::of(any::<u64>()),
             )
                 .prop_map(
-                    move |(at_secs, outcome, journal_identical, source, restored, export_entries)| {
+                    move |(
+                        at_secs,
+                        outcome,
+                        journal_identical,
+                        source,
+                        restored,
+                        export_entries,
+                    )| {
                         DrillRecord {
                             kind: DrillRecordKind::Drill,
                             tombstone: None,

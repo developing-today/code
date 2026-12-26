@@ -7,15 +7,16 @@ only for loopback or an explicitly plain allowlist entry), subprotocol
 negotiation, frame/reassembly caps, and idle-timeout bounds. The executor
 itself stays on the umbrella.
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sys
 
-MAX_FRAME_BYTES = 1 << 20          # 1 MiB per frame
-MAX_MESSAGE_BYTES = 4 << 20        # 4 MiB reassembled
-IDLE_TIMEOUT_RANGE = (5, 600)      # seconds
+MAX_FRAME_BYTES = 1 << 20  # 1 MiB per frame
+MAX_MESSAGE_BYTES = 4 << 20  # 4 MiB reassembled
+IDLE_TIMEOUT_RANGE = (5, 600)  # seconds
 _HOST = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 
 
@@ -25,7 +26,7 @@ def parse_allowlist(entries) -> list:
         if not isinstance(e, str) or "*" in e:
             raise ValueError(f"allowlist entry must be exact host[:port]: {e!r}")
         plain = e.endswith("!plain")
-        hostport = e[:-len("!plain")] if plain else e
+        hostport = e[: -len("!plain")] if plain else e
         host, sep, port = hostport.partition(":")
         host = host.lower()
         if not _HOST.match(host) and host not in ("localhost",):

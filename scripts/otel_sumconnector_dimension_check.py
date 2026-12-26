@@ -14,6 +14,7 @@ connector emits delta sums; converting to cumulative first would
 double-count across collection intervals), and the debug exporter
 used in regression tests must sit downstream of the connector.
 """
+
 import sys
 from collections import defaultdict
 
@@ -53,20 +54,21 @@ def check_no_inflation(datapoints, dimensions):
         errors.append(
             f"sumconnector inflated the total: in={in_total} "
             f"out={out_total} with {len(dimensions)} dimensions "
-            "(sumVal * N regression, upstream #48776)")
+            "(sumVal * N regression, upstream #48776)"
+        )
     # Per-series bound: recompute each series from its own inputs only.
     for key, total in out.items():
-        members = [p["value"] for p in datapoints
-                   if tuple((p.get("attributes") or {}).get(d)
-                            for d in dimensions) == key]
+        members = [
+            p["value"]
+            for p in datapoints
+            if tuple((p.get("attributes") or {}).get(d) for d in dimensions) == key
+        ]
         if total != sum(members):
-            errors.append(f"series {key!r} total {total} != member "
-                          f"sum {sum(members)}")
+            errors.append(f"series {key!r} total {total} != member sum {sum(members)}")
     return errors
 
 
-def convert_temporality(values, from_temporality, to_temporality,
-                        previous=None):
+def convert_temporality(values, from_temporality, to_temporality, previous=None):
     """Delta <-> cumulative conversion for one series across intervals.
 
     ``values`` is the per-interval sequence; delta->cumulative is a
@@ -105,15 +107,18 @@ def validate_pipeline(stages, backend="prometheus"):
         if "deltatocumulative" not in stages:
             errors.append(
                 "prometheus backend needs deltatocumulative after "
-                "sumconnector (connector emits delta sums)")
+                "sumconnector (connector emits delta sums)"
+            )
         elif stages.index("deltatocumulative") < idx:
             errors.append(
                 "deltatocumulative before sumconnector double-counts "
-                "across intervals; place it after the connector")
+                "across intervals; place it after the connector"
+            )
     if "debug" in stages and stages.index("debug") < idx:
         errors.append(
             "debug exporter before sumconnector cannot observe the "
-            "summed output the regression test asserts on")
+            "summed output the regression test asserts on"
+        )
     return errors
 
 
@@ -133,11 +138,15 @@ def _self_check():
     out = aggregate(points, ["service", "region"])
     assert out == {("a", "us"): 15, ("a", "eu"): 7, ("b", "us"): 3}
     assert sum(out.values()) == 25  # not 25 * 2 dimensions
-    assert audit(points, ["service", "region"],
-                 ["receiver", "sumconnector", "deltatocumulative",
-                  "debug"]) == []
-    assert validate_pipeline(
-        ["receiver", "deltatocumulative", "sumconnector"])
+    assert (
+        audit(
+            points,
+            ["service", "region"],
+            ["receiver", "sumconnector", "deltatocumulative", "debug"],
+        )
+        == []
+    )
+    assert validate_pipeline(["receiver", "deltatocumulative", "sumconnector"])
     assert convert_temporality([10, 5, 7], "delta", "cumulative") == [10, 15, 22]
     assert convert_temporality([10, 15, 3], "cumulative", "delta") == [10, 5, 3]
     print("otel_sumconnector_dimension_check self-check ok")

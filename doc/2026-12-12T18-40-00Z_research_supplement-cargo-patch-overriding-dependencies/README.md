@@ -60,3 +60,10 @@ URL) while preserving standard dependency resolution.
 
 - The Cargo Book -- Overriding Dependencies (`[patch]`, `[replace]`, `paths` overrides):
   https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html
+  | Mechanism | Declared In | Graph Changes Allowed? | Primary Use Case |
+  | --- | --- | --- | --- |
+  | **`[patch.<source>]`** | Workspace-root `Cargo.toml` | Yes (may add/remove dependencies and bump versions) | Testing bugfixes, unpublished minor/major versions, Git forks (`[patch.crates-io]`, `[patch."https://..."]`) |
+  | **`paths = [...]`** | `.cargo/config.toml` | **No** (dependency graph must match `Cargo.toml` exactly) | Temporary local quick fixes without touching `Cargo.toml` |
+  | **`[replace]`** | Workspace-root `Cargo.toml` | Legacy / **deprecated** | Superseded by `[patch]`; avoid in new manifests |
+  every crate to use the override; it _adds_ the patched package to the
+- **Root Manifest Only**: Cargo _only_ reads `[patch]` (and `[replace]` /

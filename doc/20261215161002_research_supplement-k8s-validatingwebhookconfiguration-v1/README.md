@@ -34,3 +34,5 @@
 - Keep validating webhooks free of side effects and avoid self-triggering loops (e.g., a webhook that emits `Event` objects matching its own rules).
 - Pair `MutatingWebhookConfiguration` (`failurePolicy: Ignore` during rollout) with a `ValidatingWebhookConfiguration` (or `ValidatingAdmissionPolicy`) that enforces final invariants after all mutations settle.
 - Specs modeling admission controllers must preserve the exact three-way `matchConditions` short-circuit semantics (`any false` -> skip; `all true` -> call; `error` -> `failurePolicy`).
+  - Kubernetes Documentation: _Dynamic Admission Control_ (`https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/`).
+  - Kubernetes Documentation: _Admission Webhook Good Practices_ (`https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/`).

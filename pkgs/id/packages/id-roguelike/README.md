@@ -14,6 +14,8 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
   - Persistent attempt ledger (`empty`, `record`, `append`) tracking sequential
     attempt number, player id, seed, depth reached, score, duration ticks,
     death cause, death position `(floor, x, y)`, loadout tag list, and outcome
+    (`Cleared`, `Failed`, `Abandoned`) with canonical lowercase labels via
+    `outcome_label` (`"cleared"`, `"failed"`, `"abandoned"`).
     (`Cleared`, `Failed`, `Abandoned`) with canonical lowercase labels via `outcome_label`.
   - Aggregate stats (`compute_stats`, `stats_for_player`): total runs, wins,
     losses, abandoned, `win_rate_bps`, `current_streak`, `best_streak`,
@@ -26,6 +28,9 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
     document record export (`encode_attempt_graph_line`,
     `encode_ghost_graph_line`, `encode_ledger_graph_lines`).
 - `Progression`
+  - Meta-currency profile (`empty_profile`, `earn_currency`, `spend_currency`),
+    unlock checks (`purchase_unlock`, `is_unlocked`, `unlock_list`), and
+    canonical lowercase labels (`kind_label`: `"class"`, `"relic"`, `"perk"`) for
   - Types: `UnlockKind : [Class, Relic, Perk]`, `UnlockDef`, `Profile`, `HeatModifiers`, `EncounterKind : [Combat, Elite, Treasure, Shrine, Shop, Boss]`, `Room`, `FloorPlan`.
   - Meta-currency profile (`empty_profile`, `earn_currency`, `spend_currency`)
     and unlock checks (`purchase_unlock`, `is_unlocked`, `unlock_list`) for
@@ -36,6 +41,8 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
     `apply_score_multiplier`, `compute_meta_reward`) with monotonic enemy,
     hazard, shop, healing, and score multiplier curves in basis points.
   - Built-in xorshift64 seeded encounter/floor generator (`next_word`,
+    `derive_floor_seed`, `generate_floor`, `encounter_label`) producing 4–7
+    rooms per floor with
     `derive_floor_seed`, `generate_floor`) producing 4–7 rooms per floor with
     guaranteed `Boss` rooms on every 5th floor and canonical lowercase
     encounter labels via `encounter_label` (`Combat`, `Elite`, `Treasure`,
@@ -48,3 +55,5 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
 ```sh
 roc test tests/package.roc
 ```
+  - Ascension/heat levels `0..=20` (`max_ascension_level`, `heat_modifiers`,
+    `advance_ascension`,
