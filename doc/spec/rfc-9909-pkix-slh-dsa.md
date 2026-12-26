@@ -18,14 +18,14 @@ SLH-DSA provides post-quantum signature security relying solely on hash function
 
 All 24 algorithm OIDs reside under `sigAlgs` (`2.16.840.1.101.3.4.3`), split into 12 **Pure SLH-DSA** identifiers (imported from RFC 9814) and 12 **HashSLH-DSA** pre-hash identifiers:
 
-| Family | Variant | Pure OID Suffix (`...3.4.3.X`) | HashSLH-DSA Pre-Hash | HashSLH-DSA OID Suffix (`...3.4.3.X`) |
-| --- | --- | --- | --- | --- |
-| SHA2 | `128s` / `128f` | `20` / `21` | SHA-256 | `35` / `36` |
-| SHA2 | `192s` / `192f` | `22` / `23` | SHA-512 | `37` / `38` |
-| SHA2 | `256s` / `256f` | `24` / `25` | SHA-512 | `39` / `40` |
-| SHAKE | `128s` / `128f` | `26` / `27` | SHAKE128 (256-bit) | `41` / `42` |
-| SHAKE | `192s` / `192f` | `28` / `29` | SHAKE256 (512-bit) | `43` / `44` |
-| SHAKE | `256s` / `256f` | `30` / `31` | SHAKE256 (512-bit) | `45` / `46` |
+| Family | Variant         | Pure OID Suffix (`...3.4.3.X`) | HashSLH-DSA Pre-Hash | HashSLH-DSA OID Suffix (`...3.4.3.X`) |
+| ------ | --------------- | ------------------------------ | -------------------- | ------------------------------------- |
+| SHA2   | `128s` / `128f` | `20` / `21`                    | SHA-256              | `35` / `36`                           |
+| SHA2   | `192s` / `192f` | `22` / `23`                    | SHA-512              | `37` / `38`                           |
+| SHA2   | `256s` / `256f` | `24` / `25`                    | SHA-512              | `39` / `40`                           |
+| SHAKE  | `128s` / `128f` | `26` / `27`                    | SHAKE128 (256-bit)   | `41` / `42`                           |
+| SHAKE  | `192s` / `192f` | `28` / `29`                    | SHAKE256 (512-bit)   | `43` / `44`                           |
+| SHAKE  | `256s` / `256f` | `30` / `31`                    | SHAKE256 (512-bit)   | `45` / `46`                           |
 
 - **Parameters Rule:** `AlgorithmIdentifier.parameters` MUST be **absent** (not `NULL`) for all 24 OIDs.
 - **Mode Separation:** Keys generated for Pure SLH-DSA and HashSLH-DSA MUST NOT be mixed across modes.
@@ -33,11 +33,11 @@ All 24 algorithm OIDs reside under `sigAlgs` (`2.16.840.1.101.3.4.3`), split int
 
 ## 3. Parameter Set Sizes (Table 1 & Appendix B)
 
-| Parameter Set | NIST Security Level | Public Key (bytes) | Private Key (bytes) | Signature (`s` small / `f` fast, bytes) |
-| --- | --- | --- | --- | --- |
-| `128s` / `128f` | Level 1 | 32 | 64 | 7856 / 17088 |
-| `192s` / `192f` | Level 3 | 48 | 96 | 16224 / 35664 |
-| `256s` / `256f` | Level 5 | 64 | 128 | 29792 / 49856 |
+| Parameter Set   | NIST Security Level | Public Key (bytes) | Private Key (bytes) | Signature (`s` small / `f` fast, bytes) |
+| --------------- | ------------------- | ------------------ | ------------------- | --------------------------------------- |
+| `128s` / `128f` | Level 1             | 32                 | 64                  | 7856 / 17088                            |
+| `192s` / `192f` | Level 3             | 48                 | 96                  | 16224 / 35664                           |
+| `256s` / `256f` | Level 5             | 64                 | 128                 | 29792 / 49856                           |
 
 ## 4. Wire Encodings and Key Usage (Sections 4--7)
 
