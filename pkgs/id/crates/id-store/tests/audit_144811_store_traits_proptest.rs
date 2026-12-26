@@ -25,7 +25,7 @@ fn applied_height(
 ) -> Result<Option<SeqNum>, StoreError> {
     Ok(backend
         .chain(author)?
-        .map(|chain| chain.next_seq.checked_sub(1)))
+        .and_then(|chain| chain.next_seq.checked_sub(1)))
 }
 use p2panda_core::{Hash, SeqNum};
 use futures_lite::StreamExt;
