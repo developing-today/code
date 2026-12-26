@@ -29,14 +29,14 @@ fn doc_from_caps(req: &[&str], opt: Option<&str>) -> CapRequirementsDoc {
     let required = if req.len() == 1 {
         CapExpr::atom(req[0])
     } else {
-        CapExpr::All(req.iter().map(|c| CapExpr::atom(*c)).collect())
+        CapExpr::AllOf(req.iter().map(|c| CapExpr::atom(*c)).collect())
     };
     let optional = opt
         .map(|cap| {
             vec![OptionalClause {
                 id: "opt-1".to_owned(),
                 expr: CapExpr::atom(cap),
-                degrade_note: "optional capability".to_owned(),
+                degrade_note: Some("optional capability".to_owned()),
             }]
         })
         .unwrap_or_default();
@@ -107,7 +107,7 @@ proptest! {
         let outcome = evaluate_requirements(&doc, &ctx);
 
         if deny_first {
-            prop_assert!(matches!(outcome, EvalOutcome::Unsatisfied { .. }));
+            prop_assert!(matches!(outcome, EvalOutcome::Unsatisfied { .. }), "expected Unsatisfied");
             prop_assert!(
                 SessionCapabilityAgreement::from_outcome(
                     &world_id,
@@ -163,7 +163,7 @@ proptest! {
                 Some(&PROVIDER_REGISTRY),
                 &SilentNarrowingPolicy::default(),
             );
-            prop_assert!(matches!(decision, ApprovalDecision::AutoApproveEquivalent { .. }));
+            prop_assert!(matches!(decision, ApprovalDecision::AutoApproveEquivalent { .. }), "expected AutoApproveEquivalent");
         }
     }
 }

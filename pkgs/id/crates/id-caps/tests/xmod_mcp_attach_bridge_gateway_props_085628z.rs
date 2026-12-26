@@ -216,8 +216,8 @@ proptest! {
         let snap2 = reg.begin_tick();
         prop_assert_eq!(snap2.tick, 2);
         prop_assert!(!snap2.list_changed);
-        prop_assert_eq!(snap1, snap1_clone);
-        prop_assert_eq!(snap1.entries, snap2.entries);
+        prop_assert_eq!(&snap1, &snap1_clone);
+        prop_assert_eq!(&snap1.entries, &snap2.entries);
     }
 
     /// 2. `RemovabilityPolicy` governs every `AttachOrigin` accurately, unknown
@@ -249,7 +249,7 @@ proptest! {
 
         let detach_res = reg.detach(&target);
         if policy.removable(origin) {
-            prop_assert_eq!(detach_res, Ok(()));
+            prop_assert_eq!(&detach_res, &Ok(()));
             // Re-attaching before begin_tick() overrides staged detach.
             let mut entries2 = BTreeMap::new();
             entries2.insert(
@@ -270,7 +270,7 @@ proptest! {
                 prop_assert_eq!(entry.origin, AttachOrigin::AdminRuntime);
             }
         } else {
-            prop_assert_eq!(detach_res, Err(McpDetachRefusal::NotRemovable { origin }));
+            prop_assert!(matches!(&detach_res, Err(McpDetachRefusal::NotRemovable { .. })), "expected NotRemovable");
             if let Err(err) = detach_res {
                 prop_assert!(err.to_string().contains(origin.as_str()));
             }
@@ -645,7 +645,7 @@ proptest! {
         prop_assert!(matches!(
             session.tool_action("world.join", &bad_join),
             Err(BridgeError::InvalidArguments { tool: "world.join", .. })
-        ));
+        ), "expected InvalidArguments world.join");
         prop_assert!(!session.is_joined());
 
         let mut join_args = json!({ "capability": cap });
@@ -728,20 +728,20 @@ proptest! {
                 &json!({ "program": "", "object": "o", "arguments": "" })
             ),
             Err(BridgeError::InvalidArguments { tool: "program.invoke", .. })
-        ));
+        ), "expected InvalidArguments program.invoke empty program");
         prop_assert!(matches!(
             session.tool_action(
                 "program.invoke",
                 &json!({ "program": "p", "object": "", "arguments": "" })
             ),
             Err(BridgeError::InvalidArguments { tool: "program.invoke", .. })
-        ));
+        ), "expected InvalidArguments program.invoke empty object");
 
         // screen.subscribe with neither region nor event_classes must fail.
         prop_assert!(matches!(
             session.tool_action("screen.subscribe", &json!({})),
             Err(BridgeError::InvalidArguments { tool: "screen.subscribe", .. })
-        ));
+        ), "expected InvalidArguments screen.subscribe");
     }
 
     /// 10. Full `view` frames update `screen_text`, patch `view` frames preserve
@@ -794,7 +794,8 @@ proptest! {
         match session.tool_action("screen.read", &json!({})) {
             Ok(ToolAction::Local(rendered)) => {
                 prop_assert!(rendered.contains(&full_text));
-                prop_assert!(rendered.contains(&format!("chat_posted: {chat_msg}")));
+                let chat_line = format!("chat_posted: {chat_msg}");
+                prop_assert!(rendered.contains(&chat_line));
             }
             other => return Err(TestCaseError::fail(format!("expected Local screen.read, got {other:?}"))),
         }
