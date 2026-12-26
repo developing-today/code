@@ -979,9 +979,11 @@ restore = |text| {
         ## legacy quit-after-win shape is the only idle state that
         ## may hold a full win score); scores sit between the
         ## floor and ceiling the cleared rounds can have awarded;
-        ## a live undo mirror exists only while playing and is the
-        ## state just before the last guess/hint, at this round or
-        ## the one before it, with no higher score. Anything else
+        ## the undo mirror is the state just before the last
+        ## guess/hint, at this round or the one before it, with no
+        ## higher score; it is only usable while playing but a won
+        ## or lost snapshot still carries it, so it is validated on
+        ## its own terms whatever the current status. Anything else
         ## falls back to init instead of underflowing or leaking.
         win_quit_shape = level == 6 and tries == 3 and hints == 0 and streak >= 1 and lives >= 1 and score <= max_win(tier)
         valid = (List.len(nums) == 15 or List.len(nums) == 17)
@@ -1009,7 +1011,7 @@ restore = |text| {
             and (status != 2 or (level == 6 and lives >= 1 and tries == 3 and hints == 0 and streak >= 1))
             and (status != 3 or (level >= 1 and lives == 0 and tries == 0 and streak == 0))
             and (status != 0 or (if level == 0 { score == 0 and lives == 3 and tries == 3 and hints == 0 and streak == 0 } else { (lives >= 1 or (tries == 0 and streak == 0)) and streak <= level }))
-            and (p_flag == 0 or (status == 1 and p_status == 1 and p_level >= 1 and p_lives >= 1 and p_tries >= 1 and p_streak < p_level and p_score >= min_score_before(p_level, tier) and p_score <= max_score_before(p_level, tier) and p_score <= score and (p_level == level or p_level + 1 == level)))
+            and (p_flag == 0 or (p_status == 1 and p_level >= 1 and p_lives >= 1 and p_tries >= 1 and p_streak < p_level and p_score >= min_score_before(p_level, tier) and p_score <= max_score_before(p_level, tier) and p_score <= score and (p_level == level or p_level + 1 == level)))
         if !valid {
             init(0)
         } else {
