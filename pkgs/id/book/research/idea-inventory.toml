@@ -2645,15 +2645,16 @@ unblocks = "operator confidence, hosted exit path"
 [[idea]]
 id = "IDEA-0186"
 title = "Wire conflict-report expiry into the persisted federation replica"
-statement = "ConflictStore::expire is not reachable through a Replica, so report expiry is not wired into the persisted node; wiring it is later work."
+statement = "Replica expiry is wired into the persisted federation store. Expired report IDs are tombstoned, so reopen replay does not rebuild them. This is distinct from the single-node web save reservation in IDEA-0182; it does not implement a federated save lock."
 area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs:87"]
+sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs", "https://github.com/developing-today/code/pull/22359", "https://github.com/developing-today/code/issues/22967#issuecomment-8037728028"]
 depends_on = "federation record store (landed)"
 unblocks = "bounded conflict-report storage"
+issues = [22252, 22967]
 
 [[idea]]
 id = "IDEA-0187"
