@@ -8,9 +8,9 @@ use std::fs;
 use ed25519_dalek::SigningKey;
 use id_worlds::world::{
     DurableReceiver, JOURNAL_VERSION, JournalEntry, REPLICATION_ENVELOPE_VERSION,
-    REPLICA_JOURNAL_FILE, ReceiverError, ReceiverProgress, ReplicationEnvelope, ReplicationKind,
-    SESSION_NONCE_BYTES, SignedReplicationEnvelope, chain_base_cursor, chain_payload, frame_digest,
-    journal_entry_line, payload_digest,
+    REPLICA_JOURNAL_FILE, ReceiverError, ReceiverProgress, ReplicationCursor, ReplicationEnvelope,
+    ReplicationKind, SESSION_NONCE_BYTES, SignedReplicationEnvelope, chain_base_cursor,
+    chain_payload, frame_digest, journal_entry_line, payload_digest,
 };
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -29,11 +29,21 @@ fn make_journal(world_id: &str, caps: &[String]) -> Vec<u8> {
 }
 
 fn sign_frame(envelope: ReplicationEnvelope, key: &SigningKey) -> Result<Vec<u8>, String> {
+    // Current API: `sign` returns `Option` — `None` is signing declined
+    // (signer is not the envelope's claimed source, or the envelope fails
+    // an envelope-local validation rule). Surface that as this helper's Err.
     let signed = SignedReplicationEnvelope::sign(envelope, key)
-        .map_err(|err| format!("sign failed: {err}"))?;
+        .ok_or_else(|| "sign failed: signing declined".to_string())?;
     signed
         .encode_frame()
         .map_err(|err| format!("encode_frame failed: {err}"))
+}
+
+/// Current API: `chain_payload` returns
+/// `Result<ReplicationCursor, ReplicationError>`; unwrap it centrally here
+/// (as a `String` error, matching `sign_frame`) instead of at every site.
+fn chained(cursor: ReplicationCursor, payload: &[u8]) -> Result<ReplicationCursor, String> {
+    chain_payload(cursor, payload).map_err(|err| format!("chain_payload failed: {err}"))
 }
 
 proptest! {
@@ -91,19 +101,33 @@ proptest! {
 
         let base = chain_base_cursor(&world_id, &source, JOURNAL_VERSION);
         let snap_bytes = make_journal(&world_id, std::slice::from_ref(&cap_name));
-        let snap_cursor = chain_payload(base, &snap_bytes);
+        let snap_cursor = match chained(base, &snap_bytes) {
+            Ok(c) => c,
+            Err(err) => return Err(TestCaseError::fail(err)),
+        };
 
         // Unpinned signer frame must be rejected without mutating committed state.
+        // Current `sign` declines to sign an envelope whose claimed source is
+        // not the signer, so — mirroring production's own receiver test for an
+        // untrusted source — the stranger is the envelope's claimed source and
+        // its cursors chain from the stranger's base; the receiver (pinned to
+        // `source`) rejects it as an untrusted source.
+        let wrong_source = *wrong_key.verifying_key().as_bytes();
+        let wrong_base = chain_base_cursor(&world_id, &wrong_source, JOURNAL_VERSION);
+        let wrong_cursor = match chained(wrong_base, &snap_bytes) {
+            Ok(c) => c,
+            Err(err) => return Err(TestCaseError::fail(err)),
+        };
         let wrong_env = ReplicationEnvelope {
             version: REPLICATION_ENVELOPE_VERSION,
             world_id: world_id.clone(),
-            source,
+            source: wrong_source,
             header_version: JOURNAL_VERSION,
             kind: ReplicationKind::Snapshot,
             session_nonce: nonce,
-            cursor_before: base,
-            cursor_after: snap_cursor,
-            prev_frame_digest: None,
+            cursor_before: wrong_base,
+            cursor_after: wrong_cursor,
+            prev_frame_digest: [0; 32],
             payload_digest: payload_digest(&snap_bytes),
             payload: snap_bytes.clone(),
         };
@@ -127,7 +151,7 @@ proptest! {
             session_nonce: nonce,
             cursor_before: base,
             cursor_after: snap_cursor,
-            prev_frame_digest: None,
+            prev_frame_digest: [0; 32],
             payload_digest: payload_digest(&snap_bytes),
             payload: snap_bytes.clone(),
         };
@@ -159,7 +183,7 @@ proptest! {
             session_nonce: nonce,
             cursor_before: snap_cursor,
             cursor_after: snap_cursor,
-            prev_frame_digest: Some(snap_digest),
+            prev_frame_digest: snap_digest,
             payload_digest: payload_digest(&[]),
             payload: Vec::new(),
         };
@@ -184,7 +208,10 @@ proptest! {
         let tail_bytes = journal_entry_line(&JournalEntry::CapsGranted {
             granted: vec![tail_cap],
         });
-        let tail_cursor = chain_payload(snap_cursor, &tail_bytes);
+        let tail_cursor = match chained(snap_cursor, &tail_bytes) {
+            Ok(c) => c,
+            Err(err) => return Err(TestCaseError::fail(err)),
+        };
         let tail_env = ReplicationEnvelope {
             version: REPLICATION_ENVELOPE_VERSION,
             world_id: world_id.clone(),
@@ -194,7 +221,7 @@ proptest! {
             session_nonce: nonce,
             cursor_before: snap_cursor,
             cursor_after: tail_cursor,
-            prev_frame_digest: Some(term_digest),
+            prev_frame_digest: term_digest,
             payload_digest: payload_digest(&tail_bytes),
             payload: tail_bytes.clone(),
         };
@@ -220,7 +247,7 @@ proptest! {
             session_nonce: nonce,
             cursor_before: tail_cursor,
             cursor_after: tail_cursor,
-            prev_frame_digest: Some(tail_digest),
+            prev_frame_digest: tail_digest,
             payload_digest: payload_digest(&[]),
             payload: Vec::new(),
         };
