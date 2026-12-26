@@ -171,7 +171,8 @@ proptest! {
             issued_at.saturating_add(query_offset.min(lifetime.saturating_sub(1)))
         };
 
-        let rows = attributed_search(&[list], "", None, now);
+        let lists = [list];
+        let rows = attributed_search(&lists, "", None, now);
         prop_assert_eq!(rows.len(), 1);
         let f = rows[0].freshness(now);
         prop_assert_eq!(f.seq, 7);
