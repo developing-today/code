@@ -1,4 +1,4 @@
-// Run after the subnet-cidr and resistor-code WASM modules are built in
+// Run after the subnet-cidr, resistor-code and ohms-led-divider WASM modules are built in
 // starter-tools.nix with browser=true. This stages the real player sources.
 // Oracle: the staged player restores the committed tool command and result
 // together after a cold reload, while reset/invalid edits do not replace it.
@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 const base = "https://id.test/try/player/";
-const ids = ["subnet-cidr", "resistor-code"];
+const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
   const stage = await mkdtemp("built/tool-restore-");
@@ -18,6 +18,11 @@ async function stagePlayer() {
   await mkdir(join(player, "apps"), { recursive: true });
   await cp("player", player, { recursive: true });
   await cp("community", join(stage, "try/community"), { recursive: true });
+  await mkdir(join(stage, "try/platforms"), { recursive: true });
+  for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    await cp(join("platforms", file), join(stage, "try/platforms", file));
+  }
+  await cp("platforms/notices", join(stage, "try/platforms/notices"), { recursive: true });
   const web = "../id/examples/roc-web-wasm/web";
   for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
     await cp(join(web, file), join(player, file));
@@ -47,7 +52,7 @@ const assets = {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     assert.ok(path.startsWith("/try/player/") || path.startsWith("/try/community/") ||
-      path.startsWith("/try/store/") || path === "/try/runtime.mjs", req.url);
+      path.startsWith("/try/platforms/") || path.startsWith("/try/store/") || path === "/try/runtime.mjs", req.url);
     const file = root + (path.endsWith("/") ? path + "index.html" : path);
     return new Response(await readFile(file), { headers: { "content-type": mime[file.split(".").pop()] } });
   },
@@ -157,6 +162,50 @@ async function exercise() {
     assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
     assert.deepEqual((await records()).lines, resistorResult);
 
+    await open("ohms-led-divider");
+    await page.getByRole("button", { name: "Voltage divider", exact: true }).click();
+    await page.getByLabel("Volts in").fill("9");
+    await page.getByLabel("Top resistor").fill("10k");
+    await page.getByLabel("Bottom resistor").fill("10k");
+    await submit();
+    await page.waitForFunction(() => {
+      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+      return typeof result.result === "string" && result.result.includes("Vout=4.5 V") && result.result.includes("450 uA");
+    });
+    await waitForToolCommand("ohms-led-divider", "divider vin=9 r1=10k r2=10k");
+    const dividerResult = (await records()).result;
+
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "Voltage divider");
+    assert.equal(await page.getByLabel("Volts in").inputValue(), "9");
+    assert.equal(await page.getByLabel("Top resistor").inputValue(), "10k");
+    assert.equal(await page.getByLabel("Bottom resistor").inputValue(), "10k");
+    assert.equal((await records()).result, dividerResult);
+
+    await page.getByRole("button", { name: "LED resistor", exact: true }).click();
+    await page.getByLabel("Supply, volts").fill("5");
+    await page.getByLabel("LED drop, volts").fill("2");
+    await page.getByLabel("Current, mA").fill("20");
+    await page.getByLabel("LEDs in a row").fill("1");
+    await submit();
+    await page.waitForFunction(() => {
+      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+      return typeof result.result === "string" && result.result.includes("R=150 ohm") && result.result.includes("P=60 mW") && result.result.includes("0.125 W");
+    });
+    await waitForToolCommand("ohms-led-divider", "led supply=5 vf=2 i=20mA count=1");
+    const ledResult = (await records()).result;
+
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "LED resistor");
+    assert.equal(await page.getByLabel("Supply, volts").inputValue(), "5");
+    assert.equal(await page.getByLabel("LED drop, volts").inputValue(), "2");
+    assert.equal(await page.getByLabel("Current, mA").inputValue(), "20");
+    assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
+    assert.equal((await records()).result, ledResult);
+
+    await open("resistor-code");
     // Reset returns to the example without overwriting the saved result or
     // turning an unsubmitted starter value into a new recovery input.
     await page.locator(".tool-form .tool-reset").click();
@@ -176,7 +225,7 @@ async function exercise() {
     assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
     assert.deepEqual((await records()).lines, resistorResult);
     assert.deepEqual(errors, []);
-    console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code · submitted inputs, job selection, result, reset and invalid input");
+    console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
     await page.close();
   }
