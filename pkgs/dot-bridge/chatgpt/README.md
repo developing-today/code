@@ -28,3 +28,11 @@ This prototype has no tenant isolation, no retention scheduler and no automatic 
 ### Concrete gateway contract
 
 `Caddyfile.example` wires protected-resource discovery and a loopback verifier for `/mcp`, without routing the consumer listener. Set both example HTTPS origins to the real values before use. The OAuth verifier at `127.0.0.1:8100/verify` is an **external component**. Configure it to accept only the exact reserved resource `https://mailbox.example.com/mcp`, expected issuer and owner subject, scope `mailbox:use`, a presently valid token, and the expected forwarded method/path. If using opaque tokens, use your provider's authenticated introspection over TLS and require active tokens; for signed JWTs verify signing keys and algorithm as well as claims. Do not derive issuer, audience or authorization rules from incoming headers. Caddy forwards the original credentials to the verifier, whose 2xx authorizes proxying; return 401 with the MCP `WWW-Authenticate: Bearer resource_metadata="https://mailbox.example.com/.well-known/oauth-protected-resource/mcp"` challenge for missing/invalid authorization, and reject insufficient privileges. Configure the authorization server's app registration/discovery per the ChatGPT workspace and MCP spec. The verifier must not copy credential or identity headers to the backend; Caddy overwrites Authorization with the injected internal producer secret. Never enable request logging that would expose authorization, bodies, or subject identifiers. This is sample routing, not a deployed or validated OAuth integration.
+
+## Scheduled CI coverage
+
+Nightly regression testing for `pkgs/dot-bridge/chatgpt` runs via `.github/workflows/scripts-test.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It executes `python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.
