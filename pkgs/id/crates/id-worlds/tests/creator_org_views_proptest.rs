@@ -246,10 +246,10 @@ proptest! {
             return Err(TestCaseError::fail("to_json output did not parse"));
         };
         prop_assert_eq!(check_schema_version(&val), Ok(ORG_VIEW_SCHEMA_VERSION));
-        prop_assert_eq!(val["announcements"]["value"], serde_json::Value::Null);
+        prop_assert_eq!(&val["announcements"]["value"], &serde_json::Value::Null);
         prop_assert_eq!(
-            val["announcements"]["reason"],
-            serde_json::Value::String("schedule_not_loaded".to_owned())
+            &val["announcements"]["reason"],
+            &serde_json::Value::String("schedule_not_loaded".to_owned())
         );
 
         // Text rendering never panics and embeds schema version and author prefix.

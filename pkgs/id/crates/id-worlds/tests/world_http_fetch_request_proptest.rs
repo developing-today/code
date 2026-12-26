@@ -109,7 +109,7 @@ proptest! {
         etag in "[a-z0-9]{4,16}",
         cookie in "[a-z0-9=]{4,24}",
     ) {
-        let etag_header = format!(""{etag}"");
+        let etag_header = format!("\"{}\"", etag);
         let raw: Vec<(&str, &[u8])> = vec![
             ("content-type", b"application/json"),
             ("etag", etag_header.as_bytes()),
