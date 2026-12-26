@@ -3,6 +3,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 const file = new URL("./web/file-drop-share-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 // An independent BLAKE3 reference (hash mode, 32-byte output), written from
@@ -87,31 +91,31 @@ function dropped(name, size, digest, ttl = "1h", limit = 3) {
 // The golden fixture: a 1 MB drop with a 1 hour lifetime and 3 downloads.
 const golden = blake3(pattern(1000000));
 run("reset");
-assert.deepEqual(run("drop report.bin 1MB 1h 3").lines, dropped("report.bin", 1000000, golden));
+assert.deepEqual(run("drop report.bin 1MB 1h 3").lines.filter(isAnswer), dropped("report.bin", 1000000, golden));
 const ticket = "d1-" + golden.slice(0, 8);
 const got = (n, left) => [
   "Downloaded report.bin, 1,000,000 bytes, with ticket " + ticket,
   "BLAKE3 verified " + golden,
   left === 0 ? n + " of 3 downloads used; the drop is now closed" : n + " of 3 downloads used, " + left + " left, open for 1h more",
 ];
-assert.deepEqual(run("get " + ticket).lines, got(1, 2));
-assert.deepEqual(run("get " + ticket + " " + golden).lines, got(2, 1));
+assert.deepEqual(run("get " + ticket).lines.filter(isAnswer), got(1, 2));
+assert.deepEqual(run("get " + ticket + " " + golden).lines.filter(isAnswer), got(2, 1));
 const saved = app.snapshot();
 run("reset");
 app.restore(saved);
 assert.equal(app.snapshot(), saved);
-assert.deepEqual(app.records().lines, got(2, 1));
-assert.deepEqual(run("get " + ticket).lines, got(3, 0));
+assert.deepEqual(app.records().lines.filter(isAnswer), got(2, 1));
+assert.deepEqual(run("get " + ticket).lines.filter(isAnswer), got(3, 0));
 const fourth = run("get " + ticket);
 assert.equal(fourth.ok, false);
-assert.deepEqual(fourth.lines, got(3, 0));
+assert.deepEqual(fourth.lines.filter(isAnswer), got(3, 0));
 checked++;
 
 // Every size the tree shape distinguishes, and the largest allowed drop.
 const sizes = [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 3072, 3073, 4095, 4097, 5121, 65535, 65537, 100000, 999999, 1048576];
 for (const size of sizes) {
   run("reset");
-  assert.deepEqual(run("drop f.bin " + size + " 2h 5").lines, dropped("f.bin", size, blake3(pattern(size)), "2h", 5), "size " + size);
+  assert.deepEqual(run("drop f.bin " + size + " 2h 5").lines.filter(isAnswer), dropped("f.bin", size, blake3(pattern(size)), "2h", 5), "size " + size);
   const restored = app.snapshot();
   run("reset");
   app.restore(restored);
@@ -121,7 +125,7 @@ for (const size of sizes) {
 for (const [size, unit] of [[64, "KiB"], [512, "KB"], [1, "MiB"]]) {
   const bytes = size * { KiB: 1024, KB: 1000, MiB: 1048576 }[unit];
   run("reset");
-  assert.deepEqual(run("drop u.bin " + size + unit).lines, dropped("u.bin", bytes, blake3(pattern(bytes))));
+  assert.deepEqual(run("drop u.bin " + size + unit).lines.filter(isAnswer), dropped("u.bin", bytes, blake3(pattern(bytes))));
   checked++;
 }
 
@@ -129,7 +133,7 @@ for (const [size, unit] of [[64, "KiB"], [512, "KB"], [1, "MiB"]]) {
 for (const text of ["abc", "meet at noon", "café ☕ 東京", "x".repeat(140)]) {
   run("reset");
   const bytes = new TextEncoder().encode(text);
-  assert.deepEqual(run("text note.txt " + text).lines, dropped("note.txt", bytes.length, blake3(bytes)), text);
+  assert.deepEqual(run("text note.txt " + text).lines.filter(isAnswer), dropped("note.txt", bytes.length, blake3(bytes)), text);
   checked++;
 }
 
@@ -138,7 +142,7 @@ run("reset");
 run("drop a.bin 10 15m 2");
 const t = "d1-" + blake3(pattern(10)).slice(0, 8);
 run("wait 14m");
-assert.equal(run("get " + t).lines[2], "1 of 2 downloads used, 1 left, open for 1m more");
+assert.equal(run("get " + t).lines.filter(isAnswer)[2], "1 of 2 downloads used, 1 left, open for 1m more");
 run("wait 59s");
 assert.equal(run("get " + t).ok, true);
 run("reset");
