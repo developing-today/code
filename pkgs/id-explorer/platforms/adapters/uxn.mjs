@@ -36,6 +36,15 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "uxn-varvara-v1",
   displayName: "Uxn / Varvara",
   runtimeId: "uxn",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Uxn / Varvara",
+    tier: "clean-room-subset",
+    guestFormat: "Uxn bytecode ROM (.rom)",
+    scope:
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
   status: "active",

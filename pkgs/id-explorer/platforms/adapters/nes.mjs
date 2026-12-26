@@ -143,6 +143,15 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "ntsc-nrom-homebrew",
   displayName: "NES (Homebrew)",
   runtimeId: "nes-6502-wasm",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Nintendo Entertainment System (NES)",
+    tier: "homebrew-subset",
+    guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
+    scope:
+      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
   status: "experimental",

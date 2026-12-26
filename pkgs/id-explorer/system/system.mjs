@@ -1168,6 +1168,44 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
   }
 }
 
+export function formatRuntimeClassification(sys) {
+  const runtimeKind = sys?.runtimeKind || "cartridge-machine";
+  const rocAppPlatform = sys?.rocAppPlatform === true;
+  const compat = sys?.compatibility || null;
+  const tier = compat?.tier || "cartridge-runtime";
+  const badge = rocAppPlatform
+    ? "ID/Roc App Platform"
+    : tier === "clean-room-subset"
+      ? "Cartridge Machine · Clean-Room Subset"
+      : tier === "homebrew-subset"
+        ? "Cartridge Machine · Homebrew Subset"
+        : tier === "fixture-preview"
+          ? "Fixture / Preview Subset"
+          : "Cartridge Machine Runtime";
+  const upstreamName = compat?.upstreamName || sys?.displayName || sys?.systemId || "Unknown";
+  const guestFormat = compat?.guestFormat || (Array.isArray(sys?.extensions) ? sys.extensions.join(", ") : "cartridge");
+  const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
+  const rawScope = (compat?.scope || "").trim();
+  const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+  let scope;
+  if (rocAppPlatform) {
+    scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
+  } else if (rawScope) {
+    const trimmedScope = rawScope
+      .replace(/(?:^|[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+      .trim();
+    const baseScope = trimmedScope
+      ? /[.!?]$/.test(trimmedScope)
+        ? trimmedScope
+        : `${trimmedScope}.`
+      : "";
+    scope = baseScope ? `${baseScope} ${nonPlatformNotice}` : nonPlatformNotice;
+  } else {
+    scope = nonPlatformNotice;
+  }
+  return { runtimeKind, rocAppPlatform, tier, badge, upstreamName, guestFormat, meta, scope };
+}
+
 async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams) {
   stopRunLoop();
   const seq = (switchSeq += 1);
@@ -1205,13 +1243,26 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   lastGuestMs = null;
   lastRenderMs = null;
 
-  document.title = `${sys.displayName} — System Console`;
+  document.title = `${sys.displayName} — Cartridge Machine Console`;
   const heading = $("system-heading");
   if (heading) heading.textContent = sys.displayName;
   const sub = $("system-subtitle");
   if (sub) {
     sub.textContent = `${sys.systemId} · profile ${sys.profileId} · ${sys.status} · ${sys.capabilities.display} (${sys.capabilities.stepMode}) · ${sys.license.spdx}`;
   }
+  const clsInfo = formatRuntimeClassification(sys);
+  const clsCard = $("runtime-classification");
+  if (clsCard) {
+    clsCard.dataset.runtimeKind = clsInfo.runtimeKind;
+    clsCard.dataset.rocAppPlatform = String(clsInfo.rocAppPlatform);
+    clsCard.dataset.compatibilityTier = clsInfo.tier;
+  }
+  const badgeEl = $("classification-badge");
+  if (badgeEl) badgeEl.textContent = clsInfo.badge;
+  const metaEl = $("compatibility-meta");
+  if (metaEl) metaEl.textContent = clsInfo.meta;
+  const scopeEl = $("compatibility-scope");
+  if (scopeEl) scopeEl.textContent = clsInfo.scope;
   const textForm = $("text-input-form");
   if (textForm) {
     textForm.hidden = sys.capabilities.stepMode !== "turn" || sys.capabilities.display !== "text-stream";
