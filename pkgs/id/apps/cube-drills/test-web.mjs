@@ -189,12 +189,13 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n]) {
   game.update(1, "nd");
   assert.deepEqual(game.records(), final, "answers after the drill are refused");
   assert.ok(game.view().includes("Notice: drill over"));
-  // Button-only progression: click [next] for the escalated level-2 drill.
+  // Button-only progression: click [next]; a pass escalates to level 2,
+  // a loss (seed 7) eases back and holds at level 1.
   game.update(1, click(0));
   const escalated = game.records();
-  assert.equal(escalated.level, 2);
-  assert.equal(escalated.length, 12);
-  assert.equal(escalated.pass_mark, 10);
+  assert.equal(escalated.level, expected >= 8 ? 2 : 1);
+  assert.equal(escalated.length, expected >= 8 ? 12 : 10);
+  assert.equal(escalated.pass_mark, expected >= 8 ? 10 : 8);
   assert.equal(escalated.finished, false);
   assert.equal(escalated.score, 0);
   drills += 1;

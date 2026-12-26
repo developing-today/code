@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/date-business-days-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
-// The button row the app adds ([example] [challenge] ...) is not part of a result.
+// The button row the app adds (Buttons: [example] [challenge] ...) is not part of a result.
 const resultLines = () =>
-  app.records().lines.filter((line) => !/^\[[a-z]+\]( \[[a-z]+\])*$/.test(line));
+  app.records().lines.filter((line) => !/^Buttons: (\[[^\]]+\] ?)+$/.test(line));
 const DAY = 86400000;
 const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const text = ms => new Date(ms).toISOString().slice(0, 10);

@@ -21,19 +21,28 @@ pip-race line is neutral. Scoring is 100 points per right answer plus 25
 per best-streak step, minus debt; a wrong answer resets the streak.
 
 Level 1 is ten positions, eight or more right to pass. `next` after a
-finished drill escalates through 12, 15, 18 and 20 positions (pass marks
-10, 12, 15 and 16), then holds at level 5. Grades run S (perfect), A, B
-(pass), C, D, E and F, all reachable at every level.
+passed drill escalates through 12, 15, 18 and 20 positions (pass marks
+10, 12, 15 and 16), then holds at level 5; after a loss or a quit it
+eases back a level instead, so quitting cannot farm longer drills.
+Grades run S (perfect), A, B (pass), C, D, E and F, all reachable at
+every level, and every view labels its `GOAL`, `DANGER`, `SCORE` and
+`GRADE`.
 
 Debt is the anti-farming cost: a `hint` adds 30 (once per position, five
-per drill; it gives checker counts and the decision rule, never the
-equities), `undo` adds 50 and keeps spent hints spent, and re-dealing a
-drill already in progress (`restart` or `new <seed>`) adds 40. Debt is
-capped at 600, survives `restart`, `new`, `next` and `quit`, is deducted
-from points without being erased by the floor at zero, and any debt caps
-the grade at B — so undoing or restarting after a revealed answer cannot
-farm an S. `quit` ends the drill as a final loss (grade F); neither
-`undo` nor an answer unlocks it, and unanswered positions stay hidden.
+per drill; it eliminates one wrong answer — chosen by a seed-and-position
+rotation that reveals nothing beyond the elimination — and restates the
+decision rule, never the equities), `undo` adds 50 and keeps spent hints
+spent, and re-dealing a drill already in progress (`restart` or
+`new <seed>`) adds 40; debt still owing counts as progress, so undoing
+back to an empty drill does not make a re-deal free. Debt is capped at
+600, survives `restart`, `new` and `quit`, is deducted from points
+without being erased by the floor at zero, and any debt caps the grade
+at B — so undoing or restarting after a revealed answer cannot farm an
+S. Passing a drill settles the debt it was graded under, so a following
+clean drill can earn an S again; failing or quitting carries the debt
+onward, so neither is an amnesty. `quit` ends the drill as a final loss
+(grade F); neither `undo` nor an answer unlocks it, and unanswered
+positions stay hidden.
 
 ## Equities
 
@@ -51,7 +60,8 @@ The seed picks the drill's distinct positions and their order. The same
 seed and level always deal the same drill; seed 0 deals the legacy drill,
 and seeds a shuffle-modulus apart no longer deal copies. `restart` repeats
 the same seed and level, `new <seed>` keeps the level, and `next` deals a
-jumped seed at the next level; debt carries through all three.
+jumped seed at the escalated or eased level; debt carries through
+`restart` and `new`, and through `next` after a loss or quit.
 
 ## Controls
 
@@ -106,6 +116,6 @@ Declared in `app.toml` (`id = "cube-drills"`, `version = "0.1.0"`, `primary_genr
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cube-drills-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 35 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Tests:** 38 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
 
-Second arcade pass: verbatim state-aware Buttons row in every phase (typed and clickable), refusal notices, paid capped-debt hints, debt-charged undo/re-deal with an S/A grade cap, final `quit`, escalating `next` levels, S–F grades, seed-variant mixing with the seed-0 legacy drill preserved, and reachable-bounds snapshot validation with legacy snapshots preserved.
+Second arcade pass: verbatim state-aware Buttons row in every phase (typed and clickable), refusal notices, paid capped-debt hints, debt-charged undo/re-deal with an S/A grade cap, final `quit`, escalating `next` levels, S–F grades, seed-variant mixing with the seed-0 legacy drill preserved, and reachable-bounds snapshot validation with legacy snapshots preserved. Third pass: `next` eases on a loss/quit instead of escalating, hints eliminate a wrong answer instead of restating visible counts, passing settles debt so a clean S is reachable again (loss/quit still carry it), debt alone counts as progress so an undone drill cannot re-deal free, and views label SCORE/GRADE.

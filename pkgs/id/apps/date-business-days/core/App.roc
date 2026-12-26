@@ -73,11 +73,16 @@ update = |model, _pid, raw| {
     } else if List.len(words) == 1 and command == "example" and model.ch_active and model.ch_status == 1 {
         Commands.fail(model, "Calculator paused mid-round so it cannot reveal the answer. Answer, or use hint, next, undo, quit or restart.")
     } else if List.len(words) > 1 and (command == "reset" or command == "restart" or command == "example") {
-        Commands.fail(model, "Type ${command} on its own, with no extra words. Nothing changed.")
+        Commands.fail(model, "ERROR: type ${command} on its own, with no extra words. Nothing changed.")
     } else {
         Commands.dispatch(model, lower(raw), 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
     }
 }
+
+## Advance a seed without overflowing at the largest host seed; seed 0 is
+## never dealt (snapshots reject it), so wrap to 1.
+next_seed : U64 -> U64
+next_seed = |seed| if seed == 18446744073709551615 { 1 } else { seed + 1 }
 
 ## `reset` clears the calculator and challenge but keeps the seed and any
 ## hint debt, advancing the seed past an abandoned game so its questions
@@ -86,7 +91,7 @@ update = |model, _pid, raw| {
 reset_all : Model -> Model
 reset_all = |model| {
     fresh = init(0)
-    seed = if model.ch_active { model.ch_seed + 1 } else { model.ch_seed }
+    seed = if model.ch_active { next_seed(model.ch_seed) } else { model.ch_seed }
     { ..fresh, ch_seed: seed, ch_debt: model.ch_debt, message: "Reset. Seed and hint debt kept; type challenge for a fresh game, or example." }
 }
 
@@ -95,7 +100,7 @@ restart_challenge = |model| {
     if !model.ch_active {
         start_challenge(model)
     } else {
-        fresh = with_question({ ..model, ch_seed: model.ch_seed + 1, ch_status: 1, ch_round: 1, ch_score: 0, ch_streak: 0, ch_tries: 3, ch_hint_used: Bool.False, ch_has_undo: Bool.False })
+        fresh = with_question({ ..model, ch_seed: next_seed(model.ch_seed), ch_status: 1, ch_round: 1, ch_score: 0, ch_streak: 0, ch_tries: 3, ch_hint_used: Bool.False, ch_has_undo: Bool.False })
         { ..fresh, ok: Bool.True, message: "Restarted: round 1 from a new seed; calculator, holidays and hint debt kept. 3 tries; one hint costs 25." }
     }
 }
@@ -154,40 +159,44 @@ Model : {
 
 title = "Date Difference & Business Days"
 app_id = "date-business-days"
-help = "Try between 2026-12-01 2026-12-15, add 2026-12-11 5 business, subtract 2026-12-11 10, holiday 2026-12-25, unholiday 2026-12-25 or holidays clear. Arcade: challenge (goal 300, 3 tries a round), answer a number or tap an answer button, hint once a round (-25, unpaid part is debt), next, undo, quit, restart (keeps setup) or reset. Calculator pauses mid-round."
+help = "Try between 2026-12-01 2026-12-15, add 2026-12-11 5 business, subtract 2026-12-11 10, holiday 2026-12-25, unholiday 2026-12-25 or holidays clear. Arcade: challenge (goal 300, 3 tries a round), answer a number or tap an answer button, hint once a round (-25, unpaid part is debt and caps grade), next (easier retry after a loss), undo, quit, restart (keeps setup) or reset. Calculator pauses and its result hides mid-round."
 
-## The button row is state-aware and every label is exactly a typed
+## The `Buttons:` row is state-aware and every label is exactly a typed
 ## command, so buttons, text box and terminal all speak the same words.
-## Mid-round it offers three answer picks (one exact, two decoys whose
-## rank and position vary with the seed) so a round can be won or lost
-## by buttons alone; dead buttons are omitted, never shown inert.
+## Mid-round it offers three answer picks (one exact, two decoys) so a
+## round can be won or lost by buttons alone; dead buttons are omitted,
+## never shown inert. Decoy offsets vary (1-5 each side) and the exact
+## pick's rank varies, so the sorted gaps between picks do not reveal
+## which pick is exact the way fixed offsets did.
 buttons_of : Model -> Str
 buttons_of = |model| {
     if !model.ch_active {
-        "[example] [challenge] [help] [reset]"
+        "Buttons: [example] [challenge] [help] [reset]"
     } else if model.ch_status == 3 {
-        "[next] [quit] [restart] [help]"
+        "Buttons: [next] [quit] [restart] [help]"
     } else if model.ch_status == 2 {
-        if model.ch_has_undo { "[next] [undo] [quit] [restart] [help]" } else { "[next] [quit] [restart] [help]" }
+        if model.ch_has_undo { "Buttons: [next] [undo] [quit] [restart] [help]" } else { "Buttons: [next] [quit] [restart] [help]" }
     } else {
         a = model.ch_answer
-        pattern = (model.ch_seed + model.ch_round + model.ch_start) % 3
-        picks = match pattern {
-            0 => [a, a + 2, a + 5]
-            1 => if a >= 3 { [a - 3, a, a + 2] } else { [a, a + 3, a + 6] }
-            _ => if a >= 5 { [a - 5, a - 2, a] } else { [a + 1, a + 4, a] }
+        below = (model.ch_seed % 1000003 + model.ch_round % 100000 + model.ch_start) % 3
+        near = 1 + (model.ch_seed / 3 + model.ch_round % 100000 + model.ch_span) % 5
+        far = 1 + (model.ch_seed / 7 + model.ch_round % 100000 * 2 + model.ch_start) % 5
+        picks = match below {
+            1 => if a >= near { [a - near, a, a + far] } else { [a, a + near, a + near + far] }
+            2 => if a >= near + far { [a - near - far, a - near, a] } else { [a, a + near, a + near + far] }
+            _ => [a, a + near, a + near + far]
         }
         x = Commands.arg(List.map(picks, |pick| pick.to_str()), 0)
         y = Commands.arg(List.map(picks, |pick| pick.to_str()), 1)
         z = Commands.arg(List.map(picks, |pick| pick.to_str()), 2)
-        order = match (model.ch_seed / 3 + model.ch_round + model.ch_span) % 3 {
+        order = match (model.ch_seed / 3 + model.ch_round % 100000 + model.ch_span) % 3 {
             0 => "[answer ${x}] [answer ${y}] [answer ${z}]"
             1 => "[answer ${y}] [answer ${z}] [answer ${x}]"
             _ => "[answer ${z}] [answer ${x}] [answer ${y}]"
         }
         hint_part = if model.ch_hint_used { "" } else { " [hint]" }
         undo_part = if model.ch_has_undo { " [undo]" } else { " [restart]" }
-        "${order}${hint_part} [next]${undo_part} [quit] [help]"
+        "Buttons: ${order}${hint_part} [next]${undo_part} [quit] [help]"
     }
 }
 challenge_goal = 300
@@ -272,18 +281,21 @@ bad_date = "Write dates as YYYY-MM-DD, from 1900-01-01 to 9999-12-31."
 ## arithmetic (holidays never count, so adding one cannot stale a round).
 ## A round allows 3 tries; an exact answer scores 100 plus 10 per streak
 ## round already won, one hint a round costs 25 (any unpaid part is
-## capped hint debt repaid from the next win), and `next` banks the
-## score into a harder round (or skips the round in play, resetting the
-## streak, without revealing its answer). Crossing the 300 score goal
-## completes the campaign; `next` then deals endless harder rounds.
-## The calculator pauses mid-round so it cannot oracle the answer.
+## capped hint debt repaid from the next win and capping the grade
+## until repaid; a hint also caps the round grade at B), and `next`
+## banks the score into a harder round after a win or skip (resetting
+## the streak on a skip, without revealing its answer), or eases after
+## a loss into a same-tier retry from an advanced seed. Crossing the
+## 300 score goal completes the campaign; `next` then deals endless
+## harder rounds. The calculator pauses mid-round and its previous
+## result hides, so neither can oracle the answer.
 ## `quit`/`restart`/`reset` advance the seed past an abandoned game so
 ## its questions cannot be replayed from memory, and debt survives all
 ## three; `restart` also keeps the calculator result and holidays.
 with_question : Model -> Model
 with_question = |model| {
     hash = ((model.ch_seed % 9973) * 1103515245 + (model.ch_round % 100000) * 12345 + 6789) % 1000003
-    kind = (hash + model.ch_round + 1) % 3
+    kind = (hash + model.ch_round % 100000 + 1) % 3
     capped = if model.ch_round < 60 { model.ch_round } else { 60 }
     start = days_from_civil(2026, 1, 5) + hash % 240
     span = if kind == 1 { 3 + capped * 2 + hash % 4 } else { 6 + capped * 4 + hash % 5 }
@@ -310,6 +322,15 @@ round_grade = |tries| if tries >= 3 { "S" } else if tries == 2 { "A" } else { "B
 grade : U64 -> Str
 grade = |score| if score >= 800 { "S" } else if score >= 500 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else if score >= 100 { "D" } else { "F" }
 
+## A hint caps the round grade at B however many tries were to spare, and
+## unpaid hint debt caps the campaign grade at C until a win repays it:
+## help bought on credit never reads as a clean S/A/B finish.
+round_grade_capped : U64, Bool -> Str
+round_grade_capped = |tries, hint_used| if hint_used { "B" } else { round_grade(tries) }
+
+grade_capped : U64, U64 -> Str
+grade_capped = |score, debt| if debt > 0 and score >= 200 { "C" } else { grade(score) }
+
 start_challenge : Model -> Model
 start_challenge = |model| {
     if !model.ch_active {
@@ -318,7 +339,7 @@ start_challenge = |model| {
     } else if model.ch_status == 1 {
         { ..model, ok: Bool.True, message: "Challenge round ${model.ch_round.to_str()} in play: answer with a plain number. ${tries_text(model.ch_tries)} left; one hint costs 25." }
     } else {
-        Commands.fail(model, "Round over. Type next for a harder round, restart for a fresh game, or quit.")
+        Commands.fail(model, "Round over. Type next for the next round, restart for a fresh game, or quit.")
     }
 }
 
@@ -353,7 +374,7 @@ guess = |model, value| {
         points = gross - repaid
         score = model.ch_score + points
         goal_note = if model.ch_score < challenge_goal and score >= challenge_goal {
-            " Campaign complete - goal reached, campaign grade ${grade(score)}!"
+            " Campaign complete - goal reached, campaign grade ${grade_capped(score, model.ch_debt - repaid)}!"
         } else if score >= challenge_goal {
             " Goal already reached."
         } else {
@@ -361,12 +382,12 @@ guess = |model, value| {
         }
         won = { ..saved, ch_status: 2, ch_score: score, ch_streak: model.ch_streak + 1, ch_debt: model.ch_debt - repaid }
         debt_note = if repaid > 0 { " Hint debt repaid ${repaid.to_str()}." } else { "" }
-        { ..won, ok: Bool.True, message: "Exact! You win round ${model.ch_round.to_str()}: +${points.to_str()} points (100 + streak bonus), score ${score.to_str()}, grade ${round_grade(model.ch_tries)}.${debt_note}${goal_note} Type next for a harder round." }
+        { ..won, ok: Bool.True, message: "Exact! You win round ${model.ch_round.to_str()}: +${points.to_str()} points (100 + streak bonus), score ${score.to_str()}, grade ${round_grade_capped(model.ch_tries, model.ch_hint_used)}.${debt_note}${goal_note} Type next for a harder round." }
     } else {
         tries = model.ch_tries - 1
         direction = if value < model.ch_answer { "Too low" } else { "Too high" }
         if tries == 0 {
-            { ..saved, ch_tries: 0, ch_status: 3, ch_streak: 0, ok: Bool.True, message: "${direction}. You lose - out of tries. Score ${model.ch_score.to_str()}, grade ${grade(model.ch_score)}. Type next for a harder round, restart, or quit." }
+            { ..saved, ch_tries: 0, ch_status: 3, ch_streak: 0, ok: Bool.True, message: "${direction}. You lose - out of tries. Score ${model.ch_score.to_str()}, grade ${grade_capped(model.ch_score, model.ch_debt)}. Type next for an easier retry of round ${model.ch_round.to_str()} from a new seed, restart, or quit." }
         } else if tries == 1 {
             { ..saved, ch_tries: tries, ok: Bool.True, message: "${direction}. DANGER: last try!" }
         } else {
@@ -380,7 +401,7 @@ hint = |model| {
     if !model.ch_active {
         Commands.fail(model, "No challenge in play. Type challenge first, then hint during a round.")
     } else if model.ch_status != 1 {
-        Commands.fail(model, "Round over. Type next for a harder round.")
+        Commands.fail(model, "Round over. Type next for the next round.")
     } else if model.ch_hint_used {
         Commands.fail(model, "Hint already used this round; it is not charged again. Answer, or use next or undo.")
     } else if model.ch_score < 25 and model.ch_debt + (25 - model.ch_score) > 50 {
@@ -414,6 +435,11 @@ hint = |model| {
     }
 }
 
+## Winning (or skipping) escalates to a harder round; losing eases:
+## `next` after a loss retries the same round tier instead of dealing a
+## harder one, from an advanced seed so the lost question -- which the
+## calculator could now compute between rounds -- cannot be replayed
+## from memory for a free win. The streak stays reset either way.
 next_round : Model -> Model
 next_round = |model| {
     if !model.ch_active {
@@ -421,6 +447,9 @@ next_round = |model| {
     } else if model.ch_status == 1 {
         advanced = advance_round(model, 0)
         { ..advanced, ok: Bool.True, message: "Skipped round ${model.ch_round.to_str()}; score ${advanced.ch_score.to_str()} banked, streak reset. Round ${advanced.ch_round.to_str()} is harder; 3 tries." }
+    } else if model.ch_status == 3 {
+        retry = with_question({ ..model, ch_seed: next_seed(model.ch_seed), ch_status: 1, ch_streak: 0, ch_tries: 3, ch_hint_used: Bool.False, ch_has_undo: Bool.False })
+        { ..retry, ok: Bool.True, message: "Easier retry: round ${retry.ch_round.to_str()} again from a new seed, score ${retry.ch_score.to_str()} banked, streak reset. 3 tries." }
     } else {
         advanced = advance_round(model, model.ch_streak)
         { ..advanced, ok: Bool.True, message: "Score ${advanced.ch_score.to_str()} banked. Round ${advanced.ch_round.to_str()} is harder; 3 tries." }
@@ -430,7 +459,7 @@ next_round = |model| {
 undo_guess : Model -> Model
 undo_guess = |model| {
     if model.ch_active and model.ch_status == 3 {
-        Commands.fail(model, "Round lost; undo cannot revive it. Type next for a harder round, restart, or quit.")
+        Commands.fail(model, "Round lost; undo cannot revive it. Type next for an easier retry of this round, restart, or quit.")
     } else if !model.ch_has_undo {
         Commands.fail(model, "Nothing to undo. Make a challenge guess first.")
     } else {
@@ -466,10 +495,10 @@ quit_challenge = |model| {
             ..model,
             ch_active: Bool.False,
             ch_status: 0,
-            ch_seed: model.ch_seed + 1,
+            ch_seed: next_seed(model.ch_seed),
             ch_has_undo: Bool.False,
             ok: Bool.True,
-            message: "Challenge quit at round ${model.ch_round.to_str()}: final score ${model.ch_score.to_str()}, grade ${grade(model.ch_score)}. Calculator, holidays and hint debt kept; type challenge for a fresh game from a new seed.",
+            message: "Challenge quit at round ${model.ch_round.to_str()}: final score ${model.ch_score.to_str()}, grade ${grade_capped(model.ch_score, model.ch_debt)}. Calculator, holidays and hint debt kept; type challenge for a fresh game from a new seed.",
         }
     }
 }
@@ -501,29 +530,33 @@ apply = |model, words| {
         guess(model, guess_number.value)
     } else if count == 2 and (command == "guess" or command == "answer") and model.ch_active and model.ch_status == 1 {
         entered = digits(Str.to_utf8(Commands.arg(words, 1)), 6)
-        if entered.ok { guess(model, entered.value) } else { Commands.fail(model, "Answer with a plain whole number, or use hint, next or undo.") }
+        if entered.ok { guess(model, entered.value) } else { Commands.fail(model, "ERROR: answer with a plain whole number, or use hint, next or undo. Nothing changed; no try spent.") }
     } else if command == "guess" or command == "answer" {
         if !model.ch_active {
             Commands.fail(model, "No challenge in play. Type challenge first, then answer with a plain number.")
+        } else if model.ch_status == 3 {
+            Commands.fail(model, "Round over. Type next for an easier retry of this round, restart, or quit.")
         } else if model.ch_status != 1 {
             Commands.fail(model, "Round over. Type next for a harder round, or undo the last guess.")
         } else {
-            Commands.fail(model, "Answer with a plain whole number, or use hint, next or undo.")
+            Commands.fail(model, "ERROR: answer with a plain whole number, or use hint, next or undo. Nothing changed; no try spent.")
         }
     } else if count == 1 and model.ch_active and model.ch_status == 1 {
-        Commands.fail(model, "Answer with a plain whole number, or use hint, next or undo.")
+        Commands.fail(model, "ERROR: answer with a plain whole number, or use hint, next or undo. Nothing changed; no try spent.")
+    } else if count == 1 and model.ch_active and model.ch_status == 3 and guess_number.ok {
+        Commands.fail(model, "Round over. Type next for an easier retry of this round, restart, or quit.")
     } else if count == 1 and model.ch_active and guess_number.ok {
         Commands.fail(model, "Round over. Type next for a harder round, or undo the last guess.")
     } else if command == "between" and count == 3 {
         from = parse_date(Commands.arg(words, 1))
         to = parse_date(Commands.arg(words, 2))
-        if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { Commands.fail(model, bad_date) }
+        if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { Commands.fail(model, "ERROR: ${bad_date} Nothing changed.") }
     } else if (command == "add" or command == "subtract") and (count == 3 or (count == 4 and Commands.arg(words, 3) == "business")) {
         move(model, parse_date(Commands.arg(words, 1)), digits(Str.to_utf8(Commands.arg(words, 2)), 6), command == "subtract", count == 4)
     } else if command == "holiday" and count == 2 {
         date = parse_date(Commands.arg(words, 1))
         if !date.ok {
-            Commands.fail(model, bad_date)
+            Commands.fail(model, "ERROR: ${bad_date} Nothing changed.")
         } else if List.contains(model.holidays, date.value) {
             Commands.fail(model, "That date is already a holiday.")
         } else if List.len(model.holidays) >= max_holidays {
@@ -534,7 +567,7 @@ apply = |model, words| {
     } else if command == "unholiday" and count == 2 {
         date = parse_date(Commands.arg(words, 1))
         if !date.ok {
-            Commands.fail(model, bad_date)
+            Commands.fail(model, "ERROR: ${bad_date} Nothing changed.")
         } else if !List.contains(model.holidays, date.value) {
             Commands.fail(model, "That date is not a holiday.")
         } else {
@@ -543,7 +576,9 @@ apply = |model, words| {
     } else if command == "holidays" and count == 2 and Commands.arg(words, 1) == "clear" {
         settle({ ..model, holidays: [] })
     } else {
-        Commands.fail(model, help)
+        ## Unknown words and wrong word counts are loud errors, never a
+        ## silent help screen, and change no state at all.
+        Commands.fail(model, "ERROR: unknown or malformed command; nothing changed. ${help}")
     }
 }
 
@@ -551,16 +586,16 @@ move : Model, { ok : Bool, value : U64 }, { ok : Bool, value : U64 }, Bool, Bool
 move = |model, start, steps, back, business| {
     limit = if business { max_business_move } else { max_move }
     if !start.ok {
-        Commands.fail(model, bad_date)
+        Commands.fail(model, "ERROR: ${bad_date} Nothing changed.")
     } else if !steps.ok {
-        Commands.fail(model, "Enter the number of days as a whole number, without a sign.")
+        Commands.fail(model, "ERROR: enter the number of days as a whole number, without a sign. Nothing changed.")
     } else if steps.value > limit {
-        Commands.fail(model, if business { "Move at most 10000 business days." } else { "Move at most 100000 days." })
+        Commands.fail(model, if business { "ERROR: move at most 10000 business days. Nothing changed." } else { "ERROR: move at most 100000 days. Nothing changed." })
     } else {
         moved = { ..model, mode: 2, a: start.value, n: steps.value, back, business }
         landed = target(moved)
         if landed < min_day or landed > max_day {
-            Commands.fail(model, "The result would fall outside 1900-01-01 to 9999-12-31.")
+            Commands.fail(model, "ERROR: the result would fall outside 1900-01-01 to 9999-12-31. Nothing changed.")
         } else {
             settle(moved)
         }
@@ -743,34 +778,42 @@ lines = |model| {
     }
 }
 
-## What the panel shows: the calculator result, the challenge score and
-## goal while a game is active, and always the arcade button row. Keeping
-## this apart from `lines` leaves the calculator result lines untouched.
+## What the panel shows: the calculator result, the challenge score,
+## goal and grade while a game is active, and always the `Buttons:` row.
+## Mid-round the calculator result hides even though its state is kept:
+## a result computed before the round (or kept across `restart`) could
+## otherwise sit beside the question as a ready-made answer. Keeping
+## this apart from `lines` leaves the calculator result lines untouched
+## between rounds and outside the game.
 display_lines : Model -> List(Str)
-display_lines = |model| List.append(List.concat(lines(model), challenge_lines(model)), buttons_of(model))
+display_lines = |model| {
+    shown = if model.ch_active and model.ch_status == 1 { [] } else { lines(model) }
+    List.append(List.concat(shown, challenge_lines(model)), buttons_of(model))
+}
 
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
+    debt_part = if model.ch_debt > 0 { ", Debt ${model.ch_debt.to_str()}" } else { "" }
     if !model.ch_active {
         []
     } else if model.ch_status == 3 {
         [
-            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Final, Grade ${grade(model.ch_score)})",
-            "Challenge Goal: round lost; next for a harder round, restart, or quit",
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Final, Grade ${grade_capped(model.ch_score, model.ch_debt)}${debt_part})",
+            "Challenge Goal: round lost; next for an easier retry of this round, restart, or quit",
         ]
     } else if model.ch_status == 2 {
         goal = if model.ch_score >= challenge_goal {
-            "Challenge Goal: campaign complete, grade ${grade(model.ch_score)}; next for endless harder rounds, or quit"
+            "Challenge Goal: campaign complete, grade ${grade_capped(model.ch_score, model.ch_debt)}; next for endless harder rounds, or quit"
         } else {
-            "Challenge Goal: round won, grade ${round_grade(model.ch_tries)}; next for a harder round"
+            "Challenge Goal: round won, grade ${round_grade_capped(model.ch_tries, model.ch_hint_used)}; next for a harder round"
         }
         [
-            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()})",
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()}, Grade ${grade_capped(model.ch_score, model.ch_debt)}${debt_part})",
             goal,
         ]
     } else {
         shown = [
-            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()})",
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()}, Grade ${grade_capped(model.ch_score, model.ch_debt)}${debt_part})",
             goal_line(model),
         ]
         if model.ch_tries == 1 { List.append(shown, "DANGER: last try!") } else { shown }
@@ -851,22 +894,29 @@ snapshot = |m| {
 restore : Str -> Model
 restore = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
-    replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
+    ## Challenge parts come last, at most once each, exactly as `snapshot`
+    ## writes them: an appended `challenge-debt 0` must not wipe debt from
+    ## an active game, a second `challenge-state` must not overwrite the
+    ## first, and calculator parts after challenge parts are forged order.
+    replayed = List.fold(parts, { model: init(0), good: Bool.True, seen_state: Bool.False, seen_seed: Bool.False, seen_debt: Bool.False }, |acc, part| {
         if Str.starts_with(part, "challenge-state ") {
-            restored = restore_challenge(acc.model, part)
-            { model: restored.model, good: acc.good and restored.ok }
+            allowed = !acc.seen_state and !acc.seen_seed and !acc.seen_debt
+            restored = if allowed { restore_challenge(acc.model, part) } else { { ok: Bool.False, model: acc.model } }
+            { ..acc, model: restored.model, good: acc.good and restored.ok, seen_state: Bool.True }
         } else if Str.starts_with(part, "challenge-seed ") or Str.starts_with(part, "challenge-debt ") {
             words = Str.split_on(part, " ")
             is_seed = Str.starts_with(part, "challenge-seed ")
             value = digits(Str.to_utf8(Commands.arg(words, 1)), if is_seed { 20 } else { 10 })
             capped = if is_seed { value.value >= 1 } else { value.value <= 50 }
-            good = List.len(words) == 2 and value.ok and capped
+            allowed = !acc.seen_state and !(is_seed and acc.seen_seed) and !(!is_seed and acc.seen_debt)
+            good = allowed and List.len(words) == 2 and value.ok and capped
             next = if is_seed { { ..acc.model, ch_seed: value.value } } else { { ..acc.model, ch_debt: value.value } }
-            { model: if good { next } else { acc.model }, good: acc.good and good }
+            { ..acc, model: if good { next } else { acc.model }, good: acc.good and good, seen_seed: acc.seen_seed or is_seed, seen_debt: acc.seen_debt or !is_seed }
         } else {
             known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
+            ordered = !acc.seen_state and !acc.seen_seed and !acc.seen_debt
             next = update(acc.model, 1, part)
-            { model: next, good: acc.good and known and next.ok }
+            { ..acc, model: next, good: acc.good and known and ordered and next.ok }
         }
     })
     if replayed.good { replayed.model } else { init(0) }
@@ -896,20 +946,25 @@ restore_challenge = |model, part| {
     ## 2026 with a span the dealing formula can produce (the old round-24
     ## cap or the current round-60 cap, so legacy snapshots still pass),
     ## and no score exceeds winning every round so far at full streak.
+    ## Endless rounds really are endless, so the round bound is 100000
+    ## (the hash cycle), not 200; the score bound is computed from a
+    ## capped round so forged huge rounds cannot overflow it first.
+    bound_round = if round < 1 { 1 } else if round > 100000 { 100000 } else { round }
+    score_bound = 100 * bound_round + 5 * bound_round * (bound_round - 1)
     cap_old = if round < 24 { round } else { 24 }
     cap_new = if round < 60 { round } else { 60 }
     span_old = if kind == 1 { span >= 3 + cap_old * 2 and span <= 6 + cap_old * 2 } else { span >= 6 + cap_old * 4 and span <= 10 + cap_old * 4 }
     span_new = if kind == 1 { span >= 3 + cap_new * 2 and span <= 6 + cap_new * 2 } else { span >= 6 + cap_new * 4 and span <= 10 + cap_new * 4 }
     basic =
         (List.len(words) == 21 or List.len(words) == 23 or List.len(words) == 25) and numbers_ok
-        and field(1) >= 1 and round >= 1 and round <= 200 and tries <= 3 and field(4) <= round
-        and field(3) <= 100 * round + 5 * round * (round - 1) and debt <= 50 and prev_debt <= 50
+        and field(1) >= 1 and round >= 1 and round <= 100000 and tries <= 3 and field(4) <= round
+        and field(3) <= score_bound and debt <= 50 and prev_debt <= 50
         and status >= 1 and status <= 3 and (status == 3 or tries >= 1) and (status != 3 or tries == 0)
         and (status != 3 or field(4) == 0) and (status != 2 or field(4) >= 1)
         and kind <= 2 and start >= days_from_civil(2026, 1, 5) and start <= days_from_civil(2026, 1, 5) + 239
         and (span_old or span_new) and answer <= 1000
-        and field(11) <= 1 and field(14) <= 3 and field(15) <= 200 and field(16) <= 3
-        and field(13) <= field(15) and field(12) <= 100 * round + 5 * round * (round - 1)
+        and field(11) <= 1 and field(14) <= 3 and field(15) <= 100000 and field(16) <= 3
+        and field(13) <= field(15) and field(12) <= score_bound
         and field(17) <= 2 and field(18) <= max_day and field(19) <= 1000 and field(20) <= 1000
         and (List.len(words) == 21 or (field(21) <= 1 and field(22) <= 1))
     sane = if basic {
@@ -951,11 +1006,11 @@ restore_challenge = |model, part| {
             ok: Bool.True,
         }
         message = if status == 3 {
-            "You lose - out of tries. Score ${restored.ch_score.to_str()}, grade ${grade(restored.ch_score)}. Type next for a harder round, restart, or quit."
+            "You lose - out of tries. Score ${restored.ch_score.to_str()}, grade ${grade_capped(restored.ch_score, restored.ch_debt)}. Type next for an easier retry of this round, restart, or quit."
         } else if status == 2 and restored.ch_score >= challenge_goal {
-            "Exact! You win round ${round.to_str()}: score ${restored.ch_score.to_str()}, grade ${round_grade(tries)}. Campaign complete - goal reached, campaign grade ${grade(restored.ch_score)}! Type next for endless harder rounds, or quit."
+            "Exact! You win round ${round.to_str()}: score ${restored.ch_score.to_str()}, grade ${round_grade_capped(tries, restored.ch_hint_used)}. Campaign complete - goal reached, campaign grade ${grade_capped(restored.ch_score, restored.ch_debt)}! Type next for endless harder rounds, or quit."
         } else if status == 2 {
-            "Exact! You win round ${round.to_str()}: score ${restored.ch_score.to_str()}, grade ${round_grade(tries)}. Type next for a harder round."
+            "Exact! You win round ${round.to_str()}: score ${restored.ch_score.to_str()}, grade ${round_grade_capped(tries, restored.ch_hint_used)}. Type next for a harder round."
         } else if tries == 1 {
             "Challenge round ${round.to_str()}: answer with a plain number. DANGER: last try! One hint costs 25."
         } else {
@@ -1004,13 +1059,13 @@ expect !update(with_holidays, 1, "holiday 2026-12-25").ok
 expect !update(with_holidays, 1, "unholiday 2026-12-24").ok
 # Range and size limits.
 expect List.last(lines(update(init(0), 1, "add 9999-12-30 1"))) == Ok("Result: 9999-12-31 Fri")
-expect update(init(0), 1, "add 9999-12-31 1").message == "The result would fall outside 1900-01-01 to 9999-12-31."
+expect update(init(0), 1, "add 9999-12-31 1").message == "ERROR: the result would fall outside 1900-01-01 to 9999-12-31. Nothing changed."
 expect !update(init(0), 1, "subtract 1900-01-01 1 business").ok
 expect !update(init(0), 1, "add 2026-12-11 10001 business").ok
 expect update(init(0), 1, "add 2026-12-11 10000 business").ok
 expect !update(init(0), 1, "add 2026-12-11 100001").ok
 # Malformed input is a typed error that keeps the previous result.
-expect update(init(0), 1, "between 2026-13-01 2026-12-15").message == bad_date
+expect Str.contains(update(init(0), 1, "between 2026-13-01 2026-12-15").message, "ERROR:") and Str.contains(update(init(0), 1, "between 2026-13-01 2026-12-15").message, bad_date)
 expect !update(init(0), 1, "between 2026-2-01 2026-12-15").ok
 expect !update(init(0), 1, "between 1899-12-31 2026-12-15").ok
 expect !update(init(0), 1, "between 2026-12-01").ok
@@ -1038,7 +1093,7 @@ game = update(init(0), 1, "challenge")
 expect game.ch_active and game.ch_status == 1 and game.ch_round == 1 and game.ch_score == 0 and game.ch_tries == 3 and game.ch_answer == 10
 expect goal_line(game) == "Challenge Goal: business days from 2026-08-22 Sat to before 2026-09-05 Sat?"
 expect Str.contains(view(game), "Challenge Score: 0") and Str.contains(view(game), "Challenge Goal:") and Str.contains(records(game), "Challenge Score: 0") and Str.contains(records(game), "Challenge Goal:")
-expect buttons_of(init(0)) == "[example] [challenge] [help] [reset]" and Str.contains(view(init(0)), buttons_of(init(0))) and Str.contains(view(game), buttons_of(game)) and Str.count_utf8_bytes(buttons_of(game)) <= 78
+expect buttons_of(init(0)) == "Buttons: [example] [challenge] [help] [reset]" and Str.contains(view(init(0)), buttons_of(init(0))) and Str.contains(view(game), buttons_of(game)) and Str.count_utf8_bytes(buttons_of(game)) <= 86
 # An exact answer scores 100 and wins the round; next banks the score
 # into a harder round, where the streak adds its bonus to the next win.
 won : Model
@@ -1062,7 +1117,7 @@ lost : Model
 lost = update(last_try, 1, "11")
 expect lost.ch_status == 3 and lost.ch_tries == 0 and Str.contains(lost.message, "You lose") and !Str.contains(lost.message, "answer was") and Str.contains(lost.message, "grade F")
 expect Str.contains(view(lost), "Challenge Score: 0 (Goal: 300, Final, Grade F)") and !Str.contains(view(lost), "answer was")
-expect update(lost, 1, "next").ch_round == 2 and update(lost, 1, "next").ch_status == 1 and update(lost, 1, "next").ch_score == 0 and update(lost, 1, "next").ch_tries == 3
+expect update(lost, 1, "next").ch_round == 1 and update(lost, 1, "next").ch_status == 1 and update(lost, 1, "next").ch_score == 0 and update(lost, 1, "next").ch_tries == 3 and update(lost, 1, "next").ch_answer == 9 and Str.contains(update(lost, 1, "next").message, "Easier retry")
 # Hint costs 25; at score 0 the unpaid part becomes debt, not a free hint.
 expect update(round_two, 1, "hint").ch_score == 75 and Str.contains(update(round_two, 1, "hint").message, "Hint (-25)")
 expect update(game, 1, "hint").ch_score == 0 and update(game, 1, "hint").ch_debt == 25 and !update(won, 1, "hint").ok
@@ -1171,15 +1226,15 @@ expect restore("challenge-state 20261201 1 100 1 3 2 0 740155 14 10 1 0 0 3 1 1 
 expect Str.contains(restore(snapshot(last_try)).message, "DANGER: last try!")
 
 # Third pass. Buttons are verbatim typed commands in every phase, and a
-# round is won and lost by answer buttons alone: round 1 offers 10/12/7.
-expect buttons_of(game) == "[answer 10] [answer 12] [answer 7] [hint] [next] [restart] [quit] [help]"
-expect buttons_of(won) == "[next] [undo] [quit] [restart] [help]" and buttons_of(lost) == "[next] [quit] [restart] [help]"
+# round is won and lost by answer buttons alone: round 1 offers 6/10/1.
+expect buttons_of(game) == "Buttons: [answer 6] [answer 10] [answer 1] [hint] [next] [restart] [quit] [help]"
+expect buttons_of(won) == "Buttons: [next] [undo] [quit] [restart] [help]" and buttons_of(lost) == "Buttons: [next] [quit] [restart] [help]"
 expect Str.contains(stdio_view(game), buttons_of(game)) and Str.contains(records(game), buttons_of(game)) and Str.contains(layout(game, 80, 24), buttons_of(game))
 button_won : Model
 button_won = update(update(init(0), 1, "challenge"), 1, "answer 10")
 expect button_won.ch_status == 2 and button_won.ch_score == 100
 button_lost : Model
-button_lost = update(update(update(update(init(0), 1, "challenge"), 1, "answer 7"), 1, "answer 7"), 1, "answer 7")
+button_lost = update(update(update(update(init(0), 1, "challenge"), 1, "answer 6"), 1, "answer 6"), 1, "answer 6")
 expect button_lost.ch_status == 3 and button_lost.ch_tries == 0 and Str.contains(button_lost.message, "You lose")
 # Hint debt is repaid from the next win and survives quit, reset and
 # restart; restart keeps holidays and the calculator result.
@@ -1201,7 +1256,7 @@ expect with_question({ ..game, ch_round: 25 }).ch_span == 110 and with_question(
 expect !update(game, 1, "challenge extra").ok and update(game, 1, "challenge extra").ch_tries == 3
 expect !update(game, 1, "reset extra").ok and update(game, 1, "reset extra").ch_active
 expect !update(game, 1, "example extra").ok and !update(game, 1, "hint extra").ok and update(game, 1, "hint extra").ch_debt == 0
-expect !update(game, 1, "frobnicate").ok and update(game, 1, "frobnicate").ch_tries == 3 and update(game, 1, "frobnicate").message != ""
+expect !update(game, 1, "frobnicate").ok and update(game, 1, "frobnicate").ch_tries == 3 and Str.contains(update(game, 1, "frobnicate").message, "ERROR:")
 expect update(game, 1, "ANSWER 10").ch_status == 2 and update(with_holidays, 1, "HOLIDAYS CLEAR").holidays == []
 # Forged snapshots outside reachable bounds restore nothing: inflated
 # score, undealable span or start, inconsistent undo tries or streak.
@@ -1211,3 +1266,46 @@ expect restore("challenge-state 20261201 1 100 1 3 2 0 693901 14 10 1 0 0 3 1 1 
 expect restore("challenge-state 20261201 1 0 0 2 1 0 740155 14 10 1 0 0 2 1 1 0 740155 14 10") == init(0)
 expect restore("challenge-state 20261201 1 0 2 0 3 0 740155 14 10 1 0 0 1 1 1 0 740155 14 10") == init(0)
 expect restore(snapshot(debt_game)).ch_debt == 25 and restore(snapshot(debt_game)).ch_hint_used
+
+# Fourth pass. Decoy offsets vary, so sorted pick gaps no longer encode
+# the exact answer (fixed offsets made gaps 2-then-3 mean "smallest").
+expect buttons_of({ ..game, ch_seed: 7, ch_round: 5, ch_start: 740000, ch_span: 30, ch_answer: 20 }) == "Buttons: [answer 17] [answer 20] [answer 15] [hint] [next] [restart] [quit] [help]"
+expect buttons_of({ ..game, ch_seed: 1, ch_answer: 2 }) == "Buttons: [answer 2] [answer 3] [answer 6] [hint] [next] [restart] [quit] [help]"
+# A calculator result from before the round hides mid-round, so it cannot
+# sit beside the question as its answer; it returns between rounds.
+calc_game : Model
+calc_game = update(example(init(0)), 1, "challenge")
+expect !Str.contains(Str.join_with(display_lines(calc_game), "\n"), "Business days: 10") and Str.contains(Str.join_with(display_lines(calc_game), "\n"), "Grade F")
+expect Str.contains(Str.join_with(display_lines(update(calc_game, 1, "10")), "\n"), "Business days: 10")
+expect Str.contains(Str.join_with(display_lines(debt_game), "\n"), "Debt 25")
+# A hint caps the round grade at B and unpaid debt caps the campaign
+# grade at C, in messages and score lines alike.
+expect round_grade_capped(3, Bool.True) == "B" and round_grade_capped(3, Bool.False) == "S" and grade_capped(800, 25) == "C" and grade_capped(800, 0) == "S" and grade_capped(100, 25) == "D"
+expect Str.contains(update(debt_game, 1, "10").message, "grade B") and !Str.contains(update(debt_game, 1, "10").message, "grade S")
+expect Str.contains(Str.join_with(display_lines({ ..campaign, ch_debt: 25 }), "\n"), "Grade C") and Str.contains(update({ ..campaign, ch_debt: 25 }, 1, "quit").message, "grade C")
+# Losing eases into a same-tier retry from a new seed (answer 9, not the
+# lost round's 10), which can be won and then escalates as usual.
+retry : Model
+retry = update(lost, 1, "next")
+expect retry.ch_round == 1 and retry.ch_seed == 20261202 and retry.ch_answer == 9 and restore(snapshot(retry)).ch_answer == 9
+expect update(retry, 1, "9").ch_status == 2 and update(retry, 1, "9").ch_score == 100 and update(update(retry, 1, "9"), 1, "next").ch_round == 2
+# Junk input is a loud ERROR with zero state change, snapshot included.
+expect Str.contains(update(game, 1, "challenge extra").message, "ERROR:") and snapshot(update(game, 1, "challenge extra")) == snapshot(game)
+expect Str.contains(update(game, 1, "guess ten").message, "ERROR:") and snapshot(update(game, 1, "guess ten")) == snapshot(game)
+expect Str.contains(update(example(init(0)), 1, "between nope 2026-12-15").message, "ERROR:") and snapshot(update(example(init(0)), 1, "between nope 2026-12-15")) == snapshot(example(init(0)))
+# Snapshot parts cannot be appended, duplicated or reordered to wipe
+# debt, change the seed or overwrite an active game.
+expect snapshot(debt_game) == "challenge-state 20261201 1 0 0 3 1 0 740155 14 10 0 0 0 0 0 0 0 0 0 0 1 0 25 0"
+expect restore("${legacy_won}; challenge-debt 0") == init(0) and restore("${legacy_won}; challenge-seed 7") == init(0)
+expect restore("${legacy_won}; ${legacy_won}") == init(0) and restore("${legacy_won}; between 2026-12-01 2026-12-15") == init(0)
+expect restore("challenge-seed 7; challenge-seed 8") == init(0) and restore("challenge-debt 25; challenge-debt 0") == init(0)
+# The largest host seed wraps instead of overflowing on quit, restart
+# and reset, and its button row still deals.
+expect Str.contains(buttons_of(update(max_seed, 1, "challenge")), "Buttons: [answer")
+expect update(update(max_seed, 1, "challenge"), 1, "quit").ch_seed == 1 and update(update(max_seed, 1, "challenge"), 1, "restart").ch_seed == 1
+expect update(update(update(max_seed, 1, "challenge"), 1, "hint"), 1, "reset").ch_seed == 1 and update(update(update(max_seed, 1, "challenge"), 1, "hint"), 1, "reset").ch_debt == 25
+# Endless rounds restore past the old round-200 cap; forged rounds past
+# the hash cycle, or huge enough to overflow a naive score bound, do not.
+expect restore("challenge-state 20261201 201 0 0 3 1 0 740155 246 175 0 0 0 0 0 0 0 0 0 0 0 0 0 0").ch_round == 201
+expect restore("challenge-state 20261201 100001 0 0 3 1 0 740155 246 175 0 0 0 0 0 0 0 0 0 0 0 0 0 0") == init(0)
+expect restore("challenge-state 20261201 18446744073709551615 0 0 3 1 0 740155 246 175 0 0 0 0 0 0 0 0 0 0 0 0 0 0") == init(0)

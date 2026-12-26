@@ -27,11 +27,15 @@ import lib.RocText
 ## bank position is clear by at least 0.030.
 ##
 ## Scoring: 100 points per right answer plus 25 per best-streak step,
-## minus debt. A paid hint, an undo, and re-dealing a drill already in
-## progress each add capped debt; debt survives restart, `new`, `next`
-## and `quit`, and any debt caps the grade at B, so a revealed answer
-## cannot be farmed into an S. Level 1 is ten positions with a pass mark
-## of eight; `next` escalates through longer drills. Grades run S to F.
+## minus debt. A paid hint (it eliminates one wrong answer), an undo,
+## and re-dealing a drill already in progress each add capped debt;
+## debt survives restart, `new` and `quit`, and any debt caps the grade
+## at B, so a revealed answer cannot be farmed into an S. Passing a
+## drill settles its debt, so the next clean drill can earn an S again;
+## failing or quitting carries the debt onward. Level 1 is ten
+## positions with a pass mark of eight; `next` escalates through longer
+## drills on a pass and eases back a level on a loss or quit. Grades
+## run S to F.
 ## A refused command changes nothing but the notice line.
 
 Spot : { me : List(U64), opp : List(U64), nd : I64, dt : I64 }
@@ -214,9 +218,11 @@ buttons = |model|
         List.concat(List.concat(List.concat(["nd", "dt", "dp"], hint_button), undo_button), List.concat(restart_button, ["quit"]))
     }
 
-## Anything worth farming: an answer seen, a hint bought, or a quit.
+## Anything worth farming: an answer seen, a hint bought, a quit, or
+## debt still owing. Debt counts, so undoing back to an empty drill or
+## restarting after a hint does not make the next re-deal free.
 progress : Model -> Bool
-progress = |model| !List.is_empty(model.answers) or model.hints > 0 or model.quit
+progress = |model| !List.is_empty(model.answers) or model.hints > 0 or model.quit or model.debt > 0
 
 ## Copy a model with new notice/debt/hints/hinted/quit fields.
 rebuild : Model, U64, U64, U64, Bool, Bool -> Model
@@ -300,7 +306,18 @@ dispatch = |model, command| {
     } else if command == "next" {
         if finished(model) {
             level = level_of(model)
-            deal(model.seed % 1000000000 + 7919 * level + 104729, if level >= 5 { 5 } else { level + 1 }, model.debt)
+            passed = !model.quit and model.score >= pass_for(model)
+            next_level =
+                if passed {
+                    if level >= 5 { 5 } else { level + 1 }
+                } else if level > 1 {
+                    level - 1
+                } else {
+                    1
+                }
+            ## A pass settles the debt it was graded under; a loss or
+            ## quit carries it, so neither is an amnesty.
+            deal(model.seed % 1000000000 + 7919 * level + 104729, next_level, if passed { 0 } else { model.debt })
         } else {
             refused(model, 5)
         }
@@ -468,10 +485,22 @@ race_line = |spot| {
 checkers : List(U64) -> U64
 checkers = |counts| List.fold(counts, 0, |total, n| total + n)
 
-## A bought hint: checker counts and the decision rule, never the
-## equities or the answer for this position.
-hint_line : Spot -> Str
-hint_line = |spot| "Hint (debt +30): you have ${checkers(spot.me).to_str()} checkers to bear off, they have ${checkers(spot.opp).to_str()}. Fewer checkers and a pip lead favour doubling; double only when double/take beats no double, and expect a pass when taking loses more than 1.000."
+## A bought hint eliminates one wrong answer and restates the decision
+## rule, never the equities. Which wrong answer is eliminated is the
+## first wrong one in a candidate order rotated by seed and position,
+## so knowing the rotation reveals nothing beyond the elimination
+## itself: either remaining answer could still be the right one.
+hint_line : Model -> Str
+hint_line = |model| {
+    spot = current_spot(model)
+    rot = (model.seed % 3 + List.len(model.answers) % 3) % 3
+    order =
+        if rot == 0 { ["nd", "dt", "dp"] }
+        else if rot == 1 { ["dt", "dp", "nd"] }
+        else { ["dp", "nd", "dt"] }
+    eliminated = List.get(List.keep_if(order, |a| a != best_action(spot)), 0) ?? "nd"
+    "Hint (debt +30): not ${action_name(eliminated)} (${eliminated}). You have ${checkers(spot.me).to_str()} checkers to bear off, they have ${checkers(spot.opp).to_str()}. Double only when double/take beats no double, and expect a pass when taking loses more than 1.000."
+}
 
 notice_line : Model -> Str
 notice_line = |model|
@@ -508,7 +537,8 @@ view = |model| {
     total = List.len(model.order)
     bar = "Buttons: ${Str.join_with(List.map(buttons(model), |b| "[${b}]"), " ")}"
     title = "CUBE DRILLS seed=${model.seed.to_str()} level ${level_of(model).to_str()} - score ${model.score.to_str()}/${count.to_str()} - ${points(model).to_str()} pts (debt ${model.debt.to_str()}) - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()}) - hints used ${model.hints.to_str()}/5"
-    goal = "GOAL: ${pass_for(model).to_str()}/${total.to_str()} right to pass. DANGER: a wrong answer resets the streak; hint +30, undo +50 and re-dealing +40 debt (cap 600) survives restart/new/next/quit and caps the grade at B."
+    goal = "GOAL: ${pass_for(model).to_str()}/${total.to_str()} right to pass; next escalates a level on a pass and eases a level on a loss or quit. DANGER: a wrong answer resets the streak; hint +30, undo +50 and re-dealing +40 debt (cap 600) survives restart/new/quit and a failed next, and caps the grade at B; passing settles it."
+    score_line = "SCORE: ${points(model).to_str()} pts (debt ${model.debt.to_str()}) GRADE: ${grade(model)}"
     body =
         if finished(model) {
             verdict = if model.quit { "QUIT - LOST" } else if model.score >= pass_for(model) { "PASSED" } else { "NOT PASSED" }
@@ -523,10 +553,10 @@ view = |model| {
                 race_line(spot),
             ]
         }
-    hint = if model.hinted and !finished(model) { [hint_line(current_spot(model))] } else { [] }
+    hint = if model.hinted and !finished(model) { [hint_line(model)] } else { [] }
     notice = if model.notice == 0 { [] } else { [notice_line(model)] }
     help = "Also typed: 1/2/3, no double, double, take, double, pass, z for undo, reset for restart, new <seed> (level and debt carry)"
-    Str.join_with(List.concat(List.concat(List.concat([bar, title, goal], body), hint), List.concat(List.concat([review_line(model)], notice), [help])), "\n")
+    Str.join_with(List.concat(List.concat(List.concat([bar, title, goal, score_line], body), hint), List.concat(List.concat([review_line(model)], notice), [help])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -653,7 +683,7 @@ restore = |text| match RocJson.decode(text) {
                 if notice == 3 { List.len(answers) >= length_for(level) or quit == 1 }
                 else if notice == 4 { List.is_empty(answers) and quit == 0 }
                 else if notice == 5 { List.len(answers) < length_for(level) and quit == 0 }
-                else if notice == 6 { List.is_empty(answers) and hints == 0 and quit == 0 }
+                else if notice == 6 { List.is_empty(answers) and hints == 0 and quit == 0 and debt == 0 }
                 else if notice == 8 { hinted == 1 and quit == 0 }
                 else if notice == 9 { hints >= 5 and hinted == 0 and quit == 0 and List.len(answers) < length_for(level) }
                 else if notice == 10 { quit == 1 }
@@ -877,7 +907,7 @@ expect {
     and five.hints == 5 and five.debt == 150 and update(five, 0, "hint").notice == 9
     and update(hinted, 0, "restart").debt == 70 and update(hinted, 0, "restart").hints == 0
     and perfect.score == 10 and grade(perfect) == "B" and points(perfect) == 1220
-    and update(perfect, 0, "next").debt == 30
+    and update(perfect, 0, "next").debt == 0
 }
 
 ## Undo charges debt, keeps spent hints spent, and cannot farm an S.
@@ -900,6 +930,52 @@ expect {
     quit_model.quit and grade(quit_model) == "F" and Str.contains(records(quit_model), "\"outcome\":\"lost\"")
     and Str.contains(records(quit_model), "\"current\":null")
     and update(quit_model, 0, "undo").notice == 10 and update(quit_model, 0, "nd").notice == 3
-    and update(quit_model, 0, "quit").notice == 10 and level_of(update(quit_model, 0, "next")) == 2
+    and update(quit_model, 0, "quit").notice == 10 and level_of(update(quit_model, 0, "next")) == 1
     and update(quit_model, 0, "restart").debt == 40
+}
+
+## `next` escalates only on a pass and eases on a loss or quit, so
+## quitting cannot farm longer drills; a pass settles debt (a clean
+## drill can earn S again) while a loss or quit carries it onward.
+expect {
+    l2 = update(play(init(6), right_answers(init(6))), 0, "next")
+    lost2 = play(l2, wrong_answers(l2))
+    quit2 = update(l2, 0, "quit")
+    hinted = update(init(6), 0, "hint")
+    passed_next = update(play(hinted, right_answers(init(6))), 0, "next")
+    failed_next = update(play(hinted, wrong_answers(init(6))), 0, "next")
+    quit_next = update(update(hinted, 0, "quit"), 0, "next")
+    level_of(l2) == 2 and level_of(update(lost2, 0, "next")) == 1 and List.len(update(lost2, 0, "next").order) == 10
+    and level_of(update(quit2, 0, "next")) == 1
+    and passed_next.debt == 0 and grade(play(passed_next, right_answers(passed_next))) == "S"
+    and failed_next.debt == 30 and quit_next.debt == 30 and level_of(failed_next) == 1
+}
+
+## A bought hint eliminates a wrong answer, never the right one, at
+## every position of every seed tried; SCORE and GRADE are labelled.
+expect {
+    List.all(RocList.range(0, 20), |seed| {
+        m0 = init(seed)
+        List.all(RocList.range(0, 10), |k| {
+            m = play(m0, List.take_first(right_answers(m0), k))
+            best = best_action(current_spot(m))
+            Str.contains(hint_line(m), "Hint (debt +30): not ")
+            and !Str.contains(hint_line(m), "not ${action_name(best)} (${best})")
+        })
+    })
+    and Str.contains(view(init(2)), "SCORE: 0 pts (debt 0) GRADE: -")
+    and Str.contains(view(play(init(2), right_answers(init(2)))), "GRADE: S")
+}
+
+## Debt alone counts as progress: undoing to an empty drill or
+## restarting after a hint does not make a re-deal free.
+expect {
+    m0 = init(6)
+    undone = update(update(m0, 0, "nd"), 0, "undo")
+    restarted = update(update(m0, 0, "hint"), 0, "restart")
+    undone.answers == [] and undone.debt == 50
+    and update(undone, 0, "new 8").debt == 90 and update(undone, 0, "restart").debt == 90
+    and Str.contains(view(restarted), "Buttons: [nd] [dt] [dp] [hint] [restart] [quit]")
+    and update(restarted, 0, "new 8").debt == 110
+    and restore("{\"version\":1,\"seed\":3,\"answers\":[],\"score\":0,\"streak\":0,\"best_streak\":0,\"debt\":40,\"notice\":6}") == init(0)
 }

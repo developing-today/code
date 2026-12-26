@@ -113,4 +113,16 @@ assert.equal(app.records().ok, true, app.records().message);
 assert.ok(app.records().lines.some(line => line.startsWith("GOAL round 1/8")), "reset restarts the campaign");
 app.update(1, "quit");
 assert.deepEqual(app.records().lines, toolLines, "reset and quit keep the loaded diff");
+// Debt from the hint, reset and quit survives into the next campaign,
+// paste-state buttons are verbatim, and junk input is a loud ERROR.
+app.update(1, "play");
+assert.ok(app.records().lines.some(line => line.includes("Debt: 5 (grade cap B)")), app.records().lines.join(" | "));
+app.update(1, "frobnicate");
+assert.equal(app.records().ok, false);
+assert.ok(app.records().message.startsWith("ERROR:"), app.records().message);
+app.update(1, "quit");
+app.update(1, "paste");
+assert.ok(app.records().buttons.includes("[End]"), app.records().buttons);
+app.update(1, "[Cancel]");
+assert.deepEqual(app.records().lines, toolLines, "cancel keeps the loaded diff");
 console.log("Verified", tested, "generated diffs, their hunks and restores");

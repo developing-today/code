@@ -90,11 +90,13 @@ Model : {
     game_variant : U64,
     game_campaigns : U64,
     game_seed : U64,
+    game_debt : U64,
+    game_heat : U64,
 }
 
 title = "Diff & Patch Hunk Viewer"
 app_id = "diff-patch-view"
-help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example. Or type play for the 8-round challenge: guess <n> or a bare number, + / - moves the pick (up/down = 10), one hint per round (-15 award), score, next, again, quit. Commands ignore case and brackets, so [Play] and PLAY work; reset restarts the campaign and keeps your diff and pin."
+help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example. Or type play for the 8-round challenge: guess <n> or a bare number, + / - moves the pick (up/down = 10), one hint per round (-15 award and +1 debt, which caps your grade), score, next, again, quit. Winning raises the heat (fewer tries/lives, bigger awards) and losing eases it; quitting or resetting mid-campaign adds debt, so cycling samples is not free. Commands ignore case and brackets, so [Play] and PLAY work; reset restarts the campaign and keeps your diff and pin."
 
 ## Bounds: lines per diff, bytes per pasted line, lines shown in one view.
 max_lines : U64
@@ -110,7 +112,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 init : U64 -> Model
-init = |seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: digit_mod(seed, 4), game_campaigns: 0, game_seed: digit_mod(seed, 1000) }
+init = |seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: digit_mod(seed, 4), game_campaigns: 0, game_seed: digit_mod(seed, 1000), game_debt: 0, game_heat: 1 }
 
 ## `seed` modulo a small `m`, folded over its decimal digits so a huge
 ## host seed still picks a campaign variant instead of being ignored.
@@ -178,8 +180,13 @@ canon_words = |words| List.map(words, canon_word)
 raw_words : Str -> List(Str)
 raw_words = |raw| List.keep_if(List.join(List.map(Str.split_on(raw, " "), |w| Str.split_on(w, "\t"))), |w| w != "")
 
+## Junk input is loud and changes nothing but the message: no rev,
+## game, diff, focus or snapshot movement.
+junk : Model, Str -> Model
+junk = |model, why| { ..model, ok: Bool.False, message: "ERROR: ${why} That changed nothing." }
+
 stray : Model, Str -> Model
-stray = |model, verb| { ..model, ok: Bool.False, message: "\"${verb}\" takes no extra words here. That changed nothing. ${help}" }
+stray = |model, verb| junk(model, "\"${verb}\" takes no extra words here.")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
@@ -188,12 +195,12 @@ update = |model, _pid, raw| {
     } else {
         words = canon_words(raw_words(raw))
         verb = Commands.arg(words, 0)
-        if Str.count_utf8_bytes(raw) <= 160 and !(Str.contains(raw, "\n")) and (verb == "help" or verb == "?" or verb == "example" or verb == "demo" or verb == "reset" or verb == "restart") {
+        if Str.count_utf8_bytes(raw) <= 160 and !(Str.contains(raw, "\n")) and (verb == "" or verb == "help" or verb == "?" or verb == "example" or verb == "demo" or verb == "reset" or verb == "restart") {
             apply(model, words)
         } else {
             match Commands.read(raw, 160) {
-                TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes for a command. Enter paste to send a diff line by line." }
-                Multiline => { ..model, ok: Bool.False, message: "Enter paste first, then send the diff one line at a time and finish with end." }
+                TooLong => junk(model, "Use at most 160 UTF-8 bytes for a command. Enter paste to send a diff line by line.")
+                Multiline => junk(model, "Enter paste first, then send the diff one line at a time and finish with end.")
                 Help => apply(model, ["help"])
                 Reset => apply(model, ["reset"])
                 Example => apply(model, ["example"])
@@ -208,7 +215,7 @@ apply = |model, words| {
     verb = Commands.arg(words, 0)
     count = List.len(words)
     if verb == "" {
-        { ..model, ok: Bool.False, message: "Type play for the challenge, paste for a diff, example, or help." }
+        junk(model, "Empty command. Type play for the challenge, paste for a diff, example, or help.")
     } else if verb == "help" or verb == "?" {
         if count == 1 {
             { ..model, ok: Bool.True, message: "A unified diff has --- and +++ file lines, then hunks that start @@ -a,b +c,d @@ and lines marked with a space, + or -. ${help}" }
@@ -261,8 +268,12 @@ apply = |model, words| {
         if count != 1 { stray(model, verb) } else { challenge_adjust(model, 10, Bool.False) }
     } else if model.game_status == 1 and count == 1 and number(Str.to_utf8(verb)) != bad {
         challenge_guess_text(model, verb)
-    } else if model.game_status == 1 {
+    } else if model.game_status == 1 and is_viewer_verb(verb) and (((verb == "hunk" or verb == "side") and count > 2) or (verb != "hunk" and verb != "side" and count != 1)) {
+        stray(model, verb)
+    } else if model.game_status == 1 and is_viewer_verb(verb) {
         challenge_paused(model)
+    } else if model.game_status == 1 {
+        junk(model, "Unknown command \"${verb}\" during round ${model.game_level.to_str()}/8. Guess, hint, score, or quit.")
     } else if verb == "paste" or verb == "load" {
         if count != 1 {
             stray(model, verb)
@@ -299,9 +310,13 @@ apply = |model, words| {
             }
         }
     } else {
-        fail(model, help)
+        junk(model, "Unknown command \"${verb}\". ${help}")
     }
 }
+
+is_viewer_verb : Str -> Bool
+is_viewer_verb = |verb|
+    verb == "paste" or verb == "load" or verb == "clear" or verb == "wipe" or verb == "pin" or verb == "unpin" or verb == "stats" or verb == "summary" or verb == "hunk" or verb == "side"
 
 ## Hunk navigation while no campaign is live (next/prev in the viewer).
 tool_nav : Model, Str -> Model
@@ -399,13 +414,15 @@ lines_fit_snapshot_and_graph = |items| {
 paste_line : Model, Str -> Model
 paste_line = |model, line| {
     count = List.len(model.pending)
-    if line == "end" {
+    words = raw_words(line)
+    word = if List.len(words) == 1 and (List.first(Str.to_utf8(line)) ?? 32) != 32 { canon_word(Commands.arg(words, 0)) } else { "" }
+    if word == "end" {
         if List.is_empty(model.pending) {
             fail(model, "Nothing was pasted, so the previous diff is kept.")
         } else {
             load(model, model.pending)
         }
-    } else if line == "cancel" {
+    } else if word == "cancel" {
         { ..model, pasting: Bool.False, pending: [], ok: Bool.True, message: "Paste cancelled. The previous diff is kept." }
     } else {
         bytes = Str.to_utf8(line)
@@ -633,7 +650,9 @@ capped = |rows| {
 }
 
 lines : Model -> List(Str)
-lines = |model| if model.game_status == 1 {
+lines = |model| if model.pasting {
+    List.prepend(tool_lines(model), "Pasting a diff: send each line, then end, or cancel to keep the previous diff.")
+} else if model.game_status == 1 {
     challenge_lines(model)
 } else if model.game_status == 2 or model.game_status == 3 {
     List.concat(challenge_lines(model), tool_lines(model))
@@ -709,39 +728,86 @@ row : Str, Str -> Str
 row = |left, right| "${fit(left, cell_width)} | ${clip(right, cell_width)}"
 
 # --- Challenge mode --------------------------------------------------------------
-## Arcade challenge, second pass: eight escalating rounds over built-in
-## sample diffs. Guess the exact whole-number answer: three tries a
-## round, three lives a campaign, one hint a round shaving 15 off the
-## award, streaks raising it, and a grade at the end. Status: 0 idle,
-## 1 playing, 2 won, 3 lost. The viewer pauses while a round is live;
-## quit leaves, reset restarts the campaign keeping the loaded diff and
-## pin. Rounds 1-4 show their sample diff in the view and ask for a
-## count in it; rounds 5-8 summarise bigger samples by their hunk
-## headers, so the count is worked out from the header arithmetic
-## (old = context + removed, new = context + added). Every answer is
-## derived by running the sample through this app's own `parse`, never
-## written down separately.
+## Arcade challenge: eight escalating rounds over built-in sample
+## diffs. Guess the exact whole-number answer: tries and lives depend
+## on heat (mercy 4 tries after a loss, normal 3/3, hotter campaigns
+## fewer tries/lives for bigger awards), one hint a round shaving 15
+## off the award and adding debt, streaks raising it, and a grade at
+## the end. Status: 0 idle, 1 playing, 2 won, 3 lost. The viewer
+## pauses while a round is live; quit leaves, reset restarts the
+## campaign keeping the loaded diff and pin. Rounds 1-4 show their
+## sample diff in the view and ask for a count in it; rounds 5-8
+## summarise bigger samples by their hunk headers, so the count is
+## worked out from the header arithmetic (old = context + removed,
+## new = context + added). Every answer is derived by running the
+## sample through this app's own `parse`, never written down separately.
 ##
-## Anti-oracle / anti-farming rules: the campaign variant comes from the
-## host seed and advances on every new campaign, so a memorised answer
-## list (or the `example` diff, which is deliberately not round 1's
-## sample) does not carry over. Failing a round costs a life, does NOT
-## reveal the answer, and reshuffles the variant, so too-high/too-low
-## probing and deliberate round failure cannot be farmed into the next
-## attempt. The hint is once per round; repeating it is refused free.
-
+## Anti-oracle / anti-farming rules: the campaign variant comes from
+## the host seed and advances on every new campaign, and the campaign
+## count shifts the deal on a second cycle, so a memorised answer list
+## (or the `example` diff, which is deliberately not round 1's sample)
+## does not carry over. Failing a round costs a life, does NOT reveal
+## the answer, and reshuffles the variant, so too-high/too-low probing
+## cannot be farmed into the next attempt. Debt from hints and from
+## abandoning a campaign (reset/quit mid-round) caps the grade,
+## survives reset, quit and snapshot restore, and only completing a
+## campaign clears it, so cycling samples or hinting every round
+## cannot earn a top grade. Winning raises the heat for the next
+## campaign; losing eases it. Junk input is a loud ERROR that changes
+## nothing but the message.
+##
 ## How much a variant shifts each round's counts. Variant 0 is the base
-## campaign; every other variant moves every answer.
-challenge_delta : U64, U64 -> U64
-challenge_delta = |level, variant| if variant == 0 {
-    0
-} else if variant == 1 {
-    level
-} else if variant == 2 {
-    9 - level
-} else {
-    level + 2
+## campaign; every other variant moves every answer. The campaign
+## count shifts it further on a 5-cycle, so the combined deal only
+## repeats after 20 campaigns and a memorised answer list (or cycling
+## reset/quit back to a known variant) does not replay the same deal.
+challenge_delta : U64, U64, U64 -> U64
+challenge_delta = |level, variant, campaigns| {
+    base = if variant == 0 {
+        0
+    } else if variant == 1 {
+        level
+    } else if variant == 2 {
+        9 - level
+    } else {
+        level + 2
+    }
+    extra = if campaigns <= 1 { 0 } else { small_mod(campaigns - 1, 5) * 2 }
+    base + extra
 }
+
+## Heat is the difficulty dial: 0 mercy (after a loss), 1 normal,
+## 2-4 hotter after wins. Winning raises it for the next campaign,
+## losing lowers it; abandoning a campaign leaves it where it was.
+challenge_tries_max : U64 -> U64
+challenge_tries_max = |heat| if heat == 0 { 4 } else if heat == 1 { 3 } else if heat <= 3 { 2 } else { 1 }
+
+challenge_lives_max : U64 -> U64
+challenge_lives_max = |heat| if heat >= 3 { 2 } else { 3 }
+
+challenge_bonus : U64 -> U64
+challenge_bonus = |heat| if heat > 1 { (heat - 1) * 20 } else { 0 }
+
+## Debt (hints and mid-campaign abandonment) caps the grade. It
+## survives reset, quit and snapshot restore, and only completing a
+## campaign clears it for the next one.
+debt_cap : U64 -> Str
+debt_cap = |debt| if debt == 0 { "S" } else if debt <= 2 { "A" } else if debt <= 5 { "B" } else { "C" }
+
+grade_rank : Str -> U64
+grade_rank = |g| if g == "S" { 5 } else if g == "A" { 4 } else if g == "B" { 3 } else if g == "C" { 2 } else if g == "D" { 1 } else { 0 }
+
+rank_grade : U64 -> Str
+rank_grade = |r| if r >= 5 { "S" } else if r == 4 { "A" } else if r == 3 { "B" } else if r == 2 { "C" } else if r == 1 { "D" } else { "F" }
+
+capped_grade : Str, U64 -> Str
+capped_grade = |g, debt| {
+    cap = grade_rank(debt_cap(debt))
+    rank_grade(if grade_rank(g) > cap { cap } else { grade_rank(g) })
+}
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, n| if debt + n > 99 { 99 } else { debt + n }
 
 next_variant : U64 -> U64
 next_variant = |variant| if variant >= 3 { 0 } else { variant + 1 }
@@ -751,9 +817,9 @@ sample_hunk : Str, U64, U64, U64 -> List(Str)
 sample_hunk = |hdr, ctx, dels, adds|
     List.concat([hdr], List.concat(List.repeat(" context", ctx), List.concat(List.repeat("-old", dels), List.repeat("+new", adds))))
 
-challenge_sample : U64, U64 -> List(Str)
-challenge_sample = |level, variant| {
-    d = challenge_delta(level, variant)
+challenge_sample : U64, U64, U64 -> List(Str)
+challenge_sample = |level, variant, campaigns| {
+    d = challenge_delta(level, variant, campaigns)
     if level == 1 {
         List.concat(
             ["diff --git a/greet.txt b/greet.txt", "--- a/greet.txt", "+++ b/greet.txt"],
@@ -824,9 +890,9 @@ challenge_sample = |level, variant| {
     }
 }
 
-challenge_prompt : U64, U64 -> Str
-challenge_prompt = |level, variant| {
-    d = challenge_delta(level, variant)
+challenge_prompt : U64, U64, U64 -> Str
+challenge_prompt = |level, variant, campaigns| {
+    d = challenge_delta(level, variant, campaigns)
     if level == 1 {
         "The greet.txt sample below: how many lines are added (+) in all?"
     } else if level == 2 {
@@ -859,8 +925,8 @@ total_context = |hunks|
     List.fold(hunks, 0, |a, h| a + List.fold(h.body, 0, |n, line| if (List.first(Str.to_utf8(line)) ?? 0) == 32 { n + 1 } else { n }))
 
 ## The round's answer, counted by this app's own parser over the sample.
-challenge_answer : U64, U64 -> U64
-challenge_answer = |level, variant| match parse(challenge_sample(level, variant)) {
+challenge_answer : U64, U64, U64 -> U64
+challenge_answer = |level, variant, campaigns| match parse(challenge_sample(level, variant, campaigns)) {
     Parsed(found) =>
         if level == 1 or level == 5 {
             total_adds(found.hunks)
@@ -903,15 +969,17 @@ challenge_hint = |level| if level == 1 {
 
 challenge_grade : Model -> Str
 challenge_grade = |m| if m.game_status == 2 {
-    if m.game_score >= 1900 and m.game_lives == 3 {
+    perfect = perfect_before(9, m.game_heat)
+    raw = if m.game_score + 120 >= perfect and m.game_lives == challenge_lives_max(m.game_heat) {
         "S"
-    } else if m.game_score >= 1600 {
+    } else if m.game_score + 420 >= perfect {
         "A"
-    } else if m.game_score >= 1200 {
+    } else if m.game_score + 820 >= perfect {
         "B"
     } else {
         "C"
     }
+    capped_grade(raw, m.game_debt)
 } else if m.game_status == 3 {
     if m.game_level >= 7 { "D" } else { "F" }
 } else {
@@ -920,7 +988,7 @@ challenge_grade = |m| if m.game_status == 2 {
 
 challenge_score_text : Model -> Str
 challenge_score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}"
+    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}  Debt: ${m.game_debt.to_str()} (grade cap ${debt_cap(m.game_debt)})  Heat: ${m.game_heat.to_str()}"
 } else if m.game_status == 2 {
     "YOU WIN! Grade ${challenge_grade(m)}. Final score: ${m.game_score.to_str()} with ${m.game_lives.to_str()} ${if m.game_lives == 1 { "life" } else { "lives" }} left. Type next for a fresh campaign."
 } else if m.game_status == 3 {
@@ -932,7 +1000,9 @@ challenge_score_text = |m| if m.game_status == 1 {
 ## The declared, state-aware button row. Every label works verbatim as
 ## a command in the state where it is shown.
 buttons_line : Model -> Str
-buttons_line = |m| if m.game_status == 1 {
+buttons_line = |m| if m.pasting {
+    "Buttons: [End] [Cancel]"
+} else if m.game_status == 1 {
     hint_btn = if m.game_hints >= 1 { "" } else { " [Hint]" }
     plus_btn = if m.game_pick >= 1000000 { "" } else { " [+]" }
     minus_btn = if m.game_pick <= 1 { "" } else { " [-]" }
@@ -948,7 +1018,12 @@ buttons_line = |m| if m.game_status == 1 {
 }
 
 challenge_actions : Model -> List({ id : Str, action : Str, label : Str })
-challenge_actions = |m| if m.game_status == 1 {
+challenge_actions = |m| if m.pasting {
+    [
+        { id: "end", action: "end", label: "End" },
+        { id: "cancel", action: "cancel", label: "Cancel" },
+    ]
+} else if m.game_status == 1 {
     hint_btn = if m.game_hints >= 1 { [] } else { [{ id: "hint", action: "hint", label: "Hint" }] }
     plus_btn = if m.game_pick >= 1000000 { [] } else { [{ id: "plus", action: "+", label: "+" }] }
     minus_btn = if m.game_pick <= 1 { [] } else { [{ id: "minus", action: "-", label: "-" }] }
@@ -983,12 +1058,13 @@ challenge_lines = |m| if m.game_status == 0 {
     ["Challenge: type play for 8 rounds, guess the exact answer, hint helps, next restarts."]
 } else if m.game_status == 1 {
     last = if m.game_lives == 1 or m.game_tries == 1 { ["DANGER: last ${if m.game_lives == 1 { "life" } else { "try" }} - a wrong guess costs ${if m.game_tries == 1 { "a life and reshuffles the sample" } else { "a try" }}!"] } else { [] }
-    sample = if m.game_level <= 4 { List.map(challenge_sample(m.game_level, m.game_variant), |line| "  ${line}") } else { [] }
+    sample = if m.game_level <= 4 { List.map(challenge_sample(m.game_level, m.game_variant, m.game_campaigns), |line| "  ${line}") } else { [] }
+    tries_word = if challenge_tries_max(m.game_heat) == 1 { "One" } else if challenge_tries_max(m.game_heat) == 2 { "Two" } else if challenge_tries_max(m.game_heat) == 4 { "Four" } else { "Three" }
     base = [
-        "GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m.game_level, m.game_variant)}",
+        "GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m.game_level, m.game_variant, m.game_campaigns)}",
         challenge_score_text(m),
-        "DANGER: three wrong guesses lose a life and reshuffle the sample without revealing the answer; zero lives ends the campaign. Awards grow each round and with your streak.",
-        "Guess with guess <n> or a bare number; + / - moves the pick by 1 (up/down = 10), guess commits it. One hint per round.",
+        "DANGER: ${tries_word} wrong guesses lose a life and reshuffle the sample without revealing the answer; zero lives ends the campaign. Awards grow each round, with your streak, and with heat. Hints and abandoning the campaign add debt that caps your grade.",
+        "Guess with guess <n> or a bare number; + / - moves the pick by 1 (up/down = 10), guess commits it. One hint per round (-15 award, +1 debt).",
     ]
     List.concat(List.concat(base, sample), last)
 } else {
@@ -1004,7 +1080,25 @@ challenge_paused = |model| { ..model, ok: Bool.False, message: "The diff viewer 
 challenge_start : Model -> Model
 challenge_start = |m| {
     variant = if m.game_campaigns == 0 { m.game_variant } else { next_variant(m.game_variant) }
-    { ..m, rev: m.rev + 1, game_level: 1, game_score: 0, game_lives: 3, game_tries: 3, game_status: 1, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: variant, game_campaigns: m.game_campaigns + 1, ok: Bool.True, message: "Round 1/8: ${challenge_prompt(1, variant)} Guess the exact whole number. Fresh sample every campaign; the example diff is not the answer." }
+    campaigns = m.game_campaigns + 1
+    heat = if m.game_status == 2 {
+        if m.game_heat >= 4 { 4 } else { m.game_heat + 1 }
+    } else if m.game_status == 3 {
+        if m.game_heat == 0 { 0 } else { m.game_heat - 1 }
+    } else {
+        m.game_heat
+    }
+    debt = if m.game_status == 2 or m.game_status == 3 { 0 } else { m.game_debt }
+    heat_note = if heat > m.game_heat {
+        " Heat rises to ${heat.to_str()}: fewer tries, bigger awards."
+    } else if heat < m.game_heat {
+        " Heat eases to ${heat.to_str()}."
+    } else if debt > 0 {
+        " Debt ${debt.to_str()} carries over and caps your grade at ${debt_cap(debt)}."
+    } else {
+        ""
+    }
+    { ..m, rev: m.rev + 1, game_level: 1, game_score: 0, game_lives: challenge_lives_max(heat), game_tries: challenge_tries_max(heat), game_status: 1, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: variant, game_campaigns: campaigns, game_debt: debt, game_heat: heat, ok: Bool.True, message: "Round 1/8: ${challenge_prompt(1, variant, campaigns)} Guess the exact whole number. Fresh sample every campaign; the example diff is not the answer.${heat_note}" }
 }
 
 challenge_start_cmd : Model -> Model
@@ -1026,7 +1120,10 @@ challenge_next_cmd = |model| if model.game_status == 1 {
 ## instead of wiping the workspace.
 challenge_reset : Model -> Model
 challenge_reset = |model| if model.game_status == 0 {
-    { ..model, ok: Bool.True, message: "Nothing to reset: your diff, pin and place are kept. Type play to start the challenge, or clear to drop the diff." }
+    { ..model, ok: Bool.True, message: "Nothing to reset: your diff, pin${if model.game_debt > 0 { ", debt ${model.game_debt.to_str()}" } else { "" }} and place are kept. Type play to start the challenge, or clear to drop the diff." }
+} else if model.game_status == 1 {
+    started = challenge_start({ ..model, game_debt: add_debt(model.game_debt, 2) })
+    { ..started, message: "Campaign abandoned and restarted with a fresh sample (+2 debt, grade cap ${debt_cap(started.game_debt)}); your diff and pin are kept. ${started.message}" }
 } else {
     started = challenge_start(model)
     { ..started, message: "Campaign restarted with a fresh sample; your diff and pin are kept. ${started.message}" }
@@ -1036,7 +1133,15 @@ challenge_quit : Model -> Model
 challenge_quit = |m| if m.game_status == 0 {
     { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-round challenge." }
 } else {
-    { ..m, rev: m.rev + 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "Left the challenge at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play for a fresh sample, or use the viewer; your diff is kept." }
+    debt = if m.game_status == 1 { add_debt(m.game_debt, 2) } else { 0 }
+    heat = if m.game_status == 2 {
+        if m.game_heat >= 4 { 4 } else { m.game_heat + 1 }
+    } else if m.game_status == 3 {
+        if m.game_heat == 0 { 0 } else { m.game_heat - 1 }
+    } else {
+        m.game_heat
+    }
+    { ..m, rev: m.rev + 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_debt: debt, game_heat: heat, ok: Bool.True, message: "Left the challenge at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}.${if m.game_status == 1 { " Abandoning adds +2 debt (now ${debt.to_str()}, grade cap ${debt_cap(debt)}), which survives until you complete a campaign." } else { "" }} Type play for a fresh sample, or use the viewer; your diff is kept." }
 }
 
 challenge_hint_cmd : Model -> Model
@@ -1045,7 +1150,7 @@ challenge_hint_cmd = |m| if m.game_status != 1 {
 } else if m.game_hints >= 1 {
     { ..m, ok: Bool.False, message: "Hint already used this round, so no extra charge: ${challenge_hint(m.game_level)}" }
 } else {
-    { ..m, rev: m.rev + 1, game_hints: 1, ok: Bool.True, message: "Hint (-15 award, once per round): ${challenge_hint(m.game_level)}" }
+    { ..m, rev: m.rev + 1, game_hints: 1, game_debt: add_debt(m.game_debt, 1), ok: Bool.True, message: "Hint (-15 award, +1 debt, once per round): ${challenge_hint(m.game_level)}" }
 }
 
 challenge_adjust : Model, U64, Bool -> Model
@@ -1065,8 +1170,8 @@ challenge_guess : Model, U64 -> Model
 challenge_guess = |m, guess| {
     if m.game_status != 1 {
         { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge, then guess <n>." }
-    } else if guess == challenge_answer(m.game_level, m.game_variant) {
-        award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak
+    } else if guess == challenge_answer(m.game_level, m.game_variant, m.game_campaigns) {
+        award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak + challenge_bonus(m.game_heat)
         paid = if award > 15 * m.game_hints { award - 15 * m.game_hints } else { 10 }
         score = m.game_score + paid
         if m.game_level >= 8 {
@@ -1074,10 +1179,10 @@ challenge_guess = |m, guess| {
             { ..won, message: "Correct! +${paid.to_str()} points. YOU WIN! Grade ${challenge_grade(won)}. Final score: ${score.to_str()}. Type next for a fresh campaign." }
         } else {
             next_level = m.game_level + 1
-            { ..m, rev: m.rev + 1, game_level: next_level, game_score: score, game_tries: 3, game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level, m.game_variant)}" }
+            { ..m, rev: m.rev + 1, game_level: next_level, game_score: score, game_tries: challenge_tries_max(m.game_heat), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level, m.game_variant, m.game_campaigns)}" }
         }
     } else {
-        answer = challenge_answer(m.game_level, m.game_variant)
+        answer = challenge_answer(m.game_level, m.game_variant, m.game_campaigns)
         gap = if guess > answer { guess - answer } else { answer - guess }
         near = if gap <= 2 or gap * 10 <= answer { "Close! " } else { "" }
         direction = if guess < answer { "too low" } else { "too high" }
@@ -1087,7 +1192,7 @@ challenge_guess = |m, guess| {
         } else if m.game_lives > 1 {
             lives = m.game_lives - 1
             variant = next_variant(m.game_variant)
-            { ..m, rev: m.rev + 1, game_lives: lives, game_tries: 3, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: variant, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed and a life is lost. The answer is not revealed and the sample is reshuffled, so those guesses do not carry over. ${lives.to_str()} lives left; same round, fresh sample: ${challenge_prompt(m.game_level, variant)}" }
+            { ..m, rev: m.rev + 1, game_lives: lives, game_tries: challenge_tries_max(m.game_heat), game_hints: 0, game_streak: 0, game_pick: 1, game_variant: variant, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed and a life is lost. The answer is not revealed and the sample is reshuffled, so those guesses do not carry over. ${lives.to_str()} lives left; same round, fresh sample: ${challenge_prompt(m.game_level, variant, m.game_campaigns)}" }
         } else {
             lost = { ..m, rev: m.rev + 1, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, ok: Bool.True }
             { ..lost, message: "${near}${guess.to_str()} is ${direction} - the answer was ${answer.to_str()}. GAME OVER. Grade ${challenge_grade(lost)}. Final score: ${m.game_score.to_str()}. Type next to retry with a fresh sample." }
@@ -1099,8 +1204,10 @@ challenge_guess = |m, guess| {
 challenge_guess_text : Model, Str -> Model
 challenge_guess_text = |model, text| {
     n = number(Str.to_utf8(text))
-    if n == bad or n == 0 {
-        { ..model, ok: Bool.False, message: "Guess a whole number from 1, like guess 5. That costs no try." }
+    if model.game_status != 1 {
+        { ..model, ok: Bool.False, message: "No round live. Type play to start the challenge, then guess <n>." }
+    } else if n == bad or n == 0 {
+        junk(model, "Guess a whole number from 1, like guess 5. That costs no try.")
     } else {
         challenge_guess(model, n)
     }
@@ -1112,53 +1219,68 @@ challenge_guess_cmd = |model, words| if List.len(words) == 1 {
 } else if List.len(words) == 2 {
     challenge_guess_text(model, Commands.arg(words, 1))
 } else {
-    { ..model, ok: Bool.False, message: "Try guess <n> with a whole number, like guess 5. That costs no try." }
+    junk(model, "Try guess <n> with a whole number, like guess 5. That costs no try.")
 }
 
 ## Tamper-evident checksum over the suffix fields: editing the score,
 ## level or lives in a snapshot without recomputing it drops the
-## campaign on restore (the diff still restores).
-challenge_check : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64 -> U64
-challenge_check = |level, score, lives, tries, status, hints, streak, pick, variant, campaigns, seed|
-    17 + level * 1009 + score * 97 + lives * 101 + tries * 103 + status * 107 + hints * 109 + streak * 113 + pick * 127 + variant * 131 + campaigns * 137 + seed * 139
+## campaign on restore (the diff still restores). Debt/heat ride as
+## additive fields after the checksum, folded into it; a clean
+## campaign (debt 0, heat 1) emits the previous 12-field suffix
+## byte-for-byte, and a clean idle snapshot stays plain workspace JSON.
+challenge_check : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64 -> U64
+challenge_check = |level, score, lives, tries, status, hints, streak, pick, variant, campaigns, seed, debt, heat|
+    17 + level * 1009 + score * 97 + lives * 101 + tries * 103 + status * 107 + hints * 109 + streak * 113 + pick * 127 + variant * 131 + campaigns * 137 + seed * 139 + debt * 149 + (if heat == 1 { 0 } else { (heat + 2) * 151 })
 
 challenge_suffix : Model -> Str
-challenge_suffix = |m| if m.game_status == 0 {
+challenge_suffix = |m| if m.game_status == 0 and m.game_debt == 0 and m.game_heat == 1 {
     ""
 } else {
-    check = challenge_check(m.game_level, m.game_score, m.game_lives, m.game_tries, m.game_status, m.game_hints, m.game_streak, m.game_pick, m.game_variant, m.game_campaigns, m.game_seed)
-    "; game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()} ${m.game_variant.to_str()} ${m.game_campaigns.to_str()} ${m.game_seed.to_str()} ${check.to_str()}"
+    check = challenge_check(m.game_level, m.game_score, m.game_lives, m.game_tries, m.game_status, m.game_hints, m.game_streak, m.game_pick, m.game_variant, m.game_campaigns, m.game_seed, m.game_debt, m.game_heat)
+    base = "; game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()} ${m.game_variant.to_str()} ${m.game_campaigns.to_str()} ${m.game_seed.to_str()} ${check.to_str()}"
+    if m.game_debt == 0 and m.game_heat == 1 {
+        base
+    } else {
+        "${base} ${m.game_debt.to_str()} ${m.game_heat.to_str()}"
+    }
 }
 
-## The most score a campaign can legitimately hold at this point:
-## perfect-play awards summed up to the round before `level`.
-perfect_before : U64 -> U64
-perfect_before = |level| if level <= 1 {
+## The most score a campaign can legitimately hold before `level`
+## (level 9 = a completed campaign): perfect-play awards at this heat.
+perfect_before : U64, U64 -> U64
+perfect_before = |level, heat| if level <= 1 {
     0
-} else if level == 2 {
-    130
-} else if level == 3 {
-    295
-} else if level == 4 {
-    495
-} else if level == 5 {
-    730
-} else if level == 6 {
-    1000
-} else if level == 7 {
-    1305
 } else {
-    1645
+    perfect_before(level - 1, heat) + 60 + 20 * challenge_tries_max(heat) + 10 * (level - 1) + 25 * (level - 2) + challenge_bonus(heat)
+}
+
+## The least score reaching this point can hold: every completed round
+## paid at least its last-try, hinted, streakless award.
+score_floor : U64, U64, U64 -> U64
+score_floor = |level, status, heat| {
+    done = if status == 2 { 8 } else if level == 0 { 0 } else { level - 1 }
+    floor_rounds(done, heat)
+}
+
+floor_rounds : U64, U64 -> U64
+floor_rounds = |done, heat| if done == 0 {
+    0
+} else {
+    floor_rounds(done - 1, heat) + 65 + 10 * done + challenge_bonus(heat)
 }
 
 ## Apply a validated "; game ..." snapshot suffix to a restored model.
 ## The legacy 8-field suffix (no variant/checksum) still restores, as
-## variant 0; the current 12-field suffix must carry its checksum and
-## internally consistent fields. Anything else leaves the model idle,
-## with its diff intact.
+## variant 0, but with debt 3 so a forged legacy win cannot claim a
+## top grade; the 12-field suffix must carry its checksum, and the
+## additive 14-field form carries debt/heat (including idle debt left
+## by quitting). Every field is bounds-checked before any arithmetic
+## on it, and score/streak/lives must be attainable at that heat.
+## Anything else leaves the model idle, with its diff intact.
 challenge_apply_suffix : Model, List(Str) -> Model
 challenge_apply_suffix = |m, words| {
     legacy = List.len(words) == 8
+    extended = List.len(words) == 14
     level = number(Str.to_utf8(Commands.arg(words, 0)))
     score = number(Str.to_utf8(Commands.arg(words, 1)))
     lives = number(Str.to_utf8(Commands.arg(words, 2)))
@@ -1171,24 +1293,50 @@ challenge_apply_suffix = |m, words| {
     campaigns = if legacy { 1 } else { number(Str.to_utf8(Commands.arg(words, 9))) }
     seed = if legacy { 0 } else { number(Str.to_utf8(Commands.arg(words, 10))) }
     check = if legacy { 0 } else { number(Str.to_utf8(Commands.arg(words, 11))) }
-    score_cap = if status == 2 { 2020 } else { perfect_before(level) }
-    consistent =
-        (legacy or List.len(words) == 12)
-        and level >= 1 and level <= 8
-        and score <= score_cap
-        and status >= 1 and status <= 3
-        and pick >= 1 and pick <= 1000000
+    debt = if legacy { 3 } else if extended { number(Str.to_utf8(Commands.arg(words, 12))) } else { 0 }
+    heat = if extended { number(Str.to_utf8(Commands.arg(words, 13))) } else { 1 }
+    bounded =
+        (legacy or List.len(words) == 12 or extended)
+        and level <= 8 and score <= 100000 and lives <= 3 and tries <= 4
+        and status <= 3 and streak <= 8 and pick >= 1 and pick <= 1000000
         and variant <= 3 and campaigns >= 1 and campaigns <= 9999 and seed <= 999
+        and debt <= 99 and heat <= 4
         and (if legacy { hints <= 99 } else { hints <= 1 })
-        and (legacy or check == challenge_check(level, score, lives, tries, status, hints, streak, pick, variant, campaigns, seed))
-        and (status != 1 or (lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level))
-        and (status != 2 or (level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak <= 8))
-        and (status != 3 or (lives == 0 and tries == 0 and streak == 0))
-    if consistent {
-        applied = { ..m, game_level: level, game_score: score, game_lives: lives, game_tries: tries, game_status: status, game_hints: hints, game_streak: streak, game_pick: pick, game_variant: variant, game_campaigns: campaigns, game_seed: seed, ok: Bool.True }
-        { ..applied, message: challenge_score_text(applied) }
-    } else {
+    if !(bounded) {
         m
+    } else {
+        deficit = if status == 2 {
+            8 - streak
+        } else if status == 1 and level > 1 and streak < level {
+            (level - 1) - streak
+        } else {
+            0
+        }
+        score_cap = if status == 2 {
+            perfect_before(9, heat)
+        } else {
+            perfect_before(level, heat)
+        }
+        attainable = legacy or (
+            score >= score_floor(level, status, heat)
+            and score + 25 * deficit <= score_cap
+            and (status != 0 or (extended and level == 0 and score == 0 and lives == 3 and tries == 3 and hints == 0 and streak == 0 and pick == 1 and (debt > 0 or heat != 1)))
+            and (status != 1 or (level >= 1 and lives >= 1 and lives <= challenge_lives_max(heat) and tries >= 1 and tries <= challenge_tries_max(heat) and (if level == 1 { streak == 0 } else { streak >= 1 and streak <= level - 1 }) and (lives < challenge_lives_max(heat) or streak == level - 1)))
+            and (status != 2 or (level == 8 and lives >= 1 and lives <= challenge_lives_max(heat) and tries >= 1 and tries <= challenge_tries_max(heat) and streak >= 1))
+            and (status != 3 or (level >= 1 and lives == 0 and tries == 0 and streak == 0))
+        )
+        legacy_ok = !(legacy) or (
+            level >= 1 and status >= 1 and score <= score_cap
+            and (status != 1 or (lives >= 1 and tries >= 1 and tries <= 3 and streak < level))
+            and (status != 2 or (level == 8 and lives >= 1 and tries >= 1 and tries <= 3))
+            and (status != 3 or (lives == 0 and tries == 0 and streak == 0))
+        )
+        if attainable and legacy_ok and (legacy or check == challenge_check(level, score, lives, tries, status, hints, streak, pick, variant, campaigns, seed, debt, heat)) {
+            applied = { ..m, game_level: level, game_score: score, game_lives: lives, game_tries: tries, game_status: status, game_hints: hints, game_streak: streak, game_pick: pick, game_variant: variant, game_campaigns: campaigns, game_seed: seed, game_debt: debt, game_heat: heat, ok: Bool.True }
+            { ..applied, message: challenge_score_text(applied) }
+        } else {
+            m
+        }
     }
 }
 
@@ -1238,10 +1386,11 @@ snapshot = |m| {
     } else {
         workspace_snapshot_json(m)
     }
-    if m.game_status == 0 {
+    suffix = challenge_suffix(m)
+    if suffix == "" {
         base
     } else {
-        combined = "${base}\n${challenge_suffix(m)}"
+        combined = "${base}\n${suffix}"
         if Str.count_utf8_bytes(combined) <= max_snapshot_bytes { combined } else { base }
     }
 }
@@ -1784,9 +1933,9 @@ expect {
 # Challenge: answers are counted by the app's own parser over the
 # samples, and every variant moves every answer, so a memorised list
 # (or the example diff's +5) does not carry into the next campaign.
-expect [challenge_answer(1, 0), challenge_answer(2, 0), challenge_answer(3, 0), challenge_answer(4, 0), challenge_answer(5, 0), challenge_answer(6, 0), challenge_answer(7, 0), challenge_answer(8, 0)] == [6, 6, 9, 4, 13, 28, 47, 82]
-expect [challenge_answer(1, 1), challenge_answer(2, 1), challenge_answer(3, 1), challenge_answer(4, 1), challenge_answer(5, 1), challenge_answer(6, 1), challenge_answer(7, 1), challenge_answer(8, 1)] == [7, 8, 12, 8, 18, 34, 54, 90]
-expect List.all([0, 1, 2, 3], |v| List.all([1, 2, 3, 4, 5, 6, 7, 8], |level| challenge_answer(level, v) >= 1))
+expect [challenge_answer(1, 0, 1), challenge_answer(2, 0, 1), challenge_answer(3, 0, 1), challenge_answer(4, 0, 1), challenge_answer(5, 0, 1), challenge_answer(6, 0, 1), challenge_answer(7, 0, 1), challenge_answer(8, 0, 1)] == [6, 6, 9, 4, 13, 28, 47, 82]
+expect [challenge_answer(1, 1, 1), challenge_answer(2, 1, 1), challenge_answer(3, 1, 1), challenge_answer(4, 1, 1), challenge_answer(5, 1, 1), challenge_answer(6, 1, 1), challenge_answer(7, 1, 1), challenge_answer(8, 1, 1)] == [7, 8, 12, 8, 18, 34, 54, 90]
+expect List.all([0, 1, 2, 3], |v| List.all([1, 2, 3, 4, 5, 6, 7, 8], |level| challenge_answer(level, v, 1) >= 1))
 
 # Challenge: GOAL view, live HUD, sample diff shown, declared buttons.
 expect {
@@ -1800,7 +1949,7 @@ expect {
     and Str.contains(view(c1), "Lives: 3")
     and Str.contains(view(c1), "Tries: 3")
     and Str.contains(view(c1), "greet.txt")
-    and Str.contains(view(c1), "DANGER: three wrong guesses lose a life")
+    and Str.contains(view(c1), "DANGER: Three wrong guesses lose a life")
     and Str.contains(view(c1), "Buttons: [Hint] [Guess] [+] [Score] [Quit]")
     and Str.contains(stdio_view(c1), "Buttons: [Hint] [Guess] [+] [Score] [Quit]")
     and Str.contains(view(init(0)), "Buttons: [Play] [Example] [Help]")
@@ -1826,8 +1975,10 @@ expect {
     and again.game_level == 1
     and again.game_score == 0
     and again.game_variant == 1
-    and update(again, 1, "guess 6").game_tries == 2
-    and update(again, 1, "guess 7").game_level == 2
+    and again.game_heat == 2
+    and again.game_tries == 2
+    and update(again, 1, "guess 6").game_tries == 1
+    and update(again, 1, "guess 9").game_level == 2
     and restore(snapshot(won)).game_status == 2
     and restore(snapshot(won)).game_score == 2020
     and snapshot(restore(snapshot(won))) == snapshot(won)
@@ -1857,6 +2008,8 @@ expect {
     and retry.game_status == 1
     and retry.game_level == 1
     and retry.game_lives == 3
+    and retry.game_heat == 0
+    and retry.game_tries == 4
 }
 
 # Challenge: hint shaves 15 off the award, quit leaves and the viewer works
@@ -1870,7 +2023,7 @@ expect {
     quit_then_view = challenge_play(example(init(0)), ["play", "quit", "hunk 1"])
     hinted.game_hints == 0
     and hinted.game_score == 115
-    and Str.contains(challenge_play(init(0), ["play", "hint"]).message, "Hint (-15 award, once per round):")
+    and Str.contains(challenge_play(init(0), ["play", "hint"]).message, "Hint (-15 award, +1 debt, once per round):")
     and !(challenge_play(init(0), ["play", "hint", "hint"]).ok)
     and challenge_play(init(0), ["play", "hint", "hint", "guess 6"]).game_score == 115
     and mid.game_hints == 1
@@ -1984,9 +2137,84 @@ expect {
     checked.game_status == 2 and checked.game_score == 2020
     and forged.game_status == 0 and forged.diff == example_diff
     and inflated.game_status == 0 and inflated.diff == example_diff
-    and legacy.game_status == 2 and legacy.game_variant == 0
+    and legacy.game_status == 2 and legacy.game_variant == 0 and legacy.game_debt == 3 and challenge_grade(legacy) == "B"
     and snapshot(restore(snapshot(checked))) == snapshot(checked)
 }
+
+# Challenge third pass: hint debt caps the grade (hinting every round
+# no longer earns S), abandonment debt survives reset/quit/restore and
+# only completing a campaign clears it, wins raise heat and losses
+# ease it, junk input is a loud ERROR changing nothing, paste-state
+# buttons are verbatim, and forged suffixes must be attainable.
+expect {
+    hint_once = challenge_play(init(0), ["play", "hint", "guess 6", "guess 6", "guess 9", "guess 4", "guess 13", "guess 28", "guess 47", "guess 82"])
+    hint_all = challenge_play(init(0), ["play", "hint", "guess 6", "hint", "guess 6", "hint", "guess 9", "hint", "guess 4", "hint", "guess 13", "hint", "guess 28", "hint", "guess 47", "hint", "guess 82"])
+    hint_once.game_status == 2 and hint_once.game_score == 2005 and hint_once.game_debt == 1 and challenge_grade(hint_once) == "A"
+    and hint_all.game_status == 2 and hint_all.game_score == 1900 and hint_all.game_debt == 8 and challenge_grade(hint_all) == "C"
+    and update(hint_all, 1, "next").game_debt == 0
+}
+expect {
+    abandoned = challenge_play(example(init(0)), ["play", "hint", "reset"])
+    quit = update(abandoned, 1, "quit")
+    restored_quit = restore(snapshot(quit))
+    replay = update(restored_quit, 1, "play")
+    lost = challenge_play(replay, List.repeat("guess 999999", 9))
+    eased = update(lost, 1, "next")
+    abandoned.game_debt == 3 and abandoned.game_campaigns == 2
+    and restore(snapshot(abandoned)).game_debt == 3
+    and snapshot(restore(snapshot(abandoned))) == snapshot(abandoned)
+    and quit.game_status == 0 and quit.game_debt == 5
+    and Str.contains(snapshot(quit), "; game 0 0 3 3 0 0 0 1")
+    and restored_quit.game_debt == 5 and restored_quit.diff == example_diff
+    and snapshot(restored_quit) == snapshot(quit)
+    and replay.game_debt == 5 and replay.game_status == 1
+    and lost.game_status == 3 and challenge_grade(lost) == "F"
+    and eased.game_debt == 0 and eased.game_heat == 0 and eased.game_tries == 4
+    and Str.contains(view(eased), "DANGER: Four wrong guesses")
+}
+expect {
+    won = challenge_play(init(0), ["play", "guess 6", "guess 6", "guess 9", "guess 4", "guess 13", "guess 28", "guess 47", "guess 82"])
+    hotter = update(won, 1, "next")
+    scored = update(hotter, 1, "guess 9")
+    hotter.game_heat == 2 and hotter.game_tries == 2 and hotter.game_lives == 3
+    and Str.contains(view(hotter), "DANGER: Two wrong guesses")
+    and Str.contains(view(hotter), "Debt: 0 (grade cap S)  Heat: 2")
+    and scored.game_level == 2 and scored.game_score == 130
+    and challenge_answer(1, 1, 2) == 9 and challenge_answer(1, 1, 1) == 7
+    and challenge_delta(3, 2, 7) == challenge_delta(3, 2, 27)
+    and perfect_before(9, 1) == 2020 and perfect_before(8, 1) == 1645
+}
+expect {
+    m = challenge_play(example(init(0)), ["play", "guess 6"])
+    junked = List.map(["frobnicate", "hint extra", "guess xyz", "guess 1 2", "", "stats extra"], |cmd| update(m, 1, cmd))
+    idle_junk = update(example(init(0)), 1, "frobnicate")
+    List.all(junked, |r| !(r.ok) and Str.starts_with(r.message, "ERROR:") and snapshot(r) == snapshot(m) and r.rev == m.rev and r.game_level == m.game_level and r.game_score == m.game_score and r.game_tries == m.game_tries and r.game_debt == m.game_debt and r.diff == m.diff and r.focus == m.focus)
+    and !(idle_junk.ok) and Str.starts_with(idle_junk.message, "ERROR:") and snapshot(idle_junk) == snapshot(example(init(0)))
+}
+expect {
+    pasting = update(example(init(0)), 1, "paste")
+    ended = challenge_play(init(0), ["paste", "@@ -1 +1 @@", "-a", "+b", "[End]"])
+    cancelled = challenge_play(example(init(0)), ["paste", " a", "[Cancel]"])
+    context_end = challenge_play(init(0), ["paste", "@@ -1,2 +1,2 @@", " end", "-a", "+b", "END"])
+    Str.contains(view(pasting), "Buttons: [End] [Cancel]")
+    and Str.contains(stdio_view(pasting), "Buttons: [End] [Cancel]")
+    and ended.ok and !(ended.pasting) and List.len(ended.hunks) == 1
+    and cancelled.ok and cancelled.diff == example_diff
+    and context_end.ok and List.len(context_end.hunks) == 1
+}
+expect {
+    base = snapshot(example(init(0)))
+    impossible_streak = restore("${base}\n; game 8 1645 3 3 1 0 0 1 0 1 0 ${challenge_check(8, 1645, 3, 3, 1, 0, 0, 1, 0, 1, 0, 0, 1).to_str()}")
+    below_floor = restore("${base}\n; game 8 0 3 3 1 0 7 1 0 1 0 ${challenge_check(8, 0, 3, 3, 1, 0, 7, 1, 0, 1, 0, 0, 1).to_str()}")
+    over_lives = restore("${base}\n; game 1 0 3 2 1 0 0 1 0 2 0 ${challenge_check(1, 0, 3, 2, 1, 0, 0, 1, 0, 2, 0, 5, 3).to_str()} 5 3")
+    forged_debt = restore("${base}\n; game 1 0 3 3 1 0 0 1 0 1 0 ${challenge_check(1, 0, 3, 3, 1, 0, 0, 1, 0, 1, 0, 0, 1).to_str()} 99 1")
+    impossible_streak.game_status == 0 and impossible_streak.diff == example_diff
+    and below_floor.game_status == 0 and below_floor.diff == example_diff
+    and over_lives.game_status == 0 and over_lives.diff == example_diff
+    and forged_debt.game_status == 0 and forged_debt.diff == example_diff
+    and !(Str.contains(snapshot(example(init(0))), "; game"))
+}
+
 
 jq : Str -> Str
 jq = |s| Line.json_quote(s)
