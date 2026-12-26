@@ -3,7 +3,7 @@
 //! Property-based tests for `id_sync::dht::directory` (Run 75, seed `f15c864a9f6ebde6`).
 
 use id_sync::dht::directory::{ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate};
-use iroh::{Endpoint, RelayUrl};
+use iroh::{Endpoint, RelayUrl, endpoint::presets};
 use proptest::prelude::*;
 
 fn valid_kind() -> impl Strategy<Value = &'static str> {
@@ -60,9 +60,11 @@ proptest! {
         kind in valid_kind(),
         extra in 1usize..32usize,
     ) {
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        let kind_only = format!("{kind}:");
+        prop_assert!(validate(&kind_only).is_err());
         let overlong = "a".repeat(64 + extra);
-        prop_assert!(validate(&format!("{kind}:{overlong}")).is_err());
+        let kind_overlong = format!("{kind}:{overlong}");
+        prop_assert!(validate(&kind_overlong).is_err());
     }
 
     #[test]
@@ -183,19 +185,19 @@ proptest! {
         path_seg in "[a-z0-9]{1,8}",
     ) {
         let bare: RelayUrl = format!("https://{host}.example.com/").parse().unwrap();
-        prop_assert!(custom_relay(Endpoint::empty_builder(), &bare).is_ok());
+        prop_assert!(custom_relay(Endpoint::builder(presets::Minimal), &bare).is_ok());
 
         let http_url: RelayUrl = format!("http://{host}.example.com/").parse().unwrap();
-        prop_assert!(custom_relay(Endpoint::empty_builder(), &http_url).is_err());
+        prop_assert!(custom_relay(Endpoint::builder(presets::Minimal), &http_url).is_err());
 
         let with_path: RelayUrl = format!("https://{host}.example.com/{path_seg}").parse().unwrap();
-        prop_assert!(custom_relay(Endpoint::empty_builder(), &with_path).is_err());
+        prop_assert!(custom_relay(Endpoint::builder(presets::Minimal), &with_path).is_err());
 
         let with_query: RelayUrl = format!("https://{host}.example.com/?k={path_seg}").parse().unwrap();
-        prop_assert!(custom_relay(Endpoint::empty_builder(), &with_query).is_err());
+        prop_assert!(custom_relay(Endpoint::builder(presets::Minimal), &with_query).is_err());
 
         let with_user: RelayUrl = format!("https://user@{host}.example.com/").parse().unwrap();
-        prop_assert!(custom_relay(Endpoint::empty_builder(), &with_user).is_err());
+        prop_assert!(custom_relay(Endpoint::builder(presets::Minimal), &with_user).is_err());
     }
 }
 
