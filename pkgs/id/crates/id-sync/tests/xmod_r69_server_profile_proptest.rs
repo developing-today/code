@@ -202,7 +202,7 @@ proptest! {
                             prop_assert_eq!(fc.is_paused(), pause);
                         }
                         Err(ServerProfileError::InvalidBackpressure(_)) => {
-                            prop_assert_eq!(fc, before);
+                            prop_assert_eq!(&fc, &before);
                         }
                         Err(other) => prop_assert!(false, "unexpected error: {:?}", other),
                     }
@@ -215,12 +215,12 @@ proptest! {
                         }
                         Err(ServerProfileError::Paused { .. }) => {
                             prop_assert!(before.is_paused());
-                            prop_assert_eq!(fc, before);
+                            prop_assert_eq!(&fc, &before);
                         }
                         Err(ServerProfileError::WindowExhausted { .. }) => {
                             prop_assert!(!before.is_paused());
                             prop_assert!(amount > before.available_credit());
-                            prop_assert_eq!(fc, before);
+                            prop_assert_eq!(&fc, &before);
                         }
                         Err(other) => prop_assert!(false, "unexpected error: {:?}", other),
                     }
@@ -236,7 +236,7 @@ proptest! {
                         fc.apply_credit(&bad_credit),
                         Err(ServerProfileError::InvalidBackpressure(_))
                     ));
-                    prop_assert_eq!(fc, before);
+                    prop_assert_eq!(&fc, &before);
                 }
             }
             prop_assert_eq!(fc.available_credit() + fc.total_consumed(), fc.total_granted());
