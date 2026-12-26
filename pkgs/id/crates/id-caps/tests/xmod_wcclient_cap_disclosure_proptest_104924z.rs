@@ -181,18 +181,12 @@ proptest! {
             ReleaseCapabilityDisclosure::from_bound_scan(target, requested.clone(), Some(bound))
                 .unwrap();
         prop_assert_eq!(envelope.format_name(), "id.release-capability-audit.v1");
-        prop_assert_eq!(
-            envelope.release_blake3(),
-            blake3::Hash::from_bytes(target.release).to_hex().as_str()
-        );
-        prop_assert_eq!(
-            envelope.program_blake3(),
-            blake3::Hash::from_bytes(target.program).to_hex().as_str()
-        );
-        prop_assert_eq!(
-            envelope.analyzer_blake3(),
-            Some(blake3::Hash::from_bytes([analyzer_byte; 32]).to_hex().as_str())
-        );
+        let release_hex = blake3::Hash::from_bytes(target.release).to_hex();
+        prop_assert_eq!(envelope.release_blake3(), release_hex.as_str());
+        let program_hex = blake3::Hash::from_bytes(target.program).to_hex();
+        prop_assert_eq!(envelope.program_blake3(), program_hex.as_str());
+        let analyzer_hex = blake3::Hash::from_bytes([analyzer_byte; 32]).to_hex();
+        prop_assert_eq!(envelope.analyzer_blake3(), Some(analyzer_hex.as_str()));
         prop_assert!(envelope.disclosure().is_certified());
 
         // Missing scan keeps analyzer_blake3 = None and disclosure unknown.
@@ -216,7 +210,7 @@ proptest! {
             bad_req.insert("bogus.unchecked.cap".to_owned());
             let err = ReleaseCapabilityDisclosure::from_bound_scan(target, bad_req, Some(bad_bound))
                 .unwrap_err();
-            prop_assert_eq!(err, ReleaseDisclosureError::TargetMismatch);
+            prop_assert_eq!(&err, &ReleaseDisclosureError::TargetMismatch);
             prop_assert_eq!(err.code(), "target_mismatch");
         }
     }
