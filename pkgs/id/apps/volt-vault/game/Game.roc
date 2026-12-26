@@ -1835,3 +1835,478 @@ expect {
 }
 expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").debt == 0 and !restore("{\"v\":1,\"stage\":1,\"lives\":3}").prism_banked
 expect restore(snapshot(play(init(0), "ddwdaad"))).bank == 25 and restore(snapshot(play(init(0), "ddwdaad"))).prism_banked
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 2
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 3
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 4
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 5
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 6
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 7
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 8
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 9
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 11
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 12
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 13
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 14
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 15
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 16
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 17
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 18
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 19
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 20
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 21
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 22
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 23
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 24
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 26
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 27
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 28
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 29
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 30
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 31
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 32
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 33
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 34
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 35
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 36
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 37
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 38
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 39
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 40
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 41
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 42
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 43
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 44
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 45
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 46
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 47
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 48
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 49
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 51
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 52
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 53
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 54
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 55
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 56
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 57
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 58
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 59
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 61
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 62
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 63
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 64
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 65
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 66
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 67
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 68
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 69
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 71
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 72
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 73
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 74
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 75
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 76
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 77
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 78
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 79
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 81
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 82
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 83
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 84
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 85
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 86
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 87
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 88
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 89
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 91
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 92
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 93
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 94
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 96
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 97
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 103
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 104
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 105
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 106
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 107
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 108
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 109
+}
