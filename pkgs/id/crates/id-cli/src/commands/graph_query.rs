@@ -649,6 +649,7 @@ mod tests {
     };
 
     use super::run_graph_query;
+    use crate::commands::graph_journal::GraphJournalAction;
 
     fn term_bytes(s: &str) -> Vec<u8> {
         Term::typed(1, s.as_bytes().to_vec()).to_bytes().unwrap()
@@ -787,6 +788,40 @@ mod tests {
                     ])
                     .is_err()
                 );
+
+                // Journal maintenance is reachable as `id graph journal`.
+                let journal_cli = Cli::try_parse_from([
+                    "id",
+                    "graph",
+                    "journal",
+                    "status",
+                    "--store-path",
+                    "/tmp/journal.redb",
+                    "--journal-id",
+                    &g,
+                    "--json",
+                ])
+                .unwrap();
+                match journal_cli.command {
+                    Some(Command::Graph(gargs)) => match gargs.command {
+                        GraphCommand::Journal {
+                            action:
+                                GraphJournalAction::Status {
+                                    store_path,
+                                    journal_id,
+                                    trust,
+                                    json,
+                                },
+                        } => {
+                            assert_eq!(store_path, std::path::PathBuf::from("/tmp/journal.redb"));
+                            assert_eq!(journal_id, g);
+                            assert_eq!(trust, "quorum");
+                            assert!(json);
+                        }
+                        other => panic!("expected Journal status, got {other:?}"),
+                    },
+                    other => panic!("expected Graph command, got {other:?}"),
+                }
 
                 // Existing GraphCommand variants remain intact.
                 let eval_cli = Cli::try_parse_from(["id", "graph", "eval"]).unwrap();
