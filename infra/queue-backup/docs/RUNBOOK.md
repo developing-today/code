@@ -1,10 +1,13 @@
 # queue-backup runbook
 
-The fleet-queue store is one Turso database (`fleet-queue`, org
-dezren39, group great-star-lord) behind the queue broker. Its backup
-copy lives in Cloudflare D1 — same SQLite family — where it also serves
-as the analytics copy. This runbook covers the export, the restore
-drill, and what production wiring remains.
+The live `fleet-queue` store is Cloudflare D1 `fleet-queue`
+(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by native clients over
+Hrana/libSQL via `d1-gateway`; the former live Turso `fleet-queue`
+database was deleted on 2026-12-24. Its backup copy lives in Cloudflare
+D1 `fleet-queue-backup` — same SQLite family — where it also serves as
+the analytics copy. This runbook covers the local SQLite-file export and
+restore drill; active production D1-to-D1 wiring now lives in
+`infra/fleet-queue-backup/` (see below).
 
 ## The path
 
@@ -17,9 +20,10 @@ drill, and what production wiring remains.
 3. **D1 copy.** The dump is loaded into the D1 database. D1 is SQLite;
    a dump that loads into vanilla SQLite with matching counts is the
    fidelity bar, and the manifest is the record of what was loaded.
-4. **Restore.** The D1 copy is dumped and loaded into a scratch Turso
-   database; the drill verifies counts and schema against the manifest
-   and proves a live claim against the restored store.
+4. **Restore (local drill).** The dump is loaded into a scratch SQLite
+   file; the drill verifies counts and schema against the manifest and
+   proves a claim against the restored store. Active production recovery
+   uses the CF-3 D1-to-D1 restore drill in `infra/fleet-queue-backup/`.
 
 ## The local drill (landed, runs anywhere with python3)
 
