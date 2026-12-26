@@ -494,7 +494,8 @@ proptest! {
         bad_cap_m.entries[0].requires_capabilities = vec![bad_cap];
         prop_assert!(matches!(
             validate_specializations(&bad_cap_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::UnknownCapability { .. })
+            Err(SpecializationError::UnknownCapability { .. }),
+            "expected UnknownCapability"
         ));
 
         // RulesDivergent under IdenticalRules -> EquivalenceContradiction.
@@ -502,7 +503,8 @@ proptest! {
         contra_m.entries[0].divergence = DivergenceSeverity::RulesDivergent;
         prop_assert!(matches!(
             validate_specializations(&contra_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::EquivalenceContradiction { .. })
+            Err(SpecializationError::EquivalenceContradiction { .. }),
+            "expected EquivalenceContradiction"
         ));
 
         // Padded platform -> NonCanonicalField.
@@ -510,7 +512,8 @@ proptest! {
         pad_m.entries[0].platform = " roc-world".to_owned();
         prop_assert!(matches!(
             validate_specializations(&pad_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::NonCanonicalField { field: "platform", .. })
+            Err(SpecializationError::NonCanonicalField { field: "platform", .. }),
+            "expected NonCanonicalField platform"
         ));
     }
 
@@ -563,8 +566,10 @@ proptest! {
         );
 
         let card = preflight.render_parity_card("world\nname\u{202e}");
-        prop_assert!(!card.contains('\u{202e}'));
-        prop_assert!(!card.contains('\u{2028}'));
+        let has_rlo = card.contains('\u{202e}');
+        prop_assert!(!has_rlo);
+        let has_ls = card.contains('\u{2028}');
+        prop_assert!(!has_ls);
         prop_assert!(!card.contains('\r'));
     }
 
@@ -611,7 +616,7 @@ proptest! {
         regressed.declaration_epoch = base_epoch - 1;
         let reg_rep = detect_parity_drift(&base_snap, &regressed);
         prop_assert!(reg_rep.requires_blocking_action());
-        prop_assert!(reg_rep.findings.iter().any(|f| matches!(f, ParityDriftFinding::EpochRegression { .. })));
+        prop_assert!(reg_rep.findings.iter().any(|f| matches!(f, ParityDriftFinding::EpochRegression { .. })), "expected EpochRegression finding");
 
         // Same-epoch equivocation -> Blocking.
         let mut equiv = base_snap.clone();
@@ -621,7 +626,7 @@ proptest! {
         prop_assert!(equiv_rep.findings.iter().any(|f| matches!(
             f,
             ParityDriftFinding::SameEpochDeclarationEquivocation { .. }
-        )));
+        )), "expected SameEpochDeclarationEquivocation finding");
 
         // Dropping active capability that breaks passing preflight -> Blocking.
         let mut dropped = base_snap.clone();
@@ -635,7 +640,7 @@ proptest! {
                 broke_passing_preflight: true,
                 ..
             }
-        )));
+        )), "expected ActiveCapabilityDropped finding");
     }
 
     /// 9. `check_import` accepts a certified subset of `PROVIDER_REGISTRY` entries
