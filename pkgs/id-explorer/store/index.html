@@ -80,12 +80,33 @@
             Library
           </button>
         </nav>
-        <input
-          type="search"
-          id="search"
-          placeholder="Search apps or enter id:"
-          aria-label="Search catalog"
-        />
+        <div class="search-combobox" data-combobox="header">
+          <input
+            type="search"
+            id="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="search-listbox"
+            aria-activedescendant=""
+            autocomplete="off"
+            placeholder="Search apps or enter id:"
+            aria-label="Search catalog"
+          />
+          <div
+            id="search-listbox"
+            class="search-listbox"
+            role="listbox"
+            aria-label="Search suggestions"
+            hidden
+          ></div>
+          <span
+            id="search-status"
+            class="sr-only"
+            aria-live="polite"
+            aria-atomic="true"
+          ></span>
+        </div>
         <select
           id="platform"
           aria-label="Availability, session mode or platform"
@@ -166,20 +187,46 @@
         <h2 id="directory-title">All apps</h2>
         <button type="button" id="directory-close" autofocus>Close</button>
       </div>
-      <input
-        type="search"
-        id="directory-search"
-        aria-label="Find apps"
-        maxlength="160"
-        placeholder="Find Chat, Forums, Vault…"
-        autocomplete="off"
-      />
+      <div class="search-combobox directory-combobox" data-combobox="directory">
+        <input
+          type="search"
+          id="directory-search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="directory-search-listbox"
+          aria-activedescendant=""
+          aria-label="Find apps"
+          maxlength="160"
+          placeholder="Find Chat, Forums, Vault…"
+          autocomplete="off"
+        />
+        <div
+          id="directory-search-listbox"
+          class="search-listbox"
+          role="listbox"
+          aria-label="Directory search suggestions"
+          hidden
+        ></div>
+        <span
+          id="directory-search-status"
+          class="sr-only"
+          aria-live="polite"
+          aria-atomic="true"
+        ></span>
+      </div>
       <div class="directory-filters">
         <select id="directory-category" aria-label="Category">
           <option value="">All categories</option>
         </select>
         <select id="directory-genre" aria-label="Filter by genre">
           <option value="">All genres</option>
+        </select>
+        <select id="directory-topic" aria-label="Filter by topic">
+          <option value="">All topics</option>
+        </select>
+        <select id="directory-tag" aria-label="Filter by tag">
+          <option value="">All tags</option>
         </select>
         <select id="directory-mode" aria-label="Session mode and trust">
           <option value="">All modes</option>
@@ -188,6 +235,12 @@
         <button id="directory-random" type="button">Random</button>
         <button type="button" id="directory-reset">Reset</button>
       </div>
+      <div
+        id="directory-active-filters"
+        class="active-filter-pills directory-active-filters"
+        aria-label="Active directory filters"
+        hidden
+      ></div>
       <a id="game-gallery" href="/try/player/?app=midway" hidden
         >Browse Midway games by genre →</a
       >
