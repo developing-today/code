@@ -1334,6 +1334,20 @@ expect {
         and Str.contains(view(restored), "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [help] [challenge off]")
 }
 
+expect {
+    # Domain replies during challenge mode include a status prefix and the
+    # live HUD. Restore derives the HUD, so snapshots must store that same
+    # canonical reply instead of the transient prefixed response.
+    started = stdio_update(stdio_init(0), "challenge")
+    wrong = stdio_update(started, "answer 1")
+    status = stdio_update(wrong, "timeline")
+    restored = restore(snapshot(status))
+    status.challenge_active
+        and Str.starts_with(status.stdio_reply, "TIMELINE posts=0 identities=0")
+        and restored.challenge_active
+        and snapshot(restored) == snapshot(status)
+}
+
 ## Junk input mutates nothing: bad/extra-arg answers, capitalised commands,
 ## reset and next during a run, empty/orphan/duplicate posts, junk polls,
 ## votes and rev-0 verification are all refused with honest ERR feedback.
