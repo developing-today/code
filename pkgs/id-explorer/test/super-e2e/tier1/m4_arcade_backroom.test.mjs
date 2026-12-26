@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   acquireTarget,
   httpFetch,
@@ -64,6 +65,7 @@ async function withActorContext(target, actor, fn, opts = {}) {
         },
       ]);
     }
+    if (opts.configureContext) await opts.configureContext(context);
     if (opts.initScript) await context.addInitScript(opts.initScript);
     const page = await context.newPage();
     page.setDefaultTimeout(opts.timeoutMs ?? 12000);
@@ -2195,7 +2197,21 @@ defineSuperCase(
     const { actor: inside } = await walkFreshActorTo(target, "backroom-mask-inside", [
       ...approach, { x: 112, y: 1310 },
     ]);
-    const opts = { reducedMotion: "reduce", viewport: { width: 960, height: 720 }, initScript: observeSceneTransform };
+    const opts = {
+      reducedMotion: "reduce",
+      viewport: { width: 960, height: 720 },
+      initScript: observeSceneTransform,
+      // The isolated fixture's asset allowlist predates the notices imports.
+      // Supply only the two checked-in modules, and never intercept live assets.
+      configureContext: async (context) => {
+        if (target.kind !== "miniflare") return;
+        for (const filename of ["notices-panel.mjs", "system-registry.mjs"]) {
+          const body = await readFile(new URL("../../../platforms/" + filename, import.meta.url));
+          await context.route(target.origin + "/try/platforms/" + filename, (route) =>
+            route.fulfill({ contentType: "text/javascript; charset=utf-8", body }));
+        }
+      },
+    };
     await withActorContext(target, outside, async (page, _context, pageErrors) => {
       await waitOnline(page);
       const pixels = await readBackroomFloorPixels(page, "Arcade");
