@@ -35,20 +35,20 @@ Released on **December 15, 2026**, **`nats-server v2.15.4`** is a watershed secu
 - **Cryptographic Stack (`jwt/v2 v2.9.1`, `nkeys v0.5.1`)**:
   - **Signatures**: **ML-DSA-44** (FIPS 204 security level 2) is the new default signing algorithm for operator, account, and user JWTs as well as client and leafnode NKey handshakes.
   - **Auth Callout Encryption**: Supports **ML-DSA** signatures and **X-Wing** (hybrid ML-KEM-768 + X25519) encryption with dual-key support so auth-callout services can migrate incrementally without breaking legacy clients.
-  - **Identity Continuity & Aliasing**: Operator and account identities are migrated first by cryptographically aliasing new post-quantum identities to existing Ed25519 identities *while Ed25519 is still trusted*. Accounts retain their identity without re-keying every subject export/import at once, and user/app credentials can be rotated on each team's own timeline.
+  - **Identity Continuity & Aliasing**: Operator and account identities are migrated first by cryptographically aliasing new post-quantum identities to existing Ed25519 identities _while Ed25519 is still trusted_. Accounts retain their identity without re-keying every subject export/import at once, and user/app credentials can be rotated on each team's own timeline.
   - **Policy & Telemetry**: Server configuration adds `allowed_algorithms` to enforce a phased cutover (accept Ed25519 + ML-DSA during rollout, then restrict to ML-DSA). `/varz` exposes `allowed_algorithms` and `key_algorithms`, and `/idz` exposes `alt_ids`.
 - **Cross-Ecosystem Alignment**: Mirrors the exact late-2026 PQC posture shift in [Iroh 1.7.0 (`X25519MLKEM768`)](./iroh-15-to-17-post-quantum-x25519mlkem768-relay-v3-and-noq-hardening-2026.md) and Talos 1.15 (`P-384` / `ML-DSA`).
 
 ### 2. Core Server, Resolver & Leafnode Hardening
 
-| Change | PR / Reference | Operational Impact |
-| :--- | :--- | :--- |
-| **Live feature-flag reload** | `#8999` | Reloading config now applies feature flags (e.g., enabling `js_ack_fc_v2`) without server restarts. |
-| **Lock-free client connect/disconnect counts** | `#8905` | Removes an exclusive server lock during account connection-count updates, smoothing connection storms. |
-| **OCSP clock-skew tolerance & deadlock fix** | `#9014`, `#9015` | Adds `ocsp.allowed_clockskew` (default 30s) for local and route/gateway peer staples, logs server time on OCSP errors, and eliminates reload deadlocks on OCSP-enabled servers. |
-| **Multi-operator & resolver convergence** | `#8989`, `#8866`, `#9016` | Multi-operator clusters trust resolver updates/deletions from all configured operators and can share a system account; gateway resolver sync recovers missed/same-second JWTs and rejects older JWT rollbacks. |
-| **Strict wildcard & auth-callout safety** | `v2.15.4` / `v2.14.11` | `>` is no longer permitted by a `*` token; invalid sentinel JWTs are rejected prior to auth callout; stream imports auto-restore after signing-key rotation (`#9013`). |
-| **Leafnode gateway interest batching** | `#8988` | Batches interest updates during gateway traffic/close, preventing reconnect loops on hubs with dense leafnode topologies. |
+| Change                                         | PR / Reference            | Operational Impact                                                                                                                                                                                             |
+| :--------------------------------------------- | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Live feature-flag reload**                   | `#8999`                   | Reloading config now applies feature flags (e.g., enabling `js_ack_fc_v2`) without server restarts.                                                                                                            |
+| **Lock-free client connect/disconnect counts** | `#8905`                   | Removes an exclusive server lock during account connection-count updates, smoothing connection storms.                                                                                                         |
+| **OCSP clock-skew tolerance & deadlock fix**   | `#9014`, `#9015`          | Adds `ocsp.allowed_clockskew` (default 30s) for local and route/gateway peer staples, logs server time on OCSP errors, and eliminates reload deadlocks on OCSP-enabled servers.                                |
+| **Multi-operator & resolver convergence**      | `#8989`, `#8866`, `#9016` | Multi-operator clusters trust resolver updates/deletions from all configured operators and can share a system account; gateway resolver sync recovers missed/same-second JWTs and rejects older JWT rollbacks. |
+| **Strict wildcard & auth-callout safety**      | `v2.15.4` / `v2.14.11`    | `>` is no longer permitted by a `*` token; invalid sentinel JWTs are rejected prior to auth callout; stream imports auto-restore after signing-key rotation (`#9013`).                                         |
+| **Leafnode gateway interest batching**         | `#8988`                   | Batches interest updates during gateway traffic/close, preventing reconnect loops on hubs with dense leafnode topologies.                                                                                      |
 
 ### 3. JetStream Durability, Raft & Performance Fixes
 

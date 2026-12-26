@@ -98,10 +98,10 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-24T12:54:22Z'
+      last_seen: "2026-12-24T12:54:22Z"
       status: unreachable
       checks:
-        reported_at: '2026-12-26T00:54:14Z'
+        reported_at: "2026-12-26T00:54:14Z"
         reachable:
           state: failed
           ssh: true
@@ -123,7 +123,7 @@ machines:
           source: openchamber attach api
         last_queue_job:
           state: ok
-          task_id: '29541'
+          task_id: "29541"
           queue: repo-health-code-pilot
           worker: agent-next-23-local
-          completed_at: '2026-12-25T23:48:11Z'
+          completed_at: "2026-12-25T23:48:11Z"

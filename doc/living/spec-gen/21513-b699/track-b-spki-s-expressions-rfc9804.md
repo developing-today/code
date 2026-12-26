@@ -16,24 +16,24 @@ An SPKI S-expression is recursively either a finite **octet-string** (including 
 
 ## 2. Octet-String Representation Types and Display-Hints
 
-| Form | Syntax | Rules |
-| --- | --- | --- |
-| Verbatim | `<decimal>:<raw-octets>` | No leading zeros on length (except `0:`); no whitespace; no escape processing |
-| Quoted-string | `[<decimal>]"..."` | C88 escapes (`\a \b \t \v \n \f \r \" \' \? \\`, `\ooo` 3 octal digits, `\xhh` 2 hex digits, backslash line-continuation ignoring `CR`/`LF`/`CRLF`/`LFCR`); length counts decoded octets with no NUL terminator |
-| Token | `(ALPHA / simple-punc) *(ALPHA / DIGIT / simple-punc)` | Length `>= 1`; MUST NOT start with a digit; may begin with `simple-punc` including `:` |
-| Hexadecimal | `[<decimal>]#<hex>#` | Even number of hex digits; arbitrary internal whitespace ignored |
-| Base-64 (octet-string) | `[<decimal>]\|<b64>\|` | RFC 4648 base-64; trailing `=` padding MUST be emitted on output, MAY be omitted on input; internal whitespace ignored |
+| Form                   | Syntax                                                 | Rules                                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Verbatim               | `<decimal>:<raw-octets>`                               | No leading zeros on length (except `0:`); no whitespace; no escape processing                                                                                                                                   |
+| Quoted-string          | `[<decimal>]"..."`                                     | C88 escapes (`\a \b \t \v \n \f \r \" \' \? \\`, `\ooo` 3 octal digits, `\xhh` 2 hex digits, backslash line-continuation ignoring `CR`/`LF`/`CRLF`/`LFCR`); length counts decoded octets with no NUL terminator |
+| Token                  | `(ALPHA / simple-punc) *(ALPHA / DIGIT / simple-punc)` | Length `>= 1`; MUST NOT start with a digit; may begin with `simple-punc` including `:`                                                                                                                          |
+| Hexadecimal            | `[<decimal>]#<hex>#`                                   | Even number of hex digits; arbitrary internal whitespace ignored                                                                                                                                                |
+| Base-64 (octet-string) | `[<decimal>]\|<b64>\|`                                 | RFC 4648 base-64; trailing `=` padding MUST be emitted on output, MAY be omitted on input; internal whitespace ignored                                                                                          |
 
 - **Display-Hints**: An optional `[<simple-string>]` prefix supplies a display media type (default `[application/octet-stream]` when omitted; UTF-8 RECOMMENDED for text). Display-hints MUST NOT be nested, and default hints are neither suppressed when present nor synthesized when absent.
 - **Comparison**: RECOMMENDED equivalence checks both display-hint (falling back to the application or general default) and octet-string bytes.
 
 ## 3. Three S-Expression Representation Types
 
-| Representation | Support Level | Encoding Rule |
-| --- | --- | --- |
-| Canonical (`c-sexp`) | MUST support | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures |
-| Basic Transport (`b-sexp`) | MUST support | Either `c-sexp` directly or `{<base64(c-sexp)>}` enclosed in curly braces (distinct from `|...|` for octet-strings); internal whitespace ignored |
-| Advanced Transport (`sexp`) | OPTIONAL | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace |
+| Representation              | Support Level | Encoding Rule                                                                                                                       |
+| --------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical (`c-sexp`)        | MUST support  | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures |
+| Basic Transport (`b-sexp`)  | MUST support  | Either `c-sexp` directly or `{<base64(c-sexp)>}` enclosed in curly braces (distinct from `                                          | ... | ` for octet-strings); internal whitespace ignored |
+| Advanced Transport (`sexp`) | OPTIONAL      | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace                                         |
 
 ## 4. Core ABNF (RFC 5234)
 

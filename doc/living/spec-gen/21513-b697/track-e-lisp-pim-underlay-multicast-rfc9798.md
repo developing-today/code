@@ -17,11 +17,11 @@ RFC 9798 updates Section 5.1 of RFC 8059 strictly for the case where the Transpo
 
 Allowing ETRs to signal a multicast `Receiver RLOC` enables flexible overlay-to-underlay group mappings across inter-site LISP deployments (including PxTR range separation and hardware-constrained routers):
 
-| Mapping Mode | Overlay Groups -> Underlay Group(s) | Operational Use Case |
-| --- | --- | --- |
-| Many-to-one | Multiple overlay `(S,G)` / `(*,G)` flows -> single underlay group | Conserves underlay multicast state on hardware-constrained core routers |
-| One-to-many | Single overlay flow -> distinct underlay groups per site/PxTR | Separates administrative or inter-site PxTR multicast address ranges |
-| One-to-one | Dedicated underlay group per overlay flow | Eliminates unnecessary traffic filtering at receiving ETRs |
+| Mapping Mode | Overlay Groups -> Underlay Group(s)                               | Operational Use Case                                                    |
+| ------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Many-to-one  | Multiple overlay `(S,G)` / `(*,G)` flows -> single underlay group | Conserves underlay multicast state on hardware-constrained core routers |
+| One-to-many  | Single overlay flow -> distinct underlay groups per site/PxTR     | Separates administrative or inter-site PxTR multicast address ranges    |
+| One-to-one   | Dedicated underlay group per overlay flow                         | Eliminates unnecessary traffic filtering at receiving ETRs              |
 
 ### Explicit Tracking and Outgoing Interface Allocation
 
