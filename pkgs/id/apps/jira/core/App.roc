@@ -946,7 +946,7 @@ snapshot = |model| {
     challenge_j = if model.ch_state == "idle" {
         ""
     } else {
-        ",\"challenge\":{\"state\":${Line.json_quote(model.ch_state)},\"level\":${U64.to_str(model.ch_level)},\"round\":${U64.to_str(model.ch_round)},\"score\":${I64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"streak\":${U64.to_str(model.ch_streak)},\"best\":${U64.to_str(model.ch_best)},\"hints\":${U64.to_str(model.ch_hints)},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }},\"seed\":${U64.to_str(model.ch_seed)}}}"
+        ",\"challenge\":{\"state\":${Line.json_quote(model.ch_state)},\"level\":${U64.to_str(model.ch_level)},\"round\":${U64.to_str(model.ch_round)},\"score\":${I64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"streak\":${U64.to_str(model.ch_streak)},\"best\":${U64.to_str(model.ch_best)},\"hints\":${U64.to_str(model.ch_hints)},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }},\"seed\":${U64.to_str(model.ch_seed)}}"
     }
     "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}}"
 }
