@@ -1,8 +1,10 @@
 # queue-backup
 
-Backup path for the fleet-queue store — the Turso (libSQL) database the
-queue broker serves (#6741) — into Cloudflare D1, with a drilled restore
-path back. This is leg 3 of the fleet unification backups slice
+Local SQLite-file backup and restore tooling originally built for the
+fleet-queue store (#6741) into Cloudflare D1. The live queue store is now
+Cloudflare D1 `fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached
+by native clients over Hrana/libSQL via `d1-gateway`; the former live Turso
+`fleet-queue` database was deleted on 2026-12-24. This is leg 3 of the fleet unification backups slice
 (developing-today/code#8584); the repo-side legs (Drive bundles via
 `github-backup-drive.timer` replacing retired R2 bundles, plain org
 mirrors, Cloudflare rehost, and freshness probe) live in

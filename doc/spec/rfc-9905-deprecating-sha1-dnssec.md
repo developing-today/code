@@ -21,15 +21,15 @@
 ### Digest Algorithms Registry (`DS-IANA`)
 
 | Value | Description | Use Delegation | Use Validation | Impl Delegation | Impl Validation |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `1` | `SHA-1` | `MUST NOT` | `RECOMMENDED` | `MUST NOT` | `MUST` |
+| :---- | :---------- | :------------- | :------------- | :-------------- | :-------------- |
+| `1`   | `SHA-1`     | `MUST NOT`     | `RECOMMENDED`  | `MUST NOT`      | `MUST`          |
 
 ### DNS Security Algorithm Numbers Registry (`DNSKEY-IANA`)
 
-| Number | Mnemonic | Zone Signing | Trans. Sec. | Use Signing | Use Validation | Impl Signing | Impl Validation |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `5` | `RSASHA1` | `Y` | `Y` | `MUST NOT` | `RECOMMENDED` | `NOT RECOMMENDED` | `MUST` |
-| `7` | `RSASHA1-NSEC3-SHA1` | `Y` | `Y` | `MUST NOT` | `RECOMMENDED` | `NOT RECOMMENDED` | `MUST` |
+| Number | Mnemonic             | Zone Signing | Trans. Sec. | Use Signing | Use Validation | Impl Signing      | Impl Validation |
+| :----- | :------------------- | :----------- | :---------- | :---------- | :------------- | :---------------- | :-------------- |
+| `5`    | `RSASHA1`            | `Y`          | `Y`         | `MUST NOT`  | `RECOMMENDED`  | `NOT RECOMMENDED` | `MUST`          |
+| `7`    | `RSASHA1-NSEC3-SHA1` | `Y`          | `Y`         | `MUST NOT`  | `RECOMMENDED`  | `NOT RECOMMENDED` | `MUST`          |
 
 ## 3. Operational and Security Considerations (Sections 3-4)
 

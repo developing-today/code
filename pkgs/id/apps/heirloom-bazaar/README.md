@@ -12,16 +12,16 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted; every rendered line fits within 78 columns.
 
 ## Manifest & Capabilities
 
 `app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` returns `"{}"` from `wants` (no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
+`game/Game.roc:1919` returns `"{}"` from `wants` (`wants = |_m| "{}"` — no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
 
 ## Economy & Accounts
 

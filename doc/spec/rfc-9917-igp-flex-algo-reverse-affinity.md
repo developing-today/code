@@ -48,11 +48,11 @@ format: 1-octet `Type`, 1-octet `Length` (variable, **MUST** be a multiple of 4
 octets; otherwise the receiver **MUST** ignore the entire sub-TLV), followed by
 `Extended Admin Group` (RFC 7308).
 
-| Type | Name | Multi-Occurrence Rules |
-| --- | --- | --- |
-| 10 | Flexible Algorithm Exclude Reverse Admin Group (FAERAG) | MUST NOT appear more than once in a single FAD Sub-TLV (if duplicated, ignore the FAD Sub-TLV). Across a set of FAD Sub-TLVs for a Flex-Algorithm from one IS, use first occurrence in lowest-numbered LSP and ignore others. |
-| 11 | Flexible Algorithm Include-Any Reverse Admin Group | Same format and single-occurrence / lowest-numbered-LSP rules as Type 10. |
-| 12 | Flexible Algorithm Include-All Reverse Admin Group | Same format and single-occurrence / lowest-numbered-LSP rules as Type 10. |
+| Type | Name                                                    | Multi-Occurrence Rules                                                                                                                                                                                                        |
+| ---- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 10   | Flexible Algorithm Exclude Reverse Admin Group (FAERAG) | MUST NOT appear more than once in a single FAD Sub-TLV (if duplicated, ignore the FAD Sub-TLV). Across a set of FAD Sub-TLVs for a Flex-Algorithm from one IS, use first occurrence in lowest-numbered LSP and ignore others. |
+| 11   | Flexible Algorithm Include-Any Reverse Admin Group      | Same format and single-occurrence / lowest-numbered-LSP rules as Type 10.                                                                                                                                                     |
+| 12   | Flexible Algorithm Include-All Reverse Admin Group      | Same format and single-occurrence / lowest-numbered-LSP rules as Type 10.                                                                                                                                                     |
 
 ### 3.2 OSPF FAD Sub-TLVs (Sections 8-10)
 
@@ -61,11 +61,11 @@ Carried inside the OSPF FAD TLV (for both OSPFv2 and OSPFv3). Wire format:
 otherwise ignore the entire sub-TLV), followed by `Extended Admin Group`
 (RFC 7308).
 
-| Type | Name | Multi-Occurrence Rule |
-| --- | --- | --- |
-| 10 | OSPF Flexible Algorithm Exclude Reverse Admin Group (FAERAG) | MUST NOT appear more than once in an OSPF FAD TLV (if duplicated, ignore the OSPF FAD TLV). |
-| 11 | OSPF Flexible Algorithm Include-Any Reverse Admin Group | Same format and single-occurrence rule as Type 10. |
-| 12 | OSPF Flexible Algorithm Include-All Reverse Admin Group | Same format and single-occurrence rule as Type 10. |
+| Type | Name                                                         | Multi-Occurrence Rule                                                                       |
+| ---- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| 10   | OSPF Flexible Algorithm Exclude Reverse Admin Group (FAERAG) | MUST NOT appear more than once in an OSPF FAD TLV (if duplicated, ignore the OSPF FAD TLV). |
+| 11   | OSPF Flexible Algorithm Include-Any Reverse Admin Group      | Same format and single-occurrence rule as Type 10.                                          |
+| 12   | OSPF Flexible Algorithm Include-All Reverse Admin Group      | Same format and single-occurrence rule as Type 10.                                          |
 
 ## 4. Path Computation Pruning Rules (Sections 11 and 12.3)
 
@@ -74,18 +74,18 @@ RFC 9917 augments Section 13 of RFC 9350 with three reverse-direction rules
 Computation Rules" registry (registration policy: Expert Review per RFC 8126,
 no upper bound on rule count):
 
-| Seq | Rule Summary | Reference |
-| --- | --- | --- |
-| 1 | Prune link if any Exclude Admin Group color is set on forward link | RFC 9350 Sec 13 |
-| 2 | Prune link if link belongs to any Exclude SRLG | RFC 9350 Sec 13 |
-| 3 | Prune link if none of the Include-Any Admin Group colors are set on forward link | RFC 9350 Sec 13 |
-| 4 | Prune link if not all Include-All Admin Group colors are set on forward link | RFC 9350 Sec 13 |
-| 5 | Prune link if non-IGP FAD metric is not advertised (MUST NOT assume 0) | RFC 9350 Sec 13 |
-| 6 | Prune link if advertised Maximum Link Bandwidth fails FAEMB rule | RFC 9843 Sec 6 |
-| 7 | Prune link if advertised Min Unidirectional Link Delay fails FAEMD rule | RFC 9843 Sec 6 |
-| 8 | Prune link if any Exclude Reverse Admin Group is set on reverse direction | RFC 9917 Sec 11 |
-| 9 | Prune link if no Include-Any Reverse Admin Group is set on reverse direction | RFC 9917 Sec 11 |
-| 10 | Prune link if not all Include-All Reverse Admin Groups are set on reverse direction | RFC 9917 Sec 11 |
+| Seq | Rule Summary                                                                        | Reference       |
+| --- | ----------------------------------------------------------------------------------- | --------------- |
+| 1   | Prune link if any Exclude Admin Group color is set on forward link                  | RFC 9350 Sec 13 |
+| 2   | Prune link if link belongs to any Exclude SRLG                                      | RFC 9350 Sec 13 |
+| 3   | Prune link if none of the Include-Any Admin Group colors are set on forward link    | RFC 9350 Sec 13 |
+| 4   | Prune link if not all Include-All Admin Group colors are set on forward link        | RFC 9350 Sec 13 |
+| 5   | Prune link if non-IGP FAD metric is not advertised (MUST NOT assume 0)              | RFC 9350 Sec 13 |
+| 6   | Prune link if advertised Maximum Link Bandwidth fails FAEMB rule                    | RFC 9843 Sec 6  |
+| 7   | Prune link if advertised Min Unidirectional Link Delay fails FAEMD rule             | RFC 9843 Sec 6  |
+| 8   | Prune link if any Exclude Reverse Admin Group is set on reverse direction           | RFC 9917 Sec 11 |
+| 9   | Prune link if no Include-Any Reverse Admin Group is set on reverse direction        | RFC 9917 Sec 11 |
+| 10  | Prune link if not all Include-All Reverse Admin Groups are set on reverse direction | RFC 9917 Sec 11 |
 
 ### 4.1 Designated Expert Registry Guidance (Section 12.3.1)
 
