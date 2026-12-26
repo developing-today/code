@@ -179,7 +179,7 @@ proptest! {
             LockExpr::Scope(scope.to_owned()),
         ])));
         let err_scope = validate_lock(&neg_scope).unwrap_err();
-        prop_assert_eq!(err_scope, LockError::NegatedPresentedFact);
+        prop_assert_eq!(&err_scope, &LockError::NegatedPresentedFact);
         prop_assert_eq!(err_scope.code(), "lock.negated_presented_fact");
         prop_assert_eq!(
             validate_stored_lock(&neg_scope),
@@ -202,14 +202,14 @@ proptest! {
         }
         prop_assert!(deep.depth() > MAX_LOCK_DEPTH);
         let err_deep = validate_lock(&deep).unwrap_err();
-        prop_assert_eq!(err_deep, LockError::TooDeep);
+        prop_assert_eq!(&err_deep, &LockError::TooDeep);
         prop_assert_eq!(err_deep.code(), "lock.too_deep");
 
         // Node count > MAX_LOCK_NODES fails with TooManyNodes (shallow depth 2).
         let wide = LockExpr::AllOf(vec![LockExpr::Const(true); MAX_LOCK_NODES + extra_nodes]);
         prop_assert!(wide.node_count() > MAX_LOCK_NODES);
         let err_wide = validate_lock(&wide).unwrap_err();
-        prop_assert_eq!(err_wide, LockError::TooManyNodes);
+        prop_assert_eq!(&err_wide, &LockError::TooManyNodes);
         prop_assert_eq!(err_wide.code(), "lock.too_many_nodes");
 
         // Whitespace / control character names: rejected by validate_lock,
@@ -665,10 +665,11 @@ proptest! {
         prop_assert_eq!(lines.len(), fetch_sources.len());
         for (src, line) in fetch_sources.iter().zip(lines.iter()) {
             match src.capture_lifetime_ms {
-                Some(ms) => prop_assert_eq!(
-                    line.as_str(),
-                    format!("{} (captured responses stay valid for {ms} ms)", src.entry).as_str()
-                ),
+                Some(ms) => {
+                    let expected =
+                        format!("{} (captured responses stay valid for {ms} ms)", src.entry);
+                    prop_assert_eq!(line.as_str(), expected.as_str());
+                }
                 None => prop_assert_eq!(line.as_str(), src.entry.as_str()),
             }
         }
