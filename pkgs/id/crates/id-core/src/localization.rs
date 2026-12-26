@@ -8,7 +8,7 @@
 //! Format decision: Fluent gives the shared Rust host an established parser and
 //! formatter with message IDs, variables, selectors, and locale-aware plural
 //! selection. The two checklist renderers consume the same resolved output.
-//! MessageFormat 2 is a Unicode standard, but its documented ICU Java runtime
+//! `MessageFormat` 2 is a Unicode standard, but its documented ICU Java runtime
 //! is a technical preview; this slice keeps one formatter for both ID surfaces.
 //! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
 

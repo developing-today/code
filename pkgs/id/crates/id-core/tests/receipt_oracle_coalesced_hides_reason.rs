@@ -1,4 +1,4 @@
-//! Existence receipt oracle: external coalescing of NotPresent and Indeterminate.
+//! Existence receipt oracle: external coalescing of `NotPresent` and Indeterminate.
 //!
 //! Refs #10192
 

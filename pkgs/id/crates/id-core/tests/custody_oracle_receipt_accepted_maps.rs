@@ -1,4 +1,4 @@
-//! Custody oracle: TAG_ACCEPTED receipt kind mapping.
+//! Custody oracle: `TAG_ACCEPTED` receipt kind mapping.
 //!
 //! Refs #10192
 

@@ -76,7 +76,7 @@ impl Rung {
         self.max(other)
     }
 
-    /// Stable snake_case wire label for this rung.
+    /// Stable `snake_case` wire label for this rung.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -123,7 +123,7 @@ impl Permit {
         matches!(self, Self::Deny)
     }
 
-    /// Stable snake_case wire label for this permit.
+    /// Stable `snake_case` wire label for this permit.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

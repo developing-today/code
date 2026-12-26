@@ -18,7 +18,7 @@
 //!   validates its raw text or bytes through it before decoding.
 //!   Where the target type is representable as a `serde_json::Value`,
 //!   the gate decodes the helper's returned value; where it is not —
-//!   full-width integers (`u128` / `i128`) that serde_json's default
+//!   full-width integers (`u128` / `i128`) that `serde_json`'s default
 //!   features cannot represent losslessly in a `Value` — the gate
 //!   discards the helper's value after validation and runs its typed
 //!   decode over the original bytes, so refusal is added and nothing
@@ -46,7 +46,7 @@
 //!   at once; verification over the raw bytes is unchanged.
 //! - **The boundary.** Non-JSON decoders are outside this contract,
 //!   as a stated exception (inventory disposition (c)): postcard and
-//!   MessagePack map types can also carry duplicate map keys, but no
+//!   `MessagePack` map types can also carry duplicate map keys, but no
 //!   filed instance exists, both decode into typed values at a
 //!   single layer with no two-reader `Value` stage for a
 //!   disagreement to live in, and this helper is deliberately not

@@ -1,4 +1,4 @@
-//! Existence receipt oracle: StoredUnverifiedObservation is never proof of presence.
+//! Existence receipt oracle: `StoredUnverifiedObservation` is never proof of presence.
 //!
 //! Refs #10192
 
