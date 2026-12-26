@@ -25,6 +25,8 @@ NOT_A_MODULE = re.compile(r"^(platform|app|hosted)\b", re.MULTILINE)
 # Retired module files and what replaced them.
 RETIRED = {
     "packages/id-foundation/Range.roc": "Interval (Range shadows Roc's builtin Range type; #32020)",
+    "packages/id-foundation/Pagination.roc": "id-interaction Pagination (#32030)",
+    "packages/id-runtime/TokenBucket.roc": "id-runtime RateLimit (#32030)",
 }
 
 

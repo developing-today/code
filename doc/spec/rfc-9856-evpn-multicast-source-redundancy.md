@@ -25,10 +25,10 @@ tenant domain.
 
 ## 2. BGP EVPN Protocol Extensions and IANA Allocations (Sections 3, 5.2, 7)
 
-| Registry | Bit | Name | Semantics |
-| --- | --- | --- | --- |
-| Multicast Flags Extended Community (RFC 9251) | `4` | `Single Flow Group` (SFG) | Set in S-PMSI A-D routes carrying `(*,G)` or `(S,G)` SFG state |
-| EVPN ESI Label Extended Community Flags (RFC 9746) | `5` | `ESI-DCB` | Indicates the ESI label in an EVPN A-D per ES route is a Domain-wide Common Block (DCB) label |
+| Registry                                           | Bit | Name                      | Semantics                                                                                     |
+| -------------------------------------------------- | --- | ------------------------- | --------------------------------------------------------------------------------------------- |
+| Multicast Flags Extended Community (RFC 9251)      | `4` | `Single Flow Group` (SFG) | Set in S-PMSI A-D routes carrying `(*,G)` or `(S,G)` SFG state                                |
+| EVPN ESI Label Extended Community Flags (RFC 9746) | `5` | `ESI-DCB`                 | Indicates the ESI label in an EVPN A-D per ES route is a Domain-wide Common Block (DCB) label |
 
 - **ESI Label Extended Community in S-PMSI A-D Routes**: Allowed multiple times
   alongside an EVPN S-PMSI A-D route (with distinct ESI label values) for Hot

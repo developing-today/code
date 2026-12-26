@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b704` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9827](https://www.rfc-editor.org/info/rfc9827/) -- *Renaming the Extended Sequence Numbers (ESN) Transform Type in the Internet Key Exchange Protocol Version 2 (IKEv2)* (Proposed Standard, November 2025, IETF IPSECME WG; V. Smyslov; DOI `10.17487/RFC9827`; updates RFC 7296)
+- **Primary Source**: [RFC 9827](https://www.rfc-editor.org/info/rfc9827/) -- _Renaming the Extended Sequence Numbers (ESN) Transform Type in the Internet Key Exchange Protocol Version 2 (IKEv2)_ (Proposed Standard, November 2025, IETF IPSECME WG; V. Smyslov; DOI `10.17487/RFC9827`; updates RFC 7296)
 
 ## 1. Generalized Semantics of Transform Type 5 (D931)
 
@@ -15,14 +15,14 @@ RFC 9827 updates IKEv2 (RFC 7296) so Transform Type 5 defines the general **set 
 
 ## 2. IANA Registry Renames and Numbering Split (D932)
 
-| Registry / Entry | Previous Name | Updated Name (RFC 9827) | Range / Value |
-| --- | --- | --- | --- |
-| Transform Type Values | Extended Sequence Numbers (ESN) | Sequence Numbers (SN) | Type `5` |
-| Transform Type 5 Registry | Transform Type 5 - Extended Sequence Numbers Transform IDs | Transform Type 5 - Sequence Numbers Transform IDs | -- |
-| Transform ID `0` | No Extended Sequence Numbers | 32-bit Sequential Numbers | `0` |
-| Transform ID `1` | Extended Sequence Numbers | Partially Transmitted 64-bit Sequential Numbers | `1` |
-| Transform IDs `2-1023` | Reserved (`2-65535`) | Unassigned | `2-1023` |
-| Transform IDs `1024-65535` | Reserved (`2-65535`) | Reserved for Private Use | `1024-65535` |
+| Registry / Entry           | Previous Name                                              | Updated Name (RFC 9827)                           | Range / Value |
+| -------------------------- | ---------------------------------------------------------- | ------------------------------------------------- | ------------- |
+| Transform Type Values      | Extended Sequence Numbers (ESN)                            | Sequence Numbers (SN)                             | Type `5`      |
+| Transform Type 5 Registry  | Transform Type 5 - Extended Sequence Numbers Transform IDs | Transform Type 5 - Sequence Numbers Transform IDs | --            |
+| Transform ID `0`           | No Extended Sequence Numbers                               | 32-bit Sequential Numbers                         | `0`           |
+| Transform ID `1`           | Extended Sequence Numbers                                  | Partially Transmitted 64-bit Sequential Numbers   | `1`           |
+| Transform IDs `2-1023`     | Reserved (`2-65535`)                                       | Unassigned                                        | `2-1023`      |
+| Transform IDs `1024-65535` | Reserved (`2-65535`)                                       | Reserved for Private Use                          | `1024-65535`  |
 
 ## 3. Existing Transform ID Properties and Compatibility (D933)
 

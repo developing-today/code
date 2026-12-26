@@ -51,9 +51,9 @@ All five classes of RFC 7050 issues below are eliminated by advertising PREF64 v
 3. **Latency in Update Propagation (Section 4.3):** Section 3 of RFC 7050 requires caching synthetic AAAA replies and repeating discovery 10 seconds before TTL expiry. Operators cannot push immediate PREF64 changes or withdrawals (such as outage failover or rogue prefix revocation) without disconnecting clients or pre-lowering TTLs on DNS64 servers they may not control. RFC 8781 allows immediate updates via unsolicited RAs.
 4. **Multihoming Implications (Section 4.4):** Section 3 of RFC 7050 instructs nodes to inspect and utilize all returned AAAA prefixes, but provides no reliable mapping between a DNS64 response and a specific ISP uplink, IPv6 source prefix, or default gateway. RA-based discovery binds each PREF64 to the advertising router so hosts can select the matching source address and next hop.
 5. **Security Channel Ambiguity (Section 4.5):**
-   - *Redundant Defense Surface (Section 4.5.1):* RFC 7050 requires a "secure channel" to the DNS64 server in addition to link-layer RA defenses such as RA-Guard (RFC 6105). Using RFC 8781 consolidates trust onto a single defended control plane.
-   - *IPsec VPN Example (Section 4.5.2):* Common OS DNS clients do not use IPsec VPN tunnels to reach local DNS64 servers; modern DNS encryption (RFC 9499) advertised via DNR (RFC 9463) is more appropriate for encrypted DNS transport.
-   - *Link-Layer Encryption Example (Section 4.5.3):* Relying solely on link-layer encryption does not protect higher-layer DNS traffic from on-path observers beyond the first hop, contradicting RFC 7050 Section 2.2's definition of a secure channel.
+   - _Redundant Defense Surface (Section 4.5.1):_ RFC 7050 requires a "secure channel" to the DNS64 server in addition to link-layer RA defenses such as RA-Guard (RFC 6105). Using RFC 8781 consolidates trust onto a single defended control plane.
+   - _IPsec VPN Example (Section 4.5.2):_ Common OS DNS clients do not use IPsec VPN tunnels to reach local DNS64 servers; modern DNS encryption (RFC 9499) advertised via DNR (RFC 9463) is more appropriate for encrypted DNS transport.
+   - _Link-Layer Encryption Example (Section 4.5.3):_ Relying solely on link-layer encryption does not protect higher-layer DNS traffic from on-path observers beyond the first hop, contradicting RFC 7050 Section 2.2's definition of a secure channel.
 
 ## 5. Security and IANA Considerations
 

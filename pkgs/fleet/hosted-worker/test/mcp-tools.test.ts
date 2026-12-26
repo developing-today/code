@@ -551,7 +551,10 @@ test(
       deps,
     );
     assert.equal(okMerge.status, 200);
-    assert.equal(((await okMerge.json()) as { data: { merged: boolean; readbackConfirmed: boolean } }).data.readbackConfirmed, true);
+    assert.equal(
+      ((await okMerge.json()) as { data: { merged: boolean; readbackConfirmed: boolean } }).data.readbackConfirmed,
+      true,
+    );
 
     // buildDeps wiring check: QUEUE_D1 selects D1McpAuditStore, unbound selects MemoryMcpAuditStore
     assert.ok(buildDeps({ QUEUE_D1: d1 }).mcpAuditStore instanceof D1McpAuditStore);
@@ -709,7 +712,12 @@ test(
       ...baseTask,
       title: "Cross-repo task",
       dedupe_key: "m5-readback-cross",
-      payload: { schema: "repo-task/v1", kind: "cross-repo-change", repo: ALLOWED_REPO, implementation_repo: FORBIDDEN_REPO },
+      payload: {
+        schema: "repo-task/v1",
+        kind: "cross-repo-change",
+        repo: ALLOWED_REPO,
+        implementation_repo: FORBIDDEN_REPO,
+      },
     });
     const repolessRow = await deps.queueStore!.insertTask({
       ...baseTask,
@@ -757,7 +765,10 @@ test(
     assert.equal(listBody.data.rows.length, 1);
     assert.equal(listBody.data.total, 1);
     assert.equal(listBody.data.rows[0]?.id, allowedRow.id);
-    assert.equal(listBody.data.rows.some((r) => r.id === otherRow.id || r.id === crossRepoRow.id || r.id === repolessRow.id), false);
+    assert.equal(
+      listBody.data.rows.some((r) => r.id === otherRow.id || r.id === crossRepoRow.id || r.id === repolessRow.id),
+      false,
+    );
   }),
 );
 
@@ -884,7 +895,10 @@ test(
     };
     assert.equal(listBody.data.rows.length, 1);
     assert.equal(listBody.data.rows[0]?.id, allowedRow.id);
-    assert.equal(listBody.data.rows.some((r) => r.id === arraySmuggleRow.id), false);
+    assert.equal(
+      listBody.data.rows.some((r) => r.id === arraySmuggleRow.id),
+      false,
+    );
     assert.equal(listBody.data.total, 1);
     assert.equal(listBody.data.truncated, false);
   }),

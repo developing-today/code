@@ -784,10 +784,8 @@ mod serde_deny_unknown_fields_tests {
         let rec_err = serde_json::from_value::<ValidationRecord>(rec_val).unwrap_err();
         assert!(rec_err.to_string().contains("unknown field"));
 
-        let stored_err = serde_json::from_str::<StoredListVersion>(
-            r#"{"injected":true}"#,
-        )
-        .unwrap_err();
+        let stored_err =
+            serde_json::from_str::<StoredListVersion>(r#"{"injected":true}"#).unwrap_err();
         assert!(stored_err.to_string().contains("unknown field"));
 
         let empty_store = ListVersionStore::new();

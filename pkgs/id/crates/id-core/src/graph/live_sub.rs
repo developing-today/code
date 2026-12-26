@@ -1501,7 +1501,10 @@ mod serde_tests {
             index: 2,
         };
         let mut s_val = serde_json::to_value(support).unwrap();
-        assert_eq!(serde_json::from_value::<Support>(s_val.clone()).unwrap(), support);
+        assert_eq!(
+            serde_json::from_value::<Support>(s_val.clone()).unwrap(),
+            support
+        );
         s_val
             .as_object_mut()
             .unwrap()

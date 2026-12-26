@@ -42,13 +42,13 @@ Across `0.8` (up to `0.8.23`) and the **`0.9.0-rc1` / `0.9.0-rc2`** release cand
 
 ## 3. Comparison Matrix: Leptos `0.9` vs. Dioxus `0.8`, Slint `1.18`, GPUI `0.30` & Tauri `2`
 
-| Framework | Primary Target | Rendering Model | SSR & Islands | Best Fit in `developing-today/code` |
-|---|---|---|---|---|
-| **Leptos `0.8`–`0.9-rc2`** | Web (Browser Wasm + Rust SSR) | Fine-grained signals, no VDOM, native DOM | First-class streaming SSR + Islands + `#[server]` | Web-first `Launchpad` / `Super` consoles & SSR portals where Rust shares types with `axum` or Cloudflare Workers |
-| **Dioxus `0.7`–`0.8`** | Web, Desktop, Mobile, TUI | Signals + RSX + Blitz/wgpu + Subsecond hot-patch | Basic SSR (no mature Islands parity) | Single-codebase cross-platform Rust UI tools needing rapid hot-patch iteration |
-| **Slint `1.18`** | Embedded, Desktop, Mobile, Web | Declarative `.slint` + `wgpu`/Vello | None (client-rendered) | Lightweight embedded / desktop / Android shells with strict memory budgets |
-| **GPUI `0.30`** | Desktop (macOS/Linux/Win) | GPU-accelerated immediate/retained Rust (`blade`) | None | High-FPS desktop developer workbenches (Zed-class latency) |
-| **Tauri `2` + Leptos** | Desktop & Android (WebView) | System WebView + Rust IPC/ACLs | Optional SSR or static Wasm | Thin desktop wrapper when a Leptos web UI already exists |
+| Framework                  | Primary Target                 | Rendering Model                                   | SSR & Islands                                     | Best Fit in `developing-today/code`                                                                              |
+| -------------------------- | ------------------------------ | ------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Leptos `0.8`–`0.9-rc2`** | Web (Browser Wasm + Rust SSR)  | Fine-grained signals, no VDOM, native DOM         | First-class streaming SSR + Islands + `#[server]` | Web-first `Launchpad` / `Super` consoles & SSR portals where Rust shares types with `axum` or Cloudflare Workers |
+| **Dioxus `0.7`–`0.8`**     | Web, Desktop, Mobile, TUI      | Signals + RSX + Blitz/wgpu + Subsecond hot-patch  | Basic SSR (no mature Islands parity)              | Single-codebase cross-platform Rust UI tools needing rapid hot-patch iteration                                   |
+| **Slint `1.18`**           | Embedded, Desktop, Mobile, Web | Declarative `.slint` + `wgpu`/Vello               | None (client-rendered)                            | Lightweight embedded / desktop / Android shells with strict memory budgets                                       |
+| **GPUI `0.30`**            | Desktop (macOS/Linux/Win)      | GPU-accelerated immediate/retained Rust (`blade`) | None                                              | High-FPS desktop developer workbenches (Zed-class latency)                                                       |
+| **Tauri `2` + Leptos**     | Desktop & Android (WebView)    | System WebView + Rust IPC/ACLs                    | Optional SSR or static Wasm                       | Thin desktop wrapper when a Leptos web UI already exists                                                         |
 
 ## 4. Cross-Platform, Cloudflare Workers & Android Implications
 

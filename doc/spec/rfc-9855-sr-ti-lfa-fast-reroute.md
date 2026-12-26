@@ -35,16 +35,17 @@ post-convergence shortest-path tree `SPT_new(R, X)` and intersects:
 The general repair list takes the form `(Node-SID(P), EP(P, Q))` where `EP` is
 an explicit segment path from `P` to `Q`, reducing cleanly by topology:
 
-| Case | SID Count | Mechanism |
-| --- | --- | --- |
-| Direct LFA | 0 SIDs | Next-hop neighbor already in `Q(D, X)` |
-| Remote LFA (RLFA) | 1 SID | Single PQ node (`P == Q`) |
-| Directed LFA (DLFA) | 2 SIDs | Adjacent `P` and `Q`: `(Node-SID(P), Adj-SID(P-Q))` |
-| General TI-LFA | >= 2 SIDs | Multi-SID explicit path `EP(P, Q)` along `PCPath` |
+| Case                | SID Count | Mechanism                                           |
+| ------------------- | --------- | --------------------------------------------------- |
+| Direct LFA          | 0 SIDs    | Next-hop neighbor already in `Q(D, X)`              |
+| Remote LFA (RLFA)   | 1 SID     | Single PQ node (`P == Q`)                           |
+| Directed LFA (DLFA) | 2 SIDs    | Adjacent `P` and `Q`: `(Node-SID(P), Adj-SID(P-Q))` |
+| General TI-LFA      | >= 2 SIDs | Multi-SID explicit path `EP(P, Q)` along `PCPath`   |
 
 ## 3. Active Segment Operations (Sections 6-7)
 
 ### 3.1 Segment Stack Manipulation Rules
+
 - **Active Node Segment**: Kept unchanged beneath the pushed repair list `RL`.
 - **Active Adjacency Followed by Adjacency `[Adj(S-F), Adj(F-M)]`**: Execute
   `NEXT` and `PUSH [RL(F), node(F)]` (or `RL(F)` alone if terminating on `F`).
@@ -52,6 +53,7 @@ an explicit segment path from `P` to `Q`, reducing cleanly by topology:
   and `PUSH RL(Q)`.
 
 ### 3.2 Data-Plane Specifics (SR-MPLS vs. SRv6)
+
 - **SR-MPLS**: If Penultimate Hop Popping (PHP) applies and `RL` ends at the
   penultimate node, pop the active node segment; otherwise pop and re-push the
   active node segment translated into `Q`'s Segment Routing Global Block (SRGB)

@@ -1398,10 +1398,7 @@ mod serde_deny_unknown_fields_tests {
             .is_err()
         );
         assert!(
-            serde_json::from_str::<TransportSignRequest>(
-                r#"{"payload":{},"extra":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<TransportSignRequest>(r#"{"payload":{},"extra":true}"#).is_err()
         );
         assert!(
             serde_json::from_str::<TransportDispatchRequest>(
@@ -1416,22 +1413,12 @@ mod serde_deny_unknown_fields_tests {
             .is_err()
         );
         assert!(
-            serde_json::from_str::<TelnetConnectRequest>(
-                r#"{"host":"127.0.0.1","extra":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<TelnetConnectRequest>(r#"{"host":"127.0.0.1","extra":true}"#)
+                .is_err()
         );
         assert!(
-            serde_json::from_str::<ValidateMarkupRequest>(
-                r#"{"rawCss":"","extra":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<ValidateMarkupRequest>(r#"{"rawCss":"","extra":true}"#).is_err()
         );
-        assert!(
-            serde_json::from_str::<QrD1ParseRequest>(
-                r#"{"uri":"d1://x","extra":1}"#
-            )
-            .is_err()
-        );
+        assert!(serde_json::from_str::<QrD1ParseRequest>(r#"{"uri":"d1://x","extra":1}"#).is_err());
     }
 }
