@@ -102,9 +102,13 @@ proptest! {
         unbound_body.author = "srv-c".to_string();
         unbound_body.author_key = unbound.verifying_key().to_bytes();
         let unbound_wire = sign_event(&unbound_body, &unbound).encode();
+        // Production B05 resolves the *key* first: a key bound to no
+        // identity fails as UnboundKey (UnknownIdentity is for a claimed
+        // identity with no binding, which this key-first order does not
+        // reach for an unbound key).
         prop_assert!(matches!(
             log.append(&registry, &unbound_wire),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(_)))
+            Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
         ));
 
         // Valid claim appends cleanly.
