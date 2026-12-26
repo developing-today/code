@@ -62,8 +62,8 @@ proptest! {
         let verified = c1
             .verify()
             .map_err(|e| TestCaseError::fail(format!("verify rev1 failed: {e}")))?;
-        prop_assert_eq!(verified.name, name);
-        prop_assert_eq!(verified.title, title);
+        prop_assert_eq!(&verified.name, &name);
+        prop_assert_eq!(&verified.title, &title);
         prop_assert_eq!(verified.revision, rev1);
 
         let mut tampered = c1.clone();
@@ -213,8 +213,8 @@ proptest! {
             view.totals.programs
         );
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
 
         let json_str = view
