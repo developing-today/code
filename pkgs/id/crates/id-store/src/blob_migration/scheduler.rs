@@ -90,6 +90,18 @@ pub enum FailOutcome {
     Parked,
 }
 
+/// What one [`MigrationScheduler::drive`] did, each job as it was handed
+/// out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveReport<R, E> {
+    /// Jobs that succeeded, with their results.
+    pub committed: Vec<(MigrationJob, R)>,
+    /// Jobs that failed and will run again at the given instant.
+    pub retried: Vec<(MigrationJob, E, u64)>,
+    /// Jobs that failed for the last time and are parked.
+    pub parked: Vec<(MigrationJob, E)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Lease {
     job: MigrationJob,
@@ -317,6 +329,40 @@ impl MigrationScheduler {
         Ok(FailOutcome::RetryAt(at))
     }
 
+    /// Runs one tick: hands out jobs at `now`, runs each with `run`, and
+    /// records the outcome, completing a job that succeeds and failing one
+    /// that does not.
+    ///
+    /// With a [`super::BlobMigrationStore`], `run` looks up the signed plan
+    /// for `job.plan_id` and calls its idempotent `execute_migration`, so a
+    /// job retried after a crash resumes from whatever state it reached.
+    pub fn drive<R, E>(
+        &mut self,
+        now: u64,
+        mut run: impl FnMut(&MigrationJob) -> Result<R, E>,
+    ) -> DriveReport<R, E> {
+        let mut report = DriveReport {
+            committed: Vec::new(),
+            retried: Vec::new(),
+            parked: Vec::new(),
+        };
+        for job in self.tick(now) {
+            match run(&job) {
+                Ok(result) => {
+                    if self.complete(&job.plan_id).is_ok() {
+                        report.committed.push((job, result));
+                    }
+                }
+                Err(error) => match self.fail(&job.plan_id, now) {
+                    Ok(FailOutcome::RetryAt(at)) => report.retried.push((job, error, at)),
+                    Ok(FailOutcome::Parked) => report.parked.push((job, error)),
+                    Err(_) => {}
+                },
+            }
+        }
+        report
+    }
+
     /// Every job the scheduler holds as canonical CBOR. Leased jobs are
     /// written as queued, since their workers end with the process.
     ///
@@ -538,6 +584,30 @@ mod tests {
             MigrationScheduler::resume(LIMITS, b"\x00"),
             Err(SchedulerError::Malformed("not an array"))
         );
+    }
+
+    #[test]
+    fn drive_completes_successes_and_retries_then_parks_failures() {
+        let mut scheduler = MigrationScheduler::new(LIMITS).unwrap();
+        for n in 0..3 {
+            scheduler.enqueue(job(n, "a", 1)).unwrap();
+        }
+        let run = |job: &MigrationJob| {
+            if job.plan_id == [1; 32] {
+                Err("source missing")
+            } else {
+                Ok(job.bytes)
+            }
+        };
+        let first = scheduler.drive(0, run);
+        assert_eq!(first.committed.len(), 2);
+        assert_eq!(first.retried.len(), 1);
+        assert_eq!(first.retried[0].2, 100);
+        let second = scheduler.drive(100, run);
+        assert_eq!(second.retried[0].2, 300);
+        let third = scheduler.drive(300, run);
+        assert_eq!(third.parked.len(), 1);
+        assert_eq!(scheduler.counts(), (0, 0, 0, 1));
     }
 
     proptest! {

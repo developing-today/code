@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/mortgage-refinance-web.wasm", import.meta.url);
@@ -49,11 +53,12 @@ function check(command, expected) {
   app.update(1, command);
   const result = app.records();
   assert.equal(result.ok, true, command);
-  assert.deepEqual(result.lines, expected, command);
-  assert.equal(snapshotBody(app.snapshot()), command);
+  assert.deepEqual(result.lines.filter(isAnswer), expected, command);
+  // The snapshot is a v2 tape of commands; the latest one is this check's.
+  assert.ok(snapshotBody(app.snapshot()).endsWith(command), `${command}: ${app.snapshot()}`);
   app.update(1, "reset");
   app.restore(command);
-  assert.deepEqual(app.records().lines, expected, command);
+  assert.deepEqual(app.records().lines.filter(isAnswer), expected, command);
   tested++;
 }
 // Hand-checked golden fixture from the issue.
@@ -82,7 +87,7 @@ for (const bad of ["refi 0.99 7 6 6000", "refi 300000 25.001 6 6000", "refi 3000
   app.update(1, bad);
   const result = app.records();
   assert.equal(result.ok, false, bad);
-  assert.equal(result.lines[2], "Saves $197.26 a month", bad);
+  assert.equal(result.lines.filter(isAnswer)[2], "Saves $197.26 a month", bad);
 }
 // Challenge mode: state-aware verbatim buttons, button-only win/lose,
 // invalid input consumes nothing, hint cap, calculator oracle paused.
@@ -108,7 +113,7 @@ r = play("[PICK 1]");
 assert.equal(r.ok, true);
 assert.ok(r.lines.some(l => l.includes("WINNER! Level 1 cleared.")), r.lines.join("\n"));
 assert.ok(r.lines.includes("Buttons: [next] [challenge] [undo] [reset] [example] [quit] [help]"), r.lines.join("\n"));
-assert.equal(app.snapshot(), "v2;challenge;hint;pick 1");
+assert.equal(snapshotBody(app.snapshot()), "v2;challenge;hint;pick 1");
 r = play("next");
 assert.ok(r.lines.some(l => l.includes("Level 2/10")), r.lines.join("\n"));
 // Button-only loss on a fresh run, then legacy + forged snapshots.

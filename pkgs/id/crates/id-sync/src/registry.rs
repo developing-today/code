@@ -52,6 +52,7 @@ pub const MAX_REASON_CHARS: usize = 200;
 /// One included world: its announcement verbatim, and this registry's
 /// record of when and at which registry sequence it was included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegistryEntry {
     /// The world's own signed announcement, unmodified.
     pub announcement: SignedAnnouncement,
@@ -63,6 +64,7 @@ pub struct RegistryEntry {
 
 /// A delisting: the world, when, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tombstone {
     /// The delisted world's key.
     #[serde(with = "byte_array")]
@@ -78,6 +80,7 @@ pub struct Tombstone {
 /// A registry list, unsigned. Entries and tombstones are sorted by
 /// world key, so the same registry state always encodes the same bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegistryList {
     /// The registry's public key: the key the list signature verifies against.
     #[serde(with = "byte_array")]
@@ -187,6 +190,7 @@ impl RegistryList {
 /// A [`RegistryList`] plus the registry key's ed25519 signature over
 /// its canonical encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedRegistryList {
     /// The list.
     pub list: RegistryList,
@@ -964,5 +968,70 @@ mod tests {
         assert_eq!(resumed.publish(NOW).unwrap(), published);
         assert_eq!(resumed.include(world(2, "forge", &[], 1), NOW).unwrap(), 3);
         assert!(Registry::resume(SigningKey::from_bytes(&[101; 32]), &published).is_err());
+    }
+
+    #[test]
+    fn registry_serde_types_reject_unknown_fields() {
+        let mut reg = registry(100, "policy");
+        reg.include(world(1, "harbor", &[], 1), NOW).unwrap();
+        reg.delist([7; 32], "spam", NOW).unwrap();
+        let published = reg.publish(NOW).unwrap();
+
+        let entry = &published.list.entries[0];
+        let mut entry_val = serde_json::to_value(entry).expect("serialize RegistryEntry");
+        assert_eq!(
+            serde_json::from_value::<RegistryEntry>(entry_val.clone())
+                .expect("roundtrip RegistryEntry"),
+            *entry
+        );
+        entry_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RegistryEntry>(entry_val)
+            .expect_err("RegistryEntry must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let tomb = &published.list.tombstones[0];
+        let mut tomb_val = serde_json::to_value(tomb).expect("serialize Tombstone");
+        assert_eq!(
+            serde_json::from_value::<Tombstone>(tomb_val.clone()).expect("roundtrip Tombstone"),
+            *tomb
+        );
+        tomb_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Tombstone>(tomb_val)
+            .expect_err("Tombstone must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let mut list_val = serde_json::to_value(&published.list).expect("serialize RegistryList");
+        assert_eq!(
+            serde_json::from_value::<RegistryList>(list_val.clone())
+                .expect("roundtrip RegistryList"),
+            published.list
+        );
+        list_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RegistryList>(list_val)
+            .expect_err("RegistryList must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let mut signed_val = serde_json::to_value(&published).expect("serialize SignedRegistryList");
+        assert_eq!(
+            serde_json::from_value::<SignedRegistryList>(signed_val.clone())
+                .expect("roundtrip SignedRegistryList"),
+            published
+        );
+        signed_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<SignedRegistryList>(signed_val)
+            .expect_err("SignedRegistryList must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
     }
 }

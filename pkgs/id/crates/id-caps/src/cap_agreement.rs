@@ -56,6 +56,7 @@ const SESSION_AGREEMENT_DOMAIN: &[u8] = b"id.session-cap-agreement.v1\0";
 /// Mutually inspectable, BLAKE3-hashed capability agreement established at
 /// pre-flight and confirmed in `JoinOk` (`IDEA-0583`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionCapabilityAgreement {
     /// Agreement schema version; must equal [`SESSION_AGREEMENT_SCHEMA_VERSION`].
     pub schema_version: u32,
@@ -199,6 +200,7 @@ impl std::error::Error for AgreementVerificationError {}
 /// Live `caps_inspect` snapshot binding an active [`SessionCapabilityAgreement`]
 /// to observed capability invocation counts (`IDEA-0583`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionCapInspection {
     /// Active session capability agreement.
     pub agreement: SessionCapabilityAgreement,
@@ -546,6 +548,7 @@ pub enum RemediationActionKind {
 
 /// Actionable remediation hint derived deterministically from a [`ShortfallNode`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShortfallRemediation {
     /// Capability name (empty for combinator/document-level bounds).
     pub cap: String,
@@ -567,6 +570,7 @@ pub struct ShortfallRemediation {
 
 /// Specialization failure preventing pre-flight from producing a session agreement.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnsupportedSpecializationRefusal {
     /// Specialization entry identifier.
     pub id: String,
@@ -581,6 +585,7 @@ pub struct UnsupportedSpecializationRefusal {
 /// Structured refusal returned when pre-flight cannot establish a
 /// [`SessionCapabilityAgreement`] (`IDEA-0583`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreflightRefusal {
     /// Target world identifier.
     pub world_id: String,
@@ -763,6 +768,7 @@ pub enum ParamChangeDirection {
 
 /// Diff for a single capability parameter key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ParamDiff {
     /// Parameter key name.
     pub key: String,
@@ -794,6 +800,7 @@ pub enum GrantChangeKind {
 
 /// Per-capability structural diff between baseline and candidate grants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapGrantDiff {
     /// Capability name.
     pub cap: String,
@@ -826,6 +833,7 @@ pub enum OptionalChangeKind {
 
 /// Diff for a single optional clause between two agreements.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OptionalClauseDiff {
     /// Optional clause identifier.
     pub id: String,
@@ -1005,6 +1013,7 @@ impl AgreementDiff {
 /// Policy controlling automatic approval versus explicit re-consent during
 /// upgrades and reconnects (`IDEA-0651`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SilentNarrowingPolicy {
     /// Auto-approve when agreements are structurally equivalent.
     pub auto_approve_equivalent: bool,
@@ -2543,5 +2552,109 @@ mod tests {
                 panic!("expected RequireExplicitConsent for mixed narrow+widen, got {other:?}")
             }
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_agreement() -> SessionCapabilityAgreement {
+        SessionCapabilityAgreement {
+            schema_version: SESSION_AGREEMENT_SCHEMA_VERSION,
+            world_id: "world-alpha".to_owned(),
+            release_digest: "deadbeef".to_owned(),
+            client_platform: "linux-x86_64".to_owned(),
+            granted: BTreeMap::new(),
+            optional_status: Vec::new(),
+            active_specializations: Vec::new(),
+            server_bundle_hash: Some([9u8; 32]),
+            agreed_at_seq: 1,
+            outcome_digest: [1u8; 32],
+            agreement_hash: [2u8; 32],
+        }
+    }
+
+    #[test]
+    fn session_capability_agreement_rejects_unknown_fields() {
+        let agreement = sample_agreement();
+        let mut value = serde_json::to_value(&agreement).unwrap();
+        let round_tripped: SessionCapabilityAgreement =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, agreement);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_grant".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<SessionCapabilityAgreement>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn session_cap_inspection_rejects_unknown_fields() {
+        let inspection = SessionCapInspection {
+            agreement: sample_agreement(),
+            invocation_counts: BTreeMap::new(),
+        };
+        let mut value = serde_json::to_value(&inspection).unwrap();
+        let round_tripped: SessionCapInspection =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, inspection);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(1));
+        let err = serde_json::from_value::<SessionCapInspection>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn preflight_refusal_rejects_unknown_fields() {
+        let refusal = PreflightRefusal {
+            world_id: "world-alpha".to_owned(),
+            release_digest: "deadbeef".to_owned(),
+            client_platform: "linux-x86_64".to_owned(),
+            shortfall: None,
+            remediations: Vec::new(),
+            unsupported_specializations: Vec::new(),
+            scanned_uncertified: false,
+            scanned_exceeds_declared: BTreeSet::new(),
+            scanned_not_granted: BTreeSet::new(),
+        };
+        let mut value = serde_json::to_value(&refusal).unwrap();
+        let round_tripped: PreflightRefusal = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, refusal);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("override_allow".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<PreflightRefusal>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn silent_narrowing_policy_rejects_unknown_fields() {
+        let policy = SilentNarrowingPolicy {
+            auto_approve_equivalent: true,
+            auto_approve_strict_narrowing: true,
+            auto_approve_optional_degradation: true,
+            require_consent_on_prefer_inversion: true,
+            require_consent_on_new_required_clause: true,
+            require_consent_on_new_disclosure_class: true,
+        };
+        let mut value = serde_json::to_value(policy).unwrap();
+        let round_tripped: SilentNarrowingPolicy =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, policy);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("auto_approve_widening".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<SilentNarrowingPolicy>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

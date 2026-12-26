@@ -83,10 +83,12 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 - Near-term: none recorded (the permanent streaming repair filter in
   `pkgs/cold-store-reaper/scripts/export-turso.sh` landed as `repair_dump.py`
   alongside `dedupe_dump.py` and `vector_index_dump.py`).
-- Long-term: read with the wider backups family (register X19): cold-store
-  nightly, Supabase DIY backups (X7), fleet-backups provisioning (#8584),
-  hash-tree scoping, Backblaze — the register notes backups is the most
-  fragmented domain, with no single owning epic.
+- Long-term: consolidated under the ratified Storage program (P8),
+  documented in `doc/living/storage-program.md` (ratified 2026-11-30),
+  tracked by developing-today/code#8805 (label `epic/storage`), which now
+  serves as the single owning epic for the wider backups family (register X19):
+  cold-store nightly, Supabase DIY backups (X7), fleet-backups provisioning
+  (#8584), hash-tree scoping, and Backblaze.
 
 ## Recorded decisions
 
@@ -107,7 +109,7 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 
 ## Future ideas not yet specced
 
-- A single owning epic for the whole backups family (register X19 note).
+- ~~A single owning epic for the whole backups family (register X19 note).~~ *(Resolved by the ratified P8 Storage program in `doc/living/storage-program.md`, tracking epic developing-today/code#8805.)*
 
 ## Links
 

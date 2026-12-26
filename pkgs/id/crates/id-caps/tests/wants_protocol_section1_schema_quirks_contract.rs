@@ -52,9 +52,11 @@ fn parse_wants_rejects_control_chars_in_request_id_but_accepts_them_in_cap_and_s
     let parsed = parse_wants(ctrl_cap_and_sub);
     assert!(parsed.is_ok());
     if let Ok(wants) = parsed {
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::Unknown("custom\nsub".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("custom\nsub".to_owned()))
+        );
         assert_eq!(wants.requests[0].cap, "chat\nsay");
     }
 }
@@ -80,9 +82,11 @@ fn subscription_parse_canonicalizes_plus_and_leading_zeros_via_u64_parse() {
     if let Ok(wants) = parsed {
         assert_eq!(wants.subscribe.len(), 2);
         assert!(wants.subscribe.contains(&Subscription::Tick(1_000)));
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
+        );
         assert_eq!(Subscription::Tick(1_000).spec(), "time.tick:1000");
         assert_eq!(
             Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS).spec(),
@@ -100,7 +104,8 @@ fn parse_wants_rejects_duplicate_keys_and_non_object_args() {
     let dup_top = r#"{"v": 1, "v": 1}"#;
     assert!(parse_wants(dup_top).is_err());
 
-    let dup_nested = r#"{"v": 1, "requests": [{"id": "r0", "cap": "chat.say", "args": {"a": 1, "a": 2}}]}"#;
+    let dup_nested =
+        r#"{"v": 1, "requests": [{"id": "r0", "cap": "chat.say", "args": {"a": 1, "a": 2}}]}"#;
     assert!(parse_wants(dup_nested).is_err());
 
     // Non-object / non-null request args are rejected (#7929).

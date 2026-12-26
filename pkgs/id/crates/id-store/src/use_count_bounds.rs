@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 /// a host wants it, lives in [`HostUseEnforcer`], outside this
 /// record.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityGrant {
     /// Stable identifier of the grant.
     pub grant_id: String,
@@ -69,6 +70,7 @@ impl CapabilityGrant {
 /// one, and two hosts may hold different policies for the same
 /// grant without either being wrong.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct LocalUsePolicy {
     /// Maximum uses this host will admit for the grant, or `None`
     /// for no local limit.
@@ -142,6 +144,7 @@ impl UseDecision {
 /// not replicated, not merged, and not part of the grant; a second
 /// host enforcing the same grant starts from its own count.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HostUseEnforcer {
     /// The grant this enforcer counts uses of.
     pub grant_id: String,
@@ -434,5 +437,68 @@ mod tests {
         assert_eq!(host.remaining(), None);
         assert!(!host.is_exhausted());
         assert_eq!(host.used, 1);
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy};
+
+    #[test]
+    fn capability_grant_round_trips_and_rejects_unknown_fields() {
+        let grant = CapabilityGrant {
+            grant_id: "grant-1".to_owned(),
+            capability: "store.write".to_owned(),
+            holder: "actor-a".to_owned(),
+        };
+        let mut val = serde_json::to_value(&grant).unwrap();
+        let round_tripped: CapabilityGrant = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, grant);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("unlimited_override".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<CapabilityGrant>(val).is_err());
+    }
+
+    #[test]
+    fn local_use_policy_round_trips_and_rejects_unknown_fields() {
+        let policy = LocalUsePolicy::limited(5);
+        let mut val = serde_json::to_value(policy).unwrap();
+        let round_tripped: LocalUsePolicy = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, policy);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("bypass_limit".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LocalUsePolicy>(val).is_err());
+    }
+
+    #[test]
+    fn host_use_enforcer_round_trips_and_rejects_outer_and_nested_unknown_fields() {
+        let grant = CapabilityGrant {
+            grant_id: "grant-2".to_owned(),
+            capability: "store.read".to_owned(),
+            holder: "actor-b".to_owned(),
+        };
+        let mut enforcer = HostUseEnforcer::new(&grant, LocalUsePolicy::limited(3));
+        let _ = enforcer.record_use();
+
+        let mut val = serde_json::to_value(&enforcer).unwrap();
+        let round_tripped: HostUseEnforcer = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, enforcer);
+
+        let mut outer = val.clone();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("reset_used_count".to_owned(), serde_json::json!(0));
+        assert!(serde_json::from_value::<HostUseEnforcer>(outer).is_err());
+
+        val["policy"]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_quota".to_owned(), serde_json::json!(999));
+        assert!(serde_json::from_value::<HostUseEnforcer>(val).is_err());
     }
 }

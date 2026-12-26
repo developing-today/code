@@ -507,6 +507,15 @@ fn eta(remaining: u64, numerator: i128, denominator: i128) -> Option<u64> {
     if numerator <= 0 {
         return None;
     }
+    // Least squares yields an unreduced fraction. Cancel common factors
+    // before scaling the remaining units so those factors cannot create
+    // a spurious overflow for an otherwise representable ETA.
+    let (mut gcd, mut remainder) = (numerator, denominator);
+    while remainder != 0 {
+        (gcd, remainder) = (remainder, gcd % remainder);
+    }
+    let numerator = numerator / gcd;
+    let denominator = denominator / gcd;
     let scaled = i128::from(remaining).checked_mul(denominator)?;
     let seconds = (scaled / numerator).saturating_add(i128::from(scaled % numerator != 0));
     Some(u64::try_from(seconds).unwrap_or(u64::MAX))
@@ -571,6 +580,37 @@ mod tests {
                 LevelReason::EtaWithinWatchHorizon
             ]
         );
+    }
+
+    #[test]
+    fn a_reducible_rising_rate_keeps_its_eta() {
+        let span = 1_u64 << 40;
+        let current = 1_u64 << 63;
+        let thresholds = HonestyThresholds {
+            window_secs: span,
+            ..HonestyThresholds::default()
+        };
+        let curve = CapacityCurve {
+            dimension: CapacityDimension::StorageBytes,
+            cap: u64::MAX,
+            samples: vec![
+                CapacitySample {
+                    at_unix: 0,
+                    value: 0,
+                },
+                CapacitySample {
+                    at_unix: span,
+                    value: current,
+                },
+            ],
+        };
+
+        // This rise is exactly 2^23 units per second. The unreduced
+        // denominator is 2^80, so multiplying it by 2^63 - 1 would
+        // overflow before the division, even though the ETA fits.
+        let report = forecast(&curve, span, &thresholds);
+        assert_eq!(measured(&report).remaining, current - 1);
+        assert_eq!(measured(&report).eta_secs, Some(span));
     }
 
     #[test]

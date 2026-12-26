@@ -95,6 +95,13 @@ anchor and keeps the cursor visible when a final page disappears.
 - **`Pagination`**: 1-indexed pager state with `new` (`InvalidPageSize`), `total_pages`, `offset`, `item_count_on_page`, `has_prev`, `has_next`, `go_to_page`, `next_page`, `prev_page`, `with_total_items`, and `page_window` (`{ start_page, end_page }`).
 - **`ScrollAnchor`**: deterministic scroll viewport and item-reveal anchor calculator (`State`); `init` (`Try(State, [InvalidViewport])`), `max_offset`, `scroll_to`, `scroll_down`, `scroll_up`, `is_at_top`, `is_at_bottom`, `is_near_bottom`, `reveal_item`, and `progress_bps` (`0..10_000`; `10_000` when content fits).
 - **`StepFlow`**: multi-step wizard and onboarding flow state machine (`State`); `init` (`Try(State, [EmptyFlow])`), `is_first`, `is_last`, `can_jump_to`, `next`, `prev`, `jump_to` (`Try(State, [StepLocked])`), `progress_bps` (`0..10_000`), and `format_step` (1-based `"current / total"` indicator).
+- **`SplitPane`**: resizable split-pane layout state (`State`) tracked in basis points (`0..=10_000`) with `init`, `set_ratio`, `grow`, `shrink`, `toggle_collapsed`, `effective_ratio_bps`, `primary_px`, and `secondary_px`.
+- **`DragThreshold`**: pointer and touch drag hysteresis recognizer (`State`) with sticky Manhattan slop latching via `init`, `manhattan_distance`, `chebyshev_distance`, `is_dragging`, `update`, and `reset`.
+- **`LongPress`**: hold-duration gesture recognizer (`Status`: `Armed`, `Triggered`, `Cancelled`; `State`) with Manhattan slop cancellation via `init`, `is_triggered`, `is_cancelled`, `remaining_ms`, `move`, `tick`, and `cancel`.
+- **`DoubleTap`**: double-tap recognizer (`Status`: `Idle`, `Armed`, `Triggered`; `State`) with `max_gap_ms` window and Manhattan proximity checks via `init`, `is_armed`, `is_triggered`, `reset`, and `tap`.
+- **`SwipeGesture`**: directional swipe classifier (`Config`, `Direction`: `None`, `Left`, `Right`, `Up`, `Down`) with `init` (`Try(Config, [InvalidConfig])`), `classify`, `is_horizontal`, and `is_vertical`.
+- **`PinchZoom`**: integer basis-point zoom helper (`Bounds`, `10000` = `1.00x`) with `init` (`Try(Bounds, [InvalidBounds])`), `clamp`, `apply_ratio`, `step_in`, `step_out`, and `is_default`.
+- **`HoverDelay`**: tooltip and popover open/close debounce state machine (`Config`, `Phase`: `Hidden`, `PendingOpen`, `Visible`, `PendingClose`, `State`) with `max_delay_ms`, `init`, `idle`, `is_visible`, `is_pending_open`, `is_pending_close`, `pointer_enter`, `pointer_leave`, `tick`, and `dismiss`.
 
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.

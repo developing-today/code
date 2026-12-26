@@ -33,4 +33,32 @@ if run; then exit 1; fi
 [[ $(wc -l <"$app/attempts") -eq 3 ]]
 [[ ! -e "$web/web/apps/sample-web.wasm" ]]
 if ID_WEB_BUILD_SECONDS=0 run; then exit 1; fi
+# Parallel builds: a failure leaves the other apps staged and is reported.
+other="$root/apps/other/web"
+mkdir -p "$other"
+echo 'sleep 1; echo ok > sample-web.wasm' >"$app/build.sh"
+echo 'sleep 1; exit 3' >"$other/build.sh"
+export ID_WEB_BUILD_SECONDS=30
+if ID_WEB_BUILD_JOBS=2 bash "$web/build-apps.sh" sample other >"$root/par.log" 2>&1; then exit 1; fi
+grep -qx ok "$web/web/apps/sample-web.wasm"
+grep -q "Failed apps (1): other" "$root/par.log"
+if ID_WEB_BUILD_JOBS=0 bash "$web/build-apps.sh" sample 2>/dev/null; then exit 1; fi
+# Shards take every Nth app in C-locale order: other is shard 0, sample 1.
+rm -f "$web/web/apps/sample-web.wasm"
+bash "$web/build-apps.sh" --shard 1/2 >"$root/shard.log" 2>&1
+grep -qx ok "$web/web/apps/sample-web.wasm"
+! grep -q "Built other" "$root/shard.log"
+if bash "$web/build-apps.sh" --shard 2/2 2>/dev/null; then exit 1; fi
+# An unexplained compiler FileNotFound is retried once; other failures are not.
+cat >"$app/build.sh" <<'EOS'
+if [[ ! -f flaked ]]; then
+  touch flaked
+  echo "The compiler stopped with the error FileNotFound but did not say why."
+  exit 1
+fi
+echo ok > sample-web.wasm
+EOS
+rm -f "$web/web/apps/sample-web.wasm" "$app/flaked"
+bash "$web/build-apps.sh" sample >/dev/null 2>&1
+grep -qx ok "$web/web/apps/sample-web.wasm"
 echo "Catalog deadline checks passed"
