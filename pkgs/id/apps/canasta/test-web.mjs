@@ -334,7 +334,8 @@ function step(app, ref, cmd, label) {
   const before = JSON.parse(app.snapshot());
   app.update(1, cmd);
   const next = apply(ref, cmd);
-  if (next) return next;
+  // Refusals stay on the tape until a reset clears it.
+  if (next) return next.history.length === 0 ? next : { ...next, taped: ref.taped || 0 };
   const after = JSON.parse(app.snapshot());
   const added = after.history.length - before.history.length;
   assert.ok(added === 0 || added === 1, `${label}: refused ${cmd} taped ${added} entries`);
