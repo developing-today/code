@@ -146,7 +146,7 @@ proptest! {
         })
         .map_err(|e| TestCaseError::fail(format!("fresh_or_rebuild failed: {e}")))?;
         prop_assert_eq!(status, IndexStatus::Fresh);
-        prop_assert_eq!(loaded, index);
+        prop_assert_eq!(loaded, index.clone());
 
         // Mutate: change w-a, remove w-b, add w-c.
         let mut drifted = BTreeMap::new();
