@@ -418,7 +418,7 @@ submit_plan = |m, plan| {
 update : Model, U64, Str -> Model
 update = |m, _player, event| {
     key = command_key(event)
-    if key == "retry" {
+    if key == "retry" or key == "reset" or key == "restart" or key == "rematch" {
         eased = m.phase == "finished" and m.winner != "A" and m.level > 1
         level = if eased { m.level - 1 } else { m.level }
         farming = (m.phase == "in_progress" and !fresh_game(m)) or (m.phase == "finished" and m.winner == "A")
