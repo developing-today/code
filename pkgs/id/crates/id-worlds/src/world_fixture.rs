@@ -1487,7 +1487,8 @@ mod tests {
                 (6, "T2XX-OO----0001XD"),
                 (7, "T2XXXOO----1001XD"),
             ];
-            let hashes = snapshots.map(|(seq, bytes)| (seq, blake3::hash(bytes.as_bytes()).to_hex()));
+            let hashes =
+                snapshots.map(|(seq, bytes)| (seq, blake3::hash(bytes.as_bytes()).to_hex()));
             let expected = hashes.each_ref().map(|(seq, hash)| (*seq, hash.as_str()));
             let fixture_text = include_str!("../../../tests/fixtures/tic-tac-toe-duo.jsonl");
             check_snapshots(TIC_TAC_TOE, fixture_text, &expected);
