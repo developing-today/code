@@ -1975,7 +1975,21 @@
       },
       "status": "mapped",
       "related_issues": [23089],
-      "notes": "Argument contract, manifest guard and pack refusals of the clean-distro Linux installation oracle; the oracle itself runs in id-e2e-nightly.yml."
+      "notes": "Argument contract, manifest guard and pack refusals of the clean-distro Linux installation oracle; the oracle itself runs nightly in id-install-oracle.yml."
+    },
+    {
+      "id": "id.roc-stdio.stdio-contract",
+      "paths": ["pkgs/id/examples/roc-stdio/test/test_stdio_contract.py"],
+      "invocation": "python3 -B pkgs/id/examples/roc-stdio/test/test_stdio_contract.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id terminal (stdio) contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Failure reasons and sharding of the terminal contract on stand-in binaries; the contract itself runs over every app's built binary nightly in id-roc-game.yml (stdio-contract job)."
     },
     {
       "id": "identity.provider.core-static",
