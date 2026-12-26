@@ -1059,7 +1059,7 @@ expect {
 }
 expect {
     click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":10,\"y\":15}"
-    grid_click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":10,\"y\":8}"
+    grid_click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":10,\"y\":7}"
     update(init(0), 0, click).history == ["hint"] and update(init(0), 0, grid_click).history == ["sea G4"] and Str.contains(view(init(0)), "Buttons: hint check next help") and Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:") and Str.contains(view(init(0)), "SCORE:") and Str.contains(view(init(0)), "GRADE:")
 }
 expect {
