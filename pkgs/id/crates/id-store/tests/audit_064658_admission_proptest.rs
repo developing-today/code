@@ -132,8 +132,8 @@ proptest! {
         std::fs::write(&path, bad.as_bytes()).expect("write corrupt epoch");
 
         let src = FilePolicyEpochSource::new(&path);
-        prop_assert!(matches!(src.current_epoch(), Err(PolicyEpochError::Corrupt { .. })));
-        prop_assert!(matches!(src.advance_to(attempt), Err(PolicyEpochError::Corrupt { .. })));
+        prop_assert!(matches!(src.current_epoch(), Err(PolicyEpochError::Corrupt { .. }), "expected Corrupt");
+        prop_assert!(matches!(src.advance_to(attempt), Err(PolicyEpochError::Corrupt { .. }), "expected Corrupt on advance");
 
         // Corrupt bytes must remain untouched on disk.
         let still = std::fs::read(&path).expect("read corrupt file");
