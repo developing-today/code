@@ -140,11 +140,7 @@ fn platform_module_slice_and_new_system_capabilities_match_section_4() -> Result
     let after = PRODUCTION_CATALOG_ENTRIES
         .get(41)
         .ok_or_else(|| "missing index 41".to_owned())?;
-    check_eq(
-        &after.name,
-        &"layout.self",
-        "index 41 must be layout.self",
-    )?;
+    check_eq(&after.name, &"layout.self", "index 41 must be layout.self")?;
 
     let expected_new_15 = [
         (75usize, "display.text-stream"),
@@ -197,7 +193,10 @@ fn platform_module_slice_and_new_system_capabilities_match_section_4() -> Result
             .iter()
             .find(|e| e.name == name)
             .ok_or_else(|| format!("missing sensor cap {name}"))?;
-        check_true(is_sensor_cap(entry.name), "sensor cap must satisfy is_sensor_cap")?;
+        check_true(
+            is_sensor_cap(entry.name),
+            "sensor cap must satisfy is_sensor_cap",
+        )?;
         check_eq(
             &entry.default_ceiling,
             &DefaultCeiling::Excluded,
