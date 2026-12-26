@@ -1381,3 +1381,131 @@ expect {
     and Str.contains(stdio_view(create_junk), "ERR: too many words for create")
     and List.len(create_junk.stdio_issues) == 1
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"challenge\":{")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restored = restore(snapshot(g3))
+    restored.ch_state == "playing" and restored.ch_round == 2.U64 and restored.ch_score == 70.I64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restored = restore(snapshot(g3))
+    restored.ch_hints == 1.U64 and restored.ch_hint_used == Bool.True and restored.ch_lives == 3.U64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restored = restore(snapshot(g3))
+    Str.contains(stdio_view(restored), "RESTORED") and Str.contains(stdio_view(restored), "Round: 2/5")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restored = restore(snapshot(g3))
+    answered = stdio_update(restored, "answer 1")
+    answered.ch_state == "round_won" and answered.ch_score == 245.I64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)) == g3
+}
+
+expect {
+    legacy = restore("{\"v\":\"JIR1\",\"issues\":[],\"dag_edges\":[],\"soft_links\":[],\"audit_count\":7,\"outcome\":\"created\",\"sprint_filter\":\"\"}")
+    legacy.ch_state == "idle" and legacy.audit_count == 7.U64 and legacy.stdio_reply == "READY jira"
+}
+
+expect snapshot(init(0)) == "{\"v\":\"JIR1\",\"issues\":[],\"dag_edges\":[],\"soft_links\":[],\"audit_count\":0,\"outcome\":\"init\",\"sprint_filter\":\"\"}"
+
+expect {
+    g0 = stdio_update(stdio_init(0), "[Challenge]")
+    h1 = stdio_update(g0, "[Hint]")
+    g0.ch_state == "playing" and h1.ch_score == -30.I64 and h1.ch_hints == 1.U64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "[Challenge]")
+    h1 = stdio_update(g0, "[Hint]")
+    junk = stdio_update(h1, "ANSWER 3 junk")
+    junk.ch_state == "playing" and junk.ch_score == -30.I64 and junk.ch_lives == 3.U64 and Str.contains(stdio_view(junk), "ERR: too many words for answer")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "[Challenge]")
+    h1 = stdio_update(g0, "[Hint]")
+    junk = stdio_update(h1, "ANSWER 3 junk")
+    won_round = stdio_update(junk, "[3]")
+    won_round.ch_state == "round_won" and won_round.ch_score == 70.I64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "[Challenge]")
+    h1 = stdio_update(g0, "[Hint]")
+    junk = stdio_update(h1, "ANSWER 3 junk")
+    won_round = stdio_update(junk, "[3]")
+    round2 = stdio_update(won_round, "[Next]")
+    quit_junk = stdio_update(round2, "quit junk")
+    round2.ch_state == "playing" and round2.ch_round == 2.U64 and quit_junk.ch_state == "playing" and quit_junk.ch_round == 2.U64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "[Challenge]")
+    h1 = stdio_update(g0, "[Hint]")
+    junk = stdio_update(h1, "ANSWER 3 junk")
+    won_round = stdio_update(junk, "[3]")
+    round2 = stdio_update(won_round, "[Next]")
+    quit_junk = stdio_update(round2, "quit junk")
+    help_text = stdio_update(quit_junk, "Help")
+    empty = stdio_update(help_text, "")
+    Str.contains(stdio_view(help_text), "CHALLENGE COMMANDS:") and Str.contains(stdio_view(empty), "ERR: empty_command") and empty.ch_state == "playing"
+}
+
+expect {
+    w_help = update(init(0), 1, "Help")
+    w_start = update(init(0), 1, "[Challenge]")
+    w_hint = update(w_start, 1, "{\"kind\":\"hint\"}")
+    w_help.ch_state == "idle" and Str.contains(stdio_view(w_help), "COMMANDS:") and w_start.ch_state == "playing" and w_hint.ch_hints == 1.U64 and w_hint.ch_score == -30.I64
+}
+
+expect {
+    seeded = stdio_update(stdio_init(1), "challenge")
+    Str.contains(stdio_view(seeded), "1) todo")
+}
+
+expect {
+    seeded = stdio_update(stdio_init(1), "challenge")
+    seeded_restored = restore(snapshot(seeded))
+    seeded_restored.ch_seed == 1.U64
+}
+
+expect {
+    seeded = stdio_update(stdio_init(1), "challenge")
+    seeded_restored = restore(snapshot(seeded))
+    seeded_answer = stdio_update(seeded_restored, "answer 2")
+    seeded_answer.ch_state == "round_won" and seeded_answer.ch_score == 100.I64
+}
