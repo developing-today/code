@@ -42,9 +42,9 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 
 ## Architecture (8-file layout)
 
-- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - `game/main.roc` — pure package declaring `id-hash` and `id-rng`
-- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `RM1` snapshots, and 48 `expect` tests
+- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `wants = |_m| "{}"`, `RM1` snapshots, and 48 `expect` tests
 - `program/main.roc` — `roc-world` entrypoint
 - `web/main.roc` & `web/build.sh` — `roc-web-wasm` entrypoint and build script
 - `stdio/main.roc` — `roc-stdio` entrypoint (with `"records"` JSON toggle)

@@ -7,9 +7,9 @@
 
 ## 1. Motivation and Implicit Negotiation
 
-RFC 9769 updates NTPv4 (RFC 5905) by defining **interleaved client/server**, **interleaved symmetric**, and **interleaved broadcast** modes. In basic mode, a server must stamp the transmit timestamp before sending the packet (typically in user space), missing more accurate kernel/driver, MAC, or PHY hardware transmit timestamps that only become available *after* transmission.
+RFC 9769 updates NTPv4 (RFC 5905) by defining **interleaved client/server**, **interleaved symmetric**, and **interleaved broadcast** modes. In basic mode, a server must stamp the transmit timestamp before sending the packet (typically in user space), missing more accurate kernel/driver, MAC, or PHY hardware transmit timestamps that only become available _after_ transmission.
 
-Interleaved modes deliver the post-transmission timestamp of the *previous* packet in the *next* packet without altering the NTPv4 header format or introducing extension fields:
+Interleaved modes deliver the post-transmission timestamp of the _previous_ packet in the _next_ packet without altering the NTPv4 header format or introducing extension fields:
 
 - Negotiation is implicit via the `Origin` and `Transmit` timestamp fields.
 - Implementations supporting interleaved modes MUST also support basic mode.
@@ -23,9 +23,9 @@ Interleaved modes deliver the post-transmission timestamp of the *previous* pack
 - **Server State & Conditions**: Servers save pairs of local `(Rx, Tx)` timestamps (evicting old entries via a bounded queue; MAY separate by IP address but SHOULD NOT separate by UDP port per RFC 9109). A server MUST NOT respond in interleaved mode unless:
   1. The request's `Rx != Tx`, and
   2. The request's `Origin` matches a saved local `Rx` timestamp (which MUST NOT be reused after emitting an interleaved response).
-  Otherwise, the server MUST respond in basic mode (if it responds) while saving the new `(Rx, Tx)` pair for the next exchange.
+     Otherwise, the server MUST respond in basic mode (if it responds) while saving the new `(Rx, Tx)` pair for the next exchange.
 - **Modified Client Tests**:
-  1. **Duplicate check**: Compare *both* `Rx` and `Tx` timestamps so a valid interleaved response sharing a `Tx` timestamp with a preceding basic response is not dropped.
+  1. **Duplicate check**: Compare _both_ `Rx` and `Tx` timestamps so a valid interleaved response sharing a `Tx` timestamp with a preceding basic response is not dropped.
   2. **Bogus check**: Compare response `Origin` against both request `Tx` (basic mode) and request `Rx` (interleaved mode). Do NOT overwrite NTP state on invalid responses.
 - **Offset and Delay Timestamp Sets**:
   - **Set 1 (RECOMMENDED for delay-filtered clients)**: `T1 = prev_req_tx`, `T2 = prev_resp_rx`, `T3 = latest_resp_tx`, `T4 = prev_resp_rx_local`.

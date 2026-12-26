@@ -65,3 +65,15 @@ A throttle or ledger failure refuses the post _before_ any API call
 (exit 5) — never a silent fall-back to unthrottled filing. That is the
 phase-1 rule applied to pacing, and it is a deliberate availability
 coupling: if the ledger is down, fleet filing stops, loudly.
+
+## Scheduled CI
+
+The hermetic Python test suite (`pkgs/gh-fleet/content-throttle/test_content_throttle.py`)
+runs in GitHub Actions via `.github/workflows/gh-fleet-tests.yml` (inventoried in
+`doc/fleet-schedule-registry.md` Surface 4) daily at 07:47 UTC (`47 7 * * *`) and on
+`workflow_dispatch` with a 10-minute timeout on Python 3.12 (no `push` or `pull_request`
+triggers), alongside `pkgs/gh-fleet/content-ledger/test_content_ledger.py`,
+`pkgs/gh-fleet/test-gh-post-app-leg.py`, and `pkgs/gh-fleet/test-gh-post-runtime.py`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this
+schedule or entrypoint changes.

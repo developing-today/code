@@ -31,6 +31,7 @@ import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
+import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1428,6 +1429,15 @@ if (HAS_DOM) {
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
     button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
+    link(root,'System consoles','/try/system/wasm4/')
+    button(root,'Credits & Licenses',()=>{
+      const rootPanel=panel('Third-Party Credits & License Notices')
+      const mount=add(rootPanel,'div','')
+      mount.append(renderNoticesDom(buildRegistryFallbackNotices(),document))
+      void loadNotices('/try/platforms/notices/').then(entries=>{
+        if(mount.isConnected)mount.replaceChildren(renderNoticesDom(entries,document))
+      }).catch(()=>{})
+    })
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){

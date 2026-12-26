@@ -22,7 +22,7 @@ Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096
 
 ## Manifest & Adapters
 
-`app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+`app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 96 inline `expect` tests), and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
 

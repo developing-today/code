@@ -103,18 +103,19 @@ Emits a single compact JSON object containing:
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 55 inline `expect` checks in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/vaultbreak/game/main.roc
-roc check pkgs/id/apps/vaultbreak/program/main.roc
-roc check pkgs/id/apps/vaultbreak/web/main.roc
-roc check pkgs/id/apps/vaultbreak/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/vaultbreak/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app vaultbreak
 ```
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `version = "0.1.0"`, `route = "/vaultbreak"`)
+- **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `name = "Vaultbreak"`, `version = "0.1.0"`, `primary_genre = "stealth-puzzle"`, `genres = ["stealth-puzzle", "strategy", "cyberpunk"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/vaultbreak"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vaultbreak-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (55 `expect` checks via `roc test pkgs/id/apps/vaultbreak/game/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns `"{}"` with no host subscriptions or capability requests, `layout` delegates directly to `view`, and graph triples are emitted passively in `records` JSON)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (55 `expect` checks via `nix develop ./pkgs/id --command roc test pkgs/id/apps/vaultbreak/game/main.roc`)

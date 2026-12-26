@@ -141,14 +141,19 @@ for (let i = 0; i < 40; i++) {
 }
 
 // Masks and host counts.
+const usableOf = (q) => (q === 32 ? 1 : q === 31 ? 2 : 2 ** (32 - q) - 2);
 for (let p = 0; p <= 32; p++) {
   const lines = run(`mask ${ip4(maskOf(p))}`).lines;
   assert.equal(lines[0], `Prefix: /${p}`);
-  const usable = p === 32 ? 1 : p === 31 ? 2 : 2 ** (32 - p) - 2;
+  const usable = usableOf(p);
+  // The smallest block is the longest prefix that still holds the hosts:
+  // a /30 and a /31 both hold 2 (RFC 3021, see README), so 2 needs a /31.
+  let need = 0;
+  for (let q = 0; q <= 32; q++) if (usableOf(q) >= usable) need = q;
   const hosts = run(`hosts ${usable}`).lines[0];
   assert.equal(
     hosts,
-    `${group(usable)} ${usable === 1 ? "host needs" : "hosts need"} a /${p}`,
+    `${group(usable)} ${usable === 1 ? "host needs" : "hosts need"} a /${need}`,
   );
 }
 assert.equal(run("mask 255.0.255.0").ok, false);

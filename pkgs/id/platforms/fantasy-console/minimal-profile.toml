@@ -1,19 +1,21 @@
-# Minimal fixed-capability fantasy-console profile (IDEA-0453, issue #23024).
+# Minimal fixed-capability fantasy-console profile (IDEA-0453, issue #23024;
+# classified under #32083 as a cartridge-machine profile, not an ID/Roc app
+# execution platform).
 #
-# A profile is not a platform. A platform declaration (wasm4.toml,
-# chip8.toml) says what one console provides; this profile says the
-# smallest fixed bundle a cartridge may be written against and still
-# run on any console that satisfies it. It is the Track D stress test
-# named in the fantasy-console research supplement
+# A profile is not a machine declaration or an ID/Roc platform. A cartridge
+# machine declaration (wasm4.toml, chip8.toml) says what one console provides;
+# this profile says the smallest fixed bundle a cartridge may be written
+# against and still run on any console that satisfies it. It is the Track D
+# stress test named in the fantasy-console research supplement
 # (doc/2026-12-11T13-06-00Z_research_supplement-fantasy-consoles-fixed-capability-hosts/,
 # F21): Framebuffer + Gamepad + ToneSynth + SaveSlot + Step60Hz, with
 # whole-machine snapshots and zero ambient authority.
 #
 # check_declarations.py checks this file and checks which of the
-# declared platforms satisfy it: WASM-4 must, CHIP-8 must not (it has a
-# keypad and a beeper, not gamepads and a tone synth).
+# declared cartridge machines satisfy it: WASM-4 must, CHIP-8 must not (it has
+# a keypad and a beeper, not gamepads and a tone synth).
 #
-# Version and epoch are forward-only, as for platform declarations.
+# Version and epoch are forward-only, as for cartridge machine declarations.
 
 format_version = 1
 kind = "profile"
@@ -22,7 +24,7 @@ display_name = "Minimal fixed-capability fantasy console"
 version = 1
 epoch = 1
 
-# The five capabilities, in the platform declarations' vocabulary.
+# The five capabilities, in the cartridge machine declarations' vocabulary.
 # The issue's SaveSlot is storage.disk; Step60Hz is the [step] table
 # below, since a frame clock is a property of the display, not a
 # capability a cartridge calls. Nothing is optional: a cartridge
@@ -36,7 +38,7 @@ required = [
 ]
 optional = []
 
-# Upper bounds a satisfying platform must fit inside, so that a
+# Upper bounds a satisfying cartridge machine must fit inside, so that a
 # cartridge sized for the profile never meets a larger machine it
 # cannot use. Gamepads are a range: one is the floor, four the cap.
 [bounds]
@@ -58,14 +60,14 @@ wall_clock_visible = false
 # First-class state checkpoints (the Libretro retro_serialize /
 # retro_unserialize pair): the host can snapshot and restore the whole
 # machine between any two steps, which gives rewind and rollback
-# netplay for free. A satisfying platform's machine state (linear
+# netplay for free. A satisfying cartridge machine's state (linear
 # memory plus save storage) must fit in one snapshot.
 [snapshot]
 required = true
 granularity = "between-steps"
 max_bytes = 66560
 
-# Zero ambient authority: a satisfying platform may not require any
+# Zero ambient authority: a satisfying cartridge machine may not require any
 # capability in these families. The list is by prefix.
 [forbidden]
 capability_prefixes = [

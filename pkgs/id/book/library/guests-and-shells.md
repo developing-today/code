@@ -6,7 +6,7 @@ This chapter covers the two kinds of consumer that sit at the edge of the librar
 
 ## The shared platform package
 
-All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes nine pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line]`.
+All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes nine pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line]`; the companion platform-agnostic pure package `pkgs/id/examples/roc-world/package.roc` exposes 14 shared modules, adding `RocApart`, `RocList`, `RocNum`, `Viewer`, and `Pointer`.
 
 Every app provides the same eight functions (the `requires` block in `platform.roc`); an app with no use for one provides a stub:
 
@@ -144,3 +144,9 @@ The crate is transport-free by design: the frame builders and the fold are pure,
 Purpose (from its `Cargo.toml`): "Terminal (TUI) shell for id (more-shells v2 slice 2, #12818): the text-native world-session client on the F13.1 shell contract, capability statement recorded per decision D3". The design source is `doc/2026-11-23T03-17-14Z_design_more_shells_v2` §2.
 
 Public modules (11): `app`, `default_view`, `form`, `frames`, `keys`, `present`, `release`, `render`, `session`, `term`, `world_mux`. It uses `ratatui` 0.30.2 (`std`, `crossterm`) and pins its claimed contract subset in `capability-statement.json` (`CAPABILITY_STATEMENT_JSON`, verified by `tests/capability_statement.rs`). Features: `default = ["world-mux"]` (enables optional `anyhow`, `id-caps`, `id-core`, `id-worlds`, `iroh-blobs`, and `tokio` for multi-world multiplexing).
+
+### id-android-remote
+
+Purpose (from its `Cargo.toml`): "Iroh session bridge for the Android remote-drive proof of concept (#1831)". Built as `cdylib` and `rlib` depending directly on `id-core` and `id-worlds` (`default-features = false`) rather than the facade, with an optional `host-jni-check` feature (`jni`, `zeroize`) so Linux CI type-checks `android_jni.rs`.
+
+Public modules (13): `android_input`, `blobs`, `chat`, `directory` (`HostDirectory`, `ListedWorld`, `MAX_LISTED_WORLDS = 200`, `read_host_directory`, #32082), `documents`, `file_read` (`CLIENT_FILE_READ`, `FileReadProvider`, `MAX_FILE_READ_BYTES = 32_768`, #32203, #32204), `form`, `provider` (`CLIENT_NOTIFY`, `NotifyHint`, `HINTS_PER_MINUTE = 30`, `offer_frame`, #31582), `records`, `resume` (`SessionDropped`, `RESUME_BACKOFF`, `resume_with_backoff`, #31490), `share` (`ShareKind`, `SharedCapability`, `share_frame`, `shared_capability`, #32141, #32142), `styled`, and `text_input`, alongside negotiated cell-delta / binary MessagePack screen patches (`binary_patches`, #31815, #32057) and `capability-statement.json`.
