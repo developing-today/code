@@ -4,11 +4,10 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { Miniflare, Response as LocalResponse, convertV4MiniflareOptions } from "miniflare";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 const origin = "https://mcpx.security.cab";
 const resource = origin + "/mcp";
-const launchpad = "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json";
 const workerRoot = new URL("../", import.meta.url);
 const pmRoot = new URL("../../../../pm-stack/pm-service/", import.meta.url);
 const file = url => decodeURIComponent(url.pathname);
@@ -34,41 +33,53 @@ const [gatewayModules,pmModules] = await Promise.all([
   modules(new URL("src/index.ts",workerRoot)),
   modules(new URL("src/mcpx-private-entrypoint.ts",pmRoot)),
 ]);
-let catalogCalls = 0;
+const catalogFixture = `
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.hostname !== "id-launchpad.developing-today.workers.dev" ||
+        url.pathname !== "/try/player/catalog.json" || url.search ||
+        request.headers.has("authorization") || request.headers.has("cookie")) {
+      return new Response("Unexpected outbound request",{status:502});
+    }
+    const count = Number(await env.FIXTURE_CALLS.get("catalog") ?? "0");
+    await env.FIXTURE_CALLS.put("catalog",String(count+1));
+    return new Response(JSON.stringify([
+      {id:"maze-example",title:"Maze Example",description:"Test item",service:false},
+      {id:"other-maze",title:"Other Maze",description:"Second item",service:false},
+      {id:"private-maze",title:"Private Maze",description:"Never projected",service:false,private:true},
+    ]),{headers:{"content-type":"application/json"}});
+  }
+};
+`;
 const mf = new Miniflare(convertV4MiniflareOptions({
   host:"127.0.0.1", port:0,
   workers:[
     {
-      name:"gateway", compatibilityDate:"2026-12-08", modules:gatewayModules,
+      name:"gateway", compatibilityDate:"2025-09-15", modules:gatewayModules,
       kvNamespaces:["OAUTH_KV"],
       bindings:{ BRIDGE_BASE:"https://unavailable.invalid", MACHINE_BEARER:"pmat_invalid_legacy_candidate" },
       serviceBindings:{PM_MANAGED_AUTHORITY:{name:"pm-authority",entrypoint:"McpxPrivateAuthority"}},
-      outboundService(request) {
-        assert.equal(request.url, launchpad);
-        assert.equal(request.headers.get("authorization"),null);
-        assert.equal(request.headers.get("cookie"),null);
-        catalogCalls++;
-        return LocalResponse.json([
-          {id:"maze-example",title:"Maze Example",description:"Test item",service:false},
-          {id:"other-maze",title:"Other Maze",description:"Second item",service:false},
-          {id:"private-maze",title:"Private Maze",description:"Never projected",service:false,private:true},
-        ]);
-      },
+      outboundService:"catalog-fixture",
     },
     {
-      name:"pm-authority", compatibilityDate:"2026-12-08", modules:pmModules,
+      name:"pm-authority", compatibilityDate:"2025-09-15", modules:pmModules,
       d1Databases:["PM_AUTH_DB"],
       bindings:{
         PM_OAUTH_ISSUER:"https://accounts.google.com",PM_MCPX_MANAGEMENT:"enabled",PM_MCPX_AUTHORITY:"enabled",
         PM_MCPX_OWNER_ACCOUNT:"fixture-owner",PM_MCPX_OWNER_BINDING:"fixture-binding",PM_MCPX_OWNER_SUB:"fixture-google-sub",
       },
-      outboundService:() => new LocalResponse("External PM requests are not allowed in this test",{status:502}),
+      outboundService:"denied-fixture",
     },
+    { name:"catalog-fixture", compatibilityDate:"2025-09-15", modules:true, script:catalogFixture, kvNamespaces:["FIXTURE_CALLS"], outboundService:"denied-fixture" },
+    { name:"denied-fixture", compatibilityDate:"2025-09-15", modules:true, script:`export default {fetch(){return new Response(null,{status:502})}}` },
   ],
 }));
 
 try {
   await mf.ready;
+  const calls = await mf.getKVNamespace("FIXTURE_CALLS","catalog-fixture");
+  const catalogCalls = async () => Number(await calls.get("catalog") ?? 0);
   const db = await mf.getD1Database("PM_AUTH_DB","pm-authority");
   for (const name of ["0002_mcpx_clients.sql","0003_mcpx_access_tokens.sql"]) await migrate(db,name);
   const id = "mcpx_" + randomBytes(16).toString("hex");
@@ -107,13 +118,15 @@ try {
   assert.deepEqual(discovered.result.tools[0].inputSchema.properties,{});
   assert.equal((await rpc("tools/call",{name:"launchpad.catalog.search"})).status,403);
   assert.equal((await rpc("tools/call",{name:"find_apps",arguments:{limit:12}})).status,400);
-  assert.equal(catalogCalls,0);
+  assert.equal(await catalogCalls(),0);
   const called = await rpc("tools/call",{name:"find_apps"});
   assert.equal(called.status,200);
-  const result = JSON.parse((await called.json()).result.content[0].text);
+  const payload = (await called.json()).result;
+  assert.ok(!payload.isError, "Provider returned " + payload.content[0].text + "; fixture calls=" + await catalogCalls());
+  const result = JSON.parse(payload.content[0].text);
   assert.equal(result.length,1);
   assert.equal(result[0].id,"maze-example");
-  assert.equal(catalogCalls,1);
+  assert.equal(await catalogCalls(),1);
 
   const audit = (await db.prepare("SELECT kind,alias,outcome FROM pm_mcpx_client_audit ORDER BY seq").all()).results;
   assert.deepEqual(audit,[
@@ -130,7 +143,7 @@ try {
   assert.equal((await rpc("tools/call",{name:"find_apps"})).status,401);
   assert.equal((await rpc("tools/list",{},"pmat_invalid_legacy_candidate")).status,401);
   assert.equal((await postToken(resource)).status,401);
-  assert.equal(catalogCalls,1);
+  assert.equal(await catalogCalls(),1);
   console.log("MCPX_PM_NAMED_BINDING_INTEGRATION_OK");
 } finally {
   await mf.dispose();
