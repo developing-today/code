@@ -631,7 +631,7 @@ expect {
 ## solving set), so the budget is what ends the game.
 expect List.all(RocList.range(0, 8), |s| {
     g = init(s)
-    cell = if g.solution == [0] { 1 } else { 0 }
+    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
     move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
     spent = play(g, List.repeat(move, budget(g)))
     budget(g) == g.par + 6 and lost(spent) and !spent.won and spent.moves == budget(g)
@@ -651,7 +651,7 @@ expect List.all(RocList.range(0, 8), |s| {
     g = init(s)
     clean = play(g, solving_moves(g))
     hinted = play(g, List.concat(["hint"], solving_moves(g)))
-    cell = if g.solution == [0] { 1 } else { 0 }
+    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
     move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
     wasted = play(g, List.concat(List.repeat(move, 4), solving_moves(g)))
     near = play(g, List.repeat(move, budget(g) - 3))
