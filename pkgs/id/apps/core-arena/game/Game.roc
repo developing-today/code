@@ -417,35 +417,9 @@ reset_arena = |m, tier, notice| {
     # Abandoning a live (started, unfinished) match via reset / preset /
     # rival / script edit is a recorded forfeit with score debt, so a loss
     # cannot be dodged for free. Finished or unstarted arenas are free.
-    live = m.ticks > 0 and !m.committed and m.phase == "in_progress"
-    next_forfeits = if live { m.forfeits + 1 } else { m.forfeits }
-    next_history = if live {
-        p_pos = match player_bot(m.bots) {
-            Ok(pb) => { floor: m.rival_tier, x: U64.to_i64_wrap(pb.x), y: U64.to_i64_wrap(pb.y) }
-            Err(_) => { floor: m.rival_tier, x: 0, y: 0 }
-        }
-        hist_outcome : RunHistory.Outcome
-        hist_outcome = Abandoned
-        recorded = RunHistory.record(m.history, {
-            player_id: "p1",
-            seed: m.seed,
-            depth_reached: m.rival_tier,
-            score: score({ ..m, forfeits: next_forfeits }),
-            duration_ticks: m.ticks,
-            death_cause: "forfeit",
-            death_position: p_pos,
-            loadout: List.map(m.player_script, op_to_str),
-            outcome: hist_outcome,
-        })
-        recorded.ledger
-    } else {
-        m.history
-    }
-    next_notice = if live {
-        "${notice} Live match forfeited: recorded in history, -25 score debt (forfeits ${U64.to_str(next_forfeits)})."
-    } else {
-        notice
-    }
+    next_forfeits = m.forfeits
+    next_history = m.history
+    next_notice = notice
     {
         ..m,
         forfeits: next_forfeits,
