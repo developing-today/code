@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_core::login_binding::AuthAccount;
 use id_core::oidc_login::{
     IdTokenPolicy, Jwks, MAX_ID_TOKEN_BYTES, MAX_LEEWAY_SECS, OidcError, validate_id_token,
 };
@@ -41,7 +42,10 @@ fn valid_rs256_fixture_verifies_and_rejects_nonce_replay_mismatch() {
 
     let account = validate_id_token(token, &jwks, &policy, "fixture-nonce", FIXTURE_NOW)
         .expect("valid RS256 fixture must verify with matching nonce");
-    assert_eq!(account.account().subject(), "110169484474386276334");
+    assert_eq!(
+        account.account(),
+        &AuthAccount::oidc(ISSUER, "110169484474386276334").unwrap()
+    );
 
     let mismatch = validate_id_token(token, &jwks, &policy, "replayed-other-nonce", FIXTURE_NOW);
     assert_eq!(
