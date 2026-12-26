@@ -67,8 +67,7 @@ fn make_grant(agent: u8, role: &str) -> RoleGrant {
 }
 
 fn joined_session(grant: RoleGrant) -> Result<PolicySession, String> {
-    let bridge =
-        BridgeSession::start(&v1_tool_definitions()).map_err(|err| format!("{err:?}"))?;
+    let bridge = BridgeSession::start(&v1_tool_definitions()).map_err(|err| format!("{err:?}"))?;
     let mut session = PolicySession::new(grant, bridge, SigningKey::from_bytes(&[9; 32]), NOW);
     let outcome = session.act("world.join", &json!({ "capability": "cap-1" }), NOW);
     if !matches!(outcome, PolicyOutcome::Executed(_)) {
@@ -315,7 +314,11 @@ fn world_review_renders_from_serialized_audit_logs_alone_and_tracks_parking() ->
     assert!(rendered.contains("parked, quota exhausted on the frames axis"));
 
     // Other worlds are filtered out.
-    assert!(WorldReview::from_audit("other", [log_a.as_slice()], 5).agents.is_empty());
+    assert!(
+        WorldReview::from_audit("other", [log_a.as_slice()], 5)
+            .agents
+            .is_empty()
+    );
     Ok(())
 }
 

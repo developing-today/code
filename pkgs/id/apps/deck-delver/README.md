@@ -120,26 +120,6 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 | `X`             | Boss     | Floor 8 multi-phase boss (_Cinder Sovereign_ / _Iron Warden_)     |
 | `*` / `v` / `>` | Marker   | Current node / visited / selectable next floor branch             |
 
-## Verified Seed-0 Run
-
-Input sequence against `roc pkgs/id/apps/deck-delver/stdio/main.roc`:
-
-```text
-play 4
-play 1
-play 1
-end
-play 4
-play 4
-records
-```
-
-Verified outcome:
-
-- Floor 1 opens against **Cinder Cultist** (32/32 HP, Intent `BUFF +2`), with `HP 72/72`, `BLK 6`, `85G`, `Pts 299`.
-- Turn 1: `Quick Jab` (4 dmg, `+1 Combo` → `x1.20`) + `Strike` (6 dmg) + `Strike` (6 dmg) drops the cultist to `16/32 HP`.
-- Turn 2: Two `Strike` cards scaled by `x1.20` defeat the cultist with `72/72 HP` remaining, mint `+31G` (`116G`, `conserved:true`), score `370`, and offer draft choices: `Flurry`, `Focus`, `Cinder Veil`.
-
 ## Verification
 
 ```bash

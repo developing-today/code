@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9680 -- Antitrust Guidelines for IETF Participants
 
 - **Batch / Track / Cells**: `21513-b671` / Track I / `I886-I888`
-- **Primary Source**: IETF RFC 9680, *Antitrust Guidelines for IETF Participants* (https://www.rfc-editor.org/info/rfc9680/)
+- **Primary Source**: IETF RFC 9680, _Antitrust Guidelines for IETF Participants_ (https://www.rfc-editor.org/info/rfc9680/)
 - **Metadata**: Informational | October 2024 | Authors: J. Halpern, Ed. (Ericsson), J. Daley (IETF Administration LLC) | Individual Submission (IETF Stream) | DOI: `10.17487/RFC9680`
 - **Issue References**: Refs #21513, Refs #18437, Refs #20785
 
@@ -13,13 +13,13 @@ RFC 9680 provides educational guidance for IETF participants on antitrust (US te
 
 RFC 9680 identifies two overlapping institutional concerns: preventing official IETF representatives from creating direct liability for the IETF, and preventing the IETF from serving as a forum for anticompetitive conduct that causes reputational harm. Existing IETF governance mitigates these risks through five mandatory frameworks:
 
-| Policy / BCP | Core Compliance Safeguard |
-| --- | --- |
-| BCP 9 (RFC 2026 et al.) | Fair, open, objective Internet Standards Process with documented procedural rules and an appeals mechanism. |
-| BCP 25 (RFC 2418 et al.) | Open and fair working group participation, thorough evaluation of technical alternatives, and consensus-based decisions. |
+| Policy / BCP                           | Core Compliance Safeguard                                                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| BCP 9 (RFC 2026 et al.)                | Fair, open, objective Internet Standards Process with documented procedural rules and an appeals mechanism.                           |
+| BCP 25 (RFC 2418 et al.)               | Open and fair working group participation, thorough evaluation of technical alternatives, and consensus-based decisions.              |
 | BCP 54 (RFC 7154) & IETF LLC Statement | Individual-capacity participation: engineers act for the best solution for the whole Internet rather than as company representatives. |
-| BCP 78 (RFC 5378) & BCP 79 (RFC 8179) | Transparent copyright and IPR disclosure frameworks balancing public benefit with legitimate rights. |
-| Conflict of Interest Policies | IESG, IAB, and IETF LLC conflict-of-interest rules applied to leadership and administrative decisions. |
+| BCP 78 (RFC 5378) & BCP 79 (RFC 8179)  | Transparent copyright and IPR disclosure frameworks balancing public benefit with legitimate rights.                                  |
+| Conflict of Interest Policies          | IESG, IAB, and IETF LLC conflict-of-interest rules applied to leadership and administrative decisions.                                |
 
 ## 3. Prohibited / Inappropriate Discussion Topics (Section 4.1)
 

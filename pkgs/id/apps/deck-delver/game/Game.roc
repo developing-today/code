@@ -39,7 +39,7 @@ Model : {
     strength : U64, focus : U64, thorns : U64, barricade : U64,
     player_burn : U64, player_vuln : U64, player_weak : U64,
     attacks_this_turn : U64, cards_this_combat : U64, cards_this_turn : U64,
-    hints_used : U64, undos_used : U64,
+    hints_used : U64, undos_used : U64, assist_debt : U64,
     deck : List(Card), draw : List(Card), hand : List(Card), discard : List(Card), exhaust : List(Card),
     relics : List(RelicId), map_nodes : List(MapNode), enemies : List(Enemy),
     reward_cards : List(Card), reward_gold : U64, reward_relic : RewardRelic,
@@ -1148,15 +1148,34 @@ upgrade_first_card = |deck| (List.fold(deck, { done: Bool.False, items: [] }, |a
 base_score : Model -> U64
 base_score = |m| {
     gross = (if m.screen == Won { 250 } else { 0 }) + m.floor * 40 + m.kills * 25 + player_gold(m) + m.best_combo * 15 + List.len(m.relics) * 30 + m.health.hp * 2
-    sat_sub(gross, m.hints_used * 10 + m.undos_used * 15)
+    sat_sub(gross, m.hints_used * 10 + m.undos_used * 15 + m.assist_debt)
 }
 
 score_breakdown : Model -> Str
 score_breakdown = |m|
-    "Score ${score(m).to_str()} = floor ${m.floor.to_str()}x40 + kills ${m.kills.to_str()}x25 + gold ${player_gold(m).to_str()} + best combo ${m.best_combo.to_str()}x15 + relics ${List.len(m.relics).to_str()}x30 + HP ${m.health.hp.to_str()}x2${if m.screen == Won { " + win 250" } else { "" }} - hints ${m.hints_used.to_str()}x10 - undos ${m.undos_used.to_str()}x15 (ascension multiplier applied)"
+    "Score ${score(m).to_str()} = floor ${m.floor.to_str()}x40 + kills ${m.kills.to_str()}x25 + gold ${player_gold(m).to_str()} + best combo ${m.best_combo.to_str()}x15 + relics ${List.len(m.relics).to_str()}x30 + HP ${m.health.hp.to_str()}x2${if m.screen == Won { " + win 250" } else { "" }} - hints ${m.hints_used.to_str()}x10 - undos ${m.undos_used.to_str()}x15 - carried assist debt ${m.assist_debt.to_str()} (ascension multiplier applied)"
 
 score : Model -> U64
 score = |m| match Progression.apply_score_multiplier(base_score(m), m.ascension) { Ok(s) => s, Err(_) => base_score(m) }
+
+# S-F grade. B or better requires actually winning; a deep loss caps at C,
+# an early loss is an F. In-run grades are projections of the same scale.
+grade_letter : Model -> Str
+grade_letter = |m| {
+    s = score(m)
+    if m.screen == Won {
+        if s >= 1300 { "S" } else if s >= 1050 { "A" } else if s >= 800 { "B" }
+        else if s >= 550 { "C" } else { "D" }
+    } else if s >= 550 { "C" } else if s >= 300 { "D" } else { "F" }
+}
+
+max_assist_debt : U64
+max_assist_debt = 150
+
+# Hint/undo cost owed by finished/abandoned runs. Carried into the next run
+# (capped) so reset/rematch/next/quit cannot farm fresh free hints/undos.
+carried_debt : Model -> U64
+carried_debt = |m| RocNum.min_u64(max_assist_debt, m.assist_debt + m.hints_used * 10 + m.undos_used * 15)
 
 record_run_outcome : Model, RunHistory.Outcome, Str -> Model
 record_run_outcome = |m, outcome, cause| {
@@ -1194,7 +1213,7 @@ init_with_state = |raw_seed, ascension, history, profile| {
         strength: 0, focus: 0, thorns: 0, barricade: 0,
         player_burn: 0, player_vuln: 0, player_weak: 0,
         attacks_this_turn: 0, cards_this_combat: 0, cards_this_turn: 0,
-        hints_used: 0, undos_used: 0,
+        hints_used: 0, undos_used: 0, assist_debt: 0,
         deck: starter_deck, draw: [], hand: [], discard: [], exhaust: [],
         relics: [IronBuckle], map_nodes: map_res.nodes, enemies: [],
         reward_cards: [], reward_gold: 0, reward_relic: NoRelic,
@@ -1218,8 +1237,9 @@ apart = |m, step| RocApart.run(m.floor == 1, m, step)
 push_cmd : Model, Str -> Model
 push_cmd = |m, raw| { ..m, cmd_log: List.append(m.cmd_log, raw) }
 
+# Every rejection is a loud ERROR and changes nothing but the log line.
 notice : Model, Str -> Model
-notice = |m, msg| { ..m, log_line: msg }
+notice = |m, msg| { ..m, log_line: "ERROR: ${msg}" }
 
 lower_byte_dd : U8 -> U8
 lower_byte_dd = |b| if b >= 65 and b <= 90 { b + 32 } else if b == 9 { 32 } else { b }
@@ -1236,12 +1256,12 @@ normalize_cmd = |raw| {
 
 valid_commands : Model -> Str
 valid_commands = |m| match m.screen {
-    Combat => "play N [enemy], end, hint, undo, deck, relics, map, help"
-    Reward => "pick N, skip, hint, undo, deck, map, help"
-    MapChoice => if m.floor + 1 >= max_floor { "go 1, hint, undo, map, help" } else { "go 1, go 2, hint, undo, map, help" }
-    ShopView => "buy card N, buy relic N, remove N, leave, hint, undo, deck, help"
-    CampfireView => "rest, smith N, leave, hint, undo, deck, help"
-    EventView => "event 1, event 2, leave, hint, undo, help"
+    Combat => "play N [enemy], end, hint, undo, quit, deck, relics, map, help"
+    Reward => "pick N, skip, hint, undo, quit, deck, map, help"
+    MapChoice => if m.floor + 1 >= max_floor { "go 1, hint, undo, quit, map, help" } else { "go 1, go 2, hint, undo, quit, map, help" }
+    ShopView => "buy card N, buy relic N, remove N, leave, hint, undo, quit, deck, help"
+    CampfireView => "rest, smith N, leave, hint, undo, quit, deck, help"
+    EventView => "event 1, event 2, leave, hint, undo, quit, help"
     Won | Lost => "next, rematch, reset, deck, map, help"
 }
 
@@ -1456,28 +1476,41 @@ incoming_damage = |m|
             }
         })
 
-danger_line : Model -> Str
-danger_line = |m| {
-    if m.screen != Combat {
-        ""
-    } else {
+danger_text : Model -> Str
+danger_text = |m| match m.screen {
+    Combat => {
         incoming = incoming_damage(m)
         burn_note = if m.player_burn > 0 { " Your Burn ${m.player_burn.to_str()} also ticks at end of turn." } else { "" }
         if incoming == 0 {
-            "\nDANGER: no attack telegraphed this turn.${burn_note}"
+            "DANGER: no attack telegraphed this turn.${burn_note}"
         } else if incoming >= m.health.hp + m.health.shield {
-            "\nDANGER: ${incoming.to_str()} incoming kills you (HP+block ${(m.health.hp + m.health.shield).to_str()}) - gain block or kill an attacker before end.${burn_note}"
+            "DANGER: ${incoming.to_str()} incoming kills you (HP+block ${(m.health.hp + m.health.shield).to_str()}) - gain block or kill an attacker before end.${burn_note}"
         } else if incoming > m.health.shield {
-            "\nDANGER: incoming ${incoming.to_str()} vs block ${m.health.shield.to_str()}: ${(incoming - m.health.shield).to_str()} HP at risk.${burn_note}"
+            "DANGER: incoming ${incoming.to_str()} vs block ${m.health.shield.to_str()}: ${(incoming - m.health.shield).to_str()} HP at risk.${burn_note}"
         } else {
-            "\nDANGER: incoming ${incoming.to_str()} fully blocked by ${m.health.shield.to_str()} block.${burn_note}"
+            "DANGER: incoming ${incoming.to_str()} fully blocked by ${m.health.shield.to_str()} block.${burn_note}"
         }
     }
+    EventView => "DANGER: event 1 costs are listed below and can kill at ${m.health.hp.to_str()} HP; event 2 and leave are safe."
+    Won => "DANGER: none - run won and recorded."
+    Lost => "DANGER: run over - recorded loss. next, rematch, or reset."
+    _ => "DANGER: no enemy acting now (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}); the next combat telegraphs its attacks before they land."
 }
+
+danger_line : Model -> Str
+danger_line = |m| if m.screen == Combat { "\n${danger_text(m)}" } else { "" }
 
 goal_line : Model -> Str
 goal_line = |m|
-    "GOAL: climb to Floor ${max_floor.to_str()} and defeat the boss. Floor ${m.floor.to_str()}/${max_floor.to_str()}, ascension ${m.ascension.to_str()}, score ${score(m).to_str()}. Hints ${m.hints_used.to_str()}/${max_hints.to_str()} (-10 pts), undos ${m.undos_used.to_str()}/${max_undos.to_str()} (-15 pts)."
+    "GOAL: climb to Floor ${max_floor.to_str()} and defeat the boss. Floor ${m.floor.to_str()}/${max_floor.to_str()}, ascension ${m.ascension.to_str()}. quit forfeits as a recorded loss."
+
+score_line : Model -> Str
+score_line = |m|
+    "SCORE: ${score(m).to_str()} pts. Hints ${m.hints_used.to_str()}/${max_hints.to_str()} (-10 each), undos ${m.undos_used.to_str()}/${max_undos.to_str()} (-15 each), carried assist debt ${m.assist_debt.to_str()} pts (survives reset/quit/next/restore, capped ${max_assist_debt.to_str()})."
+
+grade_line : Model -> Str
+grade_line = |m|
+    "GRADE: ${grade_letter(m)}${if m.screen == Won or m.screen == Lost { " (final)" } else { " (projected; B/A/S require winning, a loss caps at C)" }}."
 
 # First affordable card in hand, as a 1-based index (0 = none).
 first_affordable : Model -> U64
@@ -1546,7 +1579,7 @@ hint_line = |m| match m.screen {
 hint_command : Model -> Model
 hint_command = |m| {
     if m.screen == Won or m.screen == Lost {
-        notice(m, "Hint: ${hint_line(m)}")
+        notice(m, "Run over - no free hints after a recorded result. Try: ${valid_commands(m)}.")
     } else if m.hints_used >= max_hints {
         notice(m, "No hints left (${max_hints.to_str()} per run). Try: ${valid_commands(m)}.")
     } else {
@@ -1579,7 +1612,7 @@ undo_command = |m| {
         } else {
             start = init_with_state(m.seed, m.ascension, m.history, m.profile)
             replayed = List.fold(res.kept, start, |acc, c| apply_command(acc, c))
-            { ..replayed, cmd_log: List.append(res.kept, "undo-used"), undos_used: m.undos_used + 1, log_line: "Undid last command (${(m.undos_used + 1).to_str()}/${max_undos.to_str()} undos, -15 pts each)." }
+            { ..replayed, assist_debt: m.assist_debt, cmd_log: List.append(res.kept, "undo-used"), undos_used: m.undos_used + 1, log_line: "Undid last command (${(m.undos_used + 1).to_str()}/${max_undos.to_str()} undos, -15 pts each)." }
         }
     }
 }
@@ -1597,7 +1630,8 @@ restart_run = |m, seed, asc, msg| {
     base = if m.screen == Won or m.screen == Lost or !run_progressed(m) { m }
         else { record_run_outcome(m, Failed, "Abandoned") }
     fresh = init_with_state(seed, asc, base.history, base.profile)
-    { ..fresh, log_line: msg }
+    debt = carried_debt(m)
+    { ..fresh, assist_debt: debt, log_line: if debt > 0 { "${msg} Carried assist debt ${debt.to_str()} pts." } else { msg } }
 }
 
 next_command : Model -> Model
@@ -1638,6 +1672,13 @@ apply_command = |m, raw_input| {
             }
         } else if cmd == "next" {
             if !no_args { usage_notice(m, "next") } else { next_command(m) }
+        } else if cmd == "quit" or cmd == "forfeit" {
+            if !no_args { usage_notice(m, "quit") }
+            else if m.screen == Won or m.screen == Lost {
+                notice(m, "Run already recorded. Try: ${valid_commands(m)}.")
+            } else {
+                record_run_outcome({ ..m, screen: Lost, overlay: NoOverlay, log_line: "Quit: run forfeited and recorded as a loss on Floor ${m.floor.to_str()}. Hint/undo debt carries into the next run; try next, rematch, or reset." }, Failed, "Quit")
+            }
         } else if cmd == "deck" or cmd == "relics" or cmd == "map" or cmd == "help" or cmd == "status" {
             if !no_args { usage_notice(m, cmd) }
             else if cmd == "deck" { { ..m, overlay: if m.overlay == DeckView { NoOverlay } else { DeckView } } }
@@ -1661,7 +1702,9 @@ apply_command = |m, raw_input| {
         } else if cmd == "ascend" {
             match arg2 {
                 Ok(_) => usage_notice(m, "ascend N")
-                Err(_) => if m.floor != 1 or run_progressed(m) {
+                Err(_) => if m.hints_used > 0 or m.undos_used > 0 {
+                    notice(m, "ascend cannot erase hint/undo debt already spent this run. Reset first (debt carries over), then ascend.")
+                } else if m.floor != 1 or run_progressed(m) {
                     notice(m, "ascend only works before the first card/end on Floor 1 (now ascension ${m.ascension.to_str()}). Reset first to change it.")
                 } else {
                     match arg1 {
@@ -1698,7 +1741,7 @@ buy_shop_card = |m, one_idx, raw| {
             Ok(item) => if item.sold { notice(m, "${card_name(item.card)} is already sold. Pick another card or leave.") }
                 else {
                     match pay_merchant(m, item.price, "buy ${card_name(item.card)}") {
-                        Err(_) => { ..m, log_line: "Not enough gold (${item.price.to_str()}G needed)." }
+                        Err(_) => notice(m, "Not enough gold (${item.price.to_str()}G needed). Nothing bought.")
                         Ok(paid) => push_cmd({ ..paid, shop_cards: list_replace_at(paid.shop_cards, idx, { ..item, sold: Bool.True }), deck: List.append(paid.deck, item.card), log_line: "Bought ${card_name(item.card)} for ${item.price.to_str()}G." }, raw)
                     }
                 }
@@ -1718,7 +1761,7 @@ buy_shop_relic = |m, one_idx, raw| {
                 else if has_relic(m, item.relic) { notice(m, "You already own ${relic_name(item.relic)} - not charged.") }
                 else {
                     match pay_merchant(m, item.price, "buy ${relic_name(item.relic)}") {
-                        Err(_) => { ..m, log_line: "Not enough gold (${item.price.to_str()}G needed)." }
+                        Err(_) => notice(m, "Not enough gold (${item.price.to_str()}G needed). Nothing bought.")
                         Ok(paid) => push_cmd(add_relic({ ..paid, shop_relics: list_replace_at(paid.shop_relics, idx, { ..item, sold: Bool.True }), log_line: "Bought ${relic_name(item.relic)}!" }, item.relic), raw)
                     }
                 }
@@ -1738,7 +1781,7 @@ remove_deck_card = |m, one_idx, raw| {
         match removed.item {
             Err(_) => notice(m, "No deck card ${one_idx.to_str()}. Nothing removed.")
             Ok(card) => match burn_gold(m, cost, "remove ${card_name(card)}") {
-                Err(_) => { ..m, log_line: "Not enough gold (${cost.to_str()}G to remove)." }
+                Err(_) => notice(m, "Not enough gold (${cost.to_str()}G to remove). Nothing removed.")
                 Ok(paid) => push_cmd({ ..paid, deck: removed.rest, removals_used: paid.removals_used + 1, log_line: "Removed ${card_name(card)} for ${cost.to_str()}G." }, raw)
             }
         }
@@ -1828,36 +1871,36 @@ buttons_line = |m| {
                             List.append(acc, "play ${(i + 1).to_str()}")
                         }
                     } else { acc })
-                List.concat(plays, List.concat(["end"], List.concat(hint_btn, List.concat(undo_btn, ["help"]))))
+                List.concat(plays, List.concat(["end"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))))
             }
             Reward => List.concat(
                 List.map_with_index(m.reward_cards, |_c, i| "pick ${(i + 1).to_str()}"),
-                List.concat(["skip"], List.concat(hint_btn, List.concat(undo_btn, ["help"]))),
+                List.concat(["skip"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))),
             )
             MapChoice => {
                 lanes = if m.floor + 1 >= max_floor { ["go 1"] } else { ["go 1", "go 2"] }
-                List.concat(lanes, List.concat(hint_btn, List.concat(undo_btn, ["help"])))
+                List.concat(lanes, List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))
             }
             ShopView => {
                 card_btns = List.fold_with_index(m.shop_cards, [], |acc, item, i|
-                    if item.sold { acc } else { List.append(acc, "buy card ${(i + 1).to_str()}") })
+                    if item.sold or player_gold(m) < item.price { acc } else { List.append(acc, "buy card ${(i + 1).to_str()}") })
                 relic_btns = List.fold_with_index(m.shop_relics, [], |acc, item, i|
-                    if item.sold or has_relic(m, item.relic) { acc } else { List.append(acc, "buy relic ${(i + 1).to_str()}") })
-                remove_btns = if List.len(m.deck) > 5 {
+                    if item.sold or has_relic(m, item.relic) or player_gold(m) < item.price { acc } else { List.append(acc, "buy relic ${(i + 1).to_str()}") })
+                remove_btns = if List.len(m.deck) > 5 and player_gold(m) >= remove_cost(m) {
                     List.map_with_index(m.deck, |_c, i| "remove ${(i + 1).to_str()}")
                 } else { [] }
-                List.concat(card_btns, List.concat(relic_btns, List.concat(remove_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["help"]))))))
+                List.concat(card_btns, List.concat(relic_btns, List.concat(remove_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))))))
             }
             CampfireView => {
                 rest_btn = if m.health.hp < m.health.max_hp { ["rest"] } else { [] }
                 smith_btns = List.fold_with_index(m.deck, [], |acc, card, i|
                     if card.upgraded { acc } else { List.append(acc, "smith ${(i + 1).to_str()}") })
-                List.concat(rest_btn, List.concat(smith_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["help"])))))
+                List.concat(rest_btn, List.concat(smith_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))))
             }
-            EventView => List.concat(["event 1", "event 2", "leave"], List.concat(hint_btn, List.concat(undo_btn, ["help"])))
+            EventView => List.concat(["event 1", "event 2", "leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))
             Won | Lost => ["next", "rematch", "reset", "help", "deck", "map"]
         }
-        _ => ["status", "deck", "relics", "map", "help"]
+        _ => if m.screen == Won or m.screen == Lost { ["status", "deck", "relics", "map", "help"] } else { ["status", "deck", "relics", "map", "quit", "help"] }
     }
     "Buttons: [${Str.join_with(labels, ", ")}]"
 }
@@ -1867,12 +1910,12 @@ view_body = |m| match m.overlay {
     DeckView => "=== DECK (${List.len(m.deck).to_str()} cards; numbers are deck numbers for smith/remove) ===\n${render_cards(m.deck, "\n")}\n${buttons_line(m)}\n> status returns"
     RelicView => "=== RELICS (${List.len(m.relics).to_str()}) ===\n${Str.join_with(List.map(m.relics, |r| "  * ${relic_name(r)}: ${relic_desc(r)}"), "\n")}\n${buttons_line(m)}\n> status returns"
     MapView => "${render_map(m)}\n${buttons_line(m)}\n> status returns"
-    HelpView => "GOAL: climb 8 floors, defeat the Floor 8 boss. Commands are case-insensitive; buttons type the same commands.\nCombat: play N [enemy] (bare N also plays), end. Reward: pick N, skip. Map: go 1, go 2 (boss floor is go 1 only).\nShop: buy card N, buy relic N, remove N, leave. Campfire: rest, smith N, leave. Event: event 1, event 2, leave.\nAnywhere: deck, relics, map, help, status, hint (${max_hints.to_str()}/run, -10 pts), undo (${max_undos.to_str()}/run, -15 pts, not after a recorded win/loss).\nSetup: ascend N before the first card/end. reset/rematch: same seed+ascension, history kept (abandoning mid-run records a loss). next: after a win, ascension +1; after a loss, new seed.\nMax ${max_cards_per_turn.to_str()} cards per turn. Combo damage caps at x2.00.\n${buttons_line(m)}\n> status returns"
+    HelpView => "GOAL: climb 8 floors, defeat the Floor 8 boss. Commands are case-insensitive; buttons type the same commands.\nCombat: play N [enemy] (bare N also plays), end. Reward: pick N, skip. Map: go 1, go 2 (boss floor is go 1 only).\nShop: buy card N, buy relic N, remove N, leave. Campfire: rest, smith N, leave. Event: event 1, event 2, leave.\nAnywhere: deck, relics, map, help, status, hint (${max_hints.to_str()}/run, -10 pts), undo (${max_undos.to_str()}/run, -15 pts, not after a recorded win/loss), quit (forfeit, recorded loss). Hint/undo debt carries across reset/quit/next/restore (cap ${max_assist_debt.to_str()} pts). Grades: S/A/B need a win, a loss caps at C, early loss is F.\nSetup: ascend N before the first card/end. reset/rematch: same seed+ascension, history kept (abandoning mid-run records a loss). next: after a win, ascension +1; after a loss, new seed.\nMax ${max_cards_per_turn.to_str()} cards per turn. Combo damage caps at x2.00.\n${buttons_line(m)}\n> status returns"
     NoOverlay => match m.screen {
         Combat => {
             ps = "Turn ${m.turn.to_str()}  Energy ${m.energy.to_str()}/${m.max_energy.to_str()}  Combo ${m.combo.to_str()} (${format_mult(m.combo)})  Cards ${m.cards_this_turn.to_str()}/${max_cards_per_turn.to_str()}  Draw ${List.len(m.draw).to_str()}  Disc ${List.len(m.discard).to_str()}  Exh ${List.len(m.exhaust).to_str()}"
             hand_s = if List.is_empty(m.hand) { "  (empty hand - end the turn)" } else { render_cards(m.hand, "\n") }
-            "Enemies:\n${render_enemies(m)}${danger_line(m)}\n${ps}\nHand:\n${hand_s}\n${buttons_line(m)}\n> play <card#> [enemy#] | end | hint | undo | deck | relics | map | help"
+            "Enemies:\n${render_enemies(m)}\n${ps}\nHand:\n${hand_s}\n${buttons_line(m)}\n> play <card#> [enemy#] | end | hint | undo | deck | relics | map | help"
         }
         Reward => "=== REWARD (+${m.reward_gold.to_str()}G) ===\n${render_cards(m.reward_cards, "\n")}\n${buttons_line(m)}\n> pick 1-${List.len(m.reward_cards).to_str()} | skip"
         MapChoice => "${render_map(m)}\n${buttons_line(m)}\n> ${if m.floor + 1 >= max_floor { "go 1 (boss)" } else { "go 1 | go 2" }}"
@@ -1882,7 +1925,7 @@ view_body = |m| match m.overlay {
             "=== MERCHANT (you have ${player_gold(m).to_str()}G) ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\nYour deck:\n${render_cards(m.deck, "\n")}\n${buttons_line(m)}\n> buy card N | buy relic N | remove N | leave"
         }
         CampfireView => "=== CAMPFIRE (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${buttons_line(m)}\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
-        EventView => "=== EVENT: ${event_title(m.event_id)} (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${event_choices(m.event_id)}\nDANGER: event 1 costs are listed above and can kill at low HP; event 2 and leave are safe.\n${buttons_line(m)}\n> event 1 | event 2 | leave"
+        EventView => "=== EVENT: ${event_title(m.event_id)} (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${event_choices(m.event_id)}\n${buttons_line(m)}\n> event 1 | event 2 | leave"
         Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (ascension ${RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()}, new seed) | rematch (same seed) | reset"
         Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}/${max_floor.to_str()}. Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (new seed, ascension ${m.ascension.to_str()}) | rematch (same seed) | reset"
     }
@@ -1890,7 +1933,7 @@ view_body = |m| match m.overlay {
 
 view : Model -> Str
 view = |m| {
-    raw = "DECK DELVER  Floor ${m.floor.to_str()}/${max_floor.to_str()}  Asc ${m.ascension.to_str()}  HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  BLK ${m.health.shield.to_str()}  ${player_gold(m).to_str()}G  Pts ${score(m).to_str()}\n${goal_line(m)}\n${m.log_line}\n${view_body(m)}"
+    raw = "DECK DELVER  Floor ${m.floor.to_str()}/${max_floor.to_str()}  Asc ${m.ascension.to_str()}  HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  BLK ${m.health.shield.to_str()}  ${player_gold(m).to_str()}G  Pts ${score(m).to_str()}\n${goal_line(m)}\n${danger_text(m)}\n${score_line(m)}\n${grade_line(m)}\n${m.log_line}\n${view_body(m)}"
     Str.join_with(List.map(Str.split_on(raw, "\n"), Line.sanitize), "\n")
 }
 
@@ -1926,22 +1969,54 @@ records = |m| {
     ], ",")
 }
 
+# Additive debt field: with no carried debt the encoding is byte-identical
+# to legacy DD1. With debt, a 5th "<debt>.<check>" field is appended; the
+# check binds seed/ascension/debt/command-count so casual edits to the debt
+# are rejected instead of silently erasing it. (A legacy 4-field snapshot
+# still restores, with zero carried debt, exactly as before.)
+debt_check : U64, U64, U64, U64 -> U64
+debt_check = |seed, asc, debt, cmd_count| (seed * 31 + asc * 17 + debt * 131 + cmd_count * 7 + 977) % 9973
+
 snapshot : Model -> Str
-snapshot = |m| "DD1:${m.seed.to_str()}:${m.ascension.to_str()}:${Str.join_with(m.cmd_log, ";")}"
+snapshot = |m| {
+    base = "DD1:${m.seed.to_str()}:${m.ascension.to_str()}:${Str.join_with(m.cmd_log, ";")}"
+    if m.assist_debt == 0 { base }
+    else { "${base}:${m.assist_debt.to_str()}.${(debt_check(m.seed, m.ascension, m.assist_debt, List.len(m.cmd_log))).to_str()}" }
+}
 
 restore : Str -> Model
 restore = |raw| {
     parts = Str.split_on(raw, ":")
-    if List.len(parts) != 4 { init(0) }
+    if List.len(parts) != 4 and List.len(parts) != 5 { init(0) }
     else {
-        match (nth_str(parts, 0), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3)) {
-            (Ok("DD1"), Ok(seed_s), Ok(asc_s), Ok(cmds_s)) =>
+        debt_res : Try(U64, [BadDebt])
+        debt_res = match nth_str(parts, 4) {
+            Err(_) => Ok(0)
+            Ok(field) => {
+                bits = Str.split_on(field, ".")
+                match (nth_str(bits, 0), nth_str(bits, 1)) {
+                    (Ok(debt_s), Ok(check_s)) => match (parse_u64(debt_s), parse_u64(check_s), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3)) {
+                        (Ok(debt), Ok(check), Ok(seed_s), Ok(asc_s), Ok(cmds_s)) => match (parse_u64(seed_s), parse_u64(asc_s)) {
+                            (Ok(seed), Ok(asc)) => {
+                                cmd_count = if Str.is_empty(cmds_s) { 0 } else { List.len(Str.split_on(cmds_s, ";")) }
+                                if debt > 0 and debt <= max_assist_debt and check == debt_check(seed, asc, debt, cmd_count) { Ok(debt) } else { Err(BadDebt) }
+                            }
+                            _ => Err(BadDebt)
+                        }
+                        _ => Err(BadDebt)
+                    }
+                    _ => Err(BadDebt)
+                }
+            }
+        }
+        match (nth_str(parts, 0), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3), debt_res) {
+            (Ok("DD1"), Ok(seed_s), Ok(asc_s), Ok(cmds_s), Ok(debt)) =>
                 match (parse_u64(seed_s), parse_u64(asc_s)) {
                     (Ok(seed), Ok(asc)) => if asc > Progression.max_ascension_level { init(0) }
                         else {
                             start = init_with_state(seed, asc, RunHistory.empty, Progression.empty_profile)
                             cmds = if Str.is_empty(cmds_s) { [] } else { Str.split_on(cmds_s, ";") }
-                            replayed = List.fold(cmds, start, |acc, c| apply_command(acc, c))
+                            replayed = { ..List.fold(cmds, start, |acc, c| apply_command(acc, c)), assist_debt: debt }
                             if snapshot(replayed) == raw { replayed } else { init(0) }
                         }
                     _ => init(0)
@@ -2222,10 +2297,10 @@ expect {
     undone = update(played, 1, "undo")
     List.len(played.cmd_log) == 1 and undone.cmd_log == ["undo-used"] and undone.undos_used == 1 and undone.turn == m0.turn
 }
-expect update(init(7), 1, "undo").log_line == "Nothing to undo yet."
+expect Str.contains(update(init(7), 1, "undo").log_line, "ERROR: Nothing to undo yet.")
 expect {
     m0 = init(7)
-    Str.contains(view(m0), "Buttons: [play ") and Str.contains(view(m0), ", end, hint, help]")
+    Str.contains(view(m0), "Buttons: [play ") and Str.contains(view(m0), ", end, hint, quit, help]")
 }
 expect incoming_damage(init(7)) >= 0
 
@@ -2360,7 +2435,7 @@ expect {
     camp_m = { ..init(0), screen: CampfireView }
     reward_m = { ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] }
     event_m = { ..init(0), screen: EventView, event_id: 0 }
-    Str.contains(view(map7), "Buttons: [go 1, hint, help]") and
+    Str.contains(view(map7), "Buttons: [go 1, hint, quit, help]") and
         Str.contains(view(shop_m), "buy card 1") and Str.contains(view(shop_m), "remove 1") and
         Str.contains(view(shop_m), "Your deck:") and
         Str.contains(view(camp_m), "Buttons: [smith 1") and
@@ -2418,4 +2493,95 @@ expect {
     event_bare = update({ ..init(0), screen: EventView, event_id: 1 }, 1, "2")
     map_bare = update({ ..init(0), screen: MapChoice }, 1, "1")
     List.len(reward_bare.deck) == 11 and player_gold(event_bare) == 115 and map_bare.floor == 2
+}
+
+# --- Lane ZY second pass oracles ---
+
+# GOAL/DANGER/SCORE/GRADE lines on every screen kind, not just combat.
+expect {
+    screens = [
+        init(0),
+        { ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] },
+        { ..init(0), screen: MapChoice },
+        open_shop(init(0)),
+        { ..init(0), screen: CampfireView },
+        { ..init(0), screen: EventView, event_id: 0 },
+        { ..init(0), screen: Won },
+        { ..init(0), screen: Lost },
+    ]
+    List.all(screens, |m| {
+        v = view(m)
+        Str.contains(v, "GOAL:") and Str.contains(v, "DANGER:") and
+            Str.contains(v, "SCORE:") and Str.contains(v, "GRADE:")
+    })
+}
+
+# Junk is a loud ERROR and changes no game state (only the log line).
+expect {
+    m0 = init(0)
+    junk = run_cmds(m0, ["frobnicate", "play x", "play 99", "end foo", "buy card 1", ""])
+    Str.starts_with(update(m0, 1, "frobnicate").log_line, "ERROR:") and
+        Str.starts_with(junk.log_line, "ERROR:") and
+        junk.cmd_log == [] and junk.hand == m0.hand and junk.energy == m0.energy and
+        junk.health.hp == m0.health.hp and player_gold(junk) == player_gold(m0) and
+        junk.hints_used == 0 and junk.undos_used == 0 and junk.screen == Combat
+}
+
+# Win played to completion earns a B-or-better grade line; loss to
+# completion (never playing a card) is a recorded F.
+expect {
+    jab_deck = List.repeat({ id: QuickJab, upgraded: Bool.True }, 12)
+    won_run = auto_run(start_combat({ ..init(3), deck: jab_deck, relics: [IronBuckle, RubyRing, VampiricFang] }, Battle), 400)
+    lost_run = run_cmds(init(0), List.repeat("end", 80))
+    won_run.screen == Won and grade_letter(won_run) != "F" and grade_letter(won_run) != "D" and
+        Str.contains(view(won_run), "GRADE:") and Str.contains(view(won_run), "(final)") and
+        lost_run.screen == Lost and grade_letter(lost_run) == "F" and
+        Str.contains(view(lost_run), "GRADE: F (final)")
+}
+
+# Hint/undo debt survives reset, rematch, next and quit: fresh hints are
+# never free, and the carried debt is capped.
+expect {
+    hinted = update(init(0), 1, "hint")
+    reset_hinted = update(hinted, 1, "reset")
+    quit_hinted = update(hinted, 1, "quit")
+    next_after_quit = update(quit_hinted, 1, "next")
+    capped = update({ ..init(0), assist_debt: 150, hints_used: 3 }, 1, "reset")
+    reset_hinted.hints_used == 0 and reset_hinted.assist_debt == 10 and
+        score(reset_hinted) == score(init(0)) - 10 and
+        quit_hinted.screen == Lost and RunHistory.compute_stats(quit_hinted.history).losses == 1 and
+        next_after_quit.assist_debt == 10 and capped.assist_debt == 150
+}
+
+# Debt survives snapshot/restore via the additive field; the default
+# encoding stays byte-identical to legacy DD1 and tampered debt is rejected.
+expect {
+    indebted = update(update(init(0), 1, "hint"), 1, "reset")
+    snap = snapshot(indebted)
+    snapshot(init(0)) == "DD1:0:0:" and Str.contains(snap, ":10.") and
+        restore(snap).assist_debt == 10 and snapshot(restore(snap)) == snap and
+        restore("DD1:0:0::10.1") == init(0) and
+        restore("DD1:0:0:play 1;end") == run_cmds(init(0), ["play 1", "end"])
+}
+
+# Ascend cannot erase spent hint debt; quit is a declared button in-run
+# and a loud ERROR once the run is recorded.
+expect {
+    hinted = update(init(0), 1, "hint")
+    quit_run = update(init(0), 1, "quit")
+    Str.starts_with(update(hinted, 1, "ascend 5").log_line, "ERROR:") and
+        update(hinted, 1, "ascend 5").ascension == 0 and
+        Str.contains(view(init(0)), "quit, help]") and
+        quit_run.screen == Lost and
+        Str.starts_with(update(quit_run, 1, "quit").log_line, "ERROR:") and
+        Str.starts_with(update(quit_run, 1, "hint").log_line, "ERROR:")
+}
+
+# Shop buttons never declare stock the player cannot afford (dead buttons).
+expect {
+    broke_shop = open_shop({ ..init(0), bank: init_bank(5) })
+    rich_shop = open_shop(grant_gold(init(0), 500, "test"))
+    !Str.contains(view(broke_shop), "buy card 1") and !Str.contains(view(broke_shop), "buy relic 1") and
+        !Str.contains(view(broke_shop), "remove 1,") and Str.contains(view(broke_shop), "leave, hint, quit, help]") and
+        Str.contains(view(rich_shop), "buy card 1")
 }

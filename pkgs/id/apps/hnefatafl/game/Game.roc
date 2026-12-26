@@ -1111,7 +1111,7 @@ restore = |text|
                 ""
             }
             notice_raw = RocJson.get_string_or(doc, "notice", "")
-            notice = if List.len(Str.to_utf8(notice_raw)) <= 240 { notice_raw } else { "" }
+            notice = if List.len(Str.to_utf8(notice_raw)) <= 1024 { notice_raw } else { "" }
             ending = RocJson.get_string_or(doc, "ending", "")
             level_raw = number_field(doc, "level")
             level = if level_raw == 0 { 1 } else { clamp_u64(level_raw, 5) }

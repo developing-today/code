@@ -2,7 +2,7 @@
 
 Four-seat Hearts for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#21455).
 
-The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
+The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The seed always matters: it is normalised into a non-zero range, so no seed value collapses to an ignored default deal.
 
 ## How a match goes
 
@@ -11,11 +11,19 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 3. The holder of the two of clubs leads it. Players follow suit when they can, and the highest card of the suit led takes the trick and leads the next.
 4. Each heart taken is a point and the queen of spades is 13. A seat that takes all 26 shoots the moon, and every other seat takes 26 instead.
 5. When the hand ends, the journal reveals the deck, every original hand and every pass, and checks the deck against its commitment.
-6. The match ends when a seat reaches the target, 100 by default. The lowest score wins, and a tie shares the win. `next` then rematches at seed + 1 with the same target and CPU setting; `reset` replays the same deal.
+6. The match ends when a seat reaches the target, 100 by default. The lowest score wins, and a tie shares the win. `next` then rematches at seed + 1 with the same target and CPU setting; `reset` replays the same deal, also keeping target and CPU setting.
+
+Every view states the stakes in three lines: **GOAL** (lowest score wins, the target, and the point values), **DANGER** (whether the queen of spades is still out, in the trick, or gone; whether hearts are broken; what the open trick is worth and who is winning it; who is closest to the target; who leads; and the current heat), and **GRADE** (a provisional letter for your standing and assist use while the match runs, final once it ends — winning big with few assists grades S, trailing far grades D). Scores are shown as total + this hand + assist debt.
+
+Heat is the escalating challenge: it starts at 1, rises with the hand number, and rises again when a seat is within one hand of the target. The CPU seats play sharper as heat climbs.
 
 ## Solo play (CPU opponents)
 
-`solo` (or `cpu on`) makes e, s and w CPU opponents and you seat n; `cpu off` returns to hotseat. The CPU seats pass and play inside the same update until your pass or your play, deciding from their own hand and the public trick only: they shed the queen/ace/king of spades and high hearts in the pass, lead low, duck under the current winner when following, and dump the queen, then high hearts, when void. `hint` suggests your pass or play using the same judgement, `auto` makes that move for you, and a bare card (`QS`) plays it — the view's legal cards are bracketed buttons, alongside `[Solo] [Hint] [Auto] [Next] [Reset] [Help]`. The view also states the goal, live scores, whether hearts are broken, whether the queen of spades is still out, the trick's points and the current leader.
+`solo` (or `cpu on`) makes e, s and w CPU opponents and you seat n; `cpu off` returns to hotseat. The CPU seats pass and play inside the same update until your pass or your play, deciding fairly from their own hand and the public table only — never from another seat's cards.
+
+`hint` suggests your pass or play and `auto` makes that move for you, but neither is a free oracle: a hint adds +1 assist debt, an auto +2, each seat gets at most 4 assists per hand, and the debt is added to that seat's score when the hand ends. Once the cap is spent, both are refused and disappear from the button row.
+
+The view declares a state-aware button row, `Buttons: [cmd] [cmd] ...`, where every bracket label is exactly a command the parser accepts verbatim in that state: your legal cards on your turn, `[hint] [auto]` only while it is your move and an assist remains, `[solo]` or `[cpu off]`, `[next]` only once the match is over, and `[reset] [help]` throughout. Commands are case-insensitive, so a label sent as written and a typed command parse the same way. Junk — empty input, an unknown command, the wrong number of arguments, an illegal card — is refused with a loud `ERROR:` message and changes no game state (no step counted, no CPU move). `quit` really quits: play refuses until `reset` or `new` starts again.
 
 ## Rules enforced
 
@@ -28,9 +36,9 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `as w` or `as spectator`.
 
 - A seat sees its own hand, the cards it passed and received, and its legal plays on its turn.
-- Other hands appear only as card counts. A spectator sees no hand at all.
-- Records carry counts, scores, the open trick, the commitment and the journal, never a card still in a hand. The journal names cards only as they are played and in the reveal after the hand.
-- A restore rebuilds the deal from the seed and hand number, so the deck and the commitment are always the dealer's own, and refuses a snapshot whose hands and trick do not hold each remaining card once.
+- Other hands appear only as card counts. A spectator sees no hand at all. The danger line reports only public table state (scores, the open trick, hearts broken, and whether the queen has been played yet, which everyone at the table watched happen).
+- Records carry counts, scores, assist debt, the open trick, the commitment and the journal, never a card still in a hand; a hint message is redacted there because it names cards from the viewer's own hand. The journal names cards only as they are played and in the reveal after the hand.
+- A restore rebuilds the deal from the seed and hand number, so the deck and the commitment are always the dealer's own, and bounds every stored field against what a real game can reach: cards held once with honest hand sizes, points taken matching the completed tricks, scores and winners consistent with the target, passes out of the dealt hand, consecutive trick seats with the turn to match, an honest last trick and broken flag, assist debt within its cap, and no journal reveal of the hand still being played. Newer snapshot fields ride as an additive suffix, so older snapshots still restore, with zero debt/assists and quit off.
 
 ## Commands
 
@@ -38,14 +46,14 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 | --------------------------- | ----------------------------------------------------------------- |
 | `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                 |
 | `solo` \| `cpu on\|off`      | CPU opponents for e/s/w (you are n), or hotseat                   |
-| `hint` \| `auto`             | Suggest a pass/play, or make the suggested move                   |
+| `hint` \| `auto`             | Suggest a pass/play (+1 debt), or make the suggested move (+2 debt); cap 4 assists per seat per hand |
 | `pass <card> <card> <card>` | Pass three cards during the passing phase                         |
 | `play <card>` or `<card>`   | Play a card on your turn                                          |
 | `next` \| `reset`            | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting) |
 | `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting) |
-| `help`, `quit`              | Show the commands, or end the session                             |
+| `help`, `quit`              | Show the commands, or quit until `reset`/`new`                    |
 
-Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
+Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`. Commands are case-insensitive too.
 
 ## Build and test
 
@@ -63,4 +71,4 @@ bash apps/hearts/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (33 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)

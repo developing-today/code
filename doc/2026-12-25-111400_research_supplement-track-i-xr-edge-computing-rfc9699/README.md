@@ -29,15 +29,15 @@ Using a multi-user historical tour use case (tourists at the Tower of London vie
 
 XR traffic exhibits long-range dependence, self-similarity at millisecond/microsecond timescales, and multi-fractal burstiness that induces queuing jitter. Uplink data transfer dominates end-to-end latency, particularly when sparse visual features force extra frame uploads.
 
-| Application Class (RFC 9699 Tables 1-2) | Required Response Time | Throughput / Data Capacity |
-| --- | --- | --- |
-| Workflow annotation / video conferencing | Standard interactive | 1-2 Mbps |
-| 3D visualization / two-way 3D telepresence | Low latency | 2-25 Mbps |
-| Current-gen 4K / Next-gen 8K 90+ fps 360-degree video | Low latency | 10-50 Mbps / 50-200 Mbps |
-| 6DoF video or point cloud (Tour use case) | <= 20 ms (pref. 7-15 ms) | 200-1000 Mbps per user |
-| Indoor / localized outdoor navigation | < 20 ms | 50-200 Mbps |
-| Uncompressed 4K 120 fps HDR 10-bit remote assistance | < 10 ms | > 7.5 Gbps |
-| Cloud-based mobile XR (e.g., Live View) | < 50 ms | 50-100 Mbps |
+| Application Class (RFC 9699 Tables 1-2)               | Required Response Time   | Throughput / Data Capacity |
+| ----------------------------------------------------- | ------------------------ | -------------------------- |
+| Workflow annotation / video conferencing              | Standard interactive     | 1-2 Mbps                   |
+| 3D visualization / two-way 3D telepresence            | Low latency              | 2-25 Mbps                  |
+| Current-gen 4K / Next-gen 8K 90+ fps 360-degree video | Low latency              | 10-50 Mbps / 50-200 Mbps   |
+| 6DoF video or point cloud (Tour use case)             | <= 20 ms (pref. 7-15 ms) | 200-1000 Mbps per user     |
+| Indoor / localized outdoor navigation                 | < 20 ms                  | 50-200 Mbps                |
+| Uncompressed 4K 120 fps HDR 10-bit remote assistance  | < 10 ms                  | > 7.5 Gbps                 |
+| Cloud-based mobile XR (e.g., Live View)               | < 50 ms                  | 50-100 Mbps                |
 
 ## 5. Managed Edge Cloud Controls and Architecture Takeaways
 

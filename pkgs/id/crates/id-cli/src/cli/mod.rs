@@ -575,6 +575,24 @@ pub struct ServeArgs {
     /// for several.
     #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
     pub registry_keys: Vec<String>,
+    /// Gossip the maintenance records (witness handovers, prune tombstones
+    /// and writer fences) of journals in this `GraphJournalStore` over
+    /// Iroh (`IDEA-0686`). Peers learn the rotations they missed. Every
+    /// record received is checked against its journal before it is held.
+    #[arg(
+        long = "journal-gossip-store",
+        value_name = "PATH",
+        requires = "journal_gossip_journals"
+    )]
+    pub journal_gossip_store: Option<PathBuf>,
+    /// A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID.
+    /// Repeat for several.
+    #[arg(
+        long = "journal-gossip-journal",
+        value_name = "HEX",
+        requires = "journal_gossip_store"
+    )]
+    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,

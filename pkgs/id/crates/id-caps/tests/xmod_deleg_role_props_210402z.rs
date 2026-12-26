@@ -8,7 +8,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_delegation::{
-    AgentId, DELEGATION_DEPTH, DEFAULT_LIFETIME_SECS, Delegation, DelegationRefusal, EdgeScopes,
+    AgentId, DEFAULT_LIFETIME_SECS, DELEGATION_DEPTH, Delegation, DelegationRefusal, EdgeScopes,
     MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding, authorize_edge, verify_join,
 };
 use id_caps::agent_quota_ledger::AgentQuotaLedger;

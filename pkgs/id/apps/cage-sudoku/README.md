@@ -16,7 +16,7 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 `app.toml` declares app ID `cage-sudoku` (`name = "Cage Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cage-sudoku` (`mode = "adapter"`, `wasm_bundle = "web/cage-sudoku-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 46 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 46 inline `expect` checks.
 
 ## Puzzles (All Verified Uniquely Solvable)
 

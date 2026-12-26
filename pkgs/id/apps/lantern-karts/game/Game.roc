@@ -1,3 +1,4 @@
+import midway.HistorySave
 import lib.RocJson
 import lib.RocText
 
@@ -1053,8 +1054,8 @@ encode_kart = |k|
         { key: "bo", value: RocJson.Bool(k.boosted) },
     ])
 
-snapshot : Model -> Str
-snapshot = |m|
+snapshot_body : Model -> Str
+snapshot_body = |m|
     if m.circuit == 1 and m.rival == 0 and !m.paused and !m.show_help and m.best_score == 0 and m.cup_wins == 0 {
         # Compact K2 replay snapshot for default Circuit 1 games.
         RocText.text_of(List.concat([75, 50, (48 + m.cpu).to_u8_wrap(), m.a.input, m.b.input], m.tape))
@@ -1172,8 +1173,8 @@ restore_json = |text|
             }
     }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "{") {
         restore_json(text)
     } else {
@@ -1216,6 +1217,16 @@ restore = |text|
             }
         }
     }
+
+## The last frame's audio cues ride along in the snapshot, so a world host
+## that restores the snapshot publishes the same records (#32066). Older
+## snapshots without them restore as before.
+snapshot : Model -> Str
+snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+
+restore : Str -> Model
+restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
+
 
 # --- safe helpers ------------------------------------------------------------
 

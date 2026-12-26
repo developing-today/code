@@ -4,6 +4,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 
@@ -24,7 +28,7 @@ assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Worked example: 7 skeins, 1050 m purchased, 350 g, gauge risk flagged.
 app.update(1, route[0]);
-assert.deepEqual(app.records().lines, [
+assert.deepEqual(app.records().lines.filter(isAnswer), [
   "Buy 7 skeins",
   "Purchased yardage: 1050 m",
   "Total project weight: 350 g",
@@ -37,7 +41,7 @@ app.update(1, route[1]);
 const snap = app.snapshot();
 const rec = app.records();
 assert.equal(rec.ok, true);
-assert.deepEqual(rec.lines, [
+assert.deepEqual(rec.lines.filter(isAnswer), [
   "Buy 5 skeins",
   "Purchased yardage: 500 m",
   "Total project weight: 200 g",

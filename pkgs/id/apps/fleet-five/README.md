@@ -4,7 +4,7 @@ Bring home at least 14 cargo points across three voyages. Each ship needs a 6, a
 
 ## Play
 
-The board declares two button rows whose labels all work verbatim — `Buttons: [left] [right] [hold] [roll] [bank] [hint] [next] [reset]` and `Buttons: [tack] [scout] [lock] [clear] [undo] [help] [legend] [mode]` — plus a `Goal:` line (quota and voyages for the current charter), live feedback (`Need N more cargo (P/voyage)` pace, rolls left, missing ship/captain/crew roles), a bank preview (`Bank preview: +3 -> 3/14 (need 11 more after bank)`, or why banking is not available yet), and a `DANGER:` line (last roll with roles missing, all dice held, behind pace, or quota mathematically out of reach). Invalid commands — banking without a complete ship, rolling with all dice held, tacking a 6, spending a token you no longer have, unknown words, gameplay keys after the run ends — answer with a `Notice:` line and change no game state. Text input keeps working as before (host default controls, text box, or terminal).
+The board declares two button rows whose labels all work verbatim — `Buttons: [left] [right] [hold] [roll] [bank] [tack] [scout]` and `Buttons: [lock] [clear] [undo] [hint] [help] [mode] [reset] [next]` — plus a `Goal:` line (quota and voyages for the current charter), live feedback (`Need N more cargo (P/voyage)` pace, rolls left, missing ship/captain/crew roles), a bank preview (`Bank preview: +3 -> 3/14 (need 11 more after bank)`, or why banking is not available yet), and a `DANGER:` line (last roll with roles missing, all dice held, behind pace, or quota mathematically out of reach). Invalid commands — banking without a complete ship, rolling with all dice held, tacking a 6, spending a token you no longer have, unknown words, gameplay keys after the run ends — answer with a `NOTICE:` line and change no game state. Text input keeps working as before (host default controls, text box, or terminal).
 
 Canonical keys are `a`/`d`/`x`/`z`/`b`, and aliases normalize to them before dispatch, so snapshots, restore, and replay are unchanged by alias use:
 
@@ -37,21 +37,21 @@ All three ships arrive for 15 cargo and the outcome `delivered`. A final total b
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, no host clock or capability requests).
-- **`records`**: Emits JSON with `voyages`, `ships`, `score`, `cargo` (current hand cargo), `roll`, `tacks_left`, `scouts_left`, `hints_left`, and `app_result` (`app_id: "fleet-five"`, `result_kind: "completion"`, `players: ["skipper"]`, `score`, `outcome` in `"in_progress" | "delivered" | "short"`, `summary`).
-- **Snapshots (`F1`)**: Seed values repeat every 6,000 starting positions (`seed % 6000`). A held die consumes no draw, so different holds change the dice available later. `snapshot` encodes `F1<seed+1000:4><path><pos:1><held+100:3>` (`10..=28` bytes, `len % 3 == 1`), where `<path>` holds up to six 3-digit action codes (`100..=130` for a reroll with 5-bit hold mask `0..30`, or `200` for an early bank). Runs using Tack (`3xx`), Scout (`400`), paid Hint (`500`), or a non-Harbor charter emit the extended `F2` form instead; legacy `F1` saves still restore exactly, `<pos>` is `0..4`, and `<held+100>` is `100..=131`. `restore` replays the encoded actions and verifies exact round-trip equality with `snapshot`; any malformed save restarts at `init(0)`.
+- **`wants`**: Returns `"{}"` (pure, no host clock or capability requests).
+- **`records`**: Emits JSON with `voyages`, `ships`, `score`, `bonus`, `rating`, `rank`, `grade`, `cargo` (current hand cargo), `roll`, `total_rolls`, `mode`, `quota`, `streak`, `best_streak`, `high_cargo`, `tacks_left`, `scouts_left`, `hints_left`, `undos_left`, `rival_score`, `rival_target`, `efficiency_x10`, and `app_result` (`app_id: "fleet-five"`, `result_kind: "completion"`, `players: ["skipper"]`, `score`, `outcome` in `"in_progress" | "delivered" | "short"`, `summary`).
+- **Snapshots (`F1`/`F2`/`F3`)**: Seed values repeat every 6,000 starting positions (`seed % 6000`). A held die consumes no draw, so different holds change the dice available later. `snapshot` encodes `F1<seed+1000:4><path><pos:1><held+100:3>` (`10..=28` bytes, `len % 3 == 1`) for baseline Harbor runs, where `<path>` holds up to six 3-digit action codes (`100..=130` for a reroll with 5-bit hold mask `0..30`, or `200` for an early bank). Runs using Tack (`3xx`), Scout (`400`), or a non-Harbor charter emit `F2<mode:1><tail>`; runs that must also persist an active notice, open panel (`help`/`legend`/`hint`), undo count, or spent Hint token (`500`) emit `F3<mode:1><tail><notice_code:1><panel_code:1><undos:1>`. Legacy `F1` and `F2` saves still restore cleanly (`<pos>` is `0..4`, `<held+100>` is `100..=131`). `restore` replays the encoded actions and verifies round-trip equality; an empty save returns plain `init(0)`, while any non-empty malformed save restarts at seed `0` with `notice: "restore"`.
 
 ## Platforms, Build, and Tests
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `fleet-five` (`version = "0.1.0"`, web adapter route `/fleet-five`, `wasm_bundle = "web/fleet-five-web.wasm"`).
+- **App ID / Route**: `fleet-five` (`name = "Fleet Five"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`).
 - **Platforms (8)**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 Build and test commands (from `pkgs/id/`):
 
-- `roc test apps/fleet-five/game/main.roc` — runs the 44 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes played to completion, `records`, `reset`, `F1`/`F2` snapshot round-trips/rejection, alias/mixed-case canonical equivalence, every declared button label verbatim, goal/danger/pace feedback, invalid-input notices, the paid hint (no undo/snapshot refund), `next`/`reset` preserving charter after a finished run, and the seed-zero route still delivering 15.
+- `roc test apps/fleet-five/game/main.roc` — runs the 51 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes played to completion, `records`, `reset`, `F1`/`F2`/`F3` snapshot round-trips/rejection, alias/mixed-case canonical equivalence, every declared button label verbatim, goal/danger/pace feedback, invalid-input notices, the paid hint (no undo/snapshot refund), `next`/`reset` preserving charter after a finished run, and the seed-zero route still delivering 15.
 - `apps/fleet-five/program/build.sh` — builds the `roc-world` target.
 - `apps/fleet-five/web/build.sh` — builds `web/fleet-five-web.wasm`.
 - `apps/fleet-five/stdio/build.sh` — builds the `roc-stdio` binary.

@@ -32,7 +32,7 @@ New snapshots are `M5...` (hotseat) / `M6...` (bot): cursor, selection, hint and
 
 ## Hosts and checks
 
-Supports the eight platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/morris-mill-web.wasm"`, `purity = "pure"`, and `permissions = []`.
+Declares `id = "morris-mill"` (`name = "Morris Mill"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/morris-mill"`), and the eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`), using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/morris-mill-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_m| "{}"` and 32 inline `expect` tests in `game/Game.roc`).
 
 From `pkgs/id/apps/morris-mill` inside the pinned ID build environment on a Fleet runner:
 
