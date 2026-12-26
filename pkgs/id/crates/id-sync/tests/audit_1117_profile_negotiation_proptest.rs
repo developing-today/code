@@ -181,7 +181,7 @@ proptest! {
                     feature: "bulk_backfill_qos",
                 }
             );
-            return;
+            return Ok(());
         }
         let encoded = encode_result.unwrap();
 
