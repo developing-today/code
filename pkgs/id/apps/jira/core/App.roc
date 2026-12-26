@@ -1641,3 +1641,42 @@ expect {
         Err(_) => "decode-err"
     } == "challenge-playing"
 }
+
+expect match RocJson.decode("{\"v\":\"JIR1\"}") {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+expect match RocJson.decode("{\"challenge\":{\"state\":\"playing\",\"level\":1}}") {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+expect match RocJson.decode(snapshot(init(0))) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(records(g3)) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    List.len(Str.to_utf8(snapshot(g3))) < 60000
+}
+
+expect match RocJson.decode("{\"challenge\":{\"state\":\"playing\",\"level\":1,\"round\":2,\"score\":70,\"lives\":3,\"streak\":1,\"best\":1,\"hints\":1,\"hint_used\":1,\"seed\":0}}") {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
