@@ -352,6 +352,24 @@ test("#32398: an all-installations 404 on a list read is repo_not_visible, never
   assert.equal(item, null);
 });
 
+test("#32398 live-proof regression: every GitHub call carries a User-Agent (GitHub 403s UA-less requests)", async () => {
+  // Oracle: GitHub's documented UA requirement, proven live
+  // 2026-12-26 — the deployed Worker's token exchanges all failed
+  // HTTP 403 "Request forbidden by administrative rules" because
+  // the Workers runtime fetch sends no User-Agent. The writer's
+  // fetch seam must set it on every call (exchange included: it
+  // goes through the same wrapped fetchFn).
+  const { fetchFn, calls } = makeFakeFetch(() =>
+    jsonRes(200, [{ name: "main", commit: { sha: "a".repeat(40) }, protected: true }]),
+  );
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+  await gh.listBranches("o/r", { bypassCache: true });
+  assert.ok(calls.length >= 1);
+  for (const c of calls) {
+    assert.equal(c.headers.get("user-agent"), "fleet-hosted");
+  }
+});
+
 test("F23 oracle: 403 'Resource not accessible by integration' NEVER rotates on MCP reads or writes, while Retry-After 403 rotates", async () => {
   const rd = makeFakeFetch(() => jsonRes(403, { message: "Resource not accessible by integration" }));
   const reader = new AppRotationGitHubWriter(config, rd.fetchFn, () => NOW_MS);
