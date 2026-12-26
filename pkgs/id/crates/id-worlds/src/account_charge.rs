@@ -855,7 +855,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<WorldChargeConfig>(cfg_val)
             .expect_err("WorldChargeConfig must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let reg = WorldAccountRegistry::default();
         let mut reg_val = serde_json::to_value(&reg).expect("serialize WorldAccountRegistry");
@@ -870,6 +873,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<WorldAccountRegistry>(reg_val)
             .expect_err("WorldAccountRegistry must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

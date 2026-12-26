@@ -42,6 +42,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -935,7 +936,15 @@ async function main(argv) {
   process.exit(report.exitCode);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
+function canonicalPath(p) {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(SELF_PATH)) {
   main(process.argv.slice(2)).catch((err) => {
     const msg = err instanceof Error ? err.stack || err.message : String(err);
     process.stderr.write(`runner error: ${msg}\n`);

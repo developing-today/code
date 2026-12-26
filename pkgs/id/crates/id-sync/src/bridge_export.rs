@@ -495,24 +495,30 @@ mod tests {
             .insert("extra".to_owned(), serde_json::json!(1));
         assert!(serde_json::from_value::<ExportBlobWire>(blob_val).is_err());
 
-        assert!(serde_json::from_value::<PageBody>(serde_json::json!({
-            "objects": [],
-            "next": null,
-            "watermarks": { "events": { "watermark": 0 } },
-            "unexpected": true
-        }))
-        .is_err());
+        assert!(
+            serde_json::from_value::<PageBody>(serde_json::json!({
+                "objects": [],
+                "next": null,
+                "watermarks": { "events": { "watermark": 0 } },
+                "unexpected": true
+            }))
+            .is_err()
+        );
 
-        assert!(serde_json::from_value::<PageWatermarks>(serde_json::json!({
-            "events": { "watermark": 0 },
-            "extra_stream": { "watermark": 1 }
-        }))
-        .is_err());
+        assert!(
+            serde_json::from_value::<PageWatermarks>(serde_json::json!({
+                "events": { "watermark": 0 },
+                "extra_stream": { "watermark": 1 }
+            }))
+            .is_err()
+        );
 
-        assert!(serde_json::from_value::<EventWatermark>(serde_json::json!({
-            "watermark": 0,
-            "override": 99
-        }))
-        .is_err());
+        assert!(
+            serde_json::from_value::<EventWatermark>(serde_json::json!({
+                "watermark": 0,
+                "override": 99
+            }))
+            .is_err()
+        );
     }
 }

@@ -745,10 +745,10 @@ mod serde_tests {
         assert_eq!(a_parsed, ann);
 
         let mut a_val = serde_json::to_value(&ann).expect("to_value Announcement");
-        a_val
-            .as_object_mut()
-            .expect("object")
-            .insert("unrecognized_field".to_string(), serde_json::json!("smuggled"));
+        a_val.as_object_mut().expect("object").insert(
+            "unrecognized_field".to_string(),
+            serde_json::json!("smuggled"),
+        );
         assert!(serde_json::from_value::<Announcement>(a_val).is_err());
     }
 

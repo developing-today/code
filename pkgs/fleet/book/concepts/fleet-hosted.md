@@ -86,7 +86,7 @@ collision, so issuance and revocation never rewrite the primary),
 issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
-`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_6_JSON` (later additive
+`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_7_JSON` (later additive
 tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
 `TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
 `STAMP_SIGNING_KEY_PKCS8`,
@@ -462,7 +462,7 @@ same `QUEUE_D1` binding:
 | `FixtureMetadataStore`                                                                                                                                         | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
 | `FixtureQueueStore`                                                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
 | `FixtureDecisionsStore`                                                                                                                                        | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON` sources for later-issued records) | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON` sources for later-issued records) | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
 
 `wrangler.toml` declares the `QUEUE_D1` and `FLEET_CONFIG_D1` D1 bindings,
 the `BRIDGE` and `DECISION_EVENTS` service bindings, the `SECRETS_KV`
