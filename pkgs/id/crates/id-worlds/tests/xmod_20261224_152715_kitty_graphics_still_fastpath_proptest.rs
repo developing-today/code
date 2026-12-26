@@ -128,7 +128,7 @@ proptest! {
             compress,
         };
         let err = encode_still(image_id, bad_payload, Action::Store);
-        prop_assert!(matches!(err, Err(KittyGraphicsError::SizeMismatch { .. })));
+        prop_assert!(matches!(err, Err(KittyGraphicsError::SizeMismatch { .. })), "assertion failed");
     }
 
     #[test]

@@ -283,7 +283,7 @@ proptest! {
 
         // Direct import fails with ProvenanceViolation.
         let direct = import_template(&template, &world_id, std::slice::from_ref(&forged));
-        prop_assert!(matches!(direct, Err(TemplateImportError::ProvenanceViolation { .. })));
+        prop_assert!(matches!(direct, Err(TemplateImportError::ProvenanceViolation { .. })), "assertion failed");
         if let Err(err) = direct {
             prop_assert_eq!(err.check(), "provenance_violation");
         }
@@ -293,7 +293,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("{e}")))?;
         prop_assert_eq!(imported.gaps.len(), 1);
         let res = imported.resolve_gaps(&[forged]);
-        prop_assert!(matches!(res, Err(TemplateImportError::ProvenanceViolation { .. })));
+        prop_assert!(matches!(res, Err(TemplateImportError::ProvenanceViolation { .. })), "assertion failed");
         prop_assert_eq!(imported.gaps.len(), 1);
         prop_assert!(imported.installs.is_empty());
     }
@@ -340,7 +340,7 @@ proptest! {
         prop_assert!(matches!(
             missing,
             Err(TemplateProjectionError::UnknownStateKey { .. })
-        ));
+        ), "assertion failed");
     }
 }
 

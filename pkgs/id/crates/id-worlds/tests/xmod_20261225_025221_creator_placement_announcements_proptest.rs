@@ -291,7 +291,7 @@ proptest! {
 
         // Cancelling a fired announcement must fail with NotScheduled.
         let cancel_res = log.cancel(&id_first, fire_at_ms, None);
-        prop_assert!(matches!(cancel_res, Err(AnnouncementError::NotScheduled { .. })));
+        prop_assert!(matches!(cancel_res, Err(AnnouncementError::NotScheduled { .. })), "assertion failed");
 
         // Re-evaluating with an accepting delivery channel delivers the pending notice.
         let mut accepting = AcceptAllDelivery::default();

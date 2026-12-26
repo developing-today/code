@@ -206,7 +206,7 @@ proptest! {
         prop_assert!(matches!(
             project(Cursor::new(&bytes), &wrong_world, None),
             Err(OwnerReportError::WrongWorld { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

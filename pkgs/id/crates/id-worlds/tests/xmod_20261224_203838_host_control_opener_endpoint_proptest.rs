@@ -215,7 +215,7 @@ proptest! {
             prop_assert!(matches!(
                 serve(&dashboard, Some(&caller), &opt_out),
                 Err(EndpointError::WrongRole { .. })
-            ));
+            ), "assertion failed");
         }
 
         let valid_caller = CallerAuth {

@@ -302,10 +302,10 @@ proptest! {
             Ok(s) => s,
             Err(e) => return Err(TestCaseError::fail(format!("serialize failed: {e}"))),
         };
-        prop_assert!(!json.contains(&format!("MBR_{member_tok}")));
-        prop_assert!(!json.contains(&format!("SEC_{secret_tok}")));
-        prop_assert!(!json.contains(&format!("VAL_{datum_tok}")));
-        prop_assert!(!json.contains(&format!("GRT_{grant_tok}")));
+        prop_assert!(!json.contains(&format!("MBR_{}", member_tok)), "assertion failed");
+        prop_assert!(!json.contains(&format!("SEC_{}", secret_tok)), "assertion failed");
+        prop_assert!(!json.contains(&format!("VAL_{}", datum_tok)), "assertion failed");
+        prop_assert!(!json.contains(&format!("GRT_{}", grant_tok)), "assertion failed");
 
         let decoded: id_worlds::world_template::TemplateBundle = match serde_json::from_str(&json) {
             Ok(b) => b,

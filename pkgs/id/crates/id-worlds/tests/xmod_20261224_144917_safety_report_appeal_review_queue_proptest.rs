@@ -185,7 +185,7 @@ proptest! {
         prop_assert!(matches!(
             reports.file(future_report, &scope, now_ms, None),
             Err(ReportError::FromTheFuture { .. })
-        ));
+        ), "assertion failed");
 
         // Valid in-scope report files cleanly and enters open queue.
         let valid_report = SignedReport::sign(

@@ -79,7 +79,7 @@ proptest! {
         let res = check_line(&installed, cand_bundle.manifest());
 
         if seed_a != seed_b || name_a != name_b {
-            prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })));
+            prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })), "assertion failed");
         } else if v_offered <= v_installed {
             prop_assert_eq!(
                 res,

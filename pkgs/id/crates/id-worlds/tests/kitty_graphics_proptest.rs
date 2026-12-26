@@ -55,7 +55,7 @@ proptest! {
             let query = encode_query(class);
             prop_assert!(query.starts_with("\x1b_Ga=q,"));
             prop_assert!(query.ends_with("\x1b\\"));
-            prop_assert!(query.contains(&format!("i={qid};")));
+            prop_assert!(query.contains(&format!("i={};", qid)), "assertion failed");
         }
         prop_assert_eq!(PayloadClass::from_query_id(unknown_id), None);
     }
@@ -160,7 +160,7 @@ proptest! {
                 prop_assert!(header.contains("m=1"));
             }
             if idx == 0 {
-                prop_assert!(header.contains(&format!("i={image_id}")));
+                prop_assert!(header.contains(&format!("i={}", image_id)), "assertion failed");
                 prop_assert!(header.contains("f=32,t=d"));
                 if compress {
                     prop_assert!(header.contains(",o=z"));
@@ -199,19 +199,19 @@ proptest! {
             return Ok(());
         };
         let placed = encode_placement(image_id, placement);
-        prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")));
+        prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={}", image_id)), "assertion failed");
         prop_assert!(placed.ends_with(",q=2\x1b\\"));
         if let Some(pid) = placement.placement_id {
-            prop_assert!(placed.contains(&format!(",p={pid}")));
+            prop_assert!(placed.contains(&format!(",p={}", pid)), "assertion failed");
         }
         if let Some(c) = placement.columns {
-            prop_assert!(placed.contains(&format!(",c={c}")));
+            prop_assert!(placed.contains(&format!(",c={}", c)), "assertion failed");
         }
         if let Some(r) = placement.rows {
-            prop_assert!(placed.contains(&format!(",r={r}")));
+            prop_assert!(placed.contains(&format!(",r={}", r)), "assertion failed");
         }
         if let Some(z) = placement.z_index {
-            prop_assert!(placed.contains(&format!(",z={z}")));
+            prop_assert!(placed.contains(&format!(",z={}", z)), "assertion failed");
         }
 
         let deleted = encode_delete(image_id);

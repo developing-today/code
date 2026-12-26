@@ -145,18 +145,18 @@ proptest! {
         let stored = cache
             .store(&input, "alice", CacheScope::Author, &payload, "roc-test")
             .map_err(|err| TestCaseError::fail(format!("author store failed: {err}")))?;
-        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }));
+        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }), "assertion failed");
         prop_assert_eq!(cache.entry_count(), 1);
         prop_assert!(matches!(
             cache.lookup(&input, "alice")
-                .map_err(|err| TestCaseError::fail(format!("lookup alice failed: {err}")))?,
+                .map_err(|err| TestCaseError::fail(format!("lookup alice failed: {}", err)))?,
             Lookup::Hit(_)
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
-                .map_err(|err| TestCaseError::fail(format!("lookup bob failed: {err}")))?,
+                .map_err(|err| TestCaseError::fail(format!("lookup bob failed: {}", err)))?,
             Lookup::Miss
-        ));
+        ), "assertion failed");
 
         // Server-scoped store requires a determinism proof before bob can hit.
         let _ = cache
@@ -165,9 +165,9 @@ proptest! {
         prop_assert!(!cache.has_determinism_proof(&compiler_hex, &platform_hex));
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
-                .map_err(|err| TestCaseError::fail(format!("unproven lookup failed: {err}")))?,
+                .map_err(|err| TestCaseError::fail(format!("unproven lookup failed: {}", err)))?,
             Lookup::Miss
-        ));
+        ), "assertion failed");
 
         cache
             .record_determinism_proof(&compiler_hex, &platform_hex)
@@ -175,9 +175,9 @@ proptest! {
         prop_assert!(cache.has_determinism_proof(&compiler_hex, &platform_hex));
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
-                .map_err(|err| TestCaseError::fail(format!("proven lookup failed: {err}")))?,
+                .map_err(|err| TestCaseError::fail(format!("proven lookup failed: {}", err)))?,
             Lookup::Hit(_)
-        ));
+        ), "assertion failed");
 
         let removed = cache.invalidate_compiler(&compiler_hex);
         prop_assert_eq!(removed, 1);
@@ -251,7 +251,7 @@ proptest! {
         prop_assert!(matches!(
             set.store_execution(input, &entrypoint, fuel_spent, &too_big),
             Err(RuntimeMemoSetError::ResultTooLarge { .. })
-        ));
+        ), "assertion failed");
     }
 
     /// `world_memo_shared` partitions `shared_key` by secret and scope, rejects
@@ -312,7 +312,7 @@ proptest! {
             &hex_key,
             &offer,
         );
-        prop_assert!(matches!(served, SharedAdmission::Serve { .. }));
+        prop_assert!(matches!(served, SharedAdmission::Serve { .. }), "assertion failed");
 
         // Auditing against a conflicting recomputed value quarantines the builder.
         let mut conflicting = val;

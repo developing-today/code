@@ -176,18 +176,24 @@ proptest! {
         } else {
             prop_assert!(matches!(decision, UpdateDecision::ApprovalRequired(_)));
             if widen_caps {
-                prop_assert!(decision
-                    .summary()
-                    .breaches
-                    .iter()
-                    .any(|b| matches!(b, EnvelopeBreach::CapabilitiesWidened { .. })));
+                prop_assert!(
+                    decision
+                        .summary()
+                        .breaches
+                        .iter()
+                        .any(|b| matches!(b, EnvelopeBreach::CapabilitiesWidened { .. })),
+                    "expected CapabilitiesWidened breach"
+                );
             }
             if fail_migration {
-                prop_assert!(decision
-                    .summary()
-                    .breaches
-                    .iter()
-                    .any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })));
+                prop_assert!(
+                    decision
+                        .summary()
+                        .breaches
+                        .iter()
+                        .any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })),
+                    "expected MigrationFailed breach"
+                );
             }
         }
 
@@ -227,14 +233,20 @@ proptest! {
         let b_newer_blank = make_bundle(&name_a, v1 + 1, b"newer".to_vec(), Some("   "), &author)?;
 
         let installed = b_inst.provenance();
-        prop_assert!(matches!(
-            check_line(&installed, b_older.manifest()),
-            Err(UpdateRefusal::NotNewer { .. })
-        ));
-        prop_assert!(matches!(
-            check_line(&installed, b_other_name.manifest()),
-            Err(UpdateRefusal::WrongLine { .. })
-        ));
+        prop_assert!(
+            matches!(
+                check_line(&installed, b_older.manifest()),
+                Err(UpdateRefusal::NotNewer { .. })
+            ),
+            "expected NotNewer refusal for older bundle"
+        );
+        prop_assert!(
+            matches!(
+                check_line(&installed, b_other_name.manifest()),
+                Err(UpdateRefusal::WrongLine { .. })
+            ),
+            "expected WrongLine refusal for different name"
+        );
 
         let empty_caps = BTreeSet::new();
         let decision = decide_update(
@@ -359,7 +371,10 @@ proptest! {
         prop_assert!(is_portable_category(&valid));
         prop_assert!(!is_portable_category(""));
         prop_assert!(!is_portable_category(&valid.to_uppercase()));
-        prop_assert!(!is_portable_category(&format!("{valid} space")));
+        prop_assert!(
+            !is_portable_category(&format!("{} space", valid)),
+            "category with space should not be portable"
+        );
 
         let id_a1 = release_manifest_identity(&manifest_a);
         let id_a2 = release_manifest_identity(&manifest_a);

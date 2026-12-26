@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             store.verify_cross_world_frame(&same_world, true, CarrierKind::Https, &route_policy, now_ms),
             Err(CrossHostTrustError::SameWorldCrossFrame { .. })
-        ));
+        ), "assertion failed");
 
         let Ok(frame1) = CrossWorldFrame::sign(
             &key,
@@ -244,11 +244,11 @@ proptest! {
         prop_assert!(matches!(
             router.mint_world_join_cap("world-b", cap_a),
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             router.attach_participant(&participant, "world-b", cap_a, CarrierKind::Https, "tok-b"),
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "assertion failed");
 
         // Attach to both worlds independently.
         prop_assert!(router
@@ -270,7 +270,7 @@ proptest! {
         prop_assert!(matches!(
             router.resume_world_link(&participant, "world-a", "tok-b", CarrierKind::Https),
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "assertion failed");
 
         // Valid resume increments resume_count strictly on world-a.
         let Ok(resumed) =

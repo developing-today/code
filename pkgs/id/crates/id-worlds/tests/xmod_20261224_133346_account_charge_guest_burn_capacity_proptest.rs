@@ -68,7 +68,7 @@ proptest! {
                 prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { .. })
-                ));
+                ), "assertion failed");
             }
             (None, ChargeMode::Caller, _, Some(ca)) => {
                 let got = resolved

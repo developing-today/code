@@ -102,7 +102,7 @@ proptest! {
         prop_assert!(matches!(
             unpinned,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "assertion failed");
 
         auth.pin(&holder, key.verifying_key());
         prop_assert!(auth.is_pinned(&holder));

@@ -145,7 +145,7 @@ proptest! {
         ] {
             let out = gestures.handle(input);
             prop_assert_eq!(out.len(), 1);
-            prop_assert!(matches!(out[0], AndroidGestureOutput::Refused { .. }));
+            prop_assert!(matches!(out[0], AndroidGestureOutput::Refused { .. }), "assertion failed");
         }
 
         // A quick down/up tap emits pointer frames and leaves no open contact.

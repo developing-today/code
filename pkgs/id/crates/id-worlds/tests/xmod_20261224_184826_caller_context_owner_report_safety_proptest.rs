@@ -254,6 +254,6 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let res = replay(Cursor::new(b""), &closures, &req, &DenyAllReaders);
-        prop_assert!(matches!(res, Err(TransparencyError::Refused { .. })));
+        prop_assert!(matches!(res, Err(TransparencyError::Refused { .. })), "assertion failed");
     }
 }

@@ -113,7 +113,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_graduation_invariants(&before, &after_bad_id),
                 Err(GraduationError::WorldIdChanged { .. })
-            ));
+            ), "assertion failed");
         }
 
         let mut widened_caps: BTreeSet<String> = caps;
@@ -187,10 +187,10 @@ proptest! {
         prop_assert!(validate_hosted_backup_url(&valid_loopback).is_ok());
 
         // Credentials, query, fragment, backslash, and non-HTTP schemes must fail closed.
-        prop_assert!(validate_hosted_backup_url(&format!("https://user:pass@{host}.example.com")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}.example.com?token=1")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}.example.com#frag")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("ftp://{host}.example.com")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}.example.com\\bad")).is_err());
+        prop_assert!(validate_hosted_backup_url(&format!("https://user:pass@{}.example.com", host)).is_err(), "assertion failed");
+        prop_assert!(validate_hosted_backup_url(&format!("https://{}.example.com?token=1", host)).is_err(), "assertion failed");
+        prop_assert!(validate_hosted_backup_url(&format!("https://{}.example.com#frag", host)).is_err(), "assertion failed");
+        prop_assert!(validate_hosted_backup_url(&format!("ftp://{}.example.com", host)).is_err(), "assertion failed");
+        prop_assert!(validate_hosted_backup_url(&format!("https://{}.example.com\\bad", host)).is_err(), "assertion failed");
     }
 }

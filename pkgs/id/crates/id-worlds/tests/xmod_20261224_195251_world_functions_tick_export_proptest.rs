@@ -90,7 +90,7 @@ proptest! {
             &make_artifact(iface_v1.clone(), b"\0asm-pre"),
             InstantiateOutcome::Ready,
         );
-        prop_assert!(matches!(pre_err, Err(RejectionReason::NoExpectation { .. })));
+        prop_assert!(matches!(pre_err, Err(RejectionReason::NoExpectation { .. })), "assertion failed");
         prop_assert!(reg.published(&user, &name).is_empty());
 
         prop_assert_eq!(reg.set_expectation(&user, FunctionBinding::expecting(&iface_v1)), 1);
@@ -127,15 +127,13 @@ proptest! {
                             message: "init trap".to_owned(),
                         },
                     );
-                    prop_assert!(matches!(res, Err(RejectionReason::InitTrap { .. })));
+                    prop_assert!(matches!(res, Err(RejectionReason::InitTrap { .. })), "assertion failed");
                     prop_assert_eq!(reg.published(&user, &name).len(), prior_published_len);
                     prop_assert_eq!(reg.resolve(&user, &name).cloned(), prev_active);
                 }
                 3 => {
                     let outcome = reg.tick_boundary(&user, &name, |_| RestoreOutcome::Restored);
-                    prop_assert!(
-                        matches!(outcome, BoundaryOutcome::NothingPending | BoundaryOutcome::Activated { .. })
-                    );
+                    prop_assert!(matches!(outcome, BoundaryOutcome::NothingPending | BoundaryOutcome::Activated { .. }), "assertion failed");
                     prop_assert!(reg.pending(&user, &name).is_none());
                 }
                 _ => {
@@ -152,7 +150,7 @@ proptest! {
                                 reason: RejectionReason::RestoreFailed { .. },
                                 ..
                             }
-                        ));
+                        ), "assertion failed");
                         prop_assert_eq!(reg.resolve(&user, &name).cloned(), prev_active);
                     }
                 }

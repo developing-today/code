@@ -119,7 +119,7 @@ proptest! {
             prop_assert!(matches!(
                 join_res,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "assertion failed");
         }
     }
 
@@ -163,7 +163,7 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "assertion failed");
         } else {
             prop_assert_eq!(res, Ok(()));
         }

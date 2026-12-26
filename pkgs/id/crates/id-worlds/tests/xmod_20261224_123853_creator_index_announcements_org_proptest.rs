@@ -341,7 +341,7 @@ proptest! {
         prop_assert!(matches!(
             reloaded.get(&id_cancel).map(|e| &e.state),
             Some(AnnouncementState::Cancelled { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             reloaded.get(&id_future).map(|e| &e.state),
             Some(AnnouncementState::Scheduled)
