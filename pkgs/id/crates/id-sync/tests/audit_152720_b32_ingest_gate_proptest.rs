@@ -79,27 +79,27 @@ proptest! {
 
         let mut mod_signer = env.clone();
         mod_signer.signer.push('x');
-        prop_assert_ne!(mod_signer.preimage(), p1);
+        prop_assert_ne!(mod_signer.preimage().as_slice(), p1.as_slice());
 
         let mut mod_vk = env.clone();
         mod_vk.verifying_key[0] ^= 0x01;
-        prop_assert_ne!(mod_vk.preimage(), p1);
+        prop_assert_ne!(mod_vk.preimage().as_slice(), p1.as_slice());
 
         let mut mod_scope = env.clone();
         mod_scope.scope.push('y');
-        prop_assert_ne!(mod_scope.preimage(), p1);
+        prop_assert_ne!(mod_scope.preimage().as_slice(), p1.as_slice());
 
         let mut mod_digest = env.clone();
         mod_digest.payload_digest[0] ^= 0x80;
-        prop_assert_ne!(mod_digest.preimage(), p1);
+        prop_assert_ne!(mod_digest.preimage().as_slice(), p1.as_slice());
 
         let mut mod_event = env.clone();
         mod_event.event_id[31] ^= 0x01;
-        prop_assert_ne!(mod_event.preimage(), p1);
+        prop_assert_ne!(mod_event.preimage().as_slice(), p1.as_slice());
 
         let mut mod_time = env.clone();
         mod_time.issued_at = mod_time.issued_at.wrapping_add(1);
-        prop_assert_ne!(mod_time.preimage(), p1);
+        prop_assert_ne!(mod_time.preimage().as_slice(), p1.as_slice());
     }
 
     #[test]
