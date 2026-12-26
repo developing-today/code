@@ -119,7 +119,7 @@ proptest! {
             let (fold, changes) = state
                 .fold_with_diff(record, &d)
                 .map_err(|err| TestCaseError::fail(format!("fold_with_diff failed: {err}")))?;
-            prop_assert!(matches!(fold, Fold::Applied { .. }));
+            prop_assert!(matches!(fold, Fold::Applied { .. }), "expected Fold::Applied");
             prop_assert!(mat.apply(&changes));
             prop_assert_eq!(mat.rows(), state.rows());
             prop_assert_eq!(mat.len(), state.rows().len());
