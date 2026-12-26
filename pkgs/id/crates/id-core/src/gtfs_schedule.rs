@@ -113,14 +113,26 @@ pub enum ScheduleError {
     MissingTrip(String),
     /// A trip referred to no calendar or date exception service.
     #[error("trip {trip_id} refers to missing service {service_id}")]
-    MissingService { trip_id: String, service_id: String },
+    MissingService {
+        /// Identifier of the trip that refers to the missing service.
+        trip_id: String,
+        /// Identifier of the service the trip refers to.
+        service_id: String,
+    },
     /// The timezone could not resolve local noon for the service date.
     #[error("cannot resolve local noon for {date} in timezone {timezone}")]
-    InvalidServiceNoon { date: NaiveDate, timezone: String },
+    InvalidServiceNoon {
+        /// The service date whose local noon could not be resolved.
+        date: NaiveDate,
+        /// Name of the agency timezone the date was resolved in.
+        timezone: String,
+    },
     /// The departure instant fell outside the representable date-time range.
     #[error("departure time {departure_time} on {date} is out of range")]
     DepartureOutOfRange {
+        /// The service date of the out-of-range departure.
         date: NaiveDate,
+        /// The departure time text that fell outside the representable range.
         departure_time: String,
     },
 }
@@ -148,36 +160,64 @@ impl Default for GtfsFeedLimits {
 pub enum GtfsParseError {
     /// The sum of input table lengths exceeded the configured byte bound.
     #[error("GTFS tables exceed the {max_bytes}-byte limit")]
-    TooManyBytes { max_bytes: usize },
+    TooManyBytes {
+        /// The configured byte limit the tables exceeded.
+        max_bytes: usize,
+    },
     /// A table contained more data rows than its configured row bound.
     #[error("GTFS {table} exceeds the {max_rows}-row limit")]
-    TooManyRows { table: String, max_rows: usize },
+    TooManyRows {
+        /// Name of the table that exceeded the row limit.
+        table: String,
+        /// The configured per-table row limit.
+        max_rows: usize,
+    },
     /// The input is not valid RFC 4180-style CSV or contains too many columns.
     #[error("invalid CSV in {table} at row {row}: {reason}")]
     InvalidCsv {
+        /// Name of the table containing the malformed input.
         table: String,
+        /// Data row within the table where parsing failed.
         row: usize,
+        /// Why the input is not valid CSV.
         reason: String,
     },
     /// The table has no header or is missing a required column.
     #[error("GTFS {table} is missing required column {column}")]
-    MissingColumn { table: String, column: String },
+    MissingColumn {
+        /// Name of the table missing the column.
+        table: String,
+        /// Name of the required column the table lacks.
+        column: String,
+    },
     /// A data row does not match its header's field count.
     #[error("GTFS {table} row {row} has the wrong number of columns")]
-    WrongColumnCount { table: String, row: usize },
+    WrongColumnCount {
+        /// Name of the table containing the row.
+        table: String,
+        /// Data row whose field count differs from the header.
+        row: usize,
+    },
     /// A required field is empty or has invalid syntax.
     #[error("invalid {column} in GTFS {table} row {row}: {value}")]
     InvalidField {
+        /// Name of the table containing the field.
         table: String,
+        /// Data row containing the field.
         row: usize,
+        /// Name of the column the field belongs to.
         column: String,
+        /// The field's text as it appeared in the table.
         value: String,
     },
     /// A primary key is repeated within a GTFS table.
     #[error("duplicate {column} {value} in GTFS {table}")]
     DuplicateId {
+        /// Name of the table containing the repeated key.
         table: String,
+        /// Name of the primary-key column.
         column: String,
+        /// The repeated key value.
         value: String,
     },
 }

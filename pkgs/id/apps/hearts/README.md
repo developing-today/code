@@ -66,9 +66,13 @@ bash apps/hearts/web/build.sh
 bash apps/hearts/stdio/build.sh
 ```
 
+- `program/build.sh` builds `program/hearts.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/hearts-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hearts hearts-web.wasm`.
+- `stdio/build.sh` builds `stdio/hearts-stdio` (`--target=x64musl`).
+
 ## Manifest & Platforms
 
 - **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (33 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:174`)
+- **Entrypoints & tests:** `program/main.roc` and `web/main.roc` expose `App.program`, `stdio/main.roc` exposes `App.stdio_program`, and `core/App.roc` includes 33 inline `expect` checks (`roc test pkgs/id/apps/hearts/core/main.roc`)

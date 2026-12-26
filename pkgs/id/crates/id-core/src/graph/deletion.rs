@@ -31,16 +31,35 @@ pub enum DeletionState {
     /// The object has no local deletion or hide state.
     Available,
     /// An author/group request is retained as evidence and awaits workflow.
-    DeleteRequested { request_id: u64 },
+    DeleteRequested {
+        /// Identity of the request awaiting workflow.
+        request_id: u64,
+    },
     /// The request is in the bounded moderation queue.
-    ModerationQueued { request_id: u64, ticket_id: u64 },
+    ModerationQueued {
+        /// Identity of the queued request.
+        request_id: u64,
+        /// Identity of the moderation ticket assigned to the request.
+        ticket_id: u64,
+    },
     /// Serving is hidden locally while evidence and bytes remain.
-    HiddenInProjection { prior: Box<Self>, ticket_id: u64 },
+    HiddenInProjection {
+        /// The state in effect before the hide; serving returns to it when the hide clears.
+        prior: Box<Self>,
+        /// Identity of the moderation ticket that caused the hide.
+        ticket_id: u64,
+    },
     /// A delete request was declined by an authority holder; the decline
     /// is recorded and the object was NOT deleted (#14232).
-    DeleteDeclined { request_id: u64 },
+    DeleteDeclined {
+        /// Identity of the declined request.
+        request_id: u64,
+    },
     /// The server's controlled bytes were physically deleted under policy.
-    TrueDeletedOnThisServer { receipt_id: u64 },
+    TrueDeletedOnThisServer {
+        /// Identity of the receipt recording the physical deletion.
+        receipt_id: u64,
+    },
 }
 
 /// One signed append-only state transition/evidence record.
@@ -176,12 +195,17 @@ pub struct DeleteRequestEnvelope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeletionAction {
     /// Author/group request for the next bounded batch.
-    Request { request_id: u64 },
+    Request {
+        /// Identity of the request being made.
+        request_id: u64,
+    },
     /// Reason-carrying request delivered to authority holders (#14232).
     /// The caller must resolve these keys from the authoritative graph and
     /// server-owner records before passing them to this local state machine.
     RequestReasoned {
+        /// Identity of the request being made.
         request_id: u64,
+        /// The requester's reason, carried to the authority holders.
         reason: String,
         /// Ed25519 public keys authorized to grant or decline this request.
         delivered_to: Vec<[u8; 32]>,
@@ -190,19 +214,42 @@ pub enum DeletionAction {
     },
     /// An authority holder grants the request: a true delete under the
     /// server's policy path, distinct from an admin delete (#14232).
-    Grant { request_id: u64, policy_id: String },
+    Grant {
+        /// Identity of the granted request.
+        request_id: u64,
+        /// Identity of the server policy path the true delete runs under.
+        policy_id: String,
+    },
     /// An authority holder declines the request: recorded, no delete
     /// (#14232).
-    Decline { request_id: u64, reason: String },
+    Decline {
+        /// Identity of the declined request.
+        request_id: u64,
+        /// The authority holder's reason for declining.
+        reason: String,
+    },
     /// Put a request into the moderation queue.
-    Queue { request_id: u64, ticket_id: u64 },
+    Queue {
+        /// Identity of the request being queued.
+        request_id: u64,
+        /// Identity of the moderation ticket assigned to the request.
+        ticket_id: u64,
+    },
     /// Hide serving in a local projection.
-    Hide { ticket_id: u64 },
+    Hide {
+        /// Identity of the moderation ticket causing the hide.
+        ticket_id: u64,
+    },
     /// Clear a local projection hide without erasing evidence.
-    ClearHide { ticket_id: u64 },
+    ClearHide {
+        /// Identity of the moderation ticket whose hide is cleared.
+        ticket_id: u64,
+    },
     /// Server-policy true delete; reference override is explicit.
     AdminTrueDelete {
+        /// Identity of the server policy authorizing the true delete.
         policy_id: String,
+        /// Whether the delete overrides live references to the object instead of deferring.
         references_override: bool,
     },
 }

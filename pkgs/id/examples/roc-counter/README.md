@@ -157,3 +157,13 @@ message-size limits. A trap fails closed: that world program is marked
 unhealthy and must be reinstalled. A non-ephemeral world keeps its installed
 module and journal under `.id-worlds/lobby/`, so state survives restarts by
 deterministic replay.
+
+## Schedule Registry
+
+Nightly clean-distro Linux installation verification packages
+`pkgs/id/examples/roc-counter/counter.wasm` into `install-oracle-bundle` via
+[`.github/workflows/id-install-oracle.yml`](../../../../.github/workflows/id-install-oracle.yml)
+(**Surface 4**, `41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`,
+`240 min` pack / `30 min` oracle timeout, `#23089`), tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Update the registry whenever the workflow cadence or scheduled coverage changes.

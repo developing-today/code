@@ -144,11 +144,16 @@ pub enum NamespaceDelegationError {
     Envelope(EnvelopeError),
     /// The record is invalid for the named field.
     Invalid {
+        /// Name of the field the record is invalid for.
         field: &'static str,
+        /// Description of the problem with the field.
         problem: &'static str,
     },
     /// An unknown critical payload field was found.
-    UnknownField { field: String },
+    UnknownField {
+        /// Name of the unknown critical payload field.
+        field: String,
+    },
     /// The payload schema is not supported by this reader.
     UnsupportedSchema(String),
     /// The envelope names another signing domain or context.
@@ -160,7 +165,12 @@ pub enum NamespaceDelegationError {
     /// The envelope predecessor and payload supersedes field differ.
     WrongPredecessor,
     /// The delegation lease has expired at the supplied logical time.
-    Expired { expires_at: u64, now: u64 },
+    Expired {
+        /// The logical time at which the lease expired.
+        expires_at: u64,
+        /// The supplied logical time the lease was checked against.
+        now: u64,
+    },
     /// A renewal must strictly extend the current lease.
     LeaseNotExtended,
     /// Only the verified delegator may renew this delegation.

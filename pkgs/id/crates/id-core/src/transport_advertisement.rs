@@ -41,10 +41,15 @@ pub const CLOCK_SKEW_SECONDS: u64 = 5 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransportKind {
+    /// Direct UDP to the server's endpoint.
     Udp,
+    /// UDP relayed by a broker; the entry's `broker` field names the broker to authenticate.
     RelayUdp,
+    /// Direct TCP to the server's endpoint.
     Tcp,
+    /// HTTP `CONNECT` tunneling to the server.
     HttpConnect,
+    /// A `WebSocket` connection to the server.
     Websocket,
 }
 
@@ -64,6 +69,7 @@ impl TransportKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportEntry {
+    /// Which transport path this entry names.
     pub kind: TransportKind,
     /// `host:port` or an https URL, per kind.
     pub endpoint: String,
@@ -84,7 +90,11 @@ pub struct TransportEntry {
 /// key type is introduced (record Decision 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransportAdvertisement {
+    /// The server's ID identity fingerprint.
+    ///
+    /// The lower-case hex of its Ed25519 identity public key.
     pub subject: String,
+    /// The transport paths a client may use to reach the subject.
     pub transports: Vec<TransportEntry>,
     /// Unix seconds.
     pub issued_at: u64,
@@ -99,8 +109,10 @@ pub struct TransportAdvertisement {
 /// This is the byte object substrates store and serve opaquely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedAdvertisement {
+    /// The unsigned advertisement; serialized flattened alongside the signature.
     #[serde(flatten)]
     pub advertisement: TransportAdvertisement,
+    /// Ed25519 signature over the advertisement, as lower-case hex.
     pub signature: String,
 }
 
@@ -271,6 +283,7 @@ impl SignedAdvertisement {
 /// The outcome of freshest-valid-wins selection across substrates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection<'a> {
+    /// The advertisement that won selection.
     pub advertisement: &'a TransportAdvertisement,
     /// True when the winner is an expired ad used as
     /// last-known-good (record Decision 3): the connection must be
@@ -332,6 +345,9 @@ pub struct SequenceFile {
 }
 
 impl SequenceFile {
+    /// Creates a handle on the sequence file at `path`.
+    ///
+    /// No file is read or created until the counter is used.
     pub fn new(path: impl Into<std::path::PathBuf>) -> Self {
         Self { path: path.into() }
     }
@@ -688,6 +704,7 @@ pub struct AdCache {
 }
 
 impl AdCache {
+    /// Creates an empty cache, holding no advertisement yet.
     pub fn new() -> Self {
         Self::default()
     }
@@ -999,6 +1016,7 @@ mod minter_tests {
 /// is the seam the caller's HTTP stack binds to; implementations
 /// must use plain HTTPS (Decision 2, invariant 5).
 pub trait FetchBytes {
+    /// Fetches the body of `url`, or `None` when the fetch fails or the substrate has nothing.
     fn get(&self, url: &str) -> Option<Vec<u8>>;
 }
 
@@ -1058,6 +1076,7 @@ pub struct WellKnownSubstrate<F> {
 }
 
 impl<F> WellKnownSubstrate<F> {
+    /// Creates the substrate fetching from `host` through the injected `fetch`.
     pub fn new(host: impl Into<String>, fetch: F) -> Self {
         Self {
             host: host.into(),
@@ -1086,6 +1105,7 @@ pub struct RendezvousSubstrate<F> {
 }
 
 impl<F> RendezvousSubstrate<F> {
+    /// Creates the substrate fetching from the rendezvous at `base` through the injected `fetch`.
     pub fn new(base: impl Into<String>, fetch: F) -> Self {
         Self {
             base: base.into(),
@@ -1113,7 +1133,9 @@ impl<F: FetchBytes> Substrate for RendezvousSubstrate<F> {
 /// are ignored, so records may carry other bootstrap data.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BootstrapHints {
+    /// Hosts named by `well-known=` hints, consulted by the well-known substrate.
     pub well_known_hosts: Vec<String>,
+    /// Base URLs named by `rendezvous=` hints, consulted by the rendezvous substrate.
     pub rendezvous_bases: Vec<String>,
 }
 
