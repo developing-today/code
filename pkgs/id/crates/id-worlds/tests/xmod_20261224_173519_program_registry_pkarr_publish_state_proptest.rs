@@ -88,9 +88,11 @@ proptest! {
         let fetched = registry
             .fetch(&pointer.content_hash)
             .ok_or_else(|| TestCaseError::fail("bundle missing from registry"))?;
-        let checked = check_fetched(&pointer, &fetched)
+        let fetched_bundle = ProgramBundle::decode(&fetched)
+            .map_err(|err| TestCaseError::fail(format!("fetched decode failed: {err}")))?;
+        check_fetched(&pointer, &fetched_bundle)
             .map_err(|err| TestCaseError::fail(format!("check_fetched failed: {err}")))?;
-        prop_assert_eq!(checked.identity(), bundle.identity());
+        prop_assert_eq!(fetched_bundle.identity(), bundle.identity());
 
         let fact = ProgramPublishFact::published(bundle.identity(), record)
             .map_err(|err| TestCaseError::fail(format!("published fact failed: {err}")))?;

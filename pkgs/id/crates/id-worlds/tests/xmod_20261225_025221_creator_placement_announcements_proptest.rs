@@ -200,7 +200,7 @@ proptest! {
             Ok(()) => return Err(TestCaseError::fail("expected discrepancy")),
             Err(d) => d,
         };
-        prop_assert_eq!(err.identity, facts.identity);
+        prop_assert_eq!(err.identity, facts.identity.clone());
         prop_assert_eq!(err.mismatched, expected);
         prop_assert_eq!(err.served, served);
         prop_assert_eq!(err.recomputed, recomputed);
