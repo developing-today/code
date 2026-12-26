@@ -2772,3 +2772,30 @@ expect {
         has_substr(records(won), "\"beam_dir\":\"east\"") and
         view_is_clean(low) and view_is_clean(view(won))
 }
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    outcome_of(rich_lost) == "won"
+}
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    score_of(rich_lost) == 255
+}
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    grade_of(rich_lost) == "D"
+}

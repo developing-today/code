@@ -2526,3 +2526,33 @@ expect {
     and Str.contains(stdio_view(init(0)), "SCORE 0")
     and Str.contains(stdio_view(run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200"])), "SCORE 2550")
 }
+expect {
+    r = restore("{\"steps\":9999999999,\"supplied\":[],\"tape\":[],\"seed\":0,\"game_level\":999,\"game_score\":999999,\"game_lives\":999,\"game_tries\":999,\"game_hints\":999,\"game_streak\":999,\"game_status\":1,\"game_campaign\":999999999,\"game_difficulty\":999999999}")
+    done = update(r, 1, "guess 7200")
+    done.game_status == 1
+}
+expect {
+    r = restore("{\"steps\":9999999999,\"supplied\":[],\"tape\":[],\"seed\":0,\"game_level\":999,\"game_score\":999999,\"game_lives\":999,\"game_tries\":999,\"game_hints\":999,\"game_streak\":999,\"game_status\":1,\"game_campaign\":999999999,\"game_difficulty\":999999999}")
+    done = update(r, 1, "guess 7200")
+    done.game_status == 3
+}
+expect {
+    r = restore("{\"steps\":9999999999,\"supplied\":[],\"tape\":[],\"seed\":0,\"game_level\":999,\"game_score\":999999,\"game_lives\":999,\"game_tries\":999,\"game_hints\":999,\"game_streak\":999,\"game_status\":1,\"game_campaign\":999999999,\"game_difficulty\":999999999}")
+    done = update(r, 1, "guess 7200")
+    done.game_score == 2225
+}
+expect {
+    m = run(["play", "guess 16", "guess 212", "guess 152", "guess 92",
+        "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
+    Str.contains(m.last_msg, "grade F")
+}
+expect {
+    m = run(["play", "guess 16", "guess 212", "guess 152", "guess 92",
+        "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
+    Str.contains(m.last_msg, "SCORE 1160")
+}
+expect {
+    m = run(["play", "guess 16", "guess 212", "guess 152", "guess 92",
+        "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
+    Str.contains(m.last_msg, "GAME OVER")
+}
