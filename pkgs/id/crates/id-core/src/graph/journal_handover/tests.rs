@@ -1908,7 +1908,15 @@ fn offline_archive_verifies_in_any_order_and_reports_gaps() {
     let genesis = make_genesis(JournalMode::StrictChain, &writer, p0.clone(), "archive");
     let (entries, accs) = build_strict_chain(&genesis, &writer, 12);
     let h01 = make_handover(
-        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p1.clone(),
+        &genesis,
+        0,
+        None,
+        &entries[3],
+        accs[3],
+        None,
+        &p0,
+        &[&w0a, &w0b],
+        p1.clone(),
         &[&w1a, &w1b],
     );
     let h12 = make_handover(
@@ -1952,7 +1960,12 @@ fn offline_archive_verifies_in_any_order_and_reports_gaps() {
     assert!(report.is_complete(), "{report:?}");
     assert_eq!(report.journal_id, genesis.id);
     assert_eq!(
-        (report.active_epoch, report.rotations, report.prunes, report.fences),
+        (
+            report.active_epoch,
+            report.rotations,
+            report.prunes,
+            report.fences
+        ),
         (2, 2, 1, 1)
     );
     assert_eq!(report.pruned_through_seq, Some(8));
@@ -1966,7 +1979,7 @@ fn offline_archive_verifies_in_any_order_and_reports_gaps() {
     assert_eq!(report.fences, 1);
 
     // A tampered tombstone is rejected at its own position.
-    let mut tampered = archive.clone();
+    let mut tampered = archive;
     if let GossipRecord::Prune(tombstone) = &mut tampered.records[1] {
         tombstone.witness_sigs.truncate(1);
     }
@@ -1978,12 +1991,18 @@ fn offline_archive_verifies_in_any_order_and_reports_gaps() {
     // The file form refuses a wrong magic, a truncation and trailing bytes.
     let mut wrong = bytes.clone();
     wrong[0] = b'X';
-    assert!(matches!(JournalArchive::decode(&wrong), Err(ArchiveError::BadMagic)));
+    assert!(matches!(
+        JournalArchive::decode(&wrong),
+        Err(ArchiveError::BadMagic)
+    ));
     assert!(matches!(
         JournalArchive::decode(&bytes[..bytes.len() - 1]),
         Err(ArchiveError::Truncated)
     ));
     let mut trailing = bytes;
     trailing.push(0);
-    assert!(matches!(JournalArchive::decode(&trailing), Err(ArchiveError::Trailing)));
+    assert!(matches!(
+        JournalArchive::decode(&trailing),
+        Err(ArchiveError::Trailing)
+    ));
 }

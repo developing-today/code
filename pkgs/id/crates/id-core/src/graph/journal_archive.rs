@@ -95,7 +95,9 @@ fn put_item(out: &mut Vec<u8>, item: &[u8]) -> Result<(), ArchiveError> {
 }
 
 fn take_u32(bytes: &mut &[u8]) -> Result<usize, ArchiveError> {
-    let (head, rest) = bytes.split_first_chunk::<4>().ok_or(ArchiveError::Truncated)?;
+    let (head, rest) = bytes
+        .split_first_chunk::<4>()
+        .ok_or(ArchiveError::Truncated)?;
     *bytes = rest;
     usize::try_from(u32::from_be_bytes(*head)).map_err(|_error| ArchiveError::Truncated)
 }
@@ -157,7 +159,8 @@ impl JournalArchive {
         for index in 0..count {
             let wire = take_item(&mut rest)?;
             records.push(
-                GossipRecord::decode(wire).map_err(|error| ArchiveError::Record { index, error })?,
+                GossipRecord::decode(wire)
+                    .map_err(|error| ArchiveError::Record { index, error })?,
             );
         }
         if !rest.is_empty() {
@@ -204,7 +207,8 @@ impl ArchiveReport {
             GossipRecord::Prune(tombstone) => {
                 self.prunes += 1;
                 let seq = tombstone.payload.pruned_through_seq;
-                self.pruned_through_seq = Some(self.pruned_through_seq.map_or(seq, |at| at.max(seq)));
+                self.pruned_through_seq =
+                    Some(self.pruned_through_seq.map_or(seq, |at| at.max(seq)));
             }
             GossipRecord::Fence(_) => self.fences += 1,
             GossipRecord::Resolution(_) => self.resolutions += 1,
