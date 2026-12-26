@@ -157,7 +157,7 @@ proptest! {
                 }
                 PeerAction::Answer { .. } | PeerAction::Silent => {
                     prop_assert_eq!(entry.status, HopStatus::Timeout);
-                    prop_assert_eq!(entry.responder_signature, None);
+                    prop_assert_eq!(&entry.responder_signature, &None);
                     expected_unanswered.push(peers[idx].clone());
                 }
                 PeerAction::Status { status, .. } => {
