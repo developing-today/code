@@ -145,9 +145,14 @@ proptest! {
                 + summary.revalidated_records
         );
         prop_assert_eq!(reg.quarantined_count(), summary.quarantined_records);
+        // Production `RecordStatus::is_releasable` releases everything
+        // but Quarantined -- Flagged records are "still releasable" --
+        // so flagged records count toward releasable_count.
         prop_assert_eq!(
             reg.releasable_count(),
-            summary.accepted_records + summary.revalidated_records
+            summary.accepted_records
+                + summary.flagged_records
+                + summary.revalidated_records
         );
 
         // Escalate previously flagged record with an earlier effective revocation.
