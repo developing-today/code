@@ -1,0 +1,533 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import {
+  buildHaystack,
+  buildIndex,
+  damerauLevenshtein,
+  findPrefixTerms,
+  fuse,
+  isIdShortcut,
+  search,
+  suggest,
+} from "../store/search.mjs";
+
+const PKG_DIR = resolve(import.meta.dirname, "..");
+
+const SAMPLE_LISTINGS = [
+  {
+    id: "driftline",
+    namespace: "id",
+    name: "driftline",
+    title: "Driftline",
+    description: "Cooperative real-time river slalom racing with touch and gamepad controls.",
+    category: "Games",
+    primaryGenre: "racing",
+    genres: ["racing", "arcade"],
+    tags: ["co-op", "river", "slalom"],
+    topics: ["sports"],
+    hosts: ["web", "android"],
+    mechanics: ["steering", "time-trial"],
+    playStyle: "real-time",
+    era: "modern",
+    platforms: ["Web"],
+    required: ["Canvas"],
+    optional: [],
+    qualityScore: 95,
+    opens: 420,
+    playHours: 38.5,
+    replays: 19,
+    users: 120,
+    downloads: 60,
+    active: 4,
+    peak: 18,
+  },
+  {
+    id: "drift-salvage",
+    namespace: "id",
+    name: "drift-salvage",
+    title: "Drift Salvage",
+    description: "Pilot a tugboat through orbital debris and haul derelict ship cores.",
+    category: "Games",
+    primaryGenre: "arcade",
+    genres: ["arcade", "action"],
+    tags: ["space", "tugboat"],
+    topics: ["sci-fi"],
+    hosts: ["web"],
+    mechanics: ["physics", "grappling"],
+    platforms: ["Web"],
+    required: ["WebAssembly"],
+    optional: [],
+    qualityScore: 84,
+    opens: 180,
+    users: 45,
+    downloads: 12,
+  },
+  {
+    id: "rune-caverns",
+    namespace: "id",
+    name: "rune-caverns",
+    title: "Rune Caverns",
+    description: "Turn-based dungeon crawler with procedural vaults and death-ghosts stalking the halls.",
+    category: "Games",
+    primaryGenre: "roguelike",
+    genres: ["roguelike", "rpg", "dungeon-crawler"],
+    tags: ["dungeon", "procedural", "retro"],
+    topics: ["fantasy"],
+    hosts: ["web", "cli"],
+    mechanics: ["grid-movement", "permadeath"],
+    hasProgression: true,
+    hasReplayOverlay: true,
+    platforms: ["Web"],
+    required: ["WebAssembly"],
+    optional: [],
+    qualityScore: 90,
+    opens: 310,
+    users: 90,
+  },
+  {
+    id: "recipe-scaler",
+    namespace: "id",
+    name: "recipe-scaler",
+    title: "Recipe Scaler",
+    description: "Scale baking ingredients by servings, pan area, or baker percentages.",
+    category: "Tools",
+    primaryGenre: "calculator",
+    genres: ["calculator", "everyday-tool"],
+    tags: ["baking", "kitchen"],
+    topics: ["cooking", "home-diy"],
+    hosts: ["web", "wasm"],
+    platforms: ["Web"],
+    required: ["WebAssembly"],
+    optional: ["Local storage"],
+    qualityScore: 82,
+  },
+  {
+    id: "budget-ledger",
+    namespace: "id",
+    name: "budget-ledger",
+    title: "Budget Ledger",
+    description: "Track monthly cashflow, recurring bills, and savings buckets offline.",
+    category: "Tools",
+    primaryGenre: "utility",
+    genres: ["utility", "productivity"],
+    tags: ["budget", "offline"],
+    topics: ["finance"],
+    platforms: ["Web"],
+    required: ["WebAssembly"],
+    optional: [],
+    qualityScore: 80,
+  },
+  {
+    id: "irc",
+    namespace: "id",
+    name: "irc",
+    title: "Chat",
+    description: "Join public channels and talk with other Launchpad visitors.",
+    category: "Social",
+    primaryGenre: "social",
+    genres: ["social", "collaboration"],
+    tags: ["chat", "channels"],
+    platforms: ["Web"],
+    required: [],
+    optional: [],
+    qualityScore: 88,
+  },
+  {
+    id: "secret-draft",
+    namespace: "u-abc",
+    name: "secret-draft",
+    title: "Hidden Draft App",
+    description: "Hidden release should not pollute public facet counts.",
+    category: "Tools",
+    primaryGenre: "roguelike",
+    genres: ["roguelike"],
+    tags: ["secret-tag"],
+    topics: ["cooking"],
+    hidden: true,
+    platforms: ["Web"],
+    required: [],
+    optional: [],
+  },
+];
+
+test("oracle: buildIndex works standalone with only listings and tolerates missing M1/M2 fields", () => {
+  const minimal = [
+    { id: "alpha", title: "Alpha Note", description: "Simple note pad" },
+    { id: "beta", title: "Beta Calc", description: "Simple math calculator" },
+  ];
+  const idx = buildIndex(minimal);
+  assert.equal(idx.count, 2);
+  assert.ok(Array.isArray(idx.sortedTerms) && idx.sortedTerms.length > 0);
+
+  const hits = search(idx, "math");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, "beta");
+  assert.equal(hits[0].listing.title, "Beta Calc");
+  assert.ok(hits[0].score > 0);
+});
+
+test("oracle: BM25 field weights rank title and slug matches above body mentions", () => {
+  const listings = [
+    {
+      id: "body-mention",
+      title: "General Helper",
+      description: "Contains the word compass once in the body description.",
+    },
+    {
+      id: "title-match",
+      title: "Compass Navigator",
+      description: "Find magnetic north on hikes.",
+    },
+  ];
+  const idx = buildIndex(listings);
+  const hits = search(idx, "compass");
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0].id, "title-match");
+  assert.ok(hits[0].score > hits[1].score);
+});
+
+test("oracle: exact title, id, and alias matches are pinned to rank #1", () => {
+  const listings = [
+    {
+      id: "chat-guide",
+      title: "Chat Guide for Chat Rooms and Chat Channels",
+      description: "Chat chat chat chat everything about chat.",
+      tags: ["chat"],
+    },
+    {
+      id: "irc",
+      title: "Chat",
+      description: "Talk in rooms.",
+    },
+  ];
+  const idx = buildIndex(listings, {
+    aliases: new Map([["irc", ["relay-chat"]]]),
+  });
+
+  const byTitle = search(idx, "Chat");
+  assert.equal(byTitle[0].id, "irc", "exact title match must pin to #1");
+
+  const byId = search(idx, "irc");
+  assert.equal(byId[0].id, "irc", "exact id match must pin to #1");
+
+  const byAlias = search(idx, "relay-chat");
+  assert.equal(byAlias[0].id, "irc", "exact alias match must pin to #1");
+});
+
+test("oracle: last-token prefix expansion via binary search matches partial words", () => {
+  const idx = buildIndex(SAMPLE_LISTINGS);
+  const expanded = findPrefixTerms(idx.sortedTerms, "drif", 20);
+  assert.ok(expanded.includes("driftline"));
+  assert.ok(expanded.includes("drift"));
+
+  const hits = search(idx, "drif");
+  const ids = hits.map((h) => h.id);
+  assert.deepEqual(new Set(ids.slice(0, 2)), new Set(["driftline", "drift-salvage"]));
+
+  const narrowPrefix = search(idx, "driftl");
+  assert.equal(narrowPrefix[0].id, "driftline", "narrow prefix 'driftl' must rank driftline #1");
+
+  const multiWord = search(idx, "river slal");
+  assert.equal(multiWord[0].id, "driftline");
+});
+
+test("oracle: bounded Damerau-Levenshtein typo tolerance matches small typos and rejects garbage", () => {
+  assert.equal(damerauLevenshtein("driftline", "driftlien", 1), 1);
+  assert.equal(damerauLevenshtein("driftline", "drftline", 1), 1);
+  assert.equal(damerauLevenshtein("driftline", "drftlien", 2), 2);
+  assert.ok(damerauLevenshtein("driftline", "completely", 2) > 2);
+
+  const idx = buildIndex(SAMPLE_LISTINGS);
+  const transposed = search(idx, "driftlien");
+  assert.equal(transposed[0]?.id, "driftline", "adjacent transposition should match driftline");
+
+  const deleted = search(idx, "roguelke");
+  assert.equal(deleted[0]?.id, "rune-caverns", "1-char typo should match roguelike app");
+
+  const twoEditLong = search(idx, "ingredents");
+  assert.equal(twoEditLong[0]?.id, "recipe-scaler", "long token <=2 edit should match ingredients");
+
+  const garbage = search(idx, "xqzwvkp999");
+  assert.deepEqual(garbage, []);
+});
+
+test("oracle: substring-AND recall safety net preserves legacy matches() recall without loss", () => {
+  const idx = buildIndex(SAMPLE_LISTINGS, {
+    keywords: new Map([["irc", "instant messenger relay"]]),
+  });
+
+  // "ghost" appears inside "death-ghosts" (hyphenated token "ghosts") and "host" inside "ghosts":
+  // Even for mid-word substrings like "lalom" (inside "slalom") or "ake" (inside "baking"),
+  // legacy substring-AND matched them, so the safety net must include them after BM25 hits.
+  const midWord = search(idx, "lalom");
+  assert.ok(midWord.some((h) => h.id === "driftline"), "mid-word substring must not be lost");
+
+  const keywordHit = search(idx, "messenger");
+  assert.equal(keywordHit[0]?.id, "irc", "context keywords must be indexed");
+
+  // Multi-word substring recall
+  const multi = search(idx, "baking pan");
+  assert.equal(multi[0]?.id, "recipe-scaler");
+});
+
+test("oracle: M1 fields (tags, topics, hosts, category) and M2 popularity tie-breakers work cleanly", () => {
+  const idx = buildIndex(SAMPLE_LISTINGS);
+  assert.equal(search(idx, "cooking", { filter: (x) => !x.hidden })[0]?.id, "recipe-scaler");
+  assert.equal(search(idx, "finance", { filter: (x) => !x.hidden })[0]?.id, "budget-ledger");
+  assert.equal(search(idx, "cli", { filter: (x) => !x.hidden })[0]?.id, "rune-caverns");
+
+  // Two otherwise identical listings tie-broken by M2 opens/users
+  const tieListings = [
+    { id: "tie-low", title: "Widget Tool", description: "Widget utility", qualityScore: 50, opens: 5, users: 2 },
+    { id: "tie-high", title: "Widget Tool", description: "Widget utility", qualityScore: 50, opens: 500, users: 80 },
+  ];
+  const tieIdx = buildIndex(tieListings);
+  const hits = search(tieIdx, "widget");
+  assert.equal(hits[0].id, "tie-high", "higher M2 popularity must win tie-break");
+});
+
+test("oracle: suggest() returns apps and genre/tag/topic/category/mode filters with exact visible counts", () => {
+  const modeNames = new Map([["replay", "Replay checked"], ["local", "Local play or work"]]);
+  const idx = buildIndex(SAMPLE_LISTINGS, {
+    modeNames,
+    sessionRows: (x) => (x.id === "driftline" ? [{ title: "Solo", tags: ["local", "replay"] }] : []),
+  });
+
+  const s1 = suggest(idx, "rogue", { appLimit: 5, filterLimit: 5 });
+  assert.equal(s1.apps[0]?.id, "rune-caverns");
+  const rogueGenre = s1.filters.find((f) => f.kind === "genre" && f.value === "roguelike");
+  assert.ok(rogueGenre, "expected roguelike genre filter suggestion");
+  assert.equal(rogueGenre.count, 1, "hidden listings must not increment visible facet count");
+
+  const sTopic = suggest(idx, "cook");
+  assert.ok(sTopic.filters.some((f) => f.kind === "topic" && f.value === "cooking" && f.count === 1));
+
+  const sCat = suggest(idx, "gam");
+  assert.ok(sCat.filters.some((f) => f.kind === "category" && f.value === "Games" && f.count === 3));
+
+  const sMode = suggest(idx, "replay");
+  assert.ok(sMode.filters.some((f) => f.kind === "mode" && f.value === "replay" && f.count === 1));
+
+  // Empty and id: queries yield empty suggestions
+  assert.deepEqual(suggest(idx, ""), { apps: [], filters: [] });
+  assert.deepEqual(suggest(idx, "id:app:driftline"), { apps: [], filters: [] });
+  assert.equal(isIdShortcut("id:app:driftline"), true);
+  assert.equal(isIdShortcut("ID:user:123"), true);
+  assert.equal(isIdShortcut("driftline"), false);
+});
+
+test("oracle: fuse() implements Reciprocal Rank Fusion (k=60), preserves exact pins, and handles empty semantic", () => {
+  const idx = buildIndex(SAMPLE_LISTINGS);
+  const local = [
+    { id: "a", score: 10, listing: { id: "a", title: "A" } },
+    { id: "b", score: 8, listing: { id: "b", title: "B" } },
+    { id: "c", score: 5, listing: { id: "c", title: "C" } },
+  ];
+  const semantic = [
+    { id: "c", score: 0.95 },
+    { id: "b", score: 0.88 },
+    { id: "d", score: 0.80, listing: { id: "d", title: "D" } },
+  ];
+
+  const fused = fuse(local, semantic, 60);
+  // Exact RRF scores:
+  // b: 1/62 + 1/62 = 2/62 = 0.032258...
+  // c: 1/63 + 1/61 = 0.032266... -> c beats b slightly (61*63 = 3843 < 62*62 = 3844)!
+  // a: 1/61 = 0.016393...
+  // d: 1/63 = 0.015873...
+  assert.deepEqual(fused.map((x) => x.id), ["c", "b", "a", "d"]);
+  assert.ok(Math.abs(fused[0].score - (1 / 63 + 1 / 61)) < 1e-12);
+  assert.ok(Math.abs(fused[1].score - (1 / 62 + 1 / 62)) < 1e-12);
+  assert.equal(fused[0].listing.title, "C");
+  assert.equal(fused[3].listing.title, "D");
+
+  // Empty semantic preserves local order cleanly
+  const localOnly = fuse(local, [], 60);
+  assert.deepEqual(localOnly.map((x) => x.id), ["a", "b", "c"]);
+  assert.deepEqual(fuse(local, null, 60).map((x) => x.id), ["a", "b", "c"]);
+
+  // Exact pin stays rank #1 even when semantic favors another item
+  const pinnedLocal = [
+    { id: "driftline", score: 1005, exactPin: 3, listing: SAMPLE_LISTINGS[0] },
+    { id: "drift-salvage", score: 5, exactPin: 0, listing: SAMPLE_LISTINGS[1] },
+  ];
+  const semOther = [
+    { id: "drift-salvage", score: 0.99 },
+    { id: "rune-caverns", score: 0.91 },
+  ];
+  const fusedPinned = fuse(pinnedLocal, semOther, 60, idx);
+  assert.equal(fusedPinned[0].id, "driftline", "exact title/id pin must stay at rank #1 after RRF");
+  assert.equal(fusedPinned.find((x) => x.id === "rune-caverns")?.listing?.title, "Rune Caverns");
+});
+
+test("pbt: search() invariants hold across 150 randomized queries (no duplicates, honors filter & limit, zero substring recall loss)", () => {
+  const idx = buildIndex(SAMPLE_LISTINGS);
+  let seed = 0x13579bdf;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const vocab = [
+    "drift", "drif", "river", "space", "rogue", "bake", "baking", "cook",
+    "budget", "chat", "ghost", "slalom", "web", "tools", "games", "xyzzy",
+    "constructor", "__proto__", "toString", "driftlien", "dungeon", "finance",
+  ];
+  for (let i = 0; i < 150; i++) {
+    const wordCount = 1 + (next() % 3);
+    const words = [];
+    for (let w = 0; w < wordCount; w++) words.push(vocab[next() % vocab.length]);
+    const q = words.join(" ");
+    const limit = next() % 2 === 0 ? 1 + (next() % 5) : undefined;
+    const filter = next() % 3 === 0 ? (x) => !x.hidden : undefined;
+
+    const hits = search(idx, q, { limit, filter });
+    const ids = hits.map((h) => h.id);
+    assert.equal(new Set(ids).size, ids.length, `duplicate ids for query ${JSON.stringify(q)}`);
+    if (limit !== undefined) {
+      assert.ok(hits.length <= limit, `exceeded limit ${limit} for ${JSON.stringify(q)}`);
+    }
+    if (filter) {
+      assert.ok(hits.every((h) => filter(h.listing)), `filter violated for ${JSON.stringify(q)}`);
+    }
+    // Check zero recall loss vs legacy substring-AND when unlimited
+    if (limit === undefined) {
+      const qWords = q.toLowerCase().split(/\s+/);
+      for (const item of SAMPLE_LISTINGS) {
+        if (filter && !filter(item)) continue;
+        const hay = buildHaystack(item);
+        if (qWords.every((w) => hay.includes(w))) {
+          assert.ok(ids.includes(item.id), `recall loss: ${item.id} missed for ${JSON.stringify(q)}`);
+        }
+      }
+    }
+  }
+});
+
+test("oracle: offline & starter packaging parity includes store/search.mjs and bm25.mjs with bumped SW cache", () => {
+  const buildSh = readFileSync(join(PKG_DIR, "build-starter.sh"), "utf8");
+  assert.match(buildSh, /cp store\/\{[^}]*search\.mjs[^}]*\}/, "build-starter.sh must copy store/search.mjs");
+  assert.match(buildSh, /cp -r services "\$dest\/services"/, "build-starter.sh must copy services/ (bm25.mjs)");
+
+  const swJs = readFileSync(join(PKG_DIR, "store/sw.js"), "utf8");
+  const verMatch = swJs.match(/const SHELL_CACHE = "id-launchpad-shell-v(\d+)";/);
+  assert.ok(verMatch && Number(verMatch[1]) >= 11, "store/sw.js SHELL_CACHE must be bumped to >= v11");
+  assert.ok(swJs.includes('"/try/store/search.mjs"'), "PRECACHE_URLS must include /try/store/search.mjs");
+  assert.ok(
+    swJs.includes('"/try/services/atlas-notes/bm25.mjs"'),
+    "PRECACHE_URLS must include /try/services/atlas-notes/bm25.mjs",
+  );
+
+  for (const rel of ["store/search.mjs", "services/atlas-notes/bm25.mjs"]) {
+    const p = join(PKG_DIR, rel);
+    assert.ok(existsSync(p) && statSync(p).size > 0, `missing or empty asset: ${rel}`);
+  }
+});
+
+test("oracle: sortedTerms is strictly lexicographically sorted for numeric + alphanumeric tokens and matches linear prefix filter", () => {
+  const numericListings = [
+    { id: "n2", title: "2 Player Chess", description: "Play with 2 players" },
+    { id: "n8", title: "8 Bit Synth", description: "Classic 8 voice synth" },
+    { id: "n9", title: "9 Lives", description: "Cat platformer with 9 stages" },
+    { id: "n10", title: "10 Seconds", description: "Beat the 10 second timer" },
+    { id: "n100", title: "100 Doors", description: "Open 100 puzzle rooms" },
+    { id: "n10x10", title: "10x10 Grid", description: "Block puzzle on a 10x10 board" },
+    { id: "n2002", title: "2002 Arcade", description: "Retro 2002 high score run" },
+    { id: "n2048", title: "2048 Merge", description: "Slide tiles to reach 2048" },
+  ];
+  const idx = buildIndex(numericListings);
+  for (let i = 1; i < idx.sortedTerms.length; i++) {
+    assert.ok(
+      idx.sortedTerms[i - 1] < idx.sortedTerms[i],
+      `lex inversion at ${i}: ${idx.sortedTerms[i - 1]} >= ${idx.sortedTerms[i]}`,
+    );
+  }
+  for (const prefix of ["1", "2", "10", "20", "100", "200"]) {
+    const expected = idx.sortedTerms.filter((t) => t.startsWith(prefix) && t !== prefix);
+    const actual = findPrefixTerms(idx.sortedTerms, prefix, 100);
+    assert.deepEqual(actual, expected, `findPrefixTerms mismatch for prefix ${JSON.stringify(prefix)}`);
+  }
+  assert.ok(findPrefixTerms(idx.sortedTerms, "10", 20).includes("100"));
+  assert.ok(findPrefixTerms(idx.sortedTerms, "10", 20).includes("10x10"));
+  assert.deepEqual(findPrefixTerms(idx.sortedTerms, "20", 20), ["2002", "2048"]);
+
+  // Also verify zero lex inversions and prefix parity on the real packaged catalog.
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const realIdx = buildIndex(packaged);
+  for (let i = 1; i < realIdx.sortedTerms.length; i++) {
+    assert.ok(
+      realIdx.sortedTerms[i - 1] < realIdx.sortedTerms[i],
+      `real catalog lex inversion at ${i}: ${realIdx.sortedTerms[i - 1]} >= ${realIdx.sortedTerms[i]}`,
+    );
+  }
+  for (const prefix of ["10", "20", "2", "1", "3"]) {
+    const expected = realIdx.sortedTerms.filter((t) => t.startsWith(prefix) && t !== prefix).slice(0, 20);
+    assert.deepEqual(findPrefixTerms(realIdx.sortedTerms, prefix, 20), expected);
+  }
+});
+
+test("oracle: fuse() deduplicates repeated IDs in semanticRanked so each ID contributes at most once", () => {
+  const local = [
+    { id: "a", score: 10, listing: { id: "a", title: "A" } },
+    { id: "b", score: 8, listing: { id: "b", title: "B" } },
+  ];
+  const semanticWithDupes = [
+    { id: "b", score: 0.99 },
+    { id: "b", score: 0.95 },
+    { id: "b", score: 0.90 },
+    { id: "a", score: 0.85 },
+  ];
+  const fused = fuse(local, semanticWithDupes, 60);
+  assert.equal(fused.length, 2);
+  const hitB = fused.find((h) => h.id === "b");
+  const expectedB = 1 / (60 + 2) + 1 / (60 + 1);
+  assert.ok(
+    Math.abs(hitB.score - expectedB) < 1e-12,
+    `duplicate semantic IDs inflated score: expected ${expectedB}, got ${hitB.score}`,
+  );
+  const hitA = fused.find((h) => h.id === "a");
+  const expectedA = 1 / (60 + 1) + 1 / (60 + 4);
+  assert.ok(Math.abs(hitA.score - expectedA) < 1e-12);
+});
+
+test("oracle: 10KB worst-case unmatched query completes quickly without main-thread fuzzy stall", () => {
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const idx = buildIndex(packaged);
+  const tokens = [];
+  for (let i = 0; i < 1200; i++) {
+    tokens.push("axqz" + i.toString(36).padStart(4, "0"));
+  }
+  const hugeQuery = tokens.join(" ");
+  assert.ok(hugeQuery.length >= 10000);
+
+  const start = performance.now();
+  const hits = search(idx, hugeQuery);
+  const elapsedMs = performance.now() - start;
+  assert.ok(Array.isArray(hits));
+  assert.ok(elapsedMs < 150, `expected < 150ms for 10KB query, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test("oracle: suggest() handles non-finite limits symmetrically and buildHaystack() includes id without name", () => {
+  const listings = [
+    { id: "death-ghosts", title: "Spectral Manor", description: "Haunted mansion puzzle", genres: ["puzzle"] },
+    { id: "alpha-1", title: "Visible One", description: "Visible app", genres: ["visible-genre"] },
+    { id: "alpha-2", title: "Visible Two", description: "Visible app", genres: ["visible-genre"] },
+  ];
+  const idx = buildIndex(listings);
+
+  // Mid-word ID substring works even when .name is omitted
+  assert.ok(buildHaystack(listings[0]).includes("death-ghosts"));
+  const midIdHits = search(idx, "eath");
+  assert.equal(midIdHits.length, 1);
+  assert.equal(midIdHits[0].id, "death-ghosts");
+
+  // Non-finite limit (NaN / Infinity) falls back cleanly to default 6 for both apps and filters
+  const nanSuggest = suggest(idx, "visible", { limit: Number.NaN });
+  assert.equal(nanSuggest.apps.length, 2);
+  assert.equal(nanSuggest.filters.length, 1);
+  const infSuggest = suggest(idx, "visible", { limit: Number.POSITIVE_INFINITY });
+  assert.equal(infSuggest.apps.length, 2);
+  assert.equal(infSuggest.filters.length, 1);
+});
+
