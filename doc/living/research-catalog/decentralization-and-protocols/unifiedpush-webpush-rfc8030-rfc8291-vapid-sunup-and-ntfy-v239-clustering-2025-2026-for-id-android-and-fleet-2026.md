@@ -32,7 +32,7 @@ UnifiedPush frames mobile wakeup trade-offs as a triangle where any architecture
 - **Efficient**: Minimal battery, RAM, and cellular radio wakeups (consolidating all apps into a single persistent connection).
 - **Standalone**: Zero third-party relay or distributor infrastructure.
 
-Direct per-app background sockets (e.g., maintaining an always-on Tor/Iroh/WebSocket connection per app) achieve *Instant + Standalone* at severe Android battery cost under Doze. Polling achieves *Efficient + Standalone* at high latency. UnifiedPush achieves *Instant + Efficient* while replacing a single vendor monopoly with **user-selectable or self-hostable distributors**, and preserving privacy by sending either **RFC 8291 encrypted payloads** or **content-free wake pings** that merely instruct the app to open a direct sync session.
+Direct per-app background sockets (e.g., maintaining an always-on Tor/Iroh/WebSocket connection per app) achieve _Instant + Standalone_ at severe Android battery cost under Doze. Polling achieves _Efficient + Standalone_ at high latency. UnifiedPush achieves _Instant + Efficient_ while replacing a single vendor monopoly with **user-selectable or self-hostable distributors**, and preserving privacy by sending either **RFC 8291 encrypted payloads** or **content-free wake pings** that merely instruct the app to open a direct sync session.
 
 ### WebPush Ecosystem Momentum (2025–2026)
 
@@ -55,11 +55,11 @@ Per UnifiedPush's security architecture ([UnifiedPush Security & Privacy, May 14
 
 Because UnifiedPush lets untrusted clients supply arbitrary push endpoint URLs (Capability URLs), decentralized application servers face **SSRF** and **DDoS amplification** risks ([UnifiedPush, May 14, 2025](https://unifiedpush.org/news/20250513_push_security_privacy/); [IETF 122 IMAP WEBPUSH](https://datatracker.ietf.org/meeting/122/materials/slides-122-mailmaint-imap-webpush-01)):
 
-| Threat | Mandatory Defense |
-| --- | --- |
-| **Leaked Capability URL / Malicious Push Server** | Enforce **VAPID (`RFC 8292`)** sender signatures and mandatory **RFC 8291** payload encryption (reject unencrypted pushes on the client so even the push server cannot forge valid notifications). |
-| **Server-Side Request Forgery (SSRF)** | Reject private/loopback/link-local/cloud-metadata IP ranges on push endpoints (with an explicit admin allowlist for homelab/LAN self-hosters) and **never follow HTTP redirects**. |
-| **DDoS Amplification via Untrusted Endpoints** | Send a **single validation ping** with a verification token before activating a push subscription; immediately delete subscriptions returning HTTP `404`; temporarily disable endpoints on repeated delivery failures; batch or rate-limit notifications per subscription. |
+| Threat                                            | Mandatory Defense                                                                                                                                                                                                                                                          |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leaked Capability URL / Malicious Push Server** | Enforce **VAPID (`RFC 8292`)** sender signatures and mandatory **RFC 8291** payload encryption (reject unencrypted pushes on the client so even the push server cannot forge valid notifications).                                                                         |
+| **Server-Side Request Forgery (SSRF)**            | Reject private/loopback/link-local/cloud-metadata IP ranges on push endpoints (with an explicit admin allowlist for homelab/LAN self-hosters) and **never follow HTTP redirects**.                                                                                         |
+| **DDoS Amplification via Untrusted Endpoints**    | Send a **single validation ping** with a verification token before activating a push subscription; immediately delete subscriptions returning HTTP `404`; temporarily disable endpoints on repeated delivery failures; batch or rate-limit notifications per subscription. |
 
 ---
 
@@ -69,17 +69,17 @@ Because UnifiedPush lets untrusted clients supply arbitrary push endpoint URLs (
 
 ### 2026 Release & Security Timeline
 
-| Version | Release Date | Key Changes & Security Fixes |
-| --- | --- | --- |
-| **`v2.26.0`** | Jul 9, 2026 | Added hard-capped execution timeouts for message templates to close template DoS vectors. |
-| **Android `v1.25.2`** | Jul 23, 2026 | Made "connection lost" alerts configurable and disabled by default. |
-| **`v2.31.0`–`v2.31.x`** | Oct 12–16, 2026 | Shipped first experimental multi-node clustering over shared PostgreSQL; Oct 16 fixed a severe reconnect regression where `since=<message ID>` scanned every message in a topic by adding a dedicated index. |
-| **`v2.32.0`–`v2.33.0`** | Oct 18–23, 2026 | Leader-only DB writer jobs, schema version floor checks, non-buffering proxy headers for streaming subscriptions, Go `1.27.3` (rejecting compromised eMudhra intermediate CAs), and `ntfy_db_pool_*` / cluster peer Prometheus metrics. |
+| Version                 | Release Date       | Key Changes & Security Fixes                                                                                                                                                                                                                                                                    |
+| ----------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v2.26.0`**           | Jul 9, 2026        | Added hard-capped execution timeouts for message templates to close template DoS vectors.                                                                                                                                                                                                       |
+| **Android `v1.25.2`**   | Jul 23, 2026       | Made "connection lost" alerts configurable and disabled by default.                                                                                                                                                                                                                             |
+| **`v2.31.0`–`v2.31.x`** | Oct 12–16, 2026    | Shipped first experimental multi-node clustering over shared PostgreSQL; Oct 16 fixed a severe reconnect regression where `since=<message ID>` scanned every message in a topic by adding a dedicated index.                                                                                    |
+| **`v2.32.0`–`v2.33.0`** | Oct 18–23, 2026    | Leader-only DB writer jobs, schema version floor checks, non-buffering proxy headers for streaming subscriptions, Go `1.27.3` (rejecting compromised eMudhra intermediate CAs), and `ntfy_db_pool_*` / cluster peer Prometheus metrics.                                                         |
 | **`v2.35.0`–`v2.37.x`** | Oct 30–Nov 2, 2026 | Persistent shared PostgreSQL daily visitor limits across restarts (rolling visitor-local day), experimental local Unix admin socket (`experimental-listen-admin-unix`, auth via socket filesystem permissions), and Nov 2 fix for excessive DB writes on UnifiedPush topic subscriber activity. |
-| **`v2.38.1`** | Nov 16, 2026 | **Security**: Hardened message templating against crafted templates causing server crashes, memory exhaustion, or deadline overruns. |
-| **`v2.38.3`** | Nov 27, 2026 | **Security**: Closed a **WebPush endpoint SSRF gap** (which allowed anyone able to read a topic to trigger server requests to arbitrary hosts), fixed proxy IP spoofing behind HAProxy/reverse proxies, and added per-visitor/per-topic Firebase rate limits. |
-| **Android (Dec 21)** | Dec 21, 2026 | Targets **Android 17**; requests Android 17's new **"local network" permission** when configured against a self-hosted LAN server. |
-| **`v2.39.0`** | Dec 22, 2026 | **PostgreSQL clustering reaches GA** (cluster nodes share visitor rate limits over the mesh every second so clients cannot multiply quotas across replicas). **Security**: Fixed another template crash vector and required current password for account email changes. |
+| **`v2.38.1`**           | Nov 16, 2026       | **Security**: Hardened message templating against crafted templates causing server crashes, memory exhaustion, or deadline overruns.                                                                                                                                                            |
+| **`v2.38.3`**           | Nov 27, 2026       | **Security**: Closed a **WebPush endpoint SSRF gap** (which allowed anyone able to read a topic to trigger server requests to arbitrary hosts), fixed proxy IP spoofing behind HAProxy/reverse proxies, and added per-visitor/per-topic Firebase rate limits.                                   |
+| **Android (Dec 21)**    | Dec 21, 2026       | Targets **Android 17**; requests Android 17's new **"local network" permission** when configured against a self-hosted LAN server.                                                                                                                                                              |
+| **`v2.39.0`**           | Dec 22, 2026       | **PostgreSQL clustering reaches GA** (cluster nodes share visitor rate limits over the mesh every second so clients cannot multiply quotas across replicas). **Security**: Fixed another template crash vector and required current password for account email changes.                         |
 
 ### Self-Hosting Configuration Invariants (`Fleet` / Homelab)
 
@@ -91,12 +91,12 @@ Because UnifiedPush lets untrusted clients supply arbitrary push endpoint URLs (
 
 ## Distributor & Wakeup Strategy Comparison
 
-| Strategy | Transport / Backend | Battery / Doze Impact | Self-Hostable? | De-Googled Android? | Best Fit for `developing-today/code` |
-| --- | --- | --- | --- | --- | --- |
-| **`Sunup` (Mozilla Push)** | WebPush (`RFC 8030/8291/8292`) via Mozilla Push | Low (single shared foreground service) | No (uses Mozilla relay) | Yes (F-Droid) | Zero-setup default for de-Googled `id` users |
-| **Self-hosted `ntfy v2.39.0`** | HTTP/SSE/WS + WebPush; GA PostgreSQL cluster | Low (single shared distributor) | Yes (`Fleet` / homelab) | Yes (F-Droid) | Sovereign `Fleet` / homelab push & ops alerts |
-| **`embedded-fcm-distributor`** | Direct WebPush + VAPID to Google FCM | Very Low (OS-level Play Services) | N/A (no custom gateway needed) | No (requires Play Services) | Zero-friction fallback for mainstream Play Store `id` installs |
-| **Direct Persistent P2P Socket** (Iroh / Briar / SimpleX) | Direct QUIC/Tor/TCP per app | High under Android Doze | Yes (fully standalone) | Yes | Active foreground sync only; pair with UnifiedPush wakeups |
+| Strategy                                                  | Transport / Backend                             | Battery / Doze Impact                  | Self-Hostable?                 | De-Googled Android?         | Best Fit for `developing-today/code`                           |
+| --------------------------------------------------------- | ----------------------------------------------- | -------------------------------------- | ------------------------------ | --------------------------- | -------------------------------------------------------------- |
+| **`Sunup` (Mozilla Push)**                                | WebPush (`RFC 8030/8291/8292`) via Mozilla Push | Low (single shared foreground service) | No (uses Mozilla relay)        | Yes (F-Droid)               | Zero-setup default for de-Googled `id` users                   |
+| **Self-hosted `ntfy v2.39.0`**                            | HTTP/SSE/WS + WebPush; GA PostgreSQL cluster    | Low (single shared distributor)        | Yes (`Fleet` / homelab)        | Yes (F-Droid)               | Sovereign `Fleet` / homelab push & ops alerts                  |
+| **`embedded-fcm-distributor`**                            | Direct WebPush + VAPID to Google FCM            | Very Low (OS-level Play Services)      | N/A (no custom gateway needed) | No (requires Play Services) | Zero-friction fallback for mainstream Play Store `id` installs |
+| **Direct Persistent P2P Socket** (Iroh / Briar / SimpleX) | Direct QUIC/Tor/TCP per app                     | High under Android Doze                | Yes (fully standalone)         | Yes                         | Active foreground sync only; pair with UnifiedPush wakeups     |
 
 ---
 

@@ -24,13 +24,13 @@ However, adopting `VolumeAttributesClass` on bare-metal clusters running **Pirae
 
 `VolumeAttributesClass` separates immutable provisioning topology (`StorageClass`) from mutable runtime performance or policy parameters (`VolumeAttributesClass`):
 
-| Object / Component | Mutability & Role | Key Invariant |
-| :--- | :--- | :--- |
-| `StorageClass` | Immutable provisioning class (driver, topology, filesystem) | Conflicts between `StorageClass.parameters` and `VolumeAttributesClass.parameters` must return an error from the CSI driver |
-| `VolumeAttributesClass` | Cluster-scoped, immutable parameter map (`driverName` + `parameters`) | Protected from premature deletion by `kubernetes.io/vac-protection` finalizer while referenced by any PVC or unbound PV |
-| `PVC.spec.volumeAttributesClassName` | Mutable on **bound PVCs** (immutable until binding completes) | Prevents quota races during initial provisioning; triggers CSI `ControllerModifyVolume` on change |
-| `PVC.status.currentVolumeAttributesClassName` & `modifyVolumeStatus` | Controller-managed observed state (`Pending`, `InProgress`, `Infeasible`) | Reports transition progress and driver rejections without mutating the pod spec |
-| CSI `ControllerModifyVolume` | Controller-side gRPC RPC gated by `MODIFY_VOLUME` capability | Parameters are driver-interpreted; invalid parameters return `INVALID_ARGUMENT` and fall back to workable defaults |
+| Object / Component                                                   | Mutability & Role                                                         | Key Invariant                                                                                                               |
+| :------------------------------------------------------------------- | :------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------- |
+| `StorageClass`                                                       | Immutable provisioning class (driver, topology, filesystem)               | Conflicts between `StorageClass.parameters` and `VolumeAttributesClass.parameters` must return an error from the CSI driver |
+| `VolumeAttributesClass`                                              | Cluster-scoped, immutable parameter map (`driverName` + `parameters`)     | Protected from premature deletion by `kubernetes.io/vac-protection` finalizer while referenced by any PVC or unbound PV     |
+| `PVC.spec.volumeAttributesClassName`                                 | Mutable on **bound PVCs** (immutable until binding completes)             | Prevents quota races during initial provisioning; triggers CSI `ControllerModifyVolume` on change                           |
+| `PVC.status.currentVolumeAttributesClassName` & `modifyVolumeStatus` | Controller-managed observed state (`Pending`, `InProgress`, `Infeasible`) | Reports transition progress and driver rejections without mutating the pod spec                                             |
+| CSI `ControllerModifyVolume`                                         | Controller-side gRPC RPC gated by `MODIFY_VOLUME` capability              | Parameters are driver-interpreted; invalid parameters return `INVALID_ARGUMENT` and fall back to workable defaults          |
 
 ## 3. History & Evolution
 
@@ -40,10 +40,10 @@ However, adopting `VolumeAttributesClass` on bare-metal clusters running **Pirae
 
 ## 4. CSI Driver Support Matrix & Mechanics
 
-| CSI Driver | `ControllerModifyVolume` Status | Live Enforcement Behavior | Bare-Metal / DRBD Implication |
-| :--- | :--- | :--- | :--- |
-| **AWS EBS CSI** (cloud baseline) | Supported (IOPS, throughput, volume type) | Applied live on AWS control plane; zero pod restarts | Reference model for `KEP-3751` vertical scaling |
-| **Ceph-CSI (`ceph/ceph-csi#4662`)** | Open enhancement; controller updates RBD image metadata | Kernel RBD cgroup v2 `io.max` (written at `NodePublishVolume`) does **not** update live without `NodeModifyVolume` | Requires pod cycling for node-level cgroup QoS changes until CSI adds `NodeModifyVolume` |
+| CSI Driver                                                 | `ControllerModifyVolume` Status                                                                                                                                  | Live Enforcement Behavior                                                                                                                   | Bare-Metal / DRBD Implication                                                                                                                                                                     |
+| :--------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **AWS EBS CSI** (cloud baseline)                           | Supported (IOPS, throughput, volume type)                                                                                                                        | Applied live on AWS control plane; zero pod restarts                                                                                        | Reference model for `KEP-3751` vertical scaling                                                                                                                                                   |
+| **Ceph-CSI (`ceph/ceph-csi#4662`)**                        | Open enhancement; controller updates RBD image metadata                                                                                                          | Kernel RBD cgroup v2 `io.max` (written at `NodePublishVolume`) does **not** update live without `NodeModifyVolume`                          | Requires pod cycling for node-level cgroup QoS changes until CSI adds `NodeModifyVolume`                                                                                                          |
 | **`linstor-csi` (`Piraeus v2` / `linstor-server 1.35.1`)** | `VOLUMEATTRIBUTESCLASS` column visible in K8s `1.34+` (`<unset>` by default); no documented live `ControllerModifyVolume` handler for DRBD replica-count changes | LINSTOR controller natively supports online DRBD resource-group / property changes (`DrbdOptions/*`, replica placement) via LINSTOR API/CLI | Do not assume patching `volumeAttributesClassName` on a `linstor-csi` PVC live-scales DRBD replicas; use LINSTOR resource-group/satellite policies until `linstor-csi` advertises `MODIFY_VOLUME` |
 
 ### 4.1 Failure, Conflict & Rollback Semantics

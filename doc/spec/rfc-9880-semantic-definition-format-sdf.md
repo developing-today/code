@@ -25,14 +25,14 @@ An SDF document is a single JSON object (UTF-8, RFC 8259) serialized under media
 
 SDF defines six core Class Name Keywords:
 
-| Keyword | Role | Default Qualities / Containment |
-| --- | --- | --- |
-| `sdfThing` | Compositional container grouping `sdfThing` and `sdfObject` instances and shared `sdfData` | Represents a physical or logical device |
-| `sdfObject` | Reusable set of `sdfProperty`, `sdfAction`, `sdfEvent`, and `sdfData` definitions | Fundamental reusable capability unit |
-| `sdfProperty` | State variable of a Thing/Object | Defaults: `readable: true`, `writable: true`, `observable: true` |
-| `sdfAction` | Callable interaction that may change state or trigger behavior | Carries optional `sdfInputData` and `sdfOutputData` |
-| `sdfEvent` | Asynchronous occurrence signaled by a Thing/Object | Carries optional `sdfOutputData` |
-| `sdfData` | Reusable data type definition | Referenced by properties, action inputs/outputs, and event outputs |
+| Keyword       | Role                                                                                       | Default Qualities / Containment                                    |
+| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `sdfThing`    | Compositional container grouping `sdfThing` and `sdfObject` instances and shared `sdfData` | Represents a physical or logical device                            |
+| `sdfObject`   | Reusable set of `sdfProperty`, `sdfAction`, `sdfEvent`, and `sdfData` definitions          | Fundamental reusable capability unit                               |
+| `sdfProperty` | State variable of a Thing/Object                                                           | Defaults: `readable: true`, `writable: true`, `observable: true`   |
+| `sdfAction`   | Callable interaction that may change state or trigger behavior                             | Carries optional `sdfInputData` and `sdfOutputData`                |
+| `sdfEvent`    | Asynchronous occurrence signaled by a Thing/Object                                         | Carries optional `sdfOutputData`                                   |
+| `sdfData`     | Reusable data type definition                                                              | Referenced by properties, action inputs/outputs, and event outputs |
 
 ## 4. Naming, Global Identifiers, and Composition
 
