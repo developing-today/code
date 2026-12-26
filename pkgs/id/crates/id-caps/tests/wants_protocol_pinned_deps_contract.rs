@@ -51,17 +51,15 @@ fn constants_and_name_count_boundaries() -> Result<(), String> {
     ] {
         let res = PinnedDeps::new([(bad_name.clone(), sample_id)]);
         if res != Err(PinnedDepError::BadName) {
-            return Err(format!(
-                "expected BadName for {bad_name:?}, got {res:?}"
-            ));
+            return Err(format!("expected BadName for {bad_name:?}, got {res:?}"));
         }
     }
 
     let at_limit: Vec<(String, ContentId)> = (0..MAX_PINNED_DEPS)
         .map(|i| (format!("dep-{i:04}"), sample_id))
         .collect();
-    let ok_limit = PinnedDeps::new(at_limit)
-        .map_err(|err| format!("MAX_PINNED_DEPS pins rejected: {err}"))?;
+    let ok_limit =
+        PinnedDeps::new(at_limit).map_err(|err| format!("MAX_PINNED_DEPS pins rejected: {err}"))?;
     if ok_limit.pins().len() != MAX_PINNED_DEPS {
         return Err(format!(
             "expected {MAX_PINNED_DEPS} pins, got {}",
@@ -93,9 +91,7 @@ fn from_toml_schema_and_rejection_contracts() -> Result<(), String> {
 
     let json_id = make_content_id(b"json-v1")?;
     let math_id = make_content_id(b"math-v1")?;
-    let valid_toml = format!(
-        "[dependencies.pinned]\njson = \"{json_id}\"\nmath = \"{math_id}\"\n"
-    );
+    let valid_toml = format!("[dependencies.pinned]\njson = \"{json_id}\"\nmath = \"{math_id}\"\n");
     let parsed =
         PinnedDeps::from_toml(&valid_toml).map_err(|err| format!("valid TOML failed: {err}"))?;
     if parsed.pins().len() != 2
@@ -126,9 +122,11 @@ fn from_toml_schema_and_rejection_contracts() -> Result<(), String> {
         "[dependencies.pinned]\nlib = 42\n",
     ] {
         let res = PinnedDeps::from_toml(bad_toml);
-        if res != Err(PinnedDepError::NotADigest {
-            name: "lib".to_owned(),
-        }) {
+        if res
+            != Err(PinnedDepError::NotADigest {
+                name: "lib".to_owned(),
+            })
+        {
             return Err(format!(
                 "expected NotADigest(lib) for {bad_toml:?}, got {res:?}"
             ));
@@ -148,11 +146,8 @@ fn verify_and_dep_read_closure_isolation() -> Result<(), String> {
     let unpinned_id = make_content_id(unpinned_bytes)?;
     let program_id = make_content_id(b"guest program v1")?;
 
-    let deps = PinnedDeps::new([
-        ("alpha".to_owned(), alpha_id),
-        ("beta".to_owned(), beta_id),
-    ])
-    .map_err(|err| format!("PinnedDeps::new failed: {err}"))?;
+    let deps = PinnedDeps::new([("alpha".to_owned(), alpha_id), ("beta".to_owned(), beta_id)])
+        .map_err(|err| format!("PinnedDeps::new failed: {err}"))?;
 
     let dispatch = ProfileDispatch::default();
     let closure = deps
@@ -190,9 +185,11 @@ fn verify_and_dep_read_closure_isolation() -> Result<(), String> {
             None
         }
     });
-    if missing_res != Err(PinnedDepError::Missing {
-        name: "beta".to_owned(),
-    }) {
+    if missing_res
+        != Err(PinnedDepError::Missing {
+            name: "beta".to_owned(),
+        })
+    {
         return Err(format!("expected Missing(beta), got {missing_res:?}"));
     }
 
@@ -203,9 +200,11 @@ fn verify_and_dep_read_closure_isolation() -> Result<(), String> {
             Some(beta_bytes.to_vec())
         }
     });
-    if mismatch_res != Err(PinnedDepError::Mismatch {
-        name: "alpha".to_owned(),
-    }) {
+    if mismatch_res
+        != Err(PinnedDepError::Mismatch {
+            name: "alpha".to_owned(),
+        })
+    {
         return Err(format!("expected Mismatch(alpha), got {mismatch_res:?}"));
     }
     Ok(())
@@ -278,17 +277,19 @@ fn url_import_requirement_status_and_verification() -> Result<(), String> {
         return Err("UrlImport::new with invalid pin must fail with NotADigest".to_owned());
     }
 
-    let mut import = UrlImport::new(url, &pin)
-        .map_err(|err| format!("valid UrlImport::new failed: {err}"))?;
+    let mut import =
+        UrlImport::new(url, &pin).map_err(|err| format!("valid UrlImport::new failed: {err}"))?;
     if import.url() != url || import.status() != RequirementStatus::DeclaredNotChecked {
         return Err("fresh UrlImport must preserve url and start DeclaredNotChecked".to_owned());
     }
 
     let dispatch = ProfileDispatch::default();
     let bad_verify = import.verify(&dispatch, b"corrupted payload");
-    if bad_verify != Err(PinnedDepError::Mismatch {
-        name: url.to_owned(),
-    }) {
+    if bad_verify
+        != Err(PinnedDepError::Mismatch {
+            name: url.to_owned(),
+        })
+    {
         return Err(format!("expected Mismatch({url}), got {bad_verify:?}"));
     }
     if import.status() != RequirementStatus::DeclaredNotChecked {
@@ -338,8 +339,8 @@ fn error_display_messages_and_empty_wants_compat() -> Result<(), String> {
         }
     }
 
-    let empty_wants = parse_wants("{}")
-        .map_err(|err| format!("empty wants document {{}} rejected: {err}"))?;
+    let empty_wants =
+        parse_wants("{}").map_err(|err| format!("empty wants document {{}} rejected: {err}"))?;
     if !empty_wants.subscribe.is_empty() || !empty_wants.requests.is_empty() {
         return Err(format!(
             "empty wants {{}} produced non-empty Wants: {empty_wants:?}"

@@ -23,6 +23,7 @@ export function appPath(url) {
 }
 
 export function recents(storage) {
+  if (!storage || typeof storage.getItem !== "function") return null;
   const raw = storage.getItem(key);
   if (!raw || raw.length > 8192) return null;
   let rows;

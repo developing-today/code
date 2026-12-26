@@ -54,6 +54,23 @@ class RestoreDrillScheduleTest(unittest.TestCase):
             self.pol.may_adopt("w", 0, "abc", "abc", "retired", None, now=5000)[0]
         )
 
+    def test_adoption_requires_two_present_checksums(self):
+        for drill, head in [(None, None), ("", ""), (" ", " "), (None, "abc")]:
+            with self.subTest(drill=drill, head=head):
+                ok, why = self.pol.may_adopt(
+                    "w", 900, drill, head, "retired", None, now=1000
+                )
+                self.assertFalse(ok)
+                self.assertIn("checksums are required", why)
+
+    def test_adoption_does_not_count_a_future_drill_as_current(self):
+        ok, why = self.pol.may_adopt("w", 1001, "abc", "abc", "retired", None, now=1000)
+        self.assertFalse(ok)
+        self.assertIn("in the future", why)
+        self.assertTrue(
+            self.pol.may_adopt("w", 1000, "abc", "abc", "retired", None, now=1000)[0]
+        )
+
     def test_adoption_unreachable_window(self):
         self.assertFalse(
             self.pol.may_adopt("w", 900, "abc", "abc", "unreachable", 950, now=1000)[0]

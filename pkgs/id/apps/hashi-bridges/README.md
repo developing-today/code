@@ -118,5 +118,5 @@ Declared in `app.toml` (`id = "hashi-bridges"`, `version = "0.1.0"`, `primary_ge
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hashi-bridges-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `"{}"` from `wants`)
 - **Tests:** 27 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)

@@ -46,10 +46,10 @@ The layout follows the other games here: the game lives in `core/App.roc`, and t
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/mastermind/app.toml` (`id = "mastermind"`, `version = "0.1.0"`, `route = "/mastermind"`)
+- **Manifest:** `pkgs/id/apps/mastermind/app.toml` (`id = "mastermind"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `route = "/mastermind"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mastermind-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/mastermind/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (24 `expect` checks via `roc test pkgs/id/apps/mastermind/core/main.roc`)
 
 ## Host ABI & Platform Contracts
 

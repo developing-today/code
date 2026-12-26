@@ -5,6 +5,7 @@
 # `../../../examples/roc-web-wasm/ABI.md`), and `../stdio/main.roc` via
 # `Inspect.stdio` (`../../../examples/roc-stdio/platform.roc`); defines no direct FFI.
 
+import lib.RocNum
 import lib.RocCap
 import kit.Record
 import kit.Tape
@@ -317,9 +318,6 @@ canonical = |key|
 error : Model, Str -> Model
 error = |m, why| { ..m, status: "ERROR: ${why}" }
 
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a >= b { a - b } else { 0 }
-
 ## What the current course has earned, before banking and debt.
 earn : Model -> U64
 earn = |m| 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } else { 0 })
@@ -374,7 +372,7 @@ next_course = |m|
     if m.phase == "in_progress" { error(m, "next only works after the cup fills or the emitter runs dry; concede to give up this course") }
     else if Str.count_utf8_bytes(m.path) >= compact_at {
         fresh = start(m.seed + 1, next_difficulty(m))
-        { ..fresh, banked: sub_floor(m.banked + bank_earn(m), m.debt) }
+        { ..fresh, banked: RocNum.sub_floor(m.banked + bank_earn(m), m.debt) }
     } else {
         fresh = start(m.seed + 1, next_difficulty(m))
         {
@@ -515,7 +513,7 @@ wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 150
 ## left, on top of the score banked from earlier courses, minus debt
 ## from retries, undos and concedes. Never below zero.
 points : Model -> U64
-points = |m| sub_floor(m.banked + earn(m), m.debt)
+points = |m| RocNum.sub_floor(m.banked + earn(m), m.debt)
 
 ## Grade for a finished course: F for a dry or conceded course. A fill
 ## grades on supply left (finishing early), capped at A on Easy, at B

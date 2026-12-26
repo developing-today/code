@@ -970,8 +970,8 @@ records = |model| {
 ## hint/reset to the history vocabulary; version 1 and 2 snapshots still
 ## restore, since their histories only use commands that still parse and
 ## canonicalise the same way. Forged histories are bounded before replay.
-snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot_body : Model -> Str
+snapshot_body = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("3") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "history", value: RocJson.from_strings(model.history) },
@@ -979,8 +979,8 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]), "{}")
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "time", "hash"], |key| has_field(doc, key))
         numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "time")
@@ -1001,6 +1001,21 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 # --- small helpers -------------------------------------------------------------------
 
@@ -1155,7 +1170,7 @@ expect {
     m = init(4)
     List.all(["", "step 0", "step 1001", "course 4", "course 1", "lean sideways", "tick", "pause", "retry", "fly", "gas please", "next"], |bad| {
         after = update(m, 0, bad)
-        after.time == m.time and after.history == m.history and hash(after) == hash(m) and snapshot(after) == snapshot(m) and Str.starts_with(after.notice, "NOTICE:")
+        after.time == m.time and after.history == m.history and hash(after) == hash(m) and snapshot_body(after) == snapshot_body(m) and Str.starts_with(after.notice, "NOTICE:")
     })
 }
 

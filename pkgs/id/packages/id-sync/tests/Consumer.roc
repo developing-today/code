@@ -11,6 +11,15 @@ import sync.ConflictPolicy
 import sync.DeltaBatch
 import sync.Tombstone
 import sync.LeaseClock
+import sync.Backpressure
+import sync.RetryWindow
+import sync.BatchCursor
+import sync.CheckpointWindow
+import sync.CompactionPlan
+import sync.QuorumVote
+import sync.EpochFence
+import sync.SequenceGap
+import sync.ReplicaLag
 
 Consumer := {}.{}
 
@@ -446,3 +455,21 @@ expect Tombstone.new("", 1000, 1) == Err(EmptyKey)
 
 ## LeaseClock: one public behaviour each, through the package.
 expect LeaseClock.init(0, 1000, 0) == Err(InvalidTtl)
+
+## Backpressure, RetryWindow: one public behaviour each, through the package.
+expect Backpressure.init(0, 80, 100) == Err(InvalidWatermarks)
+expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
+
+## BatchCursor, CheckpointWindow: one public behaviour each, through the package.
+expect BatchCursor.init(100, 0) == Err(InvalidConfig)
+expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
+
+expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
+
+expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
+
+expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
+
+expect SequenceGap.gap_size(SequenceGap.init(10), 13) == 3
+
+expect ReplicaLag.lag_of(100, 105) == 0

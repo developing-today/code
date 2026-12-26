@@ -43,6 +43,8 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
+import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
@@ -51,7 +53,7 @@ import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGri
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { classifyDirectionalDeck, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
+import { classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -1969,10 +1971,8 @@ function controls(kind) {
       wrappedCancel.destroy = () => { virtualStick?.destroy(); };
       cancelHold = wrappedCancel;
     }
-  } else if (deck && virtualStick) {
-    const wrappedCancel = () => { virtualStick?.reset(); };
-    wrappedCancel.destroy = () => { virtualStick?.destroy(); };
-    cancelHold = wrappedCancel;
+  } else if (deck) {
+    cancelHold = composeDeckCancelHold(cancelDeckHold, virtualStick, arcadeControls);
   }
   if (pad?.keys.length && !game && navigator.getGamepads) {
     // Gamepad parity (#26276): poll the first connected standard pad and
@@ -2684,6 +2684,26 @@ function paint(preserve = false, steering = false) {
     } else if (pad?.hint) {
       $("hint").textContent = pad.hint;
     }
+    const diagMount = $("vm-diagnostics-mount");
+    if (diagMount) {
+      const snap = buildDiagnosticSnapshot({
+        buildId: "id-explorer-player",
+        runtimeId: "chip8-roc",
+        runtimeVersion: String(meta?.version || "v1"),
+        systemId: "chip8",
+        profileId: typeof state?.profile === "string" && state.profile ? state.profile : "chip8",
+        budgetClass: "60hz",
+        targetFrameMs: 16.7,
+        memBytes: 4096,
+        memLimitBytes: 65536,
+        fuelUsed: typeof state?.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : null,
+        fuelLimit: 1000,
+        audioUnderruns: 0,
+        supportMode: "supported",
+        remotePhases: { state: "unknown" },
+      });
+      diagMount.replaceChildren(renderDiagnosticsDom(snap, document));
+    }
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
@@ -3153,7 +3173,11 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+// These two non-sensitive calculators keep an exact committed form command
+// in the existing private activity envelope. Other tools never persist form
+// inputs here; their snapshots remain the only restore source.
+const toolRestoreApps=new Set(["subnet-cidr","resistor-code"]);
+let activity, recoveryOwner, locked=false, lastCalculation="", lastToolCommand="", scope="local";
 let device=false, manualPrefix="", notebookScope="";
 // Only the original device ID inherits legacy device checkpoints. A web
 // login and each linked ID get a separate set of manual and named saves.
@@ -3201,6 +3225,7 @@ function capture() {
   const data=JSON.stringify({
     format:"id.activity/v1",id,version:meta.version,state,player,seats:[...seated],draft:notebook?.source(),
     order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
+    ...(toolRestoreApps.has(id) && lastToolCommand ? {toolCommand:lastToolCommand} : {}),
   });
   return {source:app,data};
 }
@@ -3303,6 +3328,7 @@ async function enableRecovery(instantiate,challenge) {
     try {
       apply(next,value);
       lastCalculation=command;
+      lastToolCommand=toolRestoreApps.has(id) && typeof value.toolCommand==="string" ? value.toolCommand : "";
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
@@ -3839,6 +3865,33 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  const toolForm = createToolForm(id, async list=>{
+    if (replayActive) return;
+    const previousToolCommand=lastToolCommand;
+    if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
+    if (pad || list.length === 1) list.forEach(typed);
+    else sendCommands(list);
+    if (toolRestoreApps.has(id) && list.length === 1) {
+      let failed = false;
+      try { failed = app.records()?.ok === false; } catch { failed = true; }
+      if (failed) lastToolCommand=previousToolCommand;
+      await activity?.save();
+    }
+  }, {
+    initialCommand: (() => {
+      if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
+      if (lastCalculation) return lastCalculation;
+      try {
+        const snapshot=app.snapshot();
+        const value=JSON.parse(snapshot);
+        return value?.app_id===id && typeof value.command==="string" ? value.command : "";
+      } catch {
+        try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
+        catch { return ""; }
+      }
+    })(),
+  });
+  if (toolForm) surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -4055,6 +4108,33 @@ async function start() {
       } catch {}
     })();
   }
+  const diagMount = $("vm-diagnostics-mount");
+  if (diagMount && !diagMount.firstElementChild) {
+    const initSnap = buildDiagnosticSnapshot({
+      buildId: "id-explorer-player",
+      runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
+      runtimeVersion: String(meta?.version || "v1"),
+      systemId: id || null,
+      profileId: id === "chip8" ? "chip8" : "default",
+      budgetClass: "60hz",
+      targetFrameMs: 16.7,
+      audioUnderruns: 0,
+      supportMode: "supported",
+      remotePhases: { state: "unknown" },
+    });
+    diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
+  }
+  const noticesMount = $("third-party-notices-mount");
+  if (noticesMount) {
+    noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
+    void loadNotices("/try/platforms/notices/")
+      .then((entries) => {
+        if (noticesMount.isConnected) {
+          noticesMount.replaceChildren(renderNoticesDom(entries, document));
+        }
+      })
+      .catch(() => {});
+  }
   document.body.dataset.state = "ready";
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
     void flushQueuedRuns();
@@ -4144,12 +4224,7 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
-const toolForm = createToolForm(id, list=>{
-  if (replayActive) return;
-  if (pad || list.length === 1) list.forEach(typed);
-  else sendCommands(list);
-});
-if (toolForm) surface.before(toolForm);
+
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();

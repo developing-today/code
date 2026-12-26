@@ -74,7 +74,10 @@ fn seated_players_cannot_fit_any_auditor_role() {
 #[test]
 fn honest_scope_rules_reject_sampled_confirmation_and_mismatched_intervals() {
     let i1 = CheckpointInterval { first: 0, last: 10 };
-    let i2 = CheckpointInterval { first: 20, last: 30 };
+    let i2 = CheckpointInterval {
+        first: 20,
+        last: 30,
+    };
 
     // Full-history confirmation is valid.
     let valid_full = base_report(AuditScope::FullHistory, AuditVerdict::ResultConfirmed);
@@ -82,7 +85,9 @@ fn honest_scope_rules_reject_sampled_confirmation_and_mismatched_intervals() {
 
     // Sampled scope must never claim ResultConfirmed.
     let sampled_confirm = base_report(
-        AuditScope::Sampled { intervals: vec![i1] },
+        AuditScope::Sampled {
+            intervals: vec![i1],
+        },
         AuditVerdict::ResultConfirmed,
     );
     assert_eq!(
@@ -93,7 +98,9 @@ fn honest_scope_rules_reject_sampled_confirmation_and_mismatched_intervals() {
     // FullHistory must never emit PartiallyVerified.
     let full_partial = base_report(
         AuditScope::FullHistory,
-        AuditVerdict::PartiallyVerified { intervals: vec![i1] },
+        AuditVerdict::PartiallyVerified {
+            intervals: vec![i1],
+        },
     );
     assert_eq!(
         full_partial.validate(),
@@ -102,7 +109,9 @@ fn honest_scope_rules_reject_sampled_confirmation_and_mismatched_intervals() {
 
     // PartiallyVerified intervals must match sampled intervals exactly.
     let mismatched = base_report(
-        AuditScope::Sampled { intervals: vec![i1] },
+        AuditScope::Sampled {
+            intervals: vec![i1],
+        },
         AuditVerdict::PartiallyVerified {
             intervals: vec![i1, i2],
         },
@@ -114,7 +123,9 @@ fn honest_scope_rules_reject_sampled_confirmation_and_mismatched_intervals() {
 
     // ReplayDiverges outside sampled interval fails closed.
     let out_of_scope_diverge = base_report(
-        AuditScope::Sampled { intervals: vec![i1] },
+        AuditScope::Sampled {
+            intervals: vec![i1],
+        },
         AuditVerdict::ReplayDiverges { interval: i2 },
     );
     assert_eq!(

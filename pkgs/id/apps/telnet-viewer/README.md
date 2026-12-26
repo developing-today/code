@@ -45,15 +45,17 @@ Challenge state appears in `records` (a `challenge` object, including `hint_debt
 
 Declared in `app.toml`:
 
+- **Identity & Genres:** `id = "telnet-viewer"`, `name = "Telnet Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
+- **Web Interface:** `mode = "adapter"`, `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
 - **Purity & Permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without requesting `net.connect`)
 
 Build and check from `pkgs/id/apps/telnet-viewer/`:
 
 ```sh
-roc test core/main.roc
+roc test core/main.roc  # 22 inline expect tests in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

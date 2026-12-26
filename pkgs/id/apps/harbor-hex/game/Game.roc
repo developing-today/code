@@ -13,10 +13,13 @@
 # same update, hotseat/cpu off returns to two players, hint names a best
 # move (capped per game, fewer in later rounds, and it lowers the grade),
 # undo takes back one ply (both plies against the CPU, also grade-costed),
-# next/rematch after a result banks the series tally and deals the next
-# round with the other side starting, reset deals a fresh board keeping
-# mode, banked series, round, and starter. Invalid input is free: it only
-# sets an explanatory note, never the board, turn, or counters.
+# next/rematch after a result banks the series tally: a win escalates the
+# level (fewer hints), a solo loss eases it, and the loser starts. Quit
+# forfeits to the other side. Reset deals a fresh board keeping mode,
+# banked series, level, and starter (banking a finished result first).
+# Hints also add priced debt (capped) that survives reset, quit, next, and
+# restore, so resetting cannot refund a hint. Junk input is a loud ERROR
+# and changes nothing but the note.
 
 Cell : {
     q : I64,
@@ -39,6 +42,8 @@ Model : {
     starter : Str,
     hints_used : U64,
     undos : U64,
+    hint_debt : U64,
+    forfeited : Bool,
     note : Str,
 }
 
@@ -112,6 +117,8 @@ initial = {
     starter: "X",
     hints_used: 0,
     undos: 0,
+    hint_debt: 0,
+    forfeited: Bool.False,
     note: "",
 }
 
@@ -122,7 +129,9 @@ update : Model, U64, Str -> Model
 update = |model, _player, event| {
     cmd = normalize(event)
     if cmd == "" {
-        { ..model, note: "Type a move like 10 q, or a word: solo hint undo next reset." }
+        { ..model, note: "ERROR: Type a move like 10 q, or a word: solo hint undo next quit reset." }
+    } else if is_quit_word(cmd) {
+        quit_game(model)
     } else if is_reset_word(cmd) {
         reset_board(model)
     } else if is_solo_word(cmd) {
@@ -189,6 +198,9 @@ is_undo_word = |cmd| is_word(cmd, ["undo", "[undo]", "u", "takeback"])
 is_next_word : Str -> Bool
 is_next_word = |cmd| is_word(cmd, ["next", "[next]", "rematch", "[rematch]", "n"])
 
+is_quit_word : Str -> Bool
+is_quit_word = |cmd| is_word(cmd, ["quit", "[quit]", "forfeit", "[forfeit]", "resign"])
+
 # The canonical axis letter for a typed axis, or "" when it is not q/r/s.
 canonical_axis : Str -> Str
 canonical_axis = |axis|
@@ -199,9 +211,10 @@ canonical_axis = |axis|
 
 # A fresh board keeping the setup: mode, banked series, round, and starter.
 # Wins are banked into the series tally only when `bank` is set
-# (next/rematch), so undoing a result or restoring a snapshot can never
-# double-count it; the live tally adds the current result. Hint/undo
-# counters are per game and restart with the board.
+# (next/rematch, or reset at a result), so undoing a result or restoring a
+# snapshot can never double-count it; the live tally adds the current
+# result. Per-game hint/undo counters restart with the board, but priced
+# hint debt does not: it survives reset, quit, and next (capped, below).
 fresh_board : Model, Bool -> Model
 fresh_board = |model, bank| {
     ..initial,
@@ -209,51 +222,109 @@ fresh_board = |model, bank| {
     turn: model.starter,
     starter: model.starter,
     round_no: model.round_no,
+    hint_debt: model.hint_debt,
     wins_x: model.wins_x + (if bank and model.result == "X" { 1 } else { 0 }),
     wins_o: model.wins_o + (if bank and model.result == "O" { 1 } else { 0 }),
     draws: model.draws + (if bank and model.result == "draw" { 1 } else { 0 }),
 }
 
-# Reset keeps the setup (above); in solo with O starting, the CPU opens the
-# fresh board inside the same update.
+# Reset keeps the setup (above) and the hint debt; a finished result is
+# banked first so reset cannot erase a loss (or a forfeit). In solo with
+# O starting, the CPU opens the fresh board inside the same update.
 reset_board : Model -> Model
 reset_board = |model| {
-    fresh = fresh_board(model, Bool.False)
+    banked = model.result != ""
+    fresh = fresh_board(model, banked)
+    prefix = if banked { "Reset. Result banked. " } else { "Reset. " }
     if fresh.cpu and fresh.turn == "O" {
-        cpu_reply(fresh, "Reset. ")
+        cpu_reply(fresh, prefix)
+    } else if banked {
+        { ..fresh, note: "Reset. Result banked." }
     } else {
         fresh
     }
 }
 
-# Hints are capped per game and the cap tightens as rounds escalate, so
-# hint-farming cannot play the game for you: 3 in round 1, 2 in round 2,
-# 1 from round 3 on.
+# Quit forfeits: in solo the human (X) forfeits to the CPU; in hotseat the
+# side to move forfeits. The result stands (no undo), grades F, scores 0,
+# and is banked by next/reset like any result. Quitting a finished game
+# is a loud ERROR and changes nothing but the note.
+quit_game : Model -> Model
+quit_game = |model|
+    if model.result != "" {
+        { ..model, note: "ERROR: Game is over — Next for a rematch, Reset for a fresh board." }
+    } else {
+        loser = if model.cpu { "X" } else { model.turn }
+        winner = other(loser)
+        { ..model, result: winner, forfeited: Bool.True, note: "Quit: ${loser} forfeits — ${winner} wins." }
+    }
+
+# Hints are capped per game and the cap tightens as the level escalates,
+# so hint-farming cannot play the game for you: 3 at level 1, 2 at level
+# 2, 1 at level 3, none from level 4 on (a solo loss eases back down).
+# Each hint also adds 1 priced debt, capped at 9, which survives reset,
+# quit, next, and restore and docks score/grade.
 hint_allowance : Model -> U64
 hint_allowance = |model|
     if model.round_no <= 1 { 3 }
     else if model.round_no == 2 { 2 }
-    else { 1 }
+    else if model.round_no == 3 { 1 }
+    else { 0 }
+
+debt_cap : U64
+debt_cap = 9
+
+cap_u64 : U64, U64 -> U64
+cap_u64 = |value, cap| if value > cap { cap } else { value }
 
 hints_left : Model -> U64
 hints_left = |model|
     if model.hints_used >= hint_allowance(model) { 0 } else { hint_allowance(model) - model.hints_used }
 
-# Winner's grade at a result: hints, undos, and a long game all cost.
-# A draw grades C. Empty while the game is live.
+# Priced penalty: hint debt (grade contribution capped at 3, so a long
+# series can still grade), undos, and a long game all cost. Score docks
+# the full capped debt.
+penalty_points : Model -> U64
+penalty_points = |model| {
+    extra_plies = if model.ply_count > 9 { model.ply_count - 9 } else { 0 }
+    cap_u64(model.hint_debt, 3) * 10 + cap_u64(model.undos, 10) * 5 + extra_plies * 2
+}
+
+grade_from_penalty : U64 -> Str
+grade_from_penalty = |penalty|
+    if penalty <= 10 { "S" }
+    else if penalty <= 25 { "A" }
+    else if penalty <= 40 { "B" }
+    else { "C" }
+
+# Winner's grade at a result; a draw grades C, a forfeit F. Empty while
+# the game is live (the view shows the projected grade instead).
 grade_label : Model -> Str
 grade_label = |model|
     if model.result == "" {
         ""
+    } else if model.forfeited {
+        "F"
     } else if model.result == "draw" {
         "C"
     } else {
-        extra_plies = if model.ply_count > 9 { model.ply_count - 9 } else { 0 }
-        penalty = model.hints_used * 10 + model.undos * 5 + extra_plies * 2
-        if penalty <= 10 { "S" }
-        else if penalty <= 25 { "A" }
-        else if penalty <= 40 { "B" }
-        else { "C" }
+        grade_from_penalty(penalty_points(model))
+    }
+
+# Score for a win (projected while live): base plus a level bonus, minus
+# full hint debt, undos, and length; floored at 0. A draw scores a flat
+# 25 minus debt; a forfeit scores 0.
+score_points : Model -> U64
+score_points = |model|
+    if model.forfeited {
+        0
+    } else if model.result == "draw" {
+        if model.hint_debt * 5 >= 25 { 0 } else { 25 - model.hint_debt * 5 }
+    } else {
+        base = 100 + (if model.round_no > 1 { cap_u64(model.round_no, 5) - 1 } else { 0 }) * 25
+        dock = model.hint_debt * 10 + cap_u64(model.undos, 10) * 5
+            + (if model.ply_count > 9 { (model.ply_count - 9) * 2 } else { 0 })
+        if dock >= base { 0 } else { base - dock }
     }
 
 live_wins : Model, Str -> U64
@@ -284,9 +355,12 @@ set_solo = |model| {
 human_move : Model, Str -> Model
 human_move = |model, cmd|
     if model.cpu and model.turn == "O" and model.result == "" {
-        cpu_reply(model, "")
+        # Restored CPU-turn state: junk (or a human move for O) must not
+        # silently trigger the CPU. [Solo] lets the CPU play; [Hotseat]
+        # hands O to a human. Zero change but the note.
+        { ..model, note: "ERROR: CPU to move — Solo lets the CPU play, Hotseat hands O to a human." }
     } else if model.result != "" {
-        { ..model, note: "Game is over — Next for a rematch, Reset for a fresh board." }
+        { ..model, note: "ERROR: Game is over — Next for a rematch, Reset for a fresh board." }
     } else {
         match Str.split_on(cmd, " ") {
             [number, axis_word] => match U64.from_str(number) {
@@ -294,9 +368,9 @@ human_move = |model, cmd|
                     axis = canonical_axis(axis_word)
                     cell = cell_at_index(model.cells, n - 1)
                     if axis == "" {
-                        { ..model, note: "Axis must be q, r, or s — like 10 q." }
+                        { ..model, note: "ERROR: Axis must be q, r, or s — like 10 q." }
                     } else if cell.owner != "" {
-                        { ..model, note: "Cell ${n.to_str()} is taken by ${cell.owner}." }
+                        { ..model, note: "ERROR: Cell ${n.to_str()} is taken by ${cell.owner}." }
                     } else {
                         placed = move(model, cell.q, cell.r, axis)
                         if model.cpu and placed.result == "" {
@@ -306,36 +380,40 @@ human_move = |model, cmd|
                         }
                     }
                 }
-                Ok(_) => { ..model, note: "Cell must be 1-19 — like 10 q." }
-                Err(_) => { ..model, note: "Move format is <cell 1-19> <axis q/r/s> — like 10 q." }
+                Ok(_) => { ..model, note: "ERROR: Cell must be 1-19 — like 10 q." }
+                Err(_) => { ..model, note: "ERROR: Move format is <cell 1-19> <axis q/r/s> — like 10 q." }
             }
-            [_] => { ..model, note: "Not understood — move like 10 q, or solo, hint, undo, next, reset." }
-            _ => { ..model, note: "Too many words — a move is just <cell> <axis>, like 10 q." }
+            [_] => { ..model, note: "ERROR: Not understood — move like 10 q, or solo, hint, undo, next, quit, reset." }
+            _ => { ..model, note: "ERROR: Too many words — a move is just <cell> <axis>, like 10 q." }
         }
     }
 
 # Hint names a best move for the side to move. It never touches the board,
-# turn, or tally, but it is capped per game (see hint_allowance) and each
-# use costs grade; asking after the cap is a free refusal.
+# turn, or tally, but it is capped per game (see hint_allowance), each use
+# adds priced debt that survives reset/quit/restore, and asking after the
+# cap is a loud ERROR refusal with zero change but the note.
 give_hint : Model -> Model
 give_hint = |model|
     if model.result != "" {
-        { ..model, note: "Game over — Next for a rematch." }
+        { ..model, note: "ERROR: Game over — Next for a rematch." }
+    } else if model.cpu and model.turn == "O" {
+        { ..model, note: "ERROR: CPU to move — Solo lets the CPU play, Hotseat hands O to a human." }
     } else if hints_left(model) == 0 {
-        { ..model, note: "Hints used up (${hint_allowance(model).to_str()} this game) — play it out." }
+        { ..model, note: "ERROR: Hints used up (${hint_allowance(model).to_str()} this game) — play it out." }
     } else {
         opp = other(model.turn)
         cand = best_move(model, model.turn)
         used = model.hints_used + 1
-        tally = "hint ${used.to_str()}/${hint_allowance(model).to_str()}"
+        debt = cap_u64(model.hint_debt + 1, debt_cap)
+        tally = "hint ${used.to_str()}/${hint_allowance(model).to_str()}, debt ${debt.to_str()}/${debt_cap.to_str()}"
         if !cand.found {
-            { ..model, note: "No legal move to hint." }
+            { ..model, note: "ERROR: No legal move to hint." }
         } else if cand.win {
-            { ..model, hints_used: used, note: "Hint: play ${cand.token} — winning move! (${tally})" }
+            { ..model, hints_used: used, hint_debt: debt, note: "Hint: play ${cand.token} — winning move! (${tally})" }
         } else if opp_can_win(model, opp) and cand.blocks {
-            { ..model, hints_used: used, note: "Hint: play ${cand.token} — blocks ${opp}. (${tally})" }
+            { ..model, hints_used: used, hint_debt: debt, note: "Hint: play ${cand.token} — blocks ${opp}. (${tally})" }
         } else {
-            { ..model, hints_used: used, note: "Hint: play ${cand.token}. (${tally})" }
+            { ..model, hints_used: used, hint_debt: debt, note: "Hint: play ${cand.token}. (${tally})" }
         }
     }
 
@@ -345,10 +423,12 @@ give_hint = |model|
 # already spent are kept (undo cannot refund a hint); each undo costs grade.
 undo : Model -> Model
 undo = |model|
-    if List.len(model.moves) == 0 {
-        { ..model, note: "Nothing to undo." }
+    if model.forfeited {
+        { ..model, note: "ERROR: Forfeit stands — Next or Reset banks it." }
+    } else if List.len(model.moves) == 0 {
+        { ..model, note: "ERROR: Nothing to undo." }
     } else if model.cpu and model.starter == "O" and List.len(model.moves) == 1 {
-        { ..model, note: "Nothing to undo — the CPU opened this round." }
+        { ..model, note: "ERROR: Nothing to undo — the CPU opened this round." }
     } else {
         drop_count = if model.cpu and model.turn == "X" and List.len(model.moves) >= 2 { 2 } else { 1 }
         keep_count = List.len(model.moves) - drop_count
@@ -359,6 +439,7 @@ undo = |model|
             starter: model.starter,
             round_no: model.round_no,
             hints_used: model.hints_used,
+            hint_debt: model.hint_debt,
             wins_x: model.wins_x,
             wins_o: model.wins_o,
             draws: model.draws,
@@ -382,20 +463,33 @@ take_from = |items, count, index, acc|
     }
 
 # Next/rematch is the way out of a finished game: bank the result into the
-# series tally and deal the next round in the same mode, with the other
-# side starting (and fewer hints as rounds climb). In solo with O starting,
-# the CPU opens inside this same update.
+# series tally and deal the next game in the same mode. A win escalates
+# the level (fewer hints, loser starts — in solo the CPU opens after an X
+# win); a solo loss eases it (level down, X starts); a hotseat win also
+# escalates, a draw holds the level and alternates the starter. Hint debt
+# survives. In solo with O starting, the CPU opens inside this update.
 next_game : Model -> Model
 next_game = |model|
     if model.result == "" {
-        { ..model, note: "Finish first, Next banks the result." }
+        { ..model, note: "ERROR: Finish first, Next banks the result (Quit forfeits)." }
     } else {
         fresh = fresh_board(model, Bool.True)
+        solo_loss = model.cpu and model.result == "O"
+        next_level = if solo_loss {
+            if model.round_no > 1 { model.round_no - 1 } else { 1 }
+        } else if model.result == "draw" {
+            model.round_no
+        } else if model.round_no < 5 {
+            model.round_no + 1
+        } else {
+            model.round_no
+        }
+        next_starter = if model.result == "draw" { other(model.starter) } else { other(model.result) }
         advanced = {
             ..fresh,
-            round_no: model.round_no + 1,
-            starter: other(model.starter),
-            turn: other(model.starter),
+            round_no: next_level,
+            starter: next_starter,
+            turn: next_starter,
         }
         note_text = "Rematch round ${advanced.round_no.to_str()} — ${advanced.starter} starts, series X ${advanced.wins_x.to_str()}-${advanced.wins_o.to_str()} O."
         if advanced.cpu and advanced.turn == "O" {
@@ -439,7 +533,13 @@ view = |model| {
     mode_label = if model.cpu { "Solo, CPU is O" } else { "Hotseat" }
     dist_x = dist_label(route_distance(model, "X"))
     dist_o = dist_label(route_distance(model, "O"))
-    score_line = "Route needs: X ${dist_x}  •  O ${dist_o}  •  Series X ${live_wins(model, "X").to_str()}-${live_wins(model, "O").to_str()} O, draws ${live_draws(model).to_str()}  •  Round ${model.round_no.to_str()} (${model.starter} starts)  •  Hints left ${hints_left(model).to_str()}"
+        route_line = "Route needs: X ${dist_x}  •  O ${dist_o}  •  Level ${model.round_no.to_str()} (${model.starter} starts)  •  Hints left ${hints_left(model).to_str()}"
+    score_line = "SCORE: ${score_points(model).to_str()} pts  •  Series X ${live_wins(model, "X").to_str()}-${live_wins(model, "O").to_str()} O, draws ${live_draws(model).to_str()}  •  Hint debt ${model.hint_debt.to_str()}/${debt_cap.to_str()}"
+    grade_line = if model.result == "" {
+        "GRADE: projected ${grade_from_penalty(penalty_points(model))} (hints ${model.hints_used.to_str()}, debt ${model.hint_debt.to_str()}, undos ${model.undos.to_str()})"
+    } else {
+        "GRADE: ${grade_label(model)} (hints ${model.hints_used.to_str()}, debt ${model.hint_debt.to_str()}, undos ${model.undos.to_str()})"
+    }
     Str.join_with([
         "Harbor Hex  •  ${status}  •  ${model.ply_count.to_str()}/19  •  ${mode_label}",
         "GOAL: X links the west-east shores, O links north-south. Fork tiles turn corners: q joins q+r faces, r joins r+s, s joins s+q.",
@@ -448,31 +548,40 @@ view = |model| {
         draw_row(model, 0),
         "  ${draw_row(model, 1)}",
         "    ${draw_row(model, 2)}",
+        route_line,
         score_line,
+        grade_line,
         danger_line(model),
         message_line(model),
         buttons_line(model),
-        "Move <cell 1-19> <axis>: 10 q    Words: solo hotseat hint undo next rematch reset",
+        "Move <cell 1-19> <axis>: 10 q    Words: solo hotseat hint undo next rematch quit reset",
     ], "\n")
 }
 
 dist_label : U64 -> Str
 dist_label = |dist| if dist >= 99 { "blocked" } else { dist.to_str() }
 
-# Declared controls, state-aware: Next appears only at a result, Undo only
-# once a move exists, Hint only while hints remain. Every label works
+# Declared controls, state-aware: Next only at a result, Quit only while
+# live, Undo only when a takeback exists (never after a forfeit), Hint
+# only while hints remain and a human is to move. Every label works
 # exactly as typed (case-insensitively) in the text box and terminal too.
+can_undo : Model -> Bool
+can_undo = |model|
+    !model.forfeited and List.len(model.moves) > 0
+        and !(model.cpu and model.starter == "O" and List.len(model.moves) == 1)
+
 buttons_line : Model -> Str
 buttons_line = |model| {
-    mode_button = if model.cpu { "[Hotseat]" } else { "[Solo]" }
+    # In a restored CPU-turn state [Solo] is the button that lets the CPU
+    # play; otherwise the mode button offers the other mode.
+    cpu_to_move = model.cpu and model.turn == "O" and model.result == ""
+    mode_button = if cpu_to_move { "[Solo]" } else if model.cpu { "[Hotseat]" } else { "[Solo]" }
+    hint_button = if model.result == "" and !cpu_to_move and hints_left(model) > 0 { " [Hint]" } else { "" }
+    undo_button = if can_undo(model) { " [Undo]" } else { "" }
     if model.result != "" {
-        "Buttons: [Next] [Undo] [Reset] ${mode_button}"
-    } else if List.len(model.moves) == 0 {
-        if hints_left(model) > 0 { "Buttons: ${mode_button} [Hint] [Reset]" } else { "Buttons: ${mode_button} [Reset]" }
-    } else if hints_left(model) > 0 {
-        "Buttons: ${mode_button} [Hint] [Undo] [Reset]"
+        "Buttons: [Next]${undo_button} [Reset] ${mode_button}"
     } else {
-        "Buttons: ${mode_button} [Undo] [Reset]"
+        "Buttons: ${mode_button}${hint_button}${undo_button} [Quit] [Reset]"
     }
 }
 
@@ -519,8 +628,9 @@ records : Model -> Str
 records = |model| {
     mode_name = if model.cpu { "solo" } else { "hotseat" }
     cpu_json = if model.cpu { "true" } else { "false" }
+    forfeited_json = if model.forfeited { "true" } else { "false" }
     danger_json = if model.result == "" and opp_can_win(model, other(model.turn)) { "true" } else { "false" }
-    "{\"app_id\":\"harbor-hex\",\"moves\":${model.ply_count.to_str()},\"turn\":\"${model.turn}\",\"result\":\"${model.result}\",\"mode\":\"${mode_name}\",\"cpu\":${cpu_json},\"wins_x\":${live_wins(model, "X").to_str()},\"wins_o\":${live_wins(model, "O").to_str()},\"draws\":${live_draws(model).to_str()},\"route_x\":${dist_json(route_distance(model, "X"))},\"route_o\":${dist_json(route_distance(model, "O"))},\"danger\":${danger_json},\"round\":${model.round_no.to_str()},\"starter\":\"${model.starter}\",\"hints_used\":${model.hints_used.to_str()},\"hints_left\":${hints_left(model).to_str()},\"undos\":${model.undos.to_str()},\"grade\":\"${grade_label(model)}\"}"
+    "{\"app_id\":\"harbor-hex\",\"moves\":${model.ply_count.to_str()},\"turn\":\"${model.turn}\",\"result\":\"${model.result}\",\"mode\":\"${mode_name}\",\"cpu\":${cpu_json},\"wins_x\":${live_wins(model, "X").to_str()},\"wins_o\":${live_wins(model, "O").to_str()},\"draws\":${live_draws(model).to_str()},\"route_x\":${dist_json(route_distance(model, "X"))},\"route_o\":${dist_json(route_distance(model, "O"))},\"danger\":${danger_json},\"round\":${model.round_no.to_str()},\"starter\":\"${model.starter}\",\"hints_used\":${model.hints_used.to_str()},\"hints_left\":${hints_left(model).to_str()},\"undos\":${model.undos.to_str()},\"grade\":\"${grade_label(model)}\",\"hint_debt\":${model.hint_debt.to_str()},\"forfeited\":${forfeited_json},\"score\":${score_points(model).to_str()}}"
 }
 
 dist_json : U64 -> Str
@@ -529,19 +639,32 @@ dist_json = |dist| if dist >= 99 { "-1" } else { dist.to_str() }
 wants : Model -> Str
 wants = |_model| "{}"
 
-# Snapshot HH3 carries mode, banked series, round, starter, hint/undo
+# Snapshot HH3 carries mode, banked series, level, starter, hint/undo
 # counters, and note ahead of the move list:
 # HH3;<cpu 0|1>;<wins_x>;<wins_o>;<draws>;<round>;<starter>;<hints>;<undos>;<note or ->;<move>;...
+# HH4 adds hint debt and the forfeit flag before the note, and is emitted
+# only when either is nonzero, so a fresh (or debt-free) snapshot stays
+# byte-identical HH3:
+# HH4;<cpu>;<wins_x>;<wins_o>;<draws>;<round>;<starter>;<hints>;<undos>;<debt>;<forfeit 0|1>;<note>;<move>;...
 # Legacy HH2 (no round/starter/counters) and HH1 (moves only) still restore,
-# as round 1 with X starting. Every form is verified by replaying the moves
-# and comparing canonical output for that form. Header numbers are capped
-# and the note must be one the game itself generates, so a forged snapshot
-# cannot mint an unbounded series tally (or overflow one) or arbitrary text.
+# as round 1 with X starting; an HH3 with spent hints migrates debt =
+# hints spent, so the price cannot be laundered through an old format.
+# Every form is verified by replaying the moves and comparing canonical
+# output. Header numbers are capped (debt <= 9 and at least the hints
+# spent this game; a forfeit flag only on a live replayed position, with
+# the winner derived, never stored) and the note must be one the game
+# itself generates, so a forged snapshot cannot mint an unbounded series
+# tally (or overflow one), free hints, a fake forfeit win, or arbitrary text.
 snapshot : Model -> Str
 snapshot = |model| {
     cpu_digit = if model.cpu { "1" } else { "0" }
     note_field = if model.note == "" { "-" } else { model.note }
-    header_line = "HH3;${cpu_digit};${model.wins_x.to_str()};${model.wins_o.to_str()};${model.draws.to_str()};${model.round_no.to_str()};${model.starter};${model.hints_used.to_str()};${model.undos.to_str()};${note_field}"
+    header_line = if model.hint_debt == 0 and !model.forfeited {
+        "HH3;${cpu_digit};${model.wins_x.to_str()};${model.wins_o.to_str()};${model.draws.to_str()};${model.round_no.to_str()};${model.starter};${model.hints_used.to_str()};${model.undos.to_str()};${note_field}"
+    } else {
+        forfeit_digit = if model.forfeited { "1" } else { "0" }
+        "HH4;${cpu_digit};${model.wins_x.to_str()};${model.wins_o.to_str()};${model.draws.to_str()};${model.round_no.to_str()};${model.starter};${model.hints_used.to_str()};${model.undos.to_str()};${model.hint_debt.to_str()};${forfeit_digit};${note_field}"
+    }
     Str.join_with(List.concat([header_line], model.moves), ";")
 }
 
@@ -563,7 +686,7 @@ valid_note = |note|
     note == ""
         or (List.len(Str.to_utf8(note)) <= 96
             and List.any(
-                ["Solo:", "Hotseat:", "Hint:", "Hints used up", "CPU played", "Rematch", "Reset.", "Finish first", "Nothing to undo", "Undone.", "Game over", "Game is over", "No legal move", "Type a move", "Not understood", "Too many words", "Cell must", "Cell ", "Axis must", "Move format"],
+                ["Solo:", "Hotseat:", "Hint:", "CPU played", "Rematch", "Reset.", "Undone.", "Quit:", "ERROR:"],
                 |prefix| Str.starts_with(note, prefix),
             ))
 
@@ -611,10 +734,51 @@ restore = |raw|
                 undos: parse_u64_or(part_or(parts, 8, "0"), 0),
                 note: note_from_field(part_or(parts, 9, "-")),
             }
-            restored = List.fold(List.drop_first(parts, 10), base_model, apply_token)
+            replayed = List.fold(List.drop_first(parts, 10), base_model, apply_token)
+            # Legacy HH3 has no debt field: spent hints become debt, so
+            # restoring an old snapshot cannot refund them. Canonical
+            # comparison is against the pre-migration replay.
+            restored = { ..replayed, hint_debt: replayed.hints_used }
             if valid_tally(base_model.wins_x) and valid_tally(base_model.wins_o) and valid_tally(base_model.draws)
                 and base_model.round_no >= 1 and valid_tally(base_model.round_no)
                 and base_model.hints_used <= 3 and base_model.undos <= 999
+                and valid_note(base_model.note) and snapshot(replayed) == raw {
+                restored
+            } else {
+                initial
+            }
+        } else if header == "HH4" {
+            starter_field = if part_or(parts, 6, "X") == "O" { "O" } else { "X" }
+            base_model = {
+                ..initial,
+                cpu: part_or(parts, 1, "0") == "1",
+                turn: starter_field,
+                starter: starter_field,
+                wins_x: parse_u64_or(part_or(parts, 2, "0"), 0),
+                wins_o: parse_u64_or(part_or(parts, 3, "0"), 0),
+                draws: parse_u64_or(part_or(parts, 4, "0"), 0),
+                round_no: parse_u64_or(part_or(parts, 5, "1"), 0),
+                hints_used: parse_u64_or(part_or(parts, 7, "0"), 0),
+                undos: parse_u64_or(part_or(parts, 8, "0"), 0),
+                hint_debt: parse_u64_or(part_or(parts, 9, "0"), 0),
+                forfeited: part_or(parts, 10, "0") == "1",
+                note: note_from_field(part_or(parts, 11, "-")),
+            }
+            replayed = List.fold(List.drop_first(parts, 12), base_model, apply_token)
+            # A forfeit is only possible from a live position; its winner
+            # is derived (solo: O; hotseat: other than the side to move),
+            # never read from the snapshot.
+            restored = if base_model.forfeited and replayed.result == "" {
+                { ..replayed, result: if replayed.cpu { "O" } else { other(replayed.turn) } }
+            } else {
+                replayed
+            }
+            if valid_tally(base_model.wins_x) and valid_tally(base_model.wins_o) and valid_tally(base_model.draws)
+                and base_model.round_no >= 1 and valid_tally(base_model.round_no)
+                and base_model.hints_used <= 3 and base_model.undos <= 999
+                and base_model.hint_debt <= debt_cap and base_model.hint_debt >= base_model.hints_used
+                and (base_model.hint_debt > 0 or base_model.forfeited)
+                and (!base_model.forfeited or replayed.result == "")
                 and valid_note(base_model.note) and snapshot(restored) == raw {
                 restored
             } else {
@@ -1148,8 +1312,10 @@ expect {
     after = update(won, 1, "12 r")
     won.result == "X" and won.ply_count == 9 and restore(snapshot(won)) == won
         and after.ply_count == 9 and after.result == "X" and after.moves == won.moves
-        and Str.contains(after.note, "Game is over")
-        and update(won, 1, "reset") == initial
+        and Str.contains(after.note, "ERROR: Game is over")
+        and update(won, 1, "reset").wins_x == 1
+        and update(won, 1, "reset").ply_count == 0
+        and Str.contains(update(won, 1, "reset").note, "Result banked")
         and restore("HH1;1 q;1 q") == initial
 }
 
@@ -1172,8 +1338,8 @@ expect {
 
 ## A scripted solo game played to completion is a loss: X wastes moves on
 ## the west cells while the CPU builds a turning route and completes it.
-## Next banks the CPU win and deals round 2 with O starting, so the CPU
-## opens the rematch (center) inside the same update.
+## Next banks the CPU win and eases: level stays 1 and the loser (X)
+## starts the rematch, so no CPU opening move is dealt.
 expect {
     solo_start = update(initial, 1, "solo")
     scripted = List.fold(["1 q", "2 q", "3 q", "4 q", "19 q"], solo_start, |acc_model, token|
@@ -1183,11 +1349,10 @@ expect {
     scripted.result == "O" and scripted.ply_count == 10 and scripted.turn == "X"
         and grade_label(scripted) == "S"
         and rematch.cpu and rematch.result == "" and rematch.wins_o == 1
-        and rematch.round_no == 2 and rematch.starter == "O" and rematch.turn == "X"
-        and rematch.ply_count == 1 and rematch.moves == ["10 r"]
-        and cell_at_index(rematch.cells, 9).owner == "O"
-        and Str.contains(rematch.note, "Rematch round 2")
-        and update(rematch, 1, "undo").ply_count == 1
+        and rematch.round_no == 1 and rematch.starter == "X" and rematch.turn == "X"
+        and rematch.ply_count == 0 and rematch.moves == []
+        and Str.contains(rematch.note, "Rematch round 1")
+        and update(rematch, 1, "undo").ply_count == 0
         and Str.contains(update(rematch, 1, "undo").note, "Nothing to undo")
         and restore(snapshot(rematch)) == rematch
 }
@@ -1301,9 +1466,9 @@ expect {
 expect {
     started = update(initial, 1, "10 q")
     won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
-    Str.contains(view(initial), "Buttons: [Solo] [Hint] [Reset]")
+    Str.contains(view(initial), "Buttons: [Solo] [Hint] [Quit] [Reset]")
         and !Str.contains(view(initial), "[Undo]") and !Str.contains(view(initial), "[Next]")
-        and Str.contains(view(started), "Buttons: [Solo] [Hint] [Undo] [Reset]")
+        and Str.contains(view(started), "Buttons: [Solo] [Hint] [Undo] [Quit] [Reset]")
         and Str.contains(view(won), "Buttons: [Next] [Undo] [Reset] [Solo]")
         and Str.contains(view(update(initial, 1, "solo")), "[Hotseat]")
         and Str.contains(view(initial), "GOAL: X links the west-east shores")
@@ -1396,4 +1561,112 @@ expect {
     assisted.result == "X" and assisted.hints_used == 3 and assisted.undos == 1
         and grade_label(assisted) == "B"
         and Str.contains(records(assisted), "\"grade\":\"B\"")
+}
+
+## Quit forfeits and stands: solo X forfeits to the CPU (grade F, score 0,
+## no Undo/Quit buttons), hotseat side to move forfeits, undo and junk
+## after a forfeit are loud ERRORs with zero change, and reset/next bank
+## the forfeit instead of erasing it. Hint debt survives the quit.
+expect {
+    hinted_solo = update(update(initial, 1, "solo"), 1, "hint")
+    quit_solo = update(hinted_solo, 1, "[Quit]")
+    hotseat_quit = update(update(initial, 1, "1 q"), 1, "forfeit")
+    junk_after = update(quit_solo, 1, "banana")
+    reset_quit = update(quit_solo, 1, "reset")
+    next_quit = update(quit_solo, 1, "next")
+    quit_solo.result == "O" and quit_solo.forfeited and grade_label(quit_solo) == "F"
+        and score_points(quit_solo) == 0 and quit_solo.hint_debt == 1
+        and Str.contains(view(quit_solo), "GRADE: F")
+        and Str.contains(view(quit_solo), "Buttons: [Next] [Reset] [Hotseat]")
+        and hotseat_quit.result == "X" and hotseat_quit.forfeited
+        and Str.contains(update(quit_solo, 1, "undo").note, "ERROR: Forfeit stands")
+        and update(quit_solo, 1, "undo").result == "O"
+        and Str.contains(junk_after.note, "ERROR:")
+        and junk_after.cells == quit_solo.cells and junk_after.moves == quit_solo.moves
+        and junk_after.turn == quit_solo.turn and junk_after.hint_debt == quit_solo.hint_debt
+        and reset_quit.wins_o == 1 and reset_quit.ply_count == 0 and reset_quit.hint_debt == 1
+        and next_quit.wins_o == 1 and next_quit.round_no == 1 and next_quit.starter == "X"
+        and next_quit.hint_debt == 1 and restore(snapshot(quit_solo)) == quit_solo
+}
+
+## Hint debt is priced and persistent: it survives reset (per-game hints
+## refill, debt does not), restore via HH4, and legacy HH3 migration;
+## forged HH4 debt over the cap, debt below hints spent, or a forfeit
+## flag on a finished tape all restart. A fresh snapshot is byte-identical
+## HH3.
+expect {
+    hinted = List.fold(["hint", "hint"], initial, |acc_model, token| update(acc_model, 1, token))
+    reset_hinted = update(hinted, 1, "reset")
+    legacy_hinted = restore("HH3;0;0;0;0;1;X;2;0;-")
+    snapshot(initial) == "HH3;0;0;0;0;1;X;0;0;-"
+        and hinted.hints_used == 2 and hinted.hint_debt == 2
+        and reset_hinted.hints_used == 0 and reset_hinted.hint_debt == 2
+        and hints_left(reset_hinted) == 3
+        and Str.contains(snapshot(hinted), "HH4;0;0;0;0;1;X;2;0;2;0;")
+        and restore(snapshot(hinted)) == hinted
+        and legacy_hinted.hints_used == 2 and legacy_hinted.hint_debt == 2
+        and restore("HH4;0;0;0;0;1;X;0;0;10;0;-") == initial
+        and restore("HH4;0;0;0;0;1;X;3;0;1;0;-") == initial
+        and restore("HH4;0;0;0;0;1;X;0;0;0;1;-;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q") == initial
+        and Str.contains(records(hinted), "\"hint_debt\":2")
+}
+
+## Win escalates, loss eases: a level-3 win deals level 4 with no hints
+## and the loser starting; a level-3 solo loss deals level 2 with X
+## starting and hints back. A draw holds the level.
+expect {
+    level3_win = restore("HH3;0;0;0;0;3;X;0;0;-;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    escalated = update(level3_win, 1, "next")
+    level3_loss = restore("HH3;1;0;0;0;3;X;0;0;-;1 q;8 r;2 q;9 r;3 q;11 r;19 q;12 r;6 s;10 r")
+    eased = update(level3_loss, 1, "next")
+    escalated.round_no == 4 and escalated.starter == "O" and escalated.wins_x == 1
+        and hint_allowance(escalated) == 0 and hints_left(escalated) == 0
+        and !Str.contains(view(escalated), "[Hint]")
+        and Str.contains(update(escalated, 1, "hint").note, "ERROR: Hints used up")
+        and update(escalated, 1, "hint").hint_debt == escalated.hint_debt
+        and level3_loss.result == "O" and eased.round_no == 2 and eased.starter == "X"
+        and eased.turn == "X" and eased.ply_count == 0 and eased.wins_o == 1
+        and hint_allowance(eased) == 2
+}
+
+## Junk input is a loud ERROR with zero change (board, moves, turn,
+## counters, debt), including in a restored CPU-turn state, where neither
+## junk nor a human move for O triggers the CPU; [Solo] is the state-aware
+## button that lets the CPU play, and no Hint is offered there.
+expect {
+    started = update(initial, 1, "10 q")
+    junk = update(started, 1, "banana!!")
+    cpu_turn = restore("HH3;1;0;0;0;1;X;0;0;-;1 q")
+    cpu_junk = update(cpu_turn, 1, "banana")
+    cpu_move_attempt = update(cpu_turn, 1, "8 r")
+    Str.contains(junk.note, "ERROR:") and junk.cells == started.cells
+        and junk.moves == started.moves and junk.turn == started.turn
+        and junk.ply_count == started.ply_count and junk.hints_used == started.hints_used
+        and junk.hint_debt == started.hint_debt and junk.undos == started.undos
+        and cpu_turn.cpu and cpu_turn.turn == "O" and cpu_turn.ply_count == 1
+        and Str.contains(view(cpu_turn), "Buttons: [Solo]")
+        and !Str.contains(view(cpu_turn), "[Hint]")
+        and Str.contains(cpu_junk.note, "ERROR: CPU to move") and cpu_junk.ply_count == 1
+        and cpu_junk.moves == cpu_turn.moves and cpu_junk.cells == cpu_turn.cells
+        and Str.contains(cpu_move_attempt.note, "ERROR: CPU to move")
+        and cpu_move_attempt.ply_count == 1 and cpu_move_attempt.moves == cpu_turn.moves
+        and Str.contains(update(cpu_turn, 1, "hint").note, "ERROR: CPU to move")
+        and update(cpu_turn, 1, "hint").hint_debt == 0
+        and update(cpu_turn, 1, "[Solo]").ply_count == 2
+}
+
+## SCORE and GRADE lines are always present: projected while live, final
+## at a result, with hint debt docking the score.
+expect {
+    hinted = update(initial, 1, "hint")
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    Str.contains(view(initial), "GOAL:") and Str.contains(view(initial), "DANGER:")
+        and Str.contains(view(initial), "SCORE: 100 pts")
+        and Str.contains(view(initial), "GRADE: projected S")
+        and Str.contains(view(hinted), "SCORE: 90 pts")
+        and Str.contains(view(hinted), "Hint debt 1/9")
+        and Str.contains(view(won), "SCORE: 100 pts")
+        and Str.contains(view(won), "GRADE: S")
+        and Str.contains(records(won), "\"score\":100")
+        and Str.contains(records(initial), "\"forfeited\":false")
 }

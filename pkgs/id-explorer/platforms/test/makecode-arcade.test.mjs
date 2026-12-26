@@ -272,7 +272,8 @@ test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TO
   })).ok, false);
   assert.equal(adapter.restore(cloneEnv((e) => { e.payload.fbBase64 = "A".repeat(30_000); })).ok, false);
 
-  // TOCTOU getter on envelope.payload must not bypass validation.
+  // TOCTOU getter on envelope.payload is read strictly once (single-read snapshot)
+  // so post-read mutations are never observed and cannot poison restored state.
   let reads = 0;
   const toctouEnv = {
     ...snap.envelope,
@@ -282,8 +283,9 @@ test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TO
       return snap.envelope.payload;
     },
   };
-  assert.equal(adapter.restore(toctouEnv).ok, false);
-  assert.equal(adapter.getDiagnostics().lastErrorCode, "invalid_payload");
+  assert.equal(adapter.restore(toctouEnv).ok, true);
+  assert.equal(reads, 1, "envelope.payload getter must be read exactly once");
+  assert.equal(adapter.getDiagnostics().lastErrorCode, snap.envelope.payload.errorCode ?? null);
 
   // Oversized sprite / kind and non-string kind rejected in restore().
   assert.equal(adapter.restore(cloneEnv((e) => {
