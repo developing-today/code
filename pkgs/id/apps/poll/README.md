@@ -43,6 +43,13 @@ The first participant to configure the poll owns it. Only the owner can change t
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/poll-web.wasm"`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants` returns `"{}"`)
 
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:863-864` (`wants = |_model| "{}"`).
+- **Build outputs:** `program/build.sh` emits `program/poll.wasm`, `web/build.sh` emits `web/poll-web.wasm` (checked via `wasm_size_budget poll poll-web.wasm`), and `stdio/build.sh` emits `stdio/poll-stdio`.
+
 ## Build and test
 
 ```sh
