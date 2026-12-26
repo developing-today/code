@@ -42,4 +42,5 @@ Build and verification commands (from `pkgs/id/`):
 - `roc test apps/shikaku/game/main.roc` — runs the 23 inline `expect` tests in `game/Game.roc`.
 - `apps/shikaku/program/build.sh` — builds the `roc-world` target (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
 - `apps/shikaku/web/build.sh` — builds `web/shikaku-web.wasm` (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
+- `node apps/shikaku/test-web.mjs` — verifies `web/shikaku-web.wasm` (winning route, replay, checkpoint resume, tampered-snapshot rejection, and completion records).
 - `apps/shikaku/stdio/build.sh` — builds the `roc-stdio` binary (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).

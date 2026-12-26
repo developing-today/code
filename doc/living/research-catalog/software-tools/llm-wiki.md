@@ -4,7 +4,7 @@
 - **Category:** `software-tool`
 - **Lane:** `lane4-databases-authz-infra`
 - **Tracking Issue(s):** `#20785`, `#28273`, `#9097`
-- **Related Entries:** [`agent-fs.md`](agent-fs.md), [`prosemirror.md`](prosemirror.md), [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md), [`kuzu-embedded-property-graph-db.md`](kuzu-embedded-property-graph-db.md), [`turso-libsql.md`](turso-libsql.md)
+- **Related Entries:** [`agent-fs.md`](agent-fs.md), [`prosemirror.md`](prosemirror.md), [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md), [`embedded-graph-databases-2026-ladybugdb-helixdb-post-kuzu.md`](embedded-graph-databases-2026-ladybugdb-helixdb-post-kuzu.md), [`turso-libsql.md`](turso-libsql.md)
 - **Last Researched:** `2026-12-21`
 - **Next Refresh:** `2027-03-21`
 
@@ -41,7 +41,7 @@
 
 ## 6. Cross-Platform, Local-First & Wasm Implications
 
-- **Embedded Graph Index (`id-graph-v1` / SQLite FTS5 / Embedded Property Graph):** Instead of requiring a heavy JVM Neo4j server, a local-first Markdown wiki can derive its deterministic `HAS` + `LINKS_TO` + FTS5 index inside SQLite/libSQL (`turso-libsql.md`) or an embedded Rust/Wasm graph engine (see [`kuzu-embedded-property-graph-db.md`](kuzu-embedded-property-graph-db.md) for post-Kuzu options like `kyu_graph` and LadybugDB).
+- **Embedded Graph Index (`id-graph-v1` / SQLite FTS5 / Embedded Property Graph):** Instead of requiring a heavy JVM Neo4j server, a local-first Markdown wiki can derive its deterministic `HAS` + `LINKS_TO` + FTS5 index inside SQLite/libSQL (`turso-libsql.md`) or an embedded Rust/Wasm graph engine (see [`embedded-graph-databases-2026-ladybugdb-helixdb-post-kuzu.md`](embedded-graph-databases-2026-ladybugdb-helixdb-post-kuzu.md) for post-Kuzu options like `kyu_graph` and LadybugDB).
 - **Collaborative Editing:** Pairing Git-backed Markdown with ProseMirror ([`prosemirror.md`](prosemirror.md)) and `agent-fs` ([`agent-fs.md`](agent-fs.md)) allows human real-time editing and agent PR/patch workflows over the same canonical tree.
 
 ## 7. Concrete Relevance to `developing-today/code`

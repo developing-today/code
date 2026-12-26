@@ -1130,6 +1130,7 @@ step_boulders = |model| {
             and !has_pos(model.rocks, below)
             and below != model.exit
             and !List.any(acc.boulders, |ob| ob.x == below.x and ob.y == below.y)
+            and !List.any(model.boulders, |ob| ob.x == below.x and ob.y == below.y)
 
         if b.state == "resting" {
             next_b = if can_drop { { ..b, state: "wobble" } } else { b }
@@ -2074,6 +2075,26 @@ expect List.len(deep_seed.enemies) >= 2 and List.len(deep_seed.boulders) >= 3 an
 # Snapshot roundtrip carries the new fields; legacy v2 without them restores
 hint_state = update(init(1), 1, "Hint")
 expect restore(snapshot(hint_state)) == hint_state
+
+# Two stacked boulders can currently resolve out of order, overlapping in
+# one cell and making the app's own checksum fail on restore.
+stacked = {
+    ..init(0),
+    width: 4,
+    height: 4,
+    digger: { x: 0, y: 0 },
+    soil: [{ x: 1, y: 3 }],
+    rocks: [],
+    exit: { x: 3, y: 3 },
+    boulders: [
+        { x: 1, y: 1, state: "falling", fell: 0 },
+        { x: 1, y: 2, state: "falling", fell: 0 },
+    ],
+}
+stacked_step = step_boulders(stacked)
+expect List.len(dedup_boulders(stacked_step.boulders)) == List.len(stacked_step.boulders)
+expect restore(snapshot(stacked_step)) == stacked_step
+
 legacy_v2 = "{\"v\":2,\"seed\":42,\"level\":2,\"width\":16,\"height\":12,\"digger\":[1,0],\"facing\":\"E\",\"soil\":[],\"rocks\":[],\"exit\":[15,11],\"required_clears\":10,\"cleared_count\":0,\"boulders\":[],\"enemies\":[],\"gems\":[[3,3]],\"gems_collected\":0,\"lives\":2,\"score\":300,\"turn\":500,\"action_count\":9,\"action_log\":\"\",\"phase\":\"digging\",\"outcome\":\"moved\"}"
 legacy_restored = restore(legacy_v2)
 expect legacy_restored.level == 2 and legacy_restored.score == 300 and legacy_restored.message == ""

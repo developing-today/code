@@ -72,10 +72,12 @@ via singular handling, and the output reports the fallback.
 
 ## What it coordinates: the three tables
 
-The coordinator's home is the queue broker's store — the
-`fleet-queue` Turso database, already the fleet's coordination point,
-where `placement_sessions` (#13146) already lives as a best-effort
-visibility mirror. The design adds three tables there, named in the
+The coordinator's home is the queue broker's store — Cloudflare D1
+`fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached via
+`d1-gateway` over Hrana/libSQL (`TursoBackend`), replacing the former live
+Turso `fleet-queue` deleted 2026-12-24 — already the fleet's coordination
+point, where `placement_sessions` (#13146) already lives as a
+best-effort visibility mirror. The design adds three tables there, named in the
 #13844 Turso audit as "designed to be added to" that store:
 
 | Table                   | What it holds                                                                                                                                                                                                                                                 |
