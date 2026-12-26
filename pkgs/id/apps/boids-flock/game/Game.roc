@@ -660,10 +660,10 @@ step_once = |model| {
     }
 }
 
-/// Points for a first clear of a level: base by level, time left, cohesion
-/// margin over the target, less strikes, scaled down for tiny flocks so
-/// `boids 2` cannot farm a full-size score. Replaying a cleared level
-/// banks nothing.
+## Points for a first clear of a level: base by level, time left, cohesion
+## margin over the target, less strikes, scaled down for tiny flocks so
+## `boids 2` cannot farm a full-size score. Replaying a cleared level
+## banks nothing.
 bank_points : Model -> I64
 bank_points = |model| {
     scale = imin(List.len(model.boids).to_i64_wrap(), 24)
@@ -671,9 +671,9 @@ bank_points = |model| {
     imax(100, (raw * scale) / 24)
 }
 
-/// S-F grade points, latched when the outcome is decided. A win grades on
-/// time left, hints, strikes, mercy easing and earlier attempts; a loss
-/// is capped at 39 (a D at best, usually an F).
+## S-F grade points, latched when the outcome is decided. A win grades on
+## time left, hints, strikes, mercy easing and earlier attempts; a loss
+## is capped at 39 (a D at best, usually an F).
 win_grade : Model -> I64
 win_grade = |model| clamp(55 + (45 * ticks_left(model).to_i64_wrap()) / deadline(model).to_i64_wrap() - 8 * model.hints.to_i64_wrap() - 12 * model.strikes.to_i64_wrap() - 10 * model.mercy.to_i64_wrap() - 5 * imin(model.attempt.to_i64_wrap(), 4), 0, 100)
 
