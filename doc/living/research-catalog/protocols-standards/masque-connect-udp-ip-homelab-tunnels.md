@@ -54,14 +54,14 @@ A critical design question for homelab tunnels is **when to carry inner packets 
 
 ## Trade-Offs: MASQUE vs. Tailscale DERP / Peer Relays vs. Iroh Relays
 
-| Dimension | MASQUE (`CONNECT-UDP` / `CONNECT-IP` + MPQUIC) | Tailscale (WireGuard + DERP / Peer Relays) | Iroh (Direct QUIC + Magic Socket + Relay) |
-| --- | --- | --- | --- |
-| Wire Appearance | Standard HTTP/3 (UDP/443) or HTTP/2 (TCP/443) | Raw WireGuard UDP; TLS/TCP/443 DERP fallback | Raw QUIC UDP + HTTPS/WebSocket relay fallback |
-| Firewall Traversal | Excellent (blends with CDN/browser HTTP/3) | Strong (DERP over 443), but UDP blocked on strict LANs | Strong via relay; direct needs UDP holepunching |
-| Direct P2P Path | Proxy-centric (client → proxy → target; `connect-udp-listen` aids P2P) | Direct WireGuard after holepunching; Peer Relays for LANs | Direct QUIC after holepunching; adopting `QUIC-MULTIPATH` + `QUIC-NAT-TRAVERSAL` |
-| Multihoming / Handoff | Native via MPQUIC (`Path ID`s + EPS cooperative scheduling) | Roaming via WireGuard endpoint update (single active path) | Migrating from single-best-path magic socket to native `QUIC-MULTIPATH` |
-| Self-Hosted Ergonomics | Emerging (`tokio-quiche`/`Nada`, `sing-box`, Cloudflare WARP) | Turnkey (`tailscaled`, `headscale`, custom DERP) | Embeddable Rust crate (`iroh`) for app-level P2P |
-| MTU Overhead | High (~53 B MASQUE + 28 B IP/UDP; >=1361 B for IPv6) | Moderate (~60–80 B WireGuard overhead) | QUIC framing per app stream (no L3 IP-in-IP tax) |
+| Dimension              | MASQUE (`CONNECT-UDP` / `CONNECT-IP` + MPQUIC)                         | Tailscale (WireGuard + DERP / Peer Relays)                 | Iroh (Direct QUIC + Magic Socket + Relay)                                        |
+| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Wire Appearance        | Standard HTTP/3 (UDP/443) or HTTP/2 (TCP/443)                          | Raw WireGuard UDP; TLS/TCP/443 DERP fallback               | Raw QUIC UDP + HTTPS/WebSocket relay fallback                                    |
+| Firewall Traversal     | Excellent (blends with CDN/browser HTTP/3)                             | Strong (DERP over 443), but UDP blocked on strict LANs     | Strong via relay; direct needs UDP holepunching                                  |
+| Direct P2P Path        | Proxy-centric (client → proxy → target; `connect-udp-listen` aids P2P) | Direct WireGuard after holepunching; Peer Relays for LANs  | Direct QUIC after holepunching; adopting `QUIC-MULTIPATH` + `QUIC-NAT-TRAVERSAL` |
+| Multihoming / Handoff  | Native via MPQUIC (`Path ID`s + EPS cooperative scheduling)            | Roaming via WireGuard endpoint update (single active path) | Migrating from single-best-path magic socket to native `QUIC-MULTIPATH`          |
+| Self-Hosted Ergonomics | Emerging (`tokio-quiche`/`Nada`, `sing-box`, Cloudflare WARP)          | Turnkey (`tailscaled`, `headscale`, custom DERP)           | Embeddable Rust crate (`iroh`) for app-level P2P                                 |
+| MTU Overhead           | High (~53 B MASQUE + 28 B IP/UDP; >=1361 B for IPv6)                   | Moderate (~60–80 B WireGuard overhead)                     | QUIC framing per app stream (no L3 IP-in-IP tax)                                 |
 
 ### Key Operational Failure Modes
 

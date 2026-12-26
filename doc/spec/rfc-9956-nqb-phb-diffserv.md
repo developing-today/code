@@ -24,8 +24,8 @@ RFC 9956 specifies the **Non-Queue-Building Per-Hop Behavior (NQB PHB)**, a shal
 
 ## 2. IANA DSCP Assignment (Section 8)
 
-| Registry | Name | Binary | Decimal | Pool / Policy |
-| --- | --- | --- | --- | --- |
+| Registry                                        | Name  | Binary   | Decimal  | Pool / Policy                       |
+| ----------------------------------------------- | ----- | -------- | -------- | ----------------------------------- |
 | Differentiated Services Field Codepoints (DSCP) | `NQB` | `101101` | **`45`** | Pool 3 (`xxxx01`), Standards Action |
 
 ## 3. NQB Sender Requirements (Section 4)

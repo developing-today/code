@@ -43,13 +43,13 @@ RFC 9982 updates RFC 9555 Section 2.1.1 for converting vCard objects to JSContac
 
 ## 4. Data Model and Validation Matrix
 
-| Field / Rule | JSContact v1.0 (RFC 9553) | JSContact v2.0 (RFC 9982) | Notes |
-| --- | --- | --- | --- |
-| `Card.version` | `"1.0"` | `"2.0"` | Implementations MUST emit `"2.0"` or later |
-| `Card.uid` | Mandatory `String` | Optional `String` | May still be required by CardDAV (RFC 6352) / JMAP (RFC 9610) |
-| `members` / `relatedTo` target | Requires `uid` | Requires `uid` | Cards without `uid` cannot be referenced |
-| vCard without `UID` conversion | Must generate `uid` | MUST NOT generate `uid` | Updates RFC 9555 Section 2.1.1 |
-| Backward compatibility | N/A | All valid v1.0 Cards valid | No migration needed |
+| Field / Rule                   | JSContact v1.0 (RFC 9553) | JSContact v2.0 (RFC 9982)  | Notes                                                         |
+| ------------------------------ | ------------------------- | -------------------------- | ------------------------------------------------------------- |
+| `Card.version`                 | `"1.0"`                   | `"2.0"`                    | Implementations MUST emit `"2.0"` or later                    |
+| `Card.uid`                     | Mandatory `String`        | Optional `String`          | May still be required by CardDAV (RFC 6352) / JMAP (RFC 9610) |
+| `members` / `relatedTo` target | Requires `uid`            | Requires `uid`             | Cards without `uid` cannot be referenced                      |
+| vCard without `UID` conversion | Must generate `uid`       | MUST NOT generate `uid`    | Updates RFC 9555 Section 2.1.1                                |
+| Backward compatibility         | N/A                       | All valid v1.0 Cards valid | No migration needed                                           |
 
 ## 5. IANA Considerations (Section 6)
 

@@ -273,6 +273,7 @@ pub fn parse_gtfs_stops(
 /// Inputs are already-resident byte slices; the combined byte bound is checked
 /// before parsing or allocating row data. Each table is then capped by its data
 /// row count, and records are limited to 32 columns.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn parse_gtfs_tables(
     agency_timezone: Tz,
     calendar: &[u8],
@@ -579,6 +580,7 @@ impl HeaderColumns {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_csv_table(
     input: &[u8],
     table: &str,

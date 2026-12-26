@@ -27,6 +27,7 @@ Selecting a Rust benchmarking stack in late 2026 is no longer a binary choice be
 ### 2. CI Execution Instruments: CodSpeed vs. `gungraun 0.19`
 
 CodSpeed splits measurement into three explicit instruments selected via `--mode` / `-m` ([CodSpeed Instruments](https://codspeed.io/docs/instruments)):
+
 - **CPU Simulation (`--mode simulation`)**: Runs once under Valgrind/cache simulation on standard `ubuntu-latest` runners, achieving `<1%` variance at `$0` compute credits across all plans.
 - **Memory (`--mode memory`)**: Uses eBPF heap and peak RSS tracking on `ubuntu-latest` (`$0` credits) to catch allocation regressions and leaks in single-threaded code (concurrent allocations can vary between runs).
 - **Walltime (`--mode walltime`)**: Executes on CodSpeed-managed bare-metal Macro Runners (`x86_64` Ryzen 9950X `<0.5%` noise; `arm64` `<1%` noise; `$0.032–$0.064/min` with `$50/mo` free Hobby credits, or `$0` locally) with automated flamegraph profiling ([CodSpeed Walltime Docs](https://codspeed.io/docs/instruments/walltime)).
@@ -35,18 +36,18 @@ By contrast, **`gungraun 0.19`** (`0.19.4`, July 10, 2026) is 100% self-hosted a
 
 ## Head-to-Head CI Benchmarking Decision Matrix
 
-| Tool / Mode | Measurement Mechanism | Self-Hosted / Cost | Sees PGO/BOLT, SIMD & Async I/O? | Best Role in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- |
-| **`divan` (local)** | Wall-clock + allocation counts | 100% local (MIT/Apache-2.0) | Yes (on quiet local box) | Everyday developer micro-benchmark authoring |
-| **CodSpeed `simulation`** | Valgrind CPU/cache simulation | SaaS (free OSS, paid private; `$0` credits) | No (simulated cache/instructions) | Turnkey OSS PR flamegraphs on shared GitHub runners |
-| **CodSpeed `memory`** | eBPF heap & peak RSS | SaaS (free OSS, paid private; `$0` credits) | Heap/RSS only (no SIMD/BOLT) | Automated OSS allocation-churn PR checks |
-| **CodSpeed `walltime`** | Bare-metal Ryzen 9950X / `arm64` | Managed SaaS (`$0.032–$0.064/min`) or local `$0` | Yes (AVX-512, PGO/BOLT, async I/O, threads) | Hosted wall-clock + flamegraph validation for OSS releases |
-| **`gungraun 0.19` (`Callgrind`/`DHAT`)** | Valgrind `Ir` + `DHAT` heap blocks | 100% self-hosted (Nix-pinnable) | No (instruction/cache model) | Zero-SaaS deterministic PR gate for private & monorepo CI |
-| **`gungraun 0.19` (Linux `perf`)** | Hardware PMU counters (`cycles`, `branches`) | 100% self-hosted (dedicated Linux HW) | Yes (real silicon, PGO/BOLT, SIMD) | Self-hosted Threadripper validation of PGO/BOLT release builds |
+| Tool / Mode                              | Measurement Mechanism                        | Self-Hosted / Cost                               | Sees PGO/BOLT, SIMD & Async I/O?            | Best Role in `developing-today/code`                           |
+| :--------------------------------------- | :------------------------------------------- | :----------------------------------------------- | :------------------------------------------ | :------------------------------------------------------------- |
+| **`divan` (local)**                      | Wall-clock + allocation counts               | 100% local (MIT/Apache-2.0)                      | Yes (on quiet local box)                    | Everyday developer micro-benchmark authoring                   |
+| **CodSpeed `simulation`**                | Valgrind CPU/cache simulation                | SaaS (free OSS, paid private; `$0` credits)      | No (simulated cache/instructions)           | Turnkey OSS PR flamegraphs on shared GitHub runners            |
+| **CodSpeed `memory`**                    | eBPF heap & peak RSS                         | SaaS (free OSS, paid private; `$0` credits)      | Heap/RSS only (no SIMD/BOLT)                | Automated OSS allocation-churn PR checks                       |
+| **CodSpeed `walltime`**                  | Bare-metal Ryzen 9950X / `arm64`             | Managed SaaS (`$0.032–$0.064/min`) or local `$0` | Yes (AVX-512, PGO/BOLT, async I/O, threads) | Hosted wall-clock + flamegraph validation for OSS releases     |
+| **`gungraun 0.19` (`Callgrind`/`DHAT`)** | Valgrind `Ir` + `DHAT` heap blocks           | 100% self-hosted (Nix-pinnable)                  | No (instruction/cache model)                | Zero-SaaS deterministic PR gate for private & monorepo CI      |
+| **`gungraun 0.19` (Linux `perf`)**       | Hardware PMU counters (`cycles`, `branches`) | 100% self-hosted (dedicated Linux HW)            | Yes (real silicon, PGO/BOLT, SIMD)          | Self-hosted Threadripper validation of PGO/BOLT release builds |
 
 ## Trade-offs, Failure Modes & PGO/BOLT Verification Pitfalls
 
-1. **Simulation Cannot Validate PGO or LLVM BOLT**: Both CodSpeed `--mode simulation` and `gungraun` `Callgrind` execute inside a simulated cache/instruction model that does not model out-of-order execution, hardware prefetchers, AVX-512/NEON vector ports, or real I-cache/BTB layout gains from `cargo-pgo` and `llvm-bolt`. Using `Ir`-only simulation to gate a PGO/BOLT release pipeline can falsely reject real 10%–20% wall-clock wins (because branchless or unrolled hot paths often retire slightly *more* instructions). Always validate PGO/BOLT binaries with **`gungraun 0.19` Linux `perf`** or **bare-metal walltime** runs on dedicated hardware (see [`cargo-pgo` & BOLT Release Pipeline](./cargo-pgo-and-bolt-release-pipeline-with-gungraun-gates-for-id-and-fleet-2026.md)).
+1. **Simulation Cannot Validate PGO or LLVM BOLT**: Both CodSpeed `--mode simulation` and `gungraun` `Callgrind` execute inside a simulated cache/instruction model that does not model out-of-order execution, hardware prefetchers, AVX-512/NEON vector ports, or real I-cache/BTB layout gains from `cargo-pgo` and `llvm-bolt`. Using `Ir`-only simulation to gate a PGO/BOLT release pipeline can falsely reject real 10%–20% wall-clock wins (because branchless or unrolled hot paths often retire slightly _more_ instructions). Always validate PGO/BOLT binaries with **`gungraun 0.19` Linux `perf`** or **bare-metal walltime** runs on dedicated hardware (see [`cargo-pgo` & BOLT Release Pipeline](./cargo-pgo-and-bolt-release-pipeline-with-gungraun-gates-for-id-and-fleet-2026.md)).
 2. **`cargo-codspeed` `build.rustflags` Limitation**: CodSpeed's Rust documentation explicitly notes that due to a Cargo limitation, `cargo-codspeed` does not support `build.rustflags` in `.cargo/config.toml` ([CodSpeed Rust Docs](https://codspeed.io/docs/benchmarks/rust)). Repositories that rely on `.cargo/config.toml` `rustflags` for `target-cpu=native`, custom linkers (`mold`/`lld`), or PGO profile flags must override via `RUSTFLAGS` env vars or separate Cargo profiles.
 3. **Async I/O & Multi-Threaded Contention**: Async Rust (`tokio`, `iroh` QUIC streams) depends heavily on syscall latency, epoll/io_uring wakeups, and lock contention. Both CodSpeed's `divan` guide and `gungraun`'s architecture warn that simulated CPU modes misrepresent async I/O—requiring `--mode walltime` or dedicated `perf` runs.
 4. **Cross-Platform, Wasm & Android Implications**: Neither Valgrind (`Callgrind`/`DHAT`/`simulation`), eBPF (`--mode memory`), nor Linux `perf` runs natively on macOS, Windows, `wasm32-unknown-unknown`, or Android devices. Developers on macOS/Windows can run `divan` locally or invoke Linux containers (`--valgrind-runner`), while Wasm (`ROC Arcade`) and Android ARM64 targets require benchmarking platform-independent Rust core crates natively on Linux `x86_64`/`aarch64` and pairing with browser/device frame-time profiling.
@@ -60,15 +61,18 @@ By contrast, **`gungraun 0.19`** (`0.19.4`, July 10, 2026) is 100% self-hosted a
 ## Epistemic Separation
 
 ### Verified Facts
+
 - `codspeed-divan-compat >= 2.8.0` acts as a drop-in `divan` replacement (`cargo add --dev codspeed-divan-compat --rename divan`) run via `cargo-codspeed` or `CodSpeedHQ/action@v5` ([CodSpeed `divan` Guide](https://codspeed.io/docs/guides/how-to-benchmark-rust-with-divan), [CodSpeed Walltime Docs](https://codspeed.io/docs/instruments/walltime)).
 - CodSpeed offers three instruments: `--mode simulation` (`<1%` variance, `$0` credits on `ubuntu-latest`), `--mode memory` (eBPF heap/peak RSS, `$0` credits), and `--mode walltime` (bare-metal Ryzen 9950X `<0.5%` / `arm64` `<1%`, `$0.032–$0.064/min` with `$50/mo` free Hobby credits; `$0` local) ([CodSpeed Instruments](https://codspeed.io/docs/instruments)).
 - `cargo-codspeed` currently does not support `build.rustflags` in `.cargo/config.toml` ([CodSpeed Rust Docs](https://codspeed.io/docs/benchmarks/rust)).
 - `gungraun 0.19` (`0.19.4`, July 10, 2026) supports `Callgrind`, `DHAT`, and first-class Linux `perf` with `v7` JSON summaries and `Soft`/`Hard` `ToolRegression` thresholds ([Gungraun Releases](https://github.com/gungraun/gungraun/releases)).
 
 ### Vendor Claims
+
 - CodSpeed reports sub-0.5% walltime noise on its managed Ryzen 9950X Macro Runners and automated root-cause flamegraph diffs across PRs ([CodSpeed Instruments](https://codspeed.io/docs/instruments), [CodSpeed Walltime Docs](https://codspeed.io/docs/instruments/walltime)).
 
 ### Speculation & Open Questions
+
 - Whether sharing a single benchmark module between `divan` (local) and `gungraun` (CI) via thin shared workload functions in a workspace `bench-core` crate avoids duplicate maintenance cleanly in `developing-today/code` should be validated on one `id` crate before rolling out monorepo-wide.
 
 ## Primary Citations

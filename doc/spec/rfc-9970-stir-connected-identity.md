@@ -13,13 +13,14 @@
 RFC 9970 adapts the SIP "connected identity" model ([RFC 4916](https://www.rfc-editor.org/info/rfc4916)) to the **Secure Telephone Identity Revisited (STIR)** framework ([RFC 8224](https://www.rfc-editor.org/info/rfc8224), [RFC 8225](https://www.rfc-editor.org/info/rfc8225)). While base STIR authenticates the calling party (`orig`), RFC 9970 enables terminating parties to cryptographically assert the **called party's identity (`dest`)** in SIP responses and backwards mid-dialog/dialog-terminating requests.
 
 Key security objectives:
+
 - Detect route hijacking / unauthorized retargeting (critical for financial, healthcare, government, emergency, and 2FA calls).
 - Prevent forged mid-dialog (`re-INVITE`, `UPDATE`) or dialog-terminating (`BYE`) requests (e.g., "call stretching" billing fraud and DoS teardowns).
 - Support media-key binding in SIPBRANDY ([RFC 8862](https://www.rfc-editor.org/info/rfc8862)) for two-party dialogs (multiparty conferencing is out of scope).
 
 ## 2. The `"rsp"` PASSporT Type (Sections 4, 9, 11)
 
-RFC 9970 defines a new PASSporT extension type **`"rsp"`** registered in the IANA *Personal Assertion Token (PASSporT) Extensions* registry:
+RFC 9970 defines a new PASSporT extension type **`"rsp"`** registered in the IANA _Personal Assertion Token (PASSporT) Extensions_ registry:
 
 - **Header:** `"typ": "passport"`, `"ppt": "rsp"`, `"alg": "ES256"`, `"x5u": "..."`.
 - **Payload:** Uses the standard PASSporT claims (`orig`, `dest`, `iat`, plus optional extension claims), but **signing semantics target `dest` rather than `orig`** (analogous to `"div"` in RFC 8946).

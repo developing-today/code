@@ -50,13 +50,13 @@ In `Bevy 0.18`, participating UI nodes opt into spatial focus routing by attachi
 
 ## Trade-Offs, Failure Modes & Performance
 
-| Dimension | `Bevy 0.18` (`ui` / `2d` Feature Collection) | `SDL3` + `egui` / Custom C/Rust Host | Key Implication for `ROC Arcade` |
-| --- | --- | --- | --- |
-| Focus & Gamepad Nav | Built-in 8-way `AutoDirectionalNavigation` | Manual grid index or custom `egui` focus logic | `Bevy 0.18` eliminates focus-graph glue for dynamic shelves |
-| Dev/Operator UI | `Feathers` + `Popover` + `ColorPlane` built on ECS | `egui` immediate-mode panels (mature, fast to write) | `egui` still faster for ad-hoc debug tables; `Feathers` integrates natively with Bevy ECS |
-| Cold Compile Time | ~2–7 min on typical laptop; 10–40s incremental | Seconds to ~1 min cold; sub-second incremental | Requires `wild`/`lld` + `opt-level = 1` dev profile in CI/local |
-| Web/Wasm Footprint | Larger `wasm32-unknown-unknown` bundle; WebGL2 default, WebGPU progressing | Very small Wasm/C footprint; direct WebGL2/WebGPU | Must budget compressed `.wasm` download size for browser portal |
-| API Stability | Breaking changes every ~3-month minor release (`0.18` → `0.19`) | `SDL3` ABI stable; `egui` occasional minor churn | Pinning or absorbing quarterly migration guides is mandatory |
+| Dimension           | `Bevy 0.18` (`ui` / `2d` Feature Collection)                               | `SDL3` + `egui` / Custom C/Rust Host                 | Key Implication for `ROC Arcade`                                                          |
+| ------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Focus & Gamepad Nav | Built-in 8-way `AutoDirectionalNavigation`                                 | Manual grid index or custom `egui` focus logic       | `Bevy 0.18` eliminates focus-graph glue for dynamic shelves                               |
+| Dev/Operator UI     | `Feathers` + `Popover` + `ColorPlane` built on ECS                         | `egui` immediate-mode panels (mature, fast to write) | `egui` still faster for ad-hoc debug tables; `Feathers` integrates natively with Bevy ECS |
+| Cold Compile Time   | ~2–7 min on typical laptop; 10–40s incremental                             | Seconds to ~1 min cold; sub-second incremental       | Requires `wild`/`lld` + `opt-level = 1` dev profile in CI/local                           |
+| Web/Wasm Footprint  | Larger `wasm32-unknown-unknown` bundle; WebGL2 default, WebGPU progressing | Very small Wasm/C footprint; direct WebGL2/WebGPU    | Must budget compressed `.wasm` download size for browser portal                           |
+| API Stability       | Breaking changes every ~3-month minor release (`0.18` → `0.19`)            | `SDL3` ABI stable; `egui` occasional minor churn     | Pinning or absorbing quarterly migration guides is mandatory                              |
 
 ### Key Failure Modes
 

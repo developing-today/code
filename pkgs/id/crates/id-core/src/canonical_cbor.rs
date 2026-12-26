@@ -332,6 +332,7 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn argument(&mut self, additional: u8) -> Result<u64, CborError> {
         match additional {
             0..=23 => Ok(additional as u64),
@@ -384,6 +385,7 @@ impl<'a> Reader<'a> {
         self.value_inner(0)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn value_inner(&mut self, depth: u32) -> Result<Value, CborError> {
         if depth > MAX_NESTING_DEPTH {
             return Err(CborError::TooDeeplyNested);

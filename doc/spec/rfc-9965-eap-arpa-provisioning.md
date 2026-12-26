@@ -42,10 +42,10 @@ An EPI is a strict subset of the Network Access Identifier (NAI, RFC 7542) roote
 
 ## 5. Updates to Existing EAP Methods (Sections 4.2-4.3)
 
-| Updated RFC(s) | Method | EPI Change | Operational Rule |
-| :--- | :--- | :--- | :--- |
-| RFC 5216, RFC 9190 | `EAP-TLS` | Adds `portal@tls.eap.arpa` | Peer-unauthenticated EAP-TLS with server authentication (not a well-known PSK) leading to a captive portal |
-| RFC 9140 | `EAP-NOOB` | Replaces `eap-noob.arpa` with `@noob.eap.arpa` | Deprecates `eap-noob.arpa`; peers try `@noob.eap.arpa` first; servers RECOMMENDED to accept both `noob@eap-noob.arpa` and `@noob.eap.arpa` |
+| Updated RFC(s)     | Method     | EPI Change                                     | Operational Rule                                                                                                                           |
+| :----------------- | :--------- | :--------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| RFC 5216, RFC 9190 | `EAP-TLS`  | Adds `portal@tls.eap.arpa`                     | Peer-unauthenticated EAP-TLS with server authentication (not a well-known PSK) leading to a captive portal                                 |
+| RFC 9140           | `EAP-NOOB` | Replaces `eap-noob.arpa` with `@noob.eap.arpa` | Deprecates `eap-noob.arpa`; peers try `@noob.eap.arpa` first; servers RECOMMENDED to accept both `noob@eap-noob.arpa` and `@noob.eap.arpa` |
 
 ## 6. IANA Actions (Section 5)
 

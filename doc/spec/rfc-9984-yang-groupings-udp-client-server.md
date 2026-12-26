@@ -26,12 +26,12 @@ Both modules import `ietf-inet-types` (RFC 9911) and define no standalone protoc
 
 ### 2.1 Grouping `udp-client`
 
-| Leaf | Type | Constraints / Feature | Semantics |
-| --- | --- | --- | --- |
-| `remote-address` | `inet:host` | `mandatory true` | Destination IPv4 address, IPv6 address, or hostname |
-| `remote-port` | `inet:port-number` | Optional | Destination UDP port; consuming modules SHOULD refine with `default` (well-known port) or `mandatory true` |
-| `local-address` | `inet:ip-address` | `if-feature local-binding` | Local IPv4, IPv6, or wildcard (`0.0.0.0` / `::`); SHOULD match remote address family in normal operation |
-| `local-port` | `inet:port-number` | `if-feature local-binding`, `default "0"` | Local UDP source port; `"0"` delegates ephemeral port assignment to the OS |
+| Leaf             | Type               | Constraints / Feature                     | Semantics                                                                                                  |
+| ---------------- | ------------------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `remote-address` | `inet:host`        | `mandatory true`                          | Destination IPv4 address, IPv6 address, or hostname                                                        |
+| `remote-port`    | `inet:port-number` | Optional                                  | Destination UDP port; consuming modules SHOULD refine with `default` (well-known port) or `mandatory true` |
+| `local-address`  | `inet:ip-address`  | `if-feature local-binding`                | Local IPv4, IPv6, or wildcard (`0.0.0.0` / `::`); SHOULD match remote address family in normal operation   |
+| `local-port`     | `inet:port-number` | `if-feature local-binding`, `default "0"` | Local UDP source port; `"0"` delegates ephemeral port assignment to the OS                                 |
 
 ## 3. Module 2: `ietf-udp-server` (Section 3)
 
@@ -44,10 +44,10 @@ Both modules import `ietf-inet-types` (RFC 9911) and define no standalone protoc
 
 Contains `list local-bind` (`key "local-address"`, `min-elements 1`) to support binding one or more local endpoints (for example, dual-stack IPv4 and IPv6 addresses or multiple interface addresses):
 
-| Leaf (in `local-bind`) | Type | Constraints | Semantics |
-| --- | --- | --- | --- |
-| `local-address` | `inet:ip-address` | Key, mandatory | Local IPv4, IPv6, or wildcard (`0.0.0.0` / `::`) bind address |
-| `local-port` | `inet:port-number` | Optional | Listening UDP port; consuming modules SHOULD refine with `default` (well-known port) or `mandatory true` |
+| Leaf (in `local-bind`) | Type               | Constraints    | Semantics                                                                                                |
+| ---------------------- | ------------------ | -------------- | -------------------------------------------------------------------------------------------------------- |
+| `local-address`        | `inet:ip-address`  | Key, mandatory | Local IPv4, IPv6, or wildcard (`0.0.0.0` / `::`) bind address                                            |
+| `local-port`           | `inet:port-number` | Optional       | Listening UDP port; consuming modules SHOULD refine with `default` (well-known port) or `mandatory true` |
 
 ## 4. NMDA Compliance and Design Guidelines (Section 1.2)
 

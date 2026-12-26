@@ -6,7 +6,7 @@ Every quantity is a Roc `Dec` value in SI base units with a dimension vector (le
 
 ## Manifest and capabilities
 
-`app.toml` declares `route = "/calc-units-fx"` (`mode = "adapter"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`. `core/App.roc` implements `wants` as `"{}"` (no host subscriptions or capability requests).
+`app.toml` declares `id = "calc-units-fx"`, `name = "Units and currency"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/calc-units-fx"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`. `core/App.roc:1746` implements `wants = |_model| "{}"` (no host subscriptions or capability requests).
 
 ## Commands and limits
 
