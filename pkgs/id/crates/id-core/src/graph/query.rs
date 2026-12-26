@@ -318,6 +318,7 @@ pub fn encode_keyset_disambig_cursor(
 ///
 /// [`CursorError::Mismatch`] on malformed/wrong-query cursors or
 /// [`CursorError::Expired`] on stale frontier, generation, or scope.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn resume_keyset_maybe_disambig(
     cursor: &Cursor,
     frontier: Frontier,
@@ -402,6 +403,7 @@ pub fn hash_profile_from_tag(tag: u8) -> Option<HashProfile> {
 /// # Errors
 ///
 /// [`QueryError::InvalidPattern`] if encoding fails.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn canonical_term_bytes(term: &Term) -> Result<Vec<u8>, QueryError> {
     term.to_bytes()
         .map_err(|_| QueryError::InvalidPattern("term exceeds maximum encoded byte length"))
@@ -869,6 +871,7 @@ fn encode_snapshot_seek(inclusive: bool, at: usize) -> Vec<u8> {
     out
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_snapshot_seek(token: &[u8]) -> Result<(bool, usize), QueryError> {
     if token.len() != 9 || token[0] > 1 {
         return Err(QueryError::CursorMismatch);

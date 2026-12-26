@@ -380,7 +380,7 @@ impl SequenceFile {
 pub const RECOMMENDED_TTL_SECONDS: u64 = 60 * 60;
 
 /// Server-side minter (#8214 slice 4): owns the subject identity
-/// key and the durable SequenceFile beside it, and produces the
+/// key and the durable `SequenceFile` beside it, and produces the
 /// one current signed advertisement the server publishes (Decision
 /// 1).
 ///
@@ -401,7 +401,7 @@ struct MintedAd {
     transports: Vec<TransportEntry>,
     signed: SignedAdvertisement,
     /// The exact bytes substrates serve: the serde JSON of the
-    /// SignedAdvertisement, captured at mint time so a later
+    /// `SignedAdvertisement`, captured at mint time so a later
     /// serializer change can never alter what an already-minted
     /// ad serves as.
     bytes: Vec<u8>,

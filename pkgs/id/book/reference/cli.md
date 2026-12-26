@@ -260,3 +260,31 @@ id instance replay <INSTANCE_ID> [--data-dir <DIR>] [--verify] [--seek-seq <N>] 
 | `--seek-seq` | `replay` | — (none) | Plan a deterministic seek to exact frame sequence number `N` (`u64`). |
 | `--seek-tick` | `replay` | — (none) | Plan a deterministic seek to simulation tick `T` (`u64`). |
 | `--json` | all `instance` subcommands | off | Emit machine-readable JSON output. |
+
+## Companion binary: `id-replay`
+
+`id-replay` (`crates/id-cli/src/bin/id-replay.rs`) is an opt-in public replay replication CLI backed by `id_sync::replay` and Iroh. It operates solely on a dedicated public replica directory (`--store`) and never opens an ID account or private graph.
+
+```text
+id-replay --store <DIR> [--pin <HEX>]... [--include-untrusted] [--relay <URL> [--relay-only]] <SUBCOMMAND>
+```
+
+| Global flag | Default | Meaning |
+| --- | --- | --- |
+| `--store <DIR>` | required | Directory dedicated to this public replica. |
+| `--pin <HEX>` | — (none) | Trusted Ed25519 issuer in lowercase hex (repeatable for key rotations). |
+| `--include-untrusted` | off | Expose quarantined data (never execute it or use it for scoring). |
+| `--relay <URL>` | — (direct only) | Explicit Iroh relay URL; by default only direct addresses are used. |
+| `--relay-only` | off | Use only `--relay` with no direct IP or DHT (requires `--relay`; valid only with `serve`, `pull`, or `deposit` without `--listen`, `--addr`, or `--dht`). |
+
+Subcommands:
+
+- `identity --key-file <PATH>` — print the public endpoint ID for a 64-hex Iroh private key without connecting.
+- `import --file <PATH> --public` — import a public canonical JSON envelope into `--store` (`--public` required).
+- `show --id <ID>` — print one exact local envelope to stdout (diagnostics to stderr).
+- `list [--after <ID>]` — enumerate a local page of envelope IDs.
+- `fetch --origin <URL> (--id <ID> | --mirror [--cursor <TOKEN>] [--pages <1..=8>])` — explicit HTTPS retrieval with no redirects or fallbacks (`--pages` defaults to `1`).
+- `serve --key-file <PATH> [--listen <ADDR>] [--allow-deposit <ENDPOINT_ID>]... [--advertise <SELECTOR>]... [--dht]` — start a public read service (deposits disabled unless `--allow-deposit` is given; `--dht` requires `--advertise` and `--relay`).
+- `deposit --peer <ENDPOINT_ID> [--addr <ADDR>] --key-file <PATH> --id <ID> --public` — push one public envelope to a peer (requires `--addr` or `--relay`).
+- `find --service <SELECTOR> --id <SHA256_HEX> --dht` — one-shot Mainline DHT lookup through an explicit `--relay` (`--dht` required; needs the `dht` build feature).
+- `pull --peer <ENDPOINT_ID> [--addr <ADDR>] (--id <ID> | --mirror [--after <NEXT>])` — fetch one ID or mirror a page from a peer (requires `--addr` or `--relay`).

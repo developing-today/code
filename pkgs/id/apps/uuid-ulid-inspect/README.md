@@ -10,7 +10,7 @@ A UUID may be 36 characters with dashes, 32 hex digits, wrapped in braces or pre
 
 ## Platforms, build, and test
 
-Per `app.toml` (`id = "uuid-ulid-inspect"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/uuid-ulid-inspect` with `mode = "adapter"`), this pure, permission-free app (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/uuid-ulid-inspect-web.wasm"`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package:
+Per `app.toml` (`id = "uuid-ulid-inspect"`, `name = "UUID & ULID Inspector"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/uuid-ulid-inspect` with `mode = "adapter"`), this pure, permission-free app (`purity = "pure"`, `permissions = []`, `core/App.roc:81` `wants = |_model| "{}"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/uuid-ulid-inspect-web.wasm"`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package (run from `pkgs/id/apps/uuid-ulid-inspect/` inside `nix develop ./pkgs/id`):
 
 ```sh
 roc test core/main.roc        # 73 in-source expect checks in core/App.roc
