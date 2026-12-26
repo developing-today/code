@@ -1,4 +1,4 @@
-//! BlockList oracle: Arc<dyn BlockList> delegation preserves Indeterminate.
+//! `BlockList` oracle: Arc<dyn BlockList> delegation preserves Indeterminate.
 //!
 //! Refs #10192
 

@@ -1,7 +1,7 @@
-//! Capability-masked GraphAcceleratorPort reference implementation
+//! Capability-masked `GraphAcceleratorPort` reference implementation
 //! (#21500, IDEA-0557, first code slice).
 //!
-//! The SuiteSparse:GraphBLAS + LAGraph FFI prototype is future work.
+//! The SuiteSparse:GraphBLAS + `LAGraph` FFI prototype is future work.
 //! What any accelerator backend must guarantee, FFI or not, is the
 //! masking discipline this module implements as the reference port:
 //!
@@ -21,8 +21,8 @@
 //!   by it.
 //!
 //! The reference analytics are node degrees, bounded reachability, and
-//! a capped power-iteration PageRank. They are deliberately ordinary;
-//! the port is the masking contract, and a GraphBLAS backend is
+//! a capped power-iteration `PageRank`. They are deliberately ordinary;
+//! the port is the masking contract, and a `GraphBLAS` backend is
 //! expected to sit behind the same [`GraphAcceleratorPort`] surface.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -33,7 +33,7 @@ use super::query::{GraphReadPolicy, Snapshot};
 use super::term::Term;
 use crate::signed_envelope::LogicalGraphId;
 
-/// Most PageRank iterations one analytic run may take.
+/// Most `PageRank` iterations one analytic run may take.
 pub const MAX_PAGERANK_ITERATIONS: u32 = 100;
 
 /// The partition a masked matrix is built for: the logical graphs whose
@@ -244,7 +244,7 @@ pub trait GraphAcceleratorPort {
         max_hops: u32,
     ) -> Result<Vec<Term>, AccelError>;
 
-    /// PageRank over masked edges only, by power iteration. Ranks sum
+    /// `PageRank` over masked edges only, by power iteration. Ranks sum
     /// to 1 (within float rounding) whenever the matrix has nodes.
     ///
     /// # Errors
@@ -261,7 +261,7 @@ pub trait GraphAcceleratorPort {
     ) -> Result<Vec<(Term, f64)>, AccelError>;
 }
 
-/// The pure-Rust reference port. A GraphBLAS backend replaces this
+/// The pure-Rust reference port. A `GraphBLAS` backend replaces this
 /// implementation, not the masking contract above it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReferenceAccelerator;
