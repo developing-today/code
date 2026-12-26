@@ -302,7 +302,7 @@ proptest! {
         } else {
             prop_assert_eq!(drifts.len(), 1);
             prop_assert_eq!(drifts[0].expected, HostUnits(expected));
-            prop_assert_eq!(drifts[0].actual, Ok(HostUnits(actual)));
+            prop_assert_eq!(&drifts[0].actual, &Ok(HostUnits(actual)));
         }
     }
 
