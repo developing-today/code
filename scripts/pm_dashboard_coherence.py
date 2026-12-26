@@ -12,12 +12,20 @@ claiming a publisher never published while it publishes, a board that is
 mostly Done, fixture states wearing live badges, and pool items with no
 Area.  A rejected/stale source must be bannered, not silently derived.
 """
+
 import copy
 import sys
 
-REQUIRED_SECTIONS = ("quotas", "page_health", "needs_attention",
-                     "queue_next", "blocked", "done_recently",
-                     "hierarchy_rollups", "topology")
+REQUIRED_SECTIONS = (
+    "quotas",
+    "page_health",
+    "needs_attention",
+    "queue_next",
+    "blocked",
+    "done_recently",
+    "hierarchy_rollups",
+    "topology",
+)
 DONE_BOARD_RATIO = 0.8
 
 
@@ -40,28 +48,26 @@ def evaluate_dashboard(snapshot):
     source = attention.get("source_needs_drew")
     if isinstance(shown, int) and isinstance(source, int) and shown != source:
         findings.append(
-            f"attention dishonesty: shows {shown} NEEDS DREW, "
-            f"source carries {source}")
+            f"attention dishonesty: shows {shown} NEEDS DREW, source carries {source}"
+        )
     if attention.get("source_rejected") and not attention.get("banner"):
         findings.append(
             "attention source rejected without a banner; "
-            "derived-only must never read as authoritative")
+            "derived-only must never read as authoritative"
+        )
     footer = snapshot.get("publisher_footer") or {}
     if footer.get("claims_never_published") and footer.get("publishes"):
-        findings.append(
-            "footer falsely claims the publisher never published")
+        findings.append("footer falsely claims the publisher never published")
     board = snapshot.get("board") or {}
     total, done = board.get("total_cards"), board.get("done_cards")
     if isinstance(total, int) and total > 0 and isinstance(done, int):
         if done / total > DONE_BOARD_RATIO:
-            findings.append(
-                f"board is a completion log: {done}/{total} cards Done")
+            findings.append(f"board is a completion log: {done}/{total} cards Done")
     if snapshot.get("fixture_states_wear_live_badges"):
         findings.append("fixture states wear live badges")
     pool = snapshot.get("pool") or {}
     if pool.get("items_without_area"):
-        findings.append(
-            f"{pool['items_without_area']} pool items have no Area")
+        findings.append(f"{pool['items_without_area']} pool items have no Area")
     freshness = snapshot.get("section_freshness") or {}
     for section in REQUIRED_SECTIONS:
         age = freshness.get(section)
@@ -77,10 +83,13 @@ def example_snapshot():
         "entry_urls": ["https://pm.example/"],
         "sections": list(REQUIRED_SECTIONS),
         "triage_actions": True,
-        "attention": {"shown_needs_drew": 3, "source_needs_drew": 3,
-                      "source_rejected": False, "banner": False},
-        "publisher_footer": {"claims_never_published": False,
-                             "publishes": True},
+        "attention": {
+            "shown_needs_drew": 3,
+            "source_needs_drew": 3,
+            "source_rejected": False,
+            "banner": False,
+        },
+        "publisher_footer": {"claims_never_published": False, "publishes": True},
         "board": {"total_cards": 107, "done_cards": 40},
         "fixture_states_wear_live_badges": False,
         "pool": {"items_without_area": 0},
@@ -92,8 +101,12 @@ def main():
     ok, findings = evaluate_dashboard(example_snapshot())
     assert ok and not findings, findings
     bad = example_snapshot()
-    bad["attention"] = {"shown_needs_drew": 0, "source_needs_drew": 11,
-                        "source_rejected": True, "banner": False}
+    bad["attention"] = {
+        "shown_needs_drew": 0,
+        "source_needs_drew": 11,
+        "source_rejected": True,
+        "banner": False,
+    }
     ok, findings = evaluate_dashboard(bad)
     assert not ok and len(findings) == 2, findings
     print("pm_dashboard_coherence self-check ok")

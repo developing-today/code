@@ -60,11 +60,11 @@ fn cursor_pages_exhaust_all_rows_and_reject_mismatched_query_or_frontier() {
     let p1 = run(&q, &snap, &AllowAll, &Profile::INITIAL).unwrap();
     assert_eq!(p1.rows.len(), 2);
     assert!(!p1.complete);
-    let c1 = p1.next_cursor.clone().unwrap();
+    let c1 = p1.next_cursor.unwrap();
 
     // Digest is independent of limit and cursor.
     q.limit = Some(3);
-    q.cursor = Some(c1.clone());
+    q.cursor = Some(c1);
     assert_eq!(q.digest(), d1);
 
     let p2 = run(&q, &snap, &AllowAll, &Profile::INITIAL).unwrap();

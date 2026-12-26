@@ -28,4 +28,4 @@ python3 infra/basement-cluster/network-policy/check.py infra/basement-cluster/ne
 - Per `.github/ci-policy.md` (`#6188`), `.github/workflows/workflow-lint.yml`
   is `workflow_dispatch`-only (no `schedule`, `push`, or `pull_request`
   trigger) and is therefore not listed in `doc/fleet-schedule-registry.md`
-  Surface 6.
+  Surface 4.

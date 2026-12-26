@@ -539,7 +539,7 @@ impl NamespaceRegistry {
             Encoding::Extension(id) => {
                 let encoding = Encoding::Extension(id.clone());
                 let segments = uri.segment_bytes();
-                decode_extension(id, &segments).ok_or_else(|| {
+                decode_extension(id, &segments).ok_or({
                     ResolveError::UnsupportedEncoding {
                         namespace: name,
                         encoding,
@@ -924,7 +924,7 @@ mod tests {
                 |handler, declaration, path, query| {
                     assert_eq!(handler.0, "docs-handler");
                     assert_eq!(declaration.name(), "docs");
-                    assert!(query.is_empty());
+                    assert_eq!(query, []);
                     path.clone()
                 },
             )

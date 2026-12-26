@@ -6,6 +6,7 @@ semantics, and relevant-RRset tree climbing (parent domains and CNAME
 aliases) a CA must apply before issuance. Unknown critical tags fail
 closed; unknown non-critical tags are ignored, per RFC 8659 section 4.
 """
+
 from __future__ import annotations
 
 import re
@@ -81,7 +82,9 @@ def _parse_issue_value(value: str) -> tuple[str | None, dict[str, str]]:
     return _norm_name(domain), params
 
 
-def evaluate(records: list[CaaRecord], ca_domain: str, *, wildcard: bool = False) -> bool:
+def evaluate(
+    records: list[CaaRecord], ca_domain: str, *, wildcard: bool = False
+) -> bool:
     """True iff ca_domain may issue. Fails closed on unknown critical tags."""
     for rec in records:
         if rec.tag not in KNOWN_TAGS and rec.critical:
@@ -112,8 +115,8 @@ def find_relevant(
     max_hops: int = 16,
 ) -> tuple[str, list[CaaRecord]] | None:
     """Tree-climb: exact name, CNAME target, then parent domains to root."""
-    cnames = { _norm_name(k): _norm_name(v) for k, v in (cnames or {}).items() }
-    zone = { _norm_name(k): v for k, v in zone.items() }
+    cnames = {_norm_name(k): _norm_name(v) for k, v in (cnames or {}).items()}
+    zone = {_norm_name(k): v for k, v in zone.items()}
     current = _norm_name(name)
     seen: set[str] = set()
     hops = 0
@@ -135,8 +138,10 @@ def find_relevant(
 
 
 def _self_check() -> None:
-    recs = [parse_record(0, "issue", "letsencrypt.org"),
-            parse_record(0, "iodef", "mailto:security@example.com")]
+    recs = [
+        parse_record(0, "issue", "letsencrypt.org"),
+        parse_record(0, "iodef", "mailto:security@example.com"),
+    ]
     assert evaluate(recs, "letsencrypt.org")
     assert not evaluate(recs, "other-ca.example")
     print("dns_caa_policy self-check ok")

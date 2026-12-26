@@ -16,6 +16,16 @@ import lib.RocText
 ##   - `FrameTooLarge` (> 64 KiB) rejected with 0 buffer growth & credit unchanged
 ##   - Exact 256 MiB accepted; `+1B` rejected with `Oversize` before finish (0 growth, credit unchanged)
 ##   - `stream_abort` clears buffer to 0 with ZERO partial artifact persisted
+## - Arcade challenge mode (`challenge` / `answer <n>` / `hint` / `next` /
+##   `help` / `reset`, state-aware verbatim `Buttons:` row in the view):
+##   5 escalating rounds per set whose answers are computed by the WebVTT
+##   parser and the MediaStream ceiling math above, 3 tries per round,
+##   streak scoring, hint for -25, 300-point goal with WIN/LOSE banner and
+##   S/A/B/C/D grade. The init seed picks the starting set (seed 0 = set 1,
+##   the legacy questions); sets past 3 are generated per set so `next`
+##   keeps escalating instead of repeating set 3. Restart/reset never
+##   refund a hint, score, or banked points, and the parser/stream tools
+##   are locked mid-round so they cannot be used as an answer oracle.
 ##
 ## Wasm32 safety: never reuses a `Str` after `Str.to_utf8`, never uses `Str.split_on`.
 
@@ -59,6 +69,14 @@ Model : {
     stream_error : Str,
     artifacts : List(Artifact),
     steps : U64,
+    challenge_active : Bool,
+    challenge_set : U64,
+    challenge_round : U64,
+    challenge_score : I64,
+    challenge_banked : I64,
+    challenge_tries : U64,
+    challenge_streak : U64,
+    challenge_hint_used : Bool,
     last_msg : Str,
 }
 
@@ -104,7 +122,7 @@ default_webvtt = Str.join_with(
 )
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     title: "demo-clip.webm",
     playing: Bool.False,
     position_ms: 0,
@@ -122,6 +140,14 @@ init = |_seed| {
     stream_error: "",
     artifacts: [],
     steps: 0,
+    challenge_active: Bool.False,
+    challenge_set: mod_u64(seed, 3),
+    challenge_round: 0,
+    challenge_score: 0,
+    challenge_banked: 0,
+    challenge_tries: 3,
+    challenge_streak: 0,
+    challenge_hint_used: Bool.False,
     last_msg: "READY media-viewer pos=0ms cues=2 timescale=1000",
 }
 
@@ -135,6 +161,20 @@ update = |model, _pid, raw_ev| {
     rest_bytes = parsed_ev.rest_bytes
     if cmd == "" {
         model
+    } else if is_no_arg_cmd(cmd) and !List.is_empty(split_ws_tokens(rest_bytes)) {
+        notice(model, "Junk after ${cmd} - nothing changed. Type help for commands.")
+    } else if model.challenge_active and (cmd == "parse_vtt" or cmd == "stream_open" or cmd == "stream_push") {
+        notice(model, "Tools locked during a challenge round - finish the round first. Nothing changed.")
+    } else if cmd == "seek" and !valid_seek_args(rest_bytes) {
+        notice(model, "Seek with one whole number, like seek <ms>. Nothing changed.")
+    } else if cmd == "audio" and !valid_audio_args(rest_bytes) {
+        notice(model, "Use audio present or audio absent. Nothing changed.")
+    } else if cmd == "stream_open" and !valid_stream_open_args(rest_bytes) {
+        notice(model, "Use stream_open [ceiling] [credit] with whole numbers. Nothing changed.")
+    } else if cmd == "stream_push" and !valid_stream_push_args(rest_bytes) {
+        notice(model, "Use stream_push <frame_bytes> [repeat] with whole numbers from 1 up. Nothing changed.")
+    } else if is_digit_cmd(cmd) and !List.is_empty(split_ws_tokens(rest_bytes)) {
+        notice(model, "Answer with one whole number, like answer <n>. No try used.")
     } else if cmd == "play" {
         {
             title: model.title,
@@ -154,6 +194,14 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "PLAY pos=${U64.to_str(model.position_ms)}ms",
         }
     } else if cmd == "pause" {
@@ -175,6 +223,14 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "PAUSE pos=${U64.to_str(model.position_ms)}ms",
         }
     } else if cmd == "seek" {
@@ -201,6 +257,14 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "SEEK pos=${U64.to_str(clamped)}ms cue=${cue}",
         }
     } else if cmd == "mute" {
@@ -222,6 +286,14 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "MUTED",
         }
     } else if cmd == "unmute" {
@@ -243,6 +315,14 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "UNMUTED",
         }
     } else if cmd == "audio" {
@@ -267,6 +347,14 @@ update = |model, _pid, raw_ev| {
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "AUDIO absent degraded_to_captions=true cues=${U64.to_str(List.len(cues))}",
             }
         } else {
@@ -288,6 +376,14 @@ update = |model, _pid, raw_ev| {
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "AUDIO present degraded_to_captions=false cues=${U64.to_str(List.len(cues))}",
             }
         }
@@ -313,6 +409,14 @@ update = |model, _pid, raw_ev| {
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "VTT ok cues=${U64.to_str(List.len(parsed.cues))} timescale=1000",
             }
         } else {
@@ -334,6 +438,14 @@ update = |model, _pid, raw_ev| {
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "ERROR invalid_vtt",
             }
         }
@@ -371,6 +483,14 @@ update = |model, _pid, raw_ev| {
             stream_error: "",
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "STREAM_OPEN id=${U64.to_str(next_id)} ceiling=${U64.to_str(clamped_ceiling)} credit=${U64.to_str(req_credit)}",
         }
     } else if cmd == "stream_push" {
@@ -403,6 +523,14 @@ update = |model, _pid, raw_ev| {
             stream_error: "",
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "STREAM_ABORT discarded=true buffered=0 artifacts=${U64.to_str(List.len(model.artifacts))}",
         }
     } else if cmd == "stream_finish" {
@@ -429,9 +557,39 @@ update = |model, _pid, raw_ev| {
                 stream_error: "",
                 artifacts: List.append(model.artifacts, art),
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "STREAM_FINISH ok id=${art_id} size=${U64.to_str(model.stream_buffered)}",
             }
         }
+    } else if cmd == "challenge" {
+        handle_challenge(model)
+    } else if cmd == "answer" {
+        handle_answer(model, rest_bytes)
+    } else if cmd == "hint" {
+        handle_hint(model)
+    } else if cmd == "next" {
+        handle_next(model)
+    } else if cmd == "again" {
+        if challenge_finished(model) {
+            handle_next(model)
+        } else if model.challenge_active {
+            notice(model, "Challenge already in progress - round ${U64.to_str(model.challenge_round)}/5. No restart, score and hints stand.")
+        } else {
+            start_challenge(model)
+        }
+    } else if cmd == "help" {
+        { ..model, steps: model.steps + 1, last_msg: help_text }
+    } else if cmd == "reset" {
+        reset_model(model)
+    } else if is_digit_cmd(cmd) {
+        handle_answer(model, Str.to_utf8(cmd))
     } else if cmd == "quit" {
         {
             title: model.title,
@@ -451,9 +609,17 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "BYE",
         }
-    } else {
+    } else if cmd == "status" {
         {
             title: model.title,
             playing: model.playing,
@@ -472,10 +638,74 @@ update = |model, _pid, raw_ev| {
             stream_error: model.stream_error,
             artifacts: model.artifacts,
             steps: model.steps + 1,
+            challenge_active: model.challenge_active,
+            challenge_set: model.challenge_set,
+            challenge_round: model.challenge_round,
+            challenge_score: model.challenge_score,
+            challenge_banked: model.challenge_banked,
+            challenge_tries: model.challenge_tries,
+            challenge_streak: model.challenge_streak,
+            challenge_hint_used: model.challenge_hint_used,
             last_msg: "STATUS playing=${bool_str(model.playing)} pos=${U64.to_str(model.position_ms)}ms stream=${model.stream_state} buffered=${U64.to_str(model.stream_buffered)}",
         }
+    } else {
+        notice(model, "Unknown command - nothing changed. Type help for commands.")
     }
 }
+
+# A notice changes only the message: no step, score, try, or tool state.
+notice : Model, Str -> Model
+notice = |model, msg| { ..model, last_msg: msg }
+
+is_no_arg_cmd : Str -> Bool
+is_no_arg_cmd = |cmd|
+    cmd == "play" or cmd == "pause" or cmd == "mute" or cmd == "unmute"
+    or cmd == "stream_finish" or cmd == "stream_abort" or cmd == "challenge"
+    or cmd == "hint" or cmd == "next" or cmd == "again" or cmd == "help"
+    or cmd == "reset" or cmd == "quit" or cmd == "status"
+
+valid_seek_args : List(U8) -> Bool
+valid_seek_args = |rest| {
+    tokens = split_ws_tokens(rest)
+    match parse_digits_strict(List.get(tokens, 0) ?? []) {
+        Ok(_) => List.len(tokens) == 1
+        Err(_) => Bool.False
+    }
+}
+
+valid_audio_args : List(U8) -> Bool
+valid_audio_args = |rest| {
+    tokens = split_ws_tokens(rest)
+    arg = lowercase_ascii(RocText.text_of(List.get(tokens, 0) ?? []))
+    List.len(tokens) == 1 and (arg == "present" or arg == "absent" or arg == "off" or arg == "none")
+}
+
+all_digit_tokens : List(List(U8)) -> Bool
+all_digit_tokens = |tokens| List.fold(tokens, Bool.True, |ok, tok| match parse_digits_strict(tok) {
+    Ok(_) => ok
+    Err(_) => Bool.False
+})
+
+valid_stream_open_args : List(U8) -> Bool
+valid_stream_open_args = |rest| {
+    tokens = split_ws_tokens(rest)
+    List.len(tokens) <= 2 and all_digit_tokens(tokens)
+}
+
+valid_stream_push_args : List(U8) -> Bool
+valid_stream_push_args = |rest| {
+    tokens = split_ws_tokens(rest)
+    frame = parse_u64_or(RocText.text_of(List.get(tokens, 0) ?? []), 0)
+    repeat = parse_u64_or(RocText.text_of(List.get(tokens, 1) ?? [49]), 0)
+    (List.len(tokens) == 1 or List.len(tokens) == 2)
+    and all_digit_tokens(tokens) and frame >= 1 and repeat >= 1
+}
+
+# Reset only rewinds playback. Captions, stream, artifacts, and every
+# challenge field (score, banked, tries, hint debt) survive, so reset
+# cannot refund a hint or wipe a banked total / loaded setup.
+reset_model : Model -> Model
+reset_model = |model| { ..model, steps: model.steps + 1, playing: Bool.False, position_ms: 0, muted: Bool.False, last_msg: "READY media-viewer pos=0ms (setup, stream and challenge score kept)" }
 
 # =========================================================================
 # MediaStream Ceiling Enforcement (64 KiB Frame / 256 MiB Total)
@@ -525,6 +755,14 @@ apply_stream_push = |model, frame_bytes, repeat_count| {
                 stream_error: "",
                 artifacts: model.artifacts,
                 steps: model.steps + 1,
+                challenge_active: model.challenge_active,
+                challenge_set: model.challenge_set,
+                challenge_round: model.challenge_round,
+                challenge_score: model.challenge_score,
+                challenge_banked: model.challenge_banked,
+                challenge_tries: model.challenge_tries,
+                challenge_streak: model.challenge_streak,
+                challenge_hint_used: model.challenge_hint_used,
                 last_msg: "STREAM_PUSH ok buffered=${U64.to_str(new_buffered)} credit=${U64.to_str(new_credit)}",
             }
         }
@@ -550,6 +788,14 @@ set_stream_err = |model, err_code| {
     stream_error: err_code,
     artifacts: model.artifacts,
     steps: model.steps + 1,
+    challenge_active: model.challenge_active,
+    challenge_set: model.challenge_set,
+    challenge_round: model.challenge_round,
+    challenge_score: model.challenge_score,
+    challenge_banked: model.challenge_banked,
+    challenge_tries: model.challenge_tries,
+    challenge_streak: model.challenge_streak,
+    challenge_hint_used: model.challenge_hint_used,
     last_msg: "ERROR ${err_code} credit=${U64.to_str(model.stream_credit)} buffered=${U64.to_str(model.stream_buffered)}",
 }
 
@@ -761,6 +1007,483 @@ active_cue_at = |cues, pos_ms| {
 }
 
 # =========================================================================
+# Arcade Challenge Mode: Cue Quest (WebVTT timing + MediaStream ceilings)
+# =========================================================================
+#
+# 5 escalating rounds per set, 3 tries per round. Every answer is computed
+# by the real machinery above -- parse_webvtt/active-cue timing for caption
+# rounds, ceiling/buffered/frame/credit arithmetic for stream rounds -- and
+# is never stored. Scoring is 100/60/30 by try plus a streak bonus of 10
+# per consecutive correct round already banked in the streak; hint costs
+# 25 once per round. Reaching the 300-point goal by the end of round 5
+# wins. Playback/stream tool state is untouched by the game, and the game
+# state rides the snapshot as additive keys (legacy snapshots restore idle).
+
+# Verbatim commands the game accepts, only the ones live in this state:
+# no dead Hint before a round, no dead Next/Challenge mid-round, and no
+# repeat Hint button once the hint is already on screen.
+button_row : Model -> Str
+button_row = |model| {
+    if model.challenge_active {
+        if model.challenge_hint_used {
+            "Buttons: [help] [reset]"
+        } else {
+            "Buttons: [hint] [help] [reset]"
+        }
+    } else if challenge_finished(model) {
+        "Buttons: [next] [help] [reset]"
+    } else {
+        "Buttons: [challenge] [help] [reset]"
+    }
+}
+
+challenge_finished : Model -> Bool
+challenge_finished = |model| !model.challenge_active and model.challenge_round == 5 and model.challenge_set >= 1
+
+challenge_goal : I64
+challenge_goal = 300
+
+help_text : Str
+help_text = "Commands: play pause seek <ms> mute unmute | audio present|absent | parse_vtt <webvtt> | stream_open [ceiling] [credit] stream_push <frame_bytes> [repeat] stream_finish stream_abort | status quit reset (rewinds playback, keeps setup and score). Arcade Cue Quest: challenge starts 5 rounds, answer <n> (or a bare number) guesses, hint costs 25, next banks a finished set and starts a harder one. No restart mid-set: score and hints stand. Reach 300 points to win."
+
+hud_line : Model -> Str
+hud_line = |model| "Goal: ${challenge_goal.to_str()} | Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+
+ChallengeQ : {
+    prompt_lines : List(Str),
+    step : Str,
+    answer : U64,
+}
+
+cue_count_of : Str -> U64
+cue_count_of = |track| List.len(parse_webvtt(track).cues)
+
+nth_cue : List(VttCue), U64 -> VttCue
+nth_cue = |cues, idx| List.get(cues, idx) ?? { start_ms: 0, end_ms: 0, text: "", timescale: vtt_timescale }
+
+cue_at_or : List(VttCue), U64 -> VttCue
+cue_at_or = |cues, pos_ms| List.fold(cues, { start_ms: 0, end_ms: 0, text: "", timescale: vtt_timescale }, |found, c| {
+    if found.end_ms > 0 {
+        found
+    } else if pos_ms >= c.start_ms and pos_ms < c.end_ms {
+        c
+    } else {
+        found
+    }
+})
+
+frames_fit : U64, U64, U64 -> U64
+frames_fit = |ceiling, buffered, frame| {
+    if frame == 0 or buffered >= ceiling {
+        0
+    } else {
+        (ceiling - buffered) / frame
+    }
+}
+
+challenge_question : U64, U64 -> ChallengeQ
+challenge_question = |set, round| {
+    if set == 1 and round == 1 {
+        track = ["WEBVTT", "", "00:00.000 --> 00:02.000", "Alpha", "", "00:02.000 --> 00:05.000", "Bravo", "", "00:05.000 --> 00:06.500", "Charlie"]
+        {
+            prompt_lines: List.concat(["How many captions (cues) are in this WebVTT track?"], track),
+            step: "count each timing line (the ones with -->) once; the WEBVTT header, blank lines and caption text are not cues",
+            answer: cue_count_of(Str.join_with(track, "\n")),
+        }
+    } else if set == 1 and round == 2 {
+        track = ["WEBVTT", "", "00:00.000 --> 00:02.000", "Alpha", "", "00:02.000 --> 00:05.000", "Bravo", "", "00:05.000 --> 00:06.500", "Charlie"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["You seek to 3500ms in this track. The caption on screen then ends how many ms later?"], track),
+            step: "find the cue whose start is at or before 3500 and whose end is after it, convert its end to ms, then subtract 3500",
+            answer: cue_at_or(cues, 3500).end_ms - 3500,
+        }
+    } else if set == 1 and round == 3 {
+        ceiling = 1048576
+        buffered = 65536
+        frame = 65536
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes with ${U64.to_str(buffered)} bytes already buffered.",
+                "Each new frame is ${U64.to_str(frame)} bytes (the max frame). How many more whole frames fit before Oversize?",
+            ],
+            step: "subtract buffered from the ceiling, divide by the frame size, and drop any remainder",
+            answer: frames_fit(ceiling, buffered, frame),
+        }
+    } else if set == 1 and round == 4 {
+        track = ["WEBVTT", "", "00:00.000 --> 00:02.000", "Alpha", "", "00:04.250 --> 00:06.000", "Bravo"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["How many ms of silence sit between the first caption ending and the second caption starting?"], track),
+            step: "convert the first cue end and the second cue start to ms, then subtract",
+            answer: nth_cue(cues, 1).start_ms - nth_cue(cues, 0).end_ms,
+        }
+    } else if set == 1 {
+        track = ["WEBVTT", "", "00:00.000 --> 00:03.000", "Alpha", "", "00:03.000 --> 00:07.500", "Bravo", "", "00:07.500 --> 00:12.500", "Charlie"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["At what ms does the final caption in this track disappear?"], track),
+            step: "take the last timing line and convert its end timestamp (MM:SS.mmm) to ms",
+            answer: nth_cue(cues, List.len(cues) - 1).end_ms,
+        }
+    } else if set == 2 and round == 1 {
+        track = ["WEBVTT", "", "NOTE production notes", "still a note, not a caption", "", "intro-id", "00:00.000 --> 00:01.500", "One", "", "00:01.500 --> 00:03.000", "Two", "", "00:03.000 --> 00:04.500", "Three", "", "00:04.500 --> 00:06.000", "Four"]
+        {
+            prompt_lines: List.concat(["How many captions (cues) survive parsing this track? NOTE blocks and cue identifiers are not captions."], track),
+            step: "skip the NOTE block and the identifier line, then count the timing lines",
+            answer: cue_count_of(Str.join_with(track, "\n")),
+        }
+    } else if set == 2 and round == 2 {
+        track = ["WEBVTT", "", "01:30.000 --> 01:45.250", "Late show"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["You seek to 100000ms in this track. The caption on screen then ends how many ms later?"], track),
+            step: "convert the cue end 01:45.250 to ms (minutes times 60000, plus seconds and millis), then subtract 100000",
+            answer: cue_at_or(cues, 100000).end_ms - 100000,
+        }
+    } else if set == 2 and round == 3 {
+        ceiling = 268435456
+        buffered = 200000000
+        frame = 65536
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes (the 256 MiB max) with ${U64.to_str(buffered)} bytes already buffered.",
+                "Each new frame is ${U64.to_str(frame)} bytes. How many more whole frames fit before Oversize?",
+            ],
+            step: "subtract buffered from the ceiling, divide by the frame size, and drop any remainder",
+            answer: frames_fit(ceiling, buffered, frame),
+        }
+    } else if set == 2 and round == 4 {
+        track = ["WEBVTT", "", "00:59:58.000 --> 01:00:02.000", "Before midnight", "", "01:00:05.500 --> 01:00:09.000", "After midnight"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["How many ms of silence sit between the first caption ending and the second caption starting? Mind the hour rollover."], track),
+            step: "convert both timestamps (HH:MM:SS.mmm) to ms -- the hour adds 3600000 -- then subtract",
+            answer: nth_cue(cues, 1).start_ms - nth_cue(cues, 0).end_ms,
+        }
+    } else if set == 2 {
+        ceiling = 1048576
+        buffered = 0
+        frame = 65536
+        credit = 10
+        fit = frames_fit(ceiling, buffered, frame)
+        allowed = if credit < fit { credit } else { fit }
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes, ${U64.to_str(buffered)} buffered, frame size ${U64.to_str(frame)} bytes, and credit ${U64.to_str(credit)}.",
+                "Each frame costs 1 credit. What is the most bytes you can still push in whole frames?",
+            ],
+            step: "work out how many frames fit under the ceiling, cap that at the credit, then multiply by the frame size",
+            answer: allowed * frame,
+        }
+    } else if set == 3 and round == 1 {
+        track = ["WEBVTT", "", "00:60.000 --> 01:02.000", "Bad seconds", "", "00:03.000 --> 00:02.000", "Bad order", "", "00:01.000 --> 00:02.000", "First kept", "", "00:02.000 --> 00:04.000", "Second kept", "", "00:04.000 --> 00:06.000", "Third kept"]
+        {
+            prompt_lines: List.concat(["How many captions (cues) survive parsing this track? Invalid timing lines are dropped."], track),
+            step: "a timing line only counts when both timestamps are valid clock times and the end is after the start",
+            answer: cue_count_of(Str.join_with(track, "\n")),
+        }
+    } else if set == 3 and round == 2 {
+        track = ["WEBVTT", "", "00:12.345 --> 00:20.000", "Blink and miss it"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["You seek to 17777ms in this track. The caption on screen then ends how many ms later?"], track),
+            step: "convert the cue end to ms, then subtract 17777 exactly -- no rounding",
+            answer: cue_at_or(cues, 17777).end_ms - 17777,
+        }
+    } else if set == 3 and round == 3 {
+        ceiling = 5000000
+        buffered = 123456
+        frame = 32768
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes with ${U64.to_str(buffered)} bytes already buffered.",
+                "Each new frame is ${U64.to_str(frame)} bytes. How many more whole frames fit before Oversize?",
+            ],
+            step: "subtract buffered from the ceiling, divide by the frame size, and drop any remainder",
+            answer: frames_fit(ceiling, buffered, frame),
+        }
+    } else if set == 3 and round == 4 {
+        track = ["WEBVTT", "", "00:05.000 --> 00:07.777", "Alpha", "", "00:09.001 --> 00:11.000", "Bravo"]
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["How many ms of silence sit between the first caption ending and the second caption starting?"], track),
+            step: "convert the first cue end and the second cue start to ms, then subtract exactly",
+            answer: nth_cue(cues, 1).start_ms - nth_cue(cues, 0).end_ms,
+        }
+    } else if set == 3 {
+        ceiling = 268435456
+        buffered = 268335456
+        frame = 65536
+        credit = 5000
+        fit = frames_fit(ceiling, buffered, frame)
+        allowed = if credit < fit { credit } else { fit }
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes, ${U64.to_str(buffered)} buffered, frame size ${U64.to_str(frame)} bytes, and credit ${U64.to_str(credit)}.",
+                "Each frame costs 1 credit. What is the most bytes you can still push in whole frames?",
+            ],
+            step: "the remaining headroom is small: work out whole frames that fit, cap at the credit, then multiply by the frame size",
+            answer: allowed * frame,
+        }
+    } else {
+        generated_question(set, round)
+    }
+}
+
+mod_u64 : U64, U64 -> U64
+mod_u64 = |n, d| if d == 0 { 0 } else { n - (n / d) * d }
+
+pad2 : U64 -> Str
+pad2 = |n| if n < 10 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
+
+pad3 : U64 -> Str
+pad3 = |n| if n < 10 { "00${U64.to_str(n)}" } else if n < 100 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
+
+fmt_ts : U64 -> Str
+fmt_ts = |ms| "${pad2(ms / 60000)}:${pad2(mod_u64(ms / 1000, 60))}.${pad3(mod_u64(ms, 1000))}"
+
+cue_block : U64, U64, Str -> List(Str)
+cue_block = |start_ms, end_ms, text| ["${fmt_ts(start_ms)} --> ${fmt_ts(end_ms)}", text, ""]
+
+build_cue_lines : U64, U64, List(Str) -> List(Str)
+build_cue_lines = |idx, count, acc| {
+    if idx >= count {
+        acc
+    } else {
+        build_cue_lines(idx + 1, count, List.concat(acc, cue_block(idx * 2000, idx * 2000 + 1500, "Cue ${U64.to_str(idx + 1)}")))
+    }
+}
+
+# Sets past 3 are generated from the set number: same five skills, fresh
+# numbers every set, so next keeps escalating and memorised set-3 answers
+# stop working. Every answer is still computed by the parser/ceiling math.
+generated_question : U64, U64 -> ChallengeQ
+generated_question = |set, round| {
+    if round == 1 {
+        count = 3 + mod_u64(set, 4)
+        track = List.concat(
+            ["WEBVTT", "", "NOTE generated set notes", "still a note, not a caption", "", "00:60.000 --> 01:02.000", "Bad seconds", ""],
+            build_cue_lines(0, count, []),
+        )
+        {
+            prompt_lines: List.concat(["How many captions (cues) survive parsing this track? NOTE blocks and invalid timing lines are not captions."], track),
+            step: "skip the NOTE block and the invalid timing line, then count the valid timing lines",
+            answer: cue_count_of(Str.join_with(track, "\n")),
+        }
+    } else if round == 2 {
+        start_ms = 10000 + mod_u64(set, 50) * 1000
+        end_ms = start_ms + 4000 + mod_u64(set, 7) * 500
+        seek_ms = start_ms + 1234 + mod_u64(set, 100) * 10
+        track = List.concat(["WEBVTT", ""], cue_block(start_ms, end_ms, "Generated cue"))
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["You seek to ${U64.to_str(seek_ms)}ms in this track. The caption on screen then ends how many ms later?"], track),
+            step: "convert the cue end to ms, then subtract the seek position exactly",
+            answer: cue_at_or(cues, seek_ms).end_ms - seek_ms,
+        }
+    } else if round == 3 {
+        ceiling = 1048576 + set * 1024
+        buffered = mod_u64(set, 13) * 50000 + 12345
+        frame = if mod_u64(set, 2) == 0 { 65536 } else { 32768 }
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes with ${U64.to_str(buffered)} bytes already buffered.",
+                "Each new frame is ${U64.to_str(frame)} bytes. How many more whole frames fit before Oversize?",
+            ],
+            step: "subtract buffered from the ceiling, divide by the frame size, and drop any remainder",
+            answer: frames_fit(ceiling, buffered, frame),
+        }
+    } else if round == 4 {
+        first_end = 5000 + mod_u64(set, 20) * 250
+        gap = 750 + mod_u64(set, 17) * 137
+        second_start = first_end + gap
+        track = List.concat(
+            List.concat(["WEBVTT", ""], cue_block(0, first_end, "Alpha")),
+            cue_block(second_start, second_start + 2000, "Bravo"),
+        )
+        cues = parse_webvtt(Str.join_with(track, "\n")).cues
+        {
+            prompt_lines: List.concat(["How many ms of silence sit between the first caption ending and the second caption starting?"], track),
+            step: "convert the first cue end and the second cue start to ms, then subtract exactly",
+            answer: nth_cue(cues, 1).start_ms - nth_cue(cues, 0).end_ms,
+        }
+    } else {
+        ceiling = 524288 + mod_u64(set, 8) * 131072
+        buffered = mod_u64(set, 5) * 65536
+        frame = 65536
+        credit = 2 + mod_u64(set, 9)
+        fit = frames_fit(ceiling, buffered, frame)
+        allowed = if credit < fit { credit } else { fit }
+        {
+            prompt_lines: [
+                "A MediaStream has ceiling ${U64.to_str(ceiling)} bytes, ${U64.to_str(buffered)} buffered, frame size ${U64.to_str(frame)} bytes, and credit ${U64.to_str(credit)}.",
+                "Each frame costs 1 credit. What is the most bytes you can still push in whole frames?",
+            ],
+            step: "work out how many frames fit under the ceiling, cap that at the credit, then multiply by the frame size",
+            answer: allowed * frame,
+        }
+    }
+}
+
+challenge_hint_text : Model -> Str
+challenge_hint_text = |model| {
+    question = challenge_question(model.challenge_set, model.challenge_round)
+    margin = question.answer / 3 + 2
+    low = if question.answer > margin { question.answer - margin } else { 0 }
+    high = question.answer + margin
+    "the answer is between ${U64.to_str(low)} and ${U64.to_str(high)}; first step: ${question.step}."
+}
+
+try_points : U64 -> I64
+try_points = |tries| match tries {
+    3 => 100
+    2 => 60
+    _ => 30
+}
+
+streak_bonus : U64 -> I64
+streak_bonus = |streak| match streak {
+    0 => 0
+    1 => 10
+    2 => 20
+    3 => 30
+    _ => 40
+}
+
+challenge_grade : I64 -> Str
+challenge_grade = |score| if score >= 500 { "S" } else if score >= 400 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else { "D" }
+
+finish_banner : I64 -> Str
+finish_banner = |score| if score >= challenge_goal { "WIN! You reached the ${challenge_goal.to_str()}-point goal!" } else { "LOSE - round 5 finished below the ${challenge_goal.to_str()}-point goal." }
+
+# challenge_set holds the seed's pending offset (0/1/2) while round is 0,
+# so the starting set is pending + 1 and banked points are never wiped.
+start_challenge : Model -> Model
+start_challenge = |model| {
+    set = model.challenge_set + 1
+    { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Challenge started! Set ${U64.to_str(set)}: reach ${challenge_goal.to_str()} points in 5 rounds. Round 1/5 is below; answer with answer <n>." }
+}
+
+handle_challenge : Model -> Model
+handle_challenge = |model| {
+    if model.challenge_active {
+        notice(model, "Challenge already in progress - round ${U64.to_str(model.challenge_round)}/5. No restart, score and hints stand.")
+    } else if challenge_finished(model) {
+        handle_next(model)
+    } else {
+        start_challenge(model)
+    }
+}
+
+correct_answer : Model -> Model
+correct_answer = |model| {
+    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
+    score = model.challenge_score + points
+    streak = model.challenge_streak + 1
+    if model.challenge_round < 5 {
+        { ..model, steps: model.steps + 1, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_hint_used: Bool.False, last_msg: "Correct! +${points.to_str()} points (score ${score.to_str()}). Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, last_msg: "Correct! +${points.to_str()} points. ${finish_banner(score)} Final score ${score.to_str()}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+wrong_answer : Model -> Model
+wrong_answer = |model| {
+    tries = model.challenge_tries - 1
+    ans = challenge_question(model.challenge_set, model.challenge_round).answer
+    if tries > 0 {
+        msg = if tries == 1 { "Wrong. DANGER: last try! One try left in round ${U64.to_str(model.challenge_round)}/5." } else { "Wrong. ${U64.to_str(tries)} tries left in round ${U64.to_str(model.challenge_round)}/5." }
+        { ..model, steps: model.steps + 1, challenge_tries: tries, last_msg: msg }
+    } else if model.challenge_round < 5 {
+        { ..model, steps: model.steps + 1, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(ans)}. Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(ans)}. ${finish_banner(model.challenge_score)} Final score ${model.challenge_score.to_str()}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+is_digit_cmd : Str -> Bool
+is_digit_cmd = |cmd| match parse_digits_strict(Str.to_utf8(cmd)) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+handle_answer : Model, List(U8) -> Model
+handle_answer = |model, rest_bytes| {
+    tokens = split_ws_tokens(rest_bytes)
+    parsed = match List.get(tokens, 0) {
+        Ok(b) => parse_digits_strict(b)
+        Err(_) => Err(BadNum)
+    }
+    if !model.challenge_active {
+        { ..model, steps: model.steps + 1, last_msg: "No challenge round is active. Type challenge to start." }
+    } else {
+        match parsed {
+            Ok(value) => if List.len(tokens) == 1 {
+                if value == challenge_question(model.challenge_set, model.challenge_round).answer {
+                    correct_answer(model)
+                } else {
+                    wrong_answer(model)
+                }
+            } else {
+                { ..model, steps: model.steps + 1, last_msg: "Answer with one whole number, like answer <n>. No try used." }
+            }
+            Err(_) => { ..model, steps: model.steps + 1, last_msg: "Answer with one whole number, like answer <n>. No try used." }
+        }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if !model.challenge_active {
+        { ..model, steps: model.steps + 1, last_msg: "No hint available - no challenge round is active. Type challenge to start." }
+    } else if model.challenge_hint_used {
+        { ..model, steps: model.steps + 1, last_msg: "Hint already used this round: ${challenge_hint_text(model)}" }
+    } else {
+        score = model.challenge_score - 25
+        { ..model, steps: model.steps + 1, challenge_score: score, challenge_hint_used: Bool.True, last_msg: "Hint (-25 points, score ${score.to_str()}): ${challenge_hint_text(model)}" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.challenge_active {
+        { ..model, steps: model.steps + 1, last_msg: "Finish this set first - round ${U64.to_str(model.challenge_round)}/5 is still in play." }
+    } else if !challenge_finished(model) {
+        { ..model, steps: model.steps + 1, last_msg: "No finished challenge to bank. Type challenge to start." }
+    } else {
+        # A negative set score (hint debt) is settled in the set's grade;
+        # banking never takes previously banked points away.
+        banked = model.challenge_banked + (if model.challenge_score > 0 { model.challenge_score } else { 0 })
+        set = model.challenge_set + 1
+        { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Banked ${model.challenge_score.to_str()} points (banked total ${banked.to_str()}). Harder set ${U64.to_str(set)}: round 1/5, goal ${challenge_goal.to_str()}." }
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.challenge_round == 0 {
+        ["Arcade Cue Quest: type challenge for 5 rounds of caption timing and stream-ceiling maths. Goal ${challenge_goal.to_str()} points."]
+    } else if model.challenge_active {
+        question = challenge_question(model.challenge_set, model.challenge_round)
+        base = List.concat(
+            ["Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - goal ${challenge_goal.to_str()}"],
+            question.prompt_lines,
+        )
+        scored = List.append(base, "Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Tries left: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}")
+        with_danger = if model.challenge_tries == 1 { List.append(scored, "DANGER: last try!") } else { scored }
+        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${(challenge_goal - model.challenge_score).to_str()} more points to win!") } else { with_danger }
+        if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
+    } else {
+        [
+            finish_banner(model.challenge_score),
+            "Final score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Grade: ${challenge_grade(model.challenge_score)}",
+            "Type next to bank this set and start a harder set.",
+        ]
+    }
+}
+
+# =========================================================================
 # Semantic JSON v1 (`view` / `layout`), `stdio_view`, `records`, `snapshot`/`restore`
 # =========================================================================
 
@@ -775,17 +1498,32 @@ render_semantic = |model, _w, _h| {
     cues = parse_webvtt(model.webvtt).cues
     cur_cue = active_cue_at(cues, model.position_ms)
 
+    challenge_buttons = if model.challenge_active {
+        if model.challenge_hint_used {
+            [Ui.button("help", "Help"), Ui.button("reset", "Reset")]
+        } else {
+            [Ui.button("hint", "Hint"), Ui.button("help", "Help"), Ui.button("reset", "Reset")]
+        }
+    } else if challenge_finished(model) {
+        [Ui.button("next", "Next"), Ui.button("help", "Help"), Ui.button("reset", "Reset")]
+    } else {
+        [Ui.button("challenge", "Challenge"), Ui.button("help", "Help"), Ui.button("reset", "Reset")]
+    }
+    stream_open_buttons = if model.challenge_active { [] } else { [Ui.button("stream_open", "Open Stream")] }
     toolbar = Ui.toolbar(
         "Media Controls",
-        [
-            Ui.button("play", "Play"),
-            Ui.button("pause", "Pause"),
-            Ui.button(if model.muted { "unmute" } else { "mute" }, if model.muted { "Unmute" } else { "Mute" }),
-            Ui.button(if model.audio_available { "audio absent" } else { "audio present" }, if model.audio_available { "Simulate Audio Absent" } else { "Restore Audio" }),
-            Ui.button("stream_open", "Open Stream"),
-            Ui.button("stream_finish", "Finish Stream"),
-            Ui.button("stream_abort", "Abort Stream"),
-        ],
+        List.concat(
+            List.concat(
+                [
+                    Ui.button("play", "Play"),
+                    Ui.button("pause", "Pause"),
+                    Ui.button(if model.muted { "unmute" } else { "mute" }, if model.muted { "Unmute" } else { "Mute" }),
+                    Ui.button(if model.audio_available { "audio absent" } else { "audio present" }, if model.audio_available { "Simulate Audio Absent" } else { "Restore Audio" }),
+                ],
+                List.concat(stream_open_buttons, [Ui.button("stream_finish", "Finish Stream"), Ui.button("stream_abort", "Abort Stream")]),
+            ),
+            challenge_buttons,
+        ),
     )
 
     degrade_alerts = if model.degraded_to_captions {
@@ -848,18 +1586,42 @@ render_semantic = |model, _w, _h| {
         ),
     )
 
+    challenge_card = Ui.card(
+        "Arcade Cue Quest",
+        List.concat(
+            [Ui.text(button_row(model)), Ui.text(hud_line(model))],
+            List.map(challenge_lines(model), |line| Ui.text(line)),
+        ),
+    )
+
     status = Ui.status_bar_text("Media Status", model.last_msg)
 
     root = Ui.document([
-        Ui.page("Media Viewer - ${model.title}", [toolbar, playback_card, stream_card, status]),
+        Ui.page("Media Viewer - ${model.title}", [toolbar, playback_card, stream_card, challenge_card, status]),
     ])
 
-    actions = [
-        Ui.action("play", "play", "Play"),
-        Ui.action("pause", "pause", "Pause"),
-        Ui.action("stream_open", "stream_open", "Open Media Stream"),
-        Ui.action("audio_absent", "audio absent", "Degrade to Captions"),
-    ]
+    challenge_actions = if model.challenge_active {
+        if model.challenge_hint_used {
+            [Ui.action("help", "help", "Help"), Ui.action("reset", "reset", "Reset")]
+        } else {
+            [Ui.action("hint", "hint", "Challenge Hint (-25)"), Ui.action("help", "help", "Help"), Ui.action("reset", "reset", "Reset")]
+        }
+    } else if challenge_finished(model) {
+        [Ui.action("next", "next", "Bank Score, Harder Set"), Ui.action("help", "help", "Help"), Ui.action("reset", "reset", "Reset")]
+    } else {
+        [Ui.action("challenge", "challenge", "Start Cue Quest Challenge"), Ui.action("help", "help", "Help"), Ui.action("reset", "reset", "Reset")]
+    }
+    stream_open_actions = if model.challenge_active { [] } else { [Ui.action("stream_open", "stream_open", "Open Media Stream")] }
+    actions = List.concat(
+        List.concat(
+            [
+                Ui.action("play", "play", "Play"),
+                Ui.action("pause", "pause", "Pause"),
+            ],
+            List.concat(stream_open_actions, [Ui.action("audio_absent", "audio absent", "Degrade to Captions")]),
+        ),
+        challenge_actions,
+    )
 
     Ui.render_json(Ui.doc("Media Viewer - ${model.title}", root, actions))
 }
@@ -868,13 +1630,17 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     cues = parse_webvtt(model.webvtt).cues
     cur_cue = active_cue_at(cues, model.position_ms)
-    lines = [
-        "MEDIA_VIEWER title=${model.title} playing=${bool_str(model.playing)} pos=${U64.to_str(model.position_ms)}/${U64.to_str(model.duration_ms)}ms muted=${bool_str(model.muted)}",
-        "AUDIO available=${bool_str(model.audio_available)} degraded_to_captions=${bool_str(model.degraded_to_captions)} cues=${U64.to_str(List.len(cues))} timescale=1000",
-        "CAPTION: ${if cur_cue == "" { "(none)" } else { cur_cue }}",
-        "STREAM id=${U64.to_str(model.stream_id)} state=${model.stream_state} buffered=${U64.to_str(model.stream_buffered)}/${U64.to_str(model.stream_ceiling)} credit=${U64.to_str(model.stream_credit)} err=${if model.stream_error == "" { "none" } else { model.stream_error }} artifacts=${U64.to_str(List.len(model.artifacts))}",
-        model.last_msg,
-    ]
+    lines = List.concat(
+        [
+            button_row(model),
+            hud_line(model),
+            "MEDIA_VIEWER title=${model.title} playing=${bool_str(model.playing)} pos=${U64.to_str(model.position_ms)}/${U64.to_str(model.duration_ms)}ms muted=${bool_str(model.muted)}",
+            "AUDIO available=${bool_str(model.audio_available)} degraded_to_captions=${bool_str(model.degraded_to_captions)} cues=${U64.to_str(List.len(cues))} timescale=1000",
+            "CAPTION: ${if cur_cue == "" { "(none)" } else { cur_cue }}",
+            "STREAM id=${U64.to_str(model.stream_id)} state=${model.stream_state} buffered=${U64.to_str(model.stream_buffered)}/${U64.to_str(model.stream_ceiling)} credit=${U64.to_str(model.stream_credit)} err=${if model.stream_error == "" { "none" } else { model.stream_error }} artifacts=${U64.to_str(List.len(model.artifacts))}",
+        ],
+        List.append(challenge_lines(model), model.last_msg),
+    )
     Line.format_lines(lines)
 }
 
@@ -899,6 +1665,18 @@ records = |model| {
             { key: "frames", value: RocJson.Number(U64.to_str(a.frames)) },
         ])
     })
+
+    challenge_obj = RocJson.Object([
+        { key: "active", value: RocJson.Bool(model.challenge_active) },
+        { key: "set", value: RocJson.Number(U64.to_str(model.challenge_set)) },
+        { key: "round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+        { key: "score", value: RocJson.Number(model.challenge_score.to_str()) },
+        { key: "banked", value: RocJson.Number(model.challenge_banked.to_str()) },
+        { key: "tries", value: RocJson.Number(U64.to_str(model.challenge_tries)) },
+        { key: "streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+        { key: "hint_used", value: RocJson.Bool(model.challenge_hint_used) },
+        { key: "goal", value: RocJson.Number(challenge_goal.to_str()) },
+    ])
 
     stream_obj = RocJson.Object([
         { key: "id", value: RocJson.Number(U64.to_str(model.stream_id)) },
@@ -929,6 +1707,7 @@ records = |model| {
             { key: "artifact_count", value: RocJson.Number(U64.to_str(List.len(model.artifacts))) },
             { key: "artifacts", value: RocJson.Array(arts_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "challenge", value: challenge_obj },
         ]),
     "{}")
 }
@@ -963,9 +1742,75 @@ snapshot = |model| {
             { key: "stream_error", value: RocJson.String(model.stream_error) },
             { key: "artifacts", value: RocJson.Array(arts_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "challenge_active", value: RocJson.Bool(model.challenge_active) },
+            { key: "challenge_set", value: RocJson.Number(U64.to_str(model.challenge_set)) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+            { key: "challenge_score", value: RocJson.Number(model.challenge_score.to_str()) },
+            { key: "challenge_banked", value: RocJson.Number(model.challenge_banked.to_str()) },
+            { key: "challenge_tries", value: RocJson.Number(U64.to_str(model.challenge_tries)) },
+            { key: "challenge_streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+            { key: "challenge_hint_used", value: RocJson.Bool(model.challenge_hint_used) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
     "{}")
+}
+
+# Reachable-state validation: a snapshot is only honoured in shapes the
+# game/tool can actually reach. Forged scores/banked totals, impossible
+# round/tries/streak combinations, buffered past the ceiling, and
+# oversize artifacts are dropped back to idle/sanitised state instead of
+# minting a WIN, grade S, or banked points. Legacy v1 snapshots without
+# the additive challenge keys still restore with the game idle, and the
+# snapshot byte format is unchanged.
+max_score_for_completed : U64 -> I64
+max_score_for_completed = |completed| match completed {
+    0 => 0
+    1 => 100
+    2 => 210
+    3 => 330
+    4 => 460
+    _ => 600
+}
+
+challenge_state_sane : U64, U64, Bool, U64, U64, Bool, I64, I64 -> Bool
+challenge_state_sane = |set, round, active, tries, streak, hint_used, score, banked| {
+    if round == 0 {
+        # Not started: challenge_set is the seed pending offset.
+        !active and set <= 2 and score == 0 and banked == 0 and tries == 3 and streak == 0 and !hint_used
+    } else if set >= 1 and set <= 9999 and round <= 5 {
+        completed = if active { round - 1 } else { 5 }
+        completed_i = parse_i64_or(U64.to_str(completed), 0)
+        prior_sets_i = parse_i64_or(U64.to_str(set - 1), 0)
+        min_score = if active {
+            0 - 25 * completed_i - (if hint_used { 25 } else { 0 })
+        } else {
+            -125
+        }
+        shape_ok = if active {
+            tries >= 1 and tries <= 3
+        } else {
+            round == 5 and ((tries == 0 and streak == 0) or (tries >= 1 and streak >= 1))
+        }
+        shape_ok
+        and streak <= completed
+        and score >= min_score
+        and score <= max_score_for_completed(completed)
+        and banked >= 0 - 125 * prior_sets_i
+        and banked <= 600 * prior_sets_i
+    } else {
+        Bool.False
+    }
+}
+
+stream_state_sane : Str, U64, U64, U64, List(Artifact) -> Bool
+stream_state_sane = |state, ceiling, buffered, frames, artifacts| {
+    state_ok = state == "idle" or state == "open" or state == "finished" or state == "aborted"
+    artifacts_ok = List.fold(artifacts, Bool.True, |ok, a| ok and a.size <= max_media_bytes and (if a.size == 0 { a.frames == 0 } else { a.frames >= 1 and a.frames <= a.size }))
+    state_ok
+    and ceiling >= 1 and ceiling <= max_media_bytes
+    and buffered <= ceiling
+    and (if buffered == 0 { frames == 0 } else { frames >= 1 and frames <= buffered })
+    and artifacts_ok
 }
 
 restore : Str -> Model
@@ -975,32 +1820,61 @@ restore = |raw| {
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
             vtt = RocJson.get_string_or(obj, "webvtt", "")
-            if ver != 1 or vtt == "" {
+            if ver != 1 or vtt == "" or !parse_webvtt(vtt).valid {
                 init(0)
             } else {
-                dur = json_u64_or(obj, "duration_ms", 10000)
+                # Duration never changes in the tool; a forged one is
+                # normalised rather than honoured.
+                dur = 10000
                 raw_pos = json_u64_or(obj, "position_ms", 0)
                 pos = if raw_pos > dur { dur } else { raw_pos }
                 raw_ceil = json_u64_or(obj, "stream_ceiling", max_media_bytes)
                 ceil = if raw_ceil == 0 or raw_ceil > max_media_bytes { max_media_bytes } else { raw_ceil }
+                audio = RocJson.get_bool_or(obj, "audio_available", Bool.True)
+                raw_state = RocJson.get_string_or(obj, "stream_state", "idle")
+                raw_buffered = json_u64_or(obj, "stream_buffered", 0)
+                raw_frames = json_u64_or(obj, "stream_frames", 0)
+                raw_artifacts = decode_artifacts(obj)
+                stream_sane = stream_state_sane(raw_state, ceil, raw_buffered, raw_frames, raw_artifacts)
+                raw_error = RocJson.get_string_or(obj, "stream_error", "")
+                error_ok = raw_error == "" or raw_error == "FrameTooLarge" or raw_error == "Oversize" or raw_error == "NoCredit" or raw_error == "StreamNotOpen"
+                # Additive arcade keys: legacy v1 snapshots have none of
+                # these and restore with the challenge idle (set 0).
+                ch_set = json_u64_or(obj, "challenge_set", 0)
+                ch_round = json_u64_or(obj, "challenge_round", 0)
+                ch_tries = json_u64_or(obj, "challenge_tries", 3)
+                ch_streak = json_u64_or(obj, "challenge_streak", 0)
+                ch_active = RocJson.get_bool_or(obj, "challenge_active", Bool.False)
+                ch_hint = RocJson.get_bool_or(obj, "challenge_hint_used", Bool.False)
+                ch_score = json_i64_or(obj, "challenge_score", 0)
+                ch_banked = json_i64_or(obj, "challenge_banked", 0)
+                ch_sane = challenge_state_sane(ch_set, ch_round, ch_active, ch_tries, ch_streak, ch_hint, ch_score, ch_banked)
                 {
                     title: RocJson.get_string_or(obj, "title", "demo-clip.webm"),
                     playing: RocJson.get_bool_or(obj, "playing", Bool.False),
                     position_ms: pos,
                     duration_ms: dur,
                     muted: RocJson.get_bool_or(obj, "muted", Bool.False),
-                    audio_available: RocJson.get_bool_or(obj, "audio_available", Bool.True),
-                    degraded_to_captions: RocJson.get_bool_or(obj, "degraded_to_captions", Bool.False),
+                    audio_available: audio,
+                    degraded_to_captions: !audio,
                     webvtt: vtt,
                     stream_id: json_u64_or(obj, "stream_id", 0),
-                    stream_state: RocJson.get_string_or(obj, "stream_state", "idle"),
+                    stream_state: if stream_sane { raw_state } else { "idle" },
                     stream_ceiling: ceil,
                     stream_credit: json_u64_or(obj, "stream_credit", 5000),
-                    stream_buffered: json_u64_or(obj, "stream_buffered", 0),
-                    stream_frames: json_u64_or(obj, "stream_frames", 0),
-                    stream_error: RocJson.get_string_or(obj, "stream_error", ""),
-                    artifacts: decode_artifacts(obj),
+                    stream_buffered: if stream_sane { raw_buffered } else { 0 },
+                    stream_frames: if stream_sane { raw_frames } else { 0 },
+                    stream_error: if error_ok { raw_error } else { "" },
+                    artifacts: if stream_sane { raw_artifacts } else { [] },
                     steps: json_u64_or(obj, "steps", 0),
+                    challenge_active: ch_sane and ch_active,
+                    challenge_set: if ch_sane { ch_set } else { 0 },
+                    challenge_round: if ch_sane { ch_round } else { 0 },
+                    challenge_score: if ch_sane { ch_score } else { 0 },
+                    challenge_banked: if ch_sane { ch_banked } else { 0 },
+                    challenge_tries: if ch_sane { ch_tries } else { 3 },
+                    challenge_streak: if ch_sane { ch_streak } else { 0 },
+                    challenge_hint_used: ch_sane and ch_hint,
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
@@ -1043,7 +1917,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1223,10 +2097,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 parse_digits_strict : List(U8) -> Try(U64, [BadNum])
 parse_digits_strict = |bytes| {
@@ -1268,6 +2139,42 @@ json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+digit_i64 : U8 -> I64
+digit_i64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+parse_i64_or : Str, I64 -> I64
+parse_i64_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    negative = List.len(bytes) > 0 and byte_at(bytes, 0) == 45
+    digits = if negative { List.drop_first(bytes, 1) } else { bytes }
+    parsed = List.fold(digits, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_i64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
+    if parsed.ok and !List.is_empty(digits) {
+        if negative { 0 - parsed.value } else { parsed.value }
+    } else {
+        fallback
+    }
+}
+
+json_i64_or : RocJson, Str, I64 -> I64
+json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(text) => parse_i64_or(text, fallback)
         Err(_) => fallback
     }
     Err(_) => fallback
@@ -1428,4 +2335,281 @@ expect {
     and Str.contains(records(real_time), "\"active_cue\":\"NOTE is caption text here\"")
     and Str.contains(records(trailing_time), "\"active_cue\":\"\"")
     and records(restore(snapshot(real_time))) == records(real_time)
+}
+
+# Challenge oracle: every set's answers, worked by hand from the tracks and
+# stream numbers in the prompts (cue counts, ms-to-cue-end, frames that
+# fit, cue gaps, credit-capped bytes). Sets 1-3 are the legacy tracks;
+# set 4+ are generated from the set number (set 4: 3 cues, cue ending
+# 20000 sought at 15274, (1052672-212345)/65536 = 12 frames, 1298ms gap,
+# credit 6 x 65536 bytes), so later sets never repeat set 3.
+expect {
+    challenge_question(1, 1).answer == 3
+    and challenge_question(1, 2).answer == 1500
+    and challenge_question(1, 3).answer == 15
+    and challenge_question(1, 4).answer == 2250
+    and challenge_question(1, 5).answer == 12500
+    and challenge_question(2, 1).answer == 4
+    and challenge_question(2, 2).answer == 5250
+    and challenge_question(2, 3).answer == 1044
+    and challenge_question(2, 4).answer == 3500
+    and challenge_question(2, 5).answer == 655360
+    and challenge_question(3, 1).answer == 3
+    and challenge_question(3, 2).answer == 2223
+    and challenge_question(3, 3).answer == 148
+    and challenge_question(3, 4).answer == 1224
+    and challenge_question(3, 5).answer == 65536
+    and challenge_question(4, 1).answer == 3
+    and challenge_question(4, 2).answer == 4726
+    and challenge_question(4, 3).answer == 12
+    and challenge_question(4, 4).answer == 1298
+    and challenge_question(4, 5).answer == 393216
+    and challenge_question(5, 1).answer == 4
+    and challenge_question(9, 1).answer == 4
+}
+
+# Challenge oracle: state-aware verbatim Buttons row and goal/score/round
+# HUD are in the semantic view and stdio; help lists the arcade commands;
+# reset rewinds playback but keeps the live challenge; a bare number
+# answers a live round; again banks a finished set like next.
+expect {
+    m0 = init(0)
+    c1 = update(m0, 1, "challenge")
+    bare = update(c1, 1, "3")
+    helped = update(c1, 1, "help")
+    idle_answer = update(m0, 1, "answer 3")
+    busy_next = update(c1, 1, "next")
+    Str.contains(view(m0), "Buttons: [challenge] [help] [reset]")
+    and Str.contains(stdio_view(m0), "Buttons: [challenge] [help] [reset]")
+    and Str.contains(stdio_view(c1), "Buttons: [hint] [help] [reset]")
+    and !Str.contains(stdio_view(c1), "[next]")
+    and !Str.contains(stdio_view(c1), "[challenge]")
+    and Str.contains(stdio_view(m0), "Goal: 300")
+    and Str.contains(stdio_view(c1), "Round: 1/5")
+    and Str.contains(helped.last_msg, "challenge starts 5 rounds")
+    and update(c1, 1, "reset").challenge_active and update(c1, 1, "reset").challenge_round == 1
+    and bare.challenge_round == 2 and bare.challenge_score == 100
+    and Str.contains(idle_answer.last_msg, "No challenge round is active")
+    and Str.contains(busy_next.last_msg, "Finish this set first")
+    and !Line.has_escape(stdio_view(c1))
+}
+
+# Challenge oracle: set 1 played perfectly (3 cues, 1500ms, 15 frames,
+# 2250ms gap, 12500ms) scores 100+110+120+130+140 = 600 with the streak
+# bonus, WIN banner, grade S; next banks 600 and starts harder set 2.
+# Playback tool state survives the whole game untouched.
+expect {
+    m0 = update(update(init(0), 1, "play"), 1, "seek 2500")
+    c1 = update(m0, 1, "challenge")
+    c2 = update(c1, 1, "answer 3")
+    c3 = update(c2, 1, "answer 1500")
+    c4 = update(c3, 1, "answer 15")
+    c5 = update(c4, 1, "answer 2250")
+    c6 = update(c5, 1, "answer 12500")
+    n1 = update(c6, 1, "next")
+    c1.challenge_active and c1.challenge_round == 1
+    and c2.challenge_score == 100 and c3.challenge_score == 210
+    and c4.challenge_score == 330 and c5.challenge_score == 460
+    and c6.challenge_score == 600 and !c6.challenge_active
+    and c6.playing and c6.position_ms == 2500
+    and Str.contains(stdio_view(c6), "WIN")
+    and Str.contains(stdio_view(c6), "Grade: S")
+    and Str.contains(records(c6), "\"score\":600")
+    and restore(snapshot(c6)) == c6
+    and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
+    and n1.challenge_score == 0 and n1.challenge_banked == 600
+}
+
+# Challenge oracle: second-try scores 60, third-try scores 30 plus the
+# 10-point streak bonus, and the last try raises DANGER in message + view.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999999")
+    a1 = update(w1, 1, "answer 3")
+    w2 = update(a1, 1, "answer 999999")
+    w3 = update(w2, 1, "answer 999999")
+    a2 = update(w3, 1, "answer 1500")
+    malformed = update(c1, 1, "answer soon")
+    w1.challenge_tries == 2 and a1.challenge_score == 60 and a1.challenge_streak == 1
+    and w3.challenge_tries == 1
+    and Str.contains(w3.last_msg, "DANGER")
+    and Str.contains(stdio_view(w3), "DANGER: last try!")
+    and a2.challenge_score == 100 and a2.challenge_round == 3
+    and malformed.challenge_tries == 3 and Str.contains(malformed.last_msg, "No try used")
+}
+
+# Challenge oracle: hint costs 25 once per round (even from zero), gives a
+# range and a first step rather than the answer, uses no try, and repeats
+# for free; no hint exists outside a round.
+expect {
+    s1 = update(init(0), 1, "challenge")
+    s2 = update(s1, 1, "hint")
+    s3 = update(s2, 1, "hint")
+    a1 = update(s3, 1, "answer 3")
+    idle_hint = update(init(0), 1, "hint")
+    s2.challenge_score == -25 and s2.challenge_hint_used and s2.challenge_tries == 3
+    and Str.contains(s2.last_msg, "between 0 and 6")
+    and s3.challenge_score == -25
+    and Str.contains(stdio_view(s2), "Hint: the answer is between 0 and 6")
+    and a1.challenge_score == 75 and a1.challenge_round == 2 and !a1.challenge_hint_used
+    and Str.contains(idle_hint.last_msg, "No hint available")
+}
+
+# Challenge oracle: losing every round (3 wrong answers each) raises the
+# final-round DANGER, ends below the goal after round 5 with the LOSE
+# banner and grade D; again still banks the score and starts set 2.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999999")
+    w2 = update(w1, 1, "answer 999999")
+    w3 = update(w2, 1, "answer 999999")
+    w4 = update(w3, 1, "answer 999999")
+    w5 = update(w4, 1, "answer 999999")
+    w6 = update(w5, 1, "answer 999999")
+    w7 = update(w6, 1, "answer 999999")
+    w8 = update(w7, 1, "answer 999999")
+    w9 = update(w8, 1, "answer 999999")
+    w10 = update(w9, 1, "answer 999999")
+    w11 = update(w10, 1, "answer 999999")
+    w12 = update(w11, 1, "answer 999999")
+    w13 = update(w12, 1, "answer 999999")
+    w14 = update(w13, 1, "answer 999999")
+    w15 = update(w14, 1, "answer 999999")
+    n1 = update(w15, 1, "again")
+    Str.contains(stdio_view(w2), "DANGER: last try!")
+    and w3.challenge_round == 2 and w3.challenge_tries == 3
+    and Str.contains(w3.last_msg, "the answer was 3")
+    and w12.challenge_round == 5
+    and Str.contains(stdio_view(w12), "DANGER: final round")
+    and !w15.challenge_active and w15.challenge_round == 5 and w15.challenge_score == 0
+    and Str.contains(stdio_view(w15), "LOSE")
+    and Str.contains(stdio_view(w15), "Grade: D")
+    and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_banked == 0
+}
+
+# Challenge oracle: a mid-challenge snapshot (negative score included)
+# round-trips exactly, and a legacy v1 snapshot without the additive
+# challenge keys restores its tool state unchanged with the game idle.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "hint")
+    c3 = update(c2, 1, "answer 999999")
+    legacy = restore("{\"v\":1,\"title\":\"old.webm\",\"playing\":true,\"position_ms\":2500,\"duration_ms\":10000,\"muted\":false,\"audio_available\":false,\"degraded_to_captions\":true,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":2,\"stream_state\":\"finished\",\"stream_ceiling\":1048576,\"stream_credit\":9,\"stream_buffered\":4096,\"stream_frames\":1,\"stream_error\":\"\",\"artifacts\":[{\"id\":\"artifact_2\",\"size\":4096,\"frames\":1}],\"steps\":7,\"last_msg\":\"STREAM_FINISH ok\"}")
+    restore(snapshot(c3)) == c3
+    and snapshot(restore(snapshot(c3))) == snapshot(c3)
+    and c3.challenge_score == -25 and c3.challenge_tries == 2
+    and legacy.title == "old.webm" and legacy.playing and legacy.position_ms == 2500
+    and !legacy.audio_available and legacy.degraded_to_captions
+    and legacy.stream_state == "finished" and legacy.stream_buffered == 4096
+    and List.len(legacy.artifacts) == 1 and legacy.steps == 7
+    and legacy.challenge_set == 0 and !legacy.challenge_active and legacy.challenge_score == 0
+    and update(legacy, 1, "challenge").challenge_active
+    and restore(snapshot(init(0))) == init(0)
+}
+
+# Second pass: the seed picks the starting set (0 = legacy set 1), the
+# pending offset round-trips through snapshots, and an unstarted seeded
+# game shows no WIN/LOSE banner.
+expect {
+    update(init(0), 1, "challenge").challenge_set == 1
+    and update(init(1), 1, "challenge").challenge_set == 2
+    and update(init(2), 1, "challenge").challenge_set == 3
+    and update(init(3), 1, "challenge").challenge_set == 1
+    and restore(snapshot(init(1))) == init(1)
+    and !Str.contains(stdio_view(init(1)), "WIN")
+    and !Str.contains(stdio_view(init(1)), "LOSE")
+    and Str.contains(stdio_view(init(1)), "Buttons: [challenge] [help] [reset]")
+}
+
+# Second pass: no restart/reset/hint farming. challenge/again mid-set are
+# refused, reset keeps score/tries/hint/setup while rewinding playback,
+# and the parser/stream calculator tools are locked mid-round.
+expect {
+    m0 = update(update(update(init(0), 1, "stream_open 1048576 20"), 1, "stream_push 4096"), 1, "seek 2500")
+    c1 = update(m0, 1, "challenge")
+    h1 = update(c1, 1, "hint")
+    w1 = update(h1, 1, "answer 999999")
+    restarted = update(w1, 1, "challenge")
+    agained = update(w1, 1, "again")
+    reset = update(update(w1, 1, "play"), 1, "reset")
+    locked_vtt = update(w1, 1, "parse_vtt WEBVTT\\n\\n00:00.000 --> 00:02.000\\nAlpha")
+    locked_push = update(w1, 1, "stream_push 4096")
+    locked_open = update(w1, 1, "stream_open 1048576 20")
+    restarted.challenge_score == -25 and restarted.challenge_tries == 2 and restarted.challenge_round == 1
+    and agained.challenge_score == -25 and agained.challenge_hint_used
+    and reset.challenge_score == -25 and reset.challenge_tries == 2 and reset.challenge_hint_used
+    and reset.position_ms == 0 and !reset.playing and reset.stream_buffered == 4096
+    and locked_vtt.webvtt == w1.webvtt and locked_vtt.steps == w1.steps
+    and locked_push.stream_buffered == 4096 and locked_push.steps == w1.steps
+    and locked_open.stream_id == w1.stream_id and locked_open.steps == w1.steps
+    and !Str.contains(stdio_view(h1), "[hint]")
+}
+
+# Second pass: junk and extra arguments change nothing but the message --
+# no step, try, charge, quit, or tool mutation.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    hint_junk = update(c1, 1, "hint junk")
+    quit_junk = update(c1, 1, "quit junk")
+    reset_junk = update(c1, 1, "reset junk")
+    bare_junk = update(c1, 1, "3 junk")
+    unknown = update(c1, 1, "frobnicate")
+    tool = update(init(0), 1, "stream_open 1048576 20")
+    push_none = update(tool, 1, "stream_push")
+    push_zero = update(tool, 1, "stream_push 0")
+    push_junk = update(tool, 1, "stream_push 100 junk")
+    audio_junk = update(tool, 1, "audio junk")
+    audio_extra = update(tool, 1, "audio absent junk")
+    seek_junk = update(tool, 1, "seek soon")
+    seek_extra = update(tool, 1, "seek 100 200")
+    hint_junk.challenge_score == 0 and hint_junk.steps == c1.steps and !hint_junk.challenge_hint_used
+    and quit_junk.steps == c1.steps and quit_junk.last_msg != "BYE"
+    and reset_junk.challenge_active and reset_junk.steps == c1.steps
+    and bare_junk.challenge_round == 1 and bare_junk.challenge_tries == 3 and bare_junk.steps == c1.steps
+    and unknown.steps == c1.steps and Str.contains(unknown.last_msg, "Unknown command")
+    and push_none.stream_credit == 20 and push_none.stream_frames == 0 and push_none.steps == tool.steps
+    and push_zero.stream_credit == 20 and push_zero.steps == tool.steps
+    and push_junk.stream_buffered == 0 and push_junk.steps == tool.steps
+    and audio_junk.audio_available and audio_junk.steps == tool.steps
+    and audio_extra.audio_available and !audio_extra.degraded_to_captions
+    and seek_junk.position_ms == 0 and seek_junk.steps == tool.steps
+    and seek_extra.position_ms == 0 and seek_extra.steps == tool.steps
+}
+
+# Second pass: generated set 4 played to a WIN (button next from a
+# finished set 3, typed answers, button next again into set 5), and a
+# negative finished set banks nothing instead of raiding banked points.
+expect {
+    finished3 = restore("{\"v\":1,\"title\":\"demo-clip.webm\",\"playing\":false,\"position_ms\":0,\"duration_ms\":10000,\"muted\":false,\"audio_available\":true,\"degraded_to_captions\":false,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":0,\"stream_state\":\"idle\",\"stream_ceiling\":268435456,\"stream_credit\":5000,\"stream_buffered\":0,\"stream_frames\":0,\"stream_error\":\"\",\"artifacts\":[],\"steps\":20,\"challenge_active\":false,\"challenge_set\":3,\"challenge_round\":5,\"challenge_score\":600,\"challenge_banked\":1200,\"challenge_tries\":3,\"challenge_streak\":5,\"challenge_hint_used\":false,\"last_msg\":\"WIN\"}")
+    s4 = update(finished3, 1, "next")
+    a1 = update(s4, 1, "answer 3")
+    a2 = update(a1, 1, "answer 4726")
+    a3 = update(a2, 1, "answer 12")
+    a4 = update(a3, 1, "answer 1298")
+    a5 = update(a4, 1, "answer 393216")
+    s5 = update(a5, 1, "next")
+    negative = restore("{\"v\":1,\"title\":\"demo-clip.webm\",\"playing\":false,\"position_ms\":0,\"duration_ms\":10000,\"muted\":false,\"audio_available\":true,\"degraded_to_captions\":false,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":0,\"stream_state\":\"idle\",\"stream_ceiling\":268435456,\"stream_credit\":5000,\"stream_buffered\":0,\"stream_frames\":0,\"stream_error\":\"\",\"artifacts\":[],\"steps\":20,\"challenge_active\":false,\"challenge_set\":1,\"challenge_round\":5,\"challenge_score\":-25,\"challenge_banked\":0,\"challenge_tries\":0,\"challenge_streak\":0,\"challenge_hint_used\":true,\"last_msg\":\"LOSE\"}")
+    after_negative = update(negative, 1, "next")
+    s4.challenge_set == 4 and s4.challenge_banked == 1800
+    and Str.contains(stdio_view(s4), "Buttons: [hint] [help] [reset]")
+    and a5.challenge_score == 600 and !a5.challenge_active
+    and Str.contains(stdio_view(a5), "WIN") and Str.contains(stdio_view(a5), "Grade: S")
+    and Str.contains(stdio_view(a5), "Buttons: [next] [help] [reset]")
+    and s5.challenge_set == 5 and s5.challenge_banked == 2400
+    and after_negative.challenge_set == 2 and after_negative.challenge_banked == 0
+}
+
+# Second pass: forged snapshots cannot mint a win, banked points, or an
+# impossible stream; the challenge drops to idle and the stream sanitises.
+expect {
+    forged_score = restore("{\"v\":1,\"title\":\"demo-clip.webm\",\"playing\":false,\"position_ms\":0,\"duration_ms\":10000,\"muted\":false,\"audio_available\":true,\"degraded_to_captions\":false,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":0,\"stream_state\":\"idle\",\"stream_ceiling\":268435456,\"stream_credit\":5000,\"stream_buffered\":0,\"stream_frames\":0,\"stream_error\":\"\",\"artifacts\":[],\"steps\":1,\"challenge_active\":false,\"challenge_set\":1,\"challenge_round\":5,\"challenge_score\":999999,\"challenge_banked\":999999,\"challenge_tries\":3,\"challenge_streak\":5,\"challenge_hint_used\":false,\"last_msg\":\"WIN\"}")
+    forged_mid = restore("{\"v\":1,\"title\":\"demo-clip.webm\",\"playing\":false,\"position_ms\":0,\"duration_ms\":10000,\"muted\":false,\"audio_available\":true,\"degraded_to_captions\":false,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":0,\"stream_state\":\"idle\",\"stream_ceiling\":268435456,\"stream_credit\":5000,\"stream_buffered\":0,\"stream_frames\":0,\"stream_error\":\"\",\"artifacts\":[],\"steps\":1,\"challenge_active\":true,\"challenge_set\":1,\"challenge_round\":1,\"challenge_score\":600,\"challenge_banked\":0,\"challenge_tries\":0,\"challenge_streak\":5,\"challenge_hint_used\":false,\"last_msg\":\"x\"}")
+    forged_stream = restore("{\"v\":1,\"title\":\"demo-clip.webm\",\"playing\":false,\"position_ms\":999999,\"duration_ms\":999999,\"muted\":false,\"audio_available\":true,\"degraded_to_captions\":true,\"webvtt\":\"WEBVTT\\n\\n00:00.000 --> 00:02.000\\nOld cue\",\"stream_id\":1,\"stream_state\":\"open\",\"stream_ceiling\":1000,\"stream_credit\":5,\"stream_buffered\":999999,\"stream_frames\":1,\"stream_error\":\"Bogus\",\"artifacts\":[{\"id\":\"artifact_1\",\"size\":999999999,\"frames\":1}],\"steps\":1,\"last_msg\":\"x\"}")
+    forged_score.challenge_set == 0 and forged_score.challenge_score == 0 and forged_score.challenge_banked == 0
+    and !Str.contains(stdio_view(forged_score), "Grade: S")
+    and forged_mid.challenge_set == 0 and !forged_mid.challenge_active and forged_mid.challenge_score == 0
+    and forged_stream.stream_state == "idle" and forged_stream.stream_buffered == 0
+    and List.is_empty(forged_stream.artifacts) and forged_stream.duration_ms == 10000
+    and forged_stream.position_ms == 10000 and !forged_stream.degraded_to_captions
+    and forged_stream.stream_error == ""
 }

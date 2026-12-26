@@ -1,13 +1,15 @@
-// Drive leg of the state backup (R2 → Drive migration phase 2):
-// runDriveBackup against a fake Drive API. Oracle: after a run, the
-// fake Drive holds exactly the stamped export and latest.json — with
-// the run's body — inside "R2 Migration (2026-12-21)" /
+// Drive target of the state backup (the only leg since the R2 leg
+// was removed on 2026-12-24): runDriveBackup, latestBackup and
+// readBackup against a fake Drive API. Oracle: after a run, the fake
+// Drive holds exactly the stamped export and latest.json — with the
+// run's body — inside "R2 Migration (2026-12-21)" /
 // "message-bridge-backup" / "exports"; a second run creates no new
-// folders or files, it updates latest.json in place.
+// folders or files, it updates latest.json in place; and the read
+// path returns the same payload the write path landed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { driveConfigured, runDriveBackup, DRIVE_BACKUP_FOLDER } = await import("../src/backup.js");
+const { driveConfigured, latestBackup, readBackup, runDriveBackup, DRIVE_BACKUP_FOLDER } = await import("../src/backup.js");
 
 const ENV = { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "cs", GOOGLE_REFRESH_TOKEN: "rt" };
 
@@ -54,9 +56,11 @@ function fakeDrive() {
       return json({ id });
     }
     if (u.pathname === "/upload/drive/v3/files" && method === "POST") {
-      const meta = JSON.parse(String(init.body).split("\r\n\r\n")[1].split("\r\n--")[0]);
+      const raw = String(init.body);
+      const meta = JSON.parse(raw.split("\r\n\r\n")[1].split("\r\n--")[0]);
+      const media = raw.split("\r\n\r\n")[2].split("\r\n--")[0];
       const id = `id-${++seq}`;
-      files.set(id, { name: meta.name, parent: meta.parents[0], body: String(init.body) });
+      files.set(id, { name: meta.name, parent: meta.parents[0], body: media });
       return json({ id });
     }
     const patch = u.pathname.match(/^\/upload\/drive\/v3\/files\/(.+)$/);
@@ -65,6 +69,11 @@ function fakeDrive() {
       assert.ok(f, `PATCH for unknown file ${patch[1]}`);
       f.body = String(init.body);
       return json({ id: f.id ?? patch[1] });
+    }
+    const download = u.pathname.match(/^\/drive\/v3\/files\/(.+)$/);
+    if (download && method === "GET" && u.searchParams.get("alt") === "media") {
+      const f = files.get(download[1]);
+      return f ? new Response(f.body, { status: 200 }) : json({ error: "not found" }, 404);
     }
     throw new Error(`fake Drive: unhandled ${method} ${url}`);
   }
@@ -103,6 +112,37 @@ test("a Drive backup lands both exports in the migration folder; a rerun updates
     assert.equal(drive.files.size, 3);
     const latest = [...drive.files.values()].find((f) => f.name === "latest.json");
     assert.ok(latest.body.includes('"n":2'), "latest.json carries the newest body");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the read path returns what the write path landed", async () => {
+  const drive = new fakeDrive();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = drive.fetch;
+  try {
+    assert.equal(await latestBackup(ENV), null, "no exports yet: latest is null");
+
+    const payload = {
+      format: "message-bridge-backup/1",
+      exported_at: "2026-12-24T08:17:00.000Z",
+      tables: [{ name: "messages", columns: ["id"], rows: [[1], [2]] }],
+      sequence: [],
+    };
+    const body = JSON.stringify(payload);
+    await runDriveBackup(ENV, "exports/2026-12-24T08-17-00-000Z.json", body);
+
+    const latest = await latestBackup(ENV);
+    assert.equal(latest.exported_at, payload.exported_at);
+    assert.equal(latest.rows, 2);
+    assert.equal(latest.tables, 1);
+    assert.equal(latest.bytes, body.length);
+
+    assert.deepEqual(await readBackup(ENV), payload, "default read is the latest export");
+    assert.deepEqual(await readBackup(ENV, "exports/2026-12-24T08-17-00-000Z.json"), payload, "stamped read by key");
+    await assert.rejects(readBackup(ENV, "exports/2020-01-01T00-00-00-000Z.json"), /no export at/);
+    await assert.rejects(readBackup({}), /not configured/);
   } finally {
     globalThis.fetch = realFetch;
   }

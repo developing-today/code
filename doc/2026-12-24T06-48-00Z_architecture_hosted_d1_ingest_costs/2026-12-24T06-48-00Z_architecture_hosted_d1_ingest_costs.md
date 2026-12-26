@@ -121,3 +121,19 @@ Measured locally on node:sqlite, the same engine. One accepted event costs about
 - A WebSocket session used to rewrite its sync watermark after every message, with every author in it: 83 ms and a 3.3 MB row per message at 20,000 authors. It now rewrites only when the heads changed, using a trigger-kept heads version, and otherwise only refreshes its timestamp (#30570). The watermark is stored one row per author, and a persist writes only the authors that changed (#30594), so the 8 MB row limit, which would have stopped sync at about 48,000 authors, no longer applies.
 - The server refused a HELLO or RESUME naming more than 256 heads, so a device holding more authors could not sync over WebSocket at all. The 1 MiB message cap is now the bound, and the peer's announced heads, which nothing read, are no longer stored in the session state (#30580).
 - Still open: the server's own HELLO frame lists every author. At about 165 bytes a head it reaches the native client's 16 MiB frame limit near 100,000 authors. Each WebSocket batch ack also still lists every fork.
+
+## 2026-12-25T03-40-00Z Update: in-sync sessions and the batch ack
+
+- The opening range flight of a session that is already in sync is answered from one kept row, the count and XOR fingerprint of the whole bucket table, kept by triggers on the bucket table (#31302). Locally, at 20,000 authors, an in-sync open went from 113 ms to 0.06 ms. A peer that is behind still reads buckets, only for the spans it compares (#30223).
+- Each WebSocket batch ack now names only the conflicts of the batch's own authors (#30972), so the last cliff listed in the previous update is gone.
+
+## 2026-12-25T04-10-00Z Update: the kept total on D1, and what it costs
+
+- The D1 store keeps the same whole-index row (#31321), so an in-sync open reads one row instead of every bucket row, and every other flight reads only the buckets of the spans it compares, as the Durable Object store does.
+- The kept total costs one more row written for each bucket change, on both stores. A row written is billed at about a thousand rows read, so in billed rows alone the total pays off when each in-sync open saves more than a thousand bucket reads for every event written since the last one. At 20,000 authors one open saves about 20,000 rows read, which covers 20 events between opens; a small tenant gains latency and CPU time, not billed rows. On the Durable Object store an open at 20,000 authors also saves about 110 ms of CPU.
+- A pull page now reads the kept author tops 512 at a time and stops once it is full (#31312): a first page at 20,000 authors went from 46 ms to 24 ms locally.
+
+## 2026-12-25T06-20-00Z Update: pulls by author window
+
+- An HTTP pull sent the caller's position for every author on every page, about 90 bytes an author, so a device with more than about 11,000 authors passed the 1 MiB pull body cap and could not pull at all. A pull may now name a window of authors, `from` (inclusive) and `until` (exclusive), and send only that window's positions; a page with more names where the next window starts in `x-bridge-next-from` (#31338). The native `pull_all` sends 4,096 authors' positions a page, about 370 KB, and falls back to every position against a server without windows (#31567).
+- On the D1 store a windowed page also reads only its window's author tops, so a page's tops query no longer covers every author.

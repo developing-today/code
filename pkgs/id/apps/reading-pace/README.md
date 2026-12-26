@@ -10,6 +10,18 @@ Run it again with updated pages finished and available days to adjust your plan.
 
 The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
 
+## Challenge Mode
+
+Enter `challenge` to start a five-round goal loop. Each round shows a goal (minimum book length, pages finished and pages left, maximum days and pages today, and a session-minute band, so leaving one page or sitting a one-minute session cannot cheese it; the seed shifts the book/today limits, so a memorised plan is not an answer key); meet it with a normal `read <pages> <done> <days> <pace>` plan. A stale pre-challenge plan is hidden until your first attempt of a round. A missed goal gives a `Danger:` warning naming the first limit broken and counts as a miss — three misses in a round lose the campaign (grade F), and `next` or `challenge` then starts a fresh run. Clearing a round scores 100 points less 20 per earlier miss and 15 per hint used that round (minimum 10), so hints are never free even at score 0. `hint` narrows the search (at most two per round) without handing over an exact plan. `next` advances after a cleared round (it will not skip an unfinished round), shows the final S/A/B/C grade after round 5 (S at 450+, A at 400+, B at 300+ of 500), and restarts once the run is won or lost. While a run is live, `challenge`, `reset`, `example` and every workspace command (`preset`, `presets`, `history`, `pin`, `compare`, `undo`/`redo`, `export`) are locked with an explanatory notice — saved plans would be an answer key — and planning again after a clear waits for `next`, so attempts and hints cannot be refunded or probed for free. Outside a run the calculator and workspace behave as before, a fresh plan or `example` after a won/lost run retires the result banner, and `reset` clears the plan while keeping presets, history and seed. Challenge progress is not stored in snapshots, which keep the existing `read ...` format and cannot forge a score.
+
+Commands are case-insensitive (tabs separate words like spaces), so button labels and typed commands match. The view ends with a declared, state-aware button row for hosts that render controls — every advertised button is live in its state:
+
+- Idle or finished: `Buttons: [challenge] [example] [help] [reset]`
+- Playing: `Buttons: [hint] [help]` (`Buttons: [help]` once both hints are spent)
+- Round cleared: `Buttons: [next] [help]`
+
+Text input (`read ...` and all workspace commands) works as before alongside the buttons.
+
 ## Workspace Commands
 
 - `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
@@ -27,8 +39,25 @@ Declared in `app.toml` (`id = "reading-pace"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From `pkgs/id/apps/reading-pace/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 13 inline expect checks in core/App.roc
+roc test core/main.roc  # 24 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/reading-pace.wasm
 bash web/build.sh       # outputs web/reading-pace-web.wasm
 bash stdio/build.sh     # outputs stdio/reading-pace-stdio
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

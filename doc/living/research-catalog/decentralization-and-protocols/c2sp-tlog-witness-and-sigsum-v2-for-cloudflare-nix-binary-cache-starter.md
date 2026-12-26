@@ -12,6 +12,7 @@
 Design a lightweight, static-tile transparency log on Cloudflare R2 (`c2sp.org/tlog-tiles`) cosigned by `c2sp.org/tlog-witness` v1.1 (`ML-DSA-44` / Ed25519) witnesses to make our Cloudflare Nix binary cache and `Launchpad` release artifacts tamper-evident and offline-verifiable.
 
 ## Open Questions & Next Steps
+
 - [ ] Prototype publishing `8,192`-byte `tlog-tiles` + `/checkpoint` into an R2 bucket with immutable cache headers for `/tile/` and short TTL for `/checkpoint`.
 - [ ] Evaluate running a homelab witness (atomic SQLite checkpoint CAS) plus enrolling in a public C2SP witness pool.
 - [ ] Track `C2SP/C2SP#244` for the unified Sigsum v2 / Sigstore post-quantum leaf format.

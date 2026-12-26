@@ -114,6 +114,23 @@ function samePartition(a: Partition, b: Partition): boolean {
   return a.jurisdiction === b.jurisdiction && a.tier === b.tier;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const HMAC_KEY_CACHE = new WeakMap<Uint8Array, Promise<CryptoKey>>();
+
+function getHmacKey(key: Uint8Array): Promise<CryptoKey> {
+  let cached = HMAC_KEY_CACHE.get(key);
+  if (cached === undefined) {
+    cached = crypto.subtle
+      .importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+      .catch((err) => {
+        HMAC_KEY_CACHE.delete(key);
+        throw err;
+      });
+    HMAC_KEY_CACHE.set(key, cached);
+  }
+  return cached;
+}
+
 function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 }
@@ -282,6 +299,9 @@ export class PublicationService {
    *  section 6); CDN paths minted in earlier epochs stop verifying. */
   advanceCdnEpoch(opts: { now?: string } = {}): number {
     const now = opts.now ?? new Date().toISOString();
+    if (Number.isNaN(Date.parse(now))) {
+      throw new FailClosed(400, "invalid_now", "current time is not a parseable timestamp");
+    }
     const next = this.currentEpoch() + 1;
     this.sql.exec(
       `INSERT INTO publication_cdn_epoch (id, epoch, advanced_at) VALUES (1, ?, ?)

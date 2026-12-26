@@ -8,12 +8,14 @@ implausibly in the future, the digest must be a full sha256 hex string,
 the schema version must be known, and an oversized record is refused
 before parsing.
 """
+
 import re
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KNOWN_VERSIONS = {1}
 MAX_RECORD_BYTES = 4096
 MAX_FUTURE_SKEW_S = 300
+
 
 def validate_record(rec, size_bytes=None):
     findings = []
@@ -33,6 +35,7 @@ def validate_record(rec, size_bytes=None):
         findings.append("bad-ts")
     return findings
 
+
 def compare(old, new, now):
     """Findings for accepting `new` after `old` at time `now`."""
     findings = validate_record(new)
@@ -50,10 +53,12 @@ def compare(old, new, now):
         findings.append("ts-regression")
     return findings
 
+
 def _self_check():
     rec = {"version": 1, "seq": 2, "digest": "a" * 64, "ts": 1000}
     assert compare(None, rec, now=1100) == []
     print("nix_keeper_watermark_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

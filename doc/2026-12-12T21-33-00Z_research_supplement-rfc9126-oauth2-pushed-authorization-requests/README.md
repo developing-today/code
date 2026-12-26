@@ -56,3 +56,10 @@ RFC 9126 Section 7 calls out five specific threat classes and required defenses:
 
 - IETF RFC 9126 -- OAuth 2.0 Pushed Authorization Requests (September 2021):
   https://www.rfc-editor.org/info/rfc9126/
+  | Step / Field | Contract & Semantics |
+  | --- | --- |
+  | **2. PAR Response (`request_uri`, `expires_in`)** | Server returns a short-lived `request_uri` reference and `expires_in` lifetime in seconds (typically 5-600s). The server does not need to expose request contents to third parties at that URI. |
+  | **3. Front-Channel Redirect** | Client redirects the user-agent to the authorization endpoint with only `client_id` and `request_uri`, usable regardless of OIDC `require_request_uri_registration` metadata. |
+  | **Enforcement Metadata (`require_pushed_authorization_requests`)** | Boolean discovery and client registration metadata (default `false`); when `true`, the authorization server rejects non-PAR front-channel authorization requests. |
+  the _authorization request_, whereas PKCE protects redemption of the
+  _authorization code_ at the token endpoint. High-security OAuth 2.0 / OIDC

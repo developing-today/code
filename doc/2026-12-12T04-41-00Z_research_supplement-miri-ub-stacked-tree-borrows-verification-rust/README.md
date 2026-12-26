@@ -51,3 +51,9 @@ Primary references:
 3. **Test Under Both Stacked and Tree Borrows When Needed**: Keep Stacked Borrows as
    the stricter default; use `MIRIFLAGS=-Zmiri-tree-borrows` only as an explicit
    diagnostic check when evaluating intentional raw-pointer patterns.
+   | Check Category | What Miri Detects | Relevant Flag / Note |
+   | --- | --- | --- |
+   | **Memory & Alignment** | Out-of-bounds accesses, use-after-free, uninitialized reads, unaligned accesses/references | Always enabled by default |
+   | **Invariants & Intrinsics** | Invalid `bool` / enum discriminants, reaching `unreachable_unchecked`, overlapping `copy_nonoverlapping` | Always enabled by default |
+   | **Concurrency & Weak Memory** | Data races and emulation of weak memory effects (atomic reads returning stale values) | Catches missing `Acquire`/`Release` pairs even on x86-64 hosts |
+   | **Memory Leaks & Endianness** | Allocations unreachable from global statics at exit; cross-interpretation for big/little-endian targets | Emulates other target triples without target hardware |

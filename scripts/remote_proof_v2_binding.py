@@ -9,6 +9,7 @@ against a different route, method, host, or body. Scope separation
 (Runs vs Sessions) is checked before any binding comparison, and
 v1 proofs are refused on v2-required routes (never downgraded).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -62,8 +63,14 @@ def canonical_request(method, path, query, host, body):
 
 
 def binding_digest(canon):
-    lines = [DOMAIN, canon["method"], canon["path"], canon["query"],
-             canon["host"], canon["body_sha256"]]
+    lines = [
+        DOMAIN,
+        canon["method"],
+        canon["path"],
+        canon["query"],
+        canon["host"],
+        canon["body_sha256"],
+    ]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
@@ -83,18 +90,16 @@ def verify(proof, method, path, query, host, body, now):
     if not isinstance(proof, dict):
         raise BindingError("proof must be an object")
     if proof.get("version") != 2:
-        raise BindingError("v1 proof refused on v2-required route; "
-                           "no downgrade")
+        raise BindingError("v1 proof refused on v2-required route; no downgrade")
     scope = scope_for_path(path)
     if scope is None:
         raise BindingError(f"path {path!r} is not a remote-access route")
     if proof.get("scope") != scope:
         raise BindingError(
-            f"scope mismatch: proof is {proof.get('scope')!r}, "
-            f"route needs {scope!r}")
+            f"scope mismatch: proof is {proof.get('scope')!r}, route needs {scope!r}"
+        )
     issued, expires = proof.get("issued_at"), proof.get("expires_at")
-    if not isinstance(issued, (int, float)) or \
-            not isinstance(expires, (int, float)):
+    if not isinstance(issued, (int, float)) or not isinstance(expires, (int, float)):
         raise BindingError("proof window must be numeric")
     if expires <= issued:
         raise BindingError("inverted proof window")
@@ -106,8 +111,10 @@ def verify(proof, method, path, query, host, body, now):
     expected = binding_digest(canon)
     presented = proof.get("digest") or ""
     if not hmac.compare_digest(str(presented), expected):
-        raise BindingError("request binding mismatch: proof was issued "
-                           "for a different method/path/query/host/body")
+        raise BindingError(
+            "request binding mismatch: proof was issued "
+            "for a different method/path/query/host/body"
+        )
     return {"scope": scope, "digest": expected, "canonical": canon}
 
 
@@ -130,12 +137,18 @@ def replay_key(proof_id, digest):
 
 
 def _self_check():
-    canon = canonical_request("post", "/v1/runs", "b=2&a=1",
-                              "Example.COM", b"{}")
-    proof = {"version": 2, "scope": "runs", "issued_at": 100,
-             "expires_at": 200, "digest": binding_digest(canon)}
-    assert verify(proof, "POST", "/v1/runs", "a=1&b=2",
-                  "example.com", b"{}", 150)["scope"] == "runs"
+    canon = canonical_request("post", "/v1/runs", "b=2&a=1", "Example.COM", b"{}")
+    proof = {
+        "version": 2,
+        "scope": "runs",
+        "issued_at": 100,
+        "expires_at": 200,
+        "digest": binding_digest(canon),
+    }
+    assert (
+        verify(proof, "POST", "/v1/runs", "a=1&b=2", "example.com", b"{}", 150)["scope"]
+        == "runs"
+    )
     print("remote_proof_v2_binding self-check ok")
 
 

@@ -6,6 +6,7 @@ attribution. Drawing on a final reserve requires named attribution and
 steward approval; unattributed or over-rate burn halts and escalates
 instead of being discovered after the reserve is gone.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -42,8 +43,10 @@ def assess_reserve_burn(
 
 def _self_check() -> None:
     ok = assess_reserve_burn(
-        burn_pp_per_hour=0.5, attributed_to="steward-run-316",
-        reserve_remaining_pp=20.0, steward_approved=True,
+        burn_pp_per_hour=0.5,
+        attributed_to="steward-run-316",
+        reserve_remaining_pp=20.0,
+        steward_approved=True,
     )
     assert ok["status"] == "ready", ok
     print("reserve_burn_guard self-check ok")

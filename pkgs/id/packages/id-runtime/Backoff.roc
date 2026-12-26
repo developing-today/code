@@ -250,6 +250,114 @@ Backoff := {}.{
         }
         { initial: policy.initial, ceiling: policy.ceiling, retries }
     }
+
+    ## Return a copy of `policy` with an updated `initial` delay.
+    with_initial : Policy, U64 -> Policy
+    with_initial = |policy, initial| {
+        initial,
+        ceiling: policy.ceiling,
+        retries: policy.retries,
+    }
+
+    ## Return a copy of `policy` with an updated `ceiling` delay.
+    with_ceiling : Policy, U64 -> Policy
+    with_ceiling = |policy, ceiling| {
+        initial: policy.initial,
+        ceiling,
+        retries: policy.retries,
+    }
+
+    ## Decrease `policy.retries` by `drop`, saturating at zero.
+    sub_retries : Policy, U64 -> Policy
+    sub_retries = |policy, drop| {
+        retries = if drop >= policy.retries { 0 } else { policy.retries - drop }
+        { initial: policy.initial, ceiling: policy.ceiling, retries }
+    }
+
+    ## Retry-count progress in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `policy.retries == 0` or `used >= policy.retries`.
+    progress_permille : Policy, U64 -> U64
+    progress_permille = |policy, used| {
+        if policy.retries == 0 or used >= policy.retries {
+            1000
+        } else if used <= 18446744073709551615 / 1000 {
+            (used * 1000) / policy.retries
+        } else {
+            q = used / (policy.retries / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
+
+    ## True when attempt `used` is within `policy.retries` and its delay has
+    ## reached `policy.ceiling` (including zero-ceiling immediate policies).
+    is_capped : Policy, U64 -> Bool
+    is_capped = |policy, used| match next(policy, used) {
+        Decision.Stop => Bool.False
+        Decision.Wait(delay) => delay >= policy.ceiling
+    }
+
+    ## Combine `next` with `with_full_jitter`, returning `Decision.Stop` once exhausted.
+    next_with_full_jitter : Policy, U64, U64 -> Decision
+    next_with_full_jitter = |policy, used, seed| match next(policy, used) {
+        Decision.Stop => Decision.Stop
+        Decision.Wait(delay) => Decision.Wait(with_full_jitter(delay, seed))
+    }
+
+    ## Combine `next` with `with_equal_jitter`, returning `Decision.Stop` once exhausted.
+    next_with_equal_jitter : Policy, U64, U64 -> Decision
+    next_with_equal_jitter = |policy, used, seed| match next(policy, used) {
+        Decision.Stop => Decision.Stop
+        Decision.Wait(delay) => Decision.Wait(with_equal_jitter(delay, seed))
+    }
+
+    ## Time-weighted retry progress in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `total_wait(policy) == 0` or `elapsed_wait >= total_wait`.
+    wait_progress_permille : Policy, U64 -> U64
+    wait_progress_permille = |policy, used| {
+        total = total_wait(policy)
+        elapsed = elapsed_wait(policy, used)
+        if total == 0 or elapsed >= total {
+            1000
+        } else if elapsed <= 18446744073709551615 / 1000 {
+            (elapsed * 1000) / total
+        } else {
+            q = elapsed / (total / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
+
+    ## Combine `next` with `with_jitter`, returning `Decision.Stop` once exhausted.
+    next_with_jitter : Policy, U64, U64, U64 -> Decision
+    next_with_jitter = |policy, used, seed, max_jitter_pct| match next(policy, used) {
+        Decision.Stop => Decision.Stop
+        Decision.Wait(delay) => Decision.Wait(with_jitter(delay, seed, max_jitter_pct))
+    }
+
+    ## Compute the saturating monotonic deadline `now + with_full_jitter(delay, seed)`
+    ## for attempt `used`, or `Stop` once the policy retry budget is exhausted.
+    next_at_with_full_jitter : Policy, U64, U64, U64 -> [Stop, At(U64)]
+    next_at_with_full_jitter = |policy, used, now, seed| match next(policy, used) {
+        Decision.Stop => Stop
+        Decision.Wait(delay) => {
+            jittered = with_full_jitter(delay, seed)
+            if now > 18446744073709551615 - jittered { At(18446744073709551615) }
+            else { At(now + jittered) }
+        }
+    }
+
+    ## Return the inclusive `[min, max]` range produced by `with_decorrelated_jitter(policy, prev, _)`.
+    decorrelated_jitter_bounds : Policy, U64 -> { min : U64, max : U64 }
+    decorrelated_jitter_bounds = |policy, prev| {
+        if policy.ceiling == 0 {
+            { min: 0, max: 0 }
+        } else {
+            low = if policy.initial > policy.ceiling { policy.ceiling } else { policy.initial }
+            base = if prev < low { low } else { prev }
+            tripled = sat_mul(base, 3)
+            high = if tripled > policy.ceiling { policy.ceiling } else { tripled }
+            { min: low, max: high }
+        }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -468,4 +576,66 @@ expect {
     p2 = Backoff.add_retries({ initial: 5, ceiling: 19, retries: 18446744073709551610 }, 10)
     p1.initial == 5 and p1.ceiling == 19 and p1.retries == 7
         and p2.retries == 18446744073709551615
+}
+
+expect {
+    base = { initial: 5, ceiling: 19, retries: 4 }
+    p_init = Backoff.with_initial(base, 12)
+    p_ceil = Backoff.with_ceiling(base, 40)
+    p_sub = Backoff.sub_retries(base, 2)
+    p_zero = Backoff.sub_retries(base, 99)
+    p_init.initial == 12 and p_init.ceiling == 19 and p_init.retries == 4
+        and p_ceil.initial == 5 and p_ceil.ceiling == 40 and p_ceil.retries == 4
+        and p_sub.retries == 2
+        and p_zero.retries == 0
+}
+expect Backoff.progress_permille(Backoff.none, 0) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 1) == 250
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 10) == 1000
+expect Backoff.progress_permille({ initial: 1, ceiling: 10, retries: 10000000000000000000 }, 5000000000000000000) == 500
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 0)
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 1)
+expect Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 2)
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 4)
+expect Backoff.is_capped({ initial: 5, ceiling: 0, retries: 2 }, 0)
+expect match Backoff.next_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 1, 7) {
+    Decision.Wait(delay) => delay == 7
+    Decision.Stop => Bool.False
+}
+expect match Backoff.next_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 4, 7) {
+    Decision.Stop => Bool.True
+    Decision.Wait(_) => Bool.False
+}
+expect match Backoff.next_with_equal_jitter({ initial: 10, ceiling: 100, retries: 4 }, 1, 0) {
+    Decision.Wait(delay) => delay == 10
+    Decision.Stop => Bool.False
+}
+expect match Backoff.next_with_equal_jitter({ initial: 10, ceiling: 100, retries: 4 }, 1, 10) {
+    Decision.Wait(delay) => delay == 20
+    Decision.Stop => Bool.False
+}
+expect Backoff.wait_progress_permille(Backoff.none, 0) == 1000
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 2) == 283
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000
+expect match Backoff.next_with_jitter({ initial: 100, ceiling: 400, retries: 3 }, 0, 0, 20) {
+    Decision.Wait(delay) => delay == 80
+    Decision.Stop => Bool.False
+}
+expect match Backoff.next_with_jitter({ initial: 100, ceiling: 400, retries: 3 }, 3, 0, 20) {
+    Decision.Stop => Bool.True
+    Decision.Wait(_) => Bool.False
+}
+expect Backoff.next_at_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 1, 100, 7) == At(107)
+expect Backoff.next_at_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 4, 100, 7) == Stop
+expect Backoff.next_at_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 2, 18446744073709551610, 10) == At(18446744073709551615)
+expect {
+    b_zero = Backoff.decorrelated_jitter_bounds({ initial: 5, ceiling: 0, retries: 4 }, 10)
+    b_grow = Backoff.decorrelated_jitter_bounds({ initial: 10, ceiling: 100, retries: 4 }, 10)
+    b_cap = Backoff.decorrelated_jitter_bounds({ initial: 10, ceiling: 100, retries: 4 }, 50)
+    b_zero.min == 0 and b_zero.max == 0
+        and b_grow.min == 10 and b_grow.max == 30
+        and b_cap.min == 10 and b_cap.max == 100
 }

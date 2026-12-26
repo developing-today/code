@@ -55,3 +55,14 @@ Each frame rendered by [`main.roc`](main.roc) prints
 - Refusals: `REFUSED edge of map`, `REFUSED wall`, `REFUSED flooded next turn`, `REFUSED no open valve here`, or `Mission ended. Restart or choose another map.`
 - Progress and completion: `MOVED`, `WAITED`, `SEALED valve`, `EVACUATED both valves sealed`, or `OUT OF TIME`
 - Inspection and history: `ORDERS none` / `ORDERS <csv>`, `HINT try <order>` / `HINT already evacuated` / `HINT no route within remaining turns` / `HINT unavailable`, `CHECKPOINT restored`, `UNDONE`, `Nothing to undo.`, and `BYE bastion-turn`
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).

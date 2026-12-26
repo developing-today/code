@@ -17,7 +17,8 @@ def judge_target(comment_count, is_continuation, umbrella_linked):
     if comment_count >= CEILING and not is_continuation:
         return "ceilinged", (
             "ledger at %d comments; new receipts must go to the "
-            "continuation" % comment_count)
+            "continuation" % comment_count
+        )
     if is_continuation and not umbrella_linked:
         return "unlinked", "continuation ledger not linked from umbrella"
     if is_continuation and comment_count >= CEILING:
@@ -28,13 +29,15 @@ def judge_target(comment_count, is_continuation, umbrella_linked):
 def reconcile(packet_prs, original_receipts, continuation_receipts):
     findings = []
     seen = {}
-    for source, receipts in (("original", original_receipts),
-                             ("continuation", continuation_receipts)):
+    for source, receipts in (
+        ("original", original_receipts),
+        ("continuation", continuation_receipts),
+    ):
         for pr in receipts:
             if pr in seen:
                 findings.append(
-                    "duplicate receipt PR #%d (%s and %s)"
-                    % (pr, seen[pr], source))
+                    "duplicate receipt PR #%d (%s and %s)" % (pr, seen[pr], source)
+                )
             seen[pr] = source
     for pr in packet_prs:
         if pr not in seen:
@@ -51,7 +54,8 @@ def judge_resume(next_packet_pr, readback_pr, target_is_continuation):
     if readback_pr != next_packet_pr:
         return "wrong-packet", (
             "resume at PR #%r, expected exact next packet #%r"
-            % (readback_pr, next_packet_pr))
+            % (readback_pr, next_packet_pr)
+        )
     return "ok", ""
 
 

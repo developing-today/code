@@ -7,6 +7,7 @@ announcement alone can never supersede newer accepted metadata:
 versions only move forward, and moving the target digest backward
 requires a fresh decision whose version exceeds the accepted one.
 """
+
 from dataclasses import dataclass
 
 
@@ -27,18 +28,26 @@ class Channel:
     required_roles: tuple = ("targets",)
     threshold: int = 1
     known_digests: frozenset = frozenset()  # previously verified digests
-    previously_accepted: frozenset = frozenset()  # digests once accepted (rollback targets)
+    previously_accepted: frozenset = (
+        frozenset()
+    )  # digests once accepted (rollback targets)
     compatible_checkpoints: frozenset = frozenset()
 
     def evaluate(self, ann):
         """Return (accepted: bool, reason: str). Never mutates on refusal."""
         if ann.version <= self.accepted_version:
-            return False, "stale-version: old announcement cannot supersede newer metadata"
+            return (
+                False,
+                "stale-version: old announcement cannot supersede newer metadata",
+            )
         signers = [r for r in ann.signed_by if r in self.required_roles]
         if len(set(signers)) < self.threshold:
             return False, "insufficient-signatures"
-        is_rollback = bool(self.accepted_digest) and ann.digest != self.accepted_digest \
+        is_rollback = (
+            bool(self.accepted_digest)
+            and ann.digest != self.accepted_digest
             and ann.digest in self.previously_accepted
+        )
         if is_rollback:
             if ann.rollback_of != self.accepted_version:
                 return False, "rollback must name the accepted version it supersedes"
@@ -53,10 +62,14 @@ class Channel:
 
 
 def _self_check():
-    ch = Channel(accepted_version=5, accepted_digest="new", accepted_checkpoint="cp5",
-                 known_digests=frozenset({"new", "old"}),
-                 previously_accepted=frozenset({"new", "old"}),
-                 compatible_checkpoints=frozenset({"cp4"}))
+    ch = Channel(
+        accepted_version=5,
+        accepted_digest="new",
+        accepted_checkpoint="cp5",
+        known_digests=frozenset({"new", "old"}),
+        previously_accepted=frozenset({"new", "old"}),
+        compatible_checkpoints=frozenset({"cp4"}),
+    )
     ok, _ = ch.evaluate(Announcement(4, "old", "cp4", ("targets",)))
     assert not ok and ch.accepted_version == 5
     ok, why = ch.evaluate(Announcement(6, "old", "cp4", ("targets",), rollback_of=5))

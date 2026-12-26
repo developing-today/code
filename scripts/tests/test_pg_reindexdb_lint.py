@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pg_reindexdb_lint as lint
 
@@ -23,24 +21,18 @@ class ReindexdbLintTest(unittest.TestCase):
         for jobs in ("100", "101"):
             args = ["--all", "--concurrently", "--jobs=" + jobs]
             findings = lint.validate_reindexdb_args(args, 100)
-            self.assertTrue(
-                any("below" in f for f in findings), jobs
-            )
+            self.assertTrue(any("below" in f for f in findings), jobs)
 
     def test_jobs_without_declared_bound_rejected(self):
         findings = lint.validate_reindexdb_args(GOOD)
         self.assertTrue(any("max_connections" in f for f in findings))
 
     def test_jobs_with_system_rejected(self):
-        findings = lint.validate_reindexdb_args(
-            ["--system", "--jobs=2"], 100
-        )
+        findings = lint.validate_reindexdb_args(["--system", "--jobs=2"], 100)
         self.assertTrue(any("--system" in f for f in findings))
 
     def test_system_with_concurrently_rejected(self):
-        findings = lint.validate_reindexdb_args(
-            ["--system", "--concurrently"], 100
-        )
+        findings = lint.validate_reindexdb_args(["--system", "--concurrently"], 100)
         self.assertTrue(any("system catalogs" in f for f in findings))
 
     def test_password_prompt_and_bad_jobs_rejected(self):

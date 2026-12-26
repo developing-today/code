@@ -15,7 +15,11 @@ const core=['rally','driftline','aurora-reach','sky-courier','asteroids','comet-
 const favorites=['pacifism','space-invaders','orbit','cloud-cobbler','copper-current',
   'river-crossing','tunnel-digger','chomper-maze','chess','bricks','cave-copter','dockyard-dash',
   'territory','checkers','battleship',
-  'artillery-wind','brass-darts','crank-castle','burrow-bell','connect-four']
+  'artillery-wind','brass-darts','crank-castle','burrow-bell','connect-four',
+  'tetromino-well','missile-command','street-brawler','gauntlet-crawl','horde-survival',
+  'joust-flap','pinball-table','twinstick-arena','vector-tank','chain-blobs','orb-merge',
+  'stix-slice','arc-sling','deck-delver','bloodline-ascent','diplomacy-at-dawn',
+  'riichi-mahjong','vaultbreak','ghost-armada']
 const knownGames=new Set([...core,...favorites,'backgammon','bridge','domino-topple','freecell'])
 const pinned=new Set(core)
 const byId=(a,b)=>a<b?-1:a>b?1:0
@@ -32,7 +36,7 @@ export function richnessScore(game) {
   const prog=game?.hasProgression===true?10:0
   const graph=game?.graphIntegrated===true?8:0
   const quality=Number.isFinite(Number(game?.qualityScore))?Math.max(0,Math.min(50,Math.round(Number(game.qualityScore)/2))):0
-  const tier=game?.qualityTier==='featured'?40:0
+  const tier=game?.qualityTier==='featured'?40:game?.qualityTier==='arcade'?20:0
   return {kind:meta.kind,base,verified,playable,featured,healthy,replay,prog,graph,quality,tier,total:base+verified+playable+featured+healthy+replay+prog+graph+quality+tier}
 }
 
@@ -119,10 +123,10 @@ function cabinetGame(item) {
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
   if(item.id==='rally') return {id:'rally',title:'Rally'}
   if(typeof item.launch!=='string'||item.launch.length>2048||
-     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(item.launch)||
+     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(item.launch)||
      /[\\\x00-\x1f\x7f]/.test(item.launch)) return null
   const route=new URL(item.launch,'https://hotel.invalid')
-  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(route.pathname)) return null
+  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(route.pathname)) return null
   // All four races share a single page. Missing, duplicate or mismatched
   // game selectors would silently load the default course instead.
   if(raceIds.includes(item.id)||route.pathname.startsWith('/try/live/races/')) {
@@ -165,7 +169,7 @@ export function selectGames(catalog,order,featured=[]) {
     for(const id of order.slice(0,shortlist)) if(valid(id)) use(id)
   }
   for(const id of favorites) use(id)
-  const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='featured'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
+  const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='featured'||g?.qualityTier==='arcade'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
   if((Array.isArray(order)&&order.length)||hasEnriched) {
     const remaining=[...available.entries()].map(([id,game],idx)=>({
       id,

@@ -6,6 +6,7 @@ replacement has run one full old period with every item the old job
 would have noticed present in the event log and drained. Keep /
 keep-as-backstop / to-C3 rows are not changed by a conversion slice.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,23 +33,22 @@ def cycle_check(conversion: Conversion) -> list[str]:
         return [f"unknown disposition {conversion.disposition!r}"]
     if conversion.disposition in _UNTOUCHED:
         return findings  # not this slice's rows to change
-    if conversion.disposition == "retire" and \
-            conversion.inert_config_proven_empty:
+    if conversion.disposition == "retire" and conversion.inert_config_proven_empty:
         return findings  # inert sweep: empty config is the proof
     if conversion.replacement_ran_hours < conversion.old_period_hours:
         findings.append("replacement has not run one full old period")
     missed = conversion.items_old_would_notice - conversion.items_in_event_log
     if missed:
         findings.append(f"items missing from event log: {sorted(missed)}")
-    undrained = (conversion.items_old_would_notice
-                 & conversion.items_in_event_log) - conversion.items_drained
+    undrained = (
+        conversion.items_old_would_notice & conversion.items_in_event_log
+    ) - conversion.items_drained
     if undrained:
         findings.append(f"items logged but not drained: {sorted(undrained)}")
     return findings
 
 
-def plan(conversions: list[Conversion],
-         in_flight: str | None) -> list[str]:
+def plan(conversions: list[Conversion], in_flight: str | None) -> list[str]:
     """One conversion at a time; every out-of-repo job dispositioned."""
     findings: list[str] = []
     active = [c for c in conversions if c.disposition in {"convert", "retire"}]

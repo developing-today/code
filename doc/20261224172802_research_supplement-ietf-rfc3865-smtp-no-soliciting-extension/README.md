@@ -4,8 +4,8 @@
 - **Track / Cells**: Track E (`E847-E849`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - C. Malamud, *A No Soliciting Simple Mail Transfer Protocol (SMTP) Service Extension*, IETF Proposed Standard, September 2004 (DOI: `10.17487/RFC3865`): https://www.rfc-editor.org/info/rfc3865/
-  - Related companion: RFC 4095 (*Attaching Meaning to Solicitation Class Keywords*, May 2005): https://www.rfc-editor.org/info/rfc4095/
+  - C. Malamud, _A No Soliciting Simple Mail Transfer Protocol (SMTP) Service Extension_, IETF Proposed Standard, September 2004 (DOI: `10.17487/RFC3865`): https://www.rfc-editor.org/info/rfc3865/
+  - Related companion: RFC 4095 (_Attaching Meaning to Solicitation Class Keywords_, May 2005): https://www.rfc-editor.org/info/rfc4095/
 
 ## Overview
 

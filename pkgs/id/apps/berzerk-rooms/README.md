@@ -10,12 +10,12 @@ Every robot you get rid of earns 50 points, leaving a room with no robots left a
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `berzerk-rooms` (web adapter route `/berzerk-rooms`):
+`app.toml` declares the runtime contract for `berzerk-rooms` (`id = "berzerk-rooms"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/berzerk-rooms"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
-- **WebAssembly bundle:** `web/berzerk-rooms-web.wasm`
+- **WebAssembly bundle:** `wasm_bundle = "web/berzerk-rooms-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (26 inline `expect` checks in `game/Game.roc`).
 
 Build each target from `pkgs/id` using `bash apps/berzerk-rooms/program/build.sh`, `bash apps/berzerk-rooms/web/build.sh`, and `bash apps/berzerk-rooms/stdio/build.sh`.

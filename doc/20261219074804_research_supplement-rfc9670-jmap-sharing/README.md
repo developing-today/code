@@ -25,3 +25,4 @@ Specifications adopting RFC 9670 define three standard sharing properties on sha
 - `isSubscribed` (`Boolean`): Whether the user subscribes to display/sync the shared resource.
 - A rights/share map keyed by `Principal` ID (where the owning `Principal` of the Account `MUST NOT` appear in the map because owner rights are implicit).
 - Server-side mutation rules follow RFC 8620 Section 5.3: servers may normalize properties on `/set` (returning changed values) or reject invalid updates with `invalidProperties` `SetError`.
+- Primary Source: Neil Jenkins, Ed., _JSON Meta Application Protocol (JMAP) Sharing_, IETF RFC 9670 (Proposed Standard, November 2024).

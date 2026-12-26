@@ -144,7 +144,7 @@ impl GalleryPkarrPointer {
                 "v" => {
                     if seen_version {
                         return Err(BundleError::Manifest(
-                            "pkarr pointer carries duplicate field 'v'".to_owned(),
+                            "pkarr pointer carries duplicate 'v' field".to_owned(),
                         ));
                     }
                     if value != POINTER_ENCODING_VERSION.to_string() {
@@ -157,7 +157,7 @@ impl GalleryPkarrPointer {
                 "author" => {
                     if author.is_some() {
                         return Err(BundleError::Manifest(
-                            "pkarr pointer carries duplicate field 'author'".to_owned(),
+                            "pkarr pointer carries duplicate 'author' field".to_owned(),
                         ));
                     }
                     author = Some(value.to_owned());
@@ -165,7 +165,12 @@ impl GalleryPkarrPointer {
                 "name" => {
                     if name.is_some() {
                         return Err(BundleError::Manifest(
-                            "pkarr pointer carries duplicate field 'name'".to_owned(),
+                            "pkarr pointer carries duplicate 'name' field".to_owned(),
+                        ));
+                    }
+                    if value.contains('=') {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer 'name' carries a TXT separator ('=')".to_owned(),
                         ));
                     }
                     name = Some(value.to_owned());
@@ -173,7 +178,7 @@ impl GalleryPkarrPointer {
                 "version" => {
                     if version.is_some() {
                         return Err(BundleError::Manifest(
-                            "pkarr pointer carries duplicate field 'version'".to_owned(),
+                            "pkarr pointer carries duplicate 'version' field".to_owned(),
                         ));
                     }
                     version = Some(value.parse::<u64>().map_err(|_| {
@@ -183,7 +188,7 @@ impl GalleryPkarrPointer {
                 "hash" => {
                     if hash.is_some() {
                         return Err(BundleError::Manifest(
-                            "pkarr pointer carries duplicate field 'hash'".to_owned(),
+                            "pkarr pointer carries duplicate 'hash' field".to_owned(),
                         ));
                     }
                     hash = Some(value.to_owned());
@@ -753,99 +758,106 @@ mod tests {
         assert!(error.contains("the fetched bundle is"), "{error}");
     }
 
-    proptest! {
-        #[test]
-        fn prop_pointer_encode_decode_round_trips(
-            seed in any::<[u8; 32]>(),
-            name in "[a-zA-Z0-9._-]{1,64}",
-            version in any::<u64>(),
-            hash_bytes in any::<[u8; 32]>(),
-        ) {
-            let key = SigningKey::from_bytes(&seed);
-            let pointer = GalleryPkarrPointer {
-                author: crate::world_session::encode_hex(key.verifying_key().as_bytes()),
-                name,
-                version,
-                content_hash: crate::world_session::encode_hex(&hash_bytes),
-            };
-            let encoded = pointer.encode().unwrap();
-            prop_assert!(encoded.len() <= PKARR_MAX_PACKET_BYTES);
-            let decoded = GalleryPkarrPointer::decode(&encoded).unwrap();
-            prop_assert_eq!(decoded, pointer);
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn safe_name_strategy() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9._:/ -]{1,64}"
         }
 
-        #[test]
-        fn prop_encode_rejects_txt_separators_in_name(
-            prefix in "[a-z0-9]{0,16}",
-            sep in prop_oneof![Just(';'), Just('=')],
-            suffix in "[a-z0-9]{0,16}",
-        ) {
-            let mut pointer = sample_pointer();
-            pointer.name = format!("{prefix}{sep}{suffix}");
-            prop_assert!(pointer.encode().is_err());
-        }
-
-        #[test]
-        fn prop_decode_rejects_duplicate_fields_and_oversized_txt(
-            name in "[a-z0-9-]{1,24}",
-            version in any::<u64>(),
-            hash_bytes in any::<[u8; 32]>(),
-            extra_len in 1_usize..=128,
-        ) {
-            let pointer = GalleryPkarrPointer {
-                author: author_hex(),
-                name,
-                version,
-                content_hash: crate::world_session::encode_hex(&hash_bytes),
-            };
-            let encoded = pointer.encode().unwrap();
-
-            for dup in [
-                format!("{encoded};v=1"),
-                format!("{encoded};author={}", pointer.author),
-                format!("{encoded};name={}", pointer.name),
-                format!("{encoded};version={}", pointer.version),
-                format!("{encoded};hash={}", pointer.content_hash),
-            ] {
-                prop_assert!(GalleryPkarrPointer::decode(&dup).is_err());
+        proptest! {
+            #[test]
+            fn pointer_encode_decode_round_trips_within_budget(
+                key_seed in any::<[u8; 32]>(),
+                hash_bytes in any::<[u8; 32]>(),
+                name in safe_name_strategy(),
+                version in any::<u64>(),
+            ) {
+                let key = SigningKey::from_bytes(&key_seed);
+                let pointer = GalleryPkarrPointer {
+                    author: crate::world_session::encode_hex(key.verifying_key().as_bytes()),
+                    name,
+                    version,
+                    content_hash: crate::world_session::encode_hex(&hash_bytes),
+                };
+                let encoded = pointer.encode().unwrap();
+                prop_assert!(encoded.len() <= PKARR_MAX_PACKET_BYTES);
+                let decoded = GalleryPkarrPointer::decode(&encoded).unwrap();
+                prop_assert_eq!(decoded, pointer);
             }
 
-            let oversized = format!(
-                "{encoded}{}",
-                "x".repeat(PKARR_MAX_PACKET_BYTES.saturating_add(extra_len))
-            );
-            prop_assert!(GalleryPkarrPointer::decode(&oversized).is_err());
-        }
+            #[test]
+            fn decode_rejects_duplicate_fields_and_equals_in_name(
+                key_seed in any::<[u8; 32]>(),
+                hash_bytes in any::<[u8; 32]>(),
+                prefix in "[a-zA-Z0-9_-]{1,16}",
+                suffix in "[a-zA-Z0-9_-]{1,16}",
+                version in any::<u64>(),
+                dup_kind in 0u8..5u8,
+            ) {
+                let key = SigningKey::from_bytes(&key_seed);
+                let author = crate::world_session::encode_hex(key.verifying_key().as_bytes());
+                let content_hash = crate::world_session::encode_hex(&hash_bytes);
+                let pointer = GalleryPkarrPointer {
+                    author: author.clone(),
+                    name: prefix.clone(),
+                    version,
+                    content_hash: content_hash.clone(),
+                };
+                let encoded = pointer.encode().unwrap();
 
-        #[test]
-        fn prop_decode_never_panics_and_sign_resolve_round_trips(
-            raw in r"\PC{0,256}",
-            seed in any::<[u8; 32]>(),
-            timestamp_us in any::<u64>(),
-            name in "[a-z0-9-]{1,24}",
-            version in any::<u64>(),
-            hash_bytes in any::<[u8; 32]>(),
-        ) {
-            let _ = GalleryPkarrPointer::decode(&raw);
+                let extra = match dup_kind {
+                    0 => ";v=1".to_owned(),
+                    1 => format!(";author={author}"),
+                    2 => format!(";name={suffix}"),
+                    3 => format!(";version={version}"),
+                    _ => format!(";hash={content_hash}"),
+                };
+                let appended = format!("{}{}", encoded, extra);
+                prop_assert!(GalleryPkarrPointer::decode(&appended).is_err());
 
-            let key = SigningKey::from_bytes(&seed);
-            let pub_bytes = key.verifying_key().to_bytes();
-            let pointer = GalleryPkarrPointer {
-                author: crate::world_session::encode_hex(&pub_bytes),
-                name,
-                version,
-                content_hash: crate::world_session::encode_hex(&hash_bytes),
-            };
+                let bad_name_txt = format!(
+                    "v=1;author={author};name={prefix}={suffix};version={version};hash={content_hash}"
+                );
+                prop_assert!(GalleryPkarrPointer::decode(&bad_name_txt).is_err());
+            }
 
-            let item = sign_pointers(&key, std::slice::from_ref(&pointer), timestamp_us).unwrap();
-            let mut payload = item.to_relay_payload();
-            let (resolved_ts, resolved_ptrs) = resolve_pointers(&pub_bytes, &payload).unwrap();
-            prop_assert_eq!(resolved_ts, timestamp_us);
-            prop_assert_eq!(resolved_ptrs, vec![pointer]);
+            #[test]
+            fn decode_rejects_oversized_txt_above_packet_budget(
+                extra_len in 1usize..=256,
+            ) {
+                let oversized = "a".repeat(PKARR_MAX_PACKET_BYTES + extra_len);
+                prop_assert!(GalleryPkarrPointer::decode(&oversized).is_err());
+            }
 
-            if let Some(last) = payload.last_mut() {
-                *last ^= 0x01;
-                prop_assert!(resolve_pointers(&pub_bytes, &payload).is_err());
+            #[test]
+            fn sign_and_resolve_round_trips_and_rejects_single_byte_tamper(
+                key_seed in any::<[u8; 32]>(),
+                hash_bytes in any::<[u8; 32]>(),
+                name in safe_name_strategy(),
+                version in any::<u64>(),
+                timestamp_us in any::<u64>(),
+                flip_pos in any::<usize>(),
+            ) {
+                let key = SigningKey::from_bytes(&key_seed);
+                let pointer = GalleryPkarrPointer {
+                    author: crate::world_session::encode_hex(key.verifying_key().as_bytes()),
+                    name,
+                    version,
+                    content_hash: crate::world_session::encode_hex(&hash_bytes),
+                };
+                let item = sign_pointers(&key, std::slice::from_ref(&pointer), timestamp_us).unwrap();
+                let payload = item.to_relay_payload();
+                let pubkey = key.verifying_key().to_bytes();
+                let (resolved_ts, resolved_ptrs) = resolve_pointers(&pubkey, &payload).unwrap();
+                prop_assert_eq!(resolved_ts, timestamp_us);
+                prop_assert_eq!(resolved_ptrs, vec![pointer]);
+
+                let mut tampered = payload;
+                let idx = flip_pos % tampered.len();
+                tampered[idx] ^= 0x01;
+                prop_assert!(resolve_pointers(&pubkey, &tampered).is_err());
             }
         }
     }

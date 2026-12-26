@@ -10,16 +10,23 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::discovery_resolver::{Layer, Offer, Outcome, arbitrate};
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, sign_envelope,
 };
 use proptest::prelude::*;
 
-fn signed_for_world(key: &SigningKey, seq: u64, issued_at: u64, expires_at: u64) -> SignedAnnouncement {
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
+fn signed_for_world(
+    key: &SigningKey,
+    seq: u64,
+    issued_at: u64,
+    expires_at: u64,
+) -> Result<SignedAnnouncement, TestCaseError> {
     let world_id = key.verifying_key().to_bytes();
     let ann = Announcement {
         world_id,
@@ -37,7 +44,7 @@ fn signed_for_world(key: &SigningKey, seq: u64, issued_at: u64, expires_at: u64)
         seq,
         facts_hash: None,
     };
-    SignedAnnouncement::sign(key, ann).expect("valid announcement must sign")
+    SignedAnnouncement::sign(key, ann).map_err(failed("valid announcement must sign"))
 }
 
 proptest! {
@@ -64,12 +71,12 @@ proptest! {
         let now = 50_000_u64;
 
         let offers = vec![
-            (Layer::Registry(reg_key), Offer::Announcement(signed_for_world(&key, reg_seq, 40_000, 80_000))),
-            (Layer::Pkarr, Offer::Announcement(signed_for_world(&key, pkarr_seq, 40_000, 80_000))),
-            (Layer::Invite, Offer::Announcement(signed_for_world(&key, invite_seq, 40_000, 80_000))),
+            (Layer::Registry(reg_key), Offer::Announcement(signed_for_world(&key, reg_seq, 40_000, 80_000)?)),
+            (Layer::Pkarr, Offer::Announcement(signed_for_world(&key, pkarr_seq, 40_000, 80_000)?)),
+            (Layer::Invite, Offer::Announcement(signed_for_world(&key, invite_seq, 40_000, 80_000)?)),
         ];
 
-        let res = arbitrate(&world_id, offers, now).expect("valid offers must resolve");
+        let res = arbitrate(&world_id, offers, now).map_err(failed("valid offers must resolve"))?;
         let max_seq = invite_seq.max(pkarr_seq).max(reg_seq);
         prop_assert_eq!(res.announcement.announcement.seq, max_seq);
 
@@ -98,7 +105,7 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&key_bytes);
         let world_id = key.verifying_key().to_bytes();
-        let expired = signed_for_world(&key, seq, 1_000, 2_000);
+        let expired = signed_for_world(&key, seq, 1_000, 2_000)?;
         let offers = vec![
             (Layer::Invite, Offer::Announcement(expired)),
             (Layer::Pkarr, Offer::Absent),
@@ -167,18 +174,18 @@ proptest! {
         // Stale and FutureSkew fail closed and classify as freshness errors.
         let stale_err = gate
             .admit(path, &env, now.saturating_add(121))
-            .expect_err("stale envelope must be rejected");
+            .err().ok_or_else(|| TestCaseError::fail("stale envelope must be rejected"))?;
         prop_assert_eq!(stale_err.clone(), RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
 
         let future_err = gate
             .admit(path, &env, now.saturating_sub(31))
-            .expect_err("future-skewed envelope must be rejected");
+            .err().ok_or_else(|| TestCaseError::fail("future-skewed envelope must be rejected"))?;
         prop_assert_eq!(future_err.clone(), RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
 
         // First valid presentation is admitted regardless of IngressPath.
-        let adm = gate.admit(path, &env, now).expect("valid signed envelope must be admitted");
+        let adm = gate.admit(path, &env, now).map_err(failed("valid signed envelope must be admitted"))?;
         prop_assert_eq!(adm.signer, "alice");
         prop_assert_eq!(adm.scope, "world.alpha");
         prop_assert_eq!(adm.event_id, event_id);
@@ -190,7 +197,7 @@ proptest! {
         // Second presentation on any path is rejected as Replay.
         let replay_err = gate
             .admit(IngressPath::ALL[(path_idx + 1) % 5], &env, now)
-            .expect_err("duplicate event_id must be rejected as Replay");
+            .err().ok_or_else(|| TestCaseError::fail("duplicate event_id must be rejected as Replay"))?;
         prop_assert!(replay_err.is_replay());
     }
 }

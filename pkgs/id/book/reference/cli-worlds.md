@@ -697,3 +697,22 @@ $ id world list 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
 Failures: an unreachable host fails the command, exit `1`.
+
+## `lookup`
+
+Fetches a world's signed announcement from pkarr relays by its world ID, verifies the signature, and prints it as JSON (`#10706`). Pairs with `id world announce` (covered in [World commands: administering and verifying](cli-worlds-admin.md)).
+
+```
+id world lookup <WORLD_ID> [--relay <URL>...]
+```
+
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `<WORLD_ID>` | 64 hex characters | required positional | The world ID to look up on pkarr relays. |
+| `--relay` | URL | developing-today default relay | A pkarr relay base URL; repeatable. |
+
+```
+$ id world lookup 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+Failures: a malformed world ID, an unreachable relay, a missing announcement, or a failed signature verification exits `1`.

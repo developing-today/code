@@ -8,6 +8,7 @@ replicas, and caches leaving only trace-safe tombstones. On any failure the
 source stays unavailable to ordinary search — never a fallback to internal
 exposure, never silent deletion.
 """
+
 from __future__ import annotations
 
 
@@ -26,7 +27,9 @@ def check_plan(plan: dict) -> list[str]:
     if not plan.get("mapping_checksums"):
         findings.append("source-to-destination mapping must carry checksums")
     if not plan.get("destination_verified_before_visibility"):
-        findings.append("verify secret-tier destination content and vectors before visibility switch")
+        findings.append(
+            "verify secret-tier destination content and vectors before visibility switch"
+        )
     if not plan.get("local_secret_embedder"):
         findings.append("secret-tier vectors must use the local secret embedder path")
     for surface in ("internal_search", "replicas", "caches"):
@@ -37,7 +40,9 @@ def check_plan(plan: dict) -> list[str]:
     if plan.get("fallback_to_internal_exposure"):
         findings.append("failed migration must never fall back to internal exposure")
     if plan.get("silent_deletion"):
-        findings.append("failed migration must never silently delete; report unresolved")
+        findings.append(
+            "failed migration must never silently delete; report unresolved"
+        )
     if not plan.get("source_unavailable_on_failure"):
         findings.append("on failure the source stays unavailable to ordinary search")
     if not plan.get("post_run_absence_proven"):
@@ -49,12 +54,19 @@ def check_plan(plan: dict) -> list[str]:
 
 def _self_check() -> None:
     good = {
-        "chunks_inventoried": 638, "chunks_mapped": 638, "dry_run_first": True,
-        "mapping_checksums": True, "destination_verified_before_visibility": True,
-        "local_secret_embedder": True, "purged_internal_search": True,
-        "purged_replicas": True, "purged_caches": True,
-        "trace_safe_tombstones_only": True, "source_unavailable_on_failure": True,
-        "post_run_absence_proven": True, "resume_and_audit_tests": True,
+        "chunks_inventoried": 638,
+        "chunks_mapped": 638,
+        "dry_run_first": True,
+        "mapping_checksums": True,
+        "destination_verified_before_visibility": True,
+        "local_secret_embedder": True,
+        "purged_internal_search": True,
+        "purged_replicas": True,
+        "purged_caches": True,
+        "trace_safe_tombstones_only": True,
+        "source_unavailable_on_failure": True,
+        "post_run_absence_proven": True,
+        "resume_and_audit_tests": True,
     }
     assert check_plan(good) == [], check_plan(good)
     print("secret_chunk_remediation_guard self-check ok")

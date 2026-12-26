@@ -6,6 +6,7 @@ Pure core: per-kind queues drain on count OR age thresholds
 cron triage classifies every heavy job keep/convert/retire with a
 named reason, and a drain report never invents a quota forecast.
 """
+
 from __future__ import annotations
 
 KINDS = frozenset({"new-issue", "open-pr", "ci-failure", "mention"})
@@ -19,8 +20,7 @@ class DrainError(ValueError):
 
 
 def _pos_int(value, name, lo, hi):
-    if not isinstance(value, int) or isinstance(value, bool) \
-            or not lo <= value <= hi:
+    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
         raise DrainError(f"{name} must be an int in {lo}..{hi}")
     return value
 
@@ -30,11 +30,10 @@ def thresholds(kind, count=None, age_min=None):
         raise DrainError(f"unknown queue kind {kind!r}")
     return {
         "kind": kind,
-        "count": _pos_int(DEFAULT_COUNT if count is None else count,
-                          "count", 1, 1000),
+        "count": _pos_int(DEFAULT_COUNT if count is None else count, "count", 1, 1000),
         "age_min": _pos_int(
-            DEFAULT_AGE_MIN if age_min is None else age_min,
-            "age_min", 1, 1440),
+            DEFAULT_AGE_MIN if age_min is None else age_min, "age_min", 1, 1440
+        ),
     }
 
 
@@ -56,29 +55,40 @@ def dedupe_items(kind, items):
     return out
 
 
-def drain_decision(kind, items, oldest_age_min,
-                   count=None, age_min=None):
+def drain_decision(kind, items, oldest_age_min, count=None, age_min=None):
     t = thresholds(kind, count, age_min)
     unique = dedupe_items(kind, items)
-    if not isinstance(oldest_age_min, (int, float)) \
-            or isinstance(oldest_age_min, bool) \
-            or oldest_age_min < 0:
+    if (
+        not isinstance(oldest_age_min, (int, float))
+        or isinstance(oldest_age_min, bool)
+        or oldest_age_min < 0
+    ):
         raise DrainError("oldest_age_min must be non-negative")
     if not unique:
-        return {"drain": False, "reason": "queue empty",
-                "items": 0, "kind": kind}
+        return {"drain": False, "reason": "queue empty", "items": 0, "kind": kind}
     if len(unique) >= t["count"]:
-        return {"drain": True, "reason": "count threshold",
-                "items": len(unique), "kind": kind}
+        return {
+            "drain": True,
+            "reason": "count threshold",
+            "items": len(unique),
+            "kind": kind,
+        }
     if oldest_age_min >= t["age_min"]:
-        return {"drain": True, "reason": "age threshold",
-                "items": len(unique), "kind": kind}
-    return {"drain": False, "reason": "below both thresholds",
-            "items": len(unique), "kind": kind}
+        return {
+            "drain": True,
+            "reason": "age threshold",
+            "items": len(unique),
+            "kind": kind,
+        }
+    return {
+        "drain": False,
+        "reason": "below both thresholds",
+        "items": len(unique),
+        "kind": kind,
+    }
 
 
-def drain_plan(kind, items, oldest_age_min, quota_forecast=None,
-               **kw):
+def drain_plan(kind, items, oldest_age_min, quota_forecast=None, **kw):
     """A drain triages, ensures a queue task minds each item, and
     reports quota; a missing forecast is a named finding, never a
     fabricated number."""
@@ -89,8 +99,12 @@ def drain_plan(kind, items, oldest_age_min, quota_forecast=None,
     findings = []
     if quota_forecast is None:
         findings.append("quota-forecast-missing")
-    return {**decision, "actions": actions, "findings": findings,
-            "quota_forecast": quota_forecast}
+    return {
+        **decision,
+        "actions": actions,
+        "findings": findings,
+        "quota_forecast": quota_forecast,
+    }
 
 
 def classify_cron(name, classification, reason=None, hook=None):
@@ -99,13 +113,14 @@ def classify_cron(name, classification, reason=None, hook=None):
     if classification not in CRON_CLASSES:
         raise DrainError(f"unknown cron class {classification!r}")
     if classification == "keep-as-check" and not (
-            isinstance(reason, str) and reason.strip()):
+        isinstance(reason, str) and reason.strip()
+    ):
         raise DrainError("a surviving cron is named with its reason")
     if classification == "convert-to-hook" and not (
-            isinstance(hook, str) and hook.strip()):
+        isinstance(hook, str) and hook.strip()
+    ):
         raise DrainError("convert-to-hook names the hook")
-    return {"name": name, "class": classification,
-            "reason": reason, "hook": hook}
+    return {"name": name, "class": classification, "reason": reason, "hook": hook}
 
 
 def cron_triage(jobs):
@@ -113,14 +128,18 @@ def cron_triage(jobs):
     double-classified job is a finding, not silently kept."""
     names = [j.get("name") for j in jobs]
     dupes = sorted({n for n in names if names.count(n) > 1})
-    classified = [classify_cron(j["name"], j.get("class"),
-                                 j.get("reason"), j.get("hook"))
-                  for j in jobs if j.get("class")]
-    unclassified = sorted(j["name"] for j in jobs
-                          if not j.get("class"))
-    return {"classified": classified,
-            "unclassified": unclassified, "duplicates": dupes,
-            "complete": not unclassified and not dupes}
+    classified = [
+        classify_cron(j["name"], j.get("class"), j.get("reason"), j.get("hook"))
+        for j in jobs
+        if j.get("class")
+    ]
+    unclassified = sorted(j["name"] for j in jobs if not j.get("class"))
+    return {
+        "classified": classified,
+        "unclassified": unclassified,
+        "duplicates": dupes,
+        "complete": not unclassified and not dupes,
+    }
 
 
 def _self_check():
@@ -128,8 +147,7 @@ def _self_check():
     assert drain_decision("new-issue", items, 0)["drain"]
     assert drain_decision("mention", [{"id": "a"}], 15)["drain"]
     assert not drain_decision("mention", [{"id": "a"}], 14)["drain"]
-    assert dedupe_items("open-pr",
-                        [{"id": "1"}, {"id": "1"}]) == [{"id": "1"}]
+    assert dedupe_items("open-pr", [{"id": "1"}, {"id": "1"}]) == [{"id": "1"}]
     plan = drain_plan("ci-failure", items, 0)
     assert plan["findings"] == ["quota-forecast-missing"]
     print("event_pipeline_drain_policy self-check ok")

@@ -8,6 +8,7 @@ request is denied (never silently rerouted to a nearer store), an
 unknown jurisdiction fails closed, and one user's store is never
 selected for another user.  Wiring into pkgs/id stays with #5523.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,9 +27,7 @@ class Store:
             raise ValueError(f"{self.store_id}: jurisdiction must be a clean code")
 
 
-def select(
-    stores: list[Store], *, user_id: str, jurisdiction: str | None
-) -> dict:
+def select(stores: list[Store], *, user_id: str, jurisdiction: str | None) -> dict:
     """Return the selection verdict for one hosted-store request."""
     if not jurisdiction:
         # Unknown jurisdiction fails closed; it is not a wildcard.
@@ -38,8 +37,11 @@ def select(
         return {"decision": "deny", "reason": "no-store-for-user", "store_id": None}
     exact = [s for s in mine if s.jurisdiction == jurisdiction]
     if len(exact) == 1:
-        return {"decision": "allow", "reason": "exact-jurisdiction",
-                "store_id": exact[0].store_id}
+        return {
+            "decision": "allow",
+            "reason": "exact-jurisdiction",
+            "store_id": exact[0].store_id,
+        }
     if len(exact) > 1:
         # Ambiguity is a data bug, not a coin flip.
         return {"decision": "deny", "reason": "ambiguous-stores", "store_id": None}

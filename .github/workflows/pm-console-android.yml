@@ -65,6 +65,10 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.PM_CONSOLE_ANDROID_KEYSTORE_B64 }}
           PM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PM_CONSOLE_ANDROID_KEYSTORE_PASSWORD }}
+          # Unified search's caller token for the search door (#30919):
+          # baked into the app at build time; it is the door's low-value
+          # caller token, not a fleet credential.
+          PM_SEARCH_APP_TOKEN: ${{ secrets.PM_SEARCH_APP_TOKEN }}
         run: |
           bash pm-stack/console/android/build.sh
           out=pm-stack/console/android/app/build/outputs/apk/release

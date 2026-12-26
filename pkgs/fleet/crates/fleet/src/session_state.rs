@@ -223,7 +223,12 @@ fn read_bounded_marker(path: &Path) -> Result<Option<String>, String> {
     }
     let content = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    if content.lines().filter(|line| !line.trim().is_empty()).count() > 1 {
+    if content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        > 1
+    {
         return Err(format!(
             "{} must contain a single session ID line",
             path.display()
@@ -397,9 +402,7 @@ fn session_record_is_live(body: &str, session_id: &str) -> bool {
     }
     match record.get("time") {
         None | Some(serde_json::Value::Null) => true,
-        Some(serde_json::Value::Object(time)) => {
-            time.get("archived").is_none_or(|v| v.is_null())
-        }
+        Some(serde_json::Value::Object(time)) => time.get("archived").is_none_or(|v| v.is_null()),
         Some(_) => false,
     }
 }
@@ -926,8 +929,13 @@ mod tests {
             "http://127.0.0.1:13420"
         );
         assert_eq!(
-            resolve_opencode_base_url(Some("https://host
-/evil"), None),
+            resolve_opencode_base_url(
+                Some(
+                    "https://host
+/evil"
+                ),
+                None
+            ),
             "http://127.0.0.1:13420"
         );
     }

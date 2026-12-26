@@ -21,12 +21,15 @@ For the **ROC Arcade Catalog (`#28437`)**, `id`, and homelab arcade setups, RomM
 ## Architecture & Evolution (`4.0` -> `5.3` -> `5.5.0`)
 
 ### 1. Hash-First Library & Custom Structure (`5.3+`)
+
 - **Hash-based matching**: RomM `5.x` matches ROMs primarily on file hashes (with **Hasheous** requiring no account/API key via `HASHEOUS_API_ENABLED=true`) plus IGDB, ScreenScraper, LaunchBox, MobyGames, SteamGridDB, and RetroAchievements, supplemented by binary title-ID extraction for unhashed platforms (`#3925`) so renamed/moved files keep their saves and collections ([RomM Servers@Home Wiki](https://wiki.serversatho.me/romm), [RomM 5.3.0-alpha.1 Release Notes](https://winterflow.io/catalog/romm/releases/5.3.0-alpha.1/)).
 - **Explicit `filesystem.structure`**: RomM `5.3` dropped legacy automatic "Structure B" (`{platform}/roms/`) detection and refuses to start without an explicit `filesystem.structure` block in `config.yml`, preventing accidental empty-library wipes when mounts fail.
 - **Physical & patched media**: Supports physical cartridges/discs (added by name or barcode), walkthroughs, a Jukebox soundtrack player, and an on-the-fly **IPS/BPS ROM patcher** that applies hacks/translations without mutating original ROMs ([RomM Open Source Alternatives](https://www.opensourcealternatives.to/item/romm)).
 
 ### 2. Cross-Device Save & State Sync (`5.5.0`)
+
 RomM `5.5.0`'s save-sync model separates portable battery/SRAM **saves** from core-specific **save states** ([RomM 5.5.0 Saves & States Docs](https://docs.romm.app/5.5.0/using/saves-and-states/)):
+
 - **Automatic browser SRAM sync**: `emulatorjs.auto_save_sync` (enabled by default in `5.5.0`) watches browser emulator SRAM and uploads the full save file seconds after each write, plus a final flush on exit with navigation confirmation.
 - **Offline resilience & account isolation**: If the server is unreachable or rejects an upload, the browser holds the save (with its captured screenshot) locally under the signed-in account—preventing cross-user leakage on shared browsers—and displays a "kept for later" notice until retry succeeds.
 - **Cross-device state safety**: On launch, the picker defaults to the newest compatible save/state and **skips save states written by other devices** (because different emulator cores/versions often cannot load each other's raw states) unless no other save exists.
@@ -34,18 +37,19 @@ RomM `5.5.0`'s save-sync model separates portable battery/SRAM **saves** from co
 - **Push-pull & cross-emulator conversion**: Supports scheduled SSH/FTP push-pull sync (`ENABLE_SYNC_PUSH_PULL`) with strict `[host]:port` `known_hosts` enforcement (`#5460`) and cross-emulator save format conversion (`#5198`, `#5694`) ([RomM GitHub Releases](https://github.com/rommapp/romm/releases)).
 
 ### 3. In-Browser Play, Streaming & Client Ecosystem
-| Client / Runtime | Target | Capabilities |
-| --- | --- | --- |
-| **EmulatorJS / Ruffle / js-dos / PICO-8 / EasyRPG** | Any browser (Wasm) | Zero-install play, EmulatorJS Netplay rooms, automatic SRAM save sync, per-platform `default_cores` |
-| **Server Emulator Streaming (`webstation`)** | Browser from server | Streams PS2 / GameCube from containerized emulators (`5.3` one-entry-per-container config), pulling saves/memory cards back into RomM |
-| **Argosy** (`@tmgast`) | Android handhelds (Anbernic, Retroid, Odin) | Gamepad-first UI, QR code pairing, on-demand downloads, achievements, automatic save sync |
-| **Grout** (`@BrandonKowalski`) | Linux handheld CFWs (muOS, Knulli, ROCKNIX) | Wireless ROM/art/BIOS download and automatic save sync |
-| **Playnite / LaunchBox / RetroArch Cloud Sync / RommDeck** | Windows, Steam Deck, RetroArch | Library import, bi-directional save sync, emulator profiles |
-| **Zaparoo Core (`v2.23+`)** | MiSTer, SteamOS, Linux/handhelds | Physical NFC token linking to RomM collections |
+
+| Client / Runtime                                           | Target                                      | Capabilities                                                                                                                          |
+| ---------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **EmulatorJS / Ruffle / js-dos / PICO-8 / EasyRPG**        | Any browser (Wasm)                          | Zero-install play, EmulatorJS Netplay rooms, automatic SRAM save sync, per-platform `default_cores`                                   |
+| **Server Emulator Streaming (`webstation`)**               | Browser from server                         | Streams PS2 / GameCube from containerized emulators (`5.3` one-entry-per-container config), pulling saves/memory cards back into RomM |
+| **Argosy** (`@tmgast`)                                     | Android handhelds (Anbernic, Retroid, Odin) | Gamepad-first UI, QR code pairing, on-demand downloads, achievements, automatic save sync                                             |
+| **Grout** (`@BrandonKowalski`)                             | Linux handheld CFWs (muOS, Knulli, ROCKNIX) | Wireless ROM/art/BIOS download and automatic save sync                                                                                |
+| **Playnite / LaunchBox / RetroArch Cloud Sync / RommDeck** | Windows, Steam Deck, RetroArch              | Library import, bi-directional save sync, emulator profiles                                                                           |
+| **Zaparoo Core (`v2.23+`)**                                | MiSTer, SteamOS, Linux/handhelds            | Physical NFC token linking to RomM collections                                                                                        |
 
 ## Failure Modes, Security Hardening & Trade-Offs
 
-1. **Full-save upload amplification**: Because `emulatorjs.auto_save_sync` uploads the *entire* save file on every SRAM write, games that write SRAM continuously can create heavy traffic on multi-user instances; operators must disable `emulatorjs.auto_save_sync: false` instance-wide if needed ([RomM 5.5.0 Saves & States Docs](https://docs.romm.app/5.5.0/using/saves-and-states/)).
+1. **Full-save upload amplification**: Because `emulatorjs.auto_save_sync` uploads the _entire_ save file on every SRAM write, games that write SRAM continuously can create heavy traffic on multi-user instances; operators must disable `emulatorjs.auto_save_sync: false` instance-wide if needed ([RomM 5.5.0 Saves & States Docs](https://docs.romm.app/5.5.0/using/saves-and-states/)).
 2. **Operational & security hardening (`5.5.0`)**:
    - **OIDC & sessions**: `OIDC_AUTH_PARAMS` validates against overriding managed OIDC parameters (`#5649`); password accounts colliding on email return `403` without auto-linking (`#5815`); logins rotate session IDs and delete prior sessions (`#5630`); `AUDIT_LOG_RETENTION_DAYS=90` tracks plays/downloads/account changes.
    - **Container & feed hygiene**: `/api/feeds/tinfoil` now enforces auth (`#5344`); console encryption keys were stripped from images (`#5868`/`#5869`); `s6-overlay` runs as PID 1 (`#4019`, rejecting `--init` and requiring `exec` on `/run` for read-only rootfs); strict `config.yml` dictionary validation (`#5737`).
@@ -64,6 +68,7 @@ RomM `5.5.0`'s save-sync model separates portable battery/SRAM **saves** from co
 - **`id` & `Fleet` / Homelab**: RomM's QR-code device pairing + OIDC (`Authelia`/`Authentik`/`Keycloak`) + Zaparoo NFC linking is a strong homelab arcade control-plane model; we can expose ROC Arcade Wasm cartridges alongside retro ROMs or mirror RomM's REST/save-channel semantics over `id` + Iroh blobs.
 
 ## Newly Queued Follow-Ups (`lane1-b066+`)
+
 - `sdl3-mixer-326-audio-graph-tracks-and-memory-buffer-mixing-2026` (`r2` candidate — SDL3_mixer `3.2.6` API rewrite, tracks, DSP effects, offline memory-buffer mixing).
 - `muos-knulli-rocknix-2026-linux-handheld-cfw-and-grout-zaparoo-support` (`r2` candidate — Allwinner H700/Snapdragon Linux CFWs, boot times, BT/HDMI, Grout & Zaparoo support).
 - `godot-46-47-2d-webgpu-gdextension-late-2026-refresh` (`r2` refresh candidate).

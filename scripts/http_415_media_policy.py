@@ -49,7 +49,11 @@ def decide(
     if "identity" not in accepted_encodings:
         accepted_encodings.append("identity")
     if method.upper() not in STATE_CHANGING or not has_body:
-        return {"status": None, "headers": {}, "reason": "not a body-bearing state-changing request"}
+        return {
+            "status": None,
+            "headers": {},
+            "reason": "not a body-bearing state-changing request",
+        }
 
     encoding = (content_encoding or "identity").strip().lower()
     # Stacked codings (e.g. "gzip, br") are accepted only if every
@@ -92,7 +96,9 @@ def audit_handler_config(config: dict) -> list[str]:
     """A handler config must check media before parsing, with hints."""
     findings: list[str] = []
     if config.get("check_order") != "media-before-body":
-        findings.append("media check must run before body deserialization (check_order)")
+        findings.append(
+            "media check must run before body deserialization (check_order)"
+        )
     if config.get("mismatch_status") != 415:
         findings.append(
             f"media mismatch status {config.get('mismatch_status')!r} must be 415, not 400/422"
@@ -100,26 +106,45 @@ def audit_handler_config(config: dict) -> list[str]:
     if not config.get("accept_hint"):
         findings.append("415 type rejections must carry an Accept hint header")
     if not config.get("accept_encoding_hint"):
-        findings.append("415 coding rejections must carry an Accept-Encoding hint header")
+        findings.append(
+            "415 coding rejections must carry an Accept-Encoding hint header"
+        )
     if config.get("guess_missing_content_type"):
         findings.append("missing Content-Type must be 415, never guessed from the body")
     return findings
 
 
 def _self_check() -> int:
-    ok = decide("POST", "application/json; charset=utf-8", "gzip",
-                ["application/json"], ["identity", "gzip"], ["utf-8"])
+    ok = decide(
+        "POST",
+        "application/json; charset=utf-8",
+        "gzip",
+        ["application/json"],
+        ["identity", "gzip"],
+        ["utf-8"],
+    )
     assert ok["status"] is None
     bad_type = decide("POST", "text/csv", None, ["application/json"])
     assert bad_type["status"] == 415 and "Accept" in bad_type["headers"]
-    bad_coding = decide("PUT", "application/json", "br",
-                        ["application/json"], ["identity", "gzip"])
+    bad_coding = decide(
+        "PUT", "application/json", "br", ["application/json"], ["identity", "gzip"]
+    )
     assert bad_coding["status"] == 415 and "Accept-Encoding" in bad_coding["headers"]
-    assert decide("GET", None, None, ["application/json"], has_body=False)["status"] is None
-    assert audit_handler_config({
-        "check_order": "media-before-body", "mismatch_status": 415,
-        "accept_hint": True, "accept_encoding_hint": True,
-    }) == []
+    assert (
+        decide("GET", None, None, ["application/json"], has_body=False)["status"]
+        is None
+    )
+    assert (
+        audit_handler_config(
+            {
+                "check_order": "media-before-body",
+                "mismatch_status": 415,
+                "accept_hint": True,
+                "accept_encoding_hint": True,
+            }
+        )
+        == []
+    )
     print("http_415_media_policy self-check ok")
     return 0
 

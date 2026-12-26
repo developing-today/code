@@ -1,3 +1,9 @@
+# ABI scope: pure Roc varint codec module (`Varint`) in `pkgs/id/packages/id-codec`.
+# Operates strictly on in-memory `List(U8)` buffers; outside the Wasm32 guest FFI
+# boundaries in `../../examples/roc-world/ABI.md` (Plaza ABI v1),
+# `../../examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1), and
+# `../../examples/roc-stdio/platform.roc`; defines no direct FFI or host shims.
+
 ## Canonical unsigned base-128 integers for bounded in-memory byte buffers.
 Varint := {}.{
     Decoded := { value : U64, consumed : U64 }.{}
@@ -375,11 +381,11 @@ expect Varint.is_valid_list([])
 expect Varint.is_valid_list(Varint.encode_list([0, 300, 16384]))
 expect !Varint.is_valid_list([128])
 expect !Varint.is_valid_list([128, 0])
-expect Varint.skip_prefix_at(Varint.encode_list([0, 300, 16384]), 1) == Ok(3)
+expect (match Varint.skip_prefix_at(Varint.encode_list([0, 300, 16384]), 1) { Ok(n) => n == 3, _ => Bool.False })
 expect (match Varint.skip_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
-expect Varint.decode_bytes_framed_exact(Varint.encode_bytes_framed([10, 20])) == Ok([10, 20])
+expect (match Varint.decode_bytes_framed_exact(Varint.encode_bytes_framed([10, 20])) { Ok(bytes) => bytes == [10, 20], _ => Bool.False })
 expect (match Varint.decode_bytes_framed_exact([1, 10, 99]) { Err(Varint.ExactFailure.TrailingBytes) => Bool.True, _ => Bool.False })
-expect Varint.decode_str_framed_exact(Varint.encode_str_framed("roc")) == Ok("roc")
+expect (match Varint.decode_str_framed_exact(Varint.encode_str_framed("roc")) { Ok(text) => text == "roc", _ => Bool.False })
 expect (match Varint.decode_str_framed_exact([1, 65, 66]) { Err(Frame(Varint.ExactFailure.TrailingBytes)) => Bool.True, _ => Bool.False })
 expect (match Varint.decode_str_framed_exact([1, 255]) { Err(BadUtf8) => Bool.True, _ => Bool.False })
 expect Varint.is_canonical_exact(Varint.encode(300))

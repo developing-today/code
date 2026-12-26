@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(plan, vec![(1, Tier::Hz10)]);
         // Forgotten once unobserved.
         let plan = p.plan(ORIGIN, &[]);
-        assert!(plan.is_empty());
+        assert_eq!(plan, [] as [(u64, crate::interest_plan::Tier); 0]);
         let plan = p.plan(ORIGIN, &[obs(1, 31, 0)]);
         assert_eq!(plan, vec![(1, Tier::Hz60)]);
     }

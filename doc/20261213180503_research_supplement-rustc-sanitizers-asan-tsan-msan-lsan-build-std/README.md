@@ -42,3 +42,8 @@ Enabled via nightly `RUSTFLAGS="-Zsanitizer=<kind>"` (typically paired with an e
 ## 5. Sources
 
 - [`sanitizer` -- The Rust Unstable Book](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/sanitizer.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | False positives under MSan or TSan in `std` calls | Running `-Zsanitizer=memory` or `-Zsanitizer=thread` against uninstrumented prebuilt `std` | Pass `-Z build-std --target <triple>` on nightly when running MSan or TSan suites |
+  | Proc-macro or `build.rs` link failures under ASan | Setting `RUSTFLAGS="-Zsanitizer=address"` without `--target` | Always pass an explicit `--target` triple so sanitizer flags apply only to target crates, not host proc-macros |
+  | Uncaught UB across Rust-to-C FFI boundary | Testing `unsafe`/FFI crates only with Miri (which cannot execute arbitrary foreign C code) | Combine Miri for pure-Rust `unsafe` with nightly ASan/TSan CI jobs for crates linking C/C++ FFI code |

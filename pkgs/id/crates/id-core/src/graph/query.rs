@@ -1728,39 +1728,40 @@ fn run_inner(
         let bound = after.as_ref().map(|after| after[position]);
         'rows: for (chosen, bindings, tight) in &partial {
             if let Some((forced_position, assertion)) = forced_match
-                && forced_position == position {
-                    if !policy.may_read(&assertion.graph) {
-                        continue;
-                    }
-                    let Some(&at) = snapshot.by_id.get(&stored_assertion_ref(assertion)) else {
-                        continue;
-                    };
-                    let before_resume = bound.is_some_and(|bound| {
-                        *tight
-                            && if position == last {
-                                at <= bound
-                            } else {
-                                at < bound
-                            }
-                    });
-                    if before_resume {
-                        continue;
-                    }
-                    scanned += 1;
-                    if scanned > profile.max_steps {
-                        return Err(QueryError::BudgetExceeded { scanned });
-                    }
-                    let mut extended = bindings.clone();
-                    if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
-                        let mut path = chosen.clone();
-                        path.push(at);
-                        next.push((path, extended, *tight && Some(at) == bound));
-                        if position == last && next.len() as u64 > wanted {
-                            break 'rows;
-                        }
-                    }
+                && forced_position == position
+            {
+                if !policy.may_read(&assertion.graph) {
                     continue;
                 }
+                let Some(&at) = snapshot.by_id.get(&stored_assertion_ref(assertion)) else {
+                    continue;
+                };
+                let before_resume = bound.is_some_and(|bound| {
+                    *tight
+                        && if position == last {
+                            at <= bound
+                        } else {
+                            at < bound
+                        }
+                });
+                if before_resume {
+                    continue;
+                }
+                scanned += 1;
+                if scanned > profile.max_steps {
+                    return Err(QueryError::BudgetExceeded { scanned });
+                }
+                let mut extended = bindings.clone();
+                if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
+                    let mut path = chosen.clone();
+                    path.push(at);
+                    next.push((path, extended, *tight && Some(at) == bound));
+                    if position == last && next.len() as u64 > wanted {
+                        break 'rows;
+                    }
+                }
+                continue;
+            }
             for list in snapshot.candidates(pattern, bindings, &readable, policy) {
                 let from = match bound {
                     Some(bound) if *tight && position == last => {

@@ -33,3 +33,10 @@ Because both protocols share the exact same sharded path layout and JSON-lines s
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It documents upstream Cargo Registry Index structure for package-registry and dependency-tooling reference without modifying repository code or claiming compiled verification.
+
+| Package Name Length | Relative Index Path                | Example       |
+| :------------------ | :--------------------------------- | :------------ |
+| 1 character         | `1/<name>`                         | `1/a`         |
+| 2 characters        | `2/<name>`                         | `2/ab`        |
+| 3 characters        | `3/<first-char>/<name>`            | `3/f/foo`     |
+| 4+ characters       | `<chars 0..2>/<chars 2..4>/<name>` | `se/rd/serde` |

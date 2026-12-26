@@ -40,6 +40,45 @@ HexRules := {}.{
             "plain"
         }
 
+    ## Escalating stage name for the 3-stage campaign skirmish.
+    stage_label : U64 -> Str
+    stage_label = |stage|
+        if stage <= 1 { "Twin Pass" }
+        else if stage == 2 { "Highland Ridge" }
+        else { "Citadel Grove" }
+
+    ## Escalating map terrain. Stage 1 matches `terrain(seed, hex)` exactly
+    ## so canonical seed tests stay unchanged. Stage 2 adds a diagonal hill
+    ## ridge with flanking cover; Stage 3 surrounds the shrine with cover.
+    stage_terrain : U64, U64, Hex -> Str
+    stage_terrain = |stage, seed, hex|
+        if hex.q == 0 and hex.r == 0 {
+            "shrine"
+        } else if stage <= 1 {
+            terrain(seed, hex)
+        } else if stage == 2 {
+            even = seed % 2 == 0
+            if (hex.q == 1 and hex.r == -1) or (hex.q == -1 and hex.r == 1) {
+                "hill"
+            } else if (hex.q == 1 and hex.r == 0) or (hex.q == -1 and hex.r == 0) {
+                if even { "hill" } else { "forest" }
+            } else if (hex.q == 2 and hex.r == -2) or (hex.q == -2 and hex.r == 2) {
+                "forest"
+            } else {
+                "plain"
+            }
+        } else {
+            if (hex.q == 2 and hex.r == -2) or (hex.q == -2 and hex.r == 2) or (hex.q == 1 and hex.r == -1) or (hex.q == -1 and hex.r == 1) {
+                if (seed % 2 == 0) and ((hex.q == 1 and hex.r == -1) or (hex.q == -1 and hex.r == 1)) { "hill" } else { "forest" }
+            } else if (hex.q == 0 and hex.r == 1) or (hex.q == 0 and hex.r == -1) {
+                "forest"
+            } else if (hex.q == 2 and hex.r == -1) or (hex.q == -2 and hex.r == 1) {
+                "hill"
+            } else {
+                "plain"
+            }
+        }
+
     move_range : Str -> U64
     move_range = |kind|
         if kind == "rider" { 2 } else { 1 }
@@ -57,6 +96,30 @@ HexRules := {}.{
         base = if kind == "archer" { 1 } else { 2 }
         defense = if target_terrain == "forest" { 1 } else { 0 }
         if base > defense { base - defense } else { 1 }
+    }
+
+    ## A target is flanked when another living ally (not the attacker) is
+    ## adjacent to it.
+    is_flanking : Hex, Hex, List(Hex) -> Bool
+    is_flanking = |attacker, target, ally_hexes|
+        List.any(ally_hexes, |ally|
+            !(ally.q == attacker.q and ally.r == attacker.r) and
+                axial_distance(ally, target) == 1)
+
+    ## Flanking adds +1 bonus damage on top of terrain-adjusted attack power.
+    flank_damage : Str, Str, Bool -> U64
+    flank_damage = |kind, target_terrain, flanked|
+        attack_power(kind, target_terrain) + (if flanked { 1 } else { 0 })
+
+    ## Injective pointy-top projection from radius-3 axial hexes onto a
+    ## compact 15x15 declarative tile grid (`x` in `1..13`, `y` in `1..13`).
+    axial_to_grid : Hex -> { x : U64, y : U64 }
+    axial_to_grid = |hex| {
+        gx_i = 2 * hex.q + hex.r + 7
+        gy_i = 2 * hex.r + 7
+        gx = if gx_i < 0 { 0 } else if gx_i > 14 { 14 } else { gx_i.to_u64_wrap() }
+        gy = if gy_i < 0 { 0 } else if gy_i > 14 { 14 } else { gy_i.to_u64_wrap() }
+        { x: gx, y: gy }
     }
 
     contains_hex : List(Hex), Hex -> Bool
@@ -113,3 +176,24 @@ expect HexRules.terrain(4, origin) == "shrine" and HexRules.terrain(4, { q: 1, r
 expect HexRules.terrain(5, { q: 1, r: -1 }) == "forest" and HexRules.terrain(5, { q: -1, r: 1 }) == "hill"
 expect List.all(neighbors, HexRules.on_board) and !HexRules.on_board({ q: 3, r: 1 })
 expect HexRules.terrain(7, { q: 1, r: -1 }) == HexRules.terrain(9, { q: 1, r: -1 })
+
+## Oracle: escalating stages preserve Stage 1 parity, add Highland Ridge hills
+## (Stage 2) and Citadel Grove shrine cover (Stage 3).
+expect HexRules.stage_label(1) == "Twin Pass" and HexRules.stage_label(2) == "Highland Ridge" and HexRules.stage_label(3) == "Citadel Grove"
+expect HexRules.stage_terrain(1, 4, { q: 1, r: -1 }) == HexRules.terrain(4, { q: 1, r: -1 })
+expect HexRules.stage_terrain(2, 4, { q: 1, r: -1 }) == "hill" and HexRules.stage_terrain(2, 4, { q: -1, r: 1 }) == "hill"
+expect HexRules.stage_terrain(2, 4, { q: 2, r: -2 }) == "forest"
+expect HexRules.stage_terrain(3, 4, { q: 0, r: 1 }) == "forest" and HexRules.stage_terrain(3, 4, { q: 2, r: -1 }) == "hill"
+expect HexRules.stage_terrain(3, 5, origin) == "shrine"
+
+## Oracle: flanking requires a distinct living ally adjacent to target and adds +1 damage.
+expect HexRules.is_flanking({ q: 0, r: 1 }, origin, [{ q: 0, r: 1 }, { q: 1, r: 0 }])
+expect !HexRules.is_flanking({ q: 0, r: 1 }, origin, [{ q: 0, r: 1 }, { q: 2, r: 0 }])
+expect HexRules.flank_damage("infantry", "forest", Bool.True) == 2
+expect HexRules.flank_damage("archer", "plain", Bool.False) == 1
+
+## Oracle: axial_to_grid maps the center shrine to (7,7) and keeps all corners in bounds.
+expect HexRules.axial_to_grid(origin) == { x: 7, y: 7 }
+expect HexRules.axial_to_grid({ q: -3, r: 0 }).x == 1 and HexRules.axial_to_grid({ q: 3, r: 0 }).x == 13
+expect HexRules.axial_to_grid({ q: 0, r: -3 }).y == 1 and HexRules.axial_to_grid({ q: 0, r: 3 }).y == 13
+

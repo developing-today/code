@@ -11,5 +11,5 @@ fn default_policy_is_closed_and_denies_arbitrary_peer() {
     let peer = SecretKey::from_bytes(&[1_u8; 32]).public();
     assert!(!policy.is_open());
     assert!(!policy.can_write(&peer));
-    assert!(policy.writers().is_empty());
+    assert_eq!(policy.writers(), [] as [iroh_base::PublicKey; 0]);
 }

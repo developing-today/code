@@ -5,11 +5,20 @@ Order is load-bearing: enumerate tables, create matching D1 schema, copy
 + hash-verify, record rollback BEFORE flip, refresh at flip, verify live,
 retire Turso only after D1 verified live.
 """
+
 from __future__ import annotations
 
-STAGES = ["enumerated", "schema_created", "copied", "hash_verified",
-          "rollback_recorded", "refreshed_at_flip", "flipped",
-          "verified_live", "turso_retired"]
+STAGES = [
+    "enumerated",
+    "schema_created",
+    "copied",
+    "hash_verified",
+    "rollback_recorded",
+    "refreshed_at_flip",
+    "flipped",
+    "verified_live",
+    "turso_retired",
+]
 
 
 def check_move(state: dict) -> list[str]:
@@ -36,7 +45,8 @@ def check_move(state: dict) -> list[str]:
     if "turso_retired" in done and "verified_live" not in done:
         findings.append("Turso retired before D1 verified live")
     if "verified_live" in done and not (
-            state.get("live_lookup_ok") and state.get("live_test_send_ok")):
+        state.get("live_lookup_ok") and state.get("live_test_send_ok")
+    ):
         findings.append("live verification needs registration lookup + test send")
     if state.get("flip_is_config_change") is False:
         findings.append("flip must be a config change with recorded rollback")
@@ -44,9 +54,13 @@ def check_move(state: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"done": STAGES[:5], "tables": ["push_endpoints"],
-            "counts_match": True, "hashes_match": True,
-            "flip_is_config_change": True}
+    good = {
+        "done": STAGES[:5],
+        "tables": ["push_endpoints"],
+        "counts_match": True,
+        "hashes_match": True,
+        "flip_is_config_change": True,
+    }
     assert check_move(good) == [], check_move(good)
     print("push_registry_d1_move_guard self-check ok")
 

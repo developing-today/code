@@ -2,8 +2,11 @@
 //!
 //! The caller supplies paths and bytes after its own permission check. This
 //! crate performs no filesystem or network access and never retains file
-//! contents in the returned manifest. In-memory paper-inbox labels and
-//! reversible confirmation receipts live in [`filing`].
+//! contents in the returned manifest.
+//!
+//! The [`filing`] module builds on [`ManifestEntry`] with in-memory
+//! paper-inbox labels and reversible confirmation receipts invoked after
+//! explicit user confirmation, without modifying files or persisting state.
 
 pub mod filing;
 

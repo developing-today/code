@@ -219,12 +219,14 @@ export function connect(api,route=null) {
     for(const fn of watchers.get(k)??[]) fn(read(k))
     dirty=true
   }
-  function watch(k,fn) {
+  const persistentWatchers=new Set()
+  function watch(k,fn,opts) {
     if(!watchers.has(k)) watchers.set(k,new Set())
     const list=watchers.get(k)
     list.add(fn)
-    const off=()=>list.delete(fn)
-    api.onClose(off)
+    const off=()=>{list.delete(fn);persistentWatchers.delete(off)}
+    if(opts?.persistent) persistentWatchers.add(off)
+    else api.onClose(off)
     return off
   }
   const validating=()=>restoring||checking!==null
@@ -265,6 +267,10 @@ export function connect(api,route=null) {
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
   const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
+  const chatLogClient=privateLink('chat-log',online,send,'Connection lost. Reconnect to view chat logs.')
+  const placesListClient=privateLink('places-list',online,send,'Connection lost. Reconnect to load rooms.')
+  const adminClient=privateLink('admin',online,send,'Connection lost. Reconnect to use admin tools.')
+  let adminState={member:false,owner:false,group:'admins'}
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
   function denyRoom(reason=''){
@@ -316,10 +322,15 @@ export function connect(api,route=null) {
     ready=false
     mail.clear()
     safety.clear()
+    chatLogClient.clear()
     link.clear()
     shop.clear()
     friendsClient.clear()
     stationPages.clear()
+    placesListClient.clear()
+    adminClient.clear()
+    adminState={member:false,owner:false,group:'admins'}
+    api.onAdminChange?.({...adminState})
     api.contacts?.lock?.()
     socket?.close()
     api.concealPrivate?.()
@@ -377,7 +388,9 @@ export function connect(api,route=null) {
   }
   const profile=()=>({
     name:p.name,color:p.color,avatar:typeof p.avatar==='string'?p.avatar:undefined,
-    hue:p.hue,palette:p.palette,face:p.face,moving:p.moving,game:p.game?.id??p.game,
+    hue:p.hue,palette:p.palette,face:p.face,
+    ...(p.facing==='n'||p.facing==='s'||p.facing==='e'||p.facing==='w'?{facing:p.facing}:{}),
+    moving:p.moving,game:p.game?.id??p.game,
     view:p.view,emote:p.emote,seat:p.emote==='sit'?p.seat:undefined,seatRequest:claim(),
     drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0),
     ...(typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?{scaleClass:p.scaleClass}:{}),
@@ -463,10 +476,15 @@ export function connect(api,route=null) {
     riding=false
     dirty=true
     persist()
-    api.recover(()=>{
+      api.recover(()=>{
       if(recovering!==request||closed||!ready||socket?.readyState!==1)return false
       const target=request.target
       Object.assign(p,{x:target.x,y:target.y})
+      if(target.teleported){
+        delete p.seat
+        p.emote=''
+        api.onTeleport?.(target)
+      }
       pending=[]
       n=target.n
       acknowledge(target)
@@ -525,11 +543,20 @@ export function connect(api,route=null) {
       if(m.actor!==undefined&&m.actor!==attached)return
       return link.receive(m)
     }
+    if(m.type==='places-list')return placesListClient.receive(m)
+    if(m.type==='admin')return adminClient.receive(m)
+    if(m.type==='admin-status'){
+      adminState={member:m.member===true,owner:m.owner===true,group:typeof m.group==='string'?m.group:'admins'}
+      api.onAdminChange?.({...adminState})
+      return
+    }
     if(m.type==='safety'){
       if(m.actor!==undefined&&m.actor!==attached)return
       if(m.blocks)dirty=true
       return safety.receive(m)
     }
+    if(m.type==='chat-log')return chatLogClient.receive(m)
+    if(m.type==='chat-blocked')return api.chatBlocked?.(m.seq)
     if(m.type==='subscribed'){
       if(m.error)lastSentInterest=''
       else if(Array.isArray(m.people)&&online()){
@@ -568,6 +595,12 @@ export function connect(api,route=null) {
       optimistic.clear()
       members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
       p.id=m.player.id
+      if(m.admin&&typeof m.admin==='object'){
+        adminState={member:m.admin.member===true,owner:m.admin.owner===true,group:typeof m.admin.group==='string'?m.admin.group:'admins'}
+      }else{
+        adminState={member:false,owner:false,group:'admins'}
+      }
+      api.onAdminChange?.({...adminState})
       const initial={x:m.player.x,y:m.player.y,n:m.n}
       const same=anchor.n===m.n&&anchor.x===initial.x&&anchor.y===initial.y
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
@@ -584,7 +617,27 @@ export function connect(api,route=null) {
       persist()
       return
     }
-    if(m.type==='recover') return reset(m)
+    if(m.type==='recover') {
+      if(m.teleported){
+        riding=false
+        checking=null
+        recovering=null
+        Object.assign(p,{x:m.x,y:m.y})
+        delete p.seat
+        p.emote=''
+        pending=[]
+        n=m.n
+        acknowledge({x:m.x,y:m.y,n:m.n})
+        overflow=false
+        thaw()
+        persist()
+        last=stepped(performance.now())
+        previous=''
+        api.onTeleport?.(m)
+        return
+      }
+      return reset(m)
+    }
     if(m.type==='ack') {
       if(recovering) {
         if(m.n>recovering.target.n)recovering.target=m
@@ -603,10 +656,24 @@ export function connect(api,route=null) {
       persist()
       return
     }
-    if(m.type==='pose'&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string') members.set(m.player.id,peer(m.player,m.at))
+    const derivePeer=(q,at,prev)=>{
+      const next=peer(q,at)
+      if(!next||typeof next!=='object')return next
+      if(next.emote==='sit'&&next.seat?.facing)return {...next,facing:next.seat.facing}
+      if(next.facing)return next
+      if(prev&&Number.isFinite(prev.x)&&Number.isFinite(prev.y)&&Number.isFinite(next.x)&&Number.isFinite(next.y)){
+        const dx=next.x-prev.x,dy=next.y-prev.y
+        if(Math.hypot(dx,dy)>0.5){
+          const facing=Math.abs(dy)>=Math.abs(dx)?(dy<0?'n':'s'):(dx<0?'w':'e')
+          return {...next,facing}
+        }
+      }
+      return prev?.facing?{...next,facing:prev.facing}:next
+    }
+    if(m.type==='pose'&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string') members.set(m.player.id,derivePeer(m.player,m.at,members.get(m.player.id)))
     // A shared frame can contain our own movement. Authority acknowledgments
     // alone advance the local anchor. Apply repeated peer updates in order.
-    if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
+    if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,derivePeer(q,m.at,members.get(q.id)))
     if(m.type==='leave') members.delete(m.id)
     if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof,m.channel)
     if(m.type==='edit') {
@@ -622,9 +689,12 @@ export function connect(api,route=null) {
   function disconnected() {
     link.clear()
     safety.clear()
+    chatLogClient.clear()
     shop.clear()
     friendsClient.clear()
     stationPages.clear()
+    placesListClient.clear()
+    adminClient.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
@@ -722,6 +792,9 @@ export function connect(api,route=null) {
     shop.clear()
     friendsClient.clear()
     stationPages.clear()
+    placesListClient.clear()
+    adminClient.clear()
+    for(const off of [...persistentWatchers]) off()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -739,6 +812,7 @@ export function connect(api,route=null) {
     globalThis.document?.removeEventListener?.('visibilitychange',refresh)
     window.removeEventListener('pagehide',checkpoint)
     window.removeEventListener('visibilitychange',checkpoint)
+    globalThis.document?.removeEventListener?.('visibilitychange',checkpoint)
   }
   window.addEventListener('online',open)
   window.addEventListener('offline',offline)
@@ -748,20 +822,23 @@ export function connect(api,route=null) {
   globalThis.document?.addEventListener?.('visibilitychange',refresh)
   window.addEventListener('pagehide',checkpoint)
   window.addEventListener('visibilitychange',checkpoint)
+  globalThis.document?.addEventListener?.('visibilitychange',checkpoint)
   open()
   // Private input stream bound to this connection. Never queue or resend on reconnect.
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  const rooms={ready:admission,current:link.current,request:guarded(link.request)}
+  const rooms={ready:admission,current:link.current,request:guarded(link.request),list:()=>placesListClient.request({})}
+  const admin={isAdmin:()=>adminState.member,isOwner:()=>adminState.owner,status:()=>({...adminState}),request:guarded(adminClient.request)}
   const achievements=()=>online()&&send({type:'achievements-list'})
   const displayAchievement=id=>online()&&send({type:'achievement-display',achievementId:id})
   return {
     stationPage:guarded(cursor=>stationPages.request({actor:attached,cursor})),
-    rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
+    rooms,admin,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
     positionReady,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
+    chatLog:guarded(chatLogClient.request),
   }
 }

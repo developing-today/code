@@ -11,6 +11,7 @@ labels once the gate is on. This module audits a collected snapshot
 of that state and returns stable finding codes; empty means the
 gate may be enabled.
 """
+
 from __future__ import annotations
 
 CONFLICT_METRIC = "selinux_warning_controller_selinux_volume_conflict"
@@ -81,8 +82,9 @@ def audit_selinuxmount_readiness(record):
             findings.append(f"duplicate-conflict-entry:{volume}")
         seen.add(volume)
         findings.extend(_conflict_findings(conflict))
-    blockers = [f for f in findings
-                if f.startswith("recursive-policy-or-align-levels:")]
+    blockers = [
+        f for f in findings if f.startswith("recursive-policy-or-align-levels:")
+    ]
     if record.get("feature_gate_enabled") and blockers:
         findings.append("gate-enabled-with-unresolved-conflicts")
     return sorted(findings)
@@ -99,11 +101,14 @@ def _good():
         "warning_controller_enabled": True,
         "metric_name": CONFLICT_METRIC,
         "metric_value": 1,
-        "conflicts": [{
-            "volume": "data", "pods": ["a", "b"],
-            "levels": ["s0:c1,c2", "s0:c3,c4"],
-            "se_linux_change_policy": "Recursive",
-        }],
+        "conflicts": [
+            {
+                "volume": "data",
+                "pods": ["a", "b"],
+                "levels": ["s0:c1,c2", "s0:c3,c4"],
+                "se_linux_change_policy": "Recursive",
+            }
+        ],
     }
 
 
@@ -111,8 +116,9 @@ def _self_check():
     assert audit_selinuxmount_readiness(_good()) == []
     bad = _good()
     bad["warning_controller_enabled"] = False
-    bad["conflicts"] = [dict(_good()["conflicts"][0],
-                             se_linux_change_policy="MountOption")]
+    bad["conflicts"] = [
+        dict(_good()["conflicts"][0], se_linux_change_policy="MountOption")
+    ]
     codes = audit_selinuxmount_readiness(bad)
     assert "warning-controller-not-enabled" in codes
     assert "recursive-policy-or-align-levels:data" in codes

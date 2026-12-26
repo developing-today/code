@@ -35,3 +35,4 @@ RFC 4256 defines the `"keyboard-interactive"` user authentication method on top 
   2. Verify `INFO_REQUEST` with `num-prompts = 0` receives `INFO_RESPONSE` with `num-responses = 0` without hanging.
   3. Verify `INFO_RESPONSE` with mismatched `num-responses` (e.g., 1 response for 2 prompts) is rejected cleanly.
   4. Verify terminal escape sequences (e.g., `ESC [ ...`) in server-supplied `instruction` or `prompt` strings are stripped or escaped by the client renderer.
+- **Primary Source**: F. Cusack and M. Forssen, _Generic Message Exchange Authentication for the Secure Shell Protocol (SSH)_, RFC 4256 -- https://www.rfc-editor.org/rfc/rfc4256

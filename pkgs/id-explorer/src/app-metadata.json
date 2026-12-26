@@ -23,7 +23,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/abyss-ledger.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -56,7 +55,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/akari-lightup.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Akari Light Up"
   },
@@ -75,7 +73,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/anagram-arena.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Anagram Arena"
   },
@@ -94,7 +91,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ant-colony-sim.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Ant Colony"
   },
@@ -113,7 +109,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/aquarium-stocking.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Aquarium Stocking & Water-Change Calculator"
   },
@@ -132,7 +127,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/arc-sling.png",
     "tags": [
       "arcade",
       "cli",
@@ -163,7 +157,6 @@
     "primaryGenre": "deduction",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/archivists-conspiracy.png",
     "tags": [
       "cli",
       "deduction",
@@ -194,7 +187,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/artillery-wind.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Artillery Duel"
   },
@@ -213,7 +205,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/asteroids.png",
     "tags": ["action", "arcade", "canvas-screen", "cli", "game", "real-time", "seeded", "solo", "wasm", "world"],
     "title": "Asteroids"
   },
@@ -232,7 +223,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/atc-sequencing.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Tower Control"
   },
@@ -251,7 +241,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/atlas-notes.png",
     "tags": ["dev-tool", "productivity", "terminal-text", "tool"],
     "title": "Atlas Notes"
   },
@@ -270,7 +259,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/aurora-reach.png",
     "tags": ["adventure", "arcade", "cli", "game", "live-multiplayer", "seeded", "semantic-ui", "wasm", "world"],
     "title": "Aurora Reach"
   },
@@ -289,7 +277,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/awg-wire-drop.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Wire Gauge Ampacity & Voltage-Drop Calculator"
   },
@@ -308,7 +295,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/axiom-blocks.png",
     "tags": [
       "cli",
       "game",
@@ -339,7 +325,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/backgammon.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Backgammon"
   },
@@ -358,7 +343,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/basalt-borough.png",
     "tags": [
       "adventure",
       "cli",
@@ -388,7 +372,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/base-encoding-inspect.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Base Encoding Inspector"
   },
@@ -407,7 +390,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bastion-turn.png",
     "tags": [
       "cli",
       "game",
@@ -438,7 +420,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/battery-pack-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Battery Pack Calculator"
   },
@@ -457,7 +438,6 @@
     "primaryGenre": "board",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/battleship.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "semantic-ui", "strategy", "wasm", "world"],
     "title": "Battleship"
   },
@@ -476,7 +456,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bellhop-peak.png",
     "tags": ["adventure", "cli", "game", "real-time", "roguelike", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Bellhop Peak"
   },
@@ -484,7 +463,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/berzerk-rooms.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action", "maze"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -492,11 +471,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/berzerk-rooms.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "maze", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Berzerk Rooms"
   },
   "bill-split": {
@@ -514,7 +492,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/bill-split.png",
     "tags": [
       "calculator",
       "cli",
@@ -545,7 +522,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/binairo.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Binairo"
   },
@@ -564,7 +540,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bloodline-ascent.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -596,7 +571,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/body-metrics-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Body Metrics Calculator"
   },
@@ -615,7 +589,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/boids-flock.png",
     "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Boids Flock"
   },
@@ -623,7 +596,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/bomber-arena.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action", "maze"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -631,11 +604,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bomber-arena.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "maze", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Bomber Arena"
   },
   "bookmarks": {
@@ -653,7 +625,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bookmarks.png",
     "tags": ["cli", "dev-tool", "id-graph", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Bookmarks"
   },
@@ -672,7 +643,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/brass-darts.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Brass Darts"
   },
@@ -691,7 +661,6 @@
     "primaryGenre": "interactive-fiction",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/brass-lantern-if.png",
     "tags": [
       "adventure",
       "bbs-door",
@@ -721,7 +690,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bricks.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Bricks"
   },
@@ -740,7 +708,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bridge.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Bridge"
   },
@@ -759,7 +726,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bridge-builder.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Bridge Builder"
   },
@@ -778,9 +744,26 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/btu-sizing.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Room BTU & Heater Sizing"
+  },
+  "bubble-keep": {
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["arcade", "platformer"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "bubble-keep",
+    "mechanics": ["deterministic", "replayable"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": ["arcade", "canvas-screen", "cli", "game", "platformer", "real-time", "solo", "wasm", "world"],
+    "title": "Bubble Keep"
   },
   "bulls-and-cows": {
     "cabinetIcon": "/try/store/cabinet-icons/bulls-and-cows.svg",
@@ -797,7 +780,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bulls-and-cows.png",
     "tags": ["cli", "game", "logic", "progression", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Bulls and Cows"
   },
@@ -816,7 +798,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 79,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/burrow.png",
     "tags": ["adventure", "canvas-screen", "cli", "game", "roguelike", "seeded", "solo", "wasm", "world"],
     "title": "Burrow"
   },
@@ -835,7 +816,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/burrow-bell.png",
     "tags": ["adventure", "cli", "game", "real-time", "roguelike", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Burrow Bell"
   },
@@ -854,7 +834,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/cage-sudoku.png",
     "tags": ["cli", "game", "logic", "progression", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Cage Sudoku"
   },
@@ -873,7 +852,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cairn.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Cairn"
   },
@@ -892,7 +870,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-personal.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Personal Calendar"
   },
@@ -911,7 +888,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-shared.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Shared Calendar"
   },
@@ -930,7 +906,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-basic.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Calculator"
   },
@@ -949,7 +924,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-graph.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Function plotter"
   },
@@ -968,7 +942,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-prog.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Programmer calculator"
   },
@@ -987,7 +960,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-sci-rpn.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Scientific RPN calculator"
   },
@@ -1006,7 +978,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-units-fx.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Units and currency"
   },
@@ -1025,7 +996,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/canasta.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Canasta"
   },
@@ -1044,7 +1014,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/capacitor-code.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Capacitor and Inductor Code Decoder"
   },
@@ -1063,7 +1032,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cart-runner.png",
     "tags": ["arcade", "cli", "game", "indie", "solo", "terminal-text", "wasm", "world"],
     "title": "Cart Runner"
   },
@@ -1082,7 +1050,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/case-slug-convert.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Text Case & Slug Converter"
   },
@@ -1101,7 +1068,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cave-copter.png",
     "tags": [
       "action",
       "arcade",
@@ -1133,7 +1099,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cells.png",
     "tags": ["canvas-screen", "cli", "game", "indie", "seeded", "solo", "strategy", "wasm", "world"],
     "title": "Cells"
   },
@@ -1141,7 +1106,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/centipede-trail.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -1149,11 +1114,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/centipede-trail.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Centipede Trail"
   },
   "chain-blobs": {
@@ -1171,7 +1135,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chain-blobs.png",
     "tags": [
       "arcade",
       "cli",
@@ -1201,7 +1164,6 @@
     "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/checkers.png",
     "tags": ["board", "canvas-screen", "cli", "game", "multiplayer", "pvp", "seeded", "strategy", "wasm", "world"],
     "title": "Checkers"
   },
@@ -1220,7 +1182,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/checklist.png",
     "tags": ["cli", "dev-tool", "id-graph", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Checklist"
   },
@@ -1239,7 +1200,6 @@
     "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chess.png",
     "tags": ["board", "canvas-screen", "cli", "game", "multiplayer", "pvp", "seeded", "strategy", "wasm", "world"],
     "title": "Chess"
   },
@@ -1258,7 +1218,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/chip8.png",
     "tags": ["canvas-screen", "cli", "sandbox", "seeded", "simulation", "wasm", "world"],
     "title": "CHIP-8 VM"
   },
@@ -1277,7 +1236,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chmod-bitmask.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "chmod and umask Helper"
   },
@@ -1296,7 +1254,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chomper-maze.png",
     "tags": [
       "arcade",
       "cli",
@@ -1327,7 +1284,6 @@
     "primaryGenre": "music",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chord-scale-finder.png",
     "tags": ["cli", "music", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Guitar Chord & Scale Finder"
   },
@@ -1346,7 +1302,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cistern-keep.png",
     "tags": ["cli", "game", "indie", "progression", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Cistern Keep"
   },
@@ -1365,7 +1320,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/citadel-race.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Citadel Race"
   },
@@ -1384,7 +1338,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cloud-cobbler.png",
     "tags": ["canvas-screen", "cli", "game", "indie", "seeded", "solo", "strategy", "wasm", "world"],
     "title": "Cloud Cobbler"
   },
@@ -1403,7 +1356,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/codenames.png",
     "tags": ["calculator", "cli", "everyday-tool", "seeded", "terminal-text", "tool", "utility", "wasm", "world"],
     "title": "Codenames"
   },
@@ -1422,7 +1374,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/coffee-brew-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -1453,7 +1404,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/colony.png",
     "tags": ["canvas-screen", "cli", "sandbox", "seeded", "simulation", "wasm", "world"],
     "title": "Colony"
   },
@@ -1472,7 +1422,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/color-contrast-palette.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Color Contrast & Palette Checker"
   },
@@ -1491,7 +1440,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/comet-rally.png",
     "tags": [
       "action",
       "arcade",
@@ -1523,7 +1471,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/compass-flip.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Compass Flip"
   },
@@ -1542,7 +1489,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compost-ratio.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Compost Ratio Calculator"
   },
@@ -1561,7 +1507,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compound-growth.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Compound Growth"
   },
@@ -1580,7 +1525,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/concrete-gravel-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Concrete & Gravel Volume"
   },
@@ -1599,7 +1543,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/connect-four.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Connect Four"
   },
@@ -1618,7 +1561,6 @@
     "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/contacts.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "semantic-ui", "social", "wasm", "world"],
     "title": "Contacts"
   },
@@ -1637,7 +1579,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/copper-current.png",
     "tags": ["canvas-screen", "cli", "game", "indie", "solo", "strategy", "wasm", "world"],
     "title": "Copper Current"
   },
@@ -1656,7 +1597,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/coral-casino.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Coral Casino"
   },
@@ -1675,7 +1615,6 @@
     "primaryGenre": "programming",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/core-arena.png",
     "tags": [
       "async-multiplayer",
       "bot-wars",
@@ -1708,7 +1647,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/core-graph.png",
     "tags": ["cli", "dev-tool", "id-graph", "productivity", "seeded", "semantic-ui", "tool", "wasm", "world"],
     "title": "Core Graph"
   },
@@ -1727,7 +1665,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/crank-castle.png",
     "tags": [
       "cli",
       "game",
@@ -1758,7 +1695,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/craps.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Craps"
   },
@@ -1777,7 +1713,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crest-tricks.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Crest Tricks"
   },
@@ -1796,7 +1731,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cribbage.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Cribbage"
   },
@@ -1815,7 +1749,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cron-explain.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Cron & systemd Timer Explainer"
   },
@@ -1834,7 +1767,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crown-crossing.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Crown Crossing"
   },
@@ -1853,7 +1785,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cryptogram.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Cryptogram"
   },
@@ -1872,7 +1803,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cube-drills.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Doubling Cube Drills"
   },
@@ -1891,7 +1821,6 @@
     "primaryGenre": "word",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/daily-lexicon.png",
     "tags": ["cli", "daily", "game", "progression", "replay-overlay", "solo", "terminal-text", "wasm", "word", "world"],
     "title": "Daily Lexicon"
   },
@@ -1910,7 +1839,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/data-schema-format.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "JSON, KDL & TOML Formatter"
   },
@@ -1929,7 +1857,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/date-business-days.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Date Difference & Business Days"
   },
@@ -1948,7 +1875,6 @@
     "primaryGenre": "deckbuilder",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/deck-delver.png",
     "tags": [
       "cli",
       "deckbuilder",
@@ -1980,7 +1906,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/decks.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Decks"
   },
@@ -1999,7 +1924,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/default-view.png",
     "tags": ["cli", "dev-tool", "productivity", "seeded", "semantic-ui", "tool", "wasm", "world"],
     "title": "Default View"
   },
@@ -2007,7 +1931,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/defender-scroll.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -2015,11 +1939,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/defender-scroll.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Defender Scroll"
   },
   "delta-works": {
@@ -2037,7 +1960,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/delta-works.png",
     "tags": ["cli", "game", "indie", "progression", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Delta Works"
   },
@@ -2056,7 +1978,6 @@
     "primaryGenre": "dice",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/dice-notation-lab.png",
     "tags": ["calculator", "cli", "dice", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Dice Notation & Probability Lab"
   },
@@ -2075,7 +1996,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/diff-patch-view.png",
     "tags": ["cli", "sandbox", "semantic-ui", "simulation", "wasm", "world"],
     "title": "Diff & Patch Hunk Viewer"
   },
@@ -2094,7 +2014,6 @@
     "primaryGenre": "strategy",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -2125,7 +2044,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/dipole-antenna.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Dipole and Antenna Lengths"
   },
@@ -2144,7 +2062,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/dockyard-dash.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Dockyard Dash"
   },
@@ -2163,7 +2080,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/docs-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Docs Viewer"
   },
@@ -2182,7 +2098,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-docks.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Domino Docks"
   },
@@ -2201,7 +2116,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-topple.png",
     "tags": ["board", "cli", "game", "pvp", "real-time", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Domino Topple"
   },
@@ -2220,7 +2134,6 @@
     "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/dragon-inn-door.png",
     "tags": [
       "adventure",
       "async-multiplayer",
@@ -2251,7 +2164,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/drift-salvage.png",
     "tags": ["adventure", "cli", "game", "real-time", "roguelike", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Drift Salvage"
   },
@@ -2270,7 +2182,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/drive-time.png",
     "tags": [
       "calculator",
       "cli",
@@ -2301,7 +2212,6 @@
     "primaryGenre": "precision-platformer",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/echo-spire.png",
     "tags": [
       "arcade",
       "async-multiplayer",
@@ -2333,7 +2243,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/eight-queens.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Eight Queens"
   },
@@ -2352,7 +2261,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/eights.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Crazy Eights"
   },
@@ -2371,7 +2279,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/elevator-dispatch.png",
     "tags": ["cli", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Elevator Dispatch"
   },
@@ -2390,7 +2297,6 @@
     "primaryGenre": "incremental",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/ember-engine-idle.png",
     "tags": [
       "bbs-door",
       "cli",
@@ -2405,6 +2311,24 @@
       "world"
     ],
     "title": "Ember Engine"
+  },
+  "ember-quest": {
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["adventure", "action", "rpg"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "ember-quest",
+    "mechanics": ["procedural-generation", "resource-management", "permadeath"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "adventure",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": ["action", "adventure", "canvas-screen", "cli", "game", "real-time", "rpg", "solo", "wasm", "world"],
+    "title": "Ember Quest"
   },
   "emberhold": {
     "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg",
@@ -2421,7 +2345,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/emberhold.png",
     "tags": [
       "adventure",
       "cli",
@@ -2451,7 +2374,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/env-config-audit.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Env & Config Audit Workbench"
   },
@@ -2470,7 +2392,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/epidemic-grid.png",
     "tags": ["cli", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Epidemic Grid"
   },
@@ -2489,7 +2410,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/epoch-time-convert.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Epoch & Duration Converter"
   },
@@ -2508,7 +2428,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/euchre-table.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Euchre Table"
   },
@@ -2527,7 +2446,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ev-charging-planner.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "EV Charging Time & Cost Planner"
   },
@@ -2546,7 +2464,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/falling-sand-lab.png",
     "tags": ["cli", "id-graph", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Falling Sand Lab"
   },
@@ -2565,7 +2482,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/farkle.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "pvp", "seeded", "terminal-text", "wasm", "world"],
     "title": "Farkle"
   },
@@ -2584,7 +2500,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/faultline.png",
     "tags": ["cli", "game", "logic", "progression", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Faultline"
   },
@@ -2603,7 +2518,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/fence-post-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Fence Post & Railing Spacing Calculator"
   },
@@ -2622,7 +2536,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fifteen-puzzle.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Fifteen Puzzle"
   },
@@ -2641,7 +2554,6 @@
     "primaryGenre": "social",
     "qualityScore": 85,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/file-drop-share.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "semantic-ui", "social", "wasm", "world"],
     "title": "File Drop"
   },
@@ -2660,7 +2572,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/file-explorer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "File Explorer"
   },
@@ -2679,7 +2590,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fillomino.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Fillomino"
   },
@@ -2698,7 +2608,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fish-tank-sim.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Fish Tank"
   },
@@ -2717,7 +2626,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fleet-five.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Fleet Five"
   },
@@ -2736,7 +2644,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/floor-pack.png",
     "tags": [
       "calculator",
       "cli",
@@ -2767,7 +2674,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/focus-blocks.png",
     "tags": [
       "calculator",
       "cli",
@@ -2798,7 +2704,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/frame-mitre-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Picture Frame & Mitre Cut Calculator"
   },
@@ -2817,7 +2722,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/freecell.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "FreeCell"
   },
@@ -2836,7 +2740,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/futoshiki.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Futoshiki"
   },
@@ -2855,7 +2758,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/galley-rush.png",
     "tags": ["action", "arcade", "cli", "game", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Galley Rush"
   },
@@ -2874,7 +2776,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gauntlet-crawl.png",
     "tags": ["adventure", "cli", "game", "real-time", "roguelike", "solo", "terminal-text", "wasm", "world"],
     "title": "Gauntlet Crawl"
   },
@@ -2893,7 +2794,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gear-pulley-ratio.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Gear & Pulley Ratio"
   },
@@ -2912,7 +2812,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gemini-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Gemini Viewer"
   },
@@ -2931,7 +2830,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/ghost-armada.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -2962,7 +2860,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gilded-draw.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Gilded Draw"
   },
@@ -2981,9 +2878,26 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/gin-rummy.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Gin Rummy"
+  },
+  "girder-climb": {
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["arcade", "platformer"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "girder-climb",
+    "mechanics": ["deterministic", "replayable"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": ["arcade", "cli", "game", "platformer", "real-time", "solo", "terminal-text", "wasm", "world"],
+    "title": "Girder Climb"
   },
   "glass-orchard": {
     "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg",
@@ -3000,7 +2914,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/glass-orchard.png",
     "tags": [
       "cli",
       "game",
@@ -3030,7 +2943,6 @@
     "primaryGenre": "indie",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/glimmer-otter.png",
     "tags": ["cli", "game", "indie", "progression", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Glimmer Otter"
   },
@@ -3049,7 +2961,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/go.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Go"
   },
@@ -3068,7 +2979,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gopher-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Gopher Viewer"
   },
@@ -3087,7 +2997,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/grade-gpa-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Grade & GPA Calculator"
   },
@@ -3106,7 +3015,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/graph-explorer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Graph Explorer"
   },
@@ -3125,7 +3033,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gravity-slalom.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Gravity Slalom"
   },
@@ -3157,7 +3064,6 @@
     "primaryGenre": "mmorpg",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/guildhall-frontier.png",
     "tags": [
       "cli",
       "economy",
@@ -3190,7 +3096,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hanabi.png",
     "tags": ["card", "cli", "game", "seeded", "semantic-ui", "solo", "tabletop", "wasm", "world"],
     "title": "Hanabi"
   },
@@ -3209,7 +3114,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-auction.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Harbor Auction"
   },
@@ -3228,7 +3132,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-hex.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Harbor Hex"
   },
@@ -3247,7 +3150,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/hash-checksum.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Hash & Checksum Inspector"
   },
@@ -3266,7 +3168,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hashi-bridges.png",
     "tags": ["card", "cli", "game", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Hashi Bridges"
   },
@@ -3285,7 +3186,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hearts.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Hearts"
   },
@@ -3304,7 +3204,6 @@
     "primaryGenre": "economy",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/heirloom-bazaar.png",
     "tags": [
       "async-multiplayer",
       "auction",
@@ -3336,7 +3235,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hex-minesweeper.png",
     "tags": ["cli", "game", "logic", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Hex Minesweeper"
   },
@@ -3355,7 +3253,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hex-tactics.png",
     "tags": ["cli", "game", "solo", "strategy", "tactics", "terminal-text", "wasm", "world"],
     "title": "Hex Tactics"
   },
@@ -3374,7 +3271,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hitori.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Hitori"
   },
@@ -3393,7 +3289,6 @@
     "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hnefatafl.png",
     "tags": ["board", "canvas-screen", "cli", "game", "solo", "strategy", "wasm", "world"],
     "title": "Hnefatafl"
   },
@@ -3412,7 +3307,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/holdem.png",
     "tags": ["card", "cli", "game", "seeded", "semantic-ui", "solo", "tabletop", "wasm", "world"],
     "title": "Texas Hold'em"
   },
@@ -3431,7 +3325,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/honey-run.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Honey Run"
   },
@@ -3450,7 +3343,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/horde-survival.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Horde Survival"
   },
@@ -3469,7 +3361,6 @@
     "primaryGenre": "bullet-heaven",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/horde-vanguard.png",
     "tags": [
       "action-roguelike",
       "bullet-heaven",
@@ -3501,7 +3392,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/html-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "HTML Viewer"
   },
@@ -3520,7 +3410,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-request-craft.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "HTTP Request Craft"
   },
@@ -3539,7 +3428,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-status-ref.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "HTTP Status & Header Reference"
   },
@@ -3558,7 +3446,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ice-crown.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Ice Crown"
   },
@@ -3577,7 +3464,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/image-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Image Viewer"
   },
@@ -3596,7 +3482,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/instagram.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "seeded", "semantic-ui", "social", "wasm", "world"],
     "title": "Photo Feed"
   },
@@ -3615,7 +3500,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/irc.png",
     "tags": [
       "cli",
       "collaboration",
@@ -3644,7 +3528,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/jira.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "seeded", "semantic-ui", "social", "wasm", "world"],
     "title": "Jira Tracker"
   },
@@ -3652,7 +3535,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/joust-flap.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action", "platform"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -3660,11 +3543,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/joust-flap.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "platform", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Joust Flap"
   },
   "jwt-inspect": {
@@ -3682,7 +3564,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/jwt-inspect.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "JWT Structure Inspector"
   },
@@ -3701,7 +3582,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kakuro.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Kakuro"
   },
@@ -3720,7 +3600,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kenken.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "KenKen"
   },
@@ -3739,7 +3618,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/killer-sudoku.png",
     "tags": ["cli", "game", "logic", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Killer Sudoku"
   },
@@ -3758,7 +3636,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/knight-tour.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Knight's Tour"
   },
@@ -3777,7 +3654,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/koi-koi.png",
     "tags": ["card", "cli", "game", "pvp", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Koi-Koi"
   },
@@ -3796,7 +3672,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kuromasu.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Kuromasu"
   },
@@ -3815,7 +3690,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-boxes.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Lantern Boxes"
   },
@@ -3834,7 +3708,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-karts.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Lantern Karts"
   },
@@ -3853,7 +3726,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-lanes.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Lantern Lanes"
   },
@@ -3872,7 +3744,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-logic.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Lantern Logic"
   },
@@ -3891,7 +3762,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/launchpad.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "ID Launchpad"
   },
@@ -3910,7 +3780,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/laundry-symbols.png",
     "tags": [
       "calculator",
       "cli",
@@ -3941,7 +3810,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/layout.png",
     "tags": ["cli", "productivity", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Layout"
   },
@@ -3960,7 +3828,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lemming-rescue.png",
     "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Lemming Rescue"
   },
@@ -3979,7 +3846,6 @@
     "primaryGenre": "utility",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lending.png",
     "tags": ["cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Lending Desk"
   },
@@ -3998,7 +3864,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/letter-lattice.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Letter Lattice"
   },
@@ -4017,7 +3882,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/lexicon-ledger.png",
     "tags": [
       "adventure",
       "cli",
@@ -4048,7 +3912,6 @@
     "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/liars-dice.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Liar's Dice"
   },
@@ -4067,7 +3930,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/light-trails.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Light Trails"
   },
@@ -4086,7 +3948,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lights-out.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Lights Out"
   },
@@ -4105,7 +3966,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/loan-debt-amortizer.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Loan & Debt Snowball-vs-Avalanche Amortizer"
   },
@@ -4124,7 +3984,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/log-trace-slicer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Log & Trace Latency Slicer"
   },
@@ -4143,7 +4002,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/loom-loop.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Loom Loop"
   },
@@ -4162,7 +4020,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/loomdeep.png",
     "tags": [
       "adventure",
       "cli",
@@ -4194,7 +4051,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lora-link-budget.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "LoRa Link Budget"
   },
@@ -4213,7 +4069,6 @@
     "primaryGenre": "social",
     "qualityScore": 60,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lounge.png",
     "tags": [
       "cli",
       "collaboration",
@@ -4242,7 +4097,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lumber-boardfoot.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Lumber Board-Foot"
   },
@@ -4250,7 +4104,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "simulation"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -4258,11 +4112,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lunar-lander.png",
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["arcade", "cli", "game", "real-time", "simulation", "solo", "terminal-text", "wasm", "world"],
     "title": "Lunar Lander"
   },
   "mahjong-solitaire": {
@@ -4280,7 +4133,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mahjong-solitaire.png",
     "tags": ["card", "cli", "game", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Mahjong Solitaire"
   },
@@ -4299,7 +4151,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mancala.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Mancala"
   },
@@ -4318,7 +4169,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/marble-roll.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Marble Roll"
   },
@@ -4337,7 +4187,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/markdown-table-pivot.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Markdown Table & CSV Pivot"
   },
@@ -4356,7 +4205,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mastermind.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Mastermind"
   },
@@ -4375,7 +4223,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/masyu.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Masyu"
   },
@@ -4394,7 +4241,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/maze-race.png",
     "tags": ["cli", "game", "logic", "puzzle", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Maze Race"
   },
@@ -4413,7 +4259,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/media-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Media Viewer"
   },
@@ -4432,7 +4277,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/meeting-planner.png",
     "tags": ["calculator", "everyday-tool", "terminal-text", "tool", "utility"],
     "title": "Meeting Planner"
   },
@@ -4451,7 +4295,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/metronome-tap-tempo.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Metronome & Tap Tempo"
   },
@@ -4470,7 +4313,6 @@
     "primaryGenre": "board",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/mexican-train.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Mexican Train"
   },
@@ -4489,7 +4331,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mind-map.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Mind Map"
   },
@@ -4508,7 +4349,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/minesweeper.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Mine Sweep"
   },
@@ -4527,7 +4367,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mini-crossword.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Mini Crossword"
   },
@@ -4546,7 +4385,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mirror-lasers.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Mirror Lasers"
   },
@@ -4565,7 +4403,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mirror-market.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Mirror Market"
   },
@@ -4584,7 +4421,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/missile-command.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "title": "Missile Command"
   },
@@ -4603,7 +4439,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/moon-wheel.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Moon Wheel"
   },
@@ -4622,7 +4457,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/morris-mill.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Morris Mill"
   },
@@ -4641,7 +4475,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mortgage-refinance.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Mortgage Refinance"
   },
@@ -4660,7 +4493,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/moving-load-estimator.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Moving Load Estimator"
   },
@@ -4679,7 +4511,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/night-ferryman.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Night Ferryman"
   },
@@ -4698,7 +4529,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nonogram-picross.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Nonogram Picross"
   },
@@ -4717,7 +4547,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/notebook.png",
     "tags": ["cli", "dev-tool", "id-graph", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Notebook"
   },
@@ -4736,7 +4565,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notes-wall.png",
     "tags": ["cli", "collaboration", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Notes wall"
   },
@@ -4755,7 +4583,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notion.png",
     "tags": ["cli", "collaboration", "productivity", "seeded", "semantic-ui", "tool", "wasm", "world"],
     "title": "Notion Workspace"
   },
@@ -4774,7 +4601,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nurikabe.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Nurikabe"
   },
@@ -4793,7 +4619,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/obsidian.png",
     "tags": ["cli", "dev-tool", "id-graph", "productivity", "seeded", "semantic-ui", "tool", "wasm", "world"],
     "title": "Vault"
   },
@@ -4812,7 +4637,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/oh-hell.png",
     "tags": ["card", "cli", "game", "seeded", "semantic-ui", "solo", "tabletop", "wasm", "world"],
     "title": "Oh Hell"
   },
@@ -4831,7 +4655,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ohms-led-divider.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Ohm, LED and Divider"
   },
@@ -4850,7 +4673,6 @@
     "primaryGenre": "casual",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/orb-merge.png",
     "tags": [
       "casual",
       "cli",
@@ -4881,7 +4703,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/orbit.png",
     "tags": ["canvas-screen", "cli", "game", "indie", "seeded", "solo", "strategy", "wasm", "world"],
     "title": "Orbit Arcade"
   },
@@ -4900,7 +4721,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-arcade.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Gravity Gunner"
   },
@@ -4919,7 +4739,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-sweep.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Orbit Sweep"
   },
@@ -4938,7 +4757,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orchard-eights.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Orchard Eights"
   },
@@ -4957,7 +4775,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/pacifism.png",
     "tags": ["action", "arcade", "canvas-screen", "cli", "game", "real-time", "seeded", "solo", "wasm", "world"],
     "title": "Pacifism"
   },
@@ -4976,7 +4793,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/paddle-ball.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Paddle Ball"
   },
@@ -4995,7 +4811,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paint-plan.png",
     "tags": [
       "calculator",
       "cli",
@@ -5026,7 +4841,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pair-paths.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Pair Paths"
   },
@@ -5045,7 +4859,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pairs-parlor.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Pairs Parlor"
   },
@@ -5064,7 +4877,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/paper-comet.png",
     "tags": [
       "action",
       "arcade",
@@ -5096,7 +4908,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paper-size-ref.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Paper, Photo & Ring Size Reference"
   },
@@ -5115,7 +4926,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/particle-playground.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Particle Playground"
   },
@@ -5134,7 +4944,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/password-entropy.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Password Entropy & Passphrase Estimator"
   },
@@ -5153,7 +4962,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Pastebin"
   },
@@ -5172,7 +4980,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin-snippet.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Pastebin & Snippet Share"
   },
@@ -5191,7 +4998,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/patience.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Patience"
   },
@@ -5210,7 +5016,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paycheck-estimator.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Paycheck & Withholding Estimator"
   },
@@ -5229,7 +5034,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pebble-sow.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Pebble Sow"
   },
@@ -5248,7 +5052,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/peg-solitaire.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Peg Solitaire"
   },
@@ -5267,7 +5070,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pentomino-tiling.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Pentomino Tiling"
   },
@@ -5286,7 +5088,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pet-feeding-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Pet Feeding & Dose Calculator"
   },
@@ -5305,7 +5106,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/phpbb.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "seeded", "semantic-ui", "social", "wasm", "world"],
     "title": "Forums"
   },
@@ -5324,7 +5124,6 @@
     "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pig-picnic.png",
     "tags": ["cli", "dice", "game", "progression", "push-your-luck", "pvp", "seeded", "terminal-text", "wasm", "world"],
     "title": "Pig Picnic"
   },
@@ -5343,7 +5142,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinball-table.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Pinball Table"
   },
@@ -5362,7 +5160,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pinochle.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Pinochle"
   },
@@ -5381,7 +5178,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinwheel-pier.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Pinwheel Pier"
   },
@@ -5400,7 +5196,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pipe-puzzle.png",
     "tags": ["cli", "game", "logic", "puzzle", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Pipe Puzzle"
   },
@@ -5419,7 +5214,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poker-dice.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "pvp", "seeded", "terminal-text", "wasm", "world"],
     "title": "Poker Dice"
   },
@@ -5438,7 +5232,6 @@
     "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poll.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "semantic-ui", "social", "wasm", "world"],
     "title": "Poll"
   },
@@ -5457,7 +5250,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pool-chemistry.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Pool Chemistry Calculator"
   },
@@ -5476,7 +5268,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/power-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -5507,7 +5298,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/print-fit.png",
     "tags": [
       "calculator",
       "cli",
@@ -5538,7 +5328,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/prism-match.png",
     "tags": ["casual", "cli", "game", "match-3", "progression", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Prism Match"
   },
@@ -5557,7 +5346,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/prism-quay.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Prism Quay"
   },
@@ -5576,7 +5364,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pwm-frequency.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "PWM Calculator"
   },
@@ -5595,7 +5382,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pyramid-sun.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Pyramid Sun"
   },
@@ -5614,7 +5400,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/qotd.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "seeded", "semantic-ui", "social", "wasm", "world"],
     "title": "Quote of the Day"
   },
@@ -5633,7 +5418,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/qr.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "QR Code & D1 URI"
   },
@@ -5652,7 +5436,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/quarry-four.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Quarry Four"
   },
@@ -5671,7 +5454,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/quiet-march.png",
     "tags": ["canvas-screen", "cli", "game", "indie", "solo", "strategy", "wasm", "world"],
     "title": "Quiet March"
   },
@@ -5690,7 +5472,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/race-pace-splits.png",
     "tags": [
       "calculator",
       "cli",
@@ -5721,7 +5502,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rain-diver.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Rain Diver"
   },
@@ -5740,7 +5520,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rain-harvest-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Rainwater Harvesting Calculator"
   },
@@ -5759,7 +5538,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/reading-pace.png",
     "tags": [
       "calculator",
       "cli",
@@ -5790,7 +5568,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recipe-scaler.png",
     "tags": [
       "calculator",
       "cli",
@@ -5821,7 +5598,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recommendations.png",
     "tags": ["cli", "collaboration", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Recommendations"
   },
@@ -5840,7 +5616,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reef-rush.png",
     "tags": ["action", "arcade", "cli", "game", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Reef Rush"
   },
@@ -5859,7 +5634,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/regex-glob-test.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Regex & Glob Tester"
   },
@@ -5878,7 +5652,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rent-affordability.png",
     "tags": [
       "calculator",
       "cli",
@@ -5909,7 +5682,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/resistor-code.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Resistor Code"
   },
@@ -5928,7 +5700,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reversi.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Reversi"
   },
@@ -5947,7 +5718,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rhythm-lanes.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Rhythm Lanes"
   },
@@ -5966,7 +5736,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ribbon-rush.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Ribbon Rush"
   },
@@ -5985,7 +5754,6 @@
     "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/riichi-mahjong.png",
     "tags": ["board", "cli", "game", "multiplayer", "progression", "pvp", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Riichi Mahjong"
   },
@@ -6004,7 +5772,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/river-crossing.png",
     "tags": ["cli", "game", "logic", "puzzle", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "River Crossing"
   },
@@ -6023,7 +5790,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rogue-fov-dungeon.png",
     "tags": ["adventure", "cli", "game", "roguelike", "solo", "terminal-text", "wasm", "world"],
     "title": "Rogue FOV Dungeon"
   },
@@ -6042,7 +5808,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/roof-pitch-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Roof Pitch & Rafter Length Calculator"
   },
@@ -6061,7 +5826,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/rummy-500.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Rummy 500"
   },
@@ -6080,7 +5844,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/rune-caverns.png",
     "tags": [
       "adventure",
       "cli",
@@ -6111,7 +5874,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sale-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -6142,7 +5904,6 @@
     "primaryGenre": "falling-sand",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sand-factory.png",
     "tags": [
       "automation",
       "cli",
@@ -6173,7 +5934,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/savings-goal.png",
     "tags": [
       "calculator",
       "cli",
@@ -6204,7 +5964,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/screen-dpi-aspect.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Screen DPI and Aspect Ratio"
   },
@@ -6223,7 +5982,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 74,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/seed-germination-planner.png",
     "tags": ["calculator", "cli", "everyday-tool", "seeded", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Seed Germination Planner"
   },
@@ -6242,7 +6000,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/semver-range.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "SemVer Range Calculator"
   },
@@ -6261,7 +6018,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/serial-baud-timing.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Serial Baud Timing"
   },
@@ -6280,7 +6036,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/set-daily.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "semantic-ui", "solo", "wasm", "world"],
     "title": "Set Daily"
   },
@@ -6299,7 +6054,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sheets.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Sheets"
   },
@@ -6318,7 +6072,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shift-hours.png",
     "tags": [
       "calculator",
       "cli",
@@ -6349,7 +6102,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shikaku.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Shikaku"
   },
@@ -6368,7 +6120,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shoe-size-convert.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Shoe & Clothing Size Converter"
   },
@@ -6387,7 +6138,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/shogi.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Shogi"
   },
@@ -6406,7 +6156,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shutter-nine.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Shutter Nine"
   },
@@ -6425,7 +6174,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/skat.png",
     "tags": ["card", "cli", "game", "seeded", "semantic-ui", "solo", "tabletop", "wasm", "world"],
     "title": "Skat"
   },
@@ -6444,7 +6192,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sketch.png",
     "tags": ["cli", "dev-tool", "productivity", "seeded", "semantic-ui", "tool", "wasm", "world"],
     "title": "Sketch"
   },
@@ -6463,7 +6210,6 @@
     "primaryGenre": "indie",
     "qualityScore": 69,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sky-courier.png",
     "tags": ["cli", "game", "indie", "semantic-ui", "solo", "strategy", "wasm", "world"],
     "title": "Sky Courier"
   },
@@ -6482,7 +6228,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png",
     "tags": ["cli", "game", "logic", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Skyscrapers"
   },
@@ -6501,7 +6246,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slipstream-sleds.png",
     "tags": ["action", "arcade", "cli", "game", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Slipstream Sleds"
   },
@@ -6520,7 +6264,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slitherlink.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Slitherlink"
   },
@@ -6528,7 +6271,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "strategy"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -6536,11 +6279,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/snake-arena.png",
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["arcade", "cli", "game", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Snake Arena"
   },
   "sokoban": {
@@ -6558,7 +6300,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sokoban.png",
     "tags": [
       "cli",
       "game",
@@ -6589,7 +6330,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/solar-tilt-planner.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Solar Tilt Planner"
   },
@@ -6597,7 +6337,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/sonar-hunt.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "strategy"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -6605,11 +6345,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "live-multiplayer",
     "players": "1-4",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sonar-hunt.png",
-    "tags": ["cli", "game", "indie", "live-multiplayer", "multiplayer", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["arcade", "cli", "game", "live-multiplayer", "multiplayer", "strategy", "terminal-text", "wasm", "world"],
     "title": "Sonar Hunt"
   },
   "sourdough-hydration": {
@@ -6627,7 +6366,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sourdough-hydration.png",
     "tags": [
       "calculator",
       "cli",
@@ -6658,7 +6396,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/space-invaders.png",
     "tags": ["action", "arcade", "canvas-screen", "cli", "game", "real-time", "seeded", "solo", "wasm", "world"],
     "title": "Space Invaders"
   },
@@ -6677,7 +6414,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/spades.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Spades"
   },
@@ -6696,7 +6432,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/spider-solitaire.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "semantic-ui", "tabletop", "wasm", "world"],
     "title": "Spider Solitaire"
   },
@@ -6715,7 +6450,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sprite-studio.png",
     "tags": ["canvas-screen", "cli", "dev-tool", "productivity", "real-time", "tool", "wasm", "world"],
     "title": "Sprite Studio"
   },
@@ -6734,7 +6468,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ssh-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "SSH Viewer"
   },
@@ -6753,7 +6486,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stair-stringer.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Stair Stringer Calculator"
   },
@@ -6772,7 +6504,6 @@
     "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/star-sector-bbs.png",
     "tags": [
       "async-multiplayer",
       "bbs-door",
@@ -6787,6 +6518,24 @@
       "world"
     ],
     "title": "Star Sector BBS"
+  },
+  "star-swarm": {
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["arcade", "shooter"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "star-swarm",
+    "mechanics": ["deterministic", "replayable"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": ["arcade", "canvas-screen", "cli", "game", "real-time", "shooter", "solo", "wasm", "world"],
+    "title": "Star Swarm"
   },
   "sticky-didit": {
     "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
@@ -6803,7 +6552,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sticky-didit.png",
     "tags": ["cli", "productivity", "seeded", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Sticky Did-It"
   },
@@ -6822,7 +6570,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stitch-row-counter.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Stitch & Row Counter"
   },
@@ -6841,7 +6588,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/stix-slice.png",
     "tags": [
       "action",
       "arcade",
@@ -6871,7 +6617,6 @@
     "primaryGenre": "beat-em-up",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/street-brawler.png",
     "tags": [
       "arcade",
       "beat-em-up",
@@ -6903,7 +6648,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/study.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Study Cards"
   },
@@ -6911,7 +6655,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/stunt-bike-trials.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "simulation"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -6919,11 +6663,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/stunt-bike-trials.png",
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["arcade", "cli", "game", "real-time", "simulation", "solo", "terminal-text", "wasm", "world"],
     "title": "Stunt Bike Trials"
   },
   "subnet-cidr": {
@@ -6941,7 +6684,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/subnet-cidr.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Subnet Calculator"
   },
@@ -6960,7 +6702,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sudoku.png",
     "tags": ["cli", "game", "logic", "puzzle", "solo", "terminal-text", "wasm", "world"],
     "title": "Sudoku"
   },
@@ -6979,7 +6720,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/summit-bluff.png",
     "tags": ["card", "cli", "game", "pvp", "seeded", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Summit Bluff"
   },
@@ -6998,7 +6738,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/summit-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -7028,7 +6767,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/switchback.png",
     "tags": ["cli", "game", "logic", "puzzle", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Switchback"
   },
@@ -7047,7 +6785,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tangram.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tangram"
   },
@@ -7066,7 +6803,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/telnet-viewer.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Telnet Viewer"
   },
@@ -7074,7 +6810,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -7082,11 +6818,10 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tempest-tunnel.png",
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": ["action", "arcade", "cli", "game", "solo", "terminal-text", "wasm", "world"],
     "title": "Tempest Tunnel"
   },
   "tents-and-trees": {
@@ -7104,7 +6839,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tents-and-trees.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Tents and Trees"
   },
@@ -7123,7 +6857,6 @@
     "primaryGenre": "board",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/territory.png",
     "tags": ["board", "canvas-screen", "cli", "game", "multiplayer", "pvp", "seeded", "strategy", "wasm", "world"],
     "title": "Territory"
   },
@@ -7142,7 +6875,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/tetromino-well.png",
     "tags": [
       "arcade",
       "cli",
@@ -7173,7 +6905,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/text-counter.png",
     "tags": [
       "calculator",
       "cli",
@@ -7204,7 +6935,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tic-tac-toe.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tic Tac Toe"
   },
@@ -7223,7 +6953,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tidal-abbey.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tidal Abbey"
   },
@@ -7242,7 +6971,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-lines.png",
     "tags": ["board", "cli", "game", "multiplayer", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tide Lines"
   },
@@ -7261,7 +6989,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-merge.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tide Merge"
   },
@@ -7280,7 +7007,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tile-grout-calc.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Tile & Grout Calculator"
   },
@@ -7299,7 +7025,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/timers.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Timers"
   },
@@ -7318,7 +7043,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tower-defense-grid.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Tower Defense"
   },
@@ -7337,7 +7061,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-flow-sim.png",
     "tags": ["cli", "real-time", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Traffic Flow"
   },
@@ -7356,7 +7079,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-jam.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Traffic Jam"
   },
@@ -7375,7 +7097,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/trio-drop.png",
     "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Trio Drop"
   },
@@ -7394,7 +7115,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/trip-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -7414,7 +7134,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/tunnel-digger.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "action", "maze"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -7422,11 +7142,22 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tunnel-digger.png",
-    "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "maze",
+      "real-time",
+      "seeded",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
     "title": "Tunnel Digger"
   },
   "twelve-bridges": {
@@ -7444,7 +7175,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twelve-bridges.png",
     "tags": ["board", "cli", "game", "pvp", "seeded", "strategy", "terminal-text", "wasm", "world"],
     "title": "Twelve Bridges"
   },
@@ -7463,7 +7193,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twin-banco.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Twin Banco"
   },
@@ -7482,7 +7211,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/twinstick-arena.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Twin-Stick Arena"
   },
@@ -7501,7 +7229,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twitter.png",
     "tags": ["cli", "collaboration", "live-multiplayer", "seeded", "semantic-ui", "social", "wasm", "world"],
     "title": "Microblog"
   },
@@ -7520,7 +7247,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tyre-size-compare.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Tyre Size Comparator"
   },
@@ -7539,7 +7265,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/unit-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -7570,7 +7295,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ups-runtime.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "UPS Runtime"
   },
@@ -7589,7 +7313,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/url-codec.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "URL and Percent-Encoding Workbench"
   },
@@ -7608,7 +7331,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/uuid-ulid-inspect.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "UUID & ULID Inspector"
   },
@@ -7627,7 +7349,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/vault-dice.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Vault Dice"
   },
@@ -7646,7 +7367,6 @@
     "primaryGenre": "stealth-puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/vaultbreak.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -7678,7 +7398,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/vector-tank.png",
     "tags": ["action", "arcade", "cli", "game", "real-time", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Vector Tank"
   },
@@ -7697,7 +7416,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/velvet-twenty-one.png",
     "tags": ["card", "cli", "game", "seeded", "solo", "tabletop", "terminal-text", "wasm", "world"],
     "title": "Velvet Twenty-One"
   },
@@ -7705,7 +7423,7 @@
     "cabinetIcon": "/try/store/cabinet-icons/volt-vault.svg",
     "category": "game",
     "era": "modern-indie",
-    "genres": ["indie", "strategy"],
+    "genres": ["arcade", "platform", "action"],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
@@ -7713,11 +7431,22 @@
     "mechanics": ["deterministic", "replayable"],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/volt-vault.png",
-    "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "platform",
+      "real-time",
+      "seeded",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
     "title": "Volt Vault"
   },
   "wallpaper-rolls": {
@@ -7735,7 +7464,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wallpaper-rolls.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Wallpaper Rolls"
   },
@@ -7754,7 +7482,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/whiteboard.png",
     "tags": ["cli", "dev-tool", "productivity", "semantic-ui", "tool", "wasm", "world"],
     "title": "Whiteboard"
   },
@@ -7773,7 +7500,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wildfire-spread.png",
     "tags": ["cli", "sandbox", "seeded", "simulation", "terminal-text", "wasm", "world"],
     "title": "Wildfire Spread"
   },
@@ -7792,7 +7518,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/window-tax.png",
     "tags": ["cli", "game", "indie", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Window Tax"
   },
@@ -7811,7 +7536,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wireguard-planner.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "WireGuard Peer & AllowedIPs Planner"
   },
@@ -7830,7 +7554,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wireworld-lab.png",
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Wireworld Lab"
   },
@@ -7849,7 +7572,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/word-search.png",
     "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Word Search"
   },
@@ -7868,7 +7590,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/yacht.png",
     "tags": ["cli", "dice", "game", "push-your-luck", "seeded", "solo", "terminal-text", "wasm", "world"],
     "title": "Yacht"
   },
@@ -7887,7 +7608,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png",
     "tags": ["calculator", "cli", "everyday-tool", "semantic-ui", "tool", "utility", "wasm", "world"],
     "title": "Yarn Yardage & Substitution Scaler"
   }

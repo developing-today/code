@@ -33,12 +33,12 @@ is per-colo** with a 600 s TTL. A phone caller therefore met a cold
 cache on essentially every search. Measured from the seat against
 drive-door directly:
 
-| root listing | time | size |
-|---|---|---|
-| published children | 17.7 s | 3.6 MB |
-| claims children | 8.1 s | 1.4 MB |
-| landed children | 1.9 s | 104 KB |
-| superseded children | 1.7 s | ~0 |
+| root listing        | time   | size   |
+| ------------------- | ------ | ------ |
+| published children  | 17.7 s | 3.6 MB |
+| claims children     | 8.1 s  | 1.4 MB |
+| landed children     | 1.9 s  | 104 KB |
+| superseded children | 1.7 s  | ~0     |
 
 Sequential cold listings alone sum to ~26 s+ before the remaining
 roots, against the app's 30 s read timeout; with phone latency the
@@ -70,13 +70,13 @@ never saw this path.
 
 ## Verification (live door, app-exact request shape)
 
-| call | result |
-|---|---|
-| first `/search` after deploy (KV empty → in-request parallel build) | 200, TTFB 27.0 s — once, globally |
-| warm `/search` ×2 ("provider quota registry") | 200, 11.5 s / 8.7 s total, all groups ok |
-| `/search` "id caps conformance" | 200, 14.2 s; drive group 8 results from the snapshot (first: `20261223-150625z-id-caps-conformance-query-surface-proptest-v1`) |
-| Dalvik UA replay | 200, 8.4 s |
-| `/health` | version `a5823072…`, `driveKv: true`, all sources true |
+| call                                                                | result                                                                                                                         |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| first `/search` after deploy (KV empty → in-request parallel build) | 200, TTFB 27.0 s — once, globally                                                                                              |
+| warm `/search` ×2 ("provider quota registry")                       | 200, 11.5 s / 8.7 s total, all groups ok                                                                                       |
+| `/search` "id caps conformance"                                     | 200, 14.2 s; drive group 8 results from the snapshot (first: `20261223-150625z-id-caps-conformance-query-surface-proptest-v1`) |
+| Dalvik UA replay                                                    | 200, 8.4 s                                                                                                                     |
+| `/health`                                                           | version `a5823072…`, `driveKv: true`, all sources true                                                                         |
 
 ## Residual latency (noted, not this defect)
 

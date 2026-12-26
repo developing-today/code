@@ -59,18 +59,16 @@ def validate_manifest(manifest):
     resolver = workspace.get("resolver")
     if resolver is not None and resolver not in {"1", "2", "3"}:
         findings.append(
-            "workspace.resolver is {!r}; expected \"1\", \"2\", or \"3\"".format(
-                resolver
-            )
+            'workspace.resolver is {!r}; expected "1", "2", or "3"'.format(resolver)
         )
         return findings
     if cfg_tables and resolver not in MODERN_RESOLVERS:
         findings.append(
             "virtual workspace declares {} but workspace.resolver is {}; "
-            "set resolver = \"2\" (or \"3\") so target-cfg dependency "
+            'set resolver = "2" (or "3") so target-cfg dependency '
             "features are not unified into non-matching platforms".format(
                 ", ".join(cfg_tables),
-                repr(resolver) if resolver is not None else "unset (defaults to \"1\")",
+                repr(resolver) if resolver is not None else 'unset (defaults to "1")',
             )
         )
     return findings

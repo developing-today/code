@@ -21,7 +21,8 @@ def judge_user_text(text):
     if bad:
         return "trojan-source", (
             "explicit BiDi embedding/override controls %s in user "
-            "content refused" % ",".join(bad))
+            "content refused" % ",".join(bad)
+        )
     depth = 0
     for c in text:
         if c in ISOLATE_OPEN:
@@ -42,8 +43,8 @@ def judge_embedding(user_direction, context_direction, isolated):
         return "ok", ""
     return "unisolated", (
         "%s user text embedded in %s context without isolate "
-        "controls reorders surrounding text"
-        % (user_direction, context_direction))
+        "controls reorders surrounding text" % (user_direction, context_direction)
+    )
 
 
 def _self_check():

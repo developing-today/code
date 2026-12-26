@@ -19,10 +19,12 @@ def judge_wiring(store_kind, authenticated_create_enabled):
     if authenticated_create_enabled:
         return "not-durable-live", (
             "authenticated create enabled on %r store; restart loses "
-            "stamped rows" % (store_kind,))
+            "stamped rows" % (store_kind,)
+        )
     return "not-durable", (
         "store %r is not durable; live readback required before "
-        "enabling authenticated create" % (store_kind,))
+        "enabling authenticated create" % (store_kind,)
+    )
 
 
 def judge_readback(written, read_after_restart):
@@ -41,7 +43,8 @@ def judge_insert_failure(metadata_inserted, healing_scheduled):
     if healing_scheduled:
         return "healing", "insert failed; ingestion healing scheduled"
     return "silent-loss", (
-        "metadata_inserted=false with no healing is silent data loss")
+        "metadata_inserted=false with no healing is silent data loss"
+    )
 
 
 def _self_check():

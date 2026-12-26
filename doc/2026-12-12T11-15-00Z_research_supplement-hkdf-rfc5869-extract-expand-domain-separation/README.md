@@ -50,3 +50,9 @@ Primary references:
    and multi-block expansion).
 3. **Keep Password KDFs Strictly Separate From HKDF**: Use Argon2id for
    passwords; use HKDF-SHA256 only on high-entropy key material.
+   | Stage / Parameter | Definition (RFC 5869) | Security Rule |
+   | --- | --- | --- |
+   | **`HKDF-Extract(salt, IKM) -> PRK`** | `PRK = HMAC-Hash(salt, IKM)` (outputs `HashLen` octets) | Note argument order: **`salt` is the HMAC key** and `IKM` is the HMAC message! If `salt` is omitted, RFC 5869 sets it to `HashLen` zero octets |
+   | **`HKDF-Expand(PRK, info, L) -> OKM`** | Iteratively computes `T(i) = HMAC-Hash(PRK, T(i-1) \|\| info \|\| 0x0i)` up to `255 * HashLen` bytes | Expands a uniform `PRK` into one or more cryptographically independent keys of length `L` |
+   | **`salt` (Extract input)** | Optional non-secret random or protocol-specific value | Strengthens extraction of non-uniform `IKM` (e.g., DH outputs) and ensures independent `PRK`s across sessions |
+   | **`info` (Expand input)** | Application- and context-specific label (e.g., protocol version, key role, transcript hash) | Provides strict **domain separation** so deriving an AEAD key vs. a MAC key from the same `PRK` produces independent outputs |

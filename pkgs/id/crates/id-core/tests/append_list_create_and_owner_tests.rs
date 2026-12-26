@@ -43,5 +43,5 @@ fn create_append_list_starts_closed_and_guards_duplicates_and_other_types() {
     assert_eq!(srv.is_opened("img/title"), Err(Refusal::NotAnAppendList));
     assert_eq!(srv.owner("img/title"), Err(Refusal::NotAnAppendList));
     assert_eq!(srv.is_opened("img/missing"), Err(Refusal::NoSuchAttribute));
-    assert!(!format!("{}", CreateError::AlreadyExists).is_empty());
+    assert_ne!(format!("{}", CreateError::AlreadyExists), "");
 }

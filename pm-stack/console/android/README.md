@@ -8,18 +8,30 @@ console changes.
 
 Around the site, the app uses what only an installed app has:
 
-| What                 | How it is used                                                                                                                                                    | Code                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                               | `StatusWidget`, `Fleet`             |
-| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                             | `DictateActivity`, `AskTileService` |
-| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead | `ShareActivity`, `Links`            |
-| Long-press shortcuts | Dictate, Ask, Needs me, Now, Messages. They move the open app to that screen and do not reload it                                                                 | `OpenActivity`, `res/xml/shortcuts` |
-| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                         | the helper library's activities     |
-| Links                | `https://pm.security.cab/...` links open in the app                                                                                                               | `PmLauncherActivity`                |
+| What                 | How it is used                                                                                                                                                    | Code                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                               | `StatusWidget`, `Fleet`               |
+| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                             | `DictateActivity`, `AskTileService`   |
+| Unified search       | Pull down the shade and tap the Search tile: one box over Atlas, the Atlas Ledger, Drive and GitHub, answered by the search door                                  | `SearchActivity`, `SearchTileService` |
+| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead | `ShareActivity`, `Links`              |
+| Long-press shortcuts | Dictate, Ask, Needs me, Now, Messages. They move the open app to that screen and do not reload it                                                                 | `OpenActivity`, `res/xml/shortcuts`   |
+| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                         | the helper library's activities       |
+| Links                | `https://pm.security.cab/...` links open in the app                                                                                                               | `PmLauncherActivity`                  |
 
 Words handed to the site (shared, selected or dictated) travel after the
 `#` of the address, which a browser never sends to a server; they sit in
 the Ask box until the owner presses Send.
+
+Search is the one screen that is the app's own, not the site's. It talks
+to the search door (`pm-search-door`, `pkgs/pm-search/worker`) with the
+caller token baked in at build time, and the door answers from Atlas,
+the Atlas Ledger, the Drive patch exchange and GitHub with its own
+credentials, so the app holds nothing of the fleet's. It was a
+standalone app (PM Search, `today.developing.pm`) until 2026-12-24, when
+the owner ruled it belongs in this app (#30919); the door did not
+change. It has no long-press shortcut — the manifest already carries
+five, the number launchers promise to show — so the quick-settings
+tile is its door, the way dictation's is.
 
 ### The widget's own sign-in
 

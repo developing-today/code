@@ -1,0 +1,722 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ALLOWED_COMPATIBILITY_TIERS,
+  ALLOWED_RUNTIME_KINDS,
+  BUILTIN_SYSTEMS,
+  RUNTIME_CLASSIFICATION_SCHEMA,
+  checkSpdxPolicy,
+  createSystemRegistry,
+  defaultRegistry,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
+
+function sampleDescriptor(overrides = {}) {
+  return {
+    ...BUILTIN_SYSTEMS[0],
+    compatibility: { ...BUILTIN_SYSTEMS[0].compatibility },
+    limits: { ...BUILTIN_SYSTEMS[0].limits },
+    capabilities: { ...BUILTIN_SYSTEMS[0].capabilities },
+    license: { ...BUILTIN_SYSTEMS[0].license },
+    extensions: [...BUILTIN_SYSTEMS[0].extensions],
+    ...overrides,
+  };
+}
+
+function sampleConformance(overrides = {}) {
+  return {
+    gate: "id-platform-conformance",
+    issue: 21467,
+    catalog: "pkgs/id/apps",
+    eligibleCount: 100,
+    runnableCount: 51,
+    exclusions: [
+      { reason: "requires unsupported audio stream", count: 30 },
+      { reason: "requires terminal tty", count: 19 },
+    ],
+    evidenceRef: "issue #21467 platform_conformance_kit report digest sha256:abc",
+    ...overrides,
+  };
+}
+
+test("defaultRegistry exposes immutable wasm4 pilot descriptor (oracle: Contract #1)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  assert.ok(wasm4);
+  assert.equal(wasm4.systemId, "wasm4");
+  assert.equal(wasm4.profileId, "wasm4-v1");
+  assert.equal(wasm4.status, "active");
+  assert.equal(wasm4.limits.width, 160);
+  assert.equal(wasm4.limits.height, 160);
+  assert.equal(wasm4.limits.targetHz, 60);
+  assert.equal(wasm4.limits.maxRomBytes, 65536);
+  assert.equal(wasm4.limits.maxMemoryBytes, 65536);
+  assert.equal(wasm4.capabilities.display, "framebuffer");
+  assert.equal(wasm4.capabilities.displayFormat, "2bpp-4color");
+  assert.deepEqual(wasm4.capabilities.input, ["gamepad-4", "mouse"]);
+  assert.equal(wasm4.capabilities.stepMode, "frame");
+  assert.equal(wasm4.capabilities.save, true);
+  assert.equal(wasm4.capabilities.resetSameRom, true);
+  assert.equal(wasm4.cabinetRoute, "/try/system/wasm4/");
+  assert.equal(Object.isFrozen(wasm4), true);
+  assert.equal(Object.isFrozen(wasm4.limits), true);
+  assert.equal(Object.isFrozen(wasm4.capabilities), true);
+  assert.equal(Object.isFrozen(wasm4.capabilities.input), true);
+  assert.equal(Object.isFrozen(wasm4.license), true);
+  assert.throws(() => {
+    wasm4.limits.width = 999;
+  }, TypeError);
+});
+
+test("validateSystemDescriptor rejects non-kebab ids, bad routes, enums, and limits (oracle: Contract #1)", () => {
+  const badId = validateSystemDescriptor(sampleDescriptor({ systemId: "WASM_4" }));
+  assert.equal(badId.ok, false);
+
+  const badRoute = validateSystemDescriptor(sampleDescriptor({ cabinetRoute: "/games/wasm4" }));
+  assert.equal(badRoute.ok, false);
+
+  const badStatus = validateSystemDescriptor(sampleDescriptor({ status: "shipped" }));
+  assert.equal(badStatus.ok, false);
+
+  const badDisplay = validateSystemDescriptor(
+    sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, display: "vector" } })
+  );
+  assert.equal(badDisplay.ok, false);
+
+  const badInput = validateSystemDescriptor(
+    sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, input: "gamepad" } })
+  );
+  assert.equal(badInput.ok, false);
+
+  const badStep = validateSystemDescriptor(
+    sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, stepMode: "cycle" } })
+  );
+  assert.equal(badStep.ok, false);
+
+  const badLimit = validateSystemDescriptor(
+    sampleDescriptor({ limits: { ...BUILTIN_SYSTEMS[0].limits, maxRomBytes: 0 } })
+  );
+  assert.equal(badLimit.ok, false);
+
+  const badUrl = validateSystemDescriptor(
+    sampleDescriptor({
+      license: { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: "javascript:alert(1)" },
+    })
+  );
+  assert.equal(badUrl.ok, false);
+});
+
+test("SPDX policy rejects NC, GPL, LGPL, AGPL, SSPL, BUSL, and compound leaks (oracle: #31678 C3)", () => {
+  for (const spdx of [
+    "CC-BY-NC-4.0",
+    "CC-BY-NC-SA-4.0",
+    "CC-BY-NC-4.0 OR MIT",
+    "GPL-2.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.1",
+    "AGPL-3.0",
+    "MIT AND GPL-3.0",
+    "SSPL-1.0",
+    "BUSL-1.1",
+    "Apache-2.0 AND CommonsClause",
+    "LicenseRef-Unknown",
+  ]) {
+    const res = checkSpdxPolicy(spdx);
+    assert.equal(res.ok, false, `expected reject for ${spdx}`);
+    const descRes = validateSystemDescriptor(
+      sampleDescriptor({ license: { ...BUILTIN_SYSTEMS[0].license, spdx } })
+    );
+    assert.equal(descRes.ok, false, `expected descriptor reject for ${spdx}`);
+  }
+  assert.equal(checkSpdxPolicy("MIT OR Apache-2.0").ok, true);
+});
+
+test("createSystemRegistry rejects duplicates and supports status/extension queries (oracle: registry uniqueness)", () => {
+  assert.throws(
+    () => createSystemRegistry([BUILTIN_SYSTEMS[0], sampleDescriptor()]),
+    /Duplicate systemId/
+  );
+  const reg = createSystemRegistry(BUILTIN_SYSTEMS);
+  assert.equal(reg.list().length, 20);
+  assert.equal(BUILTIN_SYSTEMS[0].systemId, "wasm4");
+  assert.equal(reg.listByStatus("active").length, 10);
+  assert.equal(reg.listByStatus("experimental").length, 10);
+  assert.equal(reg.listByStatus("blocked-license").length, 0);
+  assert.equal(reg.findByExtension(".WASM").length, 2);
+  assert.equal(reg.findByExtension(".gb").length, 2);
+});
+
+test("defaultRegistry registers all 20 systems with deep parity against adapter descriptors (oracle: Contract #1 20-system parity)", async () => {
+  const expectedIds = [
+    "wasm4",
+    "chip8",
+    "superchip",
+    "xochip",
+    "tic80",
+    "uxn",
+    "zmachine",
+    "glulx",
+    "pico8",
+    "microw8",
+    "pyxel",
+    "vircon32",
+    "liko12",
+    "zzt",
+    "makecode-arcade",
+    "lowres-nx",
+    "nes",
+    "gb",
+    "gbc",
+    "gba",
+  ];
+  assert.deepEqual(
+    defaultRegistry.list().map((entry) => entry.systemId),
+    expectedIds
+  );
+
+  const adapterChecks = [
+    ["chip8", "../adapters/chip8.mjs", "CHIP8_SYSTEM_DESCRIPTOR"],
+    ["tic80", "../adapters/tic80.mjs", "TIC80_SYSTEM_DESCRIPTOR"],
+    ["uxn", "../adapters/uxn.mjs", "UXN_SYSTEM_DESCRIPTOR"],
+    ["zmachine", "../adapters/zmachine.mjs", "ZMACHINE_SYSTEM_DESCRIPTOR"],
+    ["glulx", "../adapters/glulx.mjs", "GLULX_SYSTEM_DESCRIPTOR"],
+    ["pico8", "../adapters/pico8.mjs", "PICO8_SYSTEM_DESCRIPTOR"],
+    ["microw8", "../adapters/microw8.mjs", "MICROW8_SYSTEM_DESCRIPTOR"],
+    ["pyxel", "../adapters/pyxel.mjs", "PYXEL_SYSTEM_DESCRIPTOR"],
+    ["vircon32", "../adapters/vircon32.mjs", "VIRCON32_SYSTEM_DESCRIPTOR"],
+    ["liko12", "../adapters/liko12.mjs", "LIKO12_SYSTEM_DESCRIPTOR"],
+    ["zzt", "../adapters/zzt.mjs", "ZZT_SYSTEM_DESCRIPTOR"],
+    ["makecode-arcade", "../adapters/makecode-arcade.mjs", "MAKECODE_ARCADE_SYSTEM_DESCRIPTOR"],
+    ["lowres-nx", "../adapters/lowres-nx.mjs", "LOWRES_NX_SYSTEM_DESCRIPTOR"],
+    ["nes", "../adapters/nes.mjs", "NES_SYSTEM_DESCRIPTOR"],
+    ["gb", "../adapters/gb.mjs", "GB_SYSTEM_DESCRIPTOR"],
+    ["gbc", "../adapters/gb.mjs", "GBC_SYSTEM_DESCRIPTOR"],
+    ["gba", "../adapters/gba.mjs", "GBA_SYSTEM_DESCRIPTOR"],
+  ];
+
+  for (const [systemId, modPath, exportName] of adapterChecks) {
+    const mod = await import(modPath);
+    assert.deepEqual(
+      defaultRegistry.get(systemId),
+      mod[exportName],
+      `registry descriptor mismatch for ${systemId}`
+    );
+  }
+
+  const chip8Mod = await import("../adapters/chip8.mjs");
+  for (const profileId of ["superchip", "xochip"]) {
+    const regEntry = defaultRegistry.get(profileId);
+    const chip8Built = chip8Mod.buildChip8Descriptor(profileId);
+    assert.deepEqual(regEntry, {
+      ...chip8Built,
+      systemId: profileId,
+      cabinetRoute: `/try/system/${profileId}/`,
+    });
+  }
+});
+
+test("validateSystemDescriptor defeats TOCTOU getters, throwing proxies, dangerous keys, and non-data types (oracle: M7 single-read hardening)", () => {
+  let romReads = 0;
+  const toctouLimits = {
+    ...BUILTIN_SYSTEMS[0].limits,
+    get maxRomBytes() {
+      romReads += 1;
+      return romReads === 1 ? 65536 : Number.NaN;
+    },
+  };
+  const toctouRes = validateSystemDescriptor(sampleDescriptor({ limits: toctouLimits }));
+  assert.equal(toctouRes.ok, true);
+  assert.equal(romReads, 1, "getter must be read exactly once");
+  assert.equal(toctouRes.value.limits.maxRomBytes, 65536);
+
+  const throwingDesc = sampleDescriptor({
+    limits: {
+      ...BUILTIN_SYSTEMS[0].limits,
+      get width() {
+        throw new Error("getter bomb");
+      },
+    },
+  });
+  const throwRes = validateSystemDescriptor(throwingDesc);
+  assert.equal(throwRes.ok, false);
+  assert.ok(throwRes.errors.length >= 1);
+
+  const throwingProxy = new Proxy(sampleDescriptor(), {
+    get() {
+      throw new Error("proxy trap");
+    },
+  });
+  assert.equal(validateSystemDescriptor(throwingProxy).ok, false);
+
+  const pollutedLimits = JSON.parse(
+    JSON.stringify(BUILTIN_SYSTEMS[0].limits).replace("{", '{"__proto__":{"p":1},')
+  );
+  assert.equal(validateSystemDescriptor(sampleDescriptor({ limits: pollutedLimits })).ok, false);
+
+  const circular = sampleDescriptor();
+  circular.self = circular;
+  assert.equal(validateSystemDescriptor(circular).ok, false);
+
+  for (const badVal of [() => 1, Symbol("s"), 42n]) {
+    const withBad = sampleDescriptor({ extra: badVal });
+    assert.equal(validateSystemDescriptor(withBad).ok, false);
+  }
+});
+
+test("deepFreeze handles 15,000-deep chains iteratively without stack overflow (oracle: iterative freeze bound)", async () => {
+  const { deepFreeze } = await import("../system-registry.mjs");
+  const root = { depth: 0 };
+  let cur = root;
+  for (let i = 1; i <= 15_000; i += 1) {
+    cur.next = { depth: i };
+    cur = cur.next;
+  }
+  const frozen = deepFreeze(root);
+  assert.equal(Object.isFrozen(frozen), true);
+  assert.equal(Object.isFrozen(cur), true);
+});
+
+test("validateSystemDescriptor reads Proxy array .length strictly once, fails closed on revoked Proxy, and deepFreeze traverses shallowly frozen containers (oracle: R2 single-read & immutability hardening)", async () => {
+  const { deepFreeze } = await import("../system-registry.mjs");
+
+  // 1. Flipping Proxy .length getter on capabilities.input and extensions must read .length strictly once.
+  let inputLenReads = 0;
+  const evilInput = new Proxy(["gamepad-4"], {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        inputLenReads += 1;
+        return inputLenReads === 1 ? 1 : 100_000;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  let extLenReads = 0;
+  const evilExt = new Proxy([".wasm"], {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        extLenReads += 1;
+        return extLenReads === 1 ? 1 : 50_000;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const res = validateSystemDescriptor(
+    sampleDescriptor({
+      extensions: evilExt,
+      capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, input: evilInput },
+    }),
+  );
+  assert.equal(res.ok, true);
+  assert.equal(inputLenReads, 1, "capabilities.input.length must be read exactly once");
+  assert.equal(extLenReads, 1, "extensions.length must be read exactly once");
+  assert.equal(res.value.capabilities.input.length, 1);
+  assert.equal(res.value.extensions.length, 1);
+
+  // 2. Top-level revoked Proxy must fail closed with zero uncaught TypeError.
+  const { proxy: revoked, revoke } = Proxy.revocable(sampleDescriptor(), {});
+  revoke();
+  const revokedRes = validateSystemDescriptor(revoked);
+  assert.equal(revokedRes.ok, false);
+  assert.ok(Array.isArray(revokedRes.errors) && revokedRes.errors.length >= 1);
+
+  // 3. deepFreeze must descend into shallowly frozen objects and arrays.
+  const mutableLeaf = { x: 1 };
+  const mutableArr = [{ y: 2 }];
+  const shallowParent = Object.freeze({ child: mutableLeaf, items: Object.freeze(mutableArr) });
+  deepFreeze(shallowParent);
+  assert.equal(Object.isFrozen(mutableLeaf), true);
+  assert.equal(Object.isFrozen(mutableArr[0]), true);
+  assert.throws(() => {
+    mutableLeaf.x = 999;
+  }, TypeError);
+  assert.throws(() => {
+    mutableArr[0].y = 999;
+  }, TypeError);
+});
+
+test("all 20 registered systems enforce Contract #3 createAdapter parity, single-read TOCTOU, systemId/foreign-descriptor rejection, and revoked-Proxy fail-fast (oracle: Contract #3 R3 factory parity)", async () => {
+  const { assertAdapterContract } = await import("../adapter-contract.mjs");
+  const { createWasm4Adapter } = await import("../adapters/wasm4.mjs");
+  const { createGbaAdapter } = await import("../adapters/gba.mjs");
+  const { createTic80Adapter } = await import("../adapters/tic80.mjs");
+  const { createUxnAdapter } = await import("../adapters/uxn.mjs");
+  const { createZmachineAdapter } = await import("../adapters/zmachine.mjs");
+  const { createGlulxAdapter } = await import("../adapters/glulx.mjs");
+  const { createPico8Adapter } = await import("../adapters/pico8.mjs");
+  const { createMicrow8Adapter } = await import("../adapters/microw8.mjs");
+  const { createVircon32Adapter } = await import("../adapters/vircon32.mjs");
+  const { createZztAdapter } = await import("../adapters/zzt.mjs");
+  const { createMakeCodeArcadeAdapter } = await import("../adapters/makecode-arcade.mjs");
+  const { createChip8Adapter } = await import("../adapters/chip8.mjs");
+
+  const nesDesc = defaultRegistry.get("nes");
+  const wasm4Desc = defaultRegistry.get("wasm4");
+
+  // Direct createXxxAdapter factories must validate custom descriptors and reject foreign systemIds.
+  assert.throws(() => createWasm4Adapter({ systemId: "wasm4" }), /Invalid WASM-4 system descriptor/);
+  assert.throws(
+    () => createWasm4Adapter(defaultRegistry.get("tic80")),
+    /Unsupported systemId 'tic80' for WASM-4 adapter/,
+  );
+  for (const [label, fn, foreign] of [
+    ["tic80", createTic80Adapter, nesDesc],
+    ["uxn", createUxnAdapter, nesDesc],
+    ["zmachine", createZmachineAdapter, nesDesc],
+    ["glulx", createGlulxAdapter, nesDesc],
+    ["pico8", createPico8Adapter, nesDesc],
+    ["microw8", createMicrow8Adapter, nesDesc],
+    ["vircon32", createVircon32Adapter, nesDesc],
+    ["zzt", createZztAdapter, nesDesc],
+    ["makecode-arcade", createMakeCodeArcadeAdapter, nesDesc],
+    ["gba", createGbaAdapter, nesDesc],
+    ["chip8", (d) => createChip8Adapter({ descriptor: d }), nesDesc],
+  ]) {
+    assert.throws(
+      () => fn(foreign),
+      /Unsupported.*systemId/i,
+      `${label} direct factory must reject foreign descriptor`,
+    );
+  }
+  assert.throws(() => createGbaAdapter({ systemDescriptor: nesDesc }), /Unsupported.*systemId/i);
+
+  const allSystems = defaultRegistry.list();
+  assert.equal(allSystems.length, 20);
+
+  for (const sys of allSystems) {
+    const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
+    const mod = await import(relMod);
+    assert.equal(typeof mod.createAdapter, "function", `${sys.systemId} must export createAdapter`);
+
+    const foreignSys = sys.systemId === "nes" ? wasm4Desc : nesDesc;
+
+    for (const args of [
+      [],
+      [null],
+      [{}],
+      [{ seed: 99 }],
+      [{ systemId: sys.systemId }],
+      [{ descriptor: sys }],
+      [sys],
+    ]) {
+      const adapter = mod.createAdapter(...args);
+      const desc = assertAdapterContract(adapter);
+      if (args.length > 0 && args[0] && typeof args[0] === "object" && args[0].systemId === sys.systemId) {
+        if (sys.systemId === "superchip" || sys.systemId === "xochip") {
+          assert.equal(desc.profileId, sys.profileId);
+        } else {
+          assert.equal(desc.systemId, sys.systemId);
+        }
+      }
+    }
+
+    // 1. Mismatched / hostile systemId rejected on ALL 20/20 systems.
+    assert.throws(
+      () => mod.createAdapter({ systemId: "wrong-system" }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter must reject mismatched systemId`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemId: Object.create(null) }),
+      Error,
+      `${sys.systemId} createAdapter must safely reject null-proto systemId`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemId: Symbol("bad") }),
+      Error,
+      `${sys.systemId} createAdapter must safely reject Symbol systemId`,
+    );
+
+    // 2. Foreign descriptor rejected (direct, descriptor:, systemDescriptor:) and conflicting { descriptor, systemId } rejected.
+    assert.throws(
+      () => mod.createAdapter(foreignSys),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter(foreignDesc) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: foreignSys }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ descriptor: foreignDesc }) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemDescriptor: foreignSys }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ systemDescriptor: foreignDesc }) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: sys, systemId: "wrong-system" }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ descriptor, systemId: "wrong-system" }) must throw`,
+    );
+
+    // 3. Single-read TOCTOU immunity on options.systemId and options.descriptor.
+    let sysIdReads = 0;
+    assert.throws(
+      () =>
+        mod.createAdapter({
+          get systemId() {
+            sysIdReads += 1;
+            return sysIdReads === 1 ? "wrong-system" : sys.systemId;
+          },
+        }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} flipping systemId getter must throw on read #1`,
+    );
+    assert.equal(sysIdReads, 1, `${sys.systemId} must read options.systemId strictly once`);
+
+    let descReads = 0;
+    const descAdapter = mod.createAdapter({
+      get descriptor() {
+        descReads += 1;
+        return descReads === 1 ? sys : foreignSys;
+      },
+    });
+    assert.equal(descReads, 1, `${sys.systemId} must read options.descriptor strictly once`);
+    assertAdapterContract(descAdapter);
+
+    // 4. Revoked Proxy throws eagerly at construction time.
+    const { proxy: revokedOpts, revoke } = Proxy.revocable({}, {});
+    revoke();
+    assert.throws(
+      () => mod.createAdapter(revokedOpts),
+      TypeError,
+      `${sys.systemId} createAdapter(revokedProxy) must fail fast`,
+    );
+  }
+});
+
+test("all 20 BUILTIN_SYSTEMS classify honestly as cartridge-machine with rocAppPlatform=false and valid compatibility metadata (oracle: #32083 taxonomy)", () => {
+  assert.equal(RUNTIME_CLASSIFICATION_SCHEMA, "id.runtime-classification/v1");
+  assert.deepEqual(ALLOWED_RUNTIME_KINDS, [
+    "cartridge-machine",
+    "fixture-subset",
+    "id-roc-platform",
+  ]);
+  assert.deepEqual(ALLOWED_COMPATIBILITY_TIERS, [
+    "cartridge-runtime",
+    "clean-room-subset",
+    "homebrew-subset",
+    "fixture-preview",
+    "id-roc-catalog",
+  ]);
+
+  const all = defaultRegistry.list();
+  assert.equal(all.length, 20);
+  assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 20);
+  assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
+
+  for (const sys of all) {
+    assert.equal(sys.runtimeKind, "cartridge-machine", sys.systemId);
+    assert.equal(sys.rocAppPlatform, false, sys.systemId);
+    assert.equal(sys.rocPlatformConformance, undefined, sys.systemId);
+    assert.ok(sys.compatibility && typeof sys.compatibility === "object", sys.systemId);
+    assert.equal(Object.isFrozen(sys.compatibility), true, sys.systemId);
+    assert.ok(sys.compatibility.upstreamName.length > 0, sys.systemId);
+    assert.ok(ALLOWED_COMPATIBILITY_TIERS.includes(sys.compatibility.tier), sys.systemId);
+    assert.ok(sys.compatibility.guestFormat.length > 0, sys.systemId);
+    assert.ok(sys.compatibility.scope.length > 0, sys.systemId);
+  }
+});
+
+test("validateSystemDescriptor backward-defaults legacy descriptors and enforces #21467 promotion gate invariants (oracle: #32083 + #21467 promotion gate)", () => {
+  // 1. Legacy descriptor without runtimeKind / rocAppPlatform safely defaults to cartridge-machine.
+  const legacy = sampleDescriptor();
+  delete legacy.runtimeKind;
+  delete legacy.rocAppPlatform;
+  const legacyRes = validateSystemDescriptor(legacy);
+  assert.equal(legacyRes.ok, true);
+  assert.equal(legacyRes.value.runtimeKind, "cartridge-machine");
+  assert.equal(legacyRes.value.rocAppPlatform, false);
+
+  // 2. Contradictions fail closed.
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({ runtimeKind: "cartridge-machine", rocAppPlatform: true })
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: false,
+        rocPlatformConformance: sampleConformance(),
+      })
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        rocPlatformConformance: sampleConformance(),
+      })
+    ).ok,
+    false
+  );
+
+  const catalogCompat = { ...BUILTIN_SYSTEMS[0].compatibility, tier: "id-roc-catalog" };
+
+  // 3. Valid id-roc-platform with #21467 strict majority and id-roc-catalog tier passes.
+  const promoted = validateSystemDescriptor(
+    sampleDescriptor({
+      runtimeKind: "id-roc-platform",
+      rocAppPlatform: true,
+      compatibility: catalogCompat,
+      rocPlatformConformance: sampleConformance(),
+    })
+  );
+  assert.equal(promoted.ok, true, JSON.stringify(promoted));
+  assert.equal(Object.isFrozen(promoted.value.rocPlatformConformance), true);
+
+  // 4. Property sweep over (eligibleCount, runnableCount): passes iff strict majority and exact exclusion sum.
+  for (let eligible = 1; eligible <= 12; eligible += 1) {
+    for (let runnable = 0; runnable <= eligible; runnable += 1) {
+      const remaining = eligible - runnable;
+      const exclusions = remaining > 0 ? [{ reason: "missing host cap", count: remaining }] : [];
+      const res = validateSystemDescriptor(
+        sampleDescriptor({
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: true,
+          compatibility: catalogCompat,
+          rocPlatformConformance: sampleConformance({
+            eligibleCount: eligible,
+            runnableCount: runnable,
+            exclusions,
+          }),
+        })
+      );
+      assert.equal(
+        res.ok,
+        runnable * 2 > eligible,
+        `expected ok=${runnable * 2 > eligible} for ${runnable}/${eligible}`
+      );
+    }
+  }
+
+  // 5. Missing/mismatched conformance fields and placeholder/non-#21467 evidenceRef fail closed.
+  for (const badConf of [
+    undefined,
+    sampleConformance({ gate: "other-gate" }),
+    sampleConformance({ issue: 99999 }),
+    sampleConformance({ catalog: "" }),
+    sampleConformance({ exclusions: [{ reason: "shortfall", count: 10 }] }),
+    sampleConformance({ exclusions: [{ reason: "", count: 49 }] }),
+    sampleConformance({ exclusions: [{ reason: "zero", count: 0 }] }),
+    sampleConformance({ evidenceRef: "" }),
+    sampleConformance({ evidenceRef: "none" }),
+    sampleConformance({ evidenceRef: "TODO" }),
+    sampleConformance({ evidenceRef: "TBD" }),
+    sampleConformance({ evidenceRef: "N/A" }),
+    sampleConformance({ evidenceRef: "pending" }),
+    sampleConformance({ evidenceRef: "unknown" }),
+    sampleConformance({ evidenceRef: "placeholder" }),
+    sampleConformance({ evidenceRef: "TODO #21467" }),
+    sampleConformance({ evidenceRef: "none #21467" }),
+    sampleConformance({ evidenceRef: "TBD #21467" }),
+    sampleConformance({ evidenceRef: "N/A #21467" }),
+    sampleConformance({ evidenceRef: "pending #21467" }),
+    sampleConformance({ evidenceRef: "unknown #21467" }),
+    sampleConformance({ evidenceRef: "placeholder #21467" }),
+    sampleConformance({ evidenceRef: "TODO: id-platform-conformance" }),
+    sampleConformance({ evidenceRef: "none (platform_conformance_kit.rs)" }),
+    sampleConformance({ evidenceRef: "#21467 TODO" }),
+    sampleConformance({ evidenceRef: "#21467 placeholder" }),
+    sampleConformance({ evidenceRef: "#21467 (pending)" }),
+    sampleConformance({ evidenceRef: "TBD - run #21467 later" }),
+    sampleConformance({ evidenceRef: "trust me bro" }),
+    sampleConformance({ evidenceRef: "x" }),
+    sampleConformance({ evidenceRef: "214670" }),
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: catalogCompat,
+        rocPlatformConformance: badConf,
+      })
+    );
+    assert.equal(res.ok, false, `expected reject for conformance=${JSON.stringify(badConf)}`);
+  }
+
+  for (const goodRef of [
+    "#21467",
+    "id-platform-conformance",
+    "platform_conformance_kit.rs",
+    "issue #21467 platform_conformance_kit report digest sha256:abc",
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: catalogCompat,
+        rocPlatformConformance: sampleConformance({ evidenceRef: goodRef }),
+      })
+    );
+    assert.equal(res.ok, true, `expected pass for evidenceRef=${JSON.stringify(goodRef)}: ${JSON.stringify(res)}`);
+  }
+
+  // 6. Invalid compatibility fields and bidirectional id-roc-catalog tier contradictions fail closed.
+  for (const badCompat of [
+    null,
+    [],
+    { ...BUILTIN_SYSTEMS[0].compatibility, upstreamName: "" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, tier: "unknown-tier" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, tier: "id-roc-catalog" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, guestFormat: "" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, scope: "x".repeat(513) },
+  ]) {
+    const res = validateSystemDescriptor(sampleDescriptor({ compatibility: badCompat }));
+    assert.equal(res.ok, false, `expected reject for compatibility=${JSON.stringify(badCompat)}`);
+  }
+
+  // fixture-subset claiming id-roc-catalog must also fail closed.
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "fixture-subset",
+        rocAppPlatform: false,
+        compatibility: catalogCompat,
+      })
+    ).ok,
+    false
+  );
+
+  // id-roc-platform claiming non-catalog tier must fail closed.
+  for (const nonCatalogTier of ["cartridge-runtime", "clean-room-subset", "fixture-preview"]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: { ...BUILTIN_SYSTEMS[0].compatibility, tier: nonCatalogTier },
+        rocPlatformConformance: sampleConformance(),
+      })
+    );
+    assert.equal(res.ok, false, `expected reject for id-roc-platform with tier=${nonCatalogTier}`);
+  }
+});
+
+test("built-in cartridge machine adapters reject forged id-roc-platform promotion overrides across all 20 systems (oracle: #32083 R2 anti-spoofing)", async () => {
+  for (const sys of defaultRegistry.list()) {
+    const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
+    const mod = await import(relMod);
+    const forged = {
+      ...sys,
+      runtimeKind: "id-roc-platform",
+      rocAppPlatform: true,
+      compatibility: { ...sys.compatibility, tier: "id-roc-catalog" },
+      rocPlatformConformance: sampleConformance(),
+    };
+    assert.equal(validateSystemDescriptor(forged).ok, true, `sanity: descriptor valid for ${sys.systemId}`);
+    assert.throws(
+      () => mod.createAdapter(forged),
+      /cannot be promoted to id-roc-platform/i,
+      `${sys.systemId} createAdapter(forged) must reject id-roc-platform promotion`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: forged }),
+      /cannot be promoted to id-roc-platform/i,
+      `${sys.systemId} createAdapter({ descriptor: forged }) must reject id-roc-platform promotion`,
+    );
+  }
+});

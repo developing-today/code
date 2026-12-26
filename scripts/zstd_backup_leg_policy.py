@@ -6,6 +6,7 @@ sha256 manifest verification, keep-daily/weekly/monthly retention
 planning, both-targets landing checks, and watchdog marker freshness.
 No I/O beyond argument parsing; the live upload leg stays host work.
 """
+
 from __future__ import annotations
 
 import re
@@ -69,7 +70,9 @@ def landing_complete(copies: list[Copy], manifest_sha256: str, day: date) -> lis
         if copy.target in by_target:
             findings.append(f"{copy.target}: duplicate copy for {day}")
         by_target[copy.target] = copy
-        findings.extend(f"{copy.target}: {f}" for f in verify_copy(copy, manifest_sha256))
+        findings.extend(
+            f"{copy.target}: {f}" for f in verify_copy(copy, manifest_sha256)
+        )
     for target in TARGETS:
         if target not in by_target:
             findings.append(f"{target}: missing copy for {day}")
@@ -90,7 +93,11 @@ def retention_plan(days: list[date], today: date) -> tuple[list[date], list[date
     keep.update(daily)
     for back in range(KEEP_WEEKLY):
         anchor = today - timedelta(weeks=back)
-        week = [d for d in uniq if d.isocalendar()[:2] == anchor.isocalendar()[:2] and d <= today]
+        week = [
+            d
+            for d in uniq
+            if d.isocalendar()[:2] == anchor.isocalendar()[:2] and d <= today
+        ]
         if week:
             keep.add(max(week))
     for back in range(KEEP_MONTHLY):
@@ -98,7 +105,9 @@ def retention_plan(days: list[date], today: date) -> tuple[list[date], list[date
         while month <= 0:
             month += 12
             year -= 1
-        month_days = [d for d in uniq if (d.year, d.month) == (year, month) and d <= today]
+        month_days = [
+            d for d in uniq if (d.year, d.month) == (year, month) and d <= today
+        ]
         if month_days:
             keep.add(max(month_days))
     keep.update(d for d in uniq if d > today)
@@ -123,8 +132,14 @@ def main() -> int:
     copies = [Copy(t, artifact_name(today), digest, 5_000_000_000) for t in TARGETS]
     assert landing_complete(copies, digest, today) == []
     assert landing_complete(copies[:1], digest, today)
-    keep, expire = retention_plan([today - timedelta(days=n) for n in range(400)], today)
-    assert today in keep and expire and len(keep) <= KEEP_DAILY + KEEP_WEEKLY + KEEP_MONTHLY
+    keep, expire = retention_plan(
+        [today - timedelta(days=n) for n in range(400)], today
+    )
+    assert (
+        today in keep
+        and expire
+        and len(keep) <= KEEP_DAILY + KEEP_WEEKLY + KEEP_MONTHLY
+    )
     assert watchdog_finding(today, today) is None
     assert watchdog_finding(None, today)
     print("zstd_backup_leg_policy self-check ok")

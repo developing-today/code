@@ -79,6 +79,17 @@ pub trait SearchBackend {
     /// result.
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>>;
 
+    /// The stamped owners of the given chunks (#30921): chunk id ->
+    /// the [`crate::launchpad::OWNER_DIMENSION`] generic-label
+    /// values of the chunk's session. The Launchpad boundary pass
+    /// is the only caller. The default answers empty — a backend
+    /// that cannot read the generic label store reports every
+    /// chunk ownerless, and ownerless chunks are never served as
+    /// own data (fail closed).
+    fn chunk_owners(&self, _ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        Ok(std::collections::HashMap::new())
+    }
+
     /// Chunk ids whose stored canonical content hash matches exactly.
     /// Backends without a hash index expose no candidates.
     fn chunk_ids_by_hash(&self, _canonical_hash: &str) -> Result<Vec<i64>> {
@@ -148,6 +159,9 @@ impl<T: SearchBackend + ?Sized> SearchBackend for Box<T> {
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
         (**self).chunk_details(ids)
+    }
+    fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        (**self).chunk_owners(ids)
     }
     fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {
         (**self).chunk_ids_by_hash(canonical_hash)

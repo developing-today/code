@@ -51,6 +51,7 @@ import {
   EMBED_MODEL,
   isCeiling,
   isCorpusId,
+  isLaunchpadUser,
   normalizeCorpora,
   type Ceiling,
   type DisclosureContext,
@@ -222,17 +223,19 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch } = body as {
-          query?: unknown;
-          k?: unknown;
-          ceiling?: unknown;
-          context?: unknown;
-          corpora?: unknown;
-          no_cache?: unknown;
-          realtime?: unknown;
-          tenant?: unknown;
-          authorized_epoch?: unknown;
-        };
+        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch, launchpad_user } =
+          body as {
+            query?: unknown;
+            k?: unknown;
+            ceiling?: unknown;
+            context?: unknown;
+            corpora?: unknown;
+            no_cache?: unknown;
+            realtime?: unknown;
+            tenant?: unknown;
+            authorized_epoch?: unknown;
+            launchpad_user?: unknown;
+          };
         // Tenant/epoch threading (#20619): the pair is optional for
         // pre-threading callers, but when either half is present
         // both must be well-formed — a stated tenant without a
@@ -301,16 +304,41 @@ export class QueryCache {
           }
           resolvedCorpora = normalizeCorpora(corpora as string[]);
         }
+        // The Launchpad scope (#30921) rides the same way:
+        // absent = unscoped; present must be a well-formed
+        // identity, refused before anything is stored, never
+        // resolved to a default. The DO is addressed by a key
+        // that already binds the user (key.ts schema 6), so the
+        // entry this body creates can only ever answer the same
+        // user's same query.
+        let resolvedLaunchpadUser: string | undefined;
+        if (launchpad_user !== undefined) {
+          if (!isLaunchpadUser(launchpad_user)) {
+            return badQueryBody("launchpad_user must be a valid identity (1-128 chars of [A-Za-z0-9._:-])");
+          }
+          resolvedLaunchpadUser = launchpad_user;
+        }
         const flags = { noCache: no_cache === true, realtime: realtime === true };
         if (typeof tenant === "string" && typeof authorized_epoch === "number") {
           return Response.json(
-            await this.boundedQuery(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags, {
-              tenant,
-              authorizedEpoch: authorized_epoch,
-            }),
+            await this.boundedQuery(
+              query,
+              k,
+              resolvedCeiling,
+              resolvedContext,
+              resolvedCorpora,
+              flags,
+              {
+                tenant,
+                authorizedEpoch: authorized_epoch,
+              },
+              resolvedLaunchpadUser,
+            ),
           );
         }
-        return Response.json(await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags));
+        return Response.json(
+          await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags, resolvedLaunchpadUser),
+        );
       }
       if (url.pathname === "/control") {
         if (req.method === "GET") {
@@ -364,6 +392,7 @@ export class QueryCache {
     context: DisclosureContext,
     corpora?: readonly string[],
     flags?: { noCache?: boolean; realtime?: boolean },
+    launchpadUser?: string,
   ): Promise<QueryOutcome> {
     let row = this.row();
     // Cache flags (design #9092 s5.3): `no_cache` never reads the
@@ -407,7 +436,7 @@ export class QueryCache {
       row = this.row()!;
     }
 
-    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
+    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora, launchpadUser);
     const searchedAt = new Date().toISOString();
     // Stamp the fill with what the control record justifies now
     // (#20619): no record, a gap, or an unknown epoch/watermark
@@ -439,6 +468,7 @@ export class QueryCache {
     corpora: readonly string[] | undefined,
     flags: { noCache: boolean; realtime: boolean },
     authorization: CacheAuthorization,
+    launchpadUser?: string,
   ): Promise<QueryOutcome> {
     const now = Date.now();
     let row = this.row();
@@ -495,7 +525,7 @@ export class QueryCache {
       );
     }
 
-    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
+    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora, launchpadUser);
     const searchedAt = new Date().toISOString();
     const serialized = JSON.stringify(result);
     const stamp = admit && record !== null ? stampFor(record) : null;

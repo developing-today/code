@@ -29,15 +29,18 @@ class Switch:
     reason: str | None = None
     _applied: set[str] = field(default_factory=set)
 
-    def prepare(self, *, target_rss_kib: int, ticks_behind: int,
-                max_ticks_behind: int = 2) -> str:
+    def prepare(
+        self, *, target_rss_kib: int, ticks_behind: int, max_ticks_behind: int = 2
+    ) -> str:
         """Off-critical-path preparation; refusal keeps the source active."""
         if self.state != "preparing":
             raise ValueError(f"cannot prepare from {self.state}")
         if target_rss_kib > self.memory_budget_kib:
             self.state = "kept-source"
-            self.reason = (f"target RSS {target_rss_kib} KiB exceeds budget "
-                           f"{self.memory_budget_kib} KiB")
+            self.reason = (
+                f"target RSS {target_rss_kib} KiB exceeds budget "
+                f"{self.memory_budget_kib} KiB"
+            )
         elif ticks_behind > max_ticks_behind:
             self.state = "kept-source"
             self.reason = f"target {ticks_behind} ticks behind at prepare time"
@@ -45,8 +48,7 @@ class Switch:
             self.state = "ready"
         return self.state
 
-    def commit(self, *, owner: str, acknowledged_tick: int,
-               current_tick: int) -> str:
+    def commit(self, *, owner: str, acknowledged_tick: int, current_tick: int) -> str:
         """Switch only at an acknowledged boundary, by the single owner."""
         if self.state != "ready":
             raise ValueError(f"cannot commit from {self.state}")
@@ -95,17 +97,14 @@ def gap_report(samples_by_population: dict[int, list[float]]) -> dict:
 
 
 def _self_check() -> None:
-    sw = Switch("packed", "hecs", population=1_000_000,
-                memory_budget_kib=200_000)
+    sw = Switch("packed", "hecs", population=1_000_000, memory_budget_kib=200_000)
     assert sw.prepare(target_rss_kib=84_890, ticks_behind=1) == "ready"
     assert sw.apply_action("key-1") and not sw.apply_action("key-1")
-    assert sw.commit(owner="packed", acknowledged_tick=7,
-                     current_tick=7) == "hecs"
+    assert sw.commit(owner="packed", acknowledged_tick=7, current_tick=7) == "hecs"
     over = Switch("packed", "bevy", 1_000_000, memory_budget_kib=100_000)
     assert over.prepare(target_rss_kib=153_620, ticks_behind=0) == "kept-source"
     assert over.reason and "exceeds budget" in over.reason
-    report = gap_report({10_000: [16.0, 17.0, 16.5],
-                         1_000_000: [27.79, 53.11, 72.0]})
+    report = gap_report({10_000: [16.0, 17.0, 16.5], 1_000_000: [27.79, 53.11, 72.0]})
     assert report[10_000]["sustainable"] is True
     assert report[1_000_000]["sustainable"] is False
     print("host_switch_pause self-check ok")

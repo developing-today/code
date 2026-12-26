@@ -15,24 +15,30 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(evaluate(BASE), [])
 
     def test_provider_mismatch(self):
-        self.assertIn("provider-attribution-mismatch",
-                      evaluate({**BASE, "complete_provider": "other"}))
+        self.assertIn(
+            "provider-attribution-mismatch",
+            evaluate({**BASE, "complete_provider": "other"}),
+        )
 
     def test_model_mismatch(self):
-        self.assertIn("model-attribution-mismatch",
-                      evaluate({**BASE, "complete_model": "other"}))
+        self.assertIn(
+            "model-attribution-mismatch", evaluate({**BASE, "complete_model": "other"})
+        )
 
     def test_session_mismatch(self):
-        self.assertIn("session-attribution-mismatch",
-                      evaluate({**BASE, "complete_session": "s2"}))
+        self.assertIn(
+            "session-attribution-mismatch", evaluate({**BASE, "complete_session": "s2"})
+        )
 
     def test_variant_dropped(self):
-        self.assertIn("variant-dropped-on-complete",
-                      evaluate({**BASE, "complete_variant": None}))
+        self.assertIn(
+            "variant-dropped-on-complete", evaluate({**BASE, "complete_variant": None})
+        )
 
     def test_whitespace_stamp(self):
-        self.assertIn("whitespace-only-model-stamp",
-                      evaluate({**BASE, "complete_model": "  "}))
+        self.assertIn(
+            "whitespace-only-model-stamp", evaluate({**BASE, "complete_model": "  "})
+        )
 
     def test_complete_without_claim_stamps(self):
         s = {**BASE, **{f"claim_{f}": None for f in FIELDS}}

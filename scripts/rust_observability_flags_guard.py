@@ -17,6 +17,7 @@ paying for full debuginfo in the shipped artifact:
   not assumed -- an unmeasured observability tax is how the flags
   get quietly dropped again.
 """
+
 from __future__ import annotations
 
 import re
@@ -73,8 +74,9 @@ def audit_profile(profile, benchmark=None):
         findings.append("observability-debuginfo-missing")
     elif debug in (2, True, "full"):
         findings.append("observability-debuginfo-full-in-artifact")
-        if profile.get("strip") in (True, "symbols", "debuginfo") and \
-                not profile.get("split-debuginfo"):
+        if profile.get("strip") in (True, "symbols", "debuginfo") and not profile.get(
+            "split-debuginfo"
+        ):
             findings.append("observability-strip-discards-symbols")
     elif debug not in (1, "line-tables-only", "limited"):
         findings.append("observability-debuginfo-unknown-value")
@@ -89,8 +91,9 @@ def audit_profile(profile, benchmark=None):
 
 
 def _self_check():
-    good = ("-C force-frame-pointers=yes "
-            "-C debuginfo=line-tables-only -C dwarf-version=5")
+    good = (
+        "-C force-frame-pointers=yes -C debuginfo=line-tables-only -C dwarf-version=5"
+    )
     assert audit_flags(good, {"cpu_pct": 0.4, "size_pct": 3.1}) == []
     bad = audit_flags("-C force-frame-pointers=no -C debuginfo=0")
     assert "observability-frame-pointers-disabled" in bad

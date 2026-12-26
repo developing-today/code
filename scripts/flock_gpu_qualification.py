@@ -11,6 +11,7 @@ physical-adapter gate for recommending default GPU activation.
 Host wiring (wgpu device, shader, physical adapter runs) stays on the
 umbrella; this module is the host-independent decision core.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,7 +34,10 @@ def plan_buffers(entity_count: int, limits: DeviceLimits, workgroup_size: int) -
     if workgroup_size <= 0 or workgroup_size > limits.max_compute_workgroup_size_x:
         return {"result": "refused", "reason": "workgroup size exceeds device limit"}
     if workgroup_size > limits.max_compute_invocations_per_workgroup:
-        return {"result": "refused", "reason": "workgroup invocations exceed device limit"}
+        return {
+            "result": "refused",
+            "reason": "workgroup invocations exceed device limit",
+        }
     buffer_bytes = entity_count * ENTITY_BYTES
     if buffer_bytes > limits.max_storage_buffer_binding_size:
         # Reduced buffer limit: chunk if a chunk still covers whole workgroups,
@@ -41,13 +45,25 @@ def plan_buffers(entity_count: int, limits: DeviceLimits, workgroup_size: int) -
         chunk_entities = limits.max_storage_buffer_binding_size // ENTITY_BYTES
         chunk_entities -= chunk_entities % workgroup_size
         if chunk_entities <= 0:
-            return {"result": "cpu-fallback",
-                    "reason": "reduced buffer limit below one workgroup"}
+            return {
+                "result": "cpu-fallback",
+                "reason": "reduced buffer limit below one workgroup",
+            }
         chunks = -(-entity_count // chunk_entities)
-        return {"result": "chunked", "buffers": 2, "buffer_bytes": chunk_entities * ENTITY_BYTES,
-                "chunks": chunks, "workgroup_size": workgroup_size}
-    return {"result": "single", "buffers": 2, "buffer_bytes": buffer_bytes,
-            "chunks": 1, "workgroup_size": workgroup_size}
+        return {
+            "result": "chunked",
+            "buffers": 2,
+            "buffer_bytes": chunk_entities * ENTITY_BYTES,
+            "chunks": chunks,
+            "workgroup_size": workgroup_size,
+        }
+    return {
+        "result": "single",
+        "buffers": 2,
+        "buffer_bytes": buffer_bytes,
+        "chunks": 1,
+        "workgroup_size": workgroup_size,
+    }
 
 
 def grid_cells(world_extent: int, cell_size: int) -> dict:
@@ -56,13 +72,17 @@ def grid_cells(world_extent: int, cell_size: int) -> dict:
     per_axis = -(-world_extent // cell_size)
     cells = per_axis * per_axis
     if cells > MAX_GRID_CELLS:
-        return {"result": "refused", "reason": "grid exceeds bounded cell budget",
-                "cells": cells}
+        return {
+            "result": "refused",
+            "reason": "grid exceeds bounded cell budget",
+            "cells": cells,
+        }
     return {"result": "ok", "cells": cells, "per_axis": per_axis}
 
 
-def cpu_oracle_step(entities: dict[int, tuple[int, int, int, int]],
-                    max_speed: int) -> dict[int, tuple[int, int, int, int]]:
+def cpu_oracle_step(
+    entities: dict[int, tuple[int, int, int, int]], max_speed: int
+) -> dict[int, tuple[int, int, int, int]]:
     """One fixed-step integer update: (x, y, vx, vy) per stable ID.
 
     Integer-only and order-independent, so a GPU kernel can be compared
@@ -84,12 +104,18 @@ def compare_with_oracle(oracle: dict, gpu: dict) -> dict:
     if missing or extra or diverged:
         return {
             "result": "diverged",
-            "missing": missing, "extra": extra, "diverged": diverged,
+            "missing": missing,
+            "extra": extra,
+            "diverged": diverged,
             "gpu_role": "presentation-only",
             "resume_from": "cpu-checkpoint",
         }
-    return {"result": "identical", "entities": len(oracle),
-            "gpu_role": "candidate", "resume_from": "acknowledged-tick"}
+    return {
+        "result": "identical",
+        "entities": len(oracle),
+        "gpu_role": "candidate",
+        "resume_from": "acknowledged-tick",
+    }
 
 
 @dataclass
@@ -121,8 +147,7 @@ class ResumeLedger:
         }
 
 
-def activation_gate(adapter_kind: str, comparison: dict,
-                    timing: dict) -> dict:
+def activation_gate(adapter_kind: str, comparison: dict, timing: dict) -> dict:
     """Default GPU activation needs a physical adapter + identical results.
 
     Timing phases (host prep, upload, GPU exec, sync, readback) are recorded
@@ -131,12 +156,20 @@ def activation_gate(adapter_kind: str, comparison: dict,
     phases = ("host_prep", "upload", "gpu_exec", "sync", "readback")
     missing = [p for p in phases if p not in timing]
     if missing:
-        return {"result": "not-recommended", "reason": f"missing timing phases: {missing}"}
+        return {
+            "result": "not-recommended",
+            "reason": f"missing timing phases: {missing}",
+        }
     if adapter_kind != "physical":
-        return {"result": "not-recommended",
-                "reason": "software adapter result cannot recommend default GPU"}
+        return {
+            "result": "not-recommended",
+            "reason": "software adapter result cannot recommend default GPU",
+        }
     if comparison["result"] != "identical":
-        return {"result": "not-recommended", "reason": "numeric divergence from CPU oracle"}
+        return {
+            "result": "not-recommended",
+            "reason": "numeric divergence from CPU oracle",
+        }
     return {"result": "recommended", "total_ms": sum(timing[p] for p in phases)}
 
 
@@ -153,7 +186,8 @@ def _self_check() -> None:
     diverged[2] = (0, 0, 0, 0)
     assert compare_with_oracle(oracle, diverged)["gpu_role"] == "presentation-only"
     gate = activation_gate(
-        "software", {"result": "identical"},
+        "software",
+        {"result": "identical"},
         {"host_prep": 1, "upload": 1, "gpu_exec": 1, "sync": 1, "readback": 1},
     )
     assert gate["result"] == "not-recommended"

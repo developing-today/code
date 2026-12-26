@@ -4,9 +4,14 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from edns_opt_policy import (build_opt, cache_opt, forward_opt,
-                             next_transport, options_by_code,
-                             parse_opt_rdata)
+from edns_opt_policy import (
+    build_opt,
+    cache_opt,
+    forward_opt,
+    next_transport,
+    options_by_code,
+    parse_opt_rdata,
+)
 
 
 def opt(code, data):
@@ -48,10 +53,8 @@ class EdnsOptPolicyTests(unittest.TestCase):
         self.assertIsNone(cache_opt(rec))
 
     def test_truncation_means_tcp(self):
-        self.assertEqual(next_transport(truncated=True, advertised_udp=4096),
-                         "tcp")
-        self.assertEqual(next_transport(truncated=False, advertised_udp=1232),
-                         "udp")
+        self.assertEqual(next_transport(truncated=True, advertised_udp=4096), "tcp")
+        self.assertEqual(next_transport(truncated=False, advertised_udp=1232), "udp")
 
 
 if __name__ == "__main__":

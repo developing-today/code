@@ -9,11 +9,17 @@ actually occur in the matrix for that vendor/model, and vendor
 divergence (notably Dell) is recorded explicitly instead of silently
 averaged away.  It defines no values itself.
 """
+
 import copy
 import sys
 
-REQUIRED_SETTINGS = ("boot_order", "virtualization", "power_recovery",
-                     "fan_policy", "remote_access")
+REQUIRED_SETTINGS = (
+    "boot_order",
+    "virtualization",
+    "power_recovery",
+    "fan_policy",
+    "remote_access",
+)
 PLACEHOLDERS = {"", "tbd", "unknown", "latest", "n/a"}
 
 
@@ -53,7 +59,8 @@ def validate_firmware_baseline(matrix, baseline):
                 findings.append(f"{name}: {kind} is required")
             else:
                 observed_versions.setdefault((vendor, model, kind), set()).add(
-                    machine[kind])
+                    machine[kind]
+                )
         settings = machine.get("settings")
         if not isinstance(settings, dict):
             findings.append(f"{name}: settings matrix is required")
@@ -83,13 +90,14 @@ def validate_firmware_baseline(matrix, baseline):
             value = target.get(kind)
             if not _clean(value):
                 findings.append(f"{key}: target {kind} is required")
-            elif value not in observed_versions.get(
-                    (key[0], key[1], kind), set()):
+            elif value not in observed_versions.get((key[0], key[1], kind), set()):
                 findings.append(
                     f"{key}: target {kind} {value} is not in the "
-                    "source matrix; refusing an invented value")
-    matrix_keys = {(m.get("vendor"), m.get("model")) for m in machines
-                   if isinstance(m, dict)}
+                    "source matrix; refusing an invented value"
+                )
+    matrix_keys = {
+        (m.get("vendor"), m.get("model")) for m in machines if isinstance(m, dict)
+    }
     for key in sorted(matrix_keys - target_keys, key=str):
         findings.append(f"{key}: no target versions in baseline")
 
@@ -107,18 +115,21 @@ def validate_firmware_baseline(matrix, baseline):
             findings.append(f"setting {setting}: exceptions must be an object")
             continue
         for vendor, exception in exceptions.items():
-            if not isinstance(exception, dict) \
-                    or not _clean(exception.get("value")) \
-                    or not _clean(exception.get("reason")):
+            if (
+                not isinstance(exception, dict)
+                or not _clean(exception.get("value"))
+                or not _clean(exception.get("reason"))
+            ):
                 findings.append(
-                    f"setting {setting}: {vendor} exception needs "
-                    "a value and a reason")
+                    f"setting {setting}: {vendor} exception needs a value and a reason"
+                )
         if not _clean(value):
             missing = sorted(vendors - set(exceptions))
             if missing:
                 findings.append(
                     f"setting {setting}: no shared value and no "
-                    f"exception for {', '.join(missing)}")
+                    f"exception for {', '.join(missing)}"
+                )
         # Divergence present in the matrix must be named, not hidden
         # behind the shared value.
         for machine in machines:
@@ -126,47 +137,74 @@ def validate_firmware_baseline(matrix, baseline):
                 continue
             observed = (machine.get("settings") or {}).get(setting)
             vendor = machine.get("vendor")
-            if _clean(value) and _clean(observed) and observed != value \
-                    and vendor not in exceptions:
+            if (
+                _clean(value)
+                and _clean(observed)
+                and observed != value
+                and vendor not in exceptions
+            ):
                 findings.append(
                     f"setting {setting}: {vendor} diverges in the matrix "
-                    "but has no named exception")
+                    "but has no named exception"
+                )
                 break
     return not findings, findings
 
 
 def example_matrix_and_baseline():
     settings = {
-        "boot_order": "nvme-first", "virtualization": "enabled",
-        "power_recovery": "always-on", "fan_policy": "balanced",
+        "boot_order": "nvme-first",
+        "virtualization": "enabled",
+        "power_recovery": "always-on",
+        "fan_policy": "balanced",
         "remote_access": "bmc-only",
     }
     dell_settings = dict(settings, fan_policy="dell-thermal-profile")
     matrix = {
-        "source_issue": 1099, "complete": True,
+        "source_issue": 1099,
+        "complete": True,
         "machines": [
-            {"name": "node-1", "vendor": "Generic", "model": "TRX50",
-             "bios_version": "1.2", "bmc_version": "3.4",
-             "settings": dict(settings)},
-            {"name": "node-2", "vendor": "Dell", "model": "Precision",
-             "bios_version": "2.0", "bmc_version": "5.0",
-             "settings": dell_settings},
+            {
+                "name": "node-1",
+                "vendor": "Generic",
+                "model": "TRX50",
+                "bios_version": "1.2",
+                "bmc_version": "3.4",
+                "settings": dict(settings),
+            },
+            {
+                "name": "node-2",
+                "vendor": "Dell",
+                "model": "Precision",
+                "bios_version": "2.0",
+                "bmc_version": "5.0",
+                "settings": dell_settings,
+            },
         ],
     }
-    baseline_settings = {name: {"value": value}
-                         for name, value in settings.items()}
+    baseline_settings = {name: {"value": value} for name, value in settings.items()}
     baseline_settings["fan_policy"]["exceptions"] = {
-        "Dell": {"value": "dell-thermal-profile",
-                 "reason": "Dell firmware exposes no balanced profile"},
+        "Dell": {
+            "value": "dell-thermal-profile",
+            "reason": "Dell firmware exposes no balanced profile",
+        },
     }
     baseline = {
         "document_committed": True,
         "document_path": "planning/cluster/firmware-baseline.md",
         "target_versions": [
-            {"vendor": "Generic", "model": "TRX50",
-             "bios_version": "1.2", "bmc_version": "3.4"},
-            {"vendor": "Dell", "model": "Precision",
-             "bios_version": "2.0", "bmc_version": "5.0"},
+            {
+                "vendor": "Generic",
+                "model": "TRX50",
+                "bios_version": "1.2",
+                "bmc_version": "3.4",
+            },
+            {
+                "vendor": "Dell",
+                "model": "Precision",
+                "bios_version": "2.0",
+                "bmc_version": "5.0",
+            },
         ],
         "settings": baseline_settings,
     }

@@ -10,6 +10,7 @@ implausible jump into critical and no rebound, confirms.  Anything
 else holds (inhibit) -- a false sleep is worse than a delayed one,
 and a genuine drain stays critical across the confirmation window.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -22,6 +23,7 @@ CONFIRM_SPAN_S = 60
 GLITCH_FROM_PERCENT = 20
 REBOUND_TOLERANCE = 1
 
+
 @dataclass(frozen=True)
 class Reading:
     ts: float
@@ -29,8 +31,10 @@ class Reading:
     charging: bool
     ac_online: bool
 
+
 def _valid(r):
     return 0 <= r.percent <= 100 and r.ts >= 0
+
 
 def evaluate(samples):
     """Return {action: allow_sleep|hold|not_critical, reasons:[...]}."""
@@ -43,17 +47,22 @@ def evaluate(samples):
         return {"action": "hold", "reasons": ["samples not strictly time-ordered"]}
     latest = samples[-1]
     if latest.ac_online or latest.charging:
-        return {"action": "not_critical",
-                "reasons": ["AC online or charging: critical sleep not applicable"]}
+        return {
+            "action": "not_critical",
+            "reasons": ["AC online or charging: critical sleep not applicable"],
+        }
     if latest.percent > CRITICAL_PERCENT:
-        return {"action": "not_critical",
-                "reasons": [f"latest {latest.percent}% above critical {CRITICAL_PERCENT}%"]}
+        return {
+            "action": "not_critical",
+            "reasons": [f"latest {latest.percent}% above critical {CRITICAL_PERCENT}%"],
+        }
     # Implausible jump into critical within the window.
     for r in samples[:-1]:
         if r.percent > GLITCH_FROM_PERCENT and latest.ts - r.ts <= CONFIRM_SPAN_S:
             reasons.append(
                 f"glitch-shaped jump {r.percent}% -> {latest.percent}% "
-                f"within {latest.ts - r.ts:.0f}s")
+                f"within {latest.ts - r.ts:.0f}s"
+            )
     tail = []
     for r in reversed(samples):
         if r.ac_online or r.charging or r.percent > CRITICAL_PERCENT:
@@ -61,28 +70,40 @@ def evaluate(samples):
         tail.append(r)
     tail.reverse()
     if len(tail) < CONFIRM_SAMPLES:
-        reasons.append(f"only {len(tail)} consecutive critical sample(s), "
-                       f"need {CONFIRM_SAMPLES}")
+        reasons.append(
+            f"only {len(tail)} consecutive critical sample(s), need {CONFIRM_SAMPLES}"
+        )
     elif tail[-1].ts - tail[0].ts < CONFIRM_SPAN_S:
-        reasons.append(f"critical span {tail[-1].ts - tail[0].ts:.0f}s "
-                       f"< {CONFIRM_SPAN_S}s confirmation window")
+        reasons.append(
+            f"critical span {tail[-1].ts - tail[0].ts:.0f}s "
+            f"< {CONFIRM_SPAN_S}s confirmation window"
+        )
     if tail and max(r.percent for r in tail) - tail[0].percent > REBOUND_TOLERANCE:
         reasons.append("percent rebounded inside critical window")
     if reasons:
         return {"action": "hold", "reasons": reasons}
-    return {"action": "allow_sleep",
-            "reasons": [f"sustained critical: {len(tail)} samples over "
-                        f"{tail[-1].ts - tail[0].ts:.0f}s, AC offline, "
-                        f"latest {latest.percent}%"]}
+    return {
+        "action": "allow_sleep",
+        "reasons": [
+            f"sustained critical: {len(tail)} samples over "
+            f"{tail[-1].ts - tail[0].ts:.0f}s, AC offline, "
+            f"latest {latest.percent}%"
+        ],
+    }
+
 
 def self_check():
-    ok = [Reading(0, 4, False, False), Reading(30, 3, False, False),
-          Reading(75, 2, False, False)]
+    ok = [
+        Reading(0, 4, False, False),
+        Reading(30, 3, False, False),
+        Reading(75, 2, False, False),
+    ]
     assert evaluate(ok)["action"] == "allow_sleep"
     glitch = [Reading(0, 99, False, False), Reading(15, 2, False, False)]
     assert evaluate(glitch)["action"] == "hold"
     assert evaluate([Reading(0, 99, True, True)])["action"] == "not_critical"
     print("power_guard_confirmation self-check ok")
+
 
 if __name__ == "__main__":
     self_check()

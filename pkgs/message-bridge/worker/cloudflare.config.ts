@@ -15,14 +15,16 @@ export default defineConfig({
     compatibilityDate: "2026-10-25",
     entrypoint,
     // Bridge state backup (#14951): one scheduled export a day of the
-    // whole MessageStore into the BRIDGE_BACKUP bucket (backup.js).
+    // whole MessageStore into the backup Drive (backup.js). The
+    // export originally landed in the message-bridge-backup R2
+    // bucket; that leg was removed on 2026-12-24 once the Drive
+    // cycle was verified.
     triggers: [triggers.scheduled({ schedule: "17 8 * * *" })],
     exports: {
       MessageStore: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
       MESSAGES: bindings.durableObject({ worker: "message-bridge", exportName: "MessageStore" }),
-      BRIDGE_BACKUP: bindings.r2({ name: "message-bridge-backup" }),
       PUBLIC_URL: bindings.text("https://bridge.security.cab"),
       WORKERS_DEV_URL: bindings.text("https://message-bridge.developing-today.workers.dev"),
       CONSOLE_URL: bindings.text("https://pm.security.cab/console/#more/messages"),

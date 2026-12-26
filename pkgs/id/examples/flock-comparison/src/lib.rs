@@ -4,6 +4,9 @@
 //! replay exactness oracles remain local to each backend; this report compares
 //! named measurements only and does not imply interchangeable state or a
 //! production peer handoff.
+//!
+//! Pure native Rust physics comparison harness; invokes no Wasm guest ABI
+//! exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 
 use serde::Serialize;
 

@@ -213,7 +213,7 @@ rm tests/linked.rs
 # root-anchored fixture paths from an empty tmp.
 empty_mktemp_bin="$tmp/empty-mktemp-bin"
 mkdir -p "$empty_mktemp_bin"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+printf '#!/bin/sh\nexit 0\n' >"$empty_mktemp_bin/mktemp"
 chmod +x "$empty_mktemp_bin/mktemp"
 if PATH="$empty_mktemp_bin:$PATH" bash "$self" \
   >"$tmp/empty-mktemp.out" 2>&1; then
@@ -225,5 +225,58 @@ if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
   echo "FAIL: empty mktemp failure did not name mktemp" >&2
   exit 1
 fi
+
+# In a Nix build, more than one batch must keep the exact partition,
+# clean only completed tests and retain failures across batches.
+mkdir -p "$tmp/batches/tests" "$tmp/build"
+for i in {00..32}; do
+  : >"$tmp/batches/tests/case_$i.rs"
+done
+# The Nix sandbox patches checked-in scripts, but not this generated Bash stub.
+printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
+cat >>"$tmp/bin/cargo" <<'EOF'
+set -euo pipefail
+printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
+deps="$CARGO_TARGET_DIR/debug/deps"
+mkdir -p "$deps"
+if compgen -G "$deps/case_*-0123456789abcdef" >/dev/null; then
+  echo "previous batch still on disk" >&2
+  exit 80
+fi
+if [[ $* == *--test=case_16* ]]; then
+  [[ -e $deps/case_00-0123456789abcdef.d && -x $deps/helper-0123456789abcdef ]] || exit 81
+  if [[ ${FAIL_SECOND:-} == yes ]]; then exit 82; fi
+fi
+for arg in "$@"; do
+  if [[ $arg == --test=* ]]; then
+    name="$deps/${arg#--test=}-0123456789abcdef"
+    touch "$name" "$name.d" "$deps/helper-0123456789abcdef"
+    chmod +x "$name" "$deps/helper-0123456789abcdef"
+  fi
+done
+EOF
+(
+  cd "$tmp/batches"
+  export NIX_BUILD_TOP="$tmp/build"
+  : >"$CARGO_LOG"
+  bash "$script" 0 1 >"$tmp/out"
+  {
+    for first in 0 16 32; do
+      printf 'cargo nextest run --all-features'
+      for ((i = first; i < first + 16 && i < 33; i++)); do
+        printf ' --test=case_%02d' "$i"
+      done
+      printf ' -E not test(serve_tests)\n'
+    done
+    echo 'cargo nextest run --all-features --bins -E not test(serve_tests)'
+    echo 'cargo test --all-features --doc'
+  } >"$tmp/expected"
+  diff -u "$tmp/expected" "$CARGO_LOG" || fail 'batch partition or filters changed'
+  : >"$CARGO_LOG"
+  rc=0
+  FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
+  [[ $rc -eq 82 ]] || fail 'failed batch status lost'
+  diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
+)
 
 echo 'test-shard-sandbox tests passed'

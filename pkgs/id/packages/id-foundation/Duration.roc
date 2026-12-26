@@ -278,6 +278,25 @@ Duration := {}.{
             if rem == 0 { seconds } else { Duration.add_saturating(seconds, step - rem) }
         }
     }
+
+    ## Return the shorter of two durations in seconds.
+    min : U64, U64 -> U64
+    min = |a, b| if a <= b { a } else { b }
+
+    ## Return the longer of two durations in seconds.
+    max : U64, U64 -> U64
+    max = |a, b| if a >= b { a } else { b }
+
+    ## Overflow-safe floor midpoint between two durations in seconds.
+    midpoint : U64, U64 -> U64
+    midpoint = |a, b| {
+        (lo, hi) = if a <= b { (a, b) } else { (b, a) }
+        lo + (hi - lo) / 2
+    }
+
+    ## True when `step > 0` and `seconds` is an exact multiple of `step`.
+    is_multiple_of : U64, U64 -> Bool
+    is_multiple_of = |seconds, step| step > 0 and seconds % step == 0
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -473,3 +492,16 @@ expect Duration.quantize_ceil(120, 60) == 120
 expect Duration.quantize_ceil(125, 60) == 180
 expect Duration.quantize_ceil(125, 0) == 125
 expect Duration.quantize_ceil(18446744073709551615, 60) == 18446744073709551615
+
+expect Duration.min(10, 25) == 10
+expect Duration.min(25, 10) == 10
+expect Duration.max(10, 25) == 25
+expect Duration.max(25, 10) == 25
+expect Duration.midpoint(10, 20) == 15
+expect Duration.midpoint(20, 10) == 15
+expect Duration.midpoint(10, 11) == 10
+expect Duration.midpoint(18446744073709551614, 18446744073709551615) == 18446744073709551614
+expect Duration.is_multiple_of(0, 60)
+expect Duration.is_multiple_of(120, 60)
+expect !Duration.is_multiple_of(125, 60)
+expect !Duration.is_multiple_of(120, 0)

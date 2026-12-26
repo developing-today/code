@@ -179,6 +179,7 @@ impl WriteDecision {
 /// that proves it. A token is issued once, ever, per record — see
 /// [`MigrationRecord::acquire_lease`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lease {
     /// The operator (seat, session or worker) holding the lease.
     pub holder: String,
@@ -230,6 +231,7 @@ impl Lease {
 /// The last transition applied to a record, kept so an ambiguous CAS retry
 /// can be told apart from a conflicting transition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LastTransition {
     id: TransitionId,
     transition: Transition,
@@ -320,6 +322,7 @@ pub enum MigrationError {
 /// migration. Persisted by the directory; reconstructed verbatim on resume,
 /// including the fencing-token counter, so no token is ever reissued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationRecord {
     id: MigrationId,
     account: String,
@@ -364,7 +367,7 @@ impl MigrationRecord {
             return Err(MigrationError::EmptyJurisdiction);
         }
         if source == target {
-            return Err(MigrationError::SameJurisdiction(source.0.clone()));
+            return Err(MigrationError::SameJurisdiction(source.0));
         }
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
@@ -531,12 +534,14 @@ impl MigrationRecord {
             return Err(MigrationError::ZeroLeaseTtl);
         }
         if let Some(lease) = &self.lease
-            && lease.is_live(now_ms) && lease.holder != holder {
-                return Err(MigrationError::LeaseHeld {
-                    holder: lease.holder.clone(),
-                    expires_at_ms: lease.expires_at_ms,
-                });
-            }
+            && lease.is_live(now_ms)
+            && lease.holder != holder
+        {
+            return Err(MigrationError::LeaseHeld {
+                holder: lease.holder.clone(),
+                expires_at_ms: lease.expires_at_ms,
+            });
+        }
         let lease = Lease {
             holder: holder.to_owned(),
             fencing_token: self.next_fencing_token,
@@ -592,12 +597,13 @@ impl MigrationRecord {
         now_ms: u64,
     ) -> Result<ApplyOutcome, MigrationError> {
         if let Some(last) = &self.last_transition
-            && last.id == *transition_id {
-                if last.transition == transition && last.from_version == expected_version {
-                    return Ok(ApplyOutcome::AlreadyApplied);
-                }
-                return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
+            && last.id == *transition_id
+        {
+            if last.transition == transition && last.from_version == expected_version {
+                return Ok(ApplyOutcome::AlreadyApplied);
             }
+            return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
+        }
         if expected_version != self.version {
             return Err(MigrationError::StaleVersion {
                 expected: expected_version,
@@ -1278,5 +1284,70 @@ mod tests {
             .unwrap_err(),
             MigrationError::ZeroLeaseTtl
         );
+    }
+
+    #[test]
+    fn migration_control_serde_types_reject_unknown_fields() {
+        let lease = Lease {
+            holder: "op-a".to_owned(),
+            fencing_token: 1,
+            expires_at_ms: 60,
+        };
+        let mut lease_val = serde_json::to_value(&lease).expect("serialize Lease");
+        assert_eq!(
+            serde_json::from_value::<Lease>(lease_val.clone()).expect("roundtrip Lease"),
+            lease
+        );
+        lease_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Lease>(lease_val)
+            .expect_err("Lease must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let last_tx = LastTransition {
+            id: TransitionId("tx-1".to_owned()),
+            transition: Transition::RequestFreeze,
+            from_version: 0,
+            to_version: 1,
+        };
+        let mut tx_val = serde_json::to_value(&last_tx).expect("serialize LastTransition");
+        assert_eq!(
+            serde_json::from_value::<LastTransition>(tx_val.clone())
+                .expect("roundtrip LastTransition"),
+            last_tx
+        );
+        tx_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<LastTransition>(tx_val)
+            .expect_err("LastTransition must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let record = MigrationRecord::begin(
+            MigrationId("mig-serde".to_owned()),
+            "acct-1",
+            jurisdiction("eu"),
+            jurisdiction("us"),
+            "op-a",
+            0,
+            60,
+        )
+        .expect("begin");
+        let mut rec_val = serde_json::to_value(&record).expect("serialize MigrationRecord");
+        assert_eq!(
+            serde_json::from_value::<MigrationRecord>(rec_val.clone())
+                .expect("roundtrip MigrationRecord"),
+            record
+        );
+        rec_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<MigrationRecord>(rec_val)
+            .expect_err("MigrationRecord must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
     }
 }

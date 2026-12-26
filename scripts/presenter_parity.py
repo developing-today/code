@@ -66,8 +66,10 @@ class Presenter:
             self._grade(missed=True)
         elif action == "save":
             self._saved = {
-                "selected": self.selected, "revealed": self.revealed,
-                "schedule": dict(self.schedule), "day": self.day,
+                "selected": self.selected,
+                "revealed": self.revealed,
+                "schedule": dict(self.schedule),
+                "day": self.day,
                 "graded": set(self._graded),
             }
         elif action == "close":
@@ -95,8 +97,9 @@ class Presenter:
         self.schedule[self.selected] = self.day + (1 if missed else 3)
 
 
-def run_stream(family: str, deck: tuple[Card, ...],
-               stream: list[tuple[str, str | None]]) -> Presenter:
+def run_stream(
+    family: str, deck: tuple[Card, ...], stream: list[tuple[str, str | None]]
+) -> Presenter:
     p = Presenter(family, deck)
     for action, arg in stream:
         p.message(action, arg)
@@ -104,8 +107,7 @@ def run_stream(family: str, deck: tuple[Card, ...],
     return p
 
 
-def parity(deck: tuple[Card, ...],
-           stream: list[tuple[str, str | None]]) -> bool:
+def parity(deck: tuple[Card, ...], stream: list[tuple[str, str | None]]) -> bool:
     """Two families, one stream: public deck + personal schedule must agree."""
     a = run_stream("iced-like", deck, stream)
     b = run_stream("slint-like", deck, stream)
@@ -120,9 +122,16 @@ def parity(deck: tuple[Card, ...],
 
 def _self_check() -> None:
     deck = (Card("c1", "2+2?", "4"), Card("c2", "3+3?", "6"))
-    stream = [("select", "c1"), ("reveal", None), ("miss", None),
-              ("miss", None), ("save", None), ("close", None),
-              ("restore", None), ("next-day", None)]
+    stream = [
+        ("select", "c1"),
+        ("reveal", None),
+        ("miss", None),
+        ("miss", None),
+        ("save", None),
+        ("close", None),
+        ("restore", None),
+        ("next-day", None),
+    ]
     p = run_stream("iced-like", deck, stream)
     assert p.schedule == {"c1": 1}  # duplicate miss graded once
     assert p.view()["answer"] is None  # next-day hides again

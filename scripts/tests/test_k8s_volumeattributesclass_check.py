@@ -7,9 +7,13 @@ from k8s_volumeattributesclass_check import check_pvc  # noqa: E402
 
 
 def pvc(**kw):
-    base = {"name": "data-0", "spec_class": "gold",
-            "current_class": "gold", "modify_status": None,
-            "diverging_seconds": 0}
+    base = {
+        "name": "data-0",
+        "spec_class": "gold",
+        "current_class": "gold",
+        "modify_status": None,
+        "diverging_seconds": 0,
+    }
     base.update(kw)
     return base
 
@@ -25,8 +29,7 @@ class TestVAC(unittest.TestCase):
         self.assertEqual(r["alerts"], [])
 
     def test_infeasible_alerts(self):
-        r = check_pvc(pvc(current_class="silver",
-                          modify_status="Infeasible"))
+        r = check_pvc(pvc(current_class="silver", modify_status="Infeasible"))
         self.assertIn("modify-infeasible", codes(r))
 
     def test_divergence_without_status_alerts(self):
@@ -34,16 +37,20 @@ class TestVAC(unittest.TestCase):
         self.assertIn("divergence-without-status", codes(r))
 
     def test_in_progress_within_budget_quiet(self):
-        r = check_pvc(pvc(current_class="silver",
-                          modify_status="InProgress",
-                          diverging_seconds=300))
+        r = check_pvc(
+            pvc(
+                current_class="silver",
+                modify_status="InProgress",
+                diverging_seconds=300,
+            )
+        )
         self.assertEqual(r["alerts"], [])
         self.assertFalse(r["converged"])
 
     def test_over_budget_alerts(self):
-        r = check_pvc(pvc(current_class="silver",
-                          modify_status="Pending",
-                          diverging_seconds=7200))
+        r = check_pvc(
+            pvc(current_class="silver", modify_status="Pending", diverging_seconds=7200)
+        )
         self.assertIn("modify-over-budget", codes(r))
 
     def test_unknown_status_flagged(self):
@@ -55,9 +62,14 @@ class TestVAC(unittest.TestCase):
         self.assertIn("stale-modify-status", codes(r))
 
     def test_custom_budget(self):
-        r = check_pvc(pvc(current_class="silver",
-                          modify_status="InProgress",
-                          diverging_seconds=300), budget_seconds=60)
+        r = check_pvc(
+            pvc(
+                current_class="silver",
+                modify_status="InProgress",
+                diverging_seconds=300,
+            ),
+            budget_seconds=60,
+        )
         self.assertIn("modify-over-budget", codes(r))
 
 

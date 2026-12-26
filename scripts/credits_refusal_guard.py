@@ -50,8 +50,9 @@ def owner_action_required(findings):
 
 
 def _self_check():
-    assert classify("⚠ Your AI credits balance is too low to continue.",
-                    0, "succeeded") == ["credits-refusal", "false-success"]
+    assert classify(
+        "⚠ Your AI credits balance is too low to continue.", 0, "succeeded"
+    ) == ["credits-refusal", "false-success"]
     assert classify("A real answer.", 42, "succeeded") == []
     print("credits_refusal_guard self-check ok")
 

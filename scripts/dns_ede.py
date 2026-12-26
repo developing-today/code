@@ -7,6 +7,7 @@ malformed or unknown EDE must never change the outcome a plain RCODE
 would have produced. EXTRA-TEXT is peer-controlled, so it is sanitized
 before it reaches logs or terminals.
 """
+
 from __future__ import annotations
 
 import sys
@@ -58,8 +59,9 @@ class ExtendedDnsError:
 
     @property
     def name(self) -> str:
-        return INFO_CODE_NAMES.get(self.info_code,
-                                   f"Unknown EDE info-code {self.info_code}")
+        return INFO_CODE_NAMES.get(
+            self.info_code, f"Unknown EDE info-code {self.info_code}"
+        )
 
 
 def parse_ede_option(data: bytes) -> ExtendedDnsError | None:

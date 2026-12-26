@@ -9,8 +9,12 @@ import field_form_reconcile as ff
 class FieldFormTest(unittest.TestCase):
     def setUp(self):
         self.r = ff.Reconciler(ff._demo_form())
-        self.answers = {"site": "café", "hazard": "no",
-                        "hazard_detail": ff.SKIP, "photo": ff.SKIP}
+        self.answers = {
+            "site": "café",
+            "hazard": "no",
+            "hazard_detail": ff.SKIP,
+            "photo": ff.SKIP,
+        }
 
     def test_submit_twice_one_durable_response(self):
         first = self.r.submit("d1", 2, self.answers, "k1")
@@ -30,14 +34,14 @@ class FieldFormTest(unittest.TestCase):
     def test_revision_no_silent_coercion(self):
         r = self.r.submit("d1", 1, self.answers, "k1")
         self.assertEqual(r["refusal"], "form-revision-no-silent-coercion")
-        ok = self.r.submit("d1", 1, self.answers, "k1",
-                           migrations={1: lambda a: a})
+        ok = self.r.submit("d1", 1, self.answers, "k1", migrations={1: lambda a: a})
         self.assertTrue(ok["ok"])
 
     def test_camera_opt_in_or_typed_note(self):
         bad = {**self.answers, "photo": {"blob": "x"}}
-        self.assertIn("opt-in-or-note:photo",
-                      self.r.submit("d1", 2, bad, "k1")["errors"])
+        self.assertIn(
+            "opt-in-or-note:photo", self.r.submit("d1", 2, bad, "k1")["errors"]
+        )
         good = {**self.answers, "photo": {"note": "typed instead"}}
         self.assertTrue(self.r.submit("d1", 2, good, "k2")["ok"])
 

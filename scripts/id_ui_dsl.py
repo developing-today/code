@@ -5,13 +5,25 @@ Closed node-kind set (stringly-typed kinds refused), typed asset slots,
 layout constraint checks, and per-platform degradation decisions. The
 Roc DSL + renderer wiring stays on the umbrella.
 """
+
 from __future__ import annotations
 
 import json
 import sys
 
-KINDS = {"column", "row", "stack", "text", "button", "input", "image",
-         "list", "scroll", "spacer", "divider"}
+KINDS = {
+    "column",
+    "row",
+    "stack",
+    "text",
+    "button",
+    "input",
+    "image",
+    "list",
+    "scroll",
+    "spacer",
+    "divider",
+}
 CONTAINERS = {"column", "row", "stack", "list", "scroll"}
 ASSET_TYPES = {"image", "icon", "font", "audio"}
 PLATFORMS = {"web", "terminal", "android", "ios", "desktop"}
@@ -31,7 +43,12 @@ def validate(node: dict, path: str = "$") -> list[str]:
         errors.append(f"{path}: text requires string value")
     if kind == "button" and not node.get("msg"):
         errors.append(f"{path}: button requires msg (typed event)")
-    if kind == "input" and node.get("input_type") not in (None, "text", "number", "secret"):
+    if kind == "input" and node.get("input_type") not in (
+        None,
+        "text",
+        "number",
+        "secret",
+    ):
         errors.append(f"{path}: bad input_type")
     slot = node.get("asset")
     if slot is not None:
@@ -53,8 +70,13 @@ def degrade(node: dict, platform: str) -> dict:
     subs = DEGRADE.get(platform, {})
     out = dict(node)
     if out.get("kind") in subs:
-        out = {**out, "kind": "text", "value": out.get("alt", f"[{node['kind']}]"),
-               "degraded_from": node["kind"], "degradation": subs[node["kind"]]}
+        out = {
+            **out,
+            "kind": "text",
+            "value": out.get("alt", f"[{node['kind']}]"),
+            "degraded_from": node["kind"],
+            "degradation": subs[node["kind"]],
+        }
         out.pop("children", None)
         return out
     if "children" in out:
@@ -63,8 +85,10 @@ def degrade(node: dict, platform: str) -> dict:
 
 
 def self_check() -> dict:
-    tree = {"kind": "column", "children": [
-        {"kind": "text", "value": "hi"}, {"kind": "button", "msg": "Go"}]}
+    tree = {
+        "kind": "column",
+        "children": [{"kind": "text", "value": "hi"}, {"kind": "button", "msg": "Go"}],
+    }
     assert validate(tree) == []
     assert validate({"kind": "marquee"})
     return {"ok": True, "kinds": len(KINDS)}

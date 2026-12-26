@@ -3,9 +3,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import http_basic_auth_strict as basic
 
@@ -31,9 +29,7 @@ class ChallengeTest(unittest.TestCase):
 class CredentialsTest(unittest.TestCase):
     def test_round_trip_with_colons_in_password(self):
         value = basic.encode_credentials("drewry", "p:a:ss")
-        self.assertEqual(
-            basic.parse_authorization(value), ("drewry", "p:a:ss")
-        )
+        self.assertEqual(basic.parse_authorization(value), ("drewry", "p:a:ss"))
 
     def test_user_id_colon_and_controls_rejected(self):
         for user in ("a:b", "a\nb", ""):

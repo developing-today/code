@@ -40,3 +40,13 @@ RFC 9211 (Nottingham; June 2022; Proposed Standard) standardizes how HTTP caches
 ## 5. Primary Sources
 
 - RFC 9211, The Cache-Status HTTP Response Header Field: https://www.rfc-editor.org/info/rfc9211/
+  | Parameter | Type | Semantics and Constraints |
+  | --- | --- | --- |
+  | `hit` | Boolean | `true` when the response was served from cache without forwarding upstream (includes cache-generated `304`/`206` or stale-if-error responses served locally). Mutually exclusive with `fwd`. |
+  | `fwd` | Token | Present when the request was forwarded upstream; value gives the **most specific** reason: `bypass`, `method`, `uri-miss`, `vary-miss`, `miss`, `request`, `stale`, `partial`. |
+  | `fwd-status` | Integer | HTTP status code returned by the next-hop server (meaningful only with `fwd`; defaults to the response status code if omitted; distinguishes upstream `304`/`206` revalidations). |
+  | `ttl` | Integer | Remaining freshness lifetime in seconds as calculated by the cache (including heuristics/config) when sending headers; may be negative to indicate staleness. |
+  | `stored` | Boolean | `true` if the cache stored the forwarded response (meaningful only with `fwd`). |
+  | `collapsed` | Boolean | Indicates request collapsing with concurrent in-flight upstream requests (`true` if reused, `false` if a new upstream request was needed; meaningful only with `fwd`). |
+  | `key` | String | Implementation-specific representation of the cache key used for lookup. |
+  | `detail` | Token / String | Implementation-specific free-form diagnostic context. |

@@ -881,6 +881,10 @@ export class BridgeSessionServer {
     if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
     const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
+    // #30972: the ack names the conflicts of this batch's authors, not
+    // every fork the store holds. A replayed batch skips preflight and
+    // keeps the full list, as before.
+    let batchAuthors: Set<string> | null = null;
     const admission = await admitHostedBridgeBatch({
       journal: this.opts.store,
       eventStore: this.events,
@@ -895,6 +899,7 @@ export class BridgeSessionServer {
       prepareHooks: this.opts.prepareHooks,
       outboxHooks: this.opts.outboxHooks,
       preflight: async (events) => {
+        batchAuthors = new Set(events.map((event) => event.authorHex));
         if (!this.opts.guardBatch) return;
         const uniqueEvents: SignedEvent[] = [];
         const seenIds = new Set<string>();
@@ -925,7 +930,7 @@ export class BridgeSessionServer {
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
-        conflicts: await this.events.conflictReports(),
+        conflicts: await this.events.conflictReports(batchAuthors === null ? undefined : [...batchAuthors]),
       }),
     );
   }

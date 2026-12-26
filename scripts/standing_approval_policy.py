@@ -7,6 +7,7 @@ named class, scope prefix, expiry, and a use cap; every use is audited,
 revocation is immediate, and anything outside the bounds falls back to
 one-time owner review (never silent approval).
 """
+
 from dataclasses import dataclass, field
 
 
@@ -57,8 +58,9 @@ def decide(approvals, action_class, scope, now):
 
 
 def _self_check():
-    ap = StandingApproval("merge-ready-pr", "repo:code/", expires_at=100,
-                          max_uses=2, granted_by="owner")
+    ap = StandingApproval(
+        "merge-ready-pr", "repo:code/", expires_at=100, max_uses=2, granted_by="owner"
+    )
     assert decide([ap], "merge-ready-pr", "repo:code/pr/1", 10) == "standing"
     assert decide([ap], "delete-repo", "repo:code/", 10) == "owner-review-once"
     assert decide([ap], "merge-ready-pr", "repo:other/pr/2", 10) == "owner-review-once"

@@ -19,6 +19,7 @@ import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/we
 import { DatabaseSync } from "node:sqlite";
 import { subjectOf } from "../community/action-record.mjs";
 import { queryRunsPublicRank, routeRuns, runsPublicSchemaSql, serveRuns, sweepRuns, verifyServerRun } from "../src/runs.mjs";
+import { createRunSyncClient } from "../player/replay-viewer.mjs";
 import { rallyGame } from "../super/rally.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { origin, signIn, ok } from "./launchpad-fixture.mjs";
@@ -66,6 +67,58 @@ async function launchWorker(t, syntheticWasmBytes) {
 }
 
 const api = (mf, path, init = {}) => mf.dispatchFetch(origin + path, init);
+
+test("Oracle: an online run resumed from an offline export retains its exact prefix, consent and offline tier", async (t) => {
+  const mf = await launchWorker(t, buildSyntheticRocWasmBytes());
+  const alice = await signIn(mf);
+  let offline = false;
+  const run = new RunSession({
+    runId: "reconnect-archive-001", appId: "rally", guest: rallyGame,
+    buildSha256: "rally-1", seed: 7n, settings: { hz: 60, mode: "practice" },
+    startedAt: 1_700_000_000_000, isOffline: () => offline,
+    participants: [{ seat: 1, playerId: alice.actor }],
+    consent: { privateArchive: true, publicGraph: false },
+  });
+  const batches = [];
+  const client = createRunSyncClient({
+    origin, ownerId: () => alice.actor, requireOwner: true,
+    fetchFn: (url, init) => {
+      const path = new URL(url);
+      if (path.pathname.endsWith("/frames")) batches.push(JSON.parse(init.body).frames.map(f => f.seq));
+      return api(mf, path.pathname + path.search, {
+        method: init.method || "GET", headers: { origin, cookie: alice.cookie, ...init.headers },
+        ...(init.body ? { body: init.body } : {}),
+      });
+    },
+  });
+  run.start();
+  run.input({ direction: 1 }, { nowMs: 1_700_000_000_010 });
+  assert.equal((await client.uploadBundle(run.exportBundle())).ok, true);
+  offline = true;
+  run.tick({ interval: 16, mode: "play", now: 1_700_000_000_020 });
+  run.end({ nowMs: 1_700_000_000_021 });
+  const saved = run.exportBundle();
+  assert.equal(saved.header.offline, true);
+  // Plain starts remain strict. An explicit resume must still match all
+  // other fields, and cannot silently add public disclosure.
+  assert.equal((await client.startRun(saved.header)).status, 409);
+  const changedConsent = structuredClone(saved);
+  changedConsent.header.consent.publicGraph = true;
+  assert.equal((await client.uploadBundle(changedConsent)).status, 409);
+  const changedInput = structuredClone(saved);
+  changedInput.frames[1].payload.direction = -1;
+  assert.equal((await client.uploadBundle(changedInput)).status, 409);
+  assert.deepEqual(batches, [[1, 2]]);
+  assert.equal((await client.uploadBundle(saved)).ok, true);
+  assert.equal((await client.uploadBundle(saved)).ok, true);
+  assert.deepEqual(batches, [[1, 2], [3, 4]]);
+  const result = await client.fetchRun(saved.header.runId);
+  assert.deepEqual(result.frames, saved.frames);
+  assert.equal(result.summary.status, "ended");
+  assert.equal(result.summary.offline, true);
+  assert.equal(result.summary.trust, "offline");
+  assert.equal((await api(mf, "/try/runs/" + saved.header.runId)).status, 404);
+});
 
 test("Oracle: /try/runs/* enforces auth, origin, viewer, sequence, caps, private isolation, and HTML/JSON negotiation", async (t) => {
   const wasmBytes = buildSyntheticRocWasmBytes();

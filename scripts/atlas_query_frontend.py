@@ -12,13 +12,21 @@ identifiers and quoted exact-match intent gate both stages off.
 The planner model itself is host wiring; this core judges its
 output, its cache key and the merge.
 """
+
 from __future__ import annotations
 
 import re
 
 TOGGLES = {"off", "deprioritized", "on"}
-_ERROR_MARKERS = ("traceback", "stack trace", "exception in thread",
-                  "panic:", "segfault", "at java.", "file \"")
+_ERROR_MARKERS = (
+    "traceback",
+    "stack trace",
+    "exception in thread",
+    "panic:",
+    "segfault",
+    "at java.",
+    'file "',
+)
 _IDENT_RE = re.compile(r"[/_]|::|\.[a-z]{1,5}\b|[a-z][A-Z]|\b\w+\(\)")
 
 
@@ -37,17 +45,15 @@ def damerau_levenshtein(a, b):
     for i in range(1, la + 1):
         for j in range(1, lb + 1):
             cost = 0 if a[i - 1] == b[j - 1] else 1
-            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1,
-                          d[i - 1][j - 1] + cost)
-            if i > 1 and j > 1 and a[i - 1] == b[j - 2] \
-                    and a[i - 2] == b[j - 1]:
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
                 d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
     return d[la][lb]
 
 
 def _trigrams(term):
     padded = f"  {term} "
-    return {padded[i:i + 3] for i in range(len(padded) - 2)}
+    return {padded[i : i + 3] for i in range(len(padded) - 2)}
 
 
 def trigram_jaccard(a, b):
@@ -116,8 +122,13 @@ def correct(query, vocab, toggle="on"):
             out.append(best)
     variants = [{"text": query, "kind": "raw"}]
     if changed:
-        variants.append({"text": " ".join(out), "kind": "corrected",
-                         "deprioritized": toggle == "deprioritized"})
+        variants.append(
+            {
+                "text": " ".join(out),
+                "kind": "corrected",
+                "deprioritized": toggle == "deprioritized",
+            }
+        )
     return variants
 
 
@@ -134,8 +145,7 @@ def merge_variants(raw_results, rewritten_results):
     rewritten-only / both; a doc in both keeps its best score."""
     merged = {}
     order = []
-    for source, results in (("raw", raw_results),
-                            ("rewritten", rewritten_results)):
+    for source, results in (("raw", raw_results), ("rewritten", rewritten_results)):
         if not isinstance(results, list):
             raise QueryFrontendError("results must be a list")
         for item in results:
@@ -144,8 +154,11 @@ def merge_variants(raw_results, rewritten_results):
             doc = item["id"]
             score = item.get("score", 0)
             if doc not in merged:
-                merged[doc] = {"id": doc, "score": score,
-                               "provenance": f"{source}-only"}
+                merged[doc] = {
+                    "id": doc,
+                    "score": score,
+                    "provenance": f"{source}-only",
+                }
                 order.append(doc)
             else:
                 merged[doc]["score"] = max(merged[doc]["score"], score)

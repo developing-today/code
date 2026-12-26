@@ -479,17 +479,55 @@ function withdrawPlayer(query, viewer) {
   );
 }
 
+function resolveLeagueProfile(query, viewer, message, allowPortrait) {
+  const existing = query("SELECT name, avatar FROM league_players WHERE id=?", viewer)[0] || null;
+  let name;
+  if (message.name !== undefined) {
+    name = validText(message.name, 24);
+    check(name, "Use a display name of 1–24 characters.");
+  } else {
+    const existingName = validText(existing?.name, 24);
+    let profileName = "";
+    if (!existingName && tableExists(query, "profile_identities")) {
+      const nick = query("SELECT default_nickname FROM profile_identities WHERE id=?", viewer)[0]?.default_nickname;
+      profileName = validText(nick, 24);
+    }
+    if (!existingName && !profileName && tableExists(query, "display_profiles")) {
+      const alias = query("SELECT alias FROM display_profiles WHERE id=?", viewer)[0]?.alias;
+      profileName = validText(alias, 24);
+    }
+    name = existingName || profileName || validText(defaultIdentityFor(viewer).displayName, 24) || viewer.slice(0, 12);
+  }
+  let avatar;
+  if (message.avatar !== undefined) {
+    check(
+      LEGACY_AVATARS.has(message.avatar) || (allowPortrait && validPortrait(message.avatar)),
+      "Select a player avatar.",
+    );
+    avatar = message.avatar;
+  } else {
+    const existingAvatar = existing?.avatar && (LEGACY_AVATARS.has(existing.avatar) || validPortrait(existing.avatar))
+      ? existing.avatar
+      : "";
+    let cardAvatar = "";
+    if (!existingAvatar && tableExists(query, "profile_cards")) {
+      const raw = query("SELECT avatar FROM profile_cards WHERE id=?", viewer)[0]?.avatar;
+      if (LEGACY_AVATARS.has(raw) || validPortrait(raw)) cardAvatar = raw;
+    }
+    avatar = existingAvatar || cardAvatar || encodePortrait(portraitFor(viewer));
+  }
+  return { name, avatar };
+}
+
 function update(query, viewer, game, difficulty, message) {
   const only = (...fields) => check(Object.keys(message).every(k => k === "action" || fields.includes(k)),
     "Unexpected league fields.");
   switch (message.action) {
     case "profile": {
       only("name", "avatar");
-      const name = validText(message.name, 24);
-      check(name, "Use a display name of 1–24 characters.");
-      check(LEGACY_AVATARS.has(message.avatar), "Select a player avatar.");
+      const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
       query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-        name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+        name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
       query("DELETE FROM league_optout WHERE id=?", viewer);
       break;
     }
@@ -1181,31 +1219,39 @@ async function generalizedStandings(query, env, viewer, opts) {
     }
   }
 
-  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`).
+  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`) and `wake_verified` (`verified`).
   if (scope === "wake-rush") {
-    let wakeRows = [];
-    if (cohort === "all") {
-      wakeRows = query("SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all'");
-    } else if (cohort === "default") {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=0 AND stage=0 AND lap=0",
-      );
-    } else if (/^[0-2]$/.test(cohort)) {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=0 AND lap=0",
-        Number(cohort),
-      );
-    } else {
+    const queryWakeCohort = (table, selectCols, joinSql = "") => {
+      if (cohort === "all") {
+        return query(`SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all'`);
+      }
+      if (cohort === "default") {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=0 AND ${table}.stage=0 AND ${table}.lap=0`,
+        );
+      }
+      if (/^[0-2]$/.test(cohort)) {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=0 AND ${table}.lap=0`,
+          Number(cohort),
+        );
+      }
       const m = WAKE_COHORT_RE.exec(cohort);
       if (m) {
-        wakeRows = query(
-          "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=? AND lap=?",
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=? AND ${table}.lap=?`,
           Number(m[1]),
           Number(m[2]),
           Number(m[3]),
         );
       }
-    }
+      return [];
+    };
+
+    const wakeRows = queryWakeCohort(
+      "wake_rankings",
+      "wake_rankings.id, wake_rankings.difficulty, wake_rankings.stage, wake_rankings.lap, wake_rankings.score, wake_rankings.frames, wake_rankings.posted",
+    );
     if (wakeRows.length) legacyUsed = true;
     for (const r of wakeRows) {
       if (!allowRow(r.id, null)) continue;
@@ -1223,8 +1269,72 @@ async function generalizedStandings(query, env, viewer, opts) {
         offline: false,
         cohort: `${r.difficulty}:${r.stage}:${r.lap}`,
         badge: "self-reported",
+        ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
         updatedAt: normUpdatedAt(r.posted),
       });
+    }
+
+    if (
+      tableExists(query, "wake_verified") &&
+      tableExists(query, "wake_proofs") &&
+      typeof env?.RUN_ISSUER === "string" &&
+      env.RUN_ISSUER.length > 0 &&
+      trustFilter !== "self_reported" &&
+      trustFilter !== "audited" &&
+      trustFilter !== "step_assisted" &&
+      trustFilter !== "offline"
+    ) {
+      const joinSql = " INNER JOIN wake_proofs wp ON wp.artifact=wake_verified.artifact AND wp.id=wake_verified.id";
+      const selectCols = "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact, wp.evidence, wp.issuer, wp.receipt";
+      const wakeVerifiedRows = queryWakeCohort("wake_verified", selectCols, joinSql);
+      if (wakeVerifiedRows.length) legacyUsed = true;
+      for (const r of wakeVerifiedRows) {
+        if (r.issuer !== env.RUN_ISSUER) continue;
+        if (!allowRow(r.id, r.artifact) || (r.evidence && !allowRow(r.id, r.evidence))) continue;
+        const posted = typeof r.posted === "number" && Number.isFinite(r.posted) && r.posted >= 0 ? r.posted : -Infinity;
+        if (optoutWatermarks.size > 0) {
+          const cutoff = optoutWatermarks.get(r.id);
+          if (cutoff !== undefined && !(posted > cutoff)) continue;
+        }
+        const score = validFiniteScore(r.score);
+        if (score === null) continue;
+        let receipt;
+        if (typeof r.receipt !== "string" || !r.receipt) continue;
+        try {
+          receipt = JSON.parse(r.receipt);
+          if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) continue;
+        } catch {
+          continue;
+        }
+        const rowCohort = `${r.difficulty}:${r.stage}:${r.lap}`;
+        if (opts.windowed) {
+          if ((opts.build && receipt.buildSha256 !== opts.build) ||
+              (opts.revision && receipt.revision !== opts.revision) || !Number.isSafeInteger(receipt.receivedAt) ||
+              (opts.since !== null && receipt.receivedAt < opts.since) ||
+              (opts.until !== null && receipt.receivedAt > opts.until)) continue;
+        }
+        const safeRunId = cleanReadRunId(r.evidence || r.artifact);
+        const row = {
+          playerId: r.id,
+          avatarP2: "",
+          displayName: "",
+          score,
+          metric: "points",
+          trust: "verified",
+          nextTickAssisted: false,
+          adjusted: false,
+          offline: false,
+          cohort: rowCohort,
+          badge: "replay",
+          ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
+          receipt,
+          ...(safeRunId ? { runId: safeRunId } : {}),
+          updatedAt: normUpdatedAt(r.posted),
+        };
+        const key = replayKey(row.playerId, receipt, rowCohort);
+        const prev = verifiedMap.get(key);
+        if (betterReplay(row, prev)) verifiedMap.set(key, row);
+      }
     }
   }
 
@@ -1276,6 +1386,26 @@ async function generalizedStandings(query, env, viewer, opts) {
       mode === "continuous" ? [] : allStepAssistedRows,
       includeOffline ? (mode === "continuous" ? allOfflinePlainRows : allOfflineRows) : [],
     ]);
+  }
+
+  // For wake-rush, deduplicate per player across trust tiers and cohorts:
+  // higher trust wins first (so a self-reported run never demotes a verified player
+  // below lower-scoring verified players), breaking ties by compareLeaderboardRows.
+  if (scope === "wake-rush" && fullRows.length > 1) {
+    const bestByPlayer = new Map();
+    for (const row of fullRows) {
+      const prev = bestByPlayer.get(row.playerId);
+      if (!prev || compareLeaderboardRows(row, prev) < 0) {
+        bestByPlayer.set(row.playerId, row);
+      }
+    }
+    if (bestByPlayer.size < fullRows.length) {
+      const groupByTrust = trustFilter !== "verified_tier" && trustFilter !== "verified" && trustFilter !== "audited";
+      fullRows = assignCompetitionRanks(
+        [...bestByPlayer.values()].sort(compareLeaderboardRows),
+        { groupByTrust },
+      );
+    }
   }
 
   const totalPlayers = fullRows.length;
@@ -1447,11 +1577,9 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     switch (message.action) {
       case "profile": {
         only("name", "avatar");
-        const name = validText(message.name, 24);
-        check(name, "Use a display name of 1–24 characters.");
-        check(LEGACY_AVATARS.has(message.avatar) || validPortrait(message.avatar), "Select a player avatar.");
+        const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
         query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+          name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
         query("DELETE FROM league_optout WHERE id=?", viewer);
         break;
       }

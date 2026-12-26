@@ -399,7 +399,7 @@ impl TypedValue {
         if value.type_id.profile != profile.id {
             return Err(ValueError::ProfileMismatch {
                 expected: profile.id.to_owned(),
-                found: value.type_id.profile.clone(),
+                found: value.type_id.profile,
             });
         }
         value.check_critical(profile, 0)?;

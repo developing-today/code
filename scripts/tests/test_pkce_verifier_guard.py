@@ -1,6 +1,8 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from pkce_verifier_guard import *
+
 
 class T(unittest.TestCase):
     def test_generate_256_bit_form(self):
@@ -24,7 +26,8 @@ class T(unittest.TestCase):
     def test_plain_downgrade_refused(self):
         v = generate_verifier(lambda n: bytes(range(n)))
         findings = validate_authorize_params(
-            {"code_challenge": v, "code_challenge_method": "plain"})
+            {"code_challenge": v, "code_challenge_method": "plain"}
+        )
         self.assertTrue(any("S256 only" in f for f in findings))
 
     def test_missing_method_is_plain_default_refused(self):
@@ -41,6 +44,7 @@ class T(unittest.TestCase):
         self.assertTrue(audit_telemetry([{"code_verifier": v}], v))
         self.assertTrue(audit_telemetry([{"url": f"/cb?x={v}"}], v))
         self.assertEqual(audit_telemetry([{"event": "login"}], v), [])
+
 
 if __name__ == "__main__":
     unittest.main()

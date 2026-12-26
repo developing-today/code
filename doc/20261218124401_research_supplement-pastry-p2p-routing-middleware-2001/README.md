@@ -32,3 +32,4 @@ Because every hop either strictly increases the shared prefix length or strictly
   2. Verify leaf-set boundary wraparound across `0` / `2^128 - 1` in modular circular distance calculations.
   3. Verify fallback forwarding terminates at the local node when no member in `L union R union M` is numerically closer to `D`.
   4. Verify hop-count distribution stays bounded by `ceil(log_{2^b} N)` across uniformly random 128-bit nodeIds.
+- **Primary Source**: A. Rowstron and P. Druschel, _Pastry: Scalable, decentralized object location and routing for large-scale peer-to-peer systems_, IFIP/ACM International Conference on Distributed Systems Platforms (Middleware 2001), LNCS 2218, pp. 329-350 -- https://doi.org/10.1007/3-540-45518-3_18

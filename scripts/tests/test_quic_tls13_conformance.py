@@ -4,8 +4,12 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from quic_tls13_conformance import (  # noqa: E402
-    check_client_initial, check_connection_close, check_level_transition,
-    decode_connection_close, encode_tls_alert)
+    check_client_initial,
+    check_connection_close,
+    check_level_transition,
+    decode_connection_close,
+    encode_tls_alert,
+)
 
 
 class TestLevelTransition(unittest.TestCase):
@@ -35,8 +39,10 @@ class TestClientInitial(unittest.TestCase):
 class TestConnectionClose(unittest.TestCase):
     def test_alert_encoding_roundtrip(self):
         self.assertEqual(encode_tls_alert(40), 0x0128)
-        self.assertEqual(decode_connection_close(0x0128),
-                         {"kind": "tls_alert", "alert_description": 40})
+        self.assertEqual(
+            decode_connection_close(0x0128),
+            {"kind": "tls_alert", "alert_description": 40},
+        )
         self.assertEqual(decode_connection_close(0x01FF)["alert_description"], 255)
 
     def test_alert_out_of_range(self):
@@ -48,8 +54,7 @@ class TestConnectionClose(unittest.TestCase):
         self.assertEqual(check_connection_close(0x0128, claimed_alert=40), [])
 
     def test_transport_and_unknown_codes(self):
-        self.assertEqual(decode_connection_close(0x0A)["name"],
-                         "PROTOCOL_VIOLATION")
+        self.assertEqual(decode_connection_close(0x0A)["name"], "PROTOCOL_VIOLATION")
         self.assertTrue(check_connection_close(0x0200))
 
 

@@ -4,7 +4,7 @@ import { art } from '../../id/packages/id-sprites/web/art.mjs';
 import { compatible, frameIndex, hashOf, validate } from '../../id/packages/id-sprites/web/assets.mjs';
 import { paint } from '../../id/packages/id-sprites/web/paint.mjs';
 import { readShelf } from '../../id/apps/sprite-studio/studio/shelf.mjs';
-import { listSprites, loadSprite } from './sprites.mjs';
+import { listSprites, loadSprite, spriteAuthor } from './sprites.mjs';
 
 const sources = {stock:'Included',device:'My drawings',public:'Community'};
 const pageSize = 12;
@@ -159,7 +159,7 @@ export function mountPicker(button,options) {
   const paging=element('div','skin-row skin-pages');
   const back=makeButton('skin-back','Previous',()=>{ pages.pop();refresh(); });
   const forward=makeButton('skin-next','Next',()=>{ pages.push(next);refresh(); });
-  const retry=makeButton('skin-retry','Retry',()=>refresh());
+  const retry=makeButton('skin-retry','Retry',()=>{shelfRows=null;refresh();});
   paging.append(back,status,retry,forward);
   const foot=element('footer','skin-row');
   const studio=element('a','skin-draw','Draw in Studio');
@@ -226,6 +226,7 @@ export function mountPicker(button,options) {
         canvas.setAttribute('aria-hidden','true');
         const name=title(item.name);
         const card=makeButton('skin-card','',()=>{
+          if(!modal.open || !card.isConnected || grid.inert)return;
           selected=row;
           for (const other of grid.children) other.setAttribute('aria-pressed',String(card===other));
           use.disabled=false;
@@ -234,10 +235,11 @@ export function mountPicker(button,options) {
         const row={item,canvas,card};
         card.disabled=true;
         card.setAttribute('aria-pressed','false');
-        card.title=item.name+(item.actor?' · '+item.actor:'');
+        const credit=item.actor?spriteAuthor(item.actor):'';
+        card.title=item.name+(credit?' · '+credit:'');
         card.setAttribute('aria-label',card.title);
         card.append(canvas,element('strong','',name));
-        if (item.actor) card.append(element('small','',String(item.actor).slice(0,12)+'…'));
+        if (credit) card.append(element('small','',credit));
         if (installed && same(installed,item)) card.append(element('span','skin-badge','Saved choice'));
         grid.append(card);
         return row;
@@ -256,7 +258,7 @@ export function mountPicker(button,options) {
             paint(row.canvas,preview);
             row.card.disabled=false;
             if (preview.frames.length>1) animations.push({canvas:row.canvas,sprite:preview,frame:0});
-            if (source==='device' && search.value===row.item.name)row.card.click();
+            if (!selected && source==='device' && search.value===row.item.name)row.card.click();
           } catch {
             if (signal.aborted) return;
             failed++;
@@ -275,11 +277,29 @@ export function mountPicker(button,options) {
     }
   }
   function showSource(id,query='') {
+    if(id==='device')shelfRows=null;
     source=id;pages=[];search.value=query;
     for (const tab of tabs.children) tab.setAttribute('aria-pressed',String(tab.dataset.source===id));
     search.placeholder=id==='public'?'Search names or paste an ID or hash':'Search names and tags';
     refresh();
   }
+  // Private saves can finish syncing after the first empty read. Invalidate
+  // in-flight cards as well as the cached shelf, keeping the Studio query.
+  function reloadShelf(){
+    shelfRows=null;
+    if(!active || !modal.open || source!=='device')return;
+    job?.abort();
+    pages=[];
+    refresh();
+  }
+  function restored(event){
+    if(event.detail?.kind==='sprite')reloadShelf();
+  }
+  function resumed(){
+    if(!document.hidden)reloadShelf();
+  }
+  window.addEventListener('id-saves-restored',restored);
+  document.addEventListener('visibilitychange',resumed);
   const tabsForHost=options.packs?{stock:'Included',device:'My sprites',pack:'Packs',public:'Community'}:sources;
   if(options.packs)tabs.classList.add('with-packs');
   for (const [id,name] of Object.entries(tabsForHost)) {
@@ -304,6 +324,12 @@ export function mountPicker(button,options) {
       if (signal.aborted) return;
       const choice=row ? await catalog.selection(row.item,sprite,signal) :
         {source:'stock',name:sprite.name,reset:true};
+      if (choice.source==='device') {
+        // Another tab can delete or replace a named drawing after preview.
+        // Never commit a preference that would restore a different image.
+        shelfRows=null;
+        await catalog.restore(choice,signal);
+      }
       if (signal.aborted || !modal.open || !button.isConnected) return;
       if (apply(value,choice)===false) throw Error('The game declined this artwork.');
       installed=row ? choice : null;
@@ -350,6 +376,8 @@ export function mountPicker(button,options) {
     open,restore,
     forget() { job?.abort();installed=null;remember(null);if (active) modal.close(); },
     destroy() {
+      window.removeEventListener('id-saves-restored',restored);
+      document.removeEventListener('visibilitychange',resumed);
       destroyed=true;job?.abort();cleanup();modal.remove();
       button.removeEventListener('click',open);button.removeAttribute('aria-haspopup');
     },

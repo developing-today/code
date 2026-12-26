@@ -27,8 +27,11 @@ def evaluate(state):
         findings.append("upload-failure-without-abort")
     if state.get("abort_attempted") and not state.get("abort_succeeded"):
         findings.append("multipart-abort-failed")
-    if (state.get("upload_failed") and state.get("retried_under_new_key")
-            and not state.get("abort_succeeded")):
+    if (
+        state.get("upload_failed")
+        and state.get("retried_under_new_key")
+        and not state.get("abort_succeeded")
+    ):
         findings.append("retry-without-abort-leaks-upload")
     if incomplete > 0:
         findings.append("incomplete-multipart-uploads-present")
@@ -42,14 +45,18 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"upload_failed": False, "abort_attempted": False,
-            "abort_succeeded": False, "retried_under_new_key": False,
-            "incomplete_uploads": 0, "staging_objects": 0,
-            "unaccounted_object_present": False,
-            "unaccounted_object_deleted": False}
+    base = {
+        "upload_failed": False,
+        "abort_attempted": False,
+        "abort_succeeded": False,
+        "retried_under_new_key": False,
+        "incomplete_uploads": 0,
+        "staging_objects": 0,
+        "unaccounted_object_present": False,
+        "unaccounted_object_deleted": False,
+    }
     assert evaluate(base) == []
-    assert "upload-failure-without-abort" in evaluate(
-        {**base, "upload_failed": True})
+    assert "upload-failure-without-abort" in evaluate({**base, "upload_failed": True})
     print("supabase_multipart_abort_guard self-check ok")
 
 

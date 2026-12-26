@@ -5,7 +5,7 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - Rust Compiler Development Guide -- MIR Optimizations (`-Z fuel` / `-Z print-fuel`): https://rustc-dev-guide.rust-lang.org/mir/optimizations.html
-  - Austin Hicks, *Optimizing Rust Struct Size: A 6-month Compiler Development Project* (struct layout fuel bisection): https://camlorn.net/posts/April%202017/rust-struct-field-reordering/
+  - Austin Hicks, _Optimizing Rust Struct Size: A 6-month Compiler Development Project_ (struct layout fuel bisection): https://camlorn.net/posts/April%202017/rust-struct-field-reordering/
 
 ## Overview
 

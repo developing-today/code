@@ -25,6 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 APPS_DIR = REPO_ROOT / "pkgs" / "id" / "apps"
 CENSUS_JSON = REPO_ROOT / "doc" / "roc-arcade-program" / "CENSUS.json"
 OUT_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
+STORE_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "store"
+SCREENSHOTS_DIR = STORE_DIR / "screenshots"
 
 FEATURED_IDS = {
     "echo-spire", "abyss-ledger", "guildhall-frontier", "core-arena",
@@ -612,10 +614,29 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
         "qualityTier": tier,
         "qualityScore": census_row.get("quality_score", 70) if census_row else 70,
         "cabinetIcon": f"/try/store/cabinet-icons/{app_id}.svg",
-        "screenshot": f"/try/store/screenshots/{app_id}.png",
     }
+    if (SCREENSHOTS_DIR / f"{app_id}.png").is_file():
+        entry["screenshot"] = f"/try/store/screenshots/{app_id}.png"
     validate_entry_genres(app_id, entry)
     return entry
+
+
+def validate_entry_assets(app_id: str, entry: dict[str, Any], store_dir: Path = STORE_DIR) -> None:
+    if not store_dir.is_dir():
+        return
+    for field in ("cabinetIcon", "screenshot"):
+        raw = entry.get(field)
+        if raw is None or raw == "":
+            continue
+        if not isinstance(raw, str) or not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
+            raise ValueError(f"{app_id}: unsafe {field} path {raw!r}")
+        parts = raw.split("/")[1:]
+        if any(not seg or seg in (".", "..") for seg in parts):
+            raise ValueError(f"{app_id}: invalid {field} path segment {raw!r}")
+        rel = raw[len("/try/store/") :]
+        target = store_dir / rel
+        if not target.is_file() or target.stat().st_size == 0:
+            raise ValueError(f"{app_id}: missing or empty {field} asset {target}")
 
 
 UTILITY_KIT_IDS = {
@@ -709,6 +730,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for app_id, row in parsed.items():
             validate_entry_genres(app_id, row)
+            validate_entry_assets(app_id, row)
         manifest_paths = iter_manifest_paths()
         errors: list[str] = []
         for toml_path in manifest_paths:

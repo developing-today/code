@@ -1,4 +1,5 @@
 """CDDL schema check tests (#25948)."""
+
 import importlib.util
 import sys
 import unittest
@@ -13,8 +14,10 @@ spec.loader.exec_module(mod)
 
 class CddlSchemaCheckTest(unittest.TestCase):
     def test_sound_schema_clean(self):
-        text = ("person = { name: tstr .size (1..64), age: uint .lt 150, "
-                "? nickname: tstr, tags: [* tstr] }\nscore = 0..100")
+        text = (
+            "person = { name: tstr .size (1..64), age: uint .lt 150, "
+            "? nickname: tstr, tags: [* tstr] }\nscore = 0..100"
+        )
         self.assertEqual(mod.check_schema(text), [])
 
     def test_group_vs_type_classification(self):

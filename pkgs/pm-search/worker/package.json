@@ -1,1 +1,14 @@
-{"description":"PM unified-search backend Worker (#30595): fans one query out to Atlas (ask-the-ledger), the Drive patch exchange (drive-door), and GitHub, returning results grouped by source. Holds every source credential as a Worker secret so the PM APK holds none.","devDependencies":{"wrangler":"^4.0.0"},"name":"pm-search-door","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev"},"type":"module","version":"0.1.0"}
+{
+  "description": "PM unified-search backend Worker (#30595): fans one query out to Atlas (ask-the-ledger), the Drive patch exchange (drive-door), and GitHub, returning results grouped by source. Holds every source credential as a Worker secret so the PM APK holds none.",
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "name": "pm-search-door",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

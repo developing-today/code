@@ -10,6 +10,7 @@ during the index rewrite waits rather than posting a degraded
 number, and a mismatch beyond tolerance is accepted only with an
 analysis attached -- never silently.
 """
+
 from __future__ import annotations
 
 FROZEN_CHUNKS = 101471
@@ -18,18 +19,25 @@ GATE_B_DELTA_HITS = 0
 GATE_B_DELTA_MRR = 0.0016
 MRR_TOLERANCE = 0.002
 
+
 def evaluate(record):
     """Return {verdict: parity|wait|mismatch|rejected, reasons}."""
     if not isinstance(record, dict) or not record:
         return {"verdict": "rejected", "reasons": ["no run record"]}
     if record.get("index_rewrite_running") is True:
-        return {"verdict": "wait",
-                "reasons": ["index rewrite in flight: wait, do not post "
-                            "a degraded number as parity evidence"]}
+        return {
+            "verdict": "wait",
+            "reasons": [
+                "index rewrite in flight: wait, do not post "
+                "a degraded number as parity evidence"
+            ],
+        }
     reasons = []
     if record.get("corpus_chunks") != FROZEN_CHUNKS:
-        reasons.append(f"corpus fingerprint {record.get('corpus_chunks')!r} "
-                       f"!= frozen {FROZEN_CHUNKS}")
+        reasons.append(
+            f"corpus fingerprint {record.get('corpus_chunks')!r} "
+            f"!= frozen {FROZEN_CHUNKS}"
+        )
     if record.get("queries") != GOLDEN_QUERIES:
         reasons.append(f"queries {record.get('queries')!r} != {GOLDEN_QUERIES}")
     if record.get("mode") != "fts":
@@ -42,24 +50,42 @@ def evaluate(record):
     if reasons:
         return {"verdict": "rejected", "reasons": reasons}
     if dh == GATE_B_DELTA_HITS and abs(dm - GATE_B_DELTA_MRR) <= MRR_TOLERANCE:
-        return {"verdict": "parity",
-                "reasons": [f"delta_hits={dh}, delta_mrr={dm:+.4f} within "
-                            f"tolerance of Gate B (+0.0016)"]}
+        return {
+            "verdict": "parity",
+            "reasons": [
+                f"delta_hits={dh}, delta_mrr={dm:+.4f} within "
+                f"tolerance of Gate B (+0.0016)"
+            ],
+        }
     if not record.get("mismatch_analysis"):
-        return {"verdict": "mismatch",
-                "reasons": [f"delta_hits={dh}, delta_mrr={dm:+.4f} vs Gate B; "
-                            "mismatch analysis required, not silent acceptance"]}
-    return {"verdict": "mismatch",
-            "reasons": [f"delta_hits={dh}, delta_mrr={dm:+.4f} vs Gate B; "
-                        "analysis attached"]}
+        return {
+            "verdict": "mismatch",
+            "reasons": [
+                f"delta_hits={dh}, delta_mrr={dm:+.4f} vs Gate B; "
+                "mismatch analysis required, not silent acceptance"
+            ],
+        }
+    return {
+        "verdict": "mismatch",
+        "reasons": [
+            f"delta_hits={dh}, delta_mrr={dm:+.4f} vs Gate B; analysis attached"
+        ],
+    }
+
 
 def _good(**over):
-    rec = {"corpus_chunks": FROZEN_CHUNKS, "queries": GOLDEN_QUERIES,
-           "mode": "fts", "ran_from": "pkgs/atlas-search/eval",
-           "delta_hits": 0, "delta_mrr": 0.0016,
-           "index_rewrite_running": False}
+    rec = {
+        "corpus_chunks": FROZEN_CHUNKS,
+        "queries": GOLDEN_QUERIES,
+        "mode": "fts",
+        "ran_from": "pkgs/atlas-search/eval",
+        "delta_hits": 0,
+        "delta_mrr": 0.0016,
+        "index_rewrite_running": False,
+    }
     rec.update(over)
     return rec
+
 
 def self_check():
     assert evaluate(_good())["verdict"] == "parity"
@@ -67,6 +93,7 @@ def self_check():
     assert evaluate(_good(delta_hits=-3))["verdict"] == "mismatch"
     assert evaluate(_good(corpus_chunks=999))["verdict"] == "rejected"
     print("golden311_parity_gate self-check ok")
+
 
 if __name__ == "__main__":
     self_check()

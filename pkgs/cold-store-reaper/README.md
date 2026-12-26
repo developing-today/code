@@ -76,10 +76,12 @@ cold-store pack backup-2026-10-25.sql photos.tar      # -> bundles/b_<...>.csb, 
 cold-store upload b_<...>                              # resumable upload + verify + ledger
 cold-store fetch <object-sha256> ./restored.sql       # range-pull one object back
 cold-store status                                     # counts, cold bytes, last-24h transfers,
-                                                      # 700 GB/day hard stop + 3 TiB budget (see below)
+                                                      # backup freshness, 700 GB/day hard stop + 3 TiB budget
 cold-store sync-manifest                              # push the local manifest into D1
 cold-store sync-manifest --dry-run                    # ... or just print the statement counts
 cold-store backup-d1                                  # export the D1 manifest DB into db-backups/d1/
+cold-store backup-health                              # check backup freshness (empty, sparse-collapse, frozen, overdue;
+                                                      # supports --db, --archive-dir, --static-db, --json)
 cold-store evict-scan                                 # dry-run: which R2 objects are safe to evict? (never deletes)
 cold-store evict --apply                              # delete the evictable ones (each re-verified first)
 cold-store prune-backups                              # retention plan (dry-run)

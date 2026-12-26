@@ -334,6 +334,7 @@ it is — a valid world capability, minted by the host's admin with
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths)        |
 | `talk`          |                                | Talk pages: post on and list an object's discussion            |
 | `hosted`        |                                | Push to and pull from a hosted instance over the bridge        |
+| `atlas`         |                                | Search Atlas, the hosted cross-database search surface         |
 | `writer-sets`   |                                | Writer sets in the event store (show, expand, discover)        |
 
 ### Tag Subcommands

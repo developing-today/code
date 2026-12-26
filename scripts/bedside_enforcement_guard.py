@@ -6,6 +6,7 @@ all route through the evaluator with the initiating principal. The
 denial shape is identical for absent and forbidden objects so the
 surface never leaks existence.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

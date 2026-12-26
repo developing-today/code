@@ -75,6 +75,6 @@ fn resolve_from_static_selects_static_and_reports_dropped_filters() {
         resolved.art,
         RenderedArt::Asset(parse_asset("hero-static@1"))
     );
-    assert!(resolved.dropped_tags.is_empty());
+    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
     assert_eq!(resolved.dropped_filters, filters);
 }

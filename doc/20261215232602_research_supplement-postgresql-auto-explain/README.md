@@ -49,3 +49,19 @@
 ## 5. Primary Sources
 
 - PostgreSQL Documentation, Appendix F.3 `auto_explain`: https://www.postgresql.org/docs/current/auto-explain.html
+  | Parameter | Default | Semantics and Dependencies |
+  | --- | --- | --- |
+  | `auto_explain.log_min_duration` | `-1` (disabled) | Minimum execution time (ms) to log a plan; `0` logs every statement. |
+  | `auto_explain.log_analyze` | `off` | Logs `EXPLAIN ANALYZE` actual row counts and runtime stats instead of planner estimates only. |
+  | `auto_explain.log_timing` | `on` | Records per-node wall-clock timing; active only when `log_analyze = on`. Turning `off` cuts instrumentation overhead while keeping actual row counts. |
+  | `auto_explain.log_buffers` | `off` | Includes shared/local/temp buffer hits, reads, dirtied, and written blocks (requires `log_analyze = on`). |
+  | `auto_explain.log_io` | `off` | Includes I/O timing and usage statistics (requires `log_analyze = on`). |
+  | `auto_explain.log_wal` | `off` | Includes WAL record, FPI, and byte statistics (requires `log_analyze = on`). |
+  | `auto_explain.log_triggers` | `off` | Includes trigger execution counts and times (requires `log_analyze = on`). |
+  | `auto_explain.log_verbose` | `off` | Equivalent to `EXPLAIN (VERBOSE)` (output column lists, schema-qualified names). |
+  | `auto_explain.log_settings` | `off` | Prints planner-relevant GUCs modified from built-in defaults. |
+  | `auto_explain.log_format` | `text` | Output format: `text`, `xml`, `json`, or `yaml` (`json` aids automated log ingestion). |
+  | `auto_explain.log_level` | `LOG` | Severity level (`DEBUG5`..`DEBUG1`, `INFO`, `NOTICE`, `WARNING`, `LOG`). |
+  | `auto_explain.log_nested_statements` | `off` | Also evaluates SQL statements executed inside functions/procedures. |
+  | `auto_explain.log_parameter_max_length` | `-1` (full) | Max bytes logged per bind parameter (`0` omits values; `> 0` truncates). |
+  | `auto_explain.sample_rate` | `1` (100%) | Fraction (`0.0`-`1.0`) of statements sampled per session; nested statements are sampled all-or-none with their parent. |

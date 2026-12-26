@@ -10,10 +10,15 @@ is a served set (OIDC Slice 5 pattern): overlapping metadata
 publication of both certificates, active-key flip, retirement by
 configuration — no SP flag day.
 """
+
 from __future__ import annotations
 
-DOORS = {"local": "password", "github": "federated",
-         "google": "federated", "microsoft": "federated"}
+DOORS = {
+    "local": "password",
+    "github": "federated",
+    "google": "federated",
+    "microsoft": "federated",
+}
 ROLLOVER_PHASES = ("publish-overlap", "flip-active", "retire-old")
 
 
@@ -28,8 +33,11 @@ def assertion(account_id, door):
         raise SamlError("account_id required")
     if door not in DOORS:
         raise SamlError(f"unknown door {door!r}")
-    return {"name_id": account_id, "authn_context": DOORS[door],
-            "audit": {"door": door, "account": account_id}}
+    return {
+        "name_id": account_id,
+        "authn_context": DOORS[door],
+        "audit": {"door": door, "account": account_id},
+    }
 
 
 def metadata_set(keys):
@@ -65,16 +73,19 @@ def rollover_step(phase, keys, sp_acknowledged=False):
             raise SamlError("cannot flip before overlap publication")
     elif phase == "retire-old":
         if not sp_acknowledged:
-            raise SamlError("retirement needs SP acknowledgement "
-                            "of the new metadata set")
+            raise SamlError(
+                "retirement needs SP acknowledgement of the new metadata set"
+            )
     return {"phase": phase, "allowed": True}
 
 
 def _self_check():
     a = assertion("acct-1", "github")
     assert a["name_id"] == "acct-1" and a["authn_context"] == "federated"
-    keys = [{"id": "k1", "state": "active", "cert": "c1"},
-            {"id": "k2", "state": "published", "cert": "c2"}]
+    keys = [
+        {"id": "k1", "state": "active", "cert": "c1"},
+        {"id": "k2", "state": "published", "cert": "c2"},
+    ]
     assert metadata_set(keys)["served"] == ["k1", "k2"]
     assert rollover_step("flip-active", keys)["allowed"]
     print("saml_door_rollover_policy self-check ok")

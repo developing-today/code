@@ -61,6 +61,7 @@ impl AuditorRole {
 
 /// An inclusive interval of transcript checkpoints, `[first, last]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckpointInterval {
     /// The first checkpoint index in the interval.
     pub first: u64,
@@ -70,7 +71,7 @@ pub struct CheckpointInterval {
 
 /// What the replay covered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuditScope {
     /// Every checkpoint from the pre-play header to the footer was replayed.
     FullHistory,
@@ -84,7 +85,7 @@ pub enum AuditScope {
 /// The L0–L2 verdict vocabulary (design §5). Display strings follow the
 /// design exactly, e.g. `REPLAY DIVERGES — checkpoint interval [a,b]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuditVerdict {
     /// L0/L1 failure: unsupported format, bad signature, broken hash chain
     /// or mismatched pre-play header, footer or binding.
@@ -142,7 +143,7 @@ impl std::fmt::Display for AuditVerdict {
 /// The optional L3 plausibility result. Probabilistic screening, never
 /// proof of fair play or guilt; the L2 basis is carried beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Plausibility {
     /// Screening raised these flags.
     Flagged {
@@ -164,6 +165,7 @@ pub enum Plausibility {
 
 /// A v1 audit report body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditReport {
     /// Schema version; [`VERSION`].
     pub version: u8,
@@ -588,5 +590,72 @@ mod tests {
             },
         );
         assert_eq!(ok.validate(), Ok(()));
+    }
+
+    #[test]
+    fn audit_report_serde_types_reject_unknown_fields() {
+        let iv = interval(1, 5);
+        let mut iv_val = serde_json::to_value(iv).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CheckpointInterval>(iv_val.clone()).unwrap(),
+            iv
+        );
+        iv_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<CheckpointInterval>(iv_val).is_err());
+
+        let scope = AuditScope::Sampled {
+            intervals: vec![iv],
+        };
+        let mut scope_val = serde_json::to_value(&scope).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AuditScope>(scope_val.clone()).unwrap(),
+            scope
+        );
+        scope_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<AuditScope>(scope_val).is_err());
+
+        let verdict = AuditVerdict::InvalidRecord {
+            reason: "bad sig".to_owned(),
+        };
+        let mut verdict_val = serde_json::to_value(&verdict).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AuditVerdict>(verdict_val.clone()).unwrap(),
+            verdict
+        );
+        verdict_val
+            .as_object_mut()
+            .unwrap()
+            .insert("override".to_owned(), serde_json::json!("confirmed"));
+        assert!(serde_json::from_value::<AuditVerdict>(verdict_val).is_err());
+
+        let plaus = Plausibility::NoFlags { depth: 2 };
+        let mut plaus_val = serde_json::to_value(&plaus).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Plausibility>(plaus_val.clone()).unwrap(),
+            plaus
+        );
+        plaus_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Plausibility>(plaus_val).is_err());
+
+        let rep = report(AuditScope::FullHistory, AuditVerdict::ResultConfirmed);
+        let mut rep_val = serde_json::to_value(&rep).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AuditReport>(rep_val.clone()).unwrap(),
+            rep
+        );
+        rep_val
+            .as_object_mut()
+            .unwrap()
+            .insert("forged_role".to_owned(), serde_json::json!("registry"));
+        assert!(serde_json::from_value::<AuditReport>(rep_val).is_err());
     }
 }

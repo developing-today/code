@@ -23,3 +23,4 @@ Built atop JMAP Core (RFC 8620), RFC 8621 defines mail-specific capabilities inc
 
 - Treat JMAP `Email.id` as opaque and immutable across Mailbox moves rather than keying local caches on `(mailboxId, uid)` pairs as in legacy IMAP clients.
 - Enforce the multi-mailbox keyword invariant when modifying non-`$seen` keywords: a client must hold `maySetKeywords` on every Mailbox listed in `Email.mailboxIds`.
+  - N. Jenkins and C. Newman, _The JSON Meta Application Protocol (JMAP) for Mail_, RFC 8621 (Proposed Standard, August 2019): https://www.rfc-editor.org/info/rfc8621/

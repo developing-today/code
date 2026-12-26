@@ -7,6 +7,7 @@ discovery round-trip latency must stay within 5 seconds, a caBundle
 must be configured, and insecureSkipTLSVerify must remain false.
 Findings are stable codes; an empty list means the SLO holds.
 """
+
 from __future__ import annotations
 
 DISCOVERY_BUDGET_SECONDS = 5.0
@@ -60,18 +61,26 @@ def slo_holds(records):
 
 def _good():
     return {
-        "name": "v1alpha1.example.com", "group": "example.com",
-        "version": "v1alpha1", "available": True,
-        "discovery_latency_seconds": 0.4, "ca_bundle": "LS0t...",
+        "name": "v1alpha1.example.com",
+        "group": "example.com",
+        "version": "v1alpha1",
+        "available": True,
+        "discovery_latency_seconds": 0.4,
+        "ca_bundle": "LS0t...",
         "insecure_skip_tls_verify": False,
-        "service_namespace": "kube-system", "service_name": "example-api",
+        "service_namespace": "kube-system",
+        "service_name": "example-api",
     }
 
 
 def _self_check():
     assert check_apiservice(_good()) == []
-    bad = dict(_good(), discovery_latency_seconds=9.0,
-               insecure_skip_tls_verify=True, available=False)
+    bad = dict(
+        _good(),
+        discovery_latency_seconds=9.0,
+        insecure_skip_tls_verify=True,
+        available=False,
+    )
     codes = check_apiservice(bad)
     assert "latency-over-budget" in codes
     assert "insecure-skip-tls-verify" in codes

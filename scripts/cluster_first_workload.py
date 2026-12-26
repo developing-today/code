@@ -7,6 +7,7 @@ healthy, image pinned by digest, secrets never plaintext in git, and a
 redeploy-from-scratch proof recorded in order. Live deploy stays with
 the umbrella.
 """
+
 import re
 import sys
 
@@ -41,7 +42,8 @@ def validate_plan(plan):
     proof = plan.get("scratch_redeploy") or []
     if list(proof) != list(SCRATCH_STEPS):
         findings.append(
-            "scratch redeploy proof must record wipe/bootstrap/sync/verify in order")
+            "scratch redeploy proof must record wipe/bootstrap/sync/verify in order"
+        )
     if plan.get("runbook_filed") is not True:
         findings.append("runbook notes must be filed")
     return findings

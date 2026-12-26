@@ -689,7 +689,7 @@ impl CounterRegistry {
             .iter()
             .map(|(k, e)| (*k, e.counters.total()))
             .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
@@ -711,7 +711,7 @@ impl CounterRegistry {
     #[must_use]
     pub fn snapshot_directional(&self) -> Vec<((NodeId, EndpointId), DirectionalCounters)> {
         let mut rows = self.copied_directional();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
@@ -1498,7 +1498,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(|ip| ip.to_string()).collect(),
+            ips: ips.iter().map(std::string::ToString::to_string).collect(),
         })
     }
 
@@ -2093,7 +2093,7 @@ mod budget_tests {
         // World B's own 800-byte cap is untouched by world A's usage;
         // 800 more bytes also keeps the second peer within its
         // 1_000-byte peer cap (100 + 800).
-        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
+        eval.check_range_budget(second_peer, &[world_b], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage

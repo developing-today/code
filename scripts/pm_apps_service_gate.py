@@ -10,6 +10,7 @@ orphaned), backup coverage is present, and hand units are retired
 only after the NixOS unit proves it serves.  A switch-time answer
 is never promoted to a reboot proof.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -72,9 +73,7 @@ def summarize(servers: list[Server]) -> dict:
         "acceptance_met": not missing
         and all(v["claim"] == "reboot-proven" for v in verdicts),
         "awaiting_reboot_proof": [
-            v["name"]
-            for v in verdicts
-            if v["claim"] == "serving-awaiting-reboot-proof"
+            v["name"] for v in verdicts if v["claim"] == "serving-awaiting-reboot-proof"
         ],
         "not_ready": [v["name"] for v in verdicts if v["claim"] == "not-ready"],
     }

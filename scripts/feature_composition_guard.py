@@ -8,6 +8,7 @@ dropped), the Roc composer is itself a feature, and no profile may
 enable a feature outside the catalogue or leak default features the
 profile did not declare.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -39,12 +40,13 @@ class Resolution:
     findings: tuple[str, ...]
 
 
-def resolve(profile: str,
-            catalogue: dict[str, frozenset[str]] = CATALOGUE,
-            profiles: dict[str, frozenset[str]] = PROFILES) -> Resolution:
+def resolve(
+    profile: str,
+    catalogue: dict[str, frozenset[str]] = CATALOGUE,
+    profiles: dict[str, frozenset[str]] = PROFILES,
+) -> Resolution:
     if profile not in profiles:
-        return Resolution(profile, frozenset(),
-                          (f"unknown profile {profile!r}",))
+        return Resolution(profile, frozenset(), (f"unknown profile {profile!r}",))
     findings: list[str] = []
     resolved: set[str] = set()
     stack = list(profiles[profile])
@@ -61,14 +63,14 @@ def resolve(profile: str,
 
 
 def catalogue_findings(
-        catalogue: dict[str, frozenset[str]] = CATALOGUE,
-        profiles: dict[str, frozenset[str]] = PROFILES) -> list[str]:
+    catalogue: dict[str, frozenset[str]] = CATALOGUE,
+    profiles: dict[str, frozenset[str]] = PROFILES,
+) -> list[str]:
     findings: list[str] = []
     for feature, implies in catalogue.items():
         for implied in implies:
             if implied not in catalogue:
-                findings.append(
-                    f"{feature} implies unknown feature {implied!r}")
+                findings.append(f"{feature} implies unknown feature {implied!r}")
     for profile in profiles:
         findings.extend(resolve(profile, catalogue, profiles).findings)
     if "roc-composer" not in catalogue:
@@ -79,18 +81,21 @@ def catalogue_findings(
 def default_leak_findings(profile: str, enabled: set[str]) -> list[str]:
     """Enabled set must equal the profile resolution — no leaked defaults."""
     expected = resolve(profile).features
-    findings = [f"default feature {f!r} leaked into {profile}"
-                for f in sorted(enabled - expected)]
-    findings += [f"profile feature {f!r} missing from {profile} build"
-                 for f in sorted(expected - enabled)]
+    findings = [
+        f"default feature {f!r} leaked into {profile}"
+        for f in sorted(enabled - expected)
+    ]
+    findings += [
+        f"profile feature {f!r} missing from {profile} build"
+        for f in sorted(expected - enabled)
+    ]
     return findings
 
 
 def self_check() -> None:
     assert catalogue_findings() == []
     web = resolve("web")
-    assert {"web-shell", "shell", "core", "roc-composer",
-            "roc-apps"} <= web.features
+    assert {"web-shell", "shell", "core", "roc-composer", "roc-apps"} <= web.features
     assert resolve("nope").findings
     assert default_leak_findings("minimal", {"core", "multiplayer"})
 

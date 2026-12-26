@@ -3,10 +3,15 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from slicer_rebalance_sim import (Slice, compare,
-                                  consistent_hash_assignment, plan_round,
-                                  server_loads, split_hot_slices,
-                                  tail_load_ratio)
+from slicer_rebalance_sim import (
+    Slice,
+    compare,
+    consistent_hash_assignment,
+    plan_round,
+    server_loads,
+    split_hot_slices,
+    tail_load_ratio,
+)
 
 
 class SlicerTests(unittest.TestCase):
@@ -35,14 +40,12 @@ class SlicerTests(unittest.TestCase):
 
     def test_plan_round_respects_churn_budget(self):
         slices = [Slice(f"s{i}", 10.0, "hot") for i in range(10)]
-        _, moved, total = plan_round(slices, ["hot", "cold"],
-                                     churn_budget=0.09)
+        _, moved, total = plan_round(slices, ["hot", "cold"], churn_budget=0.09)
         self.assertLessEqual(moved, 0.09 * total + 1e-9)
 
     def test_plan_round_improves_balance_within_budget(self):
         slices = [Slice(f"s{i}", 5.0, "hot") for i in range(20)]
-        new, moved, _ = plan_round(slices, ["hot", "cold"],
-                                   churn_budget=0.5)
+        new, moved, _ = plan_round(slices, ["hot", "cold"], churn_budget=0.5)
         self.assertGreater(moved, 0)
         loads = server_loads(new)
         self.assertGreater(loads.get("cold", 0), 0)

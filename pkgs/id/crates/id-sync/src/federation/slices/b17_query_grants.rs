@@ -750,101 +750,105 @@ pub fn verify_response(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ChainError, Completeness, ForwardingReceipt, OriginQuery, QueryBinding, QueryError,
+        RelayGrant, RelayedResponse, ResponseError, SignedResponse, SigningKey, verify_chain,
+        verify_response,
+    };
 
-    #[test]
-    fn query_and_chain_error_labels_and_indices() {
-        assert_eq!(
-            QueryError::RequestIdMismatch.as_str(),
-            "request_id_mismatch"
-        );
-        assert_eq!(QueryError::BadSignature.as_str(), "bad_signature");
-        assert_eq!(QueryError::HopBound.as_str(), "hop_bound");
-        assert_eq!(QueryError::Expired.as_str(), "expired");
-
-        let q_err = ChainError::Query(QueryError::Expired);
-        assert_eq!(q_err.as_str(), "query");
-        assert_eq!(q_err.grant_index(), None);
-
-        let hop_err = ChainError::HopBoundExceeded { index: 2 };
-        assert_eq!(hop_err.as_str(), "hop_bound_exceeded");
-        assert_eq!(hop_err.grant_index(), Some(2));
-
-        let sig_err = ChainError::BadSignature { index: 0 };
-        assert_eq!(sig_err.as_str(), "bad_signature");
-        assert_eq!(sig_err.grant_index(), Some(0));
+    fn test_binding(issued_at: u64, expires_at: u64, initial_max_hops: u32) -> QueryBinding {
+        QueryBinding {
+            query_digest: [7u8; 32],
+            scope: b"world:alpha".to_vec(),
+            issued_at,
+            expires_at,
+            initial_max_hops,
+        }
     }
 
     #[test]
-    fn completeness_and_response_error_labels() {
-        assert_eq!(Completeness::Unstated.as_str(), "unstated");
-        assert!(!Completeness::Unstated.is_complete());
-        assert_eq!(Completeness::Partial.as_str(), "partial");
-        assert!(!Completeness::Partial.is_complete());
-        assert_eq!(Completeness::Complete.as_str(), "complete");
-        assert!(Completeness::Complete.is_complete());
+    fn origin_query_rejects_inverted_and_zero_duration_windows() {
+        let origin = SigningKey::from_bytes(&[1u8; 32]);
+        let inverted = OriginQuery::sign(&origin, [2u8; 32], test_binding(500, 400, 2));
+        assert_eq!(inverted.verify(300), Err(QueryError::Expired));
 
-        assert_eq!(
-            ResponseError::Chain(ChainError::BrokenLink { index: 1 }).as_str(),
-            "chain"
-        );
-        assert_eq!(
-            ResponseError::NotTheAskedPeer.as_str(),
-            "not_the_asked_peer"
-        );
-        assert_eq!(
-            ResponseError::ResponderMismatch.as_str(),
-            "responder_mismatch"
-        );
-        assert_eq!(ResponseError::WrongRequest.as_str(), "wrong_request");
-        assert_eq!(ResponseError::ScopeMismatch.as_str(), "scope_mismatch");
-        assert_eq!(
-            ResponseError::BadResponderSignature.as_str(),
-            "bad_responder_signature"
-        );
-        assert_eq!(ResponseError::ReceiptCount.as_str(), "receipt_count");
-        assert_eq!(
-            ResponseError::ReceiptMismatch { index: 0 }.as_str(),
-            "receipt_mismatch"
-        );
-        assert_eq!(
-            ResponseError::BadReceiptSignature { index: 1 }.as_str(),
-            "bad_receipt_signature"
-        );
+        let zero_span = OriginQuery::sign(&origin, [3u8; 32], test_binding(500, 500, 2));
+        assert_eq!(zero_span.verify(499), Err(QueryError::Expired));
+
+        let valid = OriginQuery::sign(&origin, [4u8; 32], test_binding(500, 600, 2));
+        assert_eq!(valid.verify(500), Ok(()));
+        assert_eq!(valid.verify(600), Err(QueryError::Expired));
     }
 
     #[test]
-    fn grant_path_and_verified_response_hop_helpers() {
-        let path = GrantPath {
-            relays: vec![[1u8; 32], [2u8; 32]],
-            holder: Some([3u8; 32]),
-            remaining_hops: 1,
-        };
-        assert_eq!(path.depth(), 2);
-        assert!(path.can_forward());
+    fn relay_chain_rejects_expiry_widening_and_scope_or_responder_mismatch() {
+        let origin = SigningKey::from_bytes(&[10u8; 32]);
+        let relay = SigningKey::from_bytes(&[11u8; 32]);
+        let responder = SigningKey::from_bytes(&[12u8; 32]);
+        let imposter = SigningKey::from_bytes(&[13u8; 32]);
 
-        let exhausted = GrantPath {
-            relays: vec![[1u8; 32]],
-            holder: Some([2u8; 32]),
-            remaining_hops: 0,
-        };
-        assert_eq!(exhausted.depth(), 1);
-        assert!(!exhausted.can_forward());
+        let query = OriginQuery::sign(&origin, [5u8; 32], test_binding(100, 1_000, 3));
+        let widened = RelayGrant::issue(
+            &relay,
+            &query,
+            None,
+            responder.verifying_key().to_bytes(),
+            1_001,
+        );
+        assert_eq!(
+            verify_chain(&query, &[widened], 200),
+            Err(ChainError::ExpiryWidened { index: 0 })
+        );
 
-        let direct = VerifiedResponse {
-            responder: [4u8; 32],
-            relays: vec![],
-            response_digest: [9u8; 32],
+        let grant = RelayGrant::issue(
+            &relay,
+            &query,
+            None,
+            responder.verifying_key().to_bytes(),
+            900,
+        );
+        let mut wrong_scope = SignedResponse {
+            request_id: query.request_id,
+            responder_id: responder.verifying_key().to_bytes(),
+            scope: b"world:other".to_vec(),
+            policy_digest: [9u8; 32],
+            completeness: Completeness::Complete,
+            results: vec![],
+            generated_at: 250,
+            signature: [0u8; 64],
         };
-        assert!(direct.is_direct());
-        assert_eq!(direct.hop_count(), 0);
+        wrong_scope.sign(&responder);
+        let receipt = ForwardingReceipt::issue(&relay, &grant, &wrong_scope, 260);
+        let relayed = RelayedResponse {
+            response: wrong_scope,
+            grants: vec![grant.clone()],
+            receipts: vec![receipt],
+        };
+        assert_eq!(
+            verify_response(&query, &relay.verifying_key().to_bytes(), &relayed, 300),
+            Err(ResponseError::ScopeMismatch)
+        );
 
-        let relayed = VerifiedResponse {
-            responder: [4u8; 32],
-            relays: vec![[1u8; 32], [2u8; 32]],
-            response_digest: [9u8; 32],
+        let mut wrong_responder = SignedResponse {
+            request_id: query.request_id,
+            responder_id: imposter.verifying_key().to_bytes(),
+            scope: query.binding.scope.clone(),
+            policy_digest: [9u8; 32],
+            completeness: Completeness::Complete,
+            results: vec![],
+            generated_at: 250,
+            signature: [0u8; 64],
         };
-        assert!(!relayed.is_direct());
-        assert_eq!(relayed.hop_count(), 2);
+        wrong_responder.sign(&imposter);
+        let receipt2 = ForwardingReceipt::issue(&relay, &grant, &wrong_responder, 260);
+        let relayed2 = RelayedResponse {
+            response: wrong_responder,
+            grants: vec![grant],
+            receipts: vec![receipt2],
+        };
+        assert_eq!(
+            verify_response(&query, &relay.verifying_key().to_bytes(), &relayed2, 300),
+            Err(ResponseError::ResponderMismatch)
+        );
     }
 }

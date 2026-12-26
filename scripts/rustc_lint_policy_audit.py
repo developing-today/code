@@ -56,7 +56,9 @@ def audit_ci_flags(flags: list[str]) -> list[str]:
     for f in force_warn:
         lint = f.split("=", 1)[1] if "=" in f else ""
         if not lint or lint == "warnings":
-            findings.append(f"{f}: --force-warn must name a specific lint, not warnings")
+            findings.append(
+                f"{f}: --force-warn must name a specific lint, not warnings"
+            )
     return findings
 
 
@@ -69,8 +71,10 @@ def audit_workspace(sources: dict[str, str], ci_flags: list[str]) -> list[str]:
 
 
 def main() -> int:
-    assert audit_workspace({"crates/a/src/lib.rs": "pub fn f() {}"},
-                           ["-D", "warnings"]) == []
+    assert (
+        audit_workspace({"crates/a/src/lib.rs": "pub fn f() {}"}, ["-D", "warnings"])
+        == []
+    )
     assert len(audit_source("crates/a/src/lib.rs", "#![deny(warnings)]\n")) == 1
     assert audit_ci_flags(["--force-warn=unused_imports"]) == []
     print("rustc_lint_policy_audit self-check ok")

@@ -3,7 +3,9 @@
 #
 # The playable layer below wraps the simulation: a lure steers a school of 48
 # around the shrinking reef into four kelp beds, one after another. Each X
-# swims ten simulation ticks, so play advances only on input.
+# swims ten simulation ticks, so play advances only on input. Button labels
+# and word aliases (any capitalization) normalize to the canonical tape
+# letters before recording, so snapshots stay canonical.
 import rng.Rng
 import kit.Record
 import lib.RocList
@@ -17,6 +19,7 @@ Bed : { x : I64, y : I64 }
 Model : {
     seed : U64, difficulty : U64, sim : Sim, order : List(U64), fed : U64,
     moves : U64, col : U64, row : U64, phase : Str, path : Str,
+    note : Str, hints : U64,
 }
 
 Game := {}.{
@@ -286,7 +289,7 @@ bed_order = |s| {
 begin : U64, U64 -> Model
 begin = |seed, difficulty| {
     s = seed % seed_count
-    { seed: s, difficulty, sim: init(s + 1, school_size), order: bed_order(s), fed: 0, moves: 0, col: 10, row: 5, phase: "in_progress", path: "" }
+    { seed: s, difficulty, sim: init(s + 1, school_size), order: bed_order(s), fed: 0, moves: 0, col: 10, row: 5, phase: "in_progress", path: "", note: "", hints: 0 }
 }
 
 new_game : U64 -> Model
@@ -311,36 +314,53 @@ lure_y = |m| (m.row * 100 + 50).to_i64_wrap()
 ## One simulation tick with the school also pulled one unit toward the lure
 ## and speed capped, so the school can be steered. `step` stays the
 ## unsteered reference.
-swim_tick : Sim, I64, I64 -> Sim
-swim_tick = |sim, target_x, target_y| {
+swim_tick : Sim, I64, I64, I64 -> Sim
+swim_tick = |sim, target_x, target_y, pull| {
     next_agents = List.map(sim.agents, |agent| {
         (core_vx, core_vy) = steering(sim.reef, sim.agents, agent)
-        vx = clamp(core_vx + clamp(target_x - agent.x, -1, 1), 0 - top_speed, top_speed)
-        vy = clamp(core_vy + clamp(target_y - agent.y, -1, 1), 0 - top_speed, top_speed)
+        vx = clamp(core_vx + clamp(target_x - agent.x, 0 - pull, pull), 0 - top_speed, top_speed)
+        vy = clamp(core_vy + clamp(target_y - agent.y, 0 - pull, pull), 0 - top_speed, top_speed)
         { ..agent, vx, vy, x: wrap(agent.x + vx, arena_size), y: wrap(agent.y + vy, arena_size) }
     })
     next_radius = if sim.reef.radius > 1 { sim.reef.radius - 1 } else { 1 }
     { ..sim, tick: sim.tick + 1, reef: { ..sim.reef, radius: next_radius }, agents: next_agents }
 }
 
-swim : Model -> Model
-swim = |m| {
-    sim = List.fold(RocList.indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
-    moves = m.moves + 1
-    fed = if in_bed(sim, current_bed(m)) * 2 >= school_size { m.fed + 1 } else { m.fed }
+# X is a normal swim. C is a surge: twice the ticks at double lure
+# pull for two swims of budget - the tool for dragging a scattered
+# school across the arena, and a real gamble near the budget's end.
+swim_with : Model, U64, I64, U64, Str -> Model
+swim_with = |m, ticks, pull, cost, mark| {
+    sim = List.fold(RocList.indices(ticks), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m), pull))
+    moves = m.moves + cost
+    in_count = in_bed(sim, current_bed(m))
+    fed = if in_count * 2 >= school_size { m.fed + 1 } else { m.fed }
     phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
-    { ..m, sim, moves, fed, phase, path: "${m.path}x" }
+    beds_left = 4 - fed
+    note =
+        if fed == 4 { "WIN! All four beds are fed." }
+        else if fed > m.fed { "Bed ${fed.to_str()} fed! ${beds_left.to_str()} to go; the next bed is marked :." }
+        else if phase == "lost" { "Out of swims with ${fed.to_str()} of 4 beds fed." }
+        else if mark == "c" { "Surged: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+        else { "Swam: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+    { ..m, sim, moves, fed, phase, note, path: "${m.path}${mark}" }
 }
+
+swim : Model -> Model
+swim = |m| swim_with(m, ticks_per_swim, 1, 1, "x")
+
+surge : Model -> Model
+surge = |m| swim_with(m, 2 * ticks_per_swim, 2, 2, "c")
 
 steer : Model, Str -> Model
 steer = |m, key| {
     room = if key == "w" { m.row > 0 } else if key == "s" { m.row < grid_rows - 1 } else if key == "a" { m.col > 0 } else { m.col < grid_columns - 1 }
     if !room {
-        m
+        { ..m, note: "Lure is at the edge; it cannot move further that way." }
     } else {
         col = if key == "a" { m.col - 1 } else if key == "d" { m.col + 1 } else { m.col }
         row = if key == "w" { m.row - 1 } else if key == "s" { m.row + 1 } else { m.row }
-        { ..m, col, row, path: "${m.path}${key}" }
+        { ..m, col, row, note: "Lure at column ${col.to_str()}, row ${row.to_str()}.", path: "${m.path}${key}" }
     }
 }
 
@@ -348,22 +368,85 @@ steer = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Button labels, word aliases and single keys, in any capitalization,
+## normalize to one canonical tape letter (or "reset") before anything is
+## recorded, so the text box, the terminal and the button deck all drive
+## the same commands and snapshots never store a word. Anything else is
+## "" and gets feedback instead of being silently ignored or decomposed
+## into per-letter keys.
+normalize : Str -> Str
+normalize = |raw|
+    if raw == "w" or raw == "W" or raw == "up" or raw == "Up" or raw == "UP" or raw == "north" or raw == "North" or raw == "NORTH" { "w" }
+    else if raw == "a" or raw == "A" or raw == "left" or raw == "Left" or raw == "LEFT" or raw == "west" or raw == "West" or raw == "WEST" { "a" }
+    else if raw == "s" or raw == "S" or raw == "down" or raw == "Down" or raw == "DOWN" or raw == "south" or raw == "South" or raw == "SOUTH" { "s" }
+    else if raw == "d" or raw == "D" or raw == "right" or raw == "Right" or raw == "RIGHT" or raw == "east" or raw == "East" or raw == "EAST" { "d" }
+    else if raw == "x" or raw == "X" or raw == "swim" or raw == "Swim" or raw == "SWIM" { "x" }
+    else if raw == "c" or raw == "C" or raw == "surge" or raw == "Surge" or raw == "SURGE" { "c" }
+    else if raw == "h" or raw == "H" or raw == "hint" or raw == "Hint" or raw == "HINT" or raw == "help" or raw == "Help" or raw == "HELP" { "h" }
+    else if raw == "v" or raw == "V" or raw == "level" or raw == "Level" or raw == "LEVEL" or raw == "difficulty" or raw == "Difficulty" or raw == "DIFFICULTY" { "v" }
+    else if raw == "r" or raw == "R" or raw == "retry" or raw == "Retry" or raw == "RETRY" or raw == "rematch" or raw == "Rematch" or raw == "REMATCH" or raw == "again" or raw == "Again" or raw == "AGAIN" or raw == "restart" or raw == "Restart" or raw == "RESTART" { "r" }
+    else if raw == "n" or raw == "N" or raw == "next" or raw == "Next" or raw == "NEXT" { "n" }
+    else if raw == "reset" or raw == "Reset" or raw == "RESET" { "reset" }
+    else { "" }
+
+## A hint names the next bed's centre square. It is not free: at most
+## three per run, and each costs swims, rising with every bed fed, so
+## hinting late in a tight run can lose it. Recorded as "h" (additive;
+## legacy tapes never contain it) so restore replays it exactly.
+use_hint : Model -> Model
+use_hint = |m|
+    if m.hints >= 3 {
+        { ..m, note: "No hints left (3 per run). Follow the : bed and keep the lure on it while you Swim." }
+    } else {
+        target = current_bed(m)
+        target_col = target.x.to_u64_wrap() / 50
+        target_row = target.y.to_u64_wrap() / 100
+        in_count = in_bed(m.sim, target)
+        cost = 1 + m.fed
+        moves = m.moves + cost
+        hints_left = 2 - m.hints
+        phase = if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
+        note = "Hint: next bed centre is column ${target_col.to_str()}, row ${target_row.to_str()}; lure is column ${m.col.to_str()}, row ${m.row.to_str()}. Move the lure there, then Swim until 24 fish are in the bed (now ${in_count.to_str()}). Cost ${cost.to_str()} swim(s); ${hints_left.to_str()} hint(s) left."
+        { ..m, hints: m.hints + 1, moves, phase, note, path: "${m.path}h" }
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { new_game(m.seed) }
-    else if m.phase != "in_progress" { if key == "r" { begin(m.seed, m.difficulty) } else { m } }
-    else if key == "v" and m.path == "" { begin(m.seed, 1 + m.difficulty % 3) }
+update = |m, _pid, raw| {
+    key = normalize(raw)
+    if key == "reset" { begin(m.seed, m.difficulty) }
+    else if m.phase != "in_progress" {
+        if key == "r" { begin(m.seed, m.difficulty) }
+        else if key == "n" { begin(m.seed + 1, m.difficulty) }
+        else if key == "v" { begin(m.seed, 1 + m.difficulty % 3) }
+        else { { ..m, note: "Run over. Retry the same reef, Next for a new reef, Level to change difficulty, or Reset." } }
+    }
+    else if key == "v" {
+        if m.path == "" { begin(m.seed, 1 + m.difficulty % 3) }
+        else { { ..m, note: "Level is locked once play starts. Reset restarts this reef; Level works before play and after a win or loss." } }
+    }
+    else if key == "r" { { ..m, note: "Retry is for after a win or loss. Reset restarts this reef now, keeping seed and difficulty." } }
+    else if key == "n" { { ..m, note: "Next reef unlocks after a win or loss. Feed the : bed first." } }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
     else if key == "x" { capped(swim(m)) }
-    else { m }
+    else if key == "c" { capped(surge(m)) }
+    else if key == "h" { capped(use_hint(m)) }
+    else { { ..m, note: "Unknown command. Use the buttons below, WASD or Up/Down/Left/Right, Swim, Surge, or Hint." } }
+}
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
+
+## Later beds are worth more (100, 150, 200, 250), so pushing a run
+## deeper always beats stopping early; a win adds 10 per swim left.
+## Nothing repeatable scores, so the total cannot be farmed.
+bed_points : U64 -> U64
+bed_points = |fed|
+    if fed == 0 { 0 } else if fed == 1 { 100 } else if fed == 2 { 250 } else if fed == 3 { 450 } else { 700 }
 
 points : Model -> U64
 points = |m| {
     spare = if m.phase == "won" { 10 * (budget(m.difficulty) - m.moves) } else { 0 }
-    100 * m.fed + spare
+    bed_points(m.fed) + spare
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -402,19 +485,23 @@ board = |m| Str.join_with(List.map(RocList.indices(grid_rows), |row| Str.join_wi
 
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "WIN! All four beds are fed." }
-    else if m.phase == "lost" { "Out of swims with ${m.fed.to_str()} of 4 beds fed." }
+    if m.phase == "won" { "WIN! All four beds are fed. Retry the same reef, Next for a new one, or Level up." }
+    else if m.phase == "lost" { "Out of swims with ${m.fed.to_str()} of 4 beds fed. Retry the same reef, Next for a new one, or Level down." }
+    else if m.note != "" { m.note }
     else if m.fed > 0 { "Bed ${m.fed.to_str()} fed. Lure the school to the next bed." }
-    else { "Move the lure, then swim until half the school is in the bed (:)." }
+    else { "Move the lure onto the bed (:), then Swim until half the school is inside it." }
 
 view : Model -> Str
 view = |m| {
     count = if m.phase == "in_progress" { in_bed(m.sim, current_bed(m)) } else { 0 }
-    status = "Swim ${m.moves.to_str()} of ${budget(m.difficulty).to_str()}  Beds fed ${m.fed.to_str()} of 4  In bed ${count.to_str()} of 48  Reef ${m.sim.reef.radius.to_str()}"
-    hint = if m.phase != "in_progress" { "R retry same level" }
-    else if m.path == "" { "WASD lure  X swim  V level before play" }
-    else { "WASD lure  X swim" }
-    "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    left = if m.moves >= budget(m.difficulty) { 0 } else { budget(m.difficulty) - m.moves }
+    beds_left = 4 - m.fed
+    status = "Swim ${m.moves.to_str()} of ${budget(m.difficulty).to_str()}  Beds fed ${m.fed.to_str()} of 4  In bed ${count.to_str()} of 48  Reef ${m.sim.reef.radius.to_str()}  Left ${left.to_str()}"
+    danger = if m.phase == "in_progress" and left <= 10 { "\nDANGER: only ${left.to_str()} swim(s) left with ${beds_left.to_str()} bed(s) to feed!" } else { "" }
+    controls = if m.phase != "in_progress" { "Retry same reef  Next new reef  Level change difficulty  Reset" }
+    else if m.path == "" { "WASD/Up/Down/Left/Right lure  X/Swim  C/Surge (2 swims)  H/Hint  V/Level" }
+    else { "WASD lure  X/Swim  C/Surge (2 swims, double pull)  H/Hint" }
+    "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts\nGOAL: Feed all 4 kelp beds (24+ of 48 fish inside the : bed) before your swims run out.\n${board(m)}\n${status}\n${notice(m)}${danger}\n${controls}\nButtons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Retry] [Next] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -435,7 +522,9 @@ step_key : Model, Str -> Model
 step_key = |m, key| update(m, 1, key)
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore re-swims the school from the seed.
+# input as one canonical letter (legacy w/a/s/d/x/c unchanged, h for hint
+# is additive), so restore re-swims the school from the seed. Transient
+# feedback notes for rejected input are not recorded.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("RR1", m.seed, m.difficulty, m.path)
 
@@ -450,17 +539,27 @@ route_zero = "ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxx
 
 expect {
     out = play(new_game(0), route_zero)
-    out.phase == "won" and out.fed == 4 and out.moves == 48 and points(out) == 480 and out.sim.tick == 480 and out.sim.reef.radius == 1 and restore(snapshot(out)) == out
+    out.phase == "won" and out.fed == 4 and out.moves == 48 and points(out) == 780 and out.sim.tick == 480 and out.sim.reef.radius == 1 and restore(snapshot(out)) == out
 }
 expect bed_order(0) == [2, 3, 1, 0] and bed_order(5) == [1, 3, 0, 2] and new_game(95) == new_game(5)
 expect List.take_first(new_game(0).sim.agents, 2) == [{ id: 0, x: 761, y: 505, vx: 0, vy: 0 }, { id: 1, x: 445, y: 733, vx: 0, vy: 0 }]
-expect step(new_game(0).sim) != swim_tick(new_game(0).sim, 525, 550) and swim_tick(new_game(0).sim, 525, 550).tick == 1
+expect step(new_game(0).sim) != swim_tick(new_game(0).sim, 525, 550, 1) and swim_tick(new_game(0).sim, 525, 550, 1).tick == 1
+expect {
+    surged = play(new_game(0), "dc")
+    surged.moves == 2 and surged.sim.tick == 20 and restore(snapshot(surged)) == surged
+}
 expect play(new_game(0), "aaaaaaaaaaaaaaaaaaaaaaa").col == 0 and play(new_game(0), "wwwwwwww").row == 0 and play(new_game(0), "aaaaaaaaaaaaaaaaaaaaaaa").path == "aaaaaaaaaa"
 expect {
     harder = play(new_game(0), "v")
     harder.difficulty == 3 and budget(3) == 44 and play(harder, "xv").difficulty == 3 and play(new_game(0), "vvv") == new_game(0)
 }
-expect update(play(new_game(0), route_zero), 1, "reset") == new_game(0) and update(play(new_game(0), route_zero), 1, "x") == play(new_game(0), route_zero)
+expect {
+    won = play(new_game(0), route_zero)
+    after = update(won, 1, "Swim")
+    update(won, 1, "reset") == new_game(0) and
+        after.phase == "won" and after.moves == won.moves and after.path == won.path and
+        Str.contains(after.note, "Run over")
+}
 expect restore(snapshot(play(new_game(5), "vdx"))) == play(new_game(5), "vdx") and restore("${snapshot(play(new_game(0), "x"))}q") == new_game(0)
 expect restore("RR1104") == new_game(0) and restore("RR1002") == new_game(0) and restore("RR1") == new_game(0) and restore("bad") == new_game(0)
 expect Str.contains(records(play(new_game(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(new_game(0)), "Swim 0 of 56  Beds fed 0 of 4  In bed ")
@@ -469,17 +568,125 @@ expect {
     initial = begin(5, 3)
     lost = List.fold(RocList.indices(44), initial, |m, _i| update(m, 1, "x"))
     retry = update(lost, 1, "r")
+    mid = update(initial, 1, "x")
+    mid_retry = update(mid, 1, "Retry")
     lost.phase == "lost" and lost.moves == 44 and
-        Str.contains(view(lost), "R retry same level") and
+        Str.contains(view(lost), "Retry same reef") and
         retry == initial and
         snapshot(retry) == "RR1153" and
         restore(snapshot(retry)) == initial and
-        update(update(initial, 1, "x"), 1, "r") == update(initial, 1, "x") and
-        update(lost, 1, "reset") == new_game(5)
+        mid_retry.moves == mid.moves and mid_retry.path == mid.path and
+        Str.contains(mid_retry.note, "Retry is for after") and
+        update(lost, 1, "Reset") == initial and
+        update(lost, 1, "Next") == begin(6, 3) and
+        update(lost, 1, "Level") == begin(5, 1)
 }
 expect {
     won = play(new_game(0), route_zero)
     won.phase == "won" and
-        update(restore(snapshot(won)), 1, "r") == new_game(0) and
+        update(restore(snapshot(won)), 1, "Retry") == new_game(0) and
+        update(won, 1, "Next") == begin(1, 2) and
+        update(won, 1, "Level") == begin(0, 3) and
         restore("RR1153r") == new_game(0)
+}
+
+## ---- arcade-quarter coverage ---------------------------------------------------
+
+repeat_word : Model, Str, U64 -> Model
+repeat_word = |m, word, times| List.fold(RocList.indices(times), m, |acc, _i| update(acc, 1, word))
+
+## Win to completion driving only button labels / word aliases: the tape
+## must come out identical to the canonical letter route.
+expect {
+    s1 = repeat_word(new_game(0), "Right", 6)
+    s2 = repeat_word(s1, "Down", 3)
+    s3 = repeat_word(s2, "Swim", 13)
+    s4 = repeat_word(s3, "Left", 13)
+    s5 = repeat_word(s4, "SWIM", 9)
+    s6 = repeat_word(s5, "east", 13)
+    s7 = repeat_word(s6, "Up", 7)
+    s8 = repeat_word(s7, "swim", 18)
+    s9 = repeat_word(s8, "LEFT", 13)
+    s10 = repeat_word(s9, "X", 8)
+    s10.phase == "won" and s10.fed == 4 and s10.moves == 48 and
+        points(s10) == 780 and s10.path == route_zero and
+        s10 == play(new_game(0), route_zero) and
+        restore(snapshot(s10)) == s10 and
+        Str.contains(view(s10), "WIN!")
+}
+
+## Lose to completion on words, then every ending button works.
+expect {
+    word_lost = repeat_word(begin(5, 3), "SWIM", 44)
+    word_lost.phase == "lost" and word_lost.moves == 44 and
+        Str.contains(view(word_lost), "Out of swims") and
+        update(word_lost, 1, "Retry") == begin(5, 3) and
+        update(word_lost, 1, "Next") == begin(6, 3) and
+        update(word_lost, 1, "Reset") == begin(5, 3)
+}
+
+## Every declared button label works verbatim, and capitalization of
+## keys and words does not matter.
+expect {
+    steered = update(update(update(update(new_game(0), 1, "Up"), 1, "Down"), 1, "Left"), 1, "Right")
+    swam = update(update(update(update(new_game(0), 1, "Swim"), 1, "SWIM"), 1, "swim"), 1, "X")
+    surged = update(new_game(0), 1, "Surge")
+    steered == play(new_game(0), "wsad") and
+        swam == play(new_game(0), "xxxx") and
+        surged == play(new_game(0), "c") and
+        update(new_game(0), 1, "W") == update(new_game(0), 1, "w") and
+        update(new_game(0), 1, "Hint").hints == 1 and
+        update(new_game(0), 1, "Level").difficulty == 3
+}
+
+## Invalid input and wall bumps give feedback, change no game state, and
+## never reach the tape; a word with punctuation does not decompose.
+expect {
+    start = play(new_game(0), "dx")
+    invalid = update(start, 1, "bogus")
+    punctuated = update(start, 1, "Swim!")
+    walled = play(new_game(0), "aaaaaaaaaaaaaaaaaaaaaaa")
+    invalid.moves == start.moves and invalid.path == start.path and
+        invalid.phase == start.phase and Str.contains(invalid.note, "Unknown command") and
+        snapshot(invalid) == snapshot(start) and
+        punctuated.path == start.path and Str.contains(punctuated.note, "Unknown command") and
+        walled.col == 0 and walled.path == "aaaaaaaaaa" and
+        Str.contains(walled.note, "edge")
+}
+
+## Hints cost swims, are capped at three, replay from the snapshot, and
+## a hint on the last swim can lose the run.
+expect {
+    hinted = update(new_game(0), 1, "Hint")
+    hinted3 = repeat_word(new_game(0), "hint", 3)
+    hinted4 = update(hinted3, 1, "HINT")
+    almost = repeat_word(begin(5, 3), "x", 43)
+    hint_lost = update(almost, 1, "Hint")
+    hinted.hints == 1 and hinted.moves == 1 and hinted.path == "h" and
+        Str.contains(hinted.note, "Hint: next bed centre") and
+        restore(snapshot(hinted)) == hinted and
+        hinted3.hints == 3 and hinted3.moves == 3 and
+        hinted4.hints == 3 and hinted4.moves == 3 and
+        Str.contains(hinted4.note, "No hints left") and
+        almost.phase == "in_progress" and hint_lost.phase == "lost"
+}
+
+## Reset preserves seed and difficulty mid-run; Level/Next mid-run are
+## explained, not silent.
+expect {
+    mid = play(begin(5, 3), "dx")
+    locked = update(mid, 1, "Level")
+    early_next = update(mid, 1, "Next")
+    update(mid, 1, "Reset") == begin(5, 3) and
+        locked.difficulty == 3 and locked.path == mid.path and
+        Str.contains(locked.note, "Level is locked") and
+        early_next.path == mid.path and Str.contains(early_next.note, "Next reef unlocks")
+}
+
+## The view declares the goal and the button row, and warns near the end.
+expect {
+    near_end = repeat_word(begin(5, 3), "x", 40)
+    Str.contains(view(new_game(0)), "GOAL: Feed all 4 kelp beds") and
+        Str.contains(view(new_game(0)), "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Retry] [Next] [Reset]") and
+        Str.contains(view(near_end), "DANGER: only 4 swim(s) left")
 }

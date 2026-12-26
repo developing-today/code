@@ -1,4 +1,5 @@
 """Grant pending-transfer tests (#2294)."""
+
 import importlib.util
 import sys
 import unittest
@@ -9,6 +10,7 @@ spec = importlib.util.spec_from_file_location("grant_pending_transfer", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
+
 
 class GrantServiceTest(unittest.TestCase):
     def setUp(self):

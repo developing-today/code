@@ -33,6 +33,12 @@ returned unchanged; failure leaves the original board with its caller.
 and trying right before down. Invalid boards or boards with a pending
 match are refused. It does not consume a refill seed or apply any move.
 Use `Hint.first` for a short-circuit suggestion when you only need one.
+`Checkpoint.encode` and `Checkpoint.decode` serialize local state for a
+six-by-six board (`Local`: `board`, `seed`, `start_seed`, `cleared`, `pending`)
+as a 45–105 UTF-8 byte `PM1:<start_seed>:<seed>:<cleared>:<pending>:<36 tiles>`
+string where each tile digit is `1`–`6`. Both functions validate board size,
+tile range, and that `pending` matches `Runs.matched`, returning `BadFormat`
+or `BadBoard` on invalid input.
 
 `Checkpoint.encode` and `Checkpoint.decode` serialize local-only state for the
 6x6 practice game (`Checkpoint.Local`: `board`, `seed`, `start_seed`, `cleared`,

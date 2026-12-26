@@ -6,6 +6,7 @@ interactive session. Locked/idle does not pass without evidence a switch
 is safe. But deferral must not be silent forever: consecutive deferrals
 escalate, naming the blocking session and how long the host has waited.
 """
+
 from __future__ import annotations
 
 BLOCKING_TYPES = {"tty", "x11", "wayland"}
@@ -20,24 +21,47 @@ def decide(sessions, consecutive_deferrals=0):
     for s in sessions:
         if not isinstance(s, dict):
             return {"action": "refuse", "reason": "session entry malformed"}
-        if s.get("class") == "user" and s.get("type") in BLOCKING_TYPES and s.get("active"):
+        if (
+            s.get("class") == "user"
+            and s.get("type") in BLOCKING_TYPES
+            and s.get("active")
+        ):
             blockers.append(s)
     if not blockers:
         return {"action": "switch", "reason": "no active interactive session"}
     names = ",".join(str(b.get("id", "?")) for b in blockers)
     # Locked or idle is NOT evidence of safety (decision of record).
     if consecutive_deferrals + 1 >= ESCALATE_AFTER:
-        return {"action": "defer-escalate", "blockers": names,
-                "reason": f"{consecutive_deferrals + 1} consecutive deferrals; "
-                          "host is stale behind session(s) " + names}
-    return {"action": "defer", "blockers": names,
-            "reason": "active interactive session present"}
+        return {
+            "action": "defer-escalate",
+            "blockers": names,
+            "reason": f"{consecutive_deferrals + 1} consecutive deferrals; "
+            "host is stale behind session(s) " + names,
+        }
+    return {
+        "action": "defer",
+        "blockers": names,
+        "reason": "active interactive session present",
+    }
 
 
 def _self_check():
     assert decide([])["action"] == "switch"
-    assert decide([{"id": 8, "class": "user", "type": "wayland",
-                    "active": True, "idle": True, "locked": True}])["action"] == "defer"
+    assert (
+        decide(
+            [
+                {
+                    "id": 8,
+                    "class": "user",
+                    "type": "wayland",
+                    "active": True,
+                    "idle": True,
+                    "locked": True,
+                }
+            ]
+        )["action"]
+        == "defer"
+    )
     print("rebuild_session_guard self-check ok")
 
 

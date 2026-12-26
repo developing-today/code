@@ -29,8 +29,9 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 /// ends with the kitty graphics payload-class queries of
 /// [`crate::kitty_graphics`] (IDs 41 to 43: PNG, raw RGBA, zlib RGBA), so
 /// the same round trip learns which stills formats this terminal accepts
-/// (#13623): detection alone is not support.
-pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[?1006$p\x1b[?1003$p\x1b[?1016$p\x1b[16t\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\";
+/// (#13623): detection alone is not support. ID 45 separately asks whether
+/// the terminal supports virtual placements for Unicode placeholders.
+pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[?1006$p\x1b[?1003$p\x1b[?1016$p\x1b[16t\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\\x1b_Ga=q,i=45,e=T,U=1\x1b\\";
 
 /// Injectable byte I/O used by the SSH PTY and interactive iroh TTY adapters.
 ///
@@ -68,6 +69,8 @@ pub struct TerminalProfile {
     pub kitty_rgba: bool,
     /// The kitty graphics zlib RGBA (`f=32,o=z`) payload query answered OK.
     pub kitty_rgba_zlib: bool,
+    /// The Kitty feature query explicitly confirmed Unicode virtual placement.
+    pub kitty_unicode_placeholders: bool,
     /// DEC private mode 1006 (SGR mouse encoding) was recognized.
     pub mouse_sgr: bool,
     /// DEC private mode 1003 (report every pointer motion) was recognized.
@@ -1038,6 +1041,7 @@ struct Evidence {
     kitty_png: Option<bool>,
     kitty_rgba: Option<bool>,
     kitty_rgba_zlib: Option<bool>,
+    kitty_unicode_placeholders: Option<bool>,
     mouse_sgr: Option<bool>,
     mouse_any_event: Option<bool>,
     mouse_pixels: Option<bool>,
@@ -1074,6 +1078,8 @@ impl Evidence {
             kitty_png: self.kitty_png.unwrap_or(false),
             kitty_rgba: self.kitty_rgba.unwrap_or(false),
             kitty_rgba_zlib: self.kitty_rgba_zlib.unwrap_or(false),
+            kitty_unicode_placeholders: self.kitty_graphics.unwrap_or(false)
+                && self.kitty_unicode_placeholders.unwrap_or(false),
             mouse_sgr: self.mouse_sgr.unwrap_or(false),
             mouse_any_event: self.mouse_any_event.unwrap_or(false),
             mouse_pixels: self.mouse_pixels.unwrap_or(false),
@@ -1238,7 +1244,7 @@ fn parse_xtgettcap(body: &[u8], evidence: &mut Evidence) -> bool {
 fn parse_kitty_graphics(body: &[u8], evidence: &mut Evidence) -> bool {
     // Kitty graphics protocol query responses echo the request id and report OK
     // on success; an error response is still a complete, matching negative.
-    // ID 31 is the detection query; 41 to 43 are the payload-class queries.
+    // ID 31 is detection; 41 to 43 are payload classes; 45 is virtual placement.
     let Some((id, status)) = body.strip_prefix(b"Gi=").and_then(|rest| {
         rest.iter()
             .position(|&b| b == b';')
@@ -1246,6 +1252,15 @@ fn parse_kitty_graphics(body: &[u8], evidence: &mut Evidence) -> bool {
     }) else {
         return false;
     };
+    if id == b"45" || id.starts_with(b"45,") {
+        let supported = status == b";OK" && matches!(id, b"45,e=T,U=1" | b"45,U=1,e=T");
+        Evidence::record(
+            &mut evidence.kitty_unicode_placeholders,
+            supported,
+            &mut evidence.conflicted,
+        );
+        return true;
+    }
     let slot = match id {
         b"31" => &mut evidence.kitty_graphics,
         b"41" => &mut evidence.kitty_png,
@@ -1463,6 +1478,7 @@ mod tests {
                 kitty_png: true,
                 kitty_rgba: false,
                 kitty_rgba_zlib: false,
+                kitty_unicode_placeholders: false,
                 mouse_sgr: false,
                 mouse_any_event: false,
                 mouse_pixels: false,
@@ -1470,6 +1486,31 @@ mod tests {
             }
         );
         assert_eq!(outcome.replay, b"jk");
+    }
+
+    #[test]
+    fn kitty_unicode_placeholder_bit_requires_explicit_feature_reply() {
+        for explicit in [
+            b"\x1b_Gi=45,e=T,U=1;OK\x1b\\".as_slice(),
+            b"\x1b_Gi=45,U=1,e=T;OK\x1b\\".as_slice(),
+        ] {
+            let outcome = parse_transcript(&[KITTY_GRAPHICS_REPLY, explicit].concat());
+            assert!(outcome.profile.kitty_unicode_placeholders);
+            assert!(outcome.replay.is_empty());
+        }
+
+        let legacy = b"\x1b_Gi=45;OK\x1b\\";
+        let outcome = parse_transcript(&[KITTY_GRAPHICS_REPLY, legacy.as_slice()].concat());
+        assert!(outcome.profile.kitty_graphics);
+        assert!(!outcome.profile.kitty_unicode_placeholders);
+        assert!(outcome.replay.is_empty());
+
+        let feature_only = b"\x1b_Gi=45,e=T,U=1;OK\x1b\\";
+        assert!(
+            !parse_transcript(feature_only)
+                .profile
+                .kitty_unicode_placeholders
+        );
     }
 
     #[test]
@@ -1499,11 +1540,12 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_burst_ends_with_the_payload_class_queries() {
+    fn the_probe_burst_ends_with_payload_class_and_feature_queries() {
         let tail = [
             crate::kitty_graphics::PNG_QUERY,
             crate::kitty_graphics::RGBA_QUERY,
             crate::kitty_graphics::RGBA_ZLIB_QUERY,
+            "\x1b_Ga=q,i=45,e=T,U=1\x1b\\",
         ]
         .concat();
         assert!(PROBE_QUERIES.ends_with(tail.as_bytes()));
@@ -1985,6 +2027,37 @@ mod tests {
             assert_eq!(iroh.profile, ssh.profile, "{name}: profile differs");
             assert_eq!(iroh.conflicted, ssh.conflicted, "{name}: conflict differs");
             assert_eq!(iroh.replay, replay, "{name}: replay differs");
+        }
+    }
+
+    #[test]
+    fn fragmented_kitty_feature_reply_matches_across_terminal_transports() {
+        for (reply, expected) in [
+            (b"\x1b_Gi=45,e=T,U=1;OK\x1b\\".as_slice(), true),
+            (b"\x1b_Gi=45;OK\x1b\\".as_slice(), false),
+        ] {
+            let prefix = [KITTY_GRAPHICS_REPLY, b"x"].concat();
+            let (first, last) = reply.split_at(reply.len() - 1);
+            let suffix = [last, b"y"].concat();
+            let mut io = TranscriptIo::new(
+                Duration::from_millis(5),
+                [prefix.as_slice(), first, suffix.as_slice()],
+            );
+            let iroh = TerminalNegotiator::probe(&mut io).expect("scripted I/O succeeds");
+
+            let mut demux = ProbeDemux::new();
+            let mut replay = demux.push(&prefix);
+            replay.extend(demux.push(first));
+            replay.extend(demux.push(&suffix));
+            replay.extend(demux.expire());
+            let ssh = demux.outcome();
+
+            assert_eq!(iroh.profile, ssh.profile);
+            assert_eq!(iroh.profile.kitty_unicode_placeholders, expected);
+            assert!(!iroh.conflicted);
+            assert!(!ssh.conflicted);
+            assert_eq!(iroh.replay, b"xy");
+            assert_eq!(replay, b"xy");
         }
     }
 

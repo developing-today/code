@@ -315,7 +315,7 @@ function isAiTurn(id,r) {
   return side(r)==="O";
 }
 
-export function createTable({id,surface,current,instantiate,send,selectPlayer,player,repaint}) {
+export function createTable({id,surface,current,instantiate,send,selectPlayer,player,repaint,restart}) {
   const pairedGame=paired(id);
   let mode="shared", previous, job, message="";
   let shogiSelection=null, shogiPromo=null;
@@ -474,7 +474,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       actions.append(b);
       return b;
     }
-    if(over) add("Play again",()=>id==="shogi" ? play("restart") : location.reload()).classList.add("primary");
+    if(over) add("Play again",()=>id==="shogi" ? play("restart") : (restart ? restart() : location.reload())).classList.add("primary");
     else if(shogiPromo) {
       const base = shogiPromo.base;
       add("Promote (+)",()=>{ shogiSelection=null; shogiPromo=null; play(base+"+"); }).classList.add("primary");

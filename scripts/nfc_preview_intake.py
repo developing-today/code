@@ -10,6 +10,7 @@ write. A tag UID is never a credential and is ignored for authorization.
 Host wiring (Android foreground dispatch, Chrome Web NFC, Core NFC) stays
 on the umbrella; this module is the host-independent decision core.
 """
+
 from __future__ import annotations
 
 import re
@@ -60,7 +61,7 @@ def parse_ndef(message: bytes) -> dict:
         else:
             if pos + 4 > len(message):
                 return {"result": "refused", "reason": "truncated payload length"}
-            payload_len = int.from_bytes(message[pos:pos + 4], "big")
+            payload_len = int.from_bytes(message[pos : pos + 4], "big")
             pos += 4
         id_len = 0
         if has_id:
@@ -71,8 +72,8 @@ def parse_ndef(message: bytes) -> dict:
         end = pos + type_len + id_len + payload_len
         if end > len(message):
             return {"result": "refused", "reason": "record overruns message"}
-        rtype = message[pos:pos + type_len]
-        payload = message[pos + type_len + id_len:end]
+        rtype = message[pos : pos + type_len]
+        payload = message[pos + type_len + id_len : end]
         records.append(NdefRecord(tnf=tnf, type=rtype, payload=payload))
         offset = end
         if header & 0x40:  # message-end flag
@@ -114,8 +115,12 @@ def normalize_id_uri(uri: str) -> dict:
     if not match:
         return {"result": "refused", "reason": "not a well-formed id:// URI"}
     namespace, object_id = match.groups()
-    return {"result": "ok", "namespace": namespace, "object_id": object_id,
-            "uri": f"id://{namespace}/{object_id}"}
+    return {
+        "result": "ok",
+        "namespace": namespace,
+        "object_id": object_id,
+        "uri": f"id://{namespace}/{object_id}",
+    }
 
 
 @dataclass
@@ -182,7 +187,10 @@ def _self_check() -> None:
     assert candidate == {"result": "candidate", "uri": "id://notes/abc-123"}
     decision = preview_decision(candidate["uri"], "ready", "permitted", cached=False)
     assert decision["result"] == "preview" and decision["actions"] == ["show-preview"]
-    assert preview_decision("https://example.com/x", "ready", "permitted", False)["result"] == "refused"
+    assert (
+        preview_decision("https://example.com/x", "ready", "permitted", False)["result"]
+        == "refused"
+    )
     session = ScanSession()
     assert session.present(candidate["uri"]) == "preview"
     assert session.present(candidate["uri"]) == "duplicate-suppressed"

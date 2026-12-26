@@ -76,7 +76,12 @@ export_one() {
     echo "d1 gateway export: ERROR: ${db_name}: no user tables in restored export" >&2
     return 1
   fi
-  if ! gzip -6 -c "${db_path}" >"${archive_path}"; then
+  local db_bytes db_sha256
+  db_bytes="$(stat -c %s "${db_path}")" || return 1
+  db_sha256="$(sha256sum "${db_path}")" || return 1
+  db_sha256="${db_sha256%% *}"
+  echo "d1 gateway export: ${db_name}: rebuilt db bytes=${db_bytes} sha256=${db_sha256}"
+  if ! gzip -6 -n -c "${db_path}" >"${archive_path}"; then
     echo "d1 gateway export: ERROR: ${db_name}: compression failed" >&2
     return 1
   fi

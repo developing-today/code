@@ -26,6 +26,14 @@ export const HDR_REGISTRY_STAMP = "x-hosted-registry-stamp";
  * requests; a forged drop would only cost one central read. */
 export const HDR_REGISTRY_DROP = "x-hosted-registry-drop";
 export const REGISTRY_DROP_PATH = "/v1/registry/drop";
+/** Set by a UserDO on its answer when it verified the request's
+ * registry stamp (#30203). The front door caches a tenant Worker's
+ * row only after its script has shown it verifies stamps, so a script
+ * uploaded before this never serves a cached route unverified. */
+export const HDR_REGISTRY_VERIFIED = "x-hosted-registry-verified";
+/** The TenantOpsDO route a tenant Worker's UserDO reads its central
+ * registry stamp from, having no TENANCY_DB of its own (#30203). */
+export const REGISTRY_STAMP_PATH = "/v1/tenant/registry-stamp";
 
 /** Internal header the front door sets when it routed a request on a
  * cached row rather than a fresh read (#30040). The UserDO then holds
@@ -34,6 +42,16 @@ export const REGISTRY_DROP_PATH = "/v1/registry/drop";
 export const HDR_REGISTRY_CACHED = "x-hosted-registry-cached";
 
 const STAMP = /^[0-9a-f]{32}$/;
+
+/** True when `stamp` matches the canonical 32-character lowercase hex stamp format. */
+export function isValidRegistryStamp(stamp: string): boolean {
+  return STAMP.test(stamp);
+}
+
+/** Effective destination verify max-age for a request based on write/cache routing. */
+export function effectiveVerifyMaxAgeMs(isWrite: boolean, isCachedRoute: boolean): number {
+  return isWrite && isCachedRoute ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : REGISTRY_VERIFY_MAX_AGE_MS;
+}
 
 /** How long a destination trusts a stamp it verified before it reads
  * the central row again (#29625). This is the longest a changed row
@@ -70,6 +88,15 @@ export async function registryStamp(binding: RegistryBinding): Promise<string> {
   return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Counters for observing `RegistryStampCheck` hit rate and coalescing. */
+export interface RegistryStampCheckStats {
+  verifiedHits: number;
+  centralReads: number;
+  coalescedReads: number;
+  staleRejections: number;
+  drops: number;
+}
+
 /** The stamp a destination last verified against the central row.
  * Memory only: an evicted object starts with none and verifies its
  * first stamped request. */
@@ -78,6 +105,11 @@ export class RegistryStampCheck {
   private verifiedAt = 0;
   private dropEpoch = 0;
   private inflight: { epoch: number; promise: Promise<string | null> } | null = null;
+  private verifiedHits = 0;
+  private centralReads = 0;
+  private coalescedReads = 0;
+  private staleRejections = 0;
+  private drops = 0;
 
   /** A verified stamp is trusted for at most `maxAgeMs`; after that
    * the next stamped request is read against the central row again.
@@ -94,6 +126,18 @@ export class RegistryStampCheck {
     this.verified = null;
     this.dropEpoch++;
     this.inflight = null;
+    this.drops++;
+  }
+
+  /** Snapshot of verification hit, read, coalescing, rejection, and drop counters. */
+  stats(): RegistryStampCheckStats {
+    return {
+      verifiedHits: this.verifiedHits,
+      centralReads: this.centralReads,
+      coalescedReads: this.coalescedReads,
+      staleRejections: this.staleRejections,
+      drops: this.drops,
+    };
   }
 
   /** Check a request's stamp. A match no older than `maxAgeMs` (never
@@ -102,6 +146,19 @@ export class RegistryStampCheck {
    * the fresh row has that same stamp. Concurrent misses coalesce onto
    * a single central read while `drop()` fences stale completions. */
   async check(stamp: string, read: () => Promise<RegistryBinding | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
+    return this.checkStamp(
+      stamp,
+      async () => {
+        const row = await read();
+        return row === null ? null : await registryStamp(row);
+      },
+      maxAgeMs,
+    );
+  }
+
+  /** `check`, given the central row's stamp rather than the row: a
+   * tenant Worker's UserDO reads it from TenantOpsDO (#30203). */
+  async checkStamp(stamp: string, readStamp: () => Promise<string | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
@@ -111,8 +168,7 @@ export class RegistryStampCheck {
     if (!pending || pending.epoch !== epoch) {
       const readAt = this.now();
       const promise = (async () => {
-        const row = await read();
-        const fresh = row === null ? null : await registryStamp(row);
+        const fresh = await readStamp();
         if (this.dropEpoch === epoch) {
           this.verified = fresh;
           this.verifiedAt = readAt;
@@ -195,6 +251,38 @@ export class RegistryRowCache {
 
   delete(bindingId: string): void {
     this.rows.delete(bindingId);
+  }
+
+  /** Remove all cached entries unconditionally without altering hit/eviction counters. */
+  clear(): void {
+    this.rows.clear();
+  }
+
+  /** Proactively sweep entries whose age is at least `ttlMs` (or all entries if `ttlMs <= 0`),
+   * incrementing `expirations` for each removed entry and returning the number pruned. */
+  pruneExpired(ttlMs: number): number {
+    if (ttlMs <= 0) {
+      const removed = this.rows.size;
+      this.rows.clear();
+      this.expirations += removed;
+      return removed;
+    }
+    const now = this.now();
+    let removed = 0;
+    for (const [bindingId, entry] of this.rows) {
+      if (now - entry.at >= ttlMs) {
+        this.rows.delete(bindingId);
+        this.expirations++;
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Cache hit ratio in `[0, 1]`, or `0` when no lookups have been recorded. */
+  hitRate(): number {
+    const lookups = this.hits + this.misses;
+    return lookups === 0 ? 0 : this.hits / lookups;
   }
 
   get size(): number {

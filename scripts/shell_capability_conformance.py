@@ -11,16 +11,27 @@ against declared capabilities, and reconnect catch-up is planned
 from journal cursors.  Host wiring (actual shells) stays with the
 umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 SHELL_KINDS = frozenset({"mobile-web", "pwa", "native", "tui", "hardware", "web"})
 # Capabilities every shell must declare honestly, present or absent.
-CORE_CAPABILITIES = frozenset({
-    "world-read", "world-write", "offline-read", "push-notify",
-    "camera", "files", "sensors", "touch", "keyboard", "rotary",
-})
+CORE_CAPABILITIES = frozenset(
+    {
+        "world-read",
+        "world-write",
+        "offline-read",
+        "push-notify",
+        "camera",
+        "files",
+        "sensors",
+        "touch",
+        "keyboard",
+        "rotary",
+    }
+)
 # Kinds that must work from a local read model when disconnected.
 OFFLINE_KINDS = frozenset({"mobile-web", "pwa", "native", "hardware"})
 
@@ -30,7 +41,7 @@ class ShellProfile:
     name: str
     kind: str
     capabilities: frozenset
-    providers: tuple = ()          # capability-provider names (F13.7)
+    providers: tuple = ()  # capability-provider names (F13.7)
     demo_only: bool = False
 
 
@@ -53,7 +64,9 @@ def validate_profile(p: ShellProfile) -> Report:
         findings.append("every shell must present worlds (world-read)")
     if p.kind in OFFLINE_KINDS and "offline-read" not in p.capabilities:
         findings.append(f"{p.kind} shell needs an offline read model")
-    if p.kind == "hardware" and not ({"touch", "rotary", "keyboard"} & set(p.capabilities)):
+    if p.kind == "hardware" and not (
+        {"touch", "rotary", "keyboard"} & set(p.capabilities)
+    ):
         findings.append("hardware shell must declare an input mode")
     # Shell-specific powers arrive only through named providers.
     for cap in ("camera", "sensors"):
@@ -98,10 +111,21 @@ def reconnect_plan(local_cursor: int, journal_head: int, retained_from: int) -> 
 
 
 def _self_check() -> None:
-    phone = ShellProfile("phone", "pwa",
-                         frozenset({"world-read", "world-write", "offline-read",
-                                    "push-notify", "touch", "camera"}),
-                         providers=("camera-provider",))
+    phone = ShellProfile(
+        "phone",
+        "pwa",
+        frozenset(
+            {
+                "world-read",
+                "world-write",
+                "offline-read",
+                "push-notify",
+                "touch",
+                "camera",
+            }
+        ),
+        providers=("camera-provider",),
+    )
     assert conformance(phone, {"world-read", "offline-read"}).ok
     assert not conformance(phone, {"sensors"}).ok
     assert reconnect_plan(5, 9, 0) == "catch-up"

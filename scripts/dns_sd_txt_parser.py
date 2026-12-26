@@ -10,6 +10,7 @@ Rules implemented:
 - ``key`` alone is a boolean attribute (value None); ``key=`` is an
   empty value; keys are case-insensitive; first occurrence wins.
 """
+
 import sys
 
 
@@ -29,7 +30,7 @@ def parse_txt_record(data):
             # A zero-length string is padding/terminator, equivalent
             # to no further attributes.
             break
-        entry = data[offset:offset + length]
+        entry = data[offset : offset + length]
         if len(entry) != length:
             raise ValueError("truncated TXT string")
         offset += length
@@ -58,8 +59,9 @@ def encode_txt_record(attributes):
         value = attributes[key]
         entry = key.encode("ascii")
         if value is not None:
-            entry += b"=" + (value if isinstance(value, bytes)
-                              else str(value).encode("utf-8"))
+            entry += b"=" + (
+                value if isinstance(value, bytes) else str(value).encode("utf-8")
+            )
         if len(entry) > 255:
             raise ValueError(f"TXT entry exceeds 255 bytes: {key!r}")
         out.append(len(entry))
@@ -83,10 +85,14 @@ def service_identity(instance, service, domain):
     service = str(service).strip().strip(".")
     domain = str(domain).strip().strip(".")
     parts = service.split(".")
-    if len(parts) != 2 or not parts[0].startswith("_") \
-            or parts[1] not in ("_tcp", "_udp"):
+    if (
+        len(parts) != 2
+        or not parts[0].startswith("_")
+        or parts[1] not in ("_tcp", "_udp")
+    ):
         raise ValueError(
-            f"service must look like _name._tcp or _name._udp: {service!r}")
+            f"service must look like _name._tcp or _name._udp: {service!r}"
+        )
     for part in parts:
         _validate_label(part, "service")
     if not domain:
@@ -107,22 +113,32 @@ def validate_persisted_record(record):
     record = record or {}
     name = record.get("name")
     if not name:
-        errors.append("persisted DNS-SD record must carry the full "
-                      "Instance.Service.Domain name, not an IP/port pair")
+        errors.append(
+            "persisted DNS-SD record must carry the full "
+            "Instance.Service.Domain name, not an IP/port pair"
+        )
     elif record.get("ip") and record.get("port") and "." not in str(name):
-        errors.append("persisted DNS-SD name does not look like a full "
-                      "Instance.Service.Domain name")
+        errors.append(
+            "persisted DNS-SD name does not look like a full "
+            "Instance.Service.Domain name"
+        )
     return errors
 
 
 def main():
-    assert parse_txt_record(None) == parse_txt_record(b"") == \
-        parse_txt_record(b"\x00") == {}
+    assert (
+        parse_txt_record(None)
+        == parse_txt_record(b"")
+        == parse_txt_record(b"\x00")
+        == {}
+    )
     assert parse_txt_record(b"\x04=bad\x05key=v") == {"key": b"v"}
     name = service_identity("My Printer", "_ipp._tcp", "local")
     assert name == "My Printer._ipp._tcp.local"
-    assert parse_txt_record(encode_txt_record({"a": b"1", "flag": None})) \
-        == {"a": b"1", "flag": None}
+    assert parse_txt_record(encode_txt_record({"a": b"1", "flag": None})) == {
+        "a": b"1",
+        "flag": None,
+    }
     print("dns_sd_txt_parser: ok")
     return 0
 

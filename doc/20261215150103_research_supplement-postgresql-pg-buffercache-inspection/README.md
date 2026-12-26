@@ -34,3 +34,11 @@ PostgreSQL's `pg_buffercache` also exposes `pg_buffercache_os_pages` (`bufferid`
 
 - Always filter `reldatabase` to the current database OID plus `0` when joining `pg_buffercache` to `pg_class`.
 - Avoid polling `pg_buffercache_numa` on short monitoring intervals; reserve it for deliberate post-startup NUMA locality diagnostics.
+  | Column | Type | Meaning |
+  | --- | --- | --- |
+  | `bufferid` | `integer` | Slot index in `1..shared_buffers`. |
+  | `relfilenode`, `reltablespace`, `reldatabase` | `oid` | Relation filenode, tablespace OID, and database OID (`0` for shared system catalogs; all `NULL` except `bufferid` for unused buffers). |
+  | `relforknumber`, `relblocknumber` | `smallint`, `bigint` | Fork index and page offset within the relation. |
+  | `isdirty` | `boolean` | Whether the cached page has unflushed modifications. |
+  | `usagecount` | `smallint` | Clock-sweep access counter indicating page warmth. |
+  | `pinning_backends` | `integer` | Count of backends currently pinning the buffer. |

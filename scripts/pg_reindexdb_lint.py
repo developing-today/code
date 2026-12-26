@@ -105,8 +105,7 @@ def recommended_jobs(max_connections):
     """
     if not isinstance(max_connections, int) or max_connections < 2:
         raise ValueError(
-            "max_connections must be an integer >= 2 to bound --jobs "
-            "below it"
+            "max_connections must be an integer >= 2 to bound --jobs below it"
         )
     return max(1, min(8, max_connections // 4))
 
@@ -149,26 +148,21 @@ def validate_reindexdb_args(args, max_connections=None, automated=True):
         try:
             jobs = int(jobs_raw)
         except (TypeError, ValueError):
-            findings.append(
-                "reindexdb --jobs={!r} is not an integer".format(jobs_raw)
-            )
+            findings.append("reindexdb --jobs={!r} is not an integer".format(jobs_raw))
         else:
             if jobs < 1:
-                findings.append(
-                    "reindexdb --jobs={} must be at least 1".format(jobs)
-                )
+                findings.append("reindexdb --jobs={} must be at least 1".format(jobs))
             elif max_connections is None:
                 findings.append(
                     "reindexdb --jobs={} cannot be verified: declare "
                     "the cluster max_connections so the bound can be "
                     "checked".format(jobs)
                 )
-            elif not isinstance(max_connections, int) or (
-                max_connections < 2
-            ):
+            elif not isinstance(max_connections, int) or (max_connections < 2):
                 findings.append(
-                    "declared max_connections={!r} is not an integer "
-                    ">= 2".format(max_connections)
+                    "declared max_connections={!r} is not an integer >= 2".format(
+                        max_connections
+                    )
                 )
             elif jobs >= max_connections:
                 findings.append(
@@ -208,9 +202,7 @@ def audit_script(text, max_connections=None):
             continue
         found += 1
         findings.extend(
-            validate_reindexdb_args(
-                tokens[1:], max_connections=max_connections
-            )
+            validate_reindexdb_args(tokens[1:], max_connections=max_connections)
         )
     if found == 0:
         findings.append(
@@ -224,16 +216,17 @@ def _self_check():
     good = ["--all", "--concurrently", "--jobs=4", "-w"]
     assert validate_reindexdb_args(good, max_connections=100) == []
     assert validate_reindexdb_args(["--all"], max_connections=100)
-    assert validate_reindexdb_args(
-        ["--system", "--jobs=2"], max_connections=100
-    )
+    assert validate_reindexdb_args(["--system", "--jobs=2"], max_connections=100)
     assert validate_reindexdb_args(
         ["--all", "--concurrently", "--jobs=100"], max_connections=100
     )
-    assert audit_script(
-        "reindexdb --all --concurrently --jobs=4 -w",
-        max_connections=100,
-    ) == []
+    assert (
+        audit_script(
+            "reindexdb --all --concurrently --jobs=4 -w",
+            max_connections=100,
+        )
+        == []
+    )
     assert recommended_jobs(100) == 8
     assert recommended_jobs(8) == 2
     print("pg_reindexdb_lint self-check ok")

@@ -27,24 +27,24 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 | `pass` / `p`                    | Pass on a claim offer and continue AI turns                  |
 | `hand` / `discards`             | Inspect closed hand/waits or all 4 discard rivers            |
 | `wall` / `verify`               | Inspect wall status and verify SHA-256 wall commitment       |
-| `next`                          | Deal the next round while keeping conserved points           |
+| `next`                          | Next round (only after round over; R1-R4 match, then new)    |
 | `mode shanghai` / `mode riichi` | Switch between Shanghai Solitaire and Riichi mode            |
 | `pair <id1> <id2>`              | Remove a matching free pair in Shanghai mode                 |
-| `hint` / `undo`                 | Show a free matching pair or undo last removal               |
-| `seed <n>` / `reset`            | Start a deterministic table with seed `<n>` or reset         |
+| `hint` / `undo`                 | Hint (max 6/round, -25 score) or undo last removal           |
+| `seed <n>` / `reset`            | New table/board (win record + hint/cpu cost are kept)        |
 | `board` / `help` / `records`    | Show main table, help, or toggle JSON records (`stdio`)      |
 
 ## Persistence & Records
 
-- **Snapshots**: canonical versioned format `RM1:<seed>:<count>:<tape>` (`restore` falls back cleanly to `init(0)` on any malformed input).
-- **Records JSON**: includes `"app_result"` (`"result_kind":"completion"`), `"mode"`, `"wall_commit"`, `"points_conserved"`, `"score"`, and `"shanghai_cleared"`.
+- **Snapshots**: canonical versioned format `RM1:<origin-seed>:<count>:<tape>`; the tape may contain `seed`/`reset` and replays to the exact reachable state (legacy tapes replay identically; malformed input falls back to `init(0)`). Invalid commands are loud (`! ...`), change nothing, and are not taped.
+- **Records JSON**: includes `"app_result"` (`"result_kind":"completion"`), `"mode"`, `"wall_commit"`, `"points_conserved"`, `"score"`, `"shanghai_cleared"`, `"grade"`, `"hints_used"`, and `"cpu_used"`.
 - **Views**: escape-free ASCII (`0x1B`-free, <= 78 columns).
 
 ## Architecture (8-file layout)
 
-- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - `game/main.roc` — pure package declaring `id-hash` and `id-rng`
-- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `RM1` snapshots, and 34 `expect` tests
+- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `wants = |_m| "{}"`, `RM1` snapshots, and 48 `expect` tests
 - `program/main.roc` — `roc-world` entrypoint
 - `web/main.roc` & `web/build.sh` — `roc-web-wasm` entrypoint and build script
 - `stdio/main.roc` — `roc-stdio` entrypoint (with `"records"` JSON toggle)
@@ -60,3 +60,7 @@ roc check pkgs/id/apps/riichi-mahjong/web/main.roc
 roc check pkgs/id/apps/riichi-mahjong/stdio/main.roc
 python3 pkgs/id/scripts/roc_app_census.py --check --app riichi-mahjong
 ```
+
+## Solo play (2026-12-24)
+
+`cpu` plays East (own hand + public info only), `hint` advises East privately; both are capped at 6 per round/board and cost score (hint -25, cpu -50), so cpu cannot auto-solve Shanghai. A match is 4 rounds: goal is to lead on points after round 4 (grade S/A/B/C/D); AI declares riichi when tenpai, rons East's discard when in riichi (any AI from round 3), and the danger line names riichi seats and genbutsu-safe tiles. `next`/`rematch` only works after round over (no mid-round redeal farming); after round 4 it starts a new match with points reset and the win record kept. `reset`/`seed` likewise keep the record and tape. Every view declares a verbatim `Buttons:` row whose labels are exactly typed commands (e.g. `Buttons: discard 14 | riichi | hint | cpu | hand | help`), driving the default-controls deck, text box, and Quake terminal alike.

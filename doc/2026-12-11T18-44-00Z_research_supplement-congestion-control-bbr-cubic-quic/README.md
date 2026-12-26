@@ -54,3 +54,8 @@ RFC 9218 defines a simple urgency (`0` highest to `7` lowest) and incremental (`
 3. [RFC 9218: Extensible Prioritization Scheme for HTTP](https://datatracker.ietf.org/doc/html/rfc9218)
 4. [IETF CCWG BBR Congestion Control Draft](https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr)
 5. [quinn_proto::congestion Rust Documentation](https://docs.rs/quinn-proto/latest/quinn_proto/congestion/index.html)
+   | Controller / Policy | Signal Used | Wireless Loss Tolerance | Queue Bloat Risk | Best Fit in ID |
+   | --- | --- | --- | --- | --- |
+   | CUBIC (RFC 9438) | Packet loss / ECN | Moderate (halves on random loss) | Higher on deep buffers | Conservative datacenter / LAN links |
+   | BBR | Bottleneck BW + min RTT | High (ignores shallow random loss) | Low (paced to BDP) | Mobile, Wi-Fi, high-BDP WAN peers |
+   | RFC 9218 Urgency Tiers | Application stream class | N/A (scheduler layer) | Prevents bulk starvation | Separate control/CRDT from blob streams |

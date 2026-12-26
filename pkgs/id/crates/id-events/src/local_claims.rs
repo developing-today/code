@@ -32,6 +32,7 @@ pub const FILE_NAME: &str = "local-claims.jsonl";
 
 /// One line of the local claim file.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Line {
     /// The claim's ID, hex.
     id: String,
@@ -214,8 +215,19 @@ impl LocalClaims {
 }
 
 impl Line {
-    /// Parses the line into a claim, checking that its ID is the one its content derives.
+    /// Parses the line into a claim, checking text invariants and that its ID
+    /// is the one its content derives.
     fn into_claim(self) -> Result<LocalClaim, String> {
+        check_text("name", &self.name, 1, MAX_NAME_BYTES).map_err(|err| err.to_string())?;
+        if self.name.chars().any(char::is_control) {
+            return Err("the name contains a control character".to_owned());
+        }
+        if let Some(text) = self.value.as_deref() {
+            check_text("value", text, 0, MAX_VALUE_BYTES).map_err(|err| err.to_string())?;
+            if text.chars().any(char::is_control) {
+                return Err("the value contains a control character".to_owned());
+            }
+        }
         let id = hash_from_hex(&self.id).map_err(|err| format!("id: {err}"))?;
         let author = author_from_hex(&self.author).map_err(|err| format!("author: {err}"))?;
         let subject = hash_from_hex(&self.subject).map_err(|err| format!("subject: {err}"))?;
@@ -418,5 +430,52 @@ mod tests {
         assert_eq!(hex_bytes(&"0A".repeat(32)).unwrap(), vec![10; 32]);
         assert!(hex_bytes("abc").is_err());
         assert!(hex_bytes(&"zz".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn test_open_refuses_invalid_text_and_unknown_fields_even_with_matching_id() {
+        let a = author(1);
+        let s = subject(2);
+        let oversized_name = "a".repeat(MAX_NAME_BYTES + 1);
+        let cases: &[(&str, &str, Option<&str>)] = &[
+            ("empty-name", "", None),
+            ("control-name", "bad\nname", None),
+            ("non-nfc-name", "cafe\u{0301}", None),
+            ("oversized-name", oversized_name.as_str(), None),
+            ("control-value", "city", Some("bad\0value")),
+        ];
+        for (label, name, value) in cases {
+            let dir = temp_dir(label);
+            let id = LocalClaim::id_for(&a, &s, name, *value);
+            let line = Line {
+                id: id.to_hex(),
+                author: hex(&a),
+                subject: s.to_hex(),
+                name: (*name).to_owned(),
+                value: value.map(str::to_owned),
+            };
+            let encoded = serde_json::to_string(&line).unwrap();
+            std::fs::write(dir.join(FILE_NAME), format!("{encoded}\n")).unwrap();
+            let err = LocalClaims::open(&dir).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::InvalidData,
+                "case {label} should fail with InvalidData"
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        let dir = temp_dir("unknown-field");
+        let id = LocalClaim::id_for(&a, &s, "city", None);
+        let with_extra = format!(
+            "{{\"id\":\"{}\",\"author\":\"{}\",\"subject\":\"{}\",\"name\":\"city\",\"extra\":true}}\n",
+            id.to_hex(),
+            hex(&a),
+            s.to_hex(),
+        );
+        std::fs::write(dir.join(FILE_NAME), with_extra).unwrap();
+        let err = LocalClaims::open(&dir).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

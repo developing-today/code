@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import rustc_hardening_profile_audit as audit
 
@@ -35,9 +33,7 @@ class HardeningProfileTest(unittest.TestCase):
             findings = audit.validate_profile(
                 target, ["-C", "relro-level=full"], hardened=False
             )
-            self.assertTrue(
-                any("ELF" in f for f in findings), target
-            )
+            self.assertTrue(any("ELF" in f for f in findings), target)
 
     def test_cfg_off_msvc_rejected(self):
         findings = audit.validate_profile(
@@ -47,9 +43,7 @@ class HardeningProfileTest(unittest.TestCase):
         self.assertTrue(any("MSVC" in f for f in findings))
 
     def test_hardened_profile_requires_matching_flag(self):
-        self.assertTrue(
-            audit.validate_profile("x86_64-unknown-linux-musl", [])
-        )
+        self.assertTrue(audit.validate_profile("x86_64-unknown-linux-musl", []))
         self.assertTrue(
             audit.validate_profile(
                 "x86_64-pc-windows-msvc",
@@ -78,8 +72,10 @@ class HardeningProfileTest(unittest.TestCase):
         findings = audit.validate_profile(
             "x86_64-unknown-linux-gnu",
             [
-                "-C", "relro-level=full",
-                "-C", "link-arg=-Wl,-z,norelro",
+                "-C",
+                "relro-level=full",
+                "-C",
+                "link-arg=-Wl,-z,norelro",
             ],
             linker="ld.bfd",
         )
@@ -87,8 +83,10 @@ class HardeningProfileTest(unittest.TestCase):
         findings = audit.validate_profile(
             "x86_64-pc-windows-msvc",
             [
-                "-C", "control-flow-guard=on",
-                "-C", "link-arg=/GUARD:NO",
+                "-C",
+                "control-flow-guard=on",
+                "-C",
+                "link-arg=/GUARD:NO",
             ],
             linker="link.exe",
         )
@@ -101,9 +99,7 @@ class HardeningProfileTest(unittest.TestCase):
             hardened=False,
         )
         self.assertTrue(any("full/partial/off" in f for f in findings))
-        self.assertTrue(
-            audit.validate_profile("mystery-target", [])
-        )
+        self.assertTrue(audit.validate_profile("mystery-target", []))
         self.assertEqual(audit.target_format("wasm32-wasip1"), "wasm")
 
 

@@ -165,8 +165,18 @@ class AppGenresAndIconsTest(unittest.TestCase):
     def test_oracle_all_app_builtin_and_genre_svgs_exist_and_parse(self) -> None:
         meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
         builtin_ids = [row["id"] for row in icons.BUILTIN_APPS]
-        expected_app_ids = set(meta.keys()) | set(builtin_ids)
+        platform_ids = [row["id"] for row in icons.BUILTIN_PLATFORMS]
+        profile_ids = icons.load_platform_profile_ids()
+        self.assertEqual(set(platform_ids), set(profile_ids), "BUILTIN_PLATFORMS must match platforms/profiles.mjs")
+        expected_app_ids = (
+            set(meta.keys())
+            | set(builtin_ids)
+            | set(platform_ids)
+            | set(icons.HANDCRAFTED_BUILTIN_IDS)
+        )
         self.assertEqual(len(builtin_ids), 15)
+        self.assertEqual(len(platform_ids), 15)
+        self.assertEqual(len(icons.HANDCRAFTED_BUILTIN_IDS), 4)
 
         for app_id in sorted(expected_app_ids):
             svg_path = ICONS_DIR / f"{app_id}.svg"
@@ -175,6 +185,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
             self.assertTrue(content, f"empty SVG: {svg_path}")
             root = ET.fromstring(content)
             self.assertTrue(root.tag.endswith("svg"), f"invalid root tag in {svg_path}: {root.tag}")
+            self.assertTrue((root.attrib.get("aria-label") or "").strip(), f"missing aria-label in {svg_path}")
 
         expected_genres = set(icons.CANONICAL_GENRES)
         for row in meta.values():
@@ -187,6 +198,86 @@ class AppGenresAndIconsTest(unittest.TestCase):
             root = ET.fromstring(content)
             self.assertTrue(root.tag.endswith("svg"), f"invalid root tag in {svg_path}: {root.tag}")
 
+    def test_oracle_bespoke_game_icons_preserved_and_validated(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(
+            icons.BESPOKE_GAME_ICON_IDS,
+            frozenset({"bubble-keep", "ember-quest", "girder-climb", "star-swarm"}),
+        )
+        self.assertTrue(
+            icons.BESPOKE_GAME_ICON_IDS.isdisjoint(icons.HANDCRAFTED_BUILTIN_IDS),
+            "BESPOKE_GAME_ICON_IDS must remain separate from HANDCRAFTED_BUILTIN_IDS",
+        )
+        self.assertEqual(
+            icons.pick_motif({"primaryGenre": "platformer", "genres": ["platformer"], "category": "game"}),
+            "platform",
+        )
+        for app_id in sorted(icons.BESPOKE_GAME_ICON_IDS):
+            self.assertIn(app_id, meta, f"{app_id} must be registered in app-metadata.json")
+            svg_path = ICONS_DIR / f"{app_id}.svg"
+            self.assertIsNone(icons.validate_handcrafted_svg(svg_path, app_id))
+            actual = svg_path.read_text(encoding="utf-8")
+            self.assertNotEqual(
+                actual,
+                icons.render_svg(meta[app_id]),
+                f"{app_id}.svg should remain bespoke, not overwritten by render_svg()",
+            )
+        for genre in ("platformer", "shooter"):
+            svg_path = GENRES_DIR / f"{genre}.svg"
+            self.assertTrue(svg_path.is_file(), f"missing genre SVG: {svg_path}")
+            self.assertTrue(ET.fromstring(svg_path.read_text(encoding="utf-8")).tag.endswith("svg"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            self.assertIsNotNone(icons.validate_handcrafted_svg(tmp_dir / "missing.svg", "missing"))
+            empty = tmp_dir / "empty.svg"
+            empty.write_text("  \n", encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(empty, "empty"))
+            bad_xml = tmp_dir / "bad.svg"
+            bad_xml.write_text("<svg", encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(bad_xml, "bad"))
+            wrong_root = tmp_dir / "root.svg"
+            wrong_root.write_text('<div aria-label="Not SVG"/>', encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(wrong_root, "root"))
+            no_label = tmp_dir / "nolabel.svg"
+            no_label.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(no_label, "nolabel"))
+
+    def test_oracle_enrich_screenshot_gating_and_asset_validation(self) -> None:
+        manifest = {
+            "app": {"name": "Shot Test", "description": "Arcade test game"},
+            "platforms": {"default_surface": "screen", "supported": ["roc-web-wasm"], "permissions": []},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp) / "store"
+            shots_dir = store_dir / "screenshots"
+            icons_dir = store_dir / "cabinet-icons"
+            icons_dir.mkdir(parents=True)
+            (icons_dir / "zzz-shot-test.svg").write_text("<svg aria-label='Shot Test'/>", encoding="utf-8")
+            orig_shots = enrich.SCREENSHOTS_DIR
+            try:
+                enrich.SCREENSHOTS_DIR = shots_dir
+                entry_absent = enrich.classify_app("zzz-shot-test", manifest, None)
+                self.assertNotIn("screenshot", entry_absent)
+                enrich.validate_entry_assets("zzz-shot-test", entry_absent, store_dir)
+
+                shots_dir.mkdir(parents=True)
+                (shots_dir / "zzz-shot-test.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+                entry_present = enrich.classify_app("zzz-shot-test", manifest, None)
+                self.assertEqual(entry_present["screenshot"], "/try/store/screenshots/zzz-shot-test.png")
+                enrich.validate_entry_assets("zzz-shot-test", entry_present, store_dir)
+
+                for bad_url in (
+                    "/try/store/screenshots/missing.png",
+                    "/try/store/../secret.png",
+                    "https://evil.example/shot.png",
+                    "/try/store/screenshots/zzz-shot-test.png?v=1",
+                ):
+                    with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_url}"):
+                        enrich.validate_entry_assets("zzz-shot-test", {**entry_absent, "screenshot": bad_url}, store_dir)
+            finally:
+                enrich.SCREENSHOTS_DIR = orig_shots
+
     def test_oracle_catalog_validation_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             icon_dir = Path(tmp) / "cabinet-icons"
@@ -196,24 +287,29 @@ class AppGenresAndIconsTest(unittest.TestCase):
 
             # Valid baseline passes.
             catalog.validate_catalog_metadata(
-                "demo", {"primaryGenre": "arcade", "genres": ["arcade", "action"]}, icon_dir
+                "demo",
+                {
+                    "primaryGenre": "arcade",
+                    "genres": ["arcade", "action"],
+                    "cabinetIcon": "/try/store/cabinet-icons/demo.svg",
+                },
+                icon_dir,
             )
 
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", None, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "arcade", "genres": []}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "action", "genres": ["arcade", "action"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"genres": ["arcade"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "arcade", "genres": ["arcade", "arcade"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "Bad", "genres": ["Bad"]}, icon_dir)
-            with self.assertRaises(ValueError):
-                (icon_dir / "genres" / "puzzle.svg").unlink(missing_ok=True)
-                catalog.validate_catalog_metadata("demo", {"primaryGenre": "puzzle", "genres": ["puzzle"]}, icon_dir)
+            for bad_meta in (
+                None,
+                {"primaryGenre": "arcade", "genres": []},
+                {"primaryGenre": "action", "genres": ["arcade", "action"]},
+                {"genres": ["arcade"]},
+                {"primaryGenre": "arcade", "genres": ["arcade", "arcade"]},
+                {"primaryGenre": "Bad", "genres": ["Bad"]},
+                {"primaryGenre": "puzzle", "genres": ["puzzle"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "screenshot": "/try/store/screenshots/demo.png"},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "cabinetIcon": "/try/store/../evil.svg"},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "image": "/try/store/screenshots/missing.png"},
+            ):
+                with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_meta}"):
+                    catalog.validate_catalog_metadata("demo", bad_meta, icon_dir)
             with self.assertRaises(ValueError):
                 catalog.validate_catalog_metadata("missing-icon", {"primaryGenre": "arcade", "genres": ["arcade"]}, icon_dir)
 

@@ -6,7 +6,10 @@ A deterministic single-player shading puzzle for `roc-world`,
 Shade cells of the digit grid so that no digit repeats among the unshaded
 cells of any row or column, no two shaded cells touch side by side, and the
 unshaded cells stay connected side by side. Any shading that meets all three
-rules wins.
+rules wins. The board is losable: each recorded move spends from a budget
+(40/57/78/102 moves at sizes 5/6/7/8), and spending it without solving
+loses and locks the board. A finished board is graded S-F (a loss is F)
+from spent moves, cumulative hints and reset attempts.
 
 ## Host & Manifest Contract
 
@@ -34,30 +37,45 @@ Rows and columns are numbered from 1 in text commands.
 
 | Surface     | Action                                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>`                                        |
-| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears                                                                    |
-| stdio, text | `reset` repeats the deal (no-op when move history is empty); `new <seed> [5\|6\|7\|8]` deals again                                         |
+| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>` (aliases `black`/`darken`, `white`/`keep`, `erase`, `sel`/`goto`; `shade 1,1` and any case/spacing canonicalise) |
+| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears; `^ < v >` (or `hjkl`/arrow words) move the selection for free    |
+| stdio, text | `undo` replays without the last move but never refunds spent moves or hints; `hint` (max 3 per attempt, escalating score cost) selects a cell to consider shading |
+| stdio, text | `reset` repeats the same seed/size but keeps cumulative hints and adds an attempt to the score; `next` unlocks only after a win (size up, capped at 8) or a loss (new seed, same size); `new <seed> [5\|6\|7\|8]` deals again; `help` explains |
 | web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0. |
 
 Pointer input accepts JSON objects of the form
 `{"type":"pointer","event":"release","is_click":true,"button":"primary"|"secondary","x":<col>,"y":<row>}`
 (0-based `x`, `y`).
 
-The view marks with `!` every unshaded digit that still repeats in a line
-and every shaded cell that touches another, and the status line says whether
-the unshaded cells are connected or split. Illegal moves (out of range,
-malformed, no change, or any move after the win) leave the state unchanged.
+The view opens with GOAL and DANGER lines, marks with `!` every unshaded
+digit that still repeats in a line and every shaded cell that touches
+another, and the status line says whether the unshaded cells are connected
+or split, how many moves are left and how many hints are used. A verbatim
+state-aware `Buttons:` row lists only exact typed commands that do
+something right now (the same commands work in the text box / terminal).
+Illegal moves (out of range, malformed, no change, or any move after the
+win or loss) change nothing but the feedback notice, which reports
+`ERROR:` and why; successful actions report `NOTICE:`. Non-click pointer
+events (press/hover) are ignored silently.
 
 ## State
 
-`snapshot` emits JSON (`{"version":1,"seed":<u64>,"size":<5|6|7|8>,"history":[...],"marks":[...],"won":<bool>}`);
-`restore` checks `version == 1`, numeric `seed`, valid `size`, re-deals and
-replays `history`, and falls back to `init(0)` if any move does not apply or
-a check field disagrees. `records` emits JSON with `app_id`, `seed`, `size`,
-`digits`, `marks`, `selected`, `duplicates`, `touching`, `connected`,
-`moves`, `won`, and `app_result` (`result_kind: "completion"`,
-`players: ["player"]`, `outcome: "won" | "in_progress"`). The generator's
-shading is never included.
+`snapshot` emits JSON (`{"version":1,"seed":<u64>,"size":<5|6|7|8>,"history":[...],"marks":[...],"won":<bool>,"hints":<u64>,"hints_used":<u64>,"spent":<u64>,"attempts":<u64>,"notice":<str>,"selected":<u64>}`);
+the last five fields are additive, so legacy version-1 snapshots without
+them still restore (`spent` defaults to the history length, a legacy
+history longer than today's budget restores as a loss). `restore` checks
+`version == 1`, numeric `seed`, valid `size`, re-deals and replays
+`history`, validates the counters are reachable (spent covers the history
+and fits the budget, hints fit the per-attempt cap, attempts and selection
+are in range, the notice is a real NOTICE/ERROR), and falls back to
+`init(0)` if any move does not apply or a check field disagrees, so a
+forged snapshot cannot refund spent moves or hints. `records` emits JSON
+with `app_id`, `seed`, `size`, `digits`, `marks`, `selected`,
+`duplicates`, `touching`, `connected`, `moves`, `spent`, `budget`,
+`moves_left`, `attempts`, `hints`, `hints_used`, `grade`, `lost`,
+`notice`, `won`, and `app_result` (`result_kind: "completion"`,
+`players: ["player"]`, `outcome: "won" | "lost" | "in_progress"`). The
+generator's shading is never included.
 
 ## Build and test
 
@@ -71,4 +89,17 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
 ```
 
-All game rules and 21 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+All game rules and 33 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+
+Lane RQ: live score, `undo`, `hint`, `next`, `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell.
+
+Lane YZ (issue #31910, arcade-quarter second pass): GOAL/DANGER lines, a
+losable move budget with S-F grading, verbatim state-aware `Buttons:` row
+replacing the capitalised dead labels, NOTICE/ERROR feedback on every
+action and refusal (zero core-state change on refusal), hint cap (3 per
+attempt) with escalating cost, undo/reset that never refund spent moves,
+hints or attempts (no hint-then-reset score farming), `next` earned by a
+win (size up) or a loss (new seed) instead of free skipping, command
+canonicalisation and aliases, and reachable-state snapshot validation
+with legacy version-1 saves preserved. Button-only win and loss expects
+play both endings to completion.

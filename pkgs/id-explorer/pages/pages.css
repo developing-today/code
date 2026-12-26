@@ -81,23 +81,28 @@ a {
   padding: 0.55rem;
   flex: none;
 }
-:where(.pg-btn, .pg-icon, .pg-tabs button):enabled:hover,
-a.pg-btn:hover {
-  border-color: var(--pg-link);
-  background: var(--pg-raised);
+@media (hover: hover) {
+  :where(.pg-btn, .pg-icon, .pg-tabs button):enabled:hover,
+  a.pg-btn:hover {
+    border-color: var(--pg-link);
+    background: var(--pg-raised);
+  }
 }
-.pg-primary,
-.pg-primary:enabled:hover,
-a.pg-primary:hover {
+.pg-primary {
   color: var(--id-on-accent, #001e13);
   background: var(--pg-accent);
   border-color: var(--pg-accent);
 }
-.pg-primary:enabled:hover,
-a.pg-primary:hover {
-  box-shadow:
-    0 0 0 2px var(--pg-bg),
-    0 0 0 3px var(--pg-accent);
+@media (hover: hover) {
+  .pg-primary:enabled:hover,
+  a.pg-primary:hover {
+    color: var(--id-on-accent, #001e13);
+    background: var(--pg-accent);
+    border-color: var(--pg-accent);
+    box-shadow:
+      0 0 0 2px var(--pg-bg),
+      0 0 0 3px var(--pg-accent);
+  }
 }
 .pg-danger,
 .pg-dialog [role="alert"] {
@@ -151,8 +156,10 @@ main {
   border-color: transparent;
   color: var(--pg-muted);
 }
-.pg-bar .pg-icon:hover {
-  color: var(--pg-link);
+@media (hover: hover) {
+  .pg-bar .pg-icon:hover {
+    color: var(--pg-link);
+  }
 }
 .pg-id {
   padding: 0.35rem 0.55rem;
@@ -167,8 +174,10 @@ main {
   font: 700 calc(1.18rem * var(--id-title-scale, 1)) / 1.3 var(--pg-title);
   color: var(--pg-text);
 }
-.pg-home:hover {
-  color: var(--pg-link);
+@media (hover: hover) {
+  .pg-home:hover {
+    color: var(--pg-link);
+  }
 }
 .pg-id,
 .pg-tag,
@@ -194,9 +203,11 @@ main {
   border-color: transparent;
   justify-content: flex-start;
 }
-#viewer button.id-person:hover,
-#page-list button.id-person:hover {
-  border-color: var(--pg-line);
+@media (hover: hover) {
+  #viewer button.id-person:hover,
+  #page-list button.id-person:hover {
+    border-color: var(--pg-line);
+  }
 }
 main {
   margin-top: clamp(1rem, 4vw, 3rem);
@@ -328,9 +339,11 @@ main {
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.pg-page-link:hover bdi {
-  text-decoration: underline;
-  color: var(--pg-link);
+@media (hover: hover) {
+  .pg-page-link:hover bdi {
+    text-decoration: underline;
+    color: var(--pg-link);
+  }
 }
 .pg-tag {
   justify-content: start;

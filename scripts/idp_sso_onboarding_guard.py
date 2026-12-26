@@ -6,11 +6,17 @@ registering a relying party with our provider (config only), signing keys
 come from our own PKI and rotate with overlap, and no service class may
 fall back to a vendor IdP or a one-off sign-in scheme.
 """
+
 from __future__ import annotations
 
 PROTOCOLS = {"oidc", "saml"}
-SERVICE_CLASSES = {"pm-stack", "mcpx-door", "desktop-commander-door",
-                   "openchamber", "fleet-surface"}
+SERVICE_CLASSES = {
+    "pm-stack",
+    "mcpx-door",
+    "desktop-commander-door",
+    "openchamber",
+    "fleet-surface",
+}
 ALLOWED_SCOPES = {"openid", "profile", "email", "groups", "offline_access"}
 
 
@@ -35,7 +41,9 @@ def validate_rp(rp: dict) -> list[str]:
             findings.append("redirect-uri-fragment")
     if rp.get("protocol") == "oidc" and not rp.get("redirect_uris"):
         findings.append("oidc-rp-without-redirect-uri")
-    if rp.get("protocol") == "saml" and not rp.get("acs_url", "").startswith("https://"):
+    if rp.get("protocol") == "saml" and not rp.get("acs_url", "").startswith(
+        "https://"
+    ):
         findings.append("saml-acs-not-https")
     for scope in rp.get("scopes", []):
         if scope not in ALLOWED_SCOPES:
@@ -61,21 +69,21 @@ def validate_signing_keys(keys: list[dict]) -> list[str]:
 
 def story_coverage(rps: list[dict]) -> list[str]:
     """Done-at-story-level needs one RP per service class."""
-    covered = {rp.get("service_class") for rp in rps
-               if not validate_rp(rp)}
-    return [f"service-class-uncovered:{c}"
-            for c in sorted(SERVICE_CLASSES - covered)]
+    covered = {rp.get("service_class") for rp in rps if not validate_rp(rp)}
+    return [f"service-class-uncovered:{c}" for c in sorted(SERVICE_CLASSES - covered)]
 
 
 def _self_check() -> None:
-    good = {"protocol": "oidc", "service_class": "pm-stack",
-            "config_only_onboarding": True,
-            "redirect_uris": ["https://pm.example/cb"],
-            "scopes": ["openid", "groups"]}
+    good = {
+        "protocol": "oidc",
+        "service_class": "pm-stack",
+        "config_only_onboarding": True,
+        "redirect_uris": ["https://pm.example/cb"],
+        "scopes": ["openid", "groups"],
+    }
     assert validate_rp(good) == []
     assert "vendor-idp-fallback" in validate_rp({**good, "vendor_idp": True})
-    assert validate_signing_keys(
-        [{"state": "active", "issuer": "own-pki"}]) == []
+    assert validate_signing_keys([{"state": "active", "issuer": "own-pki"}]) == []
     print("idp_sso_onboarding_guard self-check ok")
 
 

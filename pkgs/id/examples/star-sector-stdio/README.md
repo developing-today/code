@@ -61,3 +61,14 @@ Implemented in [`main.roc`](main.roc):
 - **Unit and history bounds**: `read_amount` accepts a single ASCII digit `1`–`9` (`fuel <units>` replies `ERROR enter units 1 through 9.` on invalid input; `buy`/`sell` error replies state `1` through `6` matching the 6-unit hold, and the fuel tank caps at `9`). Single actions refuse at `>= 256` history entries (`Voyage limit reached. Undo or restart.`); `trade` and `review` require three history slots and refuse when history exceeds `253` entries (`Trade needs three voyage slots. Undo or restart.`).
 - **`SS1` checkpoint format**: `save` emits `SS1|-` (empty history) or `SS1|<csv>` of action codes (`j:<port>`, `r:<units>`, `b:<ore|food>:<units>`, `s:<ore|food>:<units>`). `load <token>` and `audit <token>` enforce a `2307`-byte UTF-8 cap on `<token>`, replying `LOADED SS1`, `AUDIT ...`, or `ERROR invalid SS1 checkpoint.`.
 - **Key replies and refusals**: `ARRIVED`, `REFUELED`, `BOUGHT`, `SOLD`, `UNDONE` / `No action to undo.`, `QUOTE ...`, `GAUGES ...` (`empty`, `critical`, `low`, `normal`, `full`), `LEDGER ...`, `Trade review cleared.`, `No reviewed trade to confirm.`, `Trade terms changed. Review again.`, and domain refusals (`Already docked there.`, `Not enough fuel.`, `Not enough credits.`, `Cargo hold is full.`, `Not enough cargo aboard.`, `Fuel would exceed tank capacity.`, `Sale would exceed the credit cap.`, `ERROR units outside bounds.`, `ERROR invalid ship state.`).
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).

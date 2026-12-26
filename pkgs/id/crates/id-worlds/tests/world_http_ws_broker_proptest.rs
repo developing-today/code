@@ -4,6 +4,13 @@
 //! Covers `JournalEntry::HttpFetchSources` and `JournalEntry::HttpFetchCapture`
 //! version requirements and JSON round-trips, plus `WorldHandle` declared
 //! `http.fetch` source-set idempotency, clearing, and ceiling enforcement.
+//!
+//! ABI scope: host-side native Rust property test exercising `http_fetch`,
+//! `http_request`, `ws_client`, and `provider_broker` journal/actor contracts
+//! in-process. Does not export or invoke Wasm32 guest `plaza_*`
+//! (`../../../examples/roc-world/ABI.md`), browser Wasm32 `web_*`
+//! (`../../../examples/roc-web-wasm/ABI.md`), or native `x64musl` stdio
+//! (`../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
 
 use id_worlds::world::{
     JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES, JournalEntry,

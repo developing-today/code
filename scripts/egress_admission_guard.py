@@ -9,17 +9,29 @@ critical classes always preserved, explicit operator override,
 idempotent pause/resume, no automatic destructive deletion and no
 unrestricted paid overage. Enforcement wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 
-PRESERVED = {"health", "security", "control-plane", "interactive-recovery", "sole-backup"}
+PRESERVED = {
+    "health",
+    "security",
+    "control-plane",
+    "interactive-recovery",
+    "sole-backup",
+}
 
 
 def admission_decision(state: dict) -> dict:
     """Return {admit_bulk, pause_deferrable, reasons} for a meter state."""
     reasons: list[str] = []
     if state.get("metrics_stale") or state.get("egress_used_gb") is None:
-        return {"admit_bulk": False, "pause_deferrable": True,
-                "reasons": ["metrics stale/missing: fail closed, never imply safe admission"]}
+        return {
+            "admit_bulk": False,
+            "pause_deferrable": True,
+            "reasons": [
+                "metrics stale/missing: fail closed, never imply safe admission"
+            ],
+        }
     budget = state.get("monthly_budget_gb") or 0
     used = state["egress_used_gb"]
     inflight = state.get("inflight_gb", 0) + state.get("lag_gb", 0)
@@ -31,7 +43,9 @@ def admission_decision(state: dict) -> dict:
         reasons.append("projected use incl. lag/in-flight reaches provider hard wall")
     elif fraction >= 0.95:
         admit, pause = False, True
-        reasons.append(">=95% of monthly budget: pause deferrable jobs, hold optional bulk")
+        reasons.append(
+            ">=95% of monthly budget: pause deferrable jobs, hold optional bulk"
+        )
     elif fraction >= (state.get("bulk_hold_fraction") or 0.8):
         admit = False
         reasons.append("bulk-hold threshold reached: optional bulk held")
@@ -67,9 +81,15 @@ def audit_controls(controls: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    base = {"monthly_budget_gb": 1000, "provider_hard_wall_gb": 1100, "egress_used_gb": 100}
+    base = {
+        "monthly_budget_gb": 1000,
+        "provider_hard_wall_gb": 1100,
+        "egress_used_gb": 100,
+    }
     assert admission_decision(base)["admit_bulk"] is True
-    assert admission_decision({**base, "egress_used_gb": 960})["pause_deferrable"] is True
+    assert (
+        admission_decision({**base, "egress_used_gb": 960})["pause_deferrable"] is True
+    )
     assert admission_decision({"metrics_stale": True})["admit_bulk"] is False
     print("egress_admission_guard self-check OK")
 

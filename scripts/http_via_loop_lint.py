@@ -6,15 +6,25 @@ Gateways append "received-protocol received-by" to Via (RFC 9110
 (loop), and never leak internal hostnames across a trust boundary --
 a pseudonym stands in for the real host there.
 """
+
 from __future__ import annotations
 
 import ipaddress
 import re
 
-_INTERNAL_SUFFIXES = (".internal", ".local", ".svc", ".cluster.local",
-                      ".home.arpa", ".lan", ".corp")
-_ENTRY = re.compile(r"^\s*(?P<proto>[^\s]+)\s+(?P<by>[^\s(]+)"
-                    r"(?:\s*\((?P<comment>[^)]*)\))?\s*$")
+_INTERNAL_SUFFIXES = (
+    ".internal",
+    ".local",
+    ".svc",
+    ".cluster.local",
+    ".home.arpa",
+    ".lan",
+    ".corp",
+)
+_ENTRY = re.compile(
+    r"^\s*(?P<proto>[^\s]+)\s+(?P<by>[^\s(]+)"
+    r"(?:\s*\((?P<comment>[^)]*)\))?\s*$"
+)
 
 
 def parse_via(headers):
@@ -25,12 +35,17 @@ def parse_via(headers):
             m = _ENTRY.match(part)
             # received-protocol = [protocol-name "/"] protocol-version
             if not m or not re.fullmatch(
-                    r"([A-Za-z][\w.+-]*/)?\d+(\.\d+)?", m.group("proto")):
+                r"([A-Za-z][\w.+-]*/)?\d+(\.\d+)?", m.group("proto")
+            ):
                 malformed.append(part.strip())
                 continue
-            entries.append({"protocol": m.group("proto"),
-                            "by": m.group("by"),
-                            "comment": m.group("comment")})
+            entries.append(
+                {
+                    "protocol": m.group("proto"),
+                    "by": m.group("by"),
+                    "comment": m.group("comment"),
+                }
+            )
     return entries, malformed
 
 
@@ -61,8 +76,13 @@ def _is_internal(host):
         return "." not in host  # bare short hostname
 
 
-def evaluate(headers, own_pseudonym, received_protocol=None,
-             appended=None, crosses_boundary=False):
+def evaluate(
+    headers,
+    own_pseudonym,
+    received_protocol=None,
+    appended=None,
+    crosses_boundary=False,
+):
     findings = []
     entries, malformed = parse_via(headers)
     for part in malformed:
@@ -76,13 +96,12 @@ def evaluate(headers, own_pseudonym, received_protocol=None,
         if own_pseudonym and by == own_pseudonym.lower():
             findings.append({"code": "via-loop-own-pseudonym", "by": by})
         if crosses_boundary and _is_internal(entry["by"]):
-            findings.append({"code": "via-internal-host-leak",
-                             "by": entry["by"]})
+            findings.append({"code": "via-internal-host-leak", "by": entry["by"]})
         comment = entry.get("comment") or ""
-        if crosses_boundary and (_is_internal(comment.split()[0])
-                                 if comment.split() else False):
-            findings.append({"code": "via-comment-host-leak",
-                             "by": entry["by"]})
+        if crosses_boundary and (
+            _is_internal(comment.split()[0]) if comment.split() else False
+        ):
+            findings.append({"code": "via-comment-host-leak", "by": entry["by"]})
     if received_protocol is not None:
         if not appended:
             findings.append({"code": "via-not-appended"})
@@ -91,18 +110,22 @@ def evaluate(headers, own_pseudonym, received_protocol=None,
             if bad or not got:
                 findings.append({"code": "via-appended-malformed"})
             elif got[0]["protocol"].lower() != received_protocol.lower():
-                findings.append({"code": "via-appended-protocol-mismatch",
-                                 "appended": got[0]["protocol"],
-                                 "received": received_protocol})
+                findings.append(
+                    {
+                        "code": "via-appended-protocol-mismatch",
+                        "appended": got[0]["protocol"],
+                        "received": received_protocol,
+                    }
+                )
             elif own_pseudonym and got[0]["by"].lower() != own_pseudonym.lower():
-                findings.append({"code": "via-appended-not-pseudonym",
-                                 "by": got[0]["by"]})
+                findings.append(
+                    {"code": "via-appended-not-pseudonym", "by": got[0]["by"]}
+                )
     return findings
 
 
 def _self_check():
-    ok = evaluate(["1.1 edge-a"], "gw-7", received_protocol="1.1",
-                  appended="1.1 gw-7")
+    ok = evaluate(["1.1 edge-a"], "gw-7", received_protocol="1.1", appended="1.1 gw-7")
     assert ok == [], ok
     loop = evaluate(["1.1 gw-7"], "gw-7")
     assert {f["code"] for f in loop} == {"via-loop-own-pseudonym"}

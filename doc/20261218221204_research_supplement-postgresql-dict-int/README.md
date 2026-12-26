@@ -30,3 +30,4 @@
   2. Verify `REJECTLONG = true` returns an empty stop-word array `{}` (not `NULL`) for inputs exceeding `MAXLEN`, stopping further dictionary fallback.
   3. Verify `ABSVAL = true` strips leading `+` and `-` before applying `MAXLEN`, so `-1234` passes `MAXLEN = 4` as `{1234}` whereas `ABSVAL = false` treats the sign as part of the token.
   4. Verify `to_tsvector` and `to_tsquery` using the same text search configuration produce matching lexemes for truncated integers and zero false matches for rejected overlength integers.
+- **Primary Source**: PostgreSQL Documentation, _F.12. dict_int -- example full-text search dictionary for integers_ -- https://www.postgresql.org/docs/current/dict-int.html

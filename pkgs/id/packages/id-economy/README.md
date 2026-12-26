@@ -9,23 +9,31 @@ Use `econ: "../package.roc"` in a sibling consumer such as
 
 ## Modules
 
-- **`Currency`** — Multi-currency accounts using `U64` minor units, checked
+- **`Currency`** — Multi-currency accounts using `U64` minor units (`u64_max`,
+  `max_decimals` = `18`), bank setup and queries (`empty`, `register_currency`,
+  `has_currency`, `get_currency`, `balance_of`), checked
   `checked_add` / `checked_sub` / `checked_mul_bps`, atomic `mint` / `burn` /
-  `transfer`, immutable `LedgerEntry` log, supply conservation checks
-  (`supply_conserved`, full ledger replay via `conserved`), and decimal display
-  formatting (`format_minor`, `format_amount`).
+  `transfer`, immutable `LedgerEntry` inspection (`ledger_entries`,
+  `ledger_for_account`), supply accounting and conservation checks
+  (`total_supply`, `total_minted`, `total_burned`, `supply_conserved`, full
+  ledger replay via `conserved`), and decimal display formatting
+  (`format_minor`, `format_amount`).
 - **`Trade`** — Atomic two-phase user-to-user trade state machine
-  (`Open` → `Locked` → `Confirmed` → `Executed` / `Cancelled`). Any
-  `offer_changed` event unconditionally clears **both** locks and **both**
-  confirmations, returns to `Open`, and bumps `revision` to block
-  bait-and-switch updates. `validate_escrow` and `execute` reject duplicate
-  items, zero quantities, stale revisions, overflow, and unavailable currency
-  or items without mutating prior state.
-- **`Auction`** — Timed listings backed by a `Currency.Bank` escrow account,
-  minimum bid increments, instant buyout, automatic outbid refund calculation
-  and escrow transfer, listing and sale fee basis points (`0..=10000`), expiry
-  settlement (`Sold` or `ExpiredUnsold`), seller cancellation (no bids), and
-  deterministic `search` / `search_open_at` ordered by
+  (`Open` → `Locked` → `Confirmed` → `Executed` / `Cancelled`) driven via
+  `open`, `empty_offer`, `validate_offer`, `offer_changed`, `lock`, `unlock`,
+  `confirm`, `cancel`, and `apply`. Any `offer_changed` event unconditionally
+  clears **both** locks and **both** confirmations, returns to `Open`, and
+  bumps `revision` to block bait-and-switch updates. Inventory helpers
+  (`item_balance`, `add_item`, `total_item_supply`) pair with `validate_escrow`
+  and `execute` to reject duplicate items, zero quantities, stale revisions,
+  overflow, and unavailable currency or items without mutating prior state.
+- **`Auction`** — Timed listings (`Status`: `Active`, `Sold`, `Buyout`,
+  `ExpiredUnsold`, `Cancelled`) backed by a `Currency.Bank` escrow account via
+  `new_house`, `create_listing`, `get_listing`, `minimum_next_bid`,
+  `effective_price`, `place_bid`, `buyout`, `settle_expired`, and
+  `cancel_listing`. Includes automatic outbid refund calculation
+  (`calc_outbid_refund`), listing and sale fee splits (`calc_fee_split`,
+  `0..=10000` bps), and deterministic `search` / `search_open_at` ordered by
   `(effective_price ASC, ends_at ASC, id ASC)`.
 
 ## Exported Module Surface
@@ -40,3 +48,14 @@ Use `econ: "../package.roc"` in a sibling consumer such as
 cd pkgs/id/packages/id-economy
 roc test tests/package.roc
 ```
+## Exported functions and constants
+
+- `Currency`
+  - Constants: `u64_max : U64`, `max_decimals : U8`.
+  - Accounts and ledger: `empty`, `register_currency`, `has_currency`, `get_currency`, `balance_of`, `mint`, `burn`, `transfer`, `total_supply`, `total_minted`, `total_burned`, `supply_conserved`, `conserved`, `ledger_entries`, `ledger_for_account`.
+  - Checked arithmetic and formatting: `checked_add`, `checked_sub`, `checked_mul_bps`, `format_minor`, `format_amount`.
+- `Trade`
+  - Session lifecycle: `empty_offer`, `open`, `validate_offer`, `offer_changed`, `lock`, `unlock`, `confirm`, `cancel`, `apply`.
+  - Escrow and item ledger: `item_balance`, `add_item`, `total_item_supply`, `validate_escrow`, `execute`.
+- `Auction`
+  - House and listings: `new_house`, `calc_fee_split`, `minimum_next_bid`, `calc_outbid_refund`, `effective_price`, `get_listing`, `create_listing`, `place_bid`, `buyout`, `settle_expired`, `cancel_listing`, `search`, `search_open_at`.

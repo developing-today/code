@@ -2,13 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <title>Drift Haven · Sky Courier</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a2838'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2380f1c6' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23eef5ff'%3EH%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./style.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header>
       <div class="top">
         <a class="wordmark" href="/try/store/">
@@ -31,7 +40,7 @@
         </nav>
       </div>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <noscript>Enable JavaScript to fly or visit a dock.</noscript>
       <section id="fly">
         <div class="headline">
@@ -69,7 +78,9 @@
               <p id="coach" class="coach" role="status">Starting your ship…</p>
               <div id="market"></div>
               <p id="report" class="muted" role="status"></p>
-              <button id="next" class="hot" hidden>Start next voyage →</button>
+              <button type="button" id="next" class="hot" hidden>
+                Start next voyage →
+              </button>
             </div>
             <div class="panel pet">
               <div class="row">
@@ -100,14 +111,14 @@
             supplies are separate.
           </p>
           <div class="actions">
-            <button id="download">Save to file</button
-            ><button id="import">Open voyage</button>
+            <button type="button" id="download">Save to file</button
+            ><button type="button" id="import">Open voyage</button>
             <input
               type="file"
               accept=".json,application/json"
               id="file"
               hidden
-            /><button id="reset">Restart voyage</button>
+            /><button type="button" id="reset">Restart voyage</button>
           </div>
           <p>
             <a
@@ -132,10 +143,10 @@
           ></label>
         </div>
         <div class="actions">
-          <button id="invite">Copy dock link</button
-          ><button id="refresh">Refresh</button> <a id="chat">Dock chat ↗</a
-          ><a id="forum">Bulletin board ↗</a
-          ><button hidden id="logout">Sign out</button>
+          <button type="button" id="invite">Copy dock link</button
+          ><button type="button" id="refresh">Refresh</button>
+          <a id="chat">Dock chat ↗</a><a id="forum">Bulletin board ↗</a
+          ><button type="button" hidden id="logout">Sign out</button>
         </div>
         <p id="status" role="status"></p>
         <div id="community"></div>
@@ -160,7 +171,7 @@
       </footer>
     </main>
     <dialog id="modal">
-      <button id="close">Close</button>
+      <button type="button" id="close">Close</button>
       <div id="form"></div>
     </dialog>
   </body>

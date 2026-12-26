@@ -24,7 +24,7 @@ fn checkpoint_witness_attestations_and_chain_verification() {
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [writer.verifying_key().to_bytes()].into_iter().collect(),
+            writers: std::iter::once(writer.verifying_key().to_bytes()).collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 4,
@@ -87,7 +87,7 @@ fn checkpoint_witness_attestations_and_chain_verification() {
     ];
     let opened_cp2 = cp2.sign(graph, "ctx", "writer", &writer).unwrap();
 
-    assert!(verify_checkpoint_chain(&[opened_cp1.clone(), opened_cp2.clone()], &genesis).is_ok());
+    assert!(verify_checkpoint_chain(&[opened_cp1, opened_cp2.clone()], &genesis).is_ok());
     // Passing cp2 without cp1 breaks prev_checkpoint_id chain.
     assert!(matches!(
         verify_checkpoint_chain(&[opened_cp2], &genesis),

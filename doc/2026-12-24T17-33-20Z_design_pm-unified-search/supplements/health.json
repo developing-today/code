@@ -1,1 +1,6 @@
-{"ok":true,"service":"pm-search-door","version":"1c5f3ff5-d271-4fd0-b567-ab68208eb972","sources":{"atlas":true,"drive":true,"github":true,"callerTable":true}}
+{
+  "ok": true,
+  "service": "pm-search-door",
+  "version": "1c5f3ff5-d271-4fd0-b567-ab68208eb972",
+  "sources": { "atlas": true, "drive": true, "github": true, "callerTable": true }
+}

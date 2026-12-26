@@ -1418,8 +1418,7 @@ async function publishSprite(db,bucket,msg,actor,created) {
 // Global aliases are durable. Limit in-flight work within a single graph
 // isolate as well, sharing only the scalar ID across concurrent requests.
 const pendingRefs=new WeakMap();
-async function resolveCatalog(env,name) {
-  const db=env.GRAPH;
+async function resolveCatalog(env,db,name) {
   const cached=await db.prepare("SELECT id FROM sprite_refs WHERE version=? AND name=?")
     .bind(catalogVersion,name).first();
   if (cached) return cached.id;
@@ -1437,7 +1436,7 @@ async function resolveCatalog(env,name) {
   return publishSprite(db,env.GRAPH_BLOBS,{sprite:art},CATALOG,Date.now());
 }
 
-async function referenceSprite(request,env) {
+async function referenceSprite(request,env,db=env.GRAPH) {
   check(request.headers.get("content-type")?.split(";")[0]==="application/json","Expected a catalog reference as JSON",415);
   const length=Number(request.headers.get("content-length"));
   check(length>0 && length<=1024,"Expected a catalog name up to 240 characters",413);
@@ -1449,11 +1448,11 @@ async function referenceSprite(request,env) {
   check(data && Object.keys(data).length===1 && Object.hasOwn(data,"reference") && validName(data.reference),
     "Supply only the exact catalog name in reference");
   const name=data.reference;
-  if (!pendingRefs.has(env.GRAPH)) pendingRefs.set(env.GRAPH,new Map());
-  const inflight=pendingRefs.get(env.GRAPH);
+  if (!pendingRefs.has(db)) pendingRefs.set(db,new Map());
+  const inflight=pendingRefs.get(db);
   if (!inflight.has(name)) {
     check(inflight.size<24,"Catalog busy. Retry in a moment.",429);
-    inflight.set(name,resolveCatalog(env,name).finally(()=>inflight.delete(name)));
+    inflight.set(name,resolveCatalog(env,db,name).finally(()=>inflight.delete(name)));
   }
   return json({id:await inflight.get(name)});
 }
@@ -2778,15 +2777,15 @@ async function handleUploadRoute(request, env, viewer, url) {
   const op = url.searchParams.get("upload");
   check(["init", "part", "status", "complete", "abort"].includes(op), "Unknown upload operation");
   const urlRoom = url.searchParams.has("room") ? room(url.searchParams.get("room")) : null;
-  const db = resolveGraphShard(env, urlRoom ?? "connections", {
-    write: request.method === "POST",
-    expectedEpoch: request.headers.get("x-graph-epoch"),
-  }).db;
-  await init(db);
   const now = Date.now();
   if (request.method === "GET") {
     check(op === "status", "Use POST for upload mutations", 405);
     check(viewer && viewer !== CATALOG, "Sign in at Launchpad to inspect upload status", 401);
+    const db = resolveGraphShard(env, urlRoom ?? "connections", {
+      write: false,
+      expectedEpoch: request.headers.get("x-graph-epoch"),
+    }).db;
+    await init(db);
     const uploadId = url.searchParams.get("id");
     check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
     const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
@@ -2829,6 +2828,11 @@ async function handleUploadRoute(request, env, viewer, url) {
     }
     const targetRoom = bodyRoom ?? urlRoom ?? "connections";
     check(targetRoom !== "sprites", "Use Sprite Studio to publish artwork");
+    const db = resolveGraphShard(env, targetRoom, {
+      write: true,
+      expectedEpoch: request.headers.get("x-graph-epoch"),
+    }).db;
+    await init(db);
     const expectedHash = body?.expectedHash == null ? null : id(body.expectedHash);
     // Reject unverified expectedHash for >64-part uploads (fail closed; callers receive a deterministic chunk-list digest).
     check(expectedHash == null || Math.ceil(totalSize / chunkBytes) <= MAX_VERIFIED_UPLOAD_PARTS,
@@ -2851,6 +2855,12 @@ async function handleUploadRoute(request, env, viewer, url) {
     check((ins?.meta?.changes ?? 0) > 0, "Too many pending uploads. Complete or abort an existing upload.", 429);
     return json({ uploadId, totalSize, chunkBytes, room: targetRoom, expires });
   }
+  check(op !== "status", "Use GET to inspect upload status", 405);
+  const db = resolveGraphShard(env, urlRoom ?? "connections", {
+    write: true,
+    expectedEpoch: request.headers.get("x-graph-epoch"),
+  }).db;
+  await init(db);
   const uploadId = url.searchParams.get("id");
   check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
   const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
@@ -3355,8 +3365,12 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       return actor ? result : anonymous(result);
     }
     if (reference) {
-      await init(env.GRAPH);
-      return await referenceSprite(request,env);
+      const spritesDb = resolveGraphShard(env, "sprites", {
+        write: true,
+        expectedEpoch: request.headers.get("x-graph-epoch"),
+      }).db;
+      await init(spritesDb);
+      return await referenceSprite(request, env, spritesDb);
     }
     if (write) {
       let targetKey = url.searchParams.get("room") ?? "general";

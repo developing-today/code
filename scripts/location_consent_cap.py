@@ -8,11 +8,11 @@ grant never silently becomes continuous tracking), consent expires,
 and returned fixes are coarsened to the ceiling before the caller
 sees them. Pure policy core; provider wiring remains on #22127.
 """
+
 import sys
 
 # Accuracy tiers, coarsest last: name -> grid size in metres.
-TIERS = {"precise": 10, "street": 100, "neighbourhood": 1000,
-         "city": 10000}
+TIERS = {"precise": 10, "street": 100, "neighbourhood": 1000, "city": 10000}
 ORDER = ["precise", "street", "neighbourhood", "city"]
 
 
@@ -42,10 +42,8 @@ class LocationGrant:
             return False, "consent exhausted; per-use grant spent"
         self.uses_left -= 1
         grid = TIERS[self.ceiling]
-        coarsened = (int(lat_m // grid) * grid,
-                     int(lon_m // grid) * grid)
-        self.audit.append({"holder": self.holder, "tier": self.ceiling,
-                           "at": now})
+        coarsened = (int(lat_m // grid) * grid, int(lon_m // grid) * grid)
+        self.audit.append({"holder": self.holder, "tier": self.ceiling, "at": now})
         return True, (self.ceiling, coarsened[0], coarsened[1])
 
 

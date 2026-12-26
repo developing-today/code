@@ -32,21 +32,29 @@ def evaluate(packages):
             findings.append(f"{name}: consumer example without inventory row")
         for imp in pkg.get("example_imports") or []:
             if imp != name and not imp.startswith(name + "."):
-                findings.append(f"{name}: example import {imp} does not resolve to package")
+                findings.append(
+                    f"{name}: example import {imp} does not resolve to package"
+                )
         if pkg.get("conformance_claim") and not pkg.get("verified_run"):
-            findings.append(f"{name}: conformance claimed without a pinned verification run")
+            findings.append(
+                f"{name}: conformance claimed without a pinned verification run"
+            )
         if pkg.get("verified_run") and not example:
             findings.append(f"{name}: verification run recorded without an example")
     return findings
 
 
 def _self_check():
-    good = [{
-        "name": "id-cards", "in_inventory": True,
-        "example_path": "examples/cards-consumer/main.roc",
-        "example_imports": ["id-cards.Cards"],
-        "conformance_claim": True, "verified_run": "51646238130",
-    }]
+    good = [
+        {
+            "name": "id-cards",
+            "in_inventory": True,
+            "example_path": "examples/cards-consumer/main.roc",
+            "example_imports": ["id-cards.Cards"],
+            "conformance_claim": True,
+            "verified_run": "51646238130",
+        }
+    ]
     assert evaluate(good) == []
     assert evaluate([dict(good[0], verified_run=None)])
     print("roc_catalogue_example_guard self-check ok")

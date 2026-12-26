@@ -24,8 +24,10 @@ def evaluate(state):
     stamped = state.get("stamped_completions")
     pool_cells = state.get("per_pool_cells")
     effort_cells = state.get("per_effort_cells")
-    if not all(_is_count(v) for v in (total, stamped, pool_cells,
-                                      effort_cells)) or stamped > total:
+    if (
+        not all(_is_count(v) for v in (total, stamped, pool_cells, effort_cells))
+        or stamped > total
+    ):
         return ["malformed-rollup-counts"]
 
     findings = []
@@ -36,10 +38,12 @@ def evaluate(state):
         findings.append("empty-window-reported-as-adopted")
     if total > 0:
         expected = stamped / total
-        if (isinstance(share, bool)
-                or not isinstance(share, (int, float))
-                or not math.isfinite(share)
-                or abs(share - expected) > 1e-9):
+        if (
+            isinstance(share, bool)
+            or not isinstance(share, (int, float))
+            or not math.isfinite(share)
+            or abs(share - expected) > 1e-9
+        ):
             findings.append("adoption-share-mismatch")
         if share is not None and not state.get("window_complete"):
             findings.append("partial-window-adoption-share")
@@ -53,14 +57,20 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"events_list_available": True, "total_completions": 4,
-            "stamped_completions": 3, "adoption_share_reported": 0.75,
-            "per_pool_cells": 2, "per_effort_cells": 2,
-            "backfill_claimed_for_null_events": False,
-            "window_complete": True}
+    base = {
+        "events_list_available": True,
+        "total_completions": 4,
+        "stamped_completions": 3,
+        "adoption_share_reported": 0.75,
+        "per_pool_cells": 2,
+        "per_effort_cells": 2,
+        "backfill_claimed_for_null_events": False,
+        "window_complete": True,
+    }
     assert evaluate(base) == []
     assert "adoption-share-mismatch" in evaluate(
-        {**base, "adoption_share_reported": 1.0})
+        {**base, "adoption_share_reported": 1.0}
+    )
     print("queue_telemetry_rollup_guard self-check ok")
 
 

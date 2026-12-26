@@ -40,3 +40,8 @@ This supplement synthesizes implicit caller-location propagation, ABI rules, and
 - [`track_caller` Attribute -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/attribute.track_caller.html)
 - [Implicit caller location -- Rust Compiler Development Guide](https://rustc-dev-guide.rust-lang.org/backend/implicit-caller-location.html)
 - [`std::panic::Location` -- Rust Standard Library Documentation](https://doc.rust-lang.org/beta/std/panic/struct.Location.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Panic messages pointing to internal helper wrappers instead of user call sites | Missing `#[track_caller]` on one intermediate helper in the call chain | Annotate every wrapper layer between `panic!` / `unwrap()` and the public API boundary with `#[track_caller]` |
+  | Breaking C/FFI ABI or explicit tail-call assumptions | Placing `#[track_caller]` on non-`"Rust"` ABI functions or attempting explicit tail calls (`become`) into tracked functions | Restrict `#[track_caller]` to `"Rust"` ABI helpers and never treat tracked functions as ABI-identical to untracked `extern` fns |
+  | Treating `Location::file()` as a runtime filesystem path | Passing `location.file()` to `std::path::Path::new` or `fs::read` in deployed binaries | Treat `Location::file()` strictly as diagnostic text, especially under cross-compilation or `--remap-path-prefix` builds |

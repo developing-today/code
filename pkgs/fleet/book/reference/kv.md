@@ -30,7 +30,7 @@ placement (see `namespace` below).
   cache) and writes by compare-and-swap against the head it read, or
   against `--expect VERSION`. A moved head is a typed `conflict`
   (exit 1) whose proposed value central keeps. The central store is
-  `FLEET_KV_URL` with a bearer <redacted> in the file named by
+  `FLEET_KV_URL` with a bearer token in the file named by
   `FLEET_KV_TOKEN_FILE`; without them `--global` and `sync` exit 69
   with `central_not_configured`, before the local store is opened.
 

@@ -3,8 +3,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from offline_merge_determinism import (DeterminismError, OfflineStore,
-                                       Op, lint_handler_source)
+from offline_merge_determinism import (
+    DeterminismError,
+    OfflineStore,
+    Op,
+    lint_handler_source,
+)
 
 
 class OfflineMergeDeterminismTests(unittest.TestCase):
@@ -15,8 +19,7 @@ class OfflineMergeDeterminismTests(unittest.TestCase):
             store = OfflineStore()
             for op in order:
                 store.apply(op)
-            self.assertEqual(store.tentative_view(),
-                             {"title": "final"})
+            self.assertEqual(store.tentative_view(), {"title": "final"})
 
     def test_tentative_never_served_as_committed(self):
         store = OfflineStore()
@@ -59,16 +62,16 @@ class OfflineMergeDeterminismTests(unittest.TestCase):
                 store.apply(Op("x", "alice", bad, "k", "v"))
 
     def test_handler_lint_flags_nondeterminism(self):
-        src = ("fn merge(state, op) {\n"
-               "  let t = SystemTime::now();\n"
-               "  let r = rand::random::<u64>();\n"
-               "  let f = std::fs::read(path);\n"
-               "}\n")
+        src = (
+            "fn merge(state, op) {\n"
+            "  let t = SystemTime::now();\n"
+            "  let r = rand::random::<u64>();\n"
+            "  let f = std::fs::read(path);\n"
+            "}\n"
+        )
         self.assertEqual(len(lint_handler_source(src)), 3)
-        self.assertEqual(
-            len(lint_handler_source("const t = Date.now();")), 1)
-        self.assertEqual(
-            len(lint_handler_source("x = random.random()")), 1)
+        self.assertEqual(len(lint_handler_source("const t = Date.now();")), 1)
+        self.assertEqual(len(lint_handler_source("x = random.random()")), 1)
 
     def test_pure_handler_clean(self):
         src = "fn merge(state, op) { state.apply(op.payload) }"

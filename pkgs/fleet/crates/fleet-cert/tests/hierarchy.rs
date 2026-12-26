@@ -590,8 +590,7 @@ fn signer_source_and_legacy_gates() {
     // RSA-2048 root without the opt-in is refused; with it, created.
     let mut req = root_request(vec![AlgorithmId::Rsa2048]);
     let out = tmp.path().join("legacy-denied");
-    let err = engine::create_root_set(&req, &out)
-        .expect_err("must refuse");
+    let err = engine::create_root_set(&req, &out).expect_err("must refuse");
     assert!(format!("{err}").contains("--allow-legacy-root-strength"));
     req.allow_legacy_root_strength = true;
     let out2 = tmp.path().join("legacy-allowed");
@@ -842,7 +841,9 @@ fn signed_crl_contains_revoked_leaf_and_verifies() {
         inspected.revoked[0].serial_hex,
         leaf.manifest.certificates[0].serial_hex
     );
-    let verified = fleet_cert::crl::verify(&der, &issuer_dir, std::slice::from_ref(&leaf_dir), ts(AT)).unwrap();
+    let verified =
+        fleet_cert::crl::verify(&der, &issuer_dir, std::slice::from_ref(&leaf_dir), ts(AT))
+            .unwrap();
     assert!(
         verified.valid,
         "CRL verification failed: {:?}",
@@ -851,8 +852,13 @@ fn signed_crl_contains_revoked_leaf_and_verifies() {
 
     let mut tampered = der.clone();
     *tampered.last_mut().unwrap() ^= 1;
-    let tampered_report =
-        fleet_cert::crl::verify(&tampered, &issuer_dir, std::slice::from_ref(&leaf_dir), ts(AT)).unwrap();
+    let tampered_report = fleet_cert::crl::verify(
+        &tampered,
+        &issuer_dir,
+        std::slice::from_ref(&leaf_dir),
+        ts(AT),
+    )
+    .unwrap();
     assert!(!tampered_report.valid);
     assert!(!tampered_report.signature_valid);
 

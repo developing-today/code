@@ -3,32 +3,68 @@
 A pure Roc precision hazard course and Simultaneous Multi-Replay Overlay showcase
 inspired by _Super Meat Boy_, _Celeste_, and _Trackmania_.
 
-Climb **12 handcrafted, deterministic rooms** (`17×9` grid). Every single attempt—deaths,
-retries, and clears—is automatically recorded into `id-replay-overlay`'s bounded
-`Overlay.Timeline` with exact frame traces and death markers, then replayed concurrently
-as synchronized ghosts directly inside the game or exported as ID-graph JSON for
-`pkgs/id-explorer/player/replay-overlay.mjs`.
+Climb **12 handcrafted, deterministic rooms** (`17×9` grid). Reach the exit `E` in every
+room to win; you have **30 lives** for the run, and the 30th death is game over. Every
+single attempt—deaths, retries, and clears—is automatically recorded into
+`id-replay-overlay`'s bounded `Overlay.Timeline` with exact frame traces and death
+markers, then replayed concurrently as synchronized ghosts directly inside the game or
+exported as ID-graph JSON for `pkgs/id-explorer/player/replay-overlay.mjs`.
+
+The play view always shows a `GOAL:` line (what to do next, including after a win or
+game over), a `DANGER:` line (what kills and what it costs), a next-tick danger warning
+when a neighbouring cell turns lethal, and a verbatim buttons row:
+
+`Buttons: [up] [left] [down] [right] [dash] [wait] [hint] [retry] [next] [overlay] [help]`
+
+After a win or game over the row becomes
+`Buttons: [rematch] [next] [retry] [overlay] [help] [wipe]`, and the overlay view shows
+`Buttons: [play] [pause] [step -1] [step 1] [overlay] [help]`. Button labels work exactly
+as typed, brackets included (`[dash]`, `[step 1]`), commands are case-insensitive, and
+the text box and the `~` (Quake) terminal drive exactly the same commands. Empty,
+unknown, malformed, or over-long input changes nothing and explains itself; `help`
+lists every command in-game.
 
 ## Controls
 
 ### Movement & Actions (1 tick per move)
 
-| Command | Aliases          | Effect                                                        |
-| ------- | ---------------- | ------------------------------------------------------------- |
-| `left`  | `l`, `a`         | Move left 1 cell                                              |
-| `right` | `r`, `d`         | Move right 1 cell                                             |
-| `up`    | `u`, `w`, `jump` | Move up 1 cell                                                |
-| `down`  | `s`              | Move down 1 cell                                              |
-| `dash`  | `space`          | Dash up to 2 cells in facing direction (consumes dash charge) |
-| `wait`  | `.`              | Hold position for 1 tick while saws & lasers advance          |
+| Command | Aliases                    | Effect                                                        |
+| ------- | -------------------------- | ------------------------------------------------------------- |
+| `left`  | `l`, `a`, `<`, `west`      | Move left 1 cell                                              |
+| `right` | `r`, `d`, `>`, `east`      | Move right 1 cell                                             |
+| `up`    | `u`, `w`, `jump`, `^`, `north` | Move up 1 cell                                            |
+| `down`  | `s`, `v`, `south`          | Move down 1 cell                                              |
+| `dash`  | `space`                    | Dash up to 2 cells in facing direction (consumes dash charge) |
+| `wait`  | `.`                        | Hold position for 1 tick while saws & lasers advance          |
+
+Bumping a wall still spends the tick (hazards move), and one attempt lasts at most
+**99 ticks**—still being alive at the cap times the attempt out as a death. Moving
+after clearing a room starts a replay attempt in that room (progress kept) and says so.
 
 ### Course Navigation
 
-| Command       | Effect                                                                       |
-| ------------- | ---------------------------------------------------------------------------- |
-| `room <1-12>` | Jump directly to room 1–12 (each room keeps its own replay timeline)         |
-| `retry`       | Commit active progress (if any) and respawn at `@` with full dash & crystals |
-| `next`        | Advance to the next room (capped at 12)                                      |
+| Command          | Effect                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `room <1-12>`    | Jump to an **unlocked** room (rooms unlock in order; locked rooms explain what to clear first; each room keeps its own replay timeline) |
+| `retry` / `reset` / `restart` | Restart the current room at `@` with full dash & crystals. Cleared rooms, bests, ghosts and the seed are preserved. Abandoning a live attempt records it as a failed ghost and costs 5 score, so retrying a tick before a hazard cannot farm a flawless grade |
+| `next`           | Advance to the next room if unlocked; after a win or game over, start the next (harder) run |
+| `rematch` / `again` | After a win or game over only: start the next run (seed advances, death penalty escalates—Run 2 deaths cost 20, Run 3 cost 30, …). Mid-run it explains itself and changes nothing |
+| `hint` (`?`)     | Exit direction/distance, par and tick, dash state, neighbouring hazards, and the safest next step. Costs 5 score, capped at 24 per run, and is recorded so restoring a save cannot refund it |
+| `score` / `status` | Run, score, grade, lives, deaths/aborts/hints and their costs                              |
+| `help` / `commands` | Every command and its exact form                                                        |
+| `wipe confirm`   | The only full erase: fresh Run 1, seed preserved. Bare `wipe` only warns and erases nothing. After game over, `retry`/`reset` instead starts a fresh same-seed run at the same run number |
+
+## Goal, Scoring & Grades
+
+- **Win:** clear all 12 rooms. **Lose:** 30 deaths in one run (the view counts lives
+  down; movement and `room` are then refused with an explanation until you rematch,
+  retry/reset, study the overlay, or wipe).
+- **Score:** 100 per cleared room, +50 if your best clear of that room is at or under
+  par; minus the death penalty per death (10 on Run 1, +10 per rematch run), 5 per
+  aborted attempt, and 5 per hint. The score floors at 0. Re-clearing a room can only
+  improve its best time—it cannot farm points.
+- **Grade:** S = all 12 cleared flawlessly (no deaths, aborts, or hints), A = all 12
+  cleared, then B/C/D by rooms cleared (8+/4+/1+).
 
 ### Simultaneous Multi-Replay Overlay Playback
 
@@ -42,6 +78,11 @@ as synchronized ghosts directly inside the game or exported as ID-graph JSON for
 | `scrub <tick>`                             | Jump playhead directly to `<tick>` clamped to `[0, duration]`          |
 | `filter <all\|last25\|winners\|failures>`  | Filter displayed ghosts and failure markers                            |
 | `loop <on\|off>`                           | Toggle looping playback when reaching timeline duration                |
+| `tick`                                     | Advance a playing overlay by one step (explains itself when off/paused) |
+
+Overlay commands report empty timelines, already-playing/paused state, and any
+clamping of `step`/`scrub` to the timeline range; invalid speeds, filters, and loop
+modes echo the bad value and leave the setting unchanged.
 
 In `roc-stdio`, enter `records` to print the current JSON export payload.
 
@@ -74,16 +115,24 @@ Overlay glyphs: `G` active ghost, `W` waiting ghost, `C` cleared ghost, `X` fail
 9. **Laser Lattice** (par 20) — Syncopated 4-laser corridor with safe pockets
 10. **Saw Canyon** (par 22) — Paired canyon saws & bounce escapes
 11. **Spire Ascent** (par 26) — Multi-hazard vertical climb
-12. **Apex Echo** (par 28) — Full gauntlet combining every hazard
+12. **Apex Echo** (par 14) — Full gauntlet combining every hazard
 
 ## ID-Graph Export (`records`)
 
 `Game.program.records` emits compact JSON containing:
 
-- `app_id`, `room`, `roomName`, `par`, `attempts`, `deaths`, `clearedRooms`, `clearedCount`, `totalRooms`
+- `app_id`, `room`, `roomName`, `par`, `attempts`, `deaths`, `run`, `livesLeft`, `maxDeaths`, `aborts`, `hintsUsed`, `clearedRooms`, `clearedCount`, `totalRooms`, `score`
 - Overlay controller state: `overlayFilter`, `overlaySpeedX100`, `overlayTick`, `overlayPlaying`, `overlayLoop`
 - `overlay`: canonical `id.replay-overlay/v1` JSON from `Overlay.encode_json`, directly consumable by `pkgs/id-explorer/player/replay-overlay.mjs`
 - `app_result`: standard `completion` record with `app_id`, `result_kind`, `players`, `score`, `outcome`, and `summary`
+
+## Snapshot / Restore
+
+Snapshots are a deterministic replay tape: `ES2|<seed>|<run>|<canonical commands>`.
+Legacy `ES1|<seed>|<commands>` saves still restore (run defaults to 1), including a
+legacy tape with more than 30 deaths, which now ends at game over mid-tape instead of
+being rejected. Every previously recorded command still records the same canonical
+token, so old tapes replay to the same history; tampered tapes are rejected.
 
 ## Verification
 
@@ -96,11 +145,12 @@ roc test game/main.roc
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` and `game/Game.roc`:
+Declared in `app.toml` (`id = "echo-spire"`, `version = "0.1.0"`, `primary_genre = "precision-platformer"`, `genres = ["precision-platformer", "arcade", "replay-overlay"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
-- **Route:** `/echo-spire`
+- **Web interface:** `mode = "adapter"`, `route = "/echo-spire"`, `wasm_bundle = "web/echo-spire-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Web WASM bundle:** `web/echo-spire-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` and 30 inline `expect` checks in `game/Game.roc`)
 - **Build script:** `web/build.sh`
+
+Arrows (`^<v>`) move, `hint` (5 score, cap 24/run) reports exit direction/distance, par, dash state, neighbouring hazards and the safest next step, and the view shows run/score/grade/lives, `GOAL:` and `DANGER:` lines, a next-tick danger warning, and the verbatim `Buttons: [up] [left] [down] [right] [dash] [wait] [hint] [retry] [next] [overlay] [help]` row (labels work exactly as typed, case-insensitively, in the text box and `~` terminal alike). The inline `expect` checks play a full 12-room win and a 30-death loss to completion, plus the button, rejection-feedback, hint/abort-stakes, reset-vs-wipe, and legacy-save behaviours above.

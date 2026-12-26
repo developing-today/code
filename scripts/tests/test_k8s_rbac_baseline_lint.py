@@ -15,9 +15,7 @@ class RbacBaselineLintTests(unittest.TestCase):
             "kind": kind,
             "metadata": metadata,
             "roleRef": {"kind": "ClusterRole", "name": role},
-            "subjects": [
-                {"kind": "ServiceAccount", "name": "app", "namespace": "app"}
-            ],
+            "subjects": [{"kind": "ServiceAccount", "name": "app", "namespace": "app"}],
         }
 
     def test_cluster_admin_is_flagged(self):
@@ -31,7 +29,9 @@ class RbacBaselineLintTests(unittest.TestCase):
                 self.assertEqual(len(lint.validate_manifests([self.binding(role)])), 1)
 
     def test_justification_suppresses_edit_but_not_cluster_admin(self):
-        annotations = {lint.JUSTIFICATION_ANNOTATION: "controller watches all namespaces"}
+        annotations = {
+            lint.JUSTIFICATION_ANNOTATION: "controller watches all namespaces"
+        }
         self.assertEqual(
             lint.validate_manifests([self.binding("edit", annotations=annotations)]),
             [],

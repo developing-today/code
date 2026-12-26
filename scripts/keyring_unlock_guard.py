@@ -41,14 +41,19 @@ def evaluate(state):
 
 
 def _self_check():
-    ok = {"collection_locked": False,
-          "daemon_restarted_out_of_session": True,
-          "cached_password_available": True, "auto_unlock_wired": True,
-          "password_stash_wired": True,
-          "plaintext_password_on_disk": False, "consumer_error": None}
+    ok = {
+        "collection_locked": False,
+        "daemon_restarted_out_of_session": True,
+        "cached_password_available": True,
+        "auto_unlock_wired": True,
+        "password_stash_wired": True,
+        "plaintext_password_on_disk": False,
+        "consumer_error": None,
+    }
     assert evaluate(ok) == []
     assert "plaintext-password-on-disk" in evaluate(
-        {**ok, "plaintext_password_on_disk": True})
+        {**ok, "plaintext_password_on_disk": True}
+    )
     print("keyring_unlock_guard self-check ok")
 
 

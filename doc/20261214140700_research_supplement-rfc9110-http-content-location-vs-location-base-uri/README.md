@@ -35,3 +35,5 @@ This supplement synthesizes [RFC 9110: HTTP Semantics, Section 8.7 (`Content-Loc
 
 - [RFC 9110: HTTP Semantics (Section 8.7 `Content-Location` & Section 10.2.2 `Location`)](https://datatracker.ietf.org/doc/html/rfc9110)
 - [HTTP `QUERY` Method (`draft-ietf-httpbis-safe-method-w-body-05`)](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-safe-method-w-body-05)
+  - **`Content-Location`** supplies a direct URI for the _representation enclosed in the response payload_ (for example, a specific negotiated variant or a direct URI where the returned result can be fetched via `GET`).
+- **Concrete contrast in HTTP `QUERY` responses**: A successful `QUERY` response can include `Content-Location` pointing to a resource representing the _results_ of the query operation, whereas `Location` points to a resource representing the _query operation itself_ so a client can `GET` it later to repeat the query without resending parameters.

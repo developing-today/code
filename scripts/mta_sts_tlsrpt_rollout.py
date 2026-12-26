@@ -9,13 +9,14 @@ mode: enforce.  Every policy edit must rotate the DNS TXT `id`
 seen).  Opting out is mode: none with a rotated id -- deleting the
 TXT record is not an opt-out, it just strands cached policies.
 """
+
 from __future__ import annotations
 
 import re
 
 MODES = ("testing", "enforce", "none")
-MAX_AGE_MIN = 86400          # RFC 8461: at least a day to be useful
-MAX_AGE_MAX = 31557600       # RFC 8461 ceiling (one year)
+MAX_AGE_MIN = 86400  # RFC 8461: at least a day to be useful
+MAX_AGE_MAX = 31557600  # RFC 8461 ceiling (one year)
 ENFORCE_MAX_AGE_MIN = 604800  # a week before enforce is credible
 ID_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")
 
@@ -101,9 +102,17 @@ def audit(mta_sts_txt, tlsrpt_txt, policy_text):
     return findings
 
 
-def promotion_gate(current_mode, target_mode, *, tlsrpt_present,
-                   testing_days, failure_rate, policy_changed,
-                   old_id, new_id):
+def promotion_gate(
+    current_mode,
+    target_mode,
+    *,
+    tlsrpt_present,
+    testing_days,
+    failure_rate,
+    policy_changed,
+    old_id,
+    new_id,
+):
     """Whether a mode transition may proceed; returns findings
     (empty = allowed).  Covers testing->enforce promotion and the
     mode: none opt-out."""
@@ -130,18 +139,37 @@ def promotion_gate(current_mode, target_mode, *, tlsrpt_present,
 
 
 def _self_check():
-    assert audit("v=STSv1; id=2026122401",
-                 "v=TLSRPTv1; rua=mailto:tlsrpt@example.com",
-                 "version: STSv1\nmode: testing\n"
-                 "mx: mail.example.com\nmax_age: 86400\n") == []
-    assert promotion_gate(
-        "testing", "enforce", tlsrpt_present=True, testing_days=14,
-        failure_rate=0.0, policy_changed=True,
-        old_id="2026120101", new_id="2026122401") == []
+    assert (
+        audit(
+            "v=STSv1; id=2026122401",
+            "v=TLSRPTv1; rua=mailto:tlsrpt@example.com",
+            "version: STSv1\nmode: testing\nmx: mail.example.com\nmax_age: 86400\n",
+        )
+        == []
+    )
+    assert (
+        promotion_gate(
+            "testing",
+            "enforce",
+            tlsrpt_present=True,
+            testing_days=14,
+            failure_rate=0.0,
+            policy_changed=True,
+            old_id="2026120101",
+            new_id="2026122401",
+        )
+        == []
+    )
     got = promotion_gate(
-        "testing", "enforce", tlsrpt_present=False, testing_days=1,
-        failure_rate=0.5, policy_changed=True,
-        old_id="same", new_id="same")
+        "testing",
+        "enforce",
+        tlsrpt_present=False,
+        testing_days=1,
+        failure_rate=0.5,
+        policy_changed=True,
+        old_id="same",
+        new_id="same",
+    )
     assert "mta-sts-id-not-rotated" in got, got
     print("mta_sts_tlsrpt_rollout self-check ok")
 

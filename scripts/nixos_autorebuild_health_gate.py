@@ -5,6 +5,7 @@ Auto-rebuild may activate only when health gates pass: disk headroom,
 no active user session disruption, previous generation retained for
 rollback, and a failed gate defers (never forces) activation.
 """
+
 from __future__ import annotations
 
 MIN_FREE_GB = 20
@@ -35,8 +36,11 @@ def check_activation(state: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"disk_free_gb": 100, "previous_generation_retained": True,
-            "build_succeeded": True}
+    good = {
+        "disk_free_gb": 100,
+        "previous_generation_retained": True,
+        "build_succeeded": True,
+    }
     assert check_activation(good) == [], check_activation(good)
     print("nixos_autorebuild_health_gate self-check ok")
 

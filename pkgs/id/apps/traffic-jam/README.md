@@ -19,33 +19,54 @@ episode `seed mod 8 + 1`; `episode <k>` switches at any time and
 par-length solution for every lot, and the browser test checks each par
 with an independent breadth-first solver.
 
+Each attempt has a fuel budget of slides (par plus slack, tightened by
+two on every loop past Gridlock, never below par + 2): spending the last
+fuel without clearing loses the attempt (grade F), and `restart`/`next`
+retries the same lot keeping loop, banked score and best scores. Clearing
+scores 500 + 50/par + 250/loop, minus 25 per over-par move and 50 per
+hint, graded S (par, no hints) through C; `next` after a clear banks the
+score and advances, looping to a tighter, richer rematch after episode 8.
+`next` is locked mid-attempt. Hints charge every time and the debt
+survives `restart`; `undo` refunds neither fuel nor hint debt.
+
 ## Controls
 
 | Surface     | Action                                                                                            |
 | ----------- | ------------------------------------------------------------------------------------------------- |
 | stdio, text | `<car><u                                                                                          | d   | l   | r>[cells]`, such as `Bl2`or`xr4`; also `b left 2`or`c up` (one cell) |
 | stdio, text | `select <car>` marks a vehicle; `undo` takes back the last move; `restart` lays the lot out again |
-| stdio, text | `episode <1-8>` switches lot; `new <seed>` starts over                                            |
+| stdio, text | `episode <1-8>` switches lot; `new <seed>` starts over; `hint` (-50), `next`, `help`              |
 | web, world  | Click a vehicle to select it, then click an empty cell in line with it to slide it there.         |
 
-Pointer `x` is the column and `y` the row. A slide that crosses the
-vehicle's axis, runs into another vehicle or leaves the lot, an unknown
-vehicle, nothing to undo, or a move after the lot is cleared leaves the
-state unchanged. The view draws the lot with `.` for empty cells and a
-letter per vehicle, marks the gate with `=> EXIT`, and shows the move
-count, par and the best for each episode.
+Pointer `x` is the column and `y` the row. Words work in any case, with
+or without brackets (`[Hint]`, `HINT`, `hint` are one command; `Bleft`
+and `b left 2` both slide), and the view declares a state-aware
+`Buttons: [Hint] [Undo] [Restart] [Next] [Help]` row (only
+`[Next] [Restart] [Help]` after a win or loss) for the default-controls
+deck. A slide that crosses the vehicle's axis, runs into another vehicle
+or leaves the lot, an unknown vehicle, nothing to undo, or a move after
+the lot is cleared or lost spends no move or fuel and explains itself in
+a notice. The view draws the lot with `.` for empty cells and a letter
+per vehicle, marks the gate with `=> EXIT`, and shows a GOAL line, move
+count, par, fuel (with a DANGER line at three or less), hints, score,
+banked score, loop and the best for each episode.
 
 ## State
 
 `snapshot` encodes a JSON object (`version: 1`) holding the seed and the
 history of every slide, selection, undo, restart and episode change, each
 in its canonical form (a slide is always recorded as `Bl2`), alongside
-`episode`, `moves`, `cars`, and `won` as replay checks; `restore` replays
-it from the seed and restores a fresh seed-zero game (`init(0)`) if any
-command does not apply, is not canonical, or the board disagrees. `records`
-shows the whole lot, each vehicle's position, length and axis, the
-selection, par, the counters and the best scores; Traffic Jam has no hidden
-information.
+`episode`, `rows`, `moves` and `won` as replay checks, plus additive
+arcade fields (`lost`, `fuel`, `hints`, `loop`, `banked`, `notice`).
+`restore` replays it from the seed and restores a fresh seed-zero game
+(`init(0)`) if any command does not apply, is not canonical, or a field
+disagrees, so fuel and banked score cannot be forged. Legacy snapshots
+without the arcade fields still restore: they replay without fuel
+enforcement (a mid-play `next` or an over-budget wander included) and
+are handed at least one fuel. `records` shows the whole lot, each
+vehicle's position, length and axis, the selection, par, fuel, hints,
+loop, banked score, grade letter, notice and the best scores; Traffic
+Jam has no hidden information.
 
 ## Platforms and capabilities
 
@@ -62,7 +83,7 @@ Declared in `app.toml`:
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-jam/game/main.roc   # 30 expect checks in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-jam/game/main.roc   # 40 expect checks in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/program/build.sh   # builds program/traffic-jam.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/web/build.sh       # builds web/traffic-jam-web.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/stdio/build.sh     # builds stdio/traffic-jam-stdio

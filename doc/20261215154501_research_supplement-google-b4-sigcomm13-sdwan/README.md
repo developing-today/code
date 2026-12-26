@@ -27,3 +27,4 @@ Google operates two separate wide-area networks: an external user-facing peering
   - Keep a minimal, self-stabilizing baseline routing or state-recovery plane independent of the global optimizer.
   - Model hardware table budgets (ECMP group sizes, quantization granularity) explicitly in optimization invariants rather than assuming continuous real-valued weights.
   - Bound blast radius with site-local control clusters (NCS/OFC) beneath the global TE plane.
+- **Primary Reference**: Jain et al., _B4: Experience with a Globally-Deployed Software Defined WAN_, ACM SIGCOMM 2013, pp. 3-14 (`https://conferences.sigcomm.org/sigcomm/2013/papers/sigcomm/p3.pdf`).

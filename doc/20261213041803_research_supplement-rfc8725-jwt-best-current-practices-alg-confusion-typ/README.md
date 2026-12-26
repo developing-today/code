@@ -46,3 +46,9 @@ Because JWTs carry an attacker-controlled `alg` header parameter to enable crypt
 - [RFC 8725: JSON Web Token Best Current Practices](https://www.rfc-editor.org/info/rfc8725/)
 - [IETF draft-ietf-oauth-rfc8725bis-10](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-rfc8725bis-10)
 - [OWASP JSON Web Token Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Signature bypass via `"alg": "none"` | Verifier trusts header `alg` without allowlist | Reject `"alg": "none"` by default; require explicit caller algorithm allowlist |
+  | Forged `HS256` tokens using issuer's RSA public key | Verifier passes public key bytes into HMAC when header says `HS256` | Bind every JWK / `kid` to a single algorithm and enforce key-type + `alg` match |
+  | Private key recovery on ECDSA signing | Biased or repeated random `k` nonce during signing | Use RFC 6979 deterministic ECDSA (or EdDSA) for JWT issuance |
+  | Partial validation of nested JWE/JWS tokens | Verifier decrypts outer JWE and skips inner JWS signature check | Enforce full validation of every cryptographic layer and explicit JWS vs JWE policy |

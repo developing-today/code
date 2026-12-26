@@ -7,6 +7,7 @@ serve. No tier renders invented data to fill a gap (#14065 rule): every
 surface shows its data-plane freshness, stale data is named stale, and
 a surface with unknown freshness does not serve as if current.
 """
+
 from __future__ import annotations
 
 SURFACES = ("alerts", "notifications", "dns", "comments")
@@ -36,8 +37,13 @@ def check_surface(surface: dict) -> list[str]:
     return findings
 
 
-def check_wave(surfaces: list[dict], *, write_amp_checked: bool,
-               push_s4_landed: bool, preferences_redirect_live: bool) -> list[str]:
+def check_wave(
+    surfaces: list[dict],
+    *,
+    write_amp_checked: bool,
+    push_s4_landed: bool,
+    preferences_redirect_live: bool,
+) -> list[str]:
     findings: list[str] = []
     seen = {s.get("name") for s in surfaces}
     for name in SURFACES:
@@ -55,16 +61,28 @@ def check_wave(surfaces: list[dict], *, write_amp_checked: bool,
 
 
 def _good(name: str) -> dict:
-    return {"name": name, "data_plane": "fleet-platform-turso",
-            "freshness_age_seconds": 60, "stale_banner": False,
-            "invents_data_on_gap": False, "moved": "read path",
-            "stayed": "ledger writes", "deploy_rollback": "version flip"}
+    return {
+        "name": name,
+        "data_plane": "fleet-platform-turso",
+        "freshness_age_seconds": 60,
+        "stale_banner": False,
+        "invents_data_on_gap": False,
+        "moved": "read path",
+        "stayed": "ledger writes",
+        "deploy_rollback": "version flip",
+    }
 
 
 def main() -> int:
-    assert check_wave([_good(n) for n in SURFACES],
-                      write_amp_checked=True, push_s4_landed=False,
-                      preferences_redirect_live=False) == []
+    assert (
+        check_wave(
+            [_good(n) for n in SURFACES],
+            write_amp_checked=True,
+            push_s4_landed=False,
+            preferences_redirect_live=False,
+        )
+        == []
+    )
     print("ledger_surface_freshness_guard self-check ok")
     return 0
 

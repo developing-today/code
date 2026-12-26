@@ -11,6 +11,7 @@ the originating path suspends path-bound passkeys (standalone
 ones survive).  Pure decision core; WebAuthn ceremony wiring
 stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -20,14 +21,14 @@ from dataclasses import dataclass, field
 class Passkey:
     credential_id: str
     account: str
-    origin_path: str          # provider path that registered it
+    origin_path: str  # provider path that registered it
     standalone: bool = False  # explicit opt-in
     revoked: bool = False
 
 
 @dataclass
 class Registry:
-    keys: dict = field(default_factory=dict)      # credential_id -> Passkey
+    keys: dict = field(default_factory=dict)  # credential_id -> Passkey
     audit: list = field(default_factory=list)
     revoked_paths: set = field(default_factory=set)  # (account, path)
 
@@ -41,15 +42,22 @@ def register(reg: Registry, key: Passkey, *, now: int) -> Passkey:
     if existing is not None and not existing.revoked:
         raise ValueError("credential already registered")
     reg.keys[key.credential_id] = key
-    reg.audit.append({"at": now, "change": "register",
-                      "credential": key.credential_id,
-                      "account": key.account, "path": key.origin_path,
-                      "standalone": key.standalone})
+    reg.audit.append(
+        {
+            "at": now,
+            "change": "register",
+            "credential": key.credential_id,
+            "account": key.account,
+            "path": key.origin_path,
+            "standalone": key.standalone,
+        }
+    )
     return key
 
 
-def may_authenticate(reg: Registry, credential_id: str, *,
-                     account: str, path: str) -> tuple:
+def may_authenticate(
+    reg: Registry, credential_id: str, *, account: str, path: str
+) -> tuple:
     key = reg.keys.get(credential_id)
     if key is None:
         return False, "unknown credential"
@@ -66,21 +74,29 @@ def may_authenticate(reg: Registry, credential_id: str, *,
     return True, "origin path match"
 
 
-def set_standalone(reg: Registry, credential_id: str, *,
-                   account: str, standalone: bool, now: int) -> Passkey:
+def set_standalone(
+    reg: Registry, credential_id: str, *, account: str, standalone: bool, now: int
+) -> Passkey:
     key = reg.keys.get(credential_id)
     if key is None or key.account != account or key.revoked:
         raise ValueError("no such live credential for account")
     key.standalone = standalone
-    reg.audit.append({"at": now, "change": "standalone" if standalone else "path-bound",
-                      "credential": credential_id, "account": account})
+    reg.audit.append(
+        {
+            "at": now,
+            "change": "standalone" if standalone else "path-bound",
+            "credential": credential_id,
+            "account": account,
+        }
+    )
     return key
 
 
 def revoke_path(reg: Registry, *, account: str, path: str, now: int) -> None:
     reg.revoked_paths.add((account, path))
-    reg.audit.append({"at": now, "change": "revoke-path",
-                      "account": account, "path": path})
+    reg.audit.append(
+        {"at": now, "change": "revoke-path", "account": account, "path": path}
+    )
 
 
 def _self_check() -> None:

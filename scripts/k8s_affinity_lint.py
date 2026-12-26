@@ -57,9 +57,7 @@ def _check_expression(expr, allowed, where, findings):
     operator = expr.get("operator")
     values = expr.get("values")
     if not valid_label_key(key):
-        findings.append(
-            "{}: key {!r} is not a valid label key".format(where, key)
-        )
+        findings.append("{}: key {!r} is not a valid label key".format(where, key))
     if operator not in allowed:
         findings.append(
             "{}: operator {!r} is not one of {}".format(
@@ -70,8 +68,9 @@ def _check_expression(expr, allowed, where, findings):
     if operator in ("In", "NotIn"):
         if not values:
             findings.append(
-                "{}: operator {} requires a non-empty values "
-                "list".format(where, operator)
+                "{}: operator {} requires a non-empty values list".format(
+                    where, operator
+                )
             )
     elif operator in ("Exists", "DoesNotExist"):
         if values:
@@ -82,17 +81,16 @@ def _check_expression(expr, allowed, where, findings):
     elif operator in ("Gt", "Lt"):
         if not values or len(values) != 1:
             findings.append(
-                "{}: operator {} requires exactly one value".format(
-                    where, operator
-                )
+                "{}: operator {} requires exactly one value".format(where, operator)
             )
         else:
             try:
                 int(str(values[0]), 10)
             except ValueError:
                 findings.append(
-                    "{}: operator {} value {!r} is not an "
-                    "integer".format(where, operator, values[0])
+                    "{}: operator {} value {!r} is not an integer".format(
+                        where, operator, values[0]
+                    )
                 )
 
 
@@ -100,8 +98,9 @@ def _check_weight(term, where, findings):
     weight = term.get("weight")
     if not isinstance(weight, int) or not 1 <= weight <= 100:
         findings.append(
-            "{}: preferred term weight {!r} must be an integer in "
-            "1..100".format(where, weight)
+            "{}: preferred term weight {!r} must be an integer in 1..100".format(
+                where, weight
+            )
         )
 
 
@@ -111,18 +110,14 @@ def _check_node_affinity(affinity, findings):
     if required:
         terms = required.get("nodeSelectorTerms")
         if not terms:
-            findings.append(
-                "nodeAffinity required block has no nodeSelectorTerms"
-            )
+            findings.append("nodeAffinity required block has no nodeSelectorTerms")
         for idx, term in enumerate(terms or []):
             where = "nodeAffinity required term {}".format(idx)
             for expr in term.get("matchExpressions") or []:
                 _check_expression(expr, _NODE_OPERATORS, where, findings)
             for expr in term.get("matchFields") or []:
                 _check_expression(expr, _FIELD_OPERATORS, where, findings)
-    preferred = node.get(
-        "preferredDuringSchedulingIgnoredDuringExecution"
-    ) or []
+    preferred = node.get("preferredDuringSchedulingIgnoredDuringExecution") or []
     for idx, term in enumerate(preferred):
         where = "nodeAffinity preferred term {}".format(idx)
         _check_weight(term, where, findings)
@@ -156,13 +151,12 @@ def _check_pod_term(term, where, findings):
         for key in keys:
             if not valid_label_key(key):
                 findings.append(
-                    "{}: {} entry {!r} is not a valid label "
-                    "key".format(where, label, key)
+                    "{}: {} entry {!r} is not a valid label key".format(
+                        where, label, key
+                    )
                 )
             if key in seen:
-                findings.append(
-                    "{}: {} repeats {!r}".format(where, label, key)
-                )
+                findings.append("{}: {} repeats {!r}".format(where, label, key))
             seen.add(key)
     overlap = set(match_keys) & set(mismatch_keys)
     if overlap:
@@ -171,35 +165,23 @@ def _check_pod_term(term, where, findings):
             "mismatchLabelKeys; a key cannot be required to match "
             "and to differ".format(where, sorted(overlap))
         )
-    pinned = (
-        (term.get("labelSelector") or {}).get("matchLabels") or {}
-    )
+    pinned = (term.get("labelSelector") or {}).get("matchLabels") or {}
     for key in match_keys:
         if key in pinned:
             findings.append(
                 "{}: matchLabelKeys entry {!r} is also pinned in "
                 "labelSelector.matchLabels; its value must come "
-                "from the incoming Pod, not a fixed pin".format(
-                    where, key
-                )
+                "from the incoming Pod, not a fixed pin".format(where, key)
             )
 
 
 def _check_pod_affinity(affinity, findings):
     for kind in ("podAffinity", "podAntiAffinity"):
         block = affinity.get(kind) or {}
-        required = (
-            block.get("requiredDuringSchedulingIgnoredDuringExecution")
-            or []
-        )
+        required = block.get("requiredDuringSchedulingIgnoredDuringExecution") or []
         for idx, term in enumerate(required):
-            _check_pod_term(
-                term, "{} required term {}".format(kind, idx), findings
-            )
-        preferred = (
-            block.get("preferredDuringSchedulingIgnoredDuringExecution")
-            or []
-        )
+            _check_pod_term(term, "{} required term {}".format(kind, idx), findings)
+        preferred = block.get("preferredDuringSchedulingIgnoredDuringExecution") or []
         for idx, term in enumerate(preferred):
             where = "{} preferred term {}".format(kind, idx)
             _check_weight(term, where, findings)
@@ -245,9 +227,7 @@ def _self_check():
                     "requiredDuringSchedulingIgnoredDuringExecution": [
                         {
                             "topologyKey": "kubernetes.io/hostname",
-                            "labelSelector": {
-                                "matchLabels": {"app": "web"}
-                            },
+                            "labelSelector": {"matchLabels": {"app": "web"}},
                             "matchLabelKeys": ["version"],
                         }
                     ]

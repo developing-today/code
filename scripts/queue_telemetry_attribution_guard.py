@@ -35,11 +35,11 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {f"{p}_{f}": f"{f}-x" for p in ("claim", "complete")
-            for f in FIELDS}
+    base = {f"{p}_{f}": f"{f}-x" for p in ("claim", "complete") for f in FIELDS}
     assert evaluate(base) == []
     assert "provider-attribution-mismatch" in evaluate(
-        {**base, "complete_provider": "other"})
+        {**base, "complete_provider": "other"}
+    )
     print("queue_telemetry_attribution_guard self-check ok")
 
 

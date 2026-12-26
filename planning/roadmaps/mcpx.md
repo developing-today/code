@@ -6,9 +6,9 @@ This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` delet
 
 ## Now
 
-| Title                             | Status      | Intent                                                               | Links                  |
-| --------------------------------- | ----------- | -------------------------------------------------------------------- | ---------------------- |
-| One gateway, at parity everywhere | in-progress | The same servers and tools answer whichever client asks.             | #8993, #26822          |
+| Title                             | Status      | Intent                                                   | Links         |
+| --------------------------------- | ----------- | -------------------------------------------------------- | ------------- |
+| One gateway, at parity everywhere | in-progress | The same servers and tools answer whichever client asks. | #8993, #26822 |
 
 ## Next
 

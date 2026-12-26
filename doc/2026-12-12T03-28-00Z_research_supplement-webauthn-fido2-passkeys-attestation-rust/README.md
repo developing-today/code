@@ -54,3 +54,7 @@ Primary references:
 3. **Require Multi-Credential Recovery**: Allow users to register at least two passkeys
    (e.g., platform passkey + backup hardware key) and support explicit credential
    revocation per device.
+   | Crate | Role | Core API / Modules | Standards Coverage |
+   | --- | --- | --- | --- |
+   | **`webauthn-rs`** | Server-side Relying Party (RP) | `WebauthnBuilder::new(rp_id, &rp_origin).build()`, `start_passkey_registration` / `finish_passkey_registration`, `start_passkey_authentication` / `finish_passkey_authentication` | WebAuthn passkeys combining inbuilt user verification (PIN/biometrics) with hardware cryptographic authenticators |
+   | **`passkey`** (`passkey-rs`) | Client & Authenticator implementation | `passkey-client`, `passkey-authenticator`, `passkey-transports`, `passkey-types`, `public-suffix` | WebAuthn Level 3 and CTAP2 client/authenticator flows |

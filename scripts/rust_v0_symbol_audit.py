@@ -18,8 +18,14 @@ import sys
 # v0: _R[<decimal-number>]<path> ; a crate root is C<disambiguator><ident>
 _V0_CRATE = re.compile(r"C([A-Za-z0-9]+)_([0-9]+)([A-Za-z_][A-Za-z0-9_]*)")
 _LEGACY = re.compile(r"^_ZN[0-9]")
-_DEMANGLERS_WITH_V0 = ("rustc-demangle", "rustfilt", "addr2line",
-                       "llvm-symbolizer", "gimli", "symbolic")
+_DEMANGLERS_WITH_V0 = (
+    "rustc-demangle",
+    "rustfilt",
+    "addr2line",
+    "llvm-symbolizer",
+    "gimli",
+    "symbolic",
+)
 
 
 def classify(symbol):
@@ -59,37 +65,48 @@ def audit_config(text):
     mentions_legacy = "_ZN" in text
     mentions_v0 = "_R" in text or "v0" in text.lower()
     if mentions_legacy and not mentions_v0:
-        findings.append({
-            "code": "legacy-only-pattern",
-            "detail": "pattern matches _ZN legacy symbols but not _R v0; "
-                      "v0 frames will be dropped or ungrouped"})
+        findings.append(
+            {
+                "code": "legacy-only-pattern",
+                "detail": "pattern matches _ZN legacy symbols but not _R v0; "
+                "v0 frames will be dropped or ungrouped",
+            }
+        )
     for tool in ("c++filt", "nm --demangle", "objdump --demangle"):
-        if tool in text and not any(d in text
-                                    for d in _DEMANGLERS_WITH_V0):
-            findings.append({
-                "code": "demangler-without-v0",
-                "detail": f"{tool} does not demangle Rust v0; add "
-                          "rustfilt/rustc-demangle to the pipeline"})
-    if re.search(r"strip.*disambiguator|disambiguator.*strip", text,
-                 re.IGNORECASE):
-        findings.append({
-            "code": "disambiguator-stripped",
-            "detail": "stripping the v0 crate disambiguator merges "
-                      "same-named crates in profiles"})
+        if tool in text and not any(d in text for d in _DEMANGLERS_WITH_V0):
+            findings.append(
+                {
+                    "code": "demangler-without-v0",
+                    "detail": f"{tool} does not demangle Rust v0; add "
+                    "rustfilt/rustc-demangle to the pipeline",
+                }
+            )
+    if re.search(r"strip.*disambiguator|disambiguator.*strip", text, re.IGNORECASE):
+        findings.append(
+            {
+                "code": "disambiguator-stripped",
+                "detail": "stripping the v0 crate disambiguator merges "
+                "same-named crates in profiles",
+            }
+        )
     return {"valid": not findings, "findings": findings}
 
 
 def snapshot_diff(before, after):
     """Compare symbol snapshots by class; a v0 share jump is expected
     after a rustc upgrade, a legacy-only remainder is the audit list."""
+
     def counts(symbols):
         out = {"v0": 0, "legacy": 0, "other": 0}
         for sym in symbols:
             out[classify(sym)] += 1
         return out
-    return {"before": counts(before), "after": counts(after),
-            "legacy_remaining": [s for s in after
-                                 if classify(s) == "legacy"]}
+
+    return {
+        "before": counts(before),
+        "after": counts(after),
+        "legacy_remaining": [s for s in after if classify(s) == "legacy"],
+    }
 
 
 def self_check():

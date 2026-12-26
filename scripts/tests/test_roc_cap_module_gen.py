@@ -6,8 +6,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import roc_cap_module_gen as gen
 
 ENTRIES = [
-    {"name": "net.connect", "purity": "L5", "optional": True,
-     "refusal": "queue offline"},
+    {
+        "name": "net.connect",
+        "purity": "L5",
+        "optional": True,
+        "refusal": "queue offline",
+    },
     {"name": "clock.now", "purity": "L2"},
 ]
 
@@ -24,8 +28,7 @@ class RocCapGenTest(unittest.TestCase):
 
     def test_optional_without_refusal_refused(self):
         with self.assertRaises(ValueError):
-            gen.generate([{"name": "net.connect", "purity": "L5",
-                           "optional": True}])
+            gen.generate([{"name": "net.connect", "purity": "L5", "optional": True}])
 
     def test_duplicate_refused(self):
         with self.assertRaises(ValueError):

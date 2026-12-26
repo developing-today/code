@@ -12,10 +12,18 @@ charter are flagged rather than silently re-owned. The census itself
 
 import re
 
-CLASSIFICATIONS = frozenset({
-    "verified_existing", "partially_implemented", "open_implementation",
-    "design_only", "research", "superseded", "blocked", "unverified",
-})
+CLASSIFICATIONS = frozenset(
+    {
+        "verified_existing",
+        "partially_implemented",
+        "open_implementation",
+        "design_only",
+        "research",
+        "superseded",
+        "blocked",
+        "unverified",
+    }
+)
 COVERED = frozenset({"verified_existing"})
 _PIN = re.compile(r"^[0-9a-f]{40}$")
 
@@ -27,36 +35,51 @@ class CrosswalkError(ValueError):
 class Crosswalk:
     def __init__(self, pinned_commit):
         if not _PIN.match(pinned_commit or ""):
-            raise CrosswalkError(
-                "crosswalk must pin the inspected commit (40-hex sha)")
+            raise CrosswalkError("crosswalk must pin the inspected commit (40-hex sha)")
         self.pinned_commit = pinned_commit
         self.entries = {}
 
-    def add(self, req_id, classification, *, source, evidence=None,
-            rationale=None, blocker=None, owner=None, charter_owner=None):
+    def add(
+        self,
+        req_id,
+        classification,
+        *,
+        source,
+        evidence=None,
+        rationale=None,
+        blocker=None,
+        owner=None,
+        charter_owner=None,
+    ):
         if req_id in self.entries:
             raise CrosswalkError(f"duplicate requirement {req_id!r}")
         if classification not in CLASSIFICATIONS:
-            raise CrosswalkError(
-                f"unknown classification {classification!r}")
+            raise CrosswalkError(f"unknown classification {classification!r}")
         if not source:
             raise CrosswalkError("every statement names its source document")
-        if classification in ("verified_existing",
-                              "partially_implemented") and not evidence:
+        if (
+            classification in ("verified_existing", "partially_implemented")
+            and not evidence
+        ):
             raise CrosswalkError(
-                f"{classification} requires evidence linked to "
-                "code/tests/issues")
+                f"{classification} requires evidence linked to code/tests/issues"
+            )
         if classification == "superseded" and not rationale:
             raise CrosswalkError("superseded requires a rationale")
         if classification == "blocked" and not blocker:
             raise CrosswalkError("blocked requires a named blocker")
         entry = {
-            "id": req_id, "classification": classification,
-            "source": source, "evidence": evidence,
-            "rationale": rationale, "blocker": blocker,
-            "owner": owner, "charter_owner": charter_owner,
+            "id": req_id,
+            "classification": classification,
+            "source": source,
+            "evidence": evidence,
+            "rationale": rationale,
+            "blocker": blocker,
+            "owner": owner,
+            "charter_owner": charter_owner,
             "ownership_differs": bool(
-                owner and charter_owner and owner != charter_owner),
+                owner and charter_owner and owner != charter_owner
+            ),
         }
         self.entries[req_id] = entry
         return entry
@@ -70,17 +93,14 @@ class Crosswalk:
     def coverage(self):
         """Covered share; superseded leaves the denominator, unverified
         never counts as covered."""
-        live = [e for e in self.entries.values()
-                if e["classification"] != "superseded"]
+        live = [e for e in self.entries.values() if e["classification"] != "superseded"]
         if not live:
             return 1.0
-        covered = sum(1 for e in live
-                      if e["classification"] in COVERED)
+        covered = sum(1 for e in live if e["classification"] in COVERED)
         return covered / len(live)
 
     def ownership_flags(self):
-        return sorted(e["id"] for e in self.entries.values()
-                      if e["ownership_differs"])
+        return sorted(e["id"] for e in self.entries.values() if e["ownership_differs"])
 
 
 def _self_check():

@@ -3,8 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dns_ede import (diagnostic, outcome_unchanged, parse_ede_option,
-                     sanitize_extra_text)
+from dns_ede import diagnostic, outcome_unchanged, parse_ede_option, sanitize_extra_text
 
 
 def ede(code, text=b""):

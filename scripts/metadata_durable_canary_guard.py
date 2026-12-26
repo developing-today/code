@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Gate for enabling authenticated hosted metadata creation (#16096)."""
+
 from __future__ import annotations
 
 import json
@@ -8,7 +9,9 @@ from typing import Any, Iterable, Mapping
 
 def _canonical(value: Any) -> str | None:
     try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
     except (TypeError, ValueError):
         return None
 

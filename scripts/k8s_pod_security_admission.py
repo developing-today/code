@@ -7,6 +7,7 @@ pinned to the cluster minor version (pod-security.kubernetes.io/<mode>-version
 Containers: numeric non-root UID, RuntimeDefault (or Localhost) seccomp,
 no privilege escalation, drop ALL capabilities (restricted).
 """
+
 import sys
 
 PREFIX = "pod-security.kubernetes.io/"
@@ -21,7 +22,9 @@ def validate_namespace_labels(labels, cluster_minor):
             errors.append(f"{mode} must be {level}, got {got!r}")
         version = labels.get(PREFIX + mode + "-version")
         if version != f"v1.{cluster_minor}":
-            errors.append(f"{mode}-version must pin v1.{cluster_minor}, got {version!r}")
+            errors.append(
+                f"{mode}-version must pin v1.{cluster_minor}, got {version!r}"
+            )
     return errors
 
 
@@ -35,7 +38,9 @@ def validate_container(name, security_context):
         errors.append(f"{name}: runAsUser must be a numeric non-root UID, got {uid!r}")
     seccomp = (sc.get("seccompProfile") or {}).get("type")
     if seccomp not in ("RuntimeDefault", "Localhost"):
-        errors.append(f"{name}: seccompProfile must be RuntimeDefault/Localhost, got {seccomp!r}")
+        errors.append(
+            f"{name}: seccompProfile must be RuntimeDefault/Localhost, got {seccomp!r}"
+        )
     if sc.get("allowPrivilegeEscalation") is not False:
         errors.append(f"{name}: allowPrivilegeEscalation must be false")
     drop = ((sc.get("capabilities") or {}).get("drop")) or []
@@ -46,7 +51,11 @@ def validate_container(name, security_context):
 
 def compliant_labels(cluster_minor):
     labels = {}
-    for mode, level in (("enforce", "baseline"), ("warn", "restricted"), ("audit", "restricted")):
+    for mode, level in (
+        ("enforce", "baseline"),
+        ("warn", "restricted"),
+        ("audit", "restricted"),
+    ):
         labels[PREFIX + mode] = level
         labels[PREFIX + mode + "-version"] = f"v1.{cluster_minor}"
     return labels
@@ -55,9 +64,13 @@ def compliant_labels(cluster_minor):
 def main():
     assert validate_namespace_labels(compliant_labels(32), 32) == []
     assert validate_namespace_labels(compliant_labels(31), 32)
-    good = {"runAsNonRoot": True, "runAsUser": 10001,
-            "seccompProfile": {"type": "RuntimeDefault"},
-            "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+    good = {
+        "runAsNonRoot": True,
+        "runAsUser": 10001,
+        "seccompProfile": {"type": "RuntimeDefault"},
+        "allowPrivilegeEscalation": False,
+        "capabilities": {"drop": ["ALL"]},
+    }
     assert validate_container("app", good) == []
     assert validate_container("app", {})
     print("k8s_pod_security_admission: ok")

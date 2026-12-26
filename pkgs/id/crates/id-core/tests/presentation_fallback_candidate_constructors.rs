@@ -10,7 +10,7 @@ use id_core::presentation_policy::{Glyph, MAX_GLYPH_BYTES, PolicyError};
 fn asset_and_glyph_constructors_preserve_fields() {
     let a: AssetRef = "hero@1".parse().unwrap();
     let f: FilterRef = "tint@1".parse().unwrap();
-    let tags: BTreeSet<String> = ["sys.color.blue".to_owned()].into_iter().collect();
+    let tags: BTreeSet<String> = std::iter::once("sys.color.blue".to_owned()).collect();
 
     let c_asset = FallbackCandidate::asset(a.clone(), tags.clone(), vec![f.clone()]);
     assert_eq!(c_asset.art, RenderedArt::Asset(a));

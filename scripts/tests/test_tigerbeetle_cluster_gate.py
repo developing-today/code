@@ -1,4 +1,5 @@
 """TigerBeetle cluster gate tests (#2292)."""
+
 import importlib.util
 import sys
 import unittest
@@ -15,14 +16,24 @@ SITES = ["a", "b", "c"]
 
 
 def mesh(p95=2.0, hours=24.0):
-    return [mod.Measurement(a, b, 1.0, p95, p95 + 1.0, hours)
-            for a, b in combinations(SITES, 2)]
+    return [
+        mod.Measurement(a, b, 1.0, p95, p95 + 1.0, hours)
+        for a, b in combinations(SITES, 2)
+    ]
 
 
 def replicas():
-    return [mod.Replica(site, provider) for site, provider in
-            [("a", "p1"), ("a", "p1"), ("b", "p2"), ("b", "p2"),
-             ("c", "p3"), ("c", "p3")]]
+    return [
+        mod.Replica(site, provider)
+        for site, provider in [
+            ("a", "p1"),
+            ("a", "p1"),
+            ("b", "p2"),
+            ("b", "p2"),
+            ("c", "p3"),
+            ("c", "p3"),
+        ]
+    ]
 
 
 class TigerBeetleGateTest(unittest.TestCase):
@@ -45,8 +56,9 @@ class TigerBeetleGateTest(unittest.TestCase):
         self.assertEqual(mod.placement_problems(replicas()), [])
         self.assertTrue(mod.placement_problems(replicas()[:5]))
         one_provider = [mod.Replica(r.site, "p1") for r in replicas()]
-        self.assertTrue(any("3 cloud" in p
-                            for p in mod.placement_problems(one_provider)))
+        self.assertTrue(
+            any("3 cloud" in p for p in mod.placement_problems(one_provider))
+        )
 
     def test_hardware_rules_enforced(self):
         bad = replicas()
@@ -56,15 +68,18 @@ class TigerBeetleGateTest(unittest.TestCase):
         self.assertTrue(any("5.6" in p for p in problems))
 
     def test_production_format_gated_rehearsal_not(self):
-        rehearsal = mod.format_gate(SITES, mesh(), replicas(), False, False,
-                                    production=False)
+        rehearsal = mod.format_gate(
+            SITES, mesh(), replicas(), False, False, production=False
+        )
         self.assertTrue(rehearsal["allowed"])
-        production = mod.format_gate(SITES, mesh(), replicas(), False, False,
-                                     production=True)
+        production = mod.format_gate(
+            SITES, mesh(), replicas(), False, False, production=True
+        )
         self.assertFalse(production["allowed"])
         self.assertEqual(len(production["problems"]), 2)
-        cleared = mod.format_gate(SITES, mesh(), replicas(), True, True,
-                                  production=True)
+        cleared = mod.format_gate(
+            SITES, mesh(), replicas(), True, True, production=True
+        )
         self.assertTrue(cleared["allowed"])
 
     def test_replacement_needs_quorum(self):

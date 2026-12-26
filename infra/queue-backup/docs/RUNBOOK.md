@@ -58,8 +58,8 @@ Production D1 backup wiring landed under `infra/fleet-queue-backup/`
    was disabled on 2026-11-27 and superseded by
    `fleet-queue-backup-export-d1.timer` (#14943, D1 `fleet-queue` ->
    backup D1 `fleet-queue-backup`), the weekly class-D reverse leg
-   `fleet-queue-backup-d1-home.timer` (#13458), and the daily cloud
-   workflow `.github/workflows/fleet-queue-backup-d1.yml` (`15 2 * * *`).
+   `fleet-queue-backup-d1-home.timer` (#13458), and the scheduled cloud
+   workflow `.github/workflows/fleet-queue-backup-d1.yml` (`15 2 * * *` and `45 10,16,22 * * *` UTC).
 3. Refer to `infra/fleet-queue-backup/docs/RUNBOOK.md` and
    `doc/fleet-schedule-registry.md` for active restore-drill commands
    and CF-2 (#14942) live-source authority status.

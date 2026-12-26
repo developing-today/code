@@ -76,8 +76,9 @@ class ClaimStore:
     outbox: dict[str, OutboxOp] = field(default_factory=dict)
     versions: dict[str, int] = field(default_factory=dict)
 
-    def claim(self, item: str, holder: str, session_id: str,
-              now: float, ttl: float) -> Lease:
+    def claim(
+        self, item: str, holder: str, session_id: str, now: float, ttl: float
+    ) -> Lease:
         if ttl <= 0:
             raise LeaseError("lease ttl must be positive")
         current = self.leases.get(item)
@@ -85,13 +86,16 @@ class ClaimStore:
             if current.holder == holder and current.session_id == session_id:
                 current.expires_at = now + ttl  # renewal keeps the fence
                 return current
-            raise LeaseError(f"{item} is held by {current.holder} until {current.expires_at}")
+            raise LeaseError(
+                f"{item} is held by {current.holder} until {current.expires_at}"
+            )
         # Fresh claim or takeover after expiry: the fence always advances,
         # so every token issued before this moment is stale forever.
         fence = self.fences.get(item, 0) + 1
         self.fences[item] = fence
-        lease = Lease(item, holder, session_id, _token(item, holder, fence),
-                      fence, now + ttl)
+        lease = Lease(
+            item, holder, session_id, _token(item, holder, fence), fence, now + ttl
+        )
         self.leases[item] = lease
         return lease
 
@@ -109,24 +113,30 @@ class ClaimStore:
         # Releasing with a stale token is a no-op, never an eviction of
         # the newer holder.
 
-    def commit_with_outbox(self, lease: Lease, now: float, kind: str,
-                           payload: dict) -> OutboxOp:
+    def commit_with_outbox(
+        self, lease: Lease, now: float, kind: str, payload: dict
+    ) -> OutboxOp:
         """Atomically (locally) bump the item version and record intent."""
         self.authorize(lease, now)
         version = self.versions.get(lease.item, 0) + 1
         self.versions[lease.item] = version
         digest = hashlib.sha256(
-            json.dumps([lease.item, kind, payload, version],
-                       sort_keys=True).encode()).hexdigest()[:24]
-        op = OutboxOp(op_id=f"op-{digest}", kind=kind, payload=dict(payload),
-                      expected_version=version)
+            json.dumps([lease.item, kind, payload, version], sort_keys=True).encode()
+        ).hexdigest()[:24]
+        op = OutboxOp(
+            op_id=f"op-{digest}",
+            kind=kind,
+            payload=dict(payload),
+            expected_version=version,
+        )
         if op.op_id in self.outbox:
             raise LeaseError("duplicate operation id: intent already recorded")
         self.outbox[op.op_id] = op
         return op
 
-    def transition(self, op: OutboxOp, state: str,
-                   remote_id: str | None = None) -> OutboxOp:
+    def transition(
+        self, op: OutboxOp, state: str, remote_id: str | None = None
+    ) -> OutboxOp:
         if state not in _TRANSITIONS.get(op.state, set()):
             raise LeaseError(f"outbox {op.state} -> {state} is not a legal transition")
         op.state = state
