@@ -98,7 +98,7 @@ proptest! {
         let mut surfaces = WorkSurfaces::new(world);
         let mut def = BoardDefinition::starter(&board_name);
         def.claim_lease_secs = lease_secs;
-        let res = surfaces.define_board(&registry, &owner, def, now);
+        let res = surfaces.define_board(&owner, def, now);
         if lease_secs == 0 {
             prop_assert!(res.is_err());
         } else {
