@@ -1681,3 +1681,27 @@ expect {
     reloaded = update(saved, 0, "blueprint load start")
     reloaded.ticks_left == saved.ticks_left
 }
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    count_of(cleared.grid, sand) == 4
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    count_of(won.grid, sand) == 12
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    collector_count(won.grid, sand) == 8
+}
+
+expect element_of(List.get(init(0).grid, 19 * width + 30) ?? 0) == wall
+
+expect element_of(List.get(init(0).grid, 19 * width + 34) ?? 0) == wall

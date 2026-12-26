@@ -1981,3 +1981,87 @@ expect {
     and forged_quiz.game_round == 0 and forged_quiz.game_score == 0
     and restore(snapshot(arcade_play(init(0), ["play", "guess 4"]))) == arcade_play(init(0), ["play", "guess 4"])
 }
+
+expect {
+    hurt = arcade_play(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"])
+    hurt.arc_lives == 2
+}
+
+expect {
+    hurt = arcade_play(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"])
+    hurt.arc_tries == 3 and hurt.arc_level == 1
+}
+
+expect {
+    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    lost.arc_status == 3 and lost.arc_lives == 0
+}
+
+expect {
+    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    Str.contains(lost.message, "GAME OVER") and arcade_play(lost, ["next"]).arc_status == 1
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    hinted = arcade_play(started, ["hint"])
+    hinted.arc_hints == 1 and Str.contains(hinted.message, "Hint 1/3 (-15 award each)")
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    picked = arcade_play(started, ["+", "+", "+", "guess"])
+    picked.arc_level == 2
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    low = arcade_play(started, ["guess 3"])
+    Str.contains(low.message, "Close!") and Str.contains(low.message, "too low")
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    quit = arcade_play(arcade_play(init(0), ["play", "guess 4"]), ["quit"])
+    quit.arc_status == 0 and quit.arc_level == 0
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    hint_spam = arcade_play(started, ["hint", "hint", "hint", "hint"])
+    hint_spam.arc_hints == 3 and !hint_spam.ok
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    bad_plus = update(started, 1, "+ x")
+    bare_answer = update(started, 1, "answer")
+    !bad_plus.ok and bad_plus.arc_pick == 1 and !bare_answer.ok and bare_answer.arc_tries == 3 and bare_answer.arc_level == 1
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    zero_guess = update(started, 1, "guess 0")
+    reset_mid = update(started, 1, "reset")
+    !zero_guess.ok and zero_guess.arc_tries == 3 and !reset_mid.ok and reset_mid.arc_status == 1
+}
+
+expect {
+    won = arcade_play(init(0), ["play", "guess 4", "guess 5", "guess 8", "guess 11", "guess 27", "guess 8", "guess 5", "guess 120"])
+    won.arc_status == 2 and Str.contains(won.message, "YOU WIN! Grade S")
+}
+
+expect {
+    won = arcade_play(init(0), ["play", "guess 4", "guess 5", "guess 8", "guess 11", "guess 27", "guess 8", "guess 5", "guess 120"])
+    List.contains(lines(won), "Buttons: next again quit challenge help")
+}
+
+expect {
+    started = arcade_play(init(0), ["play"])
+    List.contains(lines(started), "Buttons: guess hint score quit + - up down")
+}
+
+expect {
+    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    Str.contains(lost.message, "GAME OVER at round 1/8. Grade D")
+}
