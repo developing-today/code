@@ -86,13 +86,13 @@ proptest! {
         bad_set.insert_root(foreign_grant.clone()).unwrap();
 
         let save_err = store.save(owner, &bad_set).unwrap_err();
-        prop_assert!(matches!(save_err, GrantStoreError::ForeignRoot { .. }));
+        prop_assert!(matches!(save_err, GrantStoreError::ForeignRoot { .. }), "expected ForeignRoot on save");
         prop_assert_eq!(store.load(owner).unwrap(), before.clone());
 
         let upd_err = store
             .update(owner, |set| set.insert_root(foreign_grant))
             .unwrap_err();
-        prop_assert!(matches!(upd_err, GrantStoreError::ForeignRoot { .. }));
+        prop_assert!(matches!(upd_err, GrantStoreError::ForeignRoot { .. }), "expected ForeignRoot on update");
         prop_assert_eq!(store.load(owner).unwrap(), before);
     }
 
