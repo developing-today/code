@@ -727,3 +727,14 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAAxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect {
+    lost = play(init(0), "xdxxxsxddxxxwxax")
+    lost.phase == "teal" and lost.rose == 0 and lost.teal == 6 and lost.turn == 11
+        and grade_label(lost) == "F" and score_points(lost) == 0
+        and restore(snapshot(lost)) == lost
+}
+expect {
+    lost = play(init(0), "xdxxxsxddxxxwxax")
+    next = update(lost, 1, "next")
+    next.level == 1 and next.seed == 1 and next.attempt == 1
+}
