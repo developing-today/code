@@ -12,7 +12,7 @@ use id_core::graph::blob_object::{
     BlobEncryptionProfile, BlobLineageEdge, BlobLineageKind, BlobObjectV1, BlobResidencyScope,
     DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, OpenedBlobObject,
 };
-use id_core::graph::head_view::HeadView;
+use id_core::graph::version::HeadView;
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::blob_object_store::{
     BLOB_STORE_SCHEMA_VERSION, BlobObjectStore, BlobObjectStoreError, PutOutcome,
@@ -51,15 +51,15 @@ proptest! {
         let opened = make_signed(logical, &payload, key_seed);
 
         let first = store.put_with_bytes(&opened, &payload).unwrap();
-        prop_assert_eq!(first.object, PutOutcome::Inserted);
-        prop_assert_eq!(first.payload, PutOutcome::Inserted);
+        prop_assert_eq!(first.metadata, PutOutcome::Inserted);
+        prop_assert!(first.newly_stored_bytes);
         prop_assert!(store.has_object(&opened.id).unwrap());
         prop_assert!(store.has_payload(&opened.blob.content_id).unwrap());
 
         // Second identical insert is idempotent.
         let second = store.put_with_bytes(&opened, &payload).unwrap();
-        prop_assert_eq!(second.object, PutOutcome::AlreadyPresent);
-        prop_assert_eq!(second.payload, PutOutcome::AlreadyPresent);
+        prop_assert_eq!(second.metadata, PutOutcome::AlreadyPresent);
+        prop_assert!(!second.newly_stored_bytes);
 
         // Verified bytes match input exactly.
         let fetched = store.get_verified_bytes(&opened.blob.content_id).unwrap();
@@ -80,20 +80,20 @@ proptest! {
         store.put_with_bytes(&opened, &payload).unwrap();
         let cid = opened.blob.content_id;
 
-        store.pin_content(cid, "pin-1", Some("audit test")).unwrap();
+        store.pin_content(&cid, "pin-1").unwrap();
         prop_assert_eq!(store.list_pins_for_content(&cid).unwrap().len(), 1);
 
         // Deletion must be refused while pinned.
         let err = store.delete_unpinned_blob(&opened.id).unwrap_err();
-        prop_assert!(matches!(err, BlobObjectStoreError::ContentPinned { .. }));
+        prop_assert!(matches!(err, BlobObjectStoreError::ContentPinned { .. }), "expected ContentPinned");
         prop_assert!(store.has_object(&opened.id).unwrap());
         prop_assert!(store.has_payload(&cid).unwrap());
 
         // Unpinning allows clean deletion of both object and unreferenced payload.
         prop_assert!(store.unpin_content(&cid, "pin-1").unwrap());
         let outcome = store.delete_unpinned_blob(&opened.id).unwrap();
-        prop_assert!(outcome.object_deleted);
-        prop_assert!(outcome.payload_deleted);
+        prop_assert!(outcome.object_removed);
+        prop_assert!(outcome.payload_removed);
         prop_assert!(!store.has_object(&opened.id).unwrap());
         prop_assert!(!store.has_payload(&cid).unwrap());
     }

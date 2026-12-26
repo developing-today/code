@@ -237,7 +237,7 @@ proptest! {
                 MemoryStorage::new(),
             ),
             Err(BrokerError::MissingIsolation(_))
-        ));
+        ), "expected MissingIsolation for an empty trust_domain");
 
         let mut broker = make_broker("shared", "prod")?;
         broker.register_tenant(in_domain_tenant, "prod");
