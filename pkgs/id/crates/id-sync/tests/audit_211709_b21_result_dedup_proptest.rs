@@ -85,7 +85,7 @@ proptest! {
 
         // First sight starts new work.
         let first = coord.observe(req, resv, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
