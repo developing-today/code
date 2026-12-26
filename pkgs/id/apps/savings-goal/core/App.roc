@@ -1487,6 +1487,16 @@ expect {
         Str.contains(forged_win.message, "invalid")
 }
 expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
+    saved = (App.program.snapshot)(refused)
+    restored = (App.program.restore)(saved)
+    refused.game_level == 1 and !refused.ok and
+        restored.game_level == refused.game_level and
+        (App.program.snapshot)(restored) == saved
+}
+expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "save 10")
     m3 = update(m2, 1, "save 10")
