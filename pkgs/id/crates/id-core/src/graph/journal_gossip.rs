@@ -65,13 +65,13 @@ impl GossipKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GossipRecord {
     /// A witness set rotation.
-    Handover(WitnessHandoverCheckpoint),
+    Handover(Box<WitnessHandoverCheckpoint>),
     /// A verified prune of the journal's prefix.
-    Prune(PrefixPruneTombstone),
+    Prune(Box<PrefixPruneTombstone>),
     /// A revoked equivocating writer key.
     Fence(WriterKeyFence),
     /// A resolved fork.
-    Resolution(JournalForkResolution),
+    Resolution(Box<JournalForkResolution>),
 }
 
 /// Why a record could not be encoded, decoded or admitted.
@@ -162,12 +162,22 @@ impl GossipRecord {
     /// a bad tag, and the record's own error for a bad body.
     pub fn decode(wire: &[u8]) -> Result<Self, GossipError> {
         let (&tag, body) = wire.split_first().ok_or(GossipError::Empty)?;
-        Ok(match GossipKind::from_tag(tag).ok_or(GossipError::UnknownKind(tag))? {
-            GossipKind::Handover => Self::Handover(WitnessHandoverCheckpoint::decode_canonical(body)?),
-            GossipKind::Prune => Self::Prune(PrefixPruneTombstone::decode_canonical(body)?),
-            GossipKind::Fence => Self::Fence(WriterKeyFence::decode_canonical(body)?),
-            GossipKind::Resolution => Self::Resolution(JournalForkResolution::decode_canonical(body)?),
-        })
+        Ok(
+            match GossipKind::from_tag(tag).ok_or(GossipError::UnknownKind(tag))? {
+                GossipKind::Handover => {
+                    Self::Handover(Box::new(WitnessHandoverCheckpoint::decode_canonical(
+                        body,
+                    )?))
+                }
+                GossipKind::Prune => Self::Prune(Box::new(PrefixPruneTombstone::decode_canonical(body)?)),
+                GossipKind::Fence => Self::Fence(WriterKeyFence::decode_canonical(body)?),
+                GossipKind::Resolution => {
+                    Self::Resolution(Box::new(JournalForkResolution::decode_canonical(
+                        body,
+                    )?))
+                }
+            },
+        )
     }
 }
 
@@ -271,7 +281,10 @@ impl GossipLog {
     #[must_use]
     pub fn get(&self, id: RecordId) -> Option<&[u8]> {
         let journal = self.index.get(&id)?;
-        self.journals.get(journal)?.get(&id).map(|held| held.wire.as_slice())
+        self.journals
+            .get(journal)?
+            .get(&id)
+            .map(|held| held.wire.as_slice())
     }
 
     /// Offers the wire form `wire` to the log. A held id is answered as a
@@ -386,6 +399,7 @@ impl GossipLog {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use ed25519_dalek::SigningKey;
     use proptest::prelude::*;
@@ -420,10 +434,16 @@ mod tests {
         assert!(matches!(GossipRecord::decode(&[]), Err(GossipError::Empty)));
         let mut bad = wire.clone();
         bad[0] = 9;
-        assert!(matches!(GossipRecord::decode(&bad), Err(GossipError::UnknownKind(9))));
+        assert!(matches!(
+            GossipRecord::decode(&bad),
+            Err(GossipError::UnknownKind(9))
+        ));
         let mut truncated = wire;
         truncated.pop();
-        assert!(matches!(GossipRecord::decode(&truncated), Err(GossipError::Reconcile(_))));
+        assert!(matches!(
+            GossipRecord::decode(&truncated),
+            Err(GossipError::Reconcile(_))
+        ));
     }
 
     #[test]
@@ -446,7 +466,10 @@ mod tests {
         }
         for id in to_b.want {
             let wire = b.get(id).unwrap().to_vec();
-            assert!(matches!(a.admit(&wire, |_| true).unwrap(), Admitted::New(_)));
+            assert!(matches!(
+                a.admit(&wire, |_| true).unwrap(),
+                Admitted::New(_)
+            ));
         }
         assert_eq!(a.summary(&j), b.summary(&j));
         assert_eq!(a.summary(&j).count, 8);
@@ -455,7 +478,11 @@ mod tests {
         let outcome = a.admit(&wire, |_| panic!("a held record is not checked again"));
         assert!(matches!(outcome.unwrap(), Admitted::Duplicate(_)));
         assert_eq!(a.kinds(&j).len(), 8);
-        assert!(a.kinds(&j).iter().all(|(_, kind)| *kind == GossipKind::Fence));
+        assert!(
+            a.kinds(&j)
+                .iter()
+                .all(|(_, kind)| *kind == GossipKind::Fence)
+        );
     }
 
     #[test]
@@ -465,17 +492,35 @@ mod tests {
             max_record_bytes: 1_024,
         });
         let refused = fence(1, 2, 1).encode().unwrap();
-        assert!(matches!(log.admit(&refused, |_| false).unwrap(), Admitted::Refused(_)));
+        assert!(matches!(
+            log.admit(&refused, |_| false).unwrap(),
+            Admitted::Refused(_)
+        ));
         assert!(log.is_empty());
-        assert!(matches!(log.publish(&fence(1, 1, 1)).unwrap(), Admitted::New(_)));
-        assert!(matches!(log.publish(&fence(1, 1, 2)).unwrap(), Admitted::New(_)));
-        assert!(matches!(log.publish(&fence(1, 1, 3)).unwrap(), Admitted::Full(_)));
-        assert!(matches!(log.publish(&fence(2, 1, 3)).unwrap(), Admitted::New(_)));
+        assert!(matches!(
+            log.publish(&fence(1, 1, 1)).unwrap(),
+            Admitted::New(_)
+        ));
+        assert!(matches!(
+            log.publish(&fence(1, 1, 2)).unwrap(),
+            Admitted::New(_)
+        ));
+        assert!(matches!(
+            log.publish(&fence(1, 1, 3)).unwrap(),
+            Admitted::Full(_)
+        ));
+        assert!(matches!(
+            log.publish(&fence(2, 1, 3)).unwrap(),
+            Admitted::New(_)
+        ));
         assert_eq!(log.len(), 3);
         let huge = vec![3_u8; 2_000];
         assert!(matches!(
             log.admit(&huge, |_| true),
-            Err(GossipError::TooLarge { size: 2_000, limit: 1_024 })
+            Err(GossipError::TooLarge {
+                size: 2_000,
+                limit: 1_024
+            })
         ));
         assert_eq!(log.summary(&journal(3)).count, 0);
     }
