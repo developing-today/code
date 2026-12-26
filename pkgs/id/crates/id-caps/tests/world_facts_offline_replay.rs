@@ -35,7 +35,10 @@ fn sample_platform(platform_key: &SigningKey) -> PlatformDeclaration {
         expires_at: Some(9_000),
         components: vec!["gateway".to_owned()],
         offered_capabilities: vec![CATALOG[0].to_owned()],
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 
@@ -63,7 +66,10 @@ fn canonical_encoding_and_signed_wire_roundtrip_reject_tampering_and_trailing_by
     let facts = sample_facts(&op_key, &platform);
 
     let canonical = facts.canonical_bytes();
-    assert_eq!(WorldFacts::from_canonical_bytes(&canonical), Ok(facts.clone()));
+    assert_eq!(
+        WorldFacts::from_canonical_bytes(&canonical),
+        Ok(facts.clone())
+    );
 
     // Trailing byte and wrong domain prefix both fail closed as MalformedEncoding.
     let mut with_trailing = canonical.clone();
@@ -101,7 +107,10 @@ fn verify_signature_fails_closed_on_wrong_key_or_mutated_field() {
 
     // Signed with rogue_key while claiming op_key as operator fails BadSignature.
     let forged = SignedWorldFacts::sign(facts.clone(), &rogue_key);
-    assert_eq!(forged.verify_signature(), Err(WorldFactsRefusal::BadSignature));
+    assert_eq!(
+        forged.verify_signature(),
+        Err(WorldFactsRefusal::BadSignature)
+    );
     assert_eq!(
         forged.verify_and_validate(&platform, None),
         Err(WorldFactsRefusal::BadSignature)
@@ -197,7 +206,9 @@ fn validate_rejects_unknown_duplicate_empty_and_unsupported_format_fields() {
     bad_hash.hash_algorithm = "md5".to_owned();
     assert_eq!(
         validate_world_facts(&bad_hash, &platform, None),
-        Err(WorldFactsRefusal::UnsupportedHashAlgorithm("md5".to_owned()))
+        Err(WorldFactsRefusal::UnsupportedHashAlgorithm(
+            "md5".to_owned()
+        ))
     );
 
     let mut empty_world = sample_facts(&op_key, &platform);

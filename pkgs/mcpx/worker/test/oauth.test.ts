@@ -171,7 +171,14 @@ describe("OAuth discovery", () => {
       expect(body.resource).toBe("https://mcpx.security.cab/mcp");
       expect(body.authorization_servers).toEqual(["https://mcpx.security.cab"]);
       expect(body.bearer_methods_supported).toEqual(["header"]);
-      expect(body.scopes_supported).toEqual(["mcpx"]);
+      expect(body.scopes_supported).toEqual([
+        "mcpx",
+        "fleet:read",
+        "fleet:queue",
+        "fleet:test",
+        "fleet:pr:write",
+        "fleet:pr:merge",
+      ]);
     }
   });
 
@@ -322,7 +329,32 @@ describe("full OAuth flow", () => {
       ),
     ).toBe(true);
 
-    // The code cannot be exchanged twice.
+    // Refresh rotates: new pair out, old refresh token dead.
+    const refreshed = await worker.fetch(
+      tokenRequest({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: clientId,
+      }),
+      env,
+    );
+    expect(refreshed.status).toBe(200);
+    const rotated = (await refreshed.json()) as { access_token: string; refresh_token: string };
+    expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
+
+    // Replaying the rotated refresh token fails and burns the family (F21).
+    const oldRefresh = await worker.fetch(
+      tokenRequest({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: clientId,
+      }),
+      env,
+    );
+    expect(oldRefresh.status).toBe(400);
+    expect(((await oldRefresh.json()) as { error: string }).error).toBe("invalid_grant");
+
+    // The code cannot be exchanged twice (and replay keeps the family burned).
     const reuse = await worker.fetch(
       tokenRequest({
         grant_type: "authorization_code",
@@ -335,28 +367,6 @@ describe("full OAuth flow", () => {
     );
     expect(reuse.status).toBe(400);
     expect(((await reuse.json()) as { error: string }).error).toBe("invalid_grant");
-
-    // Refresh rotates: new pair out, old refresh token dead.
-    const refreshed = await worker.fetch(
-      tokenRequest({
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh_token,
-        client_id: clientId,
-      }),
-      env,
-    );
-    expect(refreshed.status).toBe(200);
-    const rotated = (await refreshed.json()) as { refresh_token: string };
-    expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
-    const oldRefresh = await worker.fetch(
-      tokenRequest({
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh_token,
-        client_id: clientId,
-      }),
-      env,
-    );
-    expect(oldRefresh.status).toBe(400);
   });
 
   it("rejects a wrong PKCE verifier and burns the code", async () => {

@@ -54,6 +54,7 @@ pub mod graphql_guard;
 pub mod journal;
 pub mod journal_batch;
 pub mod journal_gossip;
+pub mod journal_gossip_verify;
 pub mod journal_handover;
 pub mod journal_reconcile;
 pub mod lens_migration;
