@@ -1684,3 +1684,18 @@ expect List.len(victory.enemies) == 1
 expect List.len(w5j.enemies) == 1
 expect w5j.score == 450
 expect Str.contains(victory.message, "VICTORY")
+
+expect w5a.score == 350
+expect w5e.score == 350
+expect w5e.score == 400
+expect w5g.score == 400
+expect w5i.score == 400
+expect w5i.score == 450
+expect List.map(victory.enemies, |e| e.id) == ["a"]
+expect List.map(victory.enemies, |e| e.id) == ["b"]
+expect List.map(victory.enemies, |e| e.id) == ["c"]
+expect List.map(victory.enemies, |e| e.id) == ["d"]
+expect victory.cannon == 3
+expect victory.cannon == 4
+expect victory.cannon == 2
+expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == victory.cannon
