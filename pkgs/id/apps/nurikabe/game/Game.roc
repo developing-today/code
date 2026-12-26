@@ -429,7 +429,8 @@ apply = |model, command| match command {
     Reset => {
         fresh = puzzle_model(model.seed, model.puzzle, model.level, model.bank)
         next = { ..fresh, history: model.history, message: "Reset: same puzzle at level ${model.level.to_str()}, bank ${model.bank.to_str()} kept${if model.won { " (unbanked score given up)" } else { "" }}." }
-        if next == model { { model: model, tape: "" } } else { { model: next, tape: "reset" } }
+        same_puzzle = { ..next, message: model.message, history: model.history } == model
+        if same_puzzle { { model: next, tape: "" } } else { { model: next, tape: "reset" } }
     }
     NewPuzzle => {
         banked = if model.won { score(model) } else { 0 }
