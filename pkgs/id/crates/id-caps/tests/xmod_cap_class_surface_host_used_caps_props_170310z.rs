@@ -580,7 +580,7 @@ proptest! {
         );
 
         if abandon_on_retry && conflicts > 0 && max_attempts > 1 {
-            prop_assert_eq!(result, Ok(RetryOutcome::Abandoned { rejections: 1 }));
+            prop_assert_eq!(&result, &Ok(RetryOutcome::Abandoned { rejections: 1 }));
             if let Ok(outcome) = result {
                 prop_assert!(outcome.is_abandoned());
                 prop_assert!(!outcome.is_edited());
@@ -591,8 +591,8 @@ proptest! {
         } else if conflicts < max_attempts {
             let expected_rev = u64::from(conflicts) + 1;
             prop_assert_eq!(
-                result,
-                Ok(RetryOutcome::Edited {
+                &result,
+                &Ok(RetryOutcome::Edited {
                     revision: expected_rev,
                     rejections: conflicts,
                 })
