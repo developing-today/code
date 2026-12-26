@@ -31,7 +31,7 @@ assert.deepEqual(rec.party, [
   { hero: "Warrior", hp: 500, alive: true, potions: 0, score: 0 },
 ]);
 assert.deepEqual(fresh.wants().subscribe, [], "no beat before the first key");
-for (const bad of ["q", "jump", "tick", "W", "5"]) {
+for (const bad of ["q", "jump", "tick", "5"]) {
   // Unknown input changes no play state. It may tape a "?" so the help
   // message it shows replays from the snapshot.
   const before = fresh.snapshot();

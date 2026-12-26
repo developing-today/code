@@ -25,10 +25,19 @@ assert.deepEqual(
   ],
   [1, 0, 0, 10, 10, false, "in_progress"],
 );
+// A refused plan changes no play state. It may tape a refusal token
+// (badform, badcell, badbid) so its message replays from the snapshot.
+const play = (r) => {
+  const { msg, message, notice, ...rest } = r;
+  return JSON.stringify(rest);
+};
 for (const bad of ["q", "2 7 1", "2 3", "2 3 11", "tick"]) {
-  const before = game.snapshot();
+  const before = play(game.records());
   game.update(1, bad);
-  assert.equal(game.snapshot(), before, `ignored input changed state: ${bad}`);
+  assert.equal(play(game.records()), before, `ignored input changed state: ${bad}`);
+  const again = await WebWasmApp.instantiate(bytes, 0n);
+  again.restore(game.snapshot());
+  assert.equal(again.snapshot(), game.snapshot(), `refusal does not replay: ${bad}`);
 }
 game.update(1, "2 3 4");
 assert.equal(game.records().sealed, true);
