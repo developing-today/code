@@ -17,6 +17,6 @@ A crossing scores 1000 plus 10 for every unit of budget left and grades S/A/B/C/
 - **Manifest:** `pkgs/id/apps/bridge-builder/app.toml` (`id = "bridge-builder"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/bridge-builder"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bridge-builder-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)` for a 250 ms beat while the truck is running and `in_progress`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (44 `expect` checks via `roc test pkgs/id/apps/bridge-builder/game/main.roc`)
+- **Entrypoints, builds & tests:** `program/main.roc` (`program/build.sh`), `web/main.roc` (`web/build.sh`), `stdio/main.roc` (`stdio/build.sh`) — each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` — and `game/Game.roc` (44 `expect` checks via `roc test pkgs/id/apps/bridge-builder/game/main.roc`)
 
 Buttons/words (`[send]`, `[Hint]`, `[Next]`, `[Reset]`, `[Undo]`, `[Level]`, `[member-up]`, arrows) canonicalise to the same actions as the keys, for the button deck, the text box and the terminal alike. The snapshot format (`BB1` seed/level/tape) is unchanged, so legacy saves restore as before.
