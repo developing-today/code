@@ -313,15 +313,13 @@ export interface PrRow extends IssueRow {
  * Determine whether a PR comes from a fork repository relative to `baseRepo`.
  * Note: a PR whose head repo equals `baseRepo` (even when `baseRepo` itself is
  * a fork repo like developing-today-forks/opencode) is a same-repo branch PR,
- * NOT a cross-repo fork PR. A deleted head repo (`head.repo === null`) is
- * treated conservatively as a fork.
+ * NOT a cross-repo fork PR. An omitted, deleted, or incomplete head repo
+ * (`head.repo` absent/null or missing a non-empty `full_name`) is treated
+ * conservatively as a fork (fail-closed).
  */
-function isCrossRepoForkPr(head: Obj, baseRepo: string, headRepo: string | null): number {
-  if (headRepo !== null) {
-    return headRepo.toLowerCase() !== baseRepo.toLowerCase() ? 1 : 0;
-  }
-  if ("repo" in head && head.repo === null) return 1;
-  return 0;
+function isCrossRepoForkPr(_head: Obj, baseRepo: string, headRepo: string | null): number {
+  if (headRepo === null || !headRepo.trim()) return 1;
+  return headRepo.toLowerCase() !== baseRepo.toLowerCase() ? 1 : 0;
 }
 
 function mergeableText(pr: Obj): string | null {

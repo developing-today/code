@@ -139,6 +139,8 @@ describe("advanceSnapshot default_branch guard (#6945)", () => {
     ).resolves.toBe(true);
     expect(captured).toHaveLength(1);
     expect(captured[0].sql).not.toContain("head_sha");
+    expect(captured[0].sql).toContain("WHERE agent_repo_snapshots.fetched_at IS NULL");
+    expect(captured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at)");
     expect(captured[0].args.map((a) => a.value)).not.toContain(SHA);
   });
 

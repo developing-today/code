@@ -5,6 +5,9 @@ import worker from "../src/index";
 import { FLEET_REPOS } from "../src/policy";
 import { buildPrRow, isMirrorMetaStale, MIRROR_DDL } from "../src/mirror";
 import {
+  DELIVERY_PROCESSING_LEASE_MS,
+  claimDelivery,
+  insertDeliveryProcessingStmt,
   isZeroSha,
   normalizeEventTimestamp,
   normalizeRef,
@@ -248,15 +251,19 @@ describe("F3: delivery-ID idempotency and out-of-order safety", () => {
     expect(refEventAccepts("2026-12-25T12:00:00Z", null)).toBe(true);
   });
 
-  it("oracle: normalizeEventTimestamp canonicalizes Unix seconds, ms, and ISO strings to whole-second Z", () => {
+  it("oracle: normalizeEventTimestamp canonicalizes Unix seconds, ms, and ISO strings to millisecond UTC .sssZ", () => {
     expect(normalizeEventTimestamp(1766700000, "2026-01-01T00:00:00Z")).toBe(
-      new Date(1766700000 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      new Date(1766700000 * 1000).toISOString(),
     );
     expect(normalizeEventTimestamp(1766700000123, "2026-01-01T00:00:00Z")).toBe(
-      new Date(1766700000123).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      new Date(1766700000123).toISOString(),
     );
-    expect(normalizeEventTimestamp("2026-12-25T12:34:56.789Z", "2026-01-01T00:00:00Z")).toBe("2026-12-25T12:34:56Z");
-    expect(normalizeEventTimestamp("not-a-date", "2026-12-25T12:00:00.500Z")).toBe("2026-12-25T12:00:00Z");
+    expect(normalizeEventTimestamp("2026-12-25T12:34:56.789Z", "2026-01-01T00:00:00Z")).toBe("2026-12-25T12:34:56.789Z");
+    expect(normalizeEventTimestamp("2026-12-25T14:34:56.100+02:00", "2026-01-01T00:00:00Z")).toBe("2026-12-25T12:34:56.100Z");
+    expect(normalizeEventTimestamp("not-a-date", "2026-12-25T12:00:00.500Z")).toBe("2026-12-25T12:00:00.500Z");
+    expect(refEventAccepts("2026-12-25T12:00:00.100Z", "2026-12-25T12:00:00.999Z")).toBe(false);
+    expect(refEventAccepts("2026-12-25T12:00:00Z", "2026-12-25T12:00:00.999Z")).toBe(false);
+    expect(refEventAccepts("2026-12-25T12:00:00.999Z", "2026-12-25T12:00:00.100Z")).toBe(true);
   });
 });
 
@@ -272,20 +279,22 @@ describe("F4: non-default branch ref tracking", () => {
     expect(isZeroSha("a".repeat(40))).toBe(false);
   });
 
-  it("oracle: refUpsertStmt uses datetime chronological guard and preserves oid on delete tombstone", () => {
+  it("oracle: refUpsertStmt uses millisecond-precision chronological guard and preserves oid on delete tombstone", () => {
     const stmt = refUpsertStmt({
       repo: "developing-today/code",
       refName: "refs/heads/feat/branch",
       oid: null,
       kind: "head",
       deleted: true,
-      lastEventAt: "2026-12-25T12:00:00Z",
+      lastEventAt: "2026-12-25T12:00:00.999Z",
       lastDeliveryId: "d-1",
       sourceProvenance: "webhook:delete",
     });
     expect(stmt.sql).toContain("INSERT INTO github_mirror_refs");
     expect(stmt.sql).toContain("WHEN excluded.deleted = 1 THEN COALESCE(excluded.oid, github_mirror_refs.oid)");
-    expect(stmt.sql).toContain("WHERE datetime(excluded.last_event_at) >= datetime(github_mirror_refs.last_event_at)");
+    expect(stmt.sql).toContain(
+      "WHERE strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_event_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_refs.last_event_at)",
+    );
     expect(stmt.args?.[4]).toEqual({ type: "integer", value: "1" });
   });
 });
@@ -563,5 +572,133 @@ describe("F7: backfill rate-limit headers, ETag cache, and strict CLI args (#335
     expect(parseBackfillArgs(["--max-pointer-repairs=-1"]).ok).toBe(false);
     expect(parseBackfillArgs(["--etag-cache="]).ok).toBe(false);
     expect(parseBackfillArgs(["not-a-repo"]).ok).toBe(false);
+    expect(parseBackfillArgs(["../repo"]).ok).toBe(false);
+    expect(parseBackfillArgs(["./."]).ok).toBe(false);
+    expect(parseBackfillArgs(["../.."]).ok).toBe(false);
+    expect(parseBackfillArgs(["owner/a..b"]).ok).toBe(false);
+  });
+});
+
+describe("Epic #32234 M1 remediation regression suite", () => {
+  it("oracle: parseRetryAfterMs rejects signed/float numeric strings before Date.parse()", () => {
+    const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+    for (const bad of ["-5", "-1", "-100", "1.5", "+10", "0.5", "-0"]) {
+      expect(parseRetryAfterMs(bad, now), bad).toBeNull();
+    }
+    // 429 with Retry-After: -5 falls back to 60_000 ms (not 0 ms)
+    expect(computeRateLimitWaitMs(429, new Headers({ "retry-after": "-5" }), now, 120_000)).toBe(60_000);
+    // Permanent 403 with Retry-After: -5 is NOT misclassified as retryable
+    expect(computeRateLimitWaitMs(403, new Headers({ "retry-after": "-5" }), now, 120_000)).toBeNull();
+  });
+
+  it("oracle: enqueueRehostSyncStmt guards json_each with json_valid and json_type='array'", () => {
+    const stmt = enqueueRehostSyncStmt({
+      repo: "developing-today/code",
+      dirtyRefs: ["refs/heads/main"],
+      sourceProvenance: "webhook:push",
+    });
+    expect(stmt.sql).toContain("NOT json_valid(github_rehost_sync_queue.dirty_refs_json)");
+    expect(stmt.sql).toContain("json_type(github_rehost_sync_queue.dirty_refs_json) != 'array'");
+    expect(stmt.sql).toContain("THEN '[\"*\"]'");
+  });
+
+  it("oracle: buildPrRow fails closed (is_fork=1) when head.repo is omitted or lacks full_name", () => {
+    const cases: Array<{ label: string; head: Record<string, unknown> }> = [
+      { label: "omitted head.repo", head: { sha: "s1", ref: "feat" } },
+      { label: "head.repo null", head: { sha: "s2", ref: "feat", repo: null } },
+      { label: "head.repo empty obj", head: { sha: "s3", ref: "feat", repo: {} } },
+      { label: "head.repo blank full_name", head: { sha: "s4", ref: "feat", repo: { full_name: "   " } } },
+      { label: "head.repo fork:true no name", head: { sha: "s5", ref: "feat", repo: { fork: true } } },
+    ];
+    for (const tc of cases) {
+      const row = buildPrRow(
+        { pull_request: { number: 99, head: tc.head, base: { ref: "main" } } },
+        "developing-today/code",
+        "h",
+      );
+      expect(row.is_fork, tc.label).toBe(1);
+    }
+    const sameCase = buildPrRow(
+      {
+        pull_request: {
+          number: 100,
+          head: { sha: "s6", ref: "feat", repo: { full_name: "Developing-Today/Code" } },
+          base: { ref: "main" },
+        },
+      },
+      "developing-today/code",
+      "h",
+    );
+    expect(sameCase.is_fork).toBe(0);
+  });
+
+  it("oracle: claimDelivery reclaims expired 'processing' leases (>5 min) and blocks fresh ones", async () => {
+    const rec = {
+      deliveryId: "lease-test-1",
+      event: "push",
+      repo: "developing-today/code",
+      action: null,
+      receivedAt: "2026-12-26T12:10:00.000Z",
+      payloadHash: "abc",
+    };
+    const stmt = insertDeliveryProcessingStmt(rec);
+    expect(stmt.sql).toContain("github_webhook_deliveries.status = 'processing'");
+    expect(stmt.sql).toContain("'+5 minutes'");
+    expect(DELIVERY_PROCESSING_LEASE_MS).toBe(300_000);
+
+    // Fresh processing row (< 5 min old) -> duplicate: true
+    const queueMock = fetchMock.get(QUEUE);
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
+      tursoRows([
+        [
+          { type: "text", value: "processing" },
+          { type: "text", value: "2026-12-26T12:08:00.000Z" },
+        ],
+      ]),
+    );
+    const workerEnv = { ...env } as unknown as Parameters<typeof claimDelivery>[0];
+    const fresh = await claimDelivery(workerEnv, rec);
+    expect(fresh).toEqual({ duplicate: true, priorStatus: "processing" });
+
+    // Stale processing row (>= 5 min old) -> falls through to conditional UPSERT and reclaims
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
+      tursoRows([
+        [
+          { type: "text", value: "processing" },
+          { type: "text", value: "2026-12-26T12:04:00.000Z" },
+        ],
+      ]),
+    );
+    queueMock
+      .intercept({ path: "/v2/pipeline", method: "POST" })
+      .reply(200, () => tursoRows([], { affected_row_count: 1 }));
+    const stale = await claimDelivery(workerEnv, rec);
+    expect(stale).toEqual({ duplicate: false, priorStatus: "processing" });
+
+    // Losing race on UPSERT (affected_row_count: 0) -> duplicate: true
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
+      tursoRows([
+        [
+          { type: "text", value: "processing" },
+          { type: "text", value: "2026-12-26T12:00:00.000Z" },
+        ],
+      ]),
+    );
+    queueMock
+      .intercept({ path: "/v2/pipeline", method: "POST" })
+      .reply(200, () => tursoRows([], { affected_row_count: 0 }));
+    const lost = await claimDelivery(workerEnv, rec);
+    expect(lost).toEqual({ duplicate: true, priorStatus: "processing" });
+  });
+
+  it("oracle: computeBackoffSeconds returns safeMax on Infinity/NaN and honors maxSeconds < baseSeconds", () => {
+    expect(computeBackoffSeconds(Infinity, 30, 3600)).toBe(3600);
+    expect(computeBackoffSeconds(NaN, 30, 3600)).toBe(3600);
+    expect(computeBackoffSeconds(-Infinity, 30, 3600)).toBe(3600);
+    expect(computeBackoffSeconds(1, 60, 15)).toBe(15);
+    expect(computeBackoffSeconds(3, 60, 15)).toBe(15);
   });
 });

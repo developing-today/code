@@ -26,6 +26,9 @@ export function parseRetryAfterMs(headerValue: string | null | undefined, nowMs:
     const seconds = Number(trimmed);
     return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
   }
+  // Reject signed/float numeric strings (e.g. "-5", "+10", "1.5") before V8 Date.parse(),
+  // which otherwise interprets them as dates in 2001 and clamps them to 0 ms.
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const dateMs = Date.parse(trimmed);
   if (!Number.isFinite(dateMs)) return null;
   return Math.max(0, dateMs - nowMs);
@@ -156,6 +159,19 @@ export type ParseBackfillArgsResult =
 
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+function isValidRepoSlug(slug: string): boolean {
+  if (!REPO_SLUG_RE.test(slug)) return false;
+  const [owner, repo] = slug.split("/");
+  return (
+    owner !== "." &&
+    owner !== ".." &&
+    repo !== "." &&
+    repo !== ".." &&
+    !owner.includes("..") &&
+    !repo.includes("..")
+  );
+}
+
 /**
  * Strict CLI parser for `scripts/backfill.ts` (#3352 contract).
  * Rejects unknown flags, invalid numbers, empty values, and malformed repo slugs
@@ -200,7 +216,7 @@ export function parseBackfillArgs(argv: string[]): ParseBackfillArgsResult {
     if (arg.startsWith("-")) {
       return { ok: false, error: `unknown flag: ${arg}` };
     }
-    if (!REPO_SLUG_RE.test(arg)) {
+    if (!isValidRepoSlug(arg)) {
       return { ok: false, error: `invalid repository slug (expected owner/repo): ${arg}` };
     }
     repos.push(arg);

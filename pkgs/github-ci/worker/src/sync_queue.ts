@@ -47,11 +47,14 @@ export function computeBackoffSeconds(
   maxSeconds: number = DEFAULT_MAX_BACKOFF_SECONDS,
 ): number {
   const safeBase = Number.isFinite(baseSeconds) && baseSeconds > 0 ? baseSeconds : DEFAULT_BASE_BACKOFF_SECONDS;
-  const safeMax = Number.isFinite(maxSeconds) && maxSeconds >= safeBase ? maxSeconds : Math.max(safeBase, DEFAULT_MAX_BACKOFF_SECONDS);
-  const exp = Math.max(0, Math.floor(Number.isFinite(attempt) ? attempt : 1) - 1);
+  const safeMax = Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : Math.max(safeBase, DEFAULT_MAX_BACKOFF_SECONDS);
+  const effectiveBase = Math.min(safeBase, safeMax);
+  // Fail safe to the upper bound for Infinity / NaN / non-finite attempts.
+  if (!Number.isFinite(attempt)) return safeMax;
+  const exp = Math.max(0, Math.floor(attempt) - 1);
   // Avoid Infinity on huge attempt values.
   if (exp >= 31) return safeMax;
-  return Math.min(safeMax, safeBase * 2 ** exp);
+  return Math.min(safeMax, effectiveBase * 2 ** exp);
 }
 
 /**
@@ -158,6 +161,9 @@ export function enqueueRehostSyncStmt(input: EnqueueSyncInput): Stmt {
   // in D1/SQLite without a read-then-write race. If '*' is present in either set,
   // collapse to '["*"]'.
   const mergedDirtyExpr = `CASE
+    WHEN NOT json_valid(github_rehost_sync_queue.dirty_refs_json)
+      OR json_type(github_rehost_sync_queue.dirty_refs_json) != 'array'
+      THEN '["*"]'
     WHEN github_rehost_sync_queue.dirty_refs_json LIKE '%"*"%' OR excluded.dirty_refs_json LIKE '%"*"%' THEN '["*"]'
     ELSE (
       SELECT CASE
