@@ -159,7 +159,7 @@ proptest! {
         sequence in any::<u64>(),
         part_count in 1u32..=64u32,
         offset in 0u32..=63u32,
-        bytes in "[a-zA-Z0-9 _\-\u{00E9}\u{2603}]{0,128}",
+        bytes in "[a-zA-Z0-9 _\\-\u{00E9}\u{2603}]{0,128}",
     ) {
         let part_index = offset % part_count;
         let entry = JournalEntry::CheckpointSnapshotPart {
