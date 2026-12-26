@@ -101,8 +101,8 @@ proptest! {
 
         let exp_prior = blast.records.get("rec-prior").unwrap();
         let exp_suspect = blast.records.get("rec-suspect").unwrap();
-        prop_assert!(matches!(exp_prior.status, RecordStatus::Flagged { .. }));
-        prop_assert!(matches!(exp_suspect.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(exp_prior.status, RecordStatus::Flagged { .. }), "prior record must be Flagged");
+        prop_assert!(matches!(exp_suspect.status, RecordStatus::Quarantined { .. }), "suspect record must be Quarantined");
         prop_assert_eq!(resp.historical_validity("rec-prior"), Some(HistoricalValidity::Indeterminate));
         prop_assert_eq!(resp.historical_validity("rec-suspect"), Some(HistoricalValidity::Indeterminate));
 
@@ -300,7 +300,8 @@ proptest! {
                 },
                 admitted_at + 20,
             )
-            .is_err()
+            .is_err(),
+            "witness strictly before admission must fail revalidation"
         );
         let method = resp
             .revalidate(
