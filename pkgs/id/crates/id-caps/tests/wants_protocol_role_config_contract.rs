@@ -137,16 +137,22 @@ fn role_definition_validation_and_lifetime_bounds_are_fail_closed() -> Result<()
     );
 
     // Unknown ceiling bits and unknown power bits fail validation via serde.
+    // Current wire widths: `WorldScopes` is a `u8` newtype and `WorldPowers`
+    // a `u16` newtype, so an out-of-width value (e.g. `u64::MAX`) now fails
+    // at deserialize time instead of reaching `validate()`. The unknown-bit
+    // cases must use in-width values: scope bit 7 (`0b1000_0000`, pinned as
+    // unrecognized by world_scopes' own `from_bits` test) and power bit 9
+    // (`WorldPowers::ALL_BITS == (1 << 9) - 1`).
     let mut bad_ceiling_json =
         serde_json::to_value(&base).map_err(|err| format!("serialize failed: {err}"))?;
-    bad_ceiling_json["ceiling"] = json!(u64::MAX);
+    bad_ceiling_json["ceiling"] = json!(0b1000_0000);
     let bad_ceiling: RoleDefinition = serde_json::from_value(bad_ceiling_json)
         .map_err(|err| format!("deserialize bad_ceiling failed: {err}"))?;
     assert_eq!(bad_ceiling.validate(), Err(RoleConfigError::BadCeilingBits));
 
     let mut bad_powers_json =
         serde_json::to_value(&base).map_err(|err| format!("serialize failed: {err}"))?;
-    bad_powers_json["powers"] = json!(1u64 << 20);
+    bad_powers_json["powers"] = json!(1u64 << 9);
     let bad_powers: RoleDefinition = serde_json::from_value(bad_powers_json)
         .map_err(|err| format!("deserialize bad_powers failed: {err}"))?;
     assert_eq!(bad_powers.validate(), Err(RoleConfigError::BadPowerBits));

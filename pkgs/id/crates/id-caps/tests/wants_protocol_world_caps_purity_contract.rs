@@ -13,7 +13,7 @@ use id_caps::app_level::{AppLevel, InputClass};
 use id_caps::used_caps::UsedCaps;
 use id_caps::world_caps::{
     CLIENT_CATALOG_ENTRIES, ImpurityKind, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY,
-    PurityClass, PurityLevel, UNKNOWN_CAP_USAGE_KEY, derive_purity_level,
+    PurityClass, PurityLevel, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, derive_purity_level,
     min_purity_level_for_known_provider,
 };
 
@@ -294,14 +294,33 @@ fn derive_purity_level_joins_certified_used_caps_and_fails_closed_when_uncertifi
     ];
 
     for (caps, certified, expected) in cases {
-        let used = UsedCaps::new(
-            cap_set(caps),
-            certified,
-            BTreeSet::new(),
-            !certified,
-            BTreeSet::new(),
-        )
-        .map_err(|err| format!("UsedCaps::new failed for {caps:?}: {err}"))?;
+        // Current contract (#25003, used_caps.rs): the public
+        // `UsedCaps::new` refuses `certified = true` outright — certified
+        // records are sealed by the analyzer — and every record needs at
+        // least one entry point. Certified cases are therefore restored
+        // through the public persisted-record boundary
+        // (`UsedCaps::parse_record`, the pattern used by
+        // `factory_discreetness_offline_replay` / `purity_proptest`);
+        // the uncertified case uses `UsedCaps::new` with an entry point.
+        let used = if certified {
+            let used_json: Vec<String> = caps.iter().map(|s| format!("\"{s}\"")).collect();
+            let text = format!(
+                "{{\"v\":{WANTS_VERSION},\"subject\":\"worlds/purity-contract\",\"used\":[{}],\"certified\":true,\"entry_points\":[\"main.init\"],\"scope\":\"whole-world\"}}",
+                used_json.join(",")
+            );
+            let (_subject, record) = UsedCaps::parse_record(&text)
+                .map_err(|err| format!("UsedCaps::parse_record failed for {caps:?}: {err}"))?;
+            record
+        } else {
+            UsedCaps::new(
+                cap_set(caps),
+                false,
+                cap_set(&["main.init"]),
+                true,
+                BTreeSet::new(),
+            )
+            .map_err(|err| format!("UsedCaps::new failed for {caps:?}: {err}"))?
+        };
         let got = derive_purity_level(&used, &PROVIDER_REGISTRY);
         if got != expected {
             return Err(format!(
