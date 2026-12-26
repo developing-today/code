@@ -167,9 +167,7 @@ export interface BackfillCliOptions {
   repos: string[];
 }
 
-export type ParseBackfillArgsResult =
-  | { ok: true; options: BackfillCliOptions }
-  | { ok: false; error: string };
+export type ParseBackfillArgsResult = { ok: true; options: BackfillCliOptions } | { ok: false; error: string };
 
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -177,12 +175,7 @@ function isValidRepoSlug(slug: string): boolean {
   if (!REPO_SLUG_RE.test(slug)) return false;
   const [owner, repo] = slug.split("/");
   return (
-    owner !== "." &&
-    owner !== ".." &&
-    repo !== "." &&
-    repo !== ".." &&
-    !owner.includes("..") &&
-    !repo.includes("..")
+    owner !== "." && owner !== ".." && repo !== "." && repo !== ".." && !owner.includes("..") && !repo.includes("..")
   );
 }
 

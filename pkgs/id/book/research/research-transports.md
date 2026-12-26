@@ -95,11 +95,13 @@ Absent. No GraphQL server or client crate appears in any `Cargo.toml` or `packag
 | ATProto                               | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
 | MQTT                                  | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
 | MCP                                   | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
-| IRC, Zulip, Slack, Discord            | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
+| IRC                                   | reference bridge core (`line` + `bridge`); opens no socket/store yet   | `crates/id-bridge-irc` (#18845 slice 3); `crates/id-worlds/src/multi_transport.rs`  |
+| Zulip, Slack, Discord                 | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
 | Sneakernet bundles                    | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
-| Tor, Noise, Veilid, ActivityPub, NATS | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
+| NATS                                  | in-memory JetStream-shaped `MessageStreamPort` contract proof only     | `crates/id-transport-nats` (#10215 slice 9110-08; no NATS client/socket)            |
+| Tor, Noise, Veilid, ActivityPub       | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
 
-The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). `/id-sync/1` has a client dial in `crates/id-sync/src/log_sync.rs` but its accept side is registered only in that file's tests.
+The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). Outside the `id serve` router, `id-sync` also defines `/id-sync/1` and `/id-sync/2` (`crates/id-sync/src/log_sync.rs`, where the accept side is registered only in tests), `/id-fed-exchange/1` (`crates/id-sync/src/federation/exchange_net.rs`), and `/id-journal-gossip/1` (`JOURNAL_GOSSIP_ALPN` in `crates/id-sync/src/journal_gossip_net.rs`, #27653).
 
 ## What an outside agent meets today
 

@@ -1250,10 +1250,8 @@ mod tests {
             .is_err()
         );
         assert!(
-            serde_json::from_str::<ControlResponse>(
-                r#"{"ok":true,"injected_role":"admin"}"#,
-            )
-            .is_err()
+            serde_json::from_str::<ControlResponse>(r#"{"ok":true,"injected_role":"admin"}"#,)
+                .is_err()
         );
     }
 }

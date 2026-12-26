@@ -500,6 +500,11 @@ pub struct ServeOptions {
     pub registry_lists: Vec<std::path::PathBuf>,
     /// When not empty, the only registry keys whose lists are served.
     pub registry_keys: Vec<String>,
+    /// The `GraphJournalStore` whose journals' maintenance records are
+    /// gossiped over Iroh (`IDEA-0686`).
+    pub journal_gossip_store: Option<PathBuf>,
+    /// The journals to gossip, as 64-hex genesis IDs.
+    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world (durable unless `ephemeral`).
     pub world: bool,
     /// Admin secret required to mint world guest capabilities.
@@ -648,6 +653,37 @@ async fn wait_for_shutdown_signal() -> Result<()> {
     Ok(())
 }
 
+/// Opens `path` and seeds journal gossip for each journal named in
+/// `journals` from the records the store holds (`IDEA-0686`).
+fn journal_gossip_state(
+    path: &std::path::Path,
+    journals: &[String],
+) -> Result<Arc<std::sync::Mutex<id_sync::journal_gossip_net::GossipState>>> {
+    use anyhow::Context as _;
+    use id_core::graph::journal_gossip::{GossipLimits, GossipLog};
+    let store = id_store::graph_journal_store::GraphJournalStore::open(path)
+        .with_context(|| format!("open the --journal-gossip-store {}", path.display()))?;
+    let mut log = GossipLog::new(GossipLimits::default());
+    let mut verifiers = Vec::with_capacity(journals.len());
+    for hex in journals {
+        let journal = crate::commands::graph_journal::parse_journal_id(hex)?;
+        let seed = store
+            .maintenance()
+            .seed_gossip(&journal, &mut log)
+            .with_context(|| format!("seed journal gossip for {hex}"))?;
+        info!(
+            "journal gossip: {hex} at witness epoch {}, {} records offered, {} skipped",
+            seed.verifier.chain().active_epoch,
+            seed.published,
+            seed.skipped
+        );
+        verifiers.push(seed.verifier);
+    }
+    Ok(Arc::new(std::sync::Mutex::new(
+        id_sync::journal_gossip_net::GossipState::verified(log, verifiers),
+    )))
+}
+
 /// Starts `id serve` without an optional application protocol.
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     cmd_serve_inner(opts, None::<(&'static [u8], NoOptionalProtocol)>).await
@@ -702,6 +738,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         gallery_accept_publish,
         registry_lists,
         registry_keys,
+        journal_gossip_store,
+        journal_gossip_journals,
         world,
         world_admin_token,
         world_module,
@@ -1604,6 +1642,10 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         );
         lists
     };
+    let journal_gossip = journal_gossip_store
+        .as_deref()
+        .map(|path| journal_gossip_state(path, &journal_gossip_journals))
+        .transpose()?;
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
         .accept(BLOBS_ALPN, blobs)
@@ -1611,6 +1653,13 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         .accept(iroh_docs::net::ALPN, docs.clone());
     let router_builder = match optional_protocol {
         Some((alpn, handler)) => router_builder.accept(alpn, handler),
+        None => router_builder,
+    };
+    let router_builder = match journal_gossip {
+        Some(state) => router_builder.accept(
+            id_sync::journal_gossip_net::JOURNAL_GOSSIP_ALPN,
+            id_sync::journal_gossip_net::JournalGossipProtocol::new(state),
+        ),
         None => router_builder,
     };
     #[cfg(feature = "web")]

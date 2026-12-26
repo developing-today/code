@@ -379,7 +379,7 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON`
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON`
   in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new

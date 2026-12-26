@@ -628,8 +628,7 @@ mod tests {
 
     #[test]
     fn snapshot_policy_rejects_unknown_fields() {
-        let mut val =
-            serde_json::to_value(policy(60, 5, Some(3600))).expect("serialize policy");
+        let mut val = serde_json::to_value(policy(60, 5, Some(3600))).expect("serialize policy");
         val.as_object_mut()
             .expect("policy object")
             .insert("smuggled".to_owned(), serde_json::json!(true));

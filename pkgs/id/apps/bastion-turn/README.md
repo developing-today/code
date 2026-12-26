@@ -155,10 +155,10 @@ acted cannot also `wait`-brace or `seal` in the same turn.
 Canonical format:
 
 ```
-BT1:<seed>:<fnv1a_32_hex>:<escaped-command-tape>
+BT1:<replay-seed>:<fnv1a_32_hex>:<escaped-command-tape>
 ```
 
-Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `seed < 1000000`, FNV-1a 32-bit hex over `"${seed}:${tape}"`, and a semicolon-delimited escaped command tape with no control bytes. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[fire-east]` / `FIRE E` → `fire east`); junk commands are `ERROR:`s and are not taped. The fresh/default snapshot is byte-identical to the previous format. Replay is authoritative: the FNV is an integrity check, not a signature, so a hand-forged tape earns only what its commands actually earn when replayed (debt, shard claims, relief and ascension are all recomputed) — there is no snapshot state to forge. Legacy checksum-valid tapes that recorded aliases verbatim still restore to their canonical replay. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`. Recorded attempts also shift the hazard/spawn derivation, so a rematch is a varied board, not an identical replay; a fresh campaign keeps the canonical seed layout.
+Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `replay_seed < 1000000`, FNV-1a 32-bit hex over `"${replay_seed}:${tape}"`, and a semicolon-delimited escaped command tape with no control bytes. The header retains the seed used to start replay; a later `seed <N>` command stays in the tape and changes the live seed without changing that replay base. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[fire-east]` / `FIRE E` → `fire east`); junk commands are `ERROR:`s and are not taped. The fresh/default snapshot is byte-identical to the previous format. Replay is authoritative: the FNV is an integrity check, not a signature, so a hand-forged tape earns only what its commands actually earn when replayed (debt, shard claims, relief and ascension are all recomputed) — there is no snapshot state to forge. Legacy checksum-valid tapes that recorded aliases verbatim still restore to their canonical replay. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`. Recorded attempts also shift the hazard/spawn derivation, so a rematch is a varied board, not an identical replay; a fresh campaign keeps the canonical seed layout.
 
 ## Seed-0 Opening (no solution printed)
 
@@ -197,13 +197,15 @@ Buttons: [2] [3] [move-north] [move-east] [move-south] [move-west] [wait] [hint]
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (with `web/build.sh` producing `web/bastion-turn-web.wasm`).
 
 ```bash
 roc test pkgs/id/apps/bastion-turn/game/main.roc
 roc check pkgs/id/apps/bastion-turn/program/main.roc
 roc check pkgs/id/apps/bastion-turn/web/main.roc
 roc check pkgs/id/apps/bastion-turn/stdio/main.roc
+bash pkgs/id/apps/bastion-turn/program/build.sh
 bash pkgs/id/apps/bastion-turn/web/build.sh
+bash pkgs/id/apps/bastion-turn/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app bastion-turn
 ```

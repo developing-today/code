@@ -1,7 +1,7 @@
 # Track E (E934-E936): The IPv6 VPN Service Destination Option (RFC 9837)
 
 - **Batch**: `21513-b706` (`offset-producer-seat`)
-- **Primary Source**: [RFC 9837](https://www.rfc-editor.org/info/rfc9837/) (*The IPv6 VPN Service Destination Option*, Experimental, August 2025, IETF 6MAN; R. Bonica, X. Li, A. Farrel, Y. Kamite, L. Jalil)
+- **Primary Source**: [RFC 9837](https://www.rfc-editor.org/info/rfc9837/) (_The IPv6 VPN Service Destination Option_, Experimental, August 2025, IETF 6MAN; R. Bonica, X. Li, A. Farrel, Y. Kamite, L. Jalil)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## E934: Wire Encoding and Header Placement Contract

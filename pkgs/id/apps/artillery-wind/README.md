@@ -22,6 +22,7 @@ From the repository root (remote CI is the supported verification path; `game/Ga
 nix develop ./pkgs/id --command roc test pkgs/id/apps/artillery-wind/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/web/build.sh
+node pkgs/id/apps/artillery-wind/test-web.mjs
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/stdio/build.sh
 ```
 
