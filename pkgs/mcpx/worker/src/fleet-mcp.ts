@@ -48,6 +48,7 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
   "fleet.queue.enqueue": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
