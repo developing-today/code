@@ -5,7 +5,7 @@
 //! Producer batch `144811` (Refs #9137, #10156, #10170, #4405, #20785).
 
 use id_store::gc::{
-    Budget, Candidate, CandidateState, CollectionBasis, CollectionManifest, CollectorMode,
+    Budget, Candidate, CandidateState, CollectionBasis, CollectionManifest,
     KeepReason, MANIFEST_SCHEMA, MemoryObjectStore,
 };
 use id_store::reference_generation::{CanonicalId, GenerationAuthority};
@@ -50,12 +50,7 @@ proptest! {
             });
         }
 
-        let manifest = CollectionManifest::plan(
-            candidates,
-            &auth,
-            CollectorMode::Delete,
-            grace_ticks,
-        );
+        let manifest = CollectionManifest::plan(&auth, &candidates, grace_ticks);
 
         prop_assert_eq!(manifest.schema, MANIFEST_SCHEMA);
         prop_assert_eq!(manifest.grace_ticks, grace_ticks);
@@ -82,7 +77,9 @@ proptest! {
         size_per_obj in 64_u64..16_384_u64,
         grace_ticks in 0_u64..20_u64,
     ) {
-        let mut auth = attested_authority();
+        // Mode derives from the authority on current main: deletion is
+        // disabled unless the fence and non-reuse proofs are attested.
+        let mut auth = GenerationAuthority::new();
         let mut store = MemoryObjectStore::new();
         let mut candidates = Vec::new();
 
@@ -97,14 +94,9 @@ proptest! {
             });
         }
 
-        let mut manifest = CollectionManifest::plan(
-            candidates,
-            &auth,
-            CollectorMode::NoDelete,
-            grace_ticks,
-        );
+        let mut manifest = CollectionManifest::plan(&auth, &candidates, grace_ticks);
         let initial_bytes = store.stored_bytes();
-        let report = manifest.step(&mut auth, &mut store, 100, Budget::unlimited());
+        let report = manifest.step(&mut auth, &mut store, 100, Budget { objects: usize::MAX, bytes: u64::MAX });
 
         prop_assert_eq!(report.total_reclaimed(), 0);
         prop_assert_eq!(report.total_reclaimed_bytes(), 0);
@@ -139,15 +131,10 @@ proptest! {
             });
         }
 
-        let mut manifest = CollectionManifest::plan(
-            candidates,
-            &auth,
-            CollectorMode::Delete,
-            grace_ticks,
-        );
+        let mut manifest = CollectionManifest::plan(&auth, &candidates, grace_ticks);
 
         // Step 1: fence all pending candidates.
-        let r1 = manifest.step(&mut auth, &mut store, start_tick, Budget::unlimited());
+        let r1 = manifest.step(&mut auth, &mut store, start_tick, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert_eq!(r1.fenced, seeds.len());
         prop_assert_eq!(r1.total_reclaimed(), 0);
         prop_assert_eq!(manifest.fenced_count(), seeds.len());
@@ -155,14 +142,14 @@ proptest! {
 
         // Step 2: before grace expires, nothing is deleted.
         let early_tick = start_tick.saturating_add(grace_ticks.saturating_sub(1));
-        let r2 = manifest.step(&mut auth, &mut store, early_tick, Budget::unlimited());
+        let r2 = manifest.step(&mut auth, &mut store, early_tick, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert_eq!(r2.waiting_grace, seeds.len());
         prop_assert_eq!(r2.total_reclaimed(), 0);
         prop_assert!(store.deletes_issued().is_empty());
 
         // Step 3: at grace_ticks, all fenced entries are reclaimed.
         let delete_tick = start_tick.saturating_add(grace_ticks);
-        let r3 = manifest.step(&mut auth, &mut store, delete_tick, Budget::unlimited());
+        let r3 = manifest.step(&mut auth, &mut store, delete_tick, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert_eq!(r3.total_reclaimed(), seeds.len());
         prop_assert_eq!(r3.total_reclaimed_bytes(), bytes.saturating_mul(seeds.len() as u64));
         prop_assert!(manifest.is_complete());
@@ -186,17 +173,16 @@ proptest! {
         auth.commit_reference(&cid, [seed; 32]).unwrap();
 
         let mut manifest = CollectionManifest::plan(
-            vec![Candidate {
+            &auth,
+            &[Candidate {
                 content: cid,
                 bytes,
                 basis: CollectionBasis::Unreferenced,
             }],
-            &auth,
-            CollectorMode::Delete,
             0,
-        );
+            );
 
-        let report = manifest.step(&mut auth, &mut store, 10, Budget::unlimited());
+        let report = manifest.step(&mut auth, &mut store, 10, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert_eq!(report.total_kept(), 1);
         prop_assert_eq!(report.kept.get(&KeepReason::Referenced).copied(), Some(1));
         prop_assert_eq!(report.total_reclaimed(), 0);
@@ -223,23 +209,22 @@ proptest! {
         store.fail_next_deletes(fail_count);
 
         let mut manifest = CollectionManifest::plan(
-            vec![Candidate {
+            &auth,
+            &[Candidate {
                 content: cid,
                 bytes,
                 basis: CollectionBasis::Unreferenced,
             }],
-            &auth,
-            CollectorMode::Delete,
             0,
-        );
+            );
 
         // Fence first.
-        let r_fence = manifest.step(&mut auth, &mut store, 1, Budget::unlimited());
+        let r_fence = manifest.step(&mut auth, &mut store, 1, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert_eq!(r_fence.fenced, 1);
 
         // Fail `fail_count` delete attempts; entry stays Fenced for retry.
         for tick in 2..(2 + fail_count as u64) {
-            let r_fail = manifest.step(&mut auth, &mut store, tick, Budget::unlimited());
+            let r_fail = manifest.step(&mut auth, &mut store, tick, Budget { objects: usize::MAX, bytes: u64::MAX });
             prop_assert!(r_fail.had_retries());
             prop_assert_eq!(r_fail.retry, 1);
             prop_assert_eq!(r_fail.total_reclaimed(), 0);
@@ -247,7 +232,7 @@ proptest! {
         }
 
         // Next attempt succeeds and reclaims.
-        let r_ok = manifest.step(&mut auth, &mut store, 100, Budget::unlimited());
+        let r_ok = manifest.step(&mut auth, &mut store, 100, Budget { objects: usize::MAX, bytes: u64::MAX });
         prop_assert!(!r_ok.had_retries());
         prop_assert_eq!(r_ok.total_reclaimed(), 1);
         prop_assert!(manifest.is_complete());
