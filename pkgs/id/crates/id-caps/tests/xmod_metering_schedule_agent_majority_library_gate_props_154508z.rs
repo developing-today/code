@@ -230,7 +230,7 @@ proptest! {
         let p_a = sched.price(&WorkSample::new("graph", [(WorkDimension::RowsVisited, charge_a)]));
         prop_assert!(p_a.is_ok());
         if let Ok(priced_a) = p_a {
-            let rec_a = meter.charge(\"fn_alpha\", priced_a, 1);
+            let rec_a = meter.charge("fn_alpha", priced_a, 1);
             prop_assert_eq!(rec_a.class, class);
             if charge_a > tick_ceiling {
                 prop_assert_eq!(rec_a.refused, Some(MeterRefusal::TickCeiling));
@@ -256,10 +256,10 @@ proptest! {
         let p_b = sched.price(&WorkSample::new("graph", [(WorkDimension::RowsVisited, charge_b)]));
         prop_assert!(p_b.is_ok());
         if let Ok(priced_b) = p_b {
-            let rec_b = meter.charge(\"fn_alpha\", priced_b, tick2);
+            let rec_b = meter.charge("fn_alpha", priced_b, tick2);
             prop_assert_eq!(rec_b.class, class);
             records.push(rec_b);
-            let unmetered = meter.charge("fn_unregistered", tick2, priced_b);
+            let unmetered = meter.charge("fn_unregistered", priced_b, tick2);
             prop_assert_eq!(unmetered.refused, Some(MeterRefusal::Unmetered));
             records.push(unmetered);
         }
