@@ -653,3 +653,14 @@ expect {
     dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
     restore(snapshot(dressed)) == dressed
 }
+
+expect restore("S10A${RocText.text_of(summit.tape)}") == init(0)
+expect restore("S10A${RocText.text_of(summit.tape)}").notice == summit.notice
+expect restore("S10A${RocText.text_of(summit.tape)}").choice == summit.choice
+expect restore("S10A${RocText.text_of(summit.tape)}").tape == summit.tape
+expect restore("S10A${RocText.text_of(summit.tape)}").points == summit.points
+expect restore("S10A${RocText.text_of(summit.tape)}").row == summit.row
+expect restore("S10A${RocText.text_of(summit.tape)}").stars == summit.stars
+expect restore("S10A${RocText.text_of(summit.tape)}").combo == summit.combo
+expect restore("S10A${RocText.text_of(summit.tape)}").x == summit.x
+expect restore("S10A${RocText.text_of(summit.tape)}").cooldown == summit.cooldown
