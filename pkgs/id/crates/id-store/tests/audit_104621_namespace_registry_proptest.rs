@@ -29,7 +29,11 @@ fn make_def(name: &str, core: CoreKind, schema_version: u64) -> NamespaceDefinit
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version,
-        store_profile: Token::new("store_profile", "local").unwrap(),
+        // "local" is not a known store profile: id-core's
+        // KNOWN_STORE_PROFILES (namespace_definition.rs) is exactly
+        // ["indexeddb", "redb", "turso-libsql-http"], and create
+        // rejects any other profile with UnknownStoreProfile.
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 
