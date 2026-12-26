@@ -81,7 +81,7 @@ export class McpxClientRegistry {
     private readonly catalog: Catalog,
     private readonly now = () => Math.floor(Date.now() / 1000),
   ) {}
-  private owns(principal: ResolvedPrincipal): boolean {
+  canManage(principal: ResolvedPrincipal): boolean {
     const o = this.owner;
     return !!(o.issuer && o.providerSub && o.accountId && o.bindingId) && principal.roles.includes("owner") &&
       o.issuer === principal.issuer && o.providerSub === principal.providerSub &&
@@ -105,7 +105,7 @@ export class McpxClientRegistry {
     return new TextEncoder().encode(text).length <= 32768 ? text : null;
   }
   async create(principal: ResolvedPrincipal, rawPolicy: unknown, ttlSeconds = 86400) {
-    if (!this.owns(principal) || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > MAX_TTL) return null;
+    if (!this.canManage(principal) || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > MAX_TTL) return null;
     const policy = this.policy(rawPolicy);
     if (!policy) return null;
     const timestamp = this.now();
@@ -122,7 +122,7 @@ export class McpxClientRegistry {
     return { client: view(row), secret: once };
   }
   async list(principal: ResolvedPrincipal, after = ""): Promise<McpxClientView[] | null> {
-    if (!this.owns(principal) || (after !== "" && !CLIENT_ID.test(after))) return null;
+    if (!this.canManage(principal) || (after !== "" && !CLIENT_ID.test(after))) return null;
     return (await this.all<StoredClient>(`
       SELECT * FROM pm_mcpx_client WHERE owner_account=? AND owner_binding=? AND client_id>?
       ORDER BY client_id LIMIT 100`, this.owner.accountId, this.owner.bindingId, after)).map(view);
@@ -131,7 +131,7 @@ export class McpxClientRegistry {
     principal: ResolvedPrincipal, clientId: string, revision: number,
     change: "policy_json" | "secret_digest" | "revoked_at", value: string | number,
   ): Promise<McpxClientView | null> {
-    if (!this.owns(principal) || !CLIENT_ID.test(clientId) || !validRevision(revision)) return null;
+    if (!this.canManage(principal) || !CLIENT_ID.test(clientId) || !validRevision(revision)) return null;
     const now = this.now();
     const [row] = await this.all<StoredClient>(`
       UPDATE pm_mcpx_client SET ${change}=?, changed_at=?, revision=revision+1
@@ -141,13 +141,13 @@ export class McpxClientRegistry {
     return row ? view(row) : null;
   }
   async rotate(principal: ResolvedPrincipal, clientId: string, revision: number) {
-    if (!this.owns(principal)) return null;
+    if (!this.canManage(principal)) return null;
     const once = secret();
     const client = await this.update(principal, clientId, revision, "secret_digest", await digestSecret(once));
     return client ? { client, secret: once } : null;
   }
   async replacePolicy(principal: ResolvedPrincipal, clientId: string, revision: number, rawPolicy: unknown) {
-    if (!this.owns(principal)) return null;
+    if (!this.canManage(principal)) return null;
     const policy = this.policy(rawPolicy);
     return policy ? this.update(principal, clientId, revision, "policy_json", policy) : null;
   }
@@ -187,7 +187,7 @@ export class McpxClientRegistry {
     return !!row;
   }
   async audit(principal: ResolvedPrincipal, clientId: string, before = Number.MAX_SAFE_INTEGER) {
-    if (!this.owns(principal) || !CLIENT_ID.test(clientId) || !Number.isSafeInteger(before) || before <= 0) return null;
+    if (!this.canManage(principal) || !CLIENT_ID.test(clientId) || !Number.isSafeInteger(before) || before <= 0) return null;
     return this.all<ClientAuditRow>(`
       SELECT a.seq,a.revision,a.kind,a.at,a.alias,a.outcome
       FROM pm_mcpx_client_audit a JOIN pm_mcpx_client c ON c.client_id=a.client_id

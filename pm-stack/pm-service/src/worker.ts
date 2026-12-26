@@ -82,6 +82,10 @@ import {
   type AuthoritativeEventsEnvironment,
 } from "./collector/events-source.ts";
 
+import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
+import type { Catalog } from "./mcpx-client-policy.ts";
+import { McpxClientRegistry } from "./mcpx-client-registry.ts";
+
 export { BoardDO };
 
 /**
@@ -118,7 +122,21 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEven
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
   SURFACE_C?: SurfaceCComposition;
+  /** Deliberately disabled until the owner's live identity and D1 auth store are configured. */
+  PM_MCPX_MANAGEMENT?: string;
+  PM_MCPX_OWNER_ACCOUNT?: string;
+  PM_MCPX_OWNER_BINDING?: string;
+  PM_MCPX_OWNER_SUB?: string;
 }
+
+// Start with a small read-only catalogue. Managed token dispatch must re-check
+// the canonical tool schema and underlying Fleet repo authorization separately.
+const MCPX_ADMIN_CATALOG: Catalog = new Map([
+  ["launchpad.catalog.search", { scopes: ["launchpad:catalog:read"], params: ["query", "limit"], required: [] }],
+  ["fleet.repo.branches.list", { scopes: ["fleet:read"], params: ["repo", "page", "per_page", "limit"], required: ["repo"] }],
+  ["fleet.repo.pulls.list", { scopes: ["fleet:read"], params: ["repo", "state", "page", "per_page", "limit"], required: ["repo"] }],
+]);
+const PM_MCPX_ORIGIN = "https://pm.security.cab";
 
 const SURFACE_C_PATHS = new Set(["/api/agent-credentials", "/oauth/token", "/api/agent/whoami"]);
 
@@ -282,6 +300,18 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
+  if (isMcpxClientAdminPath(path)) {
+    const accountId = env.PM_MCPX_OWNER_ACCOUNT, bindingId = env.PM_MCPX_OWNER_BINDING;
+    const providerSub = env.PM_MCPX_OWNER_SUB, issuer = env.PM_OAUTH_ISSUER;
+    if (env.PM_MCPX_MANAGEMENT !== "enabled" || !env.PM_AUTH_DB || !accountId ||
+        !bindingId || !providerSub || issuer !== "https://accounts.google.com") {
+      return withSessionCookie(new Response('{"error":"not_found"}', { status: 404, headers: {
+        "content-type": "application/json", "cache-control": "no-store",
+      } }));
+    }
+    const registry = new McpxClientRegistry(env.PM_AUTH_DB, { accountId, bindingId, providerSub, issuer }, MCPX_ADMIN_CATALOG);
+    return withSessionCookie(await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN));
+  }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);
   if (!env.TENANCY_DB) {
