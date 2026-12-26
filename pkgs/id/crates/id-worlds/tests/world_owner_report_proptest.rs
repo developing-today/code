@@ -145,14 +145,14 @@ proptest! {
         prop_assert!(j.recent.len() as u64 <= j.count);
 
         if j.count == 0 {
-            prop_assert_eq!(j.in_window, Measured::Known(0));
-            prop_assert_eq!(j.available_since, Measured::Unavailable(UnavailableReason::NoJoins));
+            prop_assert_eq!(&j.in_window, &Measured::Known(0));
+            prop_assert_eq!(&j.available_since, &Measured::Unavailable(UnavailableReason::NoJoins));
             prop_assert!(j.in_window_complete);
         }
         if j.revoked_untimed > 0 {
             prop_assert_eq!(
-                j.revoked_in_window,
-                Measured::Unavailable(UnavailableReason::RevokeTimeNotRecorded)
+                &j.revoked_in_window,
+                &Measured::Unavailable(UnavailableReason::RevokeTimeNotRecorded)
             );
         }
 
@@ -161,10 +161,10 @@ proptest! {
             return Err(TestCaseError::fail("failed to serialize OwnerReport"));
         };
         prop_assert_eq!(check_schema_version(&json_val), Ok(OWNER_REPORT_SCHEMA_VERSION));
-        prop_assert_eq!(json_val["storage"]["value"], serde_json::Value::Null);
+        prop_assert_eq!(&json_val["storage"]["value"], &serde_json::Value::Null);
         prop_assert_eq!(
-            json_val["storage"]["reason"],
-            serde_json::Value::String("storage_not_measured".to_owned())
+            &json_val["storage"]["reason"],
+            &serde_json::Value::String("storage_not_measured".to_owned())
         );
     }
 
