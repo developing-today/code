@@ -23,10 +23,14 @@ construction do not count.
 
 ## Where it runs
 
-The nightly `id bench` workflow (`.github/workflows/id-bench.yml`) runs
-`--check` as its last step, so a regression turns that night's run red
-without hiding the wall-time report. Dispatch the workflow by hand to
-check a commit sooner.
+The nightly `id bench` workflow
+([`.github/workflows/id-bench.yml`](../../../../../.github/workflows/id-bench.yml),
+`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `60 min` timeout on the
+default benchmark job; tracked in
+[`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md)
+under **Surface 4**) runs `--check` as its last step, so a regression turns
+that night's run red without hiding the wall-time report. Dispatch the workflow
+by hand to check a commit sooner.
 
 ## Running it
 
@@ -54,7 +58,8 @@ baseline from the same pinned dev shell the check runs in.
 
 ## How this fits with the other benchmarks
 
-- **This gate:** per-PR instruction counts for single-threaded hot paths.
+- **This gate:** nightly (`17 7 * * *` UTC) and `workflow_dispatch` instruction
+  counts for single-threaded hot paths (benchmarks no longer run on PRs per #1781).
 - **`pkgs/id/benches/world_bench.rs`:** wall-time medians for the world
   stack (fsync, compaction, replay, fan-out), compared with
   `pkgs/id/benches/baseline.txt` on the reference machine. See
