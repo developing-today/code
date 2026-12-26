@@ -55,7 +55,7 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
 `id-directory`).
 
 - **The CLI** (`id`, from the root package). 51 top-level commands and
-  239 leaf commands in the non-web profile (plus `login serve` with web
+  257 leaf commands in the non-web profile (plus `login serve` with web
   support; recounted from live Clap 2026-12-24, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field

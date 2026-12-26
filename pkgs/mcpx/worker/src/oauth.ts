@@ -317,9 +317,7 @@ function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: fals
   return { ok: true, repos: parsed.items };
 }
 
-function validateInstallations(
-  raw: unknown,
-): { ok: true; installations: string[] } | { ok: false; error: string } {
+function validateInstallations(raw: unknown): { ok: true; installations: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid installations: ${parsed.error}` };
   if (parsed.items.length > 50) return { ok: false, error: "installations list exceeds maximum of 50 entries" };
@@ -339,9 +337,7 @@ function isValidCapability(cap: string): boolean {
   return false;
 }
 
-function validateCapabilities(
-  raw: unknown,
-): { ok: true; capabilities: string[] } | { ok: false; error: string } {
+function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid capabilities: ${parsed.error}` };
   if (parsed.items.length > 100) return { ok: false, error: "capabilities list exceeds maximum of 100 entries" };
@@ -374,9 +370,7 @@ function validateSeat(
   return { ok: true, seat: trimmed };
 }
 
-function validateAgentId(
-  raw: unknown,
-): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
+function validateAgentId(raw: unknown): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
   if (raw === null || raw === undefined || raw === "") {
     return { ok: true, agent_id: undefined };
   }
@@ -624,12 +618,7 @@ function redirectWithParams(redirectUri: string, params: Record<string, string>)
   });
 }
 
-async function burnFamily(
-  env: OAuthEnv,
-  familyId: string,
-  agentId: string | undefined,
-  reason: string,
-): Promise<void> {
+async function burnFamily(env: OAuthEnv, familyId: string, agentId: string | undefined, reason: string): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   if (familyId) {
     const marker: RevokedMarker = { revoked_at: now, agent_id: agentId, family_id: familyId, reason };
@@ -762,8 +751,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
   const capabilitiesDisplay =
     pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
-  const hasWildcardWarning =
-    pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
   const warningHtml = hasWildcardWarning
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
     : "";
@@ -1127,7 +1115,10 @@ export async function revokeEndpoint(request: Request, env: OAuthEnv): Promise<R
     try {
       form = await request.formData();
     } catch {
-      return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded or application/json");
+      return oauthError(
+        "invalid_request",
+        "request body must be application/x-www-form-urlencoded or application/json",
+      );
     }
     token = form.get("token");
     tokenTypeHint = form.get("token_type_hint");
@@ -1172,10 +1163,7 @@ export async function revokeEndpoint(request: Request, env: OAuthEnv): Promise<R
   return json({ ok: true }, 200, { "cache-control": "no-store" });
 }
 
-export async function logoutEndpoint(
-  request: Request,
-  env: OAuthEnv & { MACHINE_BEARER?: string },
-): Promise<Response> {
+export async function logoutEndpoint(request: Request, env: OAuthEnv & { MACHINE_BEARER?: string }): Promise<Response> {
   // Path 1: Owner Cloudflare Access JWT may revoke a specific agent_id.
   const claims = await verifyAccessAssertion(request, env);
   if (claims) {

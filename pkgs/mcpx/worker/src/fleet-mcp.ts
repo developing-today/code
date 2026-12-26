@@ -30,13 +30,7 @@ export interface FleetHostedEnv {
   FLEET_HOSTED?: Fetcher;
 }
 
-export const FLEET_SCOPES = [
-  "fleet:read",
-  "fleet:queue",
-  "fleet:test",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-] as const;
+export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
@@ -117,7 +111,12 @@ export interface BoundFleetCaller {
 
 export type FleetAuthzResult =
   | { ok: true; requiredScope: FleetScope; repo?: string }
-  | { ok: false; status: 400 | 403; error: "forbidden_capability" | "insufficient_scope" | "invalid_args"; message: string };
+  | {
+      ok: false;
+      status: 400 | 403;
+      error: "forbidden_capability" | "insufficient_scope" | "invalid_args";
+      message: string;
+    };
 
 export interface FleetRouteOutcome {
   status: number;
@@ -806,9 +805,7 @@ export function isNotification(message: JsonRpcMessage): boolean {
   return typeof message.method === "string" && message.method.startsWith("notifications/") && !("id" in message);
 }
 
-export function parseJsonRpcPayload(
-  raw: string,
-): { batch: boolean; messages: JsonRpcMessage[] } | null {
+export function parseJsonRpcPayload(raw: string): { batch: boolean; messages: JsonRpcMessage[] } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   let parsed: unknown;
@@ -824,7 +821,10 @@ export function parseJsonRpcPayload(
   return { batch: Array.isArray(parsed), messages: elements as JsonRpcMessage[] };
 }
 
-export function extractToolsFromMcpResponse(bodyText: string, contentType: string): {
+export function extractToolsFromMcpResponse(
+  bodyText: string,
+  contentType: string,
+): {
   tools: McpToolSchema[];
   id: unknown;
   rawResult: Record<string, unknown>;
