@@ -139,7 +139,9 @@ MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ```sh
 # Run the 50 inline `expect` tests in game/Game.roc
 roc test game/main.roc
+bash program/build.sh
 bash web/build.sh
+bash stdio/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
 ## Manifest contract (`app.toml`)
@@ -152,7 +154,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 - **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`)
 ## Build and test
 From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
-Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build.sh` is currently checked in (`program/build.sh` and `stdio/build.sh` are not yet present).
+Note: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked in and delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Engine Limits, Wants & Manifest
 
@@ -160,4 +162,4 @@ Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build
 
 `app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
-Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`), `stdio/` (`main.roc`), and `web/` (`main.roc`, `build.sh`).
+Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
