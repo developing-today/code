@@ -74,7 +74,7 @@ fn make_row(
 }
 
 fn cursor_for_epoch(epoch: EpochKey, snap_id: String) -> ManifestCursor {
-    if epoch.is_tombstone {
+    if epoch.rank == 1 {
         ManifestCursor {
             head_generation: epoch.generation,
             head_snapshot_id: snap_id,
@@ -92,12 +92,12 @@ fn cursor_for_epoch(epoch: EpochKey, snap_id: String) -> ManifestCursor {
 }
 
 fn manifest_record_for(layout: &Layout, epoch: EpochKey, idx: usize) -> ManifestRecord {
-    let kind = if epoch.is_tombstone {
+    let kind = if epoch.rank == 1 {
         RecordKind::Tombstone
     } else {
         RecordKind::Snapshot
     };
-    let key = if epoch.is_tombstone {
+    let key = if epoch.rank == 1 {
         format!("{}{idx:04}.cbor", layout.tombstones_prefix())
     } else {
         format!("{}{idx:04}.cbor", layout.snapshots_prefix())
@@ -189,7 +189,7 @@ proptest! {
         // Malformed epoch strings must be rejected.
         prop_assert!(EpochKey::parse("").is_err());
         prop_assert!(EpochKey::parse("bad-epoch").is_err());
-        prop_assert!(EpochKey::parse(&format!("{txt1}-extra")).is_err());
+        prop_assert!(EpochKey::parse(&format!("{}-extra", txt1)).is_err());
 
         // path_segment must never emit raw slashes and must be deterministic.
         let ns_seg = path_segment(&ns);
@@ -452,7 +452,7 @@ proptest! {
         prop_assert!(mat.apply(&[RowChange::Updated {
             before: Box::new(initial_rows[0].clone()),
             after: Box::new(updated_first.clone()),
-        }]));
+        }]), "valid update should apply");
         prop_assert!(mat.apply(&[RowChange::Removed(updated_first)]));
         prop_assert_eq!(mat.len(), count - 1);
     }
@@ -501,7 +501,8 @@ proptest! {
         let json = sig.to_json();
         prop_assert_eq!(json.get("format").and_then(serde_json::Value::as_str), Some(REFERENCE_FORMAT));
         prop_assert_eq!(json.get("kind").and_then(serde_json::Value::as_str), Some(expected_token));
-        prop_assert_eq!(json.get("epoch").and_then(serde_json::Value::as_str), Some(epoch.to_text().as_str()));
+        let epoch_text = epoch.to_text();
+        prop_assert_eq!(json.get("epoch").and_then(serde_json::Value::as_str), Some(epoch_text.as_str()));
         prop_assert_eq!(json.get("cause").and_then(serde_json::Value::as_str), Some(cause.as_str()));
 
         let canonical = sig.canonical();
@@ -525,7 +526,7 @@ proptest! {
         prop_assert_eq!(prefix_successor("\u{10FFFF}"), None);
         prop_assert_eq!(prefix_successor("\u{10FFFF}\u{10FFFF}"), None);
         prop_assert_eq!(prefix_successor("\u{D7FF}"), Some("\u{E000}".to_owned()));
-        prop_assert!(in_prefix_range(&format!("{prefix}{suffix}"), &prefix));
+        prop_assert!(in_prefix_range(&format!("{}{}", prefix, suffix), &prefix));
         prop_assert!(in_prefix_range("anything", ""));
 
         let target_path = format!("{prefix}{suffix}");

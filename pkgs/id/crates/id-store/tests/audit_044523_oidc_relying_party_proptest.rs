@@ -20,9 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use id_core::oidc_login::{IdTokenPolicy, MAX_LEEWAY_SECS};
-use id_store::login_authorizer::LoginAuthorizer;
+use id_store::login_authorizer::{LoginAuthorizer, LoginRequest, LoginResponse};
 use id_store::login_binding::LoginBindingStore;
-use id_store::login_wire::{LoginRequest, LoginResponse};
 use id_store::oidc_relying_party::{MAX_TOKEN_RESPONSE_BYTES, OidcConfig, OidcProvider};
 use proptest::prelude::*;
 
@@ -148,7 +147,10 @@ proptest! {
         now in 1_700_000_000u64..=1_800_000_000u64,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let store = LoginBindingStore::open(dir.path().join("bindings.redb")).unwrap();
+        let store = LoginBindingStore::new(Arc::new(
+            redb::Database::create(dir.path().join("bindings.redb")).unwrap(),
+        ))
+        .unwrap();
         let exchange_calls = Arc::new(AtomicUsize::new(0));
         let jwks_calls = Arc::new(AtomicUsize::new(0));
         let provider = CountingRejectProvider {
@@ -180,8 +182,8 @@ proptest! {
         prop_assert_ne!(&state1, &state2);
         prop_assert!(url1.contains("code_challenge="));
         prop_assert!(!url1.contains("code_verifier"));
-        prop_assert!(url1.contains(&format!("state={state1}")));
-        prop_assert!(url2.contains(&format!("state={state2}")));
+        prop_assert!(url1.contains(&format!("state={}", state1)));
+        prop_assert!(url2.contains(&format!("state={}", state2)));
 
         // Guessed state must be refused before any network call to OidcProvider.
         let bad_state = format!("guessed-{guessed_state}");
@@ -193,7 +195,7 @@ proptest! {
                 },
                 now + 1,
             )
-            .is_err());
+            .is_err(), "expected dispatch rejection");
         prop_assert_eq!(exchange_calls.load(Ordering::SeqCst), 0);
 
         // Empty code must fail without contacting OidcProvider.
@@ -205,7 +207,7 @@ proptest! {
                 },
                 now + 1,
             )
-            .is_err());
+            .is_err(), "expected dispatch rejection");
         prop_assert_eq!(exchange_calls.load(Ordering::SeqCst), 0);
 
         // Valid state with provider error / oversized body must fail closed and
@@ -218,7 +220,7 @@ proptest! {
                 },
                 now + 1,
             )
-            .is_err());
+            .is_err(), "expected dispatch rejection");
         prop_assert_eq!(exchange_calls.load(Ordering::SeqCst), 1);
         prop_assert_eq!(jwks_calls.load(Ordering::SeqCst), 0);
 
@@ -231,7 +233,7 @@ proptest! {
                 },
                 now + 2,
             )
-            .is_err());
+            .is_err(), "expected dispatch rejection");
         prop_assert_eq!(exchange_calls.load(Ordering::SeqCst), 1);
     }
 }
