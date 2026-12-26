@@ -734,7 +734,10 @@ decode_message = |text|
         Ok("")
     } else {
         parts = Str.split_on(text, ",")
-        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) > 255) {
+        if List.len(parts) > 1000 or List.any(parts, |part| {
+            byte = amount_at([part], 0)
+            byte == Portions.invalid or (byte < 32 and byte != 1) or byte > 126
+        }) {
             Err(Bad)
         } else {
             Ok(Str.from_utf8_lossy(List.map(parts, |part| amount_at([part], 0).to_u8_wrap())))
