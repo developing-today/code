@@ -1309,13 +1309,13 @@ issues = [22144]
 [[idea]]
 id = "IDEA-0091"
 title = "Comms abuse controls: blocks, rate limits, per-counterparty budgets"
-statement = "Comms abuse is controlled by typed blocks, rate limiters and count-based (never byte-based) per-counterparty caps behind a refusal contract."
+statement = "Comms abuse controls use typed refusals, message-count limits, and a separate rolling-window byte-budget layer. The shipped budget policy (#4338) supports app-wide, endpoint and directly observed IP limits, with explicit counterparty overrides for the endpoint defaults. Message quotas count messages; they do not replace byte budgets or establish that every transport enforces the same policy."
 area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
 status = "landed"
-sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md"]
+sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md", "pkgs/id/crates/id-core/src/abuse.rs"]
 depends_on = "Messaging protocol; Comms abuse investigation"
 unblocks = "Abuse primitives v1; public messaging; Messaging v1; boards moderation"
 issues = [22146]
