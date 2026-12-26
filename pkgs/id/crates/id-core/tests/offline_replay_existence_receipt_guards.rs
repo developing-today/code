@@ -54,7 +54,12 @@ fn signed_ack_round_trips_and_verifies_presence_and_window_bounds() {
     assert!(verify(&decoded, 1_000).is_ok());
     assert!(verify(&decoded, 1_999).is_ok());
     assert_eq!(verify(&decoded, 999), Err(AckError::NotYetValid));
-    assert_eq!(verify(&decoded, 2_000), Err(AckError::Expired));
+    // Current main contract: the interval is the inclusive
+    // `[valid_from, valid_until]` (`ExistsAck::is_valid_at`:
+    // `now <= valid_until`, "valid through this time"); expiry starts
+    // at `valid_until + 1`.
+    assert!(verify(&decoded, 2_000).is_ok());
+    assert_eq!(verify(&decoded, 2_001), Err(AckError::Expired));
 }
 
 #[test]

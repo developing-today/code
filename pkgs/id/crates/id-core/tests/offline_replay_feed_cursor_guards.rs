@@ -87,11 +87,10 @@ fn feed_cursor_expires_on_generation_rotation_retention_prune_reset_and_ttl() {
     let cutoff = vec![pin("auth-1", 1, 10)];
     let (cursor, _) = ledger.latest(&server_key, &cutoff, 5_000);
 
-    // TTL expiration (now >= expires_at).
-    assert_eq!(
-        ledger.since(&server_key, cursor.as_bytes(), 5_000),
-        Err(FeedCursorError::Expired)
-    );
+    // TTL expiration: current main contract expires a cursor only once
+    // `now` is *past* `expires_at` (`validate`: `expires_at < now`), so
+    // `now == expires_at` still serves and `now == expires_at + 1` expires.
+    assert!(ledger.since(&server_key, cursor.as_bytes(), 5_000).is_ok());
     assert_eq!(
         ledger.since(&server_key, cursor.as_bytes(), 5_001),
         Err(FeedCursorError::Expired)

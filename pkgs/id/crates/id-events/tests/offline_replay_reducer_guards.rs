@@ -24,6 +24,19 @@ fn hash_of(label: &str) -> Hash {
     Hash::digest(label.as_bytes())
 }
 
+/// The only non-draw outcome the reducer admits: the hex of the winning
+/// player's id (see `reducer::reduce`'s `outcome_ok`, and the reducer's
+/// own unit tests, which build outcomes with a `hex` helper / `win`).
+fn win(player: PlayerId) -> String {
+    use std::fmt::Write as _;
+    player
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
+
 fn agreement() -> GenesisAgreement {
     GenesisAgreement {
         game_id: "offline-match-v1".to_owned(),
@@ -68,7 +81,7 @@ fn mutual_concession_reaches_agreed_and_is_idempotent_across_replays() {
         &[gen_a.id, gen_b.id],
         ResultClaim {
             agreement: ag_hash,
-            outcome: "player_a_wins".to_owned(),
+            outcome: win(PLAYER_A),
             final_state_hash: hash_of("transcript-1"),
             frontiers: Vec::new(),
         },
@@ -80,7 +93,7 @@ fn mutual_concession_reaches_agreed_and_is_idempotent_across_replays() {
         &[gen_a.id, gen_b.id],
         ResultClaim {
             agreement: ag_hash,
-            outcome: "player_a_wins".to_owned(),
+            outcome: win(PLAYER_A),
             final_state_hash: hash_of("transcript-1"),
             frontiers: Vec::new(),
         },
@@ -114,7 +127,7 @@ fn verified_fork_proof_on_player_chain_voids_match_deterministically() {
         &[gen_a.id, gen_b.id],
         ResultClaim {
             agreement: ag_hash,
-            outcome: "player_a_wins".to_owned(),
+            outcome: win(PLAYER_A),
             final_state_hash: hash_of("transcript-forked"),
             frontiers: Vec::new(),
         },
@@ -126,7 +139,7 @@ fn verified_fork_proof_on_player_chain_voids_match_deterministically() {
         &[gen_a.id, gen_b.id],
         ResultClaim {
             agreement: ag_hash,
-            outcome: "player_a_wins".to_owned(),
+            outcome: win(PLAYER_A),
             final_state_hash: hash_of("transcript-forked"),
             frontiers: Vec::new(),
         },

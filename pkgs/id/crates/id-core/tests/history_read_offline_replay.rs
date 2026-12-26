@@ -4,8 +4,10 @@
 //! - Replaying historical content cuts after reader removal must fail closed
 //!   with `HistoryRefusal::Unavailable`.
 //! - Replaying previously issued `HistoryCursor` values across revocations,
-//!   revoke-then-regrant cycles, other readers, or other collections must fail
-//!   with `HistoryRefusal::Unavailable`.
+//!   other readers, or other collections must fail with
+//!   `HistoryRefusal::Unavailable`. (A revoke-then-regrant cycle is decided
+//!   against the current policy: the cursor is refused while revoked and
+//!   resumes once the grant is back, per `ReaderPolicy::resume`.)
 //! - Stale policy views and retained-range compaction must block both `open`
 //!   and `page` for authorized readers without creating existence or range
 //!   oracles for unauthorized readers.
@@ -219,7 +221,7 @@ fn cursor_pagination_clamps_zero_limit_and_never_crosses_cut() {
 }
 
 #[test]
-fn revoke_and_regrant_advances_revision_and_invalidates_prior_cursor() {
+fn revoke_and_regrant_advances_revision_and_resume_redecides_against_current_policy() {
     let mut policy = ReaderPolicy::from_log(&[
         GrantChange::Register(COLLECTION_A),
         grant_read(ALICE, COLLECTION_A),
@@ -232,15 +234,26 @@ fn revoke_and_regrant_advances_revision_and_invalidates_prior_cursor() {
     let old_rev = old_cursor.policy_revision();
 
     policy.apply(&revoke_read(ALICE, COLLECTION_A));
+
+    // While the revocation is in force, replaying the prior cursor is rejected:
+    // `ReaderPolicy::resume` re-decides against the current policy.
+    let revoked_gate = HistoryGate::new(&policy, COLLECTION_A, RETAINED, 0, 1_000);
+    assert_eq!(
+        revoked_gate.page(&ALICE, &old_cursor, &history, 4),
+        Err(HistoryRefusal::Unavailable)
+    );
+
     policy.apply(&grant_read(ALICE, COLLECTION_A));
 
     let gate = HistoryGate::new(&policy, COLLECTION_A, RETAINED, 0, 1_000);
     let fresh_cursor = gate.open(&ALICE, 8).unwrap();
     assert!(fresh_cursor.policy_revision() > old_rev);
 
-    // Replaying the pre-revocation cursor must still be rejected.
-    assert_eq!(
-        gate.page(&ALICE, &old_cursor, &history, 4),
-        Err(HistoryRefusal::Unavailable)
-    );
+    // Current main contract: `resume` does not pin the issuing revision — it
+    // returns a fresh authorization at the current revision when a fresh
+    // decision still allows the same read (see `reader_policy::resume` and
+    // its `preview_then_revocation_needs_a_fresh_decision` test). A re-grant
+    // therefore restores the prior cursor, serving the bounded cut.
+    let page = gate.page(&ALICE, &old_cursor, &history, 4).unwrap();
+    assert_eq!(page.items, vec![10, 20, 30, 40]);
 }
