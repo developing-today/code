@@ -9,6 +9,7 @@ Percentage bucketing is deterministic per subject so raising a
 rollout never un-enables an already-enabled subject. Pure core;
 the live service stays with the umbrella.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -29,8 +30,12 @@ class FlagService:
     otel_evaluation: bool = True
     audit_every_change: bool = True
     audit_fields: tuple = REQUIRED_AUDIT_FIELDS
-    rollout_stages: tuple = (("canary", 1), ("alpha", 5),
-                             ("beta", 25), ("percentage", 50))
+    rollout_stages: tuple = (
+        ("canary", 1),
+        ("alpha", 5),
+        ("beta", 25),
+        ("percentage", 50),
+    )
     deterministic_hashing: bool = True
     kill_switch: bool = True
     default_value_safe: bool = True
@@ -55,11 +60,9 @@ def validate(items) -> list:
         if it.api != "openfeature":
             f.append(f"{p} evaluation API is {it.api!r}, not OpenFeature")
         if it.backend != "workers":
-            f.append(f"{p} backend {it.backend!r} is not "
-                     f"Workers-runnable")
+            f.append(f"{p} backend {it.backend!r} is not Workers-runnable")
         if it.definitions_source != "git":
-            f.append(f"{p} flag definitions live in "
-                     f"{it.definitions_source!r}, not Git")
+            f.append(f"{p} flag definitions live in {it.definitions_source!r}, not Git")
         if not it.definitions_versioned:
             f.append(f"{p} flag definitions are not versioned")
         if not it.ofrep_endpoint:
@@ -68,14 +71,12 @@ def validate(items) -> list:
             f.append(f"{p} evaluations do not follow OTel conventions")
         if not it.audit_every_change:
             f.append(f"{p} flag changes are not all audited")
-        missing = [x for x in REQUIRED_AUDIT_FIELDS
-                   if x not in it.audit_fields]
+        missing = [x for x in REQUIRED_AUDIT_FIELDS if x not in it.audit_fields]
         if missing:
             f.append(f"{p} audit record missing fields {missing}")
         names = [stage for stage, _ in it.rollout_stages]
         if names != list(ROLLOUT_STAGES):
-            f.append(f"{p} rollout stages {names} != "
-                     f"{list(ROLLOUT_STAGES)}")
+            f.append(f"{p} rollout stages {names} != {list(ROLLOUT_STAGES)}")
         pcts = [pct for _, pct in it.rollout_stages]
         if any(not 0 <= pct <= 100 for pct in pcts):
             f.append(f"{p} rollout percentage outside 0..100")
@@ -88,8 +89,7 @@ def validate(items) -> list:
         if not it.default_value_safe:
             f.append(f"{p} default value is not the safe value")
         if not (it.inspectable_pm and it.inspectable_id):
-            f.append(f"{p} rollouts must be inspectable from both "
-                     f"PM and ID")
+            f.append(f"{p} rollouts must be inspectable from both PM and ID")
     return f
 
 
@@ -100,8 +100,9 @@ def self_check() -> None:
     for i in range(50):
         subject = f"subject-{i}"
         if enabled_for("f", subject, 10):
-            assert enabled_for("f", subject, 50), \
+            assert enabled_for("f", subject, 50), (
                 "raising rollout must not un-enable a subject"
+            )
     bad = FlagService("flags", audit_every_change=False)
     assert validate([bad]), "unaudited changes must be flagged"
 

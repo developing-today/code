@@ -30,5 +30,5 @@ Because adding arbitrary `ServiceCIDR` ranges can conflict with corporate VPC ro
 - Monitor `IPAddress` utilization per `ServiceCIDR` before exhaustion (a `/28` provides only `2^(32-28) - 2 = 14` usable IPs, leaving 13 after `kubernetes.default`).
 - Coordinate CNI / kube-proxy / firewall route tables before creating a new `ServiceCIDR` so newly allocated ClusterIPs are routable across nodes.
 - Never force-remove the `ServiceCIDR` finalizer while active Services still hold `IPAddress` objects in that range.
-  - Kubernetes API Reference, *ServiceCIDR v1* (`https://kubernetes.io/docs/reference/kubernetes-api/networking/service-cidr-v1/`)
-  - Kubernetes Tasks, *Extend Service IP Ranges* (`https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/`)
+  - Kubernetes API Reference, _ServiceCIDR v1_ (`https://kubernetes.io/docs/reference/kubernetes-api/networking/service-cidr-v1/`)
+  - Kubernetes Tasks, _Extend Service IP Ranges_ (`https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/`)

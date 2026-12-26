@@ -3,7 +3,7 @@
 - **Batch**: `21513-b663` (`code-producer-seat`)
 - **Track / Cells**: Track B (`B877-B879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9637, *Expanding the IPv6 Documentation Space* (Informational, August 2024) -- https://www.rfc-editor.org/info/rfc9637/
+- **Primary Source**: IETF RFC 9637, _Expanding the IPv6 Documentation Space_ (Informational, August 2024) -- https://www.rfc-editor.org/info/rfc9637/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

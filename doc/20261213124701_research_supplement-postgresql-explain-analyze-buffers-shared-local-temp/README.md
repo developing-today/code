@@ -43,8 +43,8 @@ This supplement synthesizes buffer-level I/O diagnostics in PostgreSQL `EXPLAIN 
 
 - [Explaining the Unexplainable -- Part 6: Buffers (depesz)](https://www.depesz.com/2021/06/20/explaining-the-unexplainable-part-6-buffers/)
 - [A Complete Guide on How to Use Every PostgreSQL EXPLAIN Option -- Cybrosys](https://www.cybrosys.com/research-and-development/postgres/a-complete-guide-on-how-to-use-every-postgresql-explain-option)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Warm-cache latency hides catastrophic I/O work | Benchmarking only wall-clock `Execution Time` on a hot cache masks millions of `shared hit` page touches | Optimize against total `shared hit + shared read` buffer counts alongside execution time |
-| Silent disk spills during sorts or hash joins | `work_mem` is too small for the query's intermediate result set | Inspect `Buffers: temp read=... written=...` and tune `work_mem` or add an index supporting ordered retrieval |
-| Running `EXPLAIN (ANALYZE)` on mutating statements in production | `ANALYZE` actually executes the query (including `INSERT`/`UPDATE`/`DELETE`) | Wrap mutating `EXPLAIN (ANALYZE, BUFFERS)` diagnostics inside `BEGIN; ... ROLLBACK;` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Warm-cache latency hides catastrophic I/O work | Benchmarking only wall-clock `Execution Time` on a hot cache masks millions of `shared hit` page touches | Optimize against total `shared hit + shared read` buffer counts alongside execution time |
+  | Silent disk spills during sorts or hash joins | `work_mem` is too small for the query's intermediate result set | Inspect `Buffers: temp read=... written=...` and tune `work_mem` or add an index supporting ordered retrieval |
+  | Running `EXPLAIN (ANALYZE)` on mutating statements in production | `ANALYZE` actually executes the query (including `INSERT`/`UPDATE`/`DELETE`) | Wrap mutating `EXPLAIN (ANALYZE, BUFFERS)` diagnostics inside `BEGIN; ... ROLLBACK;` |

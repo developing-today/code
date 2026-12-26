@@ -43,10 +43,10 @@ SELECT * FROM my_table TABLESAMPLE SYSTEM_TIME(1000);
 
 - **Block clustering bias**: Both methods perform page-level (`SYSTEM`-style) reads, so physically clustered or append-ordered tables exhibit strong correlation among rows from the same heap page; do not treat the sample as a uniform i.i.d. draw for statistical inference.
 - **Interaction with `WHERE`**: `TABLESAMPLE` is evaluated during the heap scan _before_ `WHERE` filters, so combining `SYSTEM_ROWS(100)` with a selective `WHERE` predicate can yield far fewer than 100 rows.
-  - PostgreSQL Documentation, *F.48. `tsm_system_rows` -- the `SYSTEM_ROWS` sampling method for `TABLESAMPLE`* (`https://www.postgresql.org/docs/current/tsm-system-rows.html`)
-  - PostgreSQL Documentation, *F.47. `tsm_system_time` -- the `SYSTEM_TIME` sampling method for `TABLESAMPLE`* (`https://www.postgresql.org/docs/current/tsm-system-time.html`)
-| Module | Sampling Method | Argument | Supports `REPEATABLE` | Trusted Extension |
-| --- | --- | --- | --- | --- |
-| `tsm_system_rows` | `SYSTEM_ROWS(n)` | Integer max rows to read | No | Yes |
-| `tsm_system_time` | `SYSTEM_TIME(ms)` | Float max milliseconds to spend reading | No | Yes |
-- **Interaction with `WHERE`**: `TABLESAMPLE` is evaluated during the heap scan *before* `WHERE` filters, so combining `SYSTEM_ROWS(100)` with a selective `WHERE` predicate can yield far fewer than 100 rows.
+  - PostgreSQL Documentation, _F.48. `tsm_system_rows` -- the `SYSTEM_ROWS` sampling method for `TABLESAMPLE`_ (`https://www.postgresql.org/docs/current/tsm-system-rows.html`)
+  - PostgreSQL Documentation, _F.47. `tsm_system_time` -- the `SYSTEM_TIME` sampling method for `TABLESAMPLE`_ (`https://www.postgresql.org/docs/current/tsm-system-time.html`)
+    | Module | Sampling Method | Argument | Supports `REPEATABLE` | Trusted Extension |
+    | --- | --- | --- | --- | --- |
+    | `tsm_system_rows` | `SYSTEM_ROWS(n)` | Integer max rows to read | No | Yes |
+    | `tsm_system_time` | `SYSTEM_TIME(ms)` | Float max milliseconds to spend reading | No | Yes |
+- **Interaction with `WHERE`**: `TABLESAMPLE` is evaluated during the heap scan _before_ `WHERE` filters, so combining `SYSTEM_ROWS(100)` with a selective `WHERE` predicate can yield far fewer than 100 rows.

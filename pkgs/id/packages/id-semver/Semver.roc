@@ -52,7 +52,17 @@ Semver := {}.{
     is_stable = |version| List.is_empty(version.prerelease) and version.major != "0"
 
     CorePart := [Major, Minor, Patch].{}
-    BumpFailure := [InvalidVersion, ResultTooLong].{}
+    BumpFailure := [InvalidVersion, ResultTooLong].{
+        ## Results carrying a bump failure are compared in tests.
+        is_eq : BumpFailure, BumpFailure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : BumpFailure -> U64
+        rank = |value| match value {
+            InvalidVersion => 0
+            ResultTooLong => 1
+        }
+    }
 
     ## Increment the selected core field and zero the fields below it.
     ## This always bumps the numeric core, even for prerelease input.

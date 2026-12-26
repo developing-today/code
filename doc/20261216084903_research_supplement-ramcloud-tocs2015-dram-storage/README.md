@@ -32,5 +32,5 @@ When a master server crashes, RAMCloud avoids single-node recovery bottlenecks b
 
 - John Ousterhout et al., _The RAMCloud Storage System_, ACM TOCS 33(3), August 2015: https://web.stanford.edu/~ouster/cgi-bin/papers/ramcloud-tocs.pdf
 - Semantic Scholar Record (DOI `10.1145/2806887`): https://www.semanticscholar.org/paper/The-RAMCloud-Storage-System-Ousterhout-Gopalan/a1e8f00a6626cd7fd6bb4140fd30741b10fddef2
-John Ousterhout et al. (*ACM Transactions on Computer Systems*, Vol. 33, No. 3, Article 7, August 2015) designed RAMCloud to provide durable, large-scale (1 PB+) key-value storage where **all primary data resides in DRAM at all times** across thousands of commodity servers.
-- John Ousterhout et al., *The RAMCloud Storage System*, ACM TOCS 33(3), August 2015: https://web.stanford.edu/~ouster/cgi-bin/papers/ramcloud-tocs.pdf
+  John Ousterhout et al. (_ACM Transactions on Computer Systems_, Vol. 33, No. 3, Article 7, August 2015) designed RAMCloud to provide durable, large-scale (1 PB+) key-value storage where **all primary data resides in DRAM at all times** across thousands of commodity servers.
+- John Ousterhout et al., _The RAMCloud Storage System_, ACM TOCS 33(3), August 2015: https://web.stanford.edu/~ouster/cgi-bin/papers/ramcloud-tocs.pdf

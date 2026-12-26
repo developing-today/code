@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b660` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I871-I873`)
-- **Primary Source**: IETF RFC 9624, *EVPN Broadcast, Unknown Unicast, or Multicast (BUM) Using Bit Index Explicit Replication (BIER)* (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9624/
+- **Primary Source**: IETF RFC 9624, _EVPN Broadcast, Unknown Unicast, or Multicast (BUM) Using Bit Index Explicit Replication (BIER)_ (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9624/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

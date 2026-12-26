@@ -7,6 +7,7 @@ inventory between core machines, must be recorded in the inventory and
 doc/inventory/routing-and-switching.md. Any gap (missing switch, slower
 links than the replication design assumes) is filed as its own issue.
 """
+
 from __future__ import annotations
 
 
@@ -22,7 +23,9 @@ def evaluate(record: dict) -> list[str]:
             findings.append(f"{machine.get('name', '?')}: NIC model not recorded")
         speed = machine.get("negotiated_gbps")
         if not isinstance(speed, (int, float)) or speed <= 0:
-            findings.append(f"{machine.get('name', '?')}: negotiated link speed not measured")
+            findings.append(
+                f"{machine.get('name', '?')}: negotiated link speed not measured"
+            )
     if record.get("switch_inventory_recorded") is not True:
         findings.append("switch inventory between core machines not recorded")
     if record.get("inventory_updated") is not True:
@@ -30,22 +33,34 @@ def evaluate(record: dict) -> list[str]:
     if record.get("routing_doc_updated") is not True:
         findings.append("doc/inventory/routing-and-switching.md not updated")
     assumed = record.get("replication_assumed_gbps")
-    measured = [m["negotiated_gbps"] for m in machines
-                if isinstance(m.get("negotiated_gbps"), (int, float))]
+    measured = [
+        m["negotiated_gbps"]
+        for m in machines
+        if isinstance(m.get("negotiated_gbps"), (int, float))
+    ]
     gap = bool(record.get("switch_missing")) or (
-        isinstance(assumed, (int, float)) and measured and min(measured) < assumed)
+        isinstance(assumed, (int, float)) and measured and min(measured) < assumed
+    )
     if gap and not record.get("gap_issue_filed"):
-        findings.append("gap (missing switch / slower links) not filed as its own issue")
+        findings.append(
+            "gap (missing switch / slower links) not filed as its own issue"
+        )
     if record.get("claimed_complete") and findings:
         findings.append("claimed complete with inventory evidence incomplete")
     return findings
 
 
 def _self_check() -> None:
-    good = {"core_machines": [{"name": "core-1", "nic_model": "CX7", "negotiated_gbps": 200}],
-            "switch_inventory_recorded": True, "inventory_updated": True,
-            "routing_doc_updated": True, "replication_assumed_gbps": 100,
-            "claimed_complete": True}
+    good = {
+        "core_machines": [
+            {"name": "core-1", "nic_model": "CX7", "negotiated_gbps": 200}
+        ],
+        "switch_inventory_recorded": True,
+        "inventory_updated": True,
+        "routing_doc_updated": True,
+        "replication_assumed_gbps": 100,
+        "claimed_complete": True,
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("nic_switch_inventory_guard self-check OK")

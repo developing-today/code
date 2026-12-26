@@ -35,4 +35,4 @@ This supplement synthesizes [FusedIterator in `std::iter` - Rust Documentation](
 
 - [FusedIterator in `std::iter` - Rust Documentation](https://doc.rust-lang.org/std/iter/trait.FusedIterator.html)
 - [Fuse in `std::iter` - Rust Documentation](https://doc.rust-lang.org/std/iter/struct.Fuse.html)
-- **Call `.fuse()` instead of adding a trait bound**: The standard library explicitly advises: *in general, do not use `FusedIterator` in generic bounds if you need a fused iterator; instead, just call `Iterator::fuse()`*.
+- **Call `.fuse()` instead of adding a trait bound**: The standard library explicitly advises: _in general, do not use `FusedIterator` in generic bounds if you need a fused iterator; instead, just call `Iterator::fuse()`_.

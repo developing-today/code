@@ -10,6 +10,7 @@ leaves the task visible and repairable, and the serving process
 reports the scale it enforces so a stale server is detectable.
 Live broker repair stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -35,19 +36,29 @@ def validate(items) -> list:
         p = f"{r.task}:"
         in_range = PRIORITY_MIN <= r.priority <= PRIORITY_MAX
         if in_range and not r.accepted:
-            f.append(f"{p} in-range priority {r.priority} rejected; retired-scale rejection quarantines claimable work")
+            f.append(
+                f"{p} in-range priority {r.priority} rejected; retired-scale rejection quarantines claimable work"
+            )
         if not in_range and r.accepted:
-            f.append(f"{p} out-of-range priority {r.priority} accepted; range is {PRIORITY_MIN}..{PRIORITY_MAX}")
+            f.append(
+                f"{p} out-of-range priority {r.priority} accepted; range is {PRIORITY_MIN}..{PRIORITY_MAX}"
+            )
         if not r.accepted and not r.rejection_names_range:
             f.append(f"{p} rejection must name the accepted priority range")
         if r.silently_clamped:
-            f.append(f"{p} priority silently clamped; caller intent must not be rewritten without a named error")
+            f.append(
+                f"{p} priority silently clamped; caller intent must not be rewritten without a named error"
+            )
         if not r.accepted and not r.task_visible_after_rejection:
             f.append(f"{p} rejected task vanished from view; rejections stay visible")
         if not r.accepted and not r.repairable_without_mutation:
-            f.append(f"{p} rejected task is not repairable without mutating its priority")
+            f.append(
+                f"{p} rejected task is not repairable without mutating its priority"
+            )
         if not r.server_reports_scale:
-            f.append(f"{p} serving process does not report its enforced priority scale; a stale server is undetectable")
+            f.append(
+                f"{p} serving process does not report its enforced priority scale; a stale server is undetectable"
+            )
     return f
 
 
@@ -57,8 +68,17 @@ def _sound():
 
 def _self_check():
     assert validate([_sound()]) == []
-    assert validate([Admission("task-1", priority=15, accepted=False,
-                               rejection_names_range=False, silently_clamped=True)])
+    assert validate(
+        [
+            Admission(
+                "task-1",
+                priority=15,
+                accepted=False,
+                rejection_names_range=False,
+                silently_clamped=True,
+            )
+        ]
+    )
     print("queue_priority_rejection_guard self-check OK")
 
 

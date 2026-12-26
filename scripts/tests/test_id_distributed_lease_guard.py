@@ -11,7 +11,11 @@ class IdDistributedLeaseGuardTest(unittest.TestCase):
         self.assertEqual(validate(_good()), [])
 
     def test_absolute_expiry_flagged(self):
-        self.assertTrue(validate(dict(_good(), ttl_wire='absolute-expiry', absolute_expiry_on_wire=True)))
+        self.assertTrue(
+            validate(
+                dict(_good(), ttl_wire="absolute-expiry", absolute_expiry_on_wire=True)
+            )
+        )
 
     def test_unsigned_flagged(self):
         self.assertTrue(validate(dict(_good(), signed=False)))
@@ -23,7 +27,9 @@ class IdDistributedLeaseGuardTest(unittest.TestCase):
         self.assertTrue(validate(dict(_good(), epoch_fencing_monotonic=False)))
 
     def test_leased_petname_flagged(self):
-        self.assertTrue(validate(dict(_good(), scopes=_good()['scopes']+['local-petname'])))
+        self.assertTrue(
+            validate(dict(_good(), scopes=_good()["scopes"] + ["local-petname"]))
+        )
 
     def test_renew_after_expiry_flagged(self):
         self.assertTrue(validate(dict(_good(), renew_before_seconds=300)))

@@ -100,9 +100,10 @@ for (let seed = 0n; seed < 24n; seed++) {
   assert.equal(game.records().mapped_letters, 0);
   moves += 4;
 
-  // Even seeds are solved by reading letters, odd seeds by hints alone.
+  // Every seed is solved by reading letters (hints are capped at 3 and
+  // costed, so they can no longer solve a quote alone).
   for (const cipher of letters) {
-    game.update(1, seed % 2n === 0n ? `${cipher}=${toPlain.get(cipher)}` : "hint");
+    game.update(1, `${cipher}=${toPlain.get(cipher)}`);
     moves += 1;
     const now = game.records();
     if (!now.won) assertHidden(game, text, author);
@@ -112,7 +113,7 @@ for (let seed = 0n; seed < 24n; seed++) {
   assert.equal(done.won, true, `seed ${seed} should be solved`);
   assert.equal(done.decoded, text);
   assert.equal(done.author, author);
-  assert.equal(done.hints, seed % 2n === 0n ? 0 : letters.length);
+  assert.equal(done.hints, 0);
   assert.equal(done.app_result.outcome, "won");
   const frozen = game.snapshot();
   game.update(1, "hint");
@@ -121,6 +122,23 @@ for (let seed = 0n; seed < 24n; seed++) {
 
   game.update(1, "reset");
   assert.deepEqual(game.records(), start, "reset deals the same puzzle again");
+
+  // Hint cap/debt survive reset; give up loses; next escalates the level.
+  for (let i = 0; i < 5; i++) game.update(1, "hint");
+  assert.equal(game.records().hints, 3, "hints are capped at 3");
+  assert.equal(game.records().score, -225, "hint debt is shown mid-round");
+  game.update(1, "reset junk");
+  assert.equal(game.records().hints, 3, "reset junk must not reset");
+  game.update(1, "reset");
+  assert.equal(game.records().hints, 3, "reset does not refund hints");
+  assert.equal(game.records().mapped_letters, 0);
+  game.update(1, "give up");
+  assert.equal(game.records().lost, true);
+  assert.equal(game.records().app_result.outcome, "lost");
+  assert.equal(game.records().grade, "F");
+  game.update(1, "next");
+  assert.equal(game.records().level, 2, "next escalates");
+  assert.equal(game.records().hints, 0, "next starts a fresh hint allowance");
 }
 assert.ok(ciphertexts.size >= 20, "different seeds should encipher differently");
 console.log(`Cryptogram web WASM verified 24 seeded deals, ${moves} moves and their snapshot round trips`);

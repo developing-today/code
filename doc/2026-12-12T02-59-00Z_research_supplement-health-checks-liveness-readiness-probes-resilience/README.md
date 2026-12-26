@@ -49,8 +49,8 @@ Primary references:
    deadlock detection fast.
 3. Keep probe handlers cheap (< 10 ms), non-blocking, and excluded from noisy
    per-request info logs so frequent 5-10s probes never drown operational telemetry.
-| Probe Type | Question Answered | Action on Failure | Independent Execution |
-| --- | --- | --- | --- |
-| **Startup Probe** | Has slow initialization (DB migration, index warm-up) finished? | Kills & restarts container if never succeeds within budget | Blocks liveness and readiness probes until it succeeds once |
-| **Liveness Probe** | Is the process alive and making forward progress (not deadlocked)? | Kills and restarts the container | Runs periodically forever after startup; does **not** wait on readiness |
-| **Readiness Probe** | Can this instance currently accept client traffic? | Removes pod/instance from load balancer / Service endpoints (no restart) | Runs periodically in parallel with liveness |
+   | Probe Type | Question Answered | Action on Failure | Independent Execution |
+   | --- | --- | --- | --- |
+   | **Startup Probe** | Has slow initialization (DB migration, index warm-up) finished? | Kills & restarts container if never succeeds within budget | Blocks liveness and readiness probes until it succeeds once |
+   | **Liveness Probe** | Is the process alive and making forward progress (not deadlocked)? | Kills and restarts the container | Runs periodically forever after startup; does **not** wait on readiness |
+   | **Readiness Probe** | Can this instance currently accept client traffic? | Removes pod/instance from load balancer / Service endpoints (no restart) | Runs periodically in parallel with liveness |

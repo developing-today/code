@@ -496,12 +496,11 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn template_gaps_filename_is_stable_and_empty_dir_fails_projection() {
+    fn template_gaps_filename_is_stable_and_empty_dir_fails_projection() -> std::io::Result<()> {
         assert_eq!(TEMPLATE_GAPS_FILE, "template-gaps.json");
-        let Ok(dir) = tempfile::tempdir() else {
-            panic!("tempdir creation should succeed");
-        };
+        let dir = tempfile::tempdir()?;
         assert!(template_source_from_dir(dir.path(), &[]).is_err());
+        Ok(())
     }
 
     proptest! {

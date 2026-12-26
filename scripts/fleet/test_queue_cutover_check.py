@@ -91,7 +91,6 @@ class TimerEvidence(unittest.TestCase):
         self.assertEqual(err.exception.code, 2)
         call.assert_not_called()
 
-
     def test_live_lease_mirror_and_orphan_oracle(self):
         self.db.executescript("""
             CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error, ready_condition);
@@ -106,23 +105,33 @@ class TimerEvidence(unittest.TestCase):
         self.db.execute("UPDATE tasks SET status='done'")
         self.assertEqual(check.live_checks(self.read)["leases"]["orphaned"], 1)
         self.db.execute("DELETE FROM leases")
-        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("0"*40,))
+        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("0" * 40,))
         self.assertFalse(check.live_checks(self.read)["consistent"])
 
     def test_sparse_marker_under_bounded_like_limit(self):
         # Oracle: only in-range priorities blocked by the retired claim validator.
         self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)
-        self.db.execute("CREATE TABLE tasks(priority,status,last_error,ready_condition)")
-        reason = "quarantined by claim path: packet.priority: 15 is not on the design scale"
-        self.db.executemany("INSERT INTO tasks VALUES (?,?,?,?)", [
-            (15, "blocked", reason, None), (1000, "blocked", reason, None),
-            (15, "done", reason, None), (15, "blocked", "other reason", None),
-            (15, "blocked", reason, '{"kind":"external"}'),
-            (15, "blocked", reason, "malformed"),
-        ])
-        self.assertEqual(self.read(check.QUARANTINES), [
-            {"priority": 15, "blocked": 3, "external_waits": 1}
-        ])
+        self.db.execute(
+            "CREATE TABLE tasks(priority,status,last_error,ready_condition)"
+        )
+        reason = (
+            "quarantined by claim path: packet.priority: 15 is not on the design scale"
+        )
+        self.db.executemany(
+            "INSERT INTO tasks VALUES (?,?,?,?)",
+            [
+                (15, "blocked", reason, None),
+                (1000, "blocked", reason, None),
+                (15, "done", reason, None),
+                (15, "blocked", "other reason", None),
+                (15, "blocked", reason, '{"kind":"external"}'),
+                (15, "blocked", reason, "malformed"),
+            ],
+        )
+        self.assertEqual(
+            self.read(check.QUARANTINES),
+            [{"priority": 15, "blocked": 3, "external_waits": 1}],
+        )
 
     def test_release_remains_visible_until_a_new_claim(self):
         # Oracle: a pre-quarantine claim cannot demonstrate post-release service.
@@ -143,7 +152,9 @@ class TimerEvidence(unittest.TestCase):
         self.assertLess(rows[0]["last_claim"], rows[0]["last_block"])
         self.assertLess(rows[0]["last_block"], rows[0]["last_release"])
         self.assertEqual(self.read(check.TRANSITIONS)[0]["kind"], "unblocked")
-        self.db.execute("INSERT INTO events(task_id,kind,created_at) VALUES (28822,'claimed','2026-12-25')")
+        self.db.execute(
+            "INSERT INTO events(task_id,kind,created_at) VALUES (28822,'claimed','2026-12-25')"
+        )
         row = self.read(check.TASKS)[0]
         self.assertGreater(row["last_claim"], row["last_release"])
 
@@ -152,7 +163,10 @@ class TimerEvidence(unittest.TestCase):
             with self.assertRaises(SystemExit) as err:
                 check.main(["legacy"])
             self.assertEqual(err.exception.code, 2)
-            with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as err:
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                self.assertRaises(SystemExit) as err,
+            ):
                 check.main(["d1"])
             self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
             read.assert_not_called()

@@ -16,9 +16,13 @@ if ! (cd "$id_root/e2e" && node -e 'require("playwright")' >/dev/null 2>&1); the
   exit 1
 fi
 out="$(mktemp -d "${TMPDIR:-/tmp}/roc-kit-browser.XXXXXXXX")"
-trap 'rm -rf -- "$out"' EXIT
+# Field Notes is the app `roc-kit new` generates; make a fresh one, inside
+# examples/ like scripts/roc-kit-hosts-test.sh, so its relative paths resolve.
+workspace="$(mktemp -d "$id_root/examples/roc-kit-browser.XXXXXXXX")"
+trap 'rm -rf -- "$out" "$workspace"' EXIT
 
-python3 "$id_root/scripts/roc-kit.py" build "$id_root/examples/field-notes" --target web --output "$out/field-notes.html"
+python3 "$id_root/scripts/roc-kit.py" new "$workspace/field-notes"
+python3 "$id_root/scripts/roc-kit.py" build "$workspace/field-notes" --target web --output "$out/field-notes.html"
 python3 "$id_root/scripts/roc-kit.py" build "$id_root/apps/bill-split" --target web --output "$out/bill-split.html"
 python3 "$id_root/scripts/roc-kit.py" build "$id_root/apps/recipe-scaler" --target web --output "$out/recipe-scaler.html"
 python3 "$id_root/scripts/roc-kit.py" build "$script_dir" --target web --output "$out/stitch-row-counter.html"

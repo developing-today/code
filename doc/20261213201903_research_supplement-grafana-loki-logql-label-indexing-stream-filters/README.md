@@ -43,8 +43,8 @@ This supplement synthesizes `LogQL` query structure, line-filter execution order
 
 - [Log queries -- Grafana Loki Documentation](https://grafana.com/docs/loki/latest/query/log_queries/)
 - [LogCLI getting started -- Grafana Loki Documentation](https://grafana.com/docs/loki/latest/query/logcli/getting-started/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Index explosion and tiny fragmented chunks | Promoting high-cardinality fields (`user_id`, `trace_id`, `request_id`) to Loki stream labels | Keep stream labels bounded (`env`, `service`, `namespace`) and extract high-cardinality fields at query time via `| json` / `| logfmt` or structured metadata |
-| Slow `LogQL` queries timing out under high log volume | Running `| json` or `| regexp` across an entire stream before filtering lines | Place literal substring line filters (`|=`, `!=`) ahead of parsers and label filters in the pipeline |
-| Unnoticed stream proliferation | No periodic audit of active streams per tenant/service | Audit stream counts and common/excluded labels using `logcli` and enforce per-tenant `max_streams_per_user` limits |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Index explosion and tiny fragmented chunks | Promoting high-cardinality fields (`user_id`, `trace_id`, `request_id`) to Loki stream labels | Keep stream labels bounded (`env`, `service`, `namespace`) and extract high-cardinality fields at query time via `| json` / `| logfmt` or structured metadata |
+  | Slow `LogQL` queries timing out under high log volume | Running `| json` or `| regexp` across an entire stream before filtering lines | Place literal substring line filters (`|=`, `!=`) ahead of parsers and label filters in the pipeline |
+  | Unnoticed stream proliferation | No periodic audit of active streams per tenant/service | Audit stream counts and common/excluded labels using `logcli` and enforce per-tenant `max_streams_per_user` limits |

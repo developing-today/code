@@ -45,8 +45,8 @@ This supplement synthesizes the wakeup ordering guarantees, `clone_from`/`will_w
 
 - [`std::task::Waker` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/task/struct.Waker.html)
 - [`std::task::RawWakerVTable` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/task/struct.RawWakerVTable.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Atomic refcount contention on repeated `Poll::Pending` | Custom `Future::poll` unconditionally executes `*stored = cx.waker().clone()` on every poll | Update stored wakers via `stored.clone_from(cx.waker())` so identical wakers skip cloning |
-| Data race or UB in custom executor `RawWakerVTable` | Using non-atomic reference counting (`Rc`) behind a `Waker` sent to another thread | Use `Arc` + safe `std::task::Wake` trait where allocation is acceptable, or strictly atomic refcounting inside `RawWakerVTable` |
-| Lost wakeup when returning `Poll::Pending` | Checking readiness after registering the old waker or forgetting to update the waker when a future migrates tasks | Always register/refresh `cx.waker()` before returning `Poll::Pending` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Atomic refcount contention on repeated `Poll::Pending` | Custom `Future::poll` unconditionally executes `*stored = cx.waker().clone()` on every poll | Update stored wakers via `stored.clone_from(cx.waker())` so identical wakers skip cloning |
+  | Data race or UB in custom executor `RawWakerVTable` | Using non-atomic reference counting (`Rc`) behind a `Waker` sent to another thread | Use `Arc` + safe `std::task::Wake` trait where allocation is acceptable, or strictly atomic refcounting inside `RawWakerVTable` |
+  | Lost wakeup when returning `Poll::Pending` | Checking readiness after registering the old waker or forgetting to update the waker when a future migrates tasks | Always register/refresh `cx.waker()` before returning `Poll::Pending` |

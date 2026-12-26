@@ -61,10 +61,10 @@ Primary references:
 3. **Implement Transparent Rehash-on-Login**: Parse the PHC parameter header on
    successful verification and re-encode with current target parameters whenever
    stored `m`, `t`, `p`, or algorithm variant falls below policy.
-| Aspect | Specification (RFC 9106 v1.3 / OWASP) | Security & Performance Rationale |
-| --- | --- | --- |
-| **Argon2d (`y=0`)** | Data-dependent memory indexing (`J_1`, `J_2` derived from previous block) | Maximizes GPU/ASIC cracking resistance; vulnerable to cache-timing side channels |
-| **Argon2i (`y=1`)** | Data-independent memory indexing (index sequence computed from metadata only) | Resists side-channel leakage; requires more passes (`t`) to resist memory-time tradeoff attacks |
-| **Argon2id (`y=2`)** | Hybrid: uses Argon2i indexing on pass `r=0`, slices `sl=0` and `sl=1` (first half of first pass over `SL=4` slices), then Argon2d indexing thereafter | Combines side-channel defense on initial password-dependent passes with Argon2d GPU/tradeoff resistance |
-| **RFC 9106 Sec. 4 Profiles** | First recommended: `Argon2id, t=1, p=4, m=2 GiB`; Second recommended (memory-constrained): `Argon2id, t=3, p=4, m=64 MiB` | Uniformly safe baselines with 128-bit (16-byte) random salt and 256-bit (32-byte) tag |
-| **OWASP Minimum Tiers** | `m=46 MiB, t=1, p=1`; `m=19 MiB, t=2, p=1`; `m=12 MiB, t=3, p=1`; `m=9 MiB, t=4, p=1`; `m=7 MiB, t=5, p=1` (Argon2id) | Practical web-service minimums trading RAM for passes; benchmark on production hardware |
+   | Aspect | Specification (RFC 9106 v1.3 / OWASP) | Security & Performance Rationale |
+   | --- | --- | --- |
+   | **Argon2d (`y=0`)** | Data-dependent memory indexing (`J_1`, `J_2` derived from previous block) | Maximizes GPU/ASIC cracking resistance; vulnerable to cache-timing side channels |
+   | **Argon2i (`y=1`)** | Data-independent memory indexing (index sequence computed from metadata only) | Resists side-channel leakage; requires more passes (`t`) to resist memory-time tradeoff attacks |
+   | **Argon2id (`y=2`)** | Hybrid: uses Argon2i indexing on pass `r=0`, slices `sl=0` and `sl=1` (first half of first pass over `SL=4` slices), then Argon2d indexing thereafter | Combines side-channel defense on initial password-dependent passes with Argon2d GPU/tradeoff resistance |
+   | **RFC 9106 Sec. 4 Profiles** | First recommended: `Argon2id, t=1, p=4, m=2 GiB`; Second recommended (memory-constrained): `Argon2id, t=3, p=4, m=64 MiB` | Uniformly safe baselines with 128-bit (16-byte) random salt and 256-bit (32-byte) tag |
+   | **OWASP Minimum Tiers** | `m=46 MiB, t=1, p=1`; `m=19 MiB, t=2, p=1`; `m=12 MiB, t=3, p=1`; `m=9 MiB, t=4, p=1`; `m=7 MiB, t=5, p=1` (Argon2id) | Practical web-service minimums trading RAM for passes; benchmark on production hardware |

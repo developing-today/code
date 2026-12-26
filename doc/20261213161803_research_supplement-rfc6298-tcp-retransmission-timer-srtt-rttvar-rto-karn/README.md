@@ -47,8 +47,8 @@ This supplement synthesizes TCP Retransmission Timeout (`RTO`) estimation, EWMA 
 
 - [RFC 6298: Computing TCP's Retransmission Timer -- RFC Editor](https://www.rfc-editor.org/info/rfc6298/)
 - [RFC 7323: TCP Extensions for High Performance -- RFC Editor](https://www.rfc-editor.org/rfc/rfc7323)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Poisoned `SRTT` / `RTTVAR` after packet loss | Updating RTT estimators from ACKs of retransmitted segments without Timestamps | Enforce Karn's Algorithm strictly when RFC 7323 Timestamps are absent |
-| Spurious timeouts on low-RTT LANs with delayed ACKs | Setting `RTO` floor well below delayed-ACK timers without high-resolution RTT variance tracking | Respect the RFC 6298 1s floor (or carefully tuned `RTO_min` with RFC 7323 + RACK-TLP) and `G <= 100ms` |
-| Retransmission storm during persistent congestion | Retransmitting without exponential backoff on consecutive RTO expirations | Double `RTO` on each consecutive timeout (`RTO <- RTO * 2`) until an unambiguous ACK advances `SND.UNA` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Poisoned `SRTT` / `RTTVAR` after packet loss | Updating RTT estimators from ACKs of retransmitted segments without Timestamps | Enforce Karn's Algorithm strictly when RFC 7323 Timestamps are absent |
+  | Spurious timeouts on low-RTT LANs with delayed ACKs | Setting `RTO` floor well below delayed-ACK timers without high-resolution RTT variance tracking | Respect the RFC 6298 1s floor (or carefully tuned `RTO_min` with RFC 7323 + RACK-TLP) and `G <= 100ms` |
+  | Retransmission storm during persistent congestion | Retransmitting without exponential backoff on consecutive RTO expirations | Double `RTO` on each consecutive timeout (`RTO <- RTO * 2`) until an unambiguous ACK advances `SND.UNA` |

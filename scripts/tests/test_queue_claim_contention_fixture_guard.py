@@ -1,7 +1,9 @@
 import sys, unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import queue_claim_contention_fixture_guard as guard
+
 
 class TestGuard(unittest.TestCase):
     def test_good_record_passes(self):
@@ -14,7 +16,7 @@ class TestGuard(unittest.TestCase):
 
     def test_rule_1_source_sha_pinned(self):
         record = dict(guard.GOOD)
-        record["source_sha_pinned"] = ''
+        record["source_sha_pinned"] = ""
         self.assertTrue(guard.validate(record))
 
     def test_rule_2_concurrency_levels(self):
@@ -46,6 +48,7 @@ class TestGuard(unittest.TestCase):
         record = dict(guard.GOOD)
         record["partial_census_not_total"] = False
         self.assertTrue(guard.validate(record))
+
 
 if __name__ == "__main__":
     unittest.main()

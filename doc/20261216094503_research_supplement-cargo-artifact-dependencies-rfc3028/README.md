@@ -40,8 +40,8 @@ Cargo exposes both the artifact root directory and exact platform-independent fi
 - Rust RFC 3028 (`cargo-binary-dependencies`): https://rust-lang.github.io/rfcs/3028-cargo-binary-dependencies.html
 - Cargo Tracking Issue #9096 (`Z-bindeps`): https://github.com/rust-lang/cargo/issues/9096
 - The Cargo Book -- Unstable Features (`artifact-dependencies`): https://doc.rust-lang.org/beta/cargo/reference/unstable.html
-| Field | Semantics |
-| --- | --- |
-| `artifact` | String or array selecting built targets: `"bin"` (all `[[bin]]` targets), `"bin:<bin-name>"` (specific binary), `"cdylib"`, or `"staticlib"`. |
-| `lib` | Optional boolean (defaults to `false` when `artifact` is set). Set `lib = true` to also link the dependency's Rust `[lib]` target normally. |
-| `target` | Optional target triple or `"target"` to build the artifact for the same target triple as the depending crate during cross-compilation (rather than the host). |
+  | Field | Semantics |
+  | --- | --- |
+  | `artifact` | String or array selecting built targets: `"bin"` (all `[[bin]]` targets), `"bin:<bin-name>"` (specific binary), `"cdylib"`, or `"staticlib"`. |
+  | `lib` | Optional boolean (defaults to `false` when `artifact` is set). Set `lib = true` to also link the dependency's Rust `[lib]` target normally. |
+  | `target` | Optional target triple or `"target"` to build the artifact for the same target triple as the depending crate during cross-compilation (rather than the host). |

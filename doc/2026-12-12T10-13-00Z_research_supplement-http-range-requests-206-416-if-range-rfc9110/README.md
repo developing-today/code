@@ -56,10 +56,10 @@ Primary references:
 3. **Cap Multi-Range Requests at the Edge / Origin**: Enforce a strict maximum
    number of ranges per `Range` header (and coalesce or reject overlapping
    ranges) to prevent range-amplification DoS.
-| Header / Status | Semantics (RFC 9110) | Operational Rule |
-| --- | --- | --- |
-| **`Accept-Ranges: bytes` / `none`** | Advertises whether the server supports byte ranges on the resource | Send `Accept-Ranges: none` when partial responses are unsupported; prefer sending in headers rather than trailers |
-| **`Range: bytes=0-511`** | 0-indexed, **inclusive** on both ends (`0-511` is 512 bytes) | An empty (0-byte) file has no byte `0`, so `Range: bytes=0-` is unsatisfiable |
-| **`206 Partial Content`** | Returns the requested slice with `Content-Range: bytes <first>-<last>/<total>` | Recipients MUST NOT recombine a `206` response with a stored representation if they do not understand the range unit |
-| **`416 Range Not Satisfiable`** | Requested range does not overlap available bytes | Include `Content-Range: bytes */<complete-length>` so clients learn the current total size |
-| **`If-Range: "<etag>"`** | Conditional guard paired with `Range` (requires a **strong** ETag, never `W/`) | If unchanged, return `206`; if changed, ignore `Range` and return `200 OK` with the full new resource instead of `416` or corrupted splicing |
+   | Header / Status | Semantics (RFC 9110) | Operational Rule |
+   | --- | --- | --- |
+   | **`Accept-Ranges: bytes` / `none`** | Advertises whether the server supports byte ranges on the resource | Send `Accept-Ranges: none` when partial responses are unsupported; prefer sending in headers rather than trailers |
+   | **`Range: bytes=0-511`** | 0-indexed, **inclusive** on both ends (`0-511` is 512 bytes) | An empty (0-byte) file has no byte `0`, so `Range: bytes=0-` is unsatisfiable |
+   | **`206 Partial Content`** | Returns the requested slice with `Content-Range: bytes <first>-<last>/<total>` | Recipients MUST NOT recombine a `206` response with a stored representation if they do not understand the range unit |
+   | **`416 Range Not Satisfiable`** | Requested range does not overlap available bytes | Include `Content-Range: bytes */<complete-length>` so clients learn the current total size |
+   | **`If-Range: "<etag>"`** | Conditional guard paired with `Range` (requires a **strong** ETag, never `W/`) | If unchanged, return `206`; if changed, ignore `Range` and return `200 OK` with the full new resource instead of `416` or corrupted splicing |

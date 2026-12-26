@@ -39,8 +39,8 @@ This supplement synthesizes the unbundled transaction architecture, lock-free st
 
 - [FoundationDB: A Distributed Unbundled Transactional Key Value Store -- SIGMOD 2021 (PDF)](https://www.foundationdb.org/files/fdb-paper.pdf)
 - [FoundationDB Papers Accepted to SIGMOD '21 -- FoundationDB Blog](https://www.foundationdb.org/blog/fdb-paper/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| High abort rates on hot keys under OCC | Contended transactions conflict at Resolvers over the same read/write key ranges | Shard hot counters or use atomic mutation operations / conflict-range minimization when designing FDB layers |
-| Long-running transactions exceeding MVCC window | StorageServers retain recent multi-version history only for a bounded window (~5 seconds) | Keep transactions short and idempotent; paginate large range scans across multiple bounded transactions |
-| Untested recovery edge cases causing split-brain or data loss | Treating failure recovery as a rare cold path untested under fault injection | Unify failure handling into a single fast recovery path and continuously exercise it under deterministic fault-injection simulation |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | High abort rates on hot keys under OCC | Contended transactions conflict at Resolvers over the same read/write key ranges | Shard hot counters or use atomic mutation operations / conflict-range minimization when designing FDB layers |
+  | Long-running transactions exceeding MVCC window | StorageServers retain recent multi-version history only for a bounded window (~5 seconds) | Keep transactions short and idempotent; paginate large range scans across multiple bounded transactions |
+  | Untested recovery edge cases causing split-brain or data loss | Treating failure recovery as a rare cold path untested under fault injection | Unify failure handling into a single fast recovery path and continuously exercise it under deterministic fault-injection simulation |

@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import lib.RocJson
 import sim.Fixed
@@ -53,12 +54,6 @@ main_engine = Fixed.from_raw(753664)
 
 fuel_burn : I32
 fuel_burn = 6554
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 init_stage : U64, U64, U64 -> Model
 init_stage = |seed, stage, score| {
@@ -269,7 +264,7 @@ update = |model, _pid, raw| {
     } else if is_tick_event(event) {
         advance_n(model, 6)
     } else if Str.starts_with(event, "step ") {
-        arg = bytes_to_str(List.drop_first(Str.to_utf8(event), 5))
+        arg = RocText.text_of(List.drop_first(Str.to_utf8(event), 5))
         n = parse_step_n(Str.trim(arg))
         if n > 0 { List.fold(indices(n), model, |m, _| advance(m)) } else { model }
     } else {
@@ -422,7 +417,7 @@ sign_ll2 : Str -> Str
 sign_ll2 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${bytes_to_str(bs)}|${chk}"
+    "${RocText.text_of(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -459,19 +454,19 @@ is_lower_hex : List(U8) -> Bool
 is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
 
 u64_b : List(U8) -> U64
-u64_b = |bs| match U64.from_str(bytes_to_str(bs)) {
+u64_b = |bs| match U64.from_str(RocText.text_of(bs)) {
     Ok(value) => value
     Err(_) => 18446744073709551615
 }
 
 i64_b : List(U8) -> I64
-i64_b = |bs| match I64.from_str(bytes_to_str(bs)) {
+i64_b = |bs| match I64.from_str(RocText.text_of(bs)) {
     Ok(value) => value
     Err(_) => 99
 }
 
 fixed_b : List(U8) -> Fixed.Fixed
-fixed_b = |bs| match I64.from_str(bytes_to_str(bs)) {
+fixed_b = |bs| match I64.from_str(RocText.text_of(bs)) {
     Ok(value) => match I64.to_i32_try(value) {
         Ok(raw) => Fixed.from_raw(raw)
         Err(_) => Fixed.from_raw(0)
@@ -491,7 +486,7 @@ restore = |text| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
         {
             init(0)
         } else {
@@ -510,9 +505,9 @@ restore = |text| {
                         thrusting: thr_b == [49],
                         score: u64_b(score_b),
                         pad_mult: u64_b(pad_b),
-                        outcome: bytes_to_str(out_b),
+                        outcome: RocText.text_of(out_b),
                     }
-                    if valid(candidate) and snapshot(candidate) == bytes_to_str(bytes) { candidate } else { init(0) }
+                    if valid(candidate) and snapshot(candidate) == RocText.text_of(bytes) { candidate } else { init(0) }
                 }
                 _ => init(0)
             }

@@ -31,7 +31,7 @@ A new game starts paused on **Normal** (`difficulty = 2`, starting `dirt = 10`) 
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "fish-tank-sim"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/fish-tank-sim`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
+Declared in `app.toml` (`id = "fish-tank-sim"`, `name = "Fish Tank"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/fish-tank-sim`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/fish-tank-sim-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`; 18 inline `expect` tests in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                       |
 | -------------- | ------------------ | ----------------------- | ---------------------------- |

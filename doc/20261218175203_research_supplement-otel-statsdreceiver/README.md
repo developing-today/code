@@ -30,4 +30,4 @@ The `statsdreceiver` ingests StatsD wire-protocol datagrams (UDP by default on `
   2. Verify gauge sequence `queue.depth:10|g` followed by `queue.depth:+4|g` and `queue.depth:-2|g` emits Gauge value `12`.
   3. Verify `timer_histogram_mapping` with `statsd_type: timing` and `observer_type: histogram` emits an OTLP Histogram metric rather than Summary.
   4. Verify malformed UDP packets (missing `|` type delimiter or non-numeric value) are safely discarded while valid packets in the same datagram batch still flush cleanly.
-- **Primary Source**: OpenTelemetry Collector Contrib, *StatsD Receiver (`statsdreceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/statsdreceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _StatsD Receiver (`statsdreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/statsdreceiver

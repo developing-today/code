@@ -63,9 +63,9 @@ fractional integer counts, and missed scrape-gap anomalies.
   https://prometheus.io/docs/prometheus/latest/querying/functions/
 - PromLabs -- How Exactly Does PromQL Calculate Rates? (Jan 2021):
   https://promlabs.com/blog/2021/01/29/how-exactly-does-promql-calculate-rates/
-| Function | Samples Used in Window | Output Unit | Primary Use Case |
-| --- | --- | --- | --- |
-| **`rate(v[d])`** | All samples in range `d` (first-to-last delta plus reset adjustments) | Per-second average rate | Throughput charts, SLO alerting, recording rules |
-| **`irate(v[d])`** | Only the **last two** samples within range `d` | Per-second instantaneous rate | Zoomed-in volatile graphs of fast-moving counters (avoid in alerts or long-range graphs) |
-| **`increase(v[d])`** | All samples in range `d` (equivalent to `rate(v[d]) * d_seconds`) | Estimated total increase over `d` | Total request/error counts over an interval (e.g., `[1h]`, `[24h]`) |
-  raw counter series *before* calling `sum()` or `avg()` (`sum(rate(x[5m]))`,
+  | Function | Samples Used in Window | Output Unit | Primary Use Case |
+  | --- | --- | --- | --- |
+  | **`rate(v[d])`** | All samples in range `d` (first-to-last delta plus reset adjustments) | Per-second average rate | Throughput charts, SLO alerting, recording rules |
+  | **`irate(v[d])`** | Only the **last two** samples within range `d` | Per-second instantaneous rate | Zoomed-in volatile graphs of fast-moving counters (avoid in alerts or long-range graphs) |
+  | **`increase(v[d])`** | All samples in range `d` (equivalent to `rate(v[d]) * d_seconds`) | Estimated total increase over `d` | Total request/error counts over an interval (e.g., `[1h]`, `[24h]`) |
+  raw counter series _before_ calling `sum()` or `avg()` (`sum(rate(x[5m]))`,

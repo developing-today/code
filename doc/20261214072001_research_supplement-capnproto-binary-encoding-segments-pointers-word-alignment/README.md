@@ -37,8 +37,8 @@ This supplement synthesizes the zero-copy memory and wire layout of Cap'n Proto 
 ## 5. Sources
 
 - [Encoding Spec -- Cap'n Proto Documentation](https://capnproto.org/encoding)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Unaligned memory faults on direct zero-copy reads | Casting an unaligned byte buffer (e.g., network slice not 8-byte aligned) directly to Cap'n Proto words | Allocate or copy received message segments into 8-byte aligned buffers before zero-copy traversal |
-| Amplification / cycle DoS from untrusted messages | Malicious wire payloads violating the single-pointer-per-object tree invariant to create overlapping/cyclic pointer graphs | Enforce Cap'n Proto traversal-limit and nesting-depth caps on all untrusted readers |
-| Excess allocation churn on small messages | Pre-allocating tiny first segments that immediately spill into many inter-segment hops | Size the initial segment to fit the p95 message payload so common messages remain single-segment |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Unaligned memory faults on direct zero-copy reads | Casting an unaligned byte buffer (e.g., network slice not 8-byte aligned) directly to Cap'n Proto words | Allocate or copy received message segments into 8-byte aligned buffers before zero-copy traversal |
+  | Amplification / cycle DoS from untrusted messages | Malicious wire payloads violating the single-pointer-per-object tree invariant to create overlapping/cyclic pointer graphs | Enforce Cap'n Proto traversal-limit and nesting-depth caps on all untrusted readers |
+  | Excess allocation churn on small messages | Pre-allocating tiny first segments that immediately spill into many inter-segment hops | Size the initial segment to fit the p95 message payload so common messages remain single-segment |

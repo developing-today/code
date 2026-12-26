@@ -1,3 +1,4 @@
+import foundation.JsonString
 import Seed
 
 ## Deterministic id.run/v1 lifecycle state machine distinguishing play from next_tick.
@@ -196,7 +197,7 @@ TickLoop := {}.{
         Str.join_with([
             "{\"schema\":\"id.run/v1\"",
             "\"seq\":${U64.to_str(state.seq)}",
-            "\"kind\":${quote_json(kind)}",
+            "\"kind\":${JsonString.quote(kind)}",
             "\"mode\":\"${step_mode_label(state.last_step_mode)}\"",
             "\"tick\":${U64.to_str(state.tick)}",
             "\"round\":${U64.to_str(state.round)}",
@@ -211,6 +212,11 @@ TickLoop := {}.{
     is_unmodified = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
 
     ## Whether step_play is currently permitted for this state.
+    ## Return Bool.True when no next-tick assistance, settings/restart adjustment,
+    ## or offline provenance latch has been recorded on the run.
+    is_clean_run : State -> Bool
+    is_clean_run = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
     can_step_play : State -> Bool
     can_step_play = |state| is_playing(state)
 
@@ -219,30 +225,95 @@ TickLoop := {}.{
     can_step_next_tick = |state| is_paused(state)
 }
 
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
+expect {
+    s0 = TickLoop.start(7, Bool.False)
+    off = TickLoop.start(7, Bool.True)
+    TickLoop.is_playing(s0) and
+        TickLoop.is_active(s0) and
+        !TickLoop.is_ended(s0) and
+        TickLoop.is_leaderboard_eligible(s0) and
+        !TickLoop.is_leaderboard_eligible(off) and
+        match TickLoop.toggle_pause(s0) {
+            Err(_) => Bool.False
+            Ok(p) =>
+                TickLoop.is_paused(p) and
+                !TickLoop.is_playing(p) and
+                TickLoop.is_active(p) and
+                p.seq == 1 and
+                match TickLoop.toggle_pause(p) {
+                    Err(_) => Bool.False
+                    Ok(r) =>
+                        TickLoop.is_playing(r) and
+                        r.seq == 2 and
+                        match TickLoop.end(r) {
+                            Err(_) => Bool.False
+                            Ok(done) =>
+                                TickLoop.is_ended(done) and
+                                !TickLoop.is_active(done) and
+                                TickLoop.toggle_pause(done) == Err(AlreadyEnded)
+                        }
+                }
         }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
+}
+
+expect {
+    s0 = TickLoop.start(42.U64, Bool.False)
+    TickLoop.is_playing(s0) and
+        !TickLoop.is_paused(s0) and
+        !TickLoop.is_ended(s0) and
+        TickLoop.is_clean_run(s0) and
+        TickLoop.can_step_play(s0) and
+        !TickLoop.can_step_next_tick(s0)
+}
+
+expect {
+    s0 = TickLoop.start(7.U64, Bool.False)
+    match TickLoop.step_play(s0) {
+        Err(_) => Bool.False
+        Ok(s1) => match TickLoop.pause(s1) {
+            Err(_) => Bool.False
+            Ok(s2) => match TickLoop.step_next_tick(s2) {
+                Err(_) => Bool.False
+                Ok(s3) => {
+                    s3.tick == 2 and
+                        TickLoop.is_paused(s3) and
+                        TickLoop.can_step_next_tick(s3) and
+                        !TickLoop.can_step_play(s3) and
+                        s3.next_tick_assisted and
+                        !TickLoop.is_clean_run(s3)
+                }
+            }
+        }
     }
 }
 
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
+expect {
+    s0 = TickLoop.start(9.U64, Bool.False)
+    s1 = TickLoop.mark_offline(s0)
+    match TickLoop.end(s1) {
+        Err(_) => Bool.False
+        Ok(s2) => {
+            ended_ok = TickLoop.is_ended(s2) and !TickLoop.is_clean_run(s2)
+            reject_step = match TickLoop.step_play(s2) {
+                Err(WrongRunMode) => Bool.True
+                _ => Bool.False
+            }
+            reject_restart = match TickLoop.restart(s2, 10.U64) {
+                Err(AlreadyEnded) => Bool.True
+                _ => Bool.False
+            }
+            ended_ok and reject_step and reject_restart
+        }
+    }
+}
+
+expect {
+    s0 = TickLoop.start(100.U64, Bool.False)
+    state_json = TickLoop.encode_state_json(s0)
+    event_json = TickLoop.encode_event_json(s0, "tick")
+    Str.contains(state_json, "\"run_mode\":\"playing\"") and
+        Str.contains(event_json, "\"kind\":\"tick\"")
+}
 
 expect {
     s0 = TickLoop.start(7, Bool.False)

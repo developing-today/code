@@ -58,9 +58,9 @@ request.
 3. **Separate Auth/Security Limits from API Quota Limits**: Apply stricter,
    low-burst GCRA policies on login/token endpoints and higher-burst policies on
    read-heavy interactive APIs.
-| Algorithm | State per Key | Boundary Burst Behavior | Background Process | Trade-Off Summary |
-| --- | --- | --- | --- | --- |
-| **Fixed Window Counter** | 1 integer + TTL | Allows up to 2x limit across boundary | None | Simplest, but vulnerable to edge-of-window bursts |
-| **Sliding Window Log** | Sorted set of timestamps | Exact rolling window | None | Exact, but O(N) memory per key under high RPS |
-| **Token Bucket (Lazy Refill)** | Tokens + last-refill timestamp | Controlled by bucket capacity `B` | None | Smooth refill with explicit burst allowance |
-| **GCRA (Generic Cell Rate)** | Single timestamp (`TAT`) | Controlled by delay tolerance `tau` | None | Equivalent to leaky/token bucket in O(1) space with a single scalar |
+   | Algorithm | State per Key | Boundary Burst Behavior | Background Process | Trade-Off Summary |
+   | --- | --- | --- | --- | --- |
+   | **Fixed Window Counter** | 1 integer + TTL | Allows up to 2x limit across boundary | None | Simplest, but vulnerable to edge-of-window bursts |
+   | **Sliding Window Log** | Sorted set of timestamps | Exact rolling window | None | Exact, but O(N) memory per key under high RPS |
+   | **Token Bucket (Lazy Refill)** | Tokens + last-refill timestamp | Controlled by bucket capacity `B` | None | Smooth refill with explicit burst allowance |
+   | **GCRA (Generic Cell Rate)** | Single timestamp (`TAT`) | Controlled by delay tolerance `tau` | None | Equivalent to leaky/token bucket in O(1) space with a single scalar |

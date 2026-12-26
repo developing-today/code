@@ -1153,10 +1153,7 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
         Ok(rows.iter().filter_map(detail_from_row).collect())
     }
 
-    fn chunk_owners(
-        &self,
-        ids: &[i64],
-    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
         if ids.is_empty() {
             return Ok(std::collections::HashMap::new());
         }

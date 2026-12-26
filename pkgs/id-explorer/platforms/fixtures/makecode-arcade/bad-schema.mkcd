@@ -1,0 +1,7 @@
+{
+  "schema": "wrong.schema/v99",
+  "title": "Bad Schema",
+  "sprites": {},
+  "onStart": [],
+  "onUpdate": []
+}

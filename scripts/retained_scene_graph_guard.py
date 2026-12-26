@@ -8,9 +8,11 @@ fallback for headless CI, with separate text paths for hinted 1x-DPI
 chrome text vs MSDF/analytic zoomed canvas labels.
 validate(record) returns named findings; empty means satisfied.
 """
+
 import sys
 
 GPU_BACKENDS = {"vello", "webgpu"}
+
 
 def validate(record):
     f = []
@@ -40,6 +42,7 @@ def validate(record):
         f.append("retained tree supports incremental diff, not full re-lowering")
     return f
 
+
 GOOD = {
     "backends": ["vello", "webgpu", "cpu-raster"],
     "scene_model": "retained",
@@ -51,12 +54,16 @@ GOOD = {
     "incremental_diff": True,
 }
 
+
 def _self_check():
     assert validate(GOOD) == [], validate(GOOD)
     for key in GOOD:
-        broken = dict(GOOD); broken[key] = None
+        broken = dict(GOOD)
+        broken[key] = None
         assert validate(broken), key
     print("retained_scene_graph_guard: self-check OK")
 
+
 if __name__ == "__main__":
-    _self_check(); sys.exit(0)
+    _self_check()
+    sys.exit(0)

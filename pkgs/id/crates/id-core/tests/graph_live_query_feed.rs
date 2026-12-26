@@ -842,7 +842,7 @@ fn live_sub_cohort_fanout_profile() {
                 let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
                     panic!("each visible change yields one delta per subscriber");
                 };
-                for op in batch.ops.iter() {
+                for op in &batch.ops {
                     let values = match op {
                         DeltaOp::Insert { key, .. }
                         | DeltaOp::Retract { key, .. }

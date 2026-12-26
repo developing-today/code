@@ -21,12 +21,12 @@ The **CockroachDB Software License (CSL)** (consolidated in November 2024 after 
 
 ## 1. Timeline & Source-Visibility Boundary
 
-| Milestone | Date | License / Visibility Model | Practical Boundary |
-| --- | --- | --- | --- |
-| **Apache 2.0 → BSL** | 2019 | Business Source License (3-year conversion to Apache 2.0) | Source public; commercial DBaaS restricted. |
-| **CSL Consolidation** | Nov 18, 2024 | CockroachDB Software License (free tier under $10M annual revenue; telemetry required; excludes government entities) | Source still publicly readable on GitHub, but no longer OSI open source. |
-| **Private-Repo Transition** | Sep 15, 2026 | Same CSL terms; **CockroachDB + Pebble moved to private repos** | Public repos frozen as historical snapshots; outside core PRs closed (bug/CVE reports still accepted). |
-| **`v26.2.15` (LTS) vs. `v26.4.3`** | Dec 16, 2026 | `v26.2` is the last major line with public source tags; `v26.3+` / `v26.4+` are binary-only | `v26.2` LTS ends **May 5, 2027**; upgrading past `v26.2` forfeits source inspection. |
+| Milestone                          | Date         | License / Visibility Model                                                                                           | Practical Boundary                                                                                     |
+| ---------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Apache 2.0 → BSL**               | 2019         | Business Source License (3-year conversion to Apache 2.0)                                                            | Source public; commercial DBaaS restricted.                                                            |
+| **CSL Consolidation**              | Nov 18, 2024 | CockroachDB Software License (free tier under $10M annual revenue; telemetry required; excludes government entities) | Source still publicly readable on GitHub, but no longer OSI open source.                               |
+| **Private-Repo Transition**        | Sep 15, 2026 | Same CSL terms; **CockroachDB + Pebble moved to private repos**                                                      | Public repos frozen as historical snapshots; outside core PRs closed (bug/CVE reports still accepted). |
+| **`v26.2.15` (LTS) vs. `v26.4.3`** | Dec 16, 2026 | `v26.2` is the last major line with public source tags; `v26.3+` / `v26.4+` are binary-only                          | `v26.2` LTS ends **May 5, 2027**; upgrading past `v26.2` forfeits source inspection.                   |
 
 ### Stated Rationale vs. Independent Engineering Trade-Offs
 
@@ -37,10 +37,10 @@ The **CockroachDB Software License (CSL)** (consolidated in November 2024 after 
 
 Even as source went private, CockroachDB shipped substantial SQL and operational upgrades on **December 16, 2026**:
 
-| Release | Key Verified Technical Changes ([v26.2 docs](https://docs.cockroachlabs.com/docs/releases/v26.2), [v26.4 docs](https://docs.cockroachlabs.com/docs/releases/v26.4)) | Visibility & Support |
-| --- | --- | --- |
-| **`v26.2.15` (LTS)** | Enforces view-owner underlying table privileges + PostgreSQL-compatible `security_invoker` views; `ALTER TABLE ENABLE/DISABLE TRIGGER`; canary table statistics (`sql.stats.canary_fraction`, `canary_stats_mode`, `EXPLAIN` stats-mode visibility); `bulkio.import.row_count_validation.mode` (`off`/`async`/`sync`); `skip_unique_checks` + `INSPECT` validation for `REGIONAL BY ROW`. | Last public-source major line; LTS ends **2027-05-05**. |
-| **`v26.4.3`** | Statement-level (`FOR EACH STATEMENT`) triggers with `REFERENCING OLD/NEW TABLE` transition tables; `DROP TYPE ... CASCADE`; `ALTER COLUMN SET DATA TYPE` with automatic secondary-index rewrite; encrypted online fast restores (`WITH EXPERIMENTAL COPY`); `IMPORT INTO ... WITH execution_locality`; secondary-index-accelerated row-level TTL (`sql.ttl.index_scan.auto_max_expired_fraction`, default `0.05`); fixed LDR destination PTS bug that could resurrect deleted rows. | **Private source** (binary-only under CSL). |
+| Release              | Key Verified Technical Changes ([v26.2 docs](https://docs.cockroachlabs.com/docs/releases/v26.2), [v26.4 docs](https://docs.cockroachlabs.com/docs/releases/v26.4))                                                                                                                                                                                                                                                                                                                  | Visibility & Support                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| **`v26.2.15` (LTS)** | Enforces view-owner underlying table privileges + PostgreSQL-compatible `security_invoker` views; `ALTER TABLE ENABLE/DISABLE TRIGGER`; canary table statistics (`sql.stats.canary_fraction`, `canary_stats_mode`, `EXPLAIN` stats-mode visibility); `bulkio.import.row_count_validation.mode` (`off`/`async`/`sync`); `skip_unique_checks` + `INSPECT` validation for `REGIONAL BY ROW`.                                                                                            | Last public-source major line; LTS ends **2027-05-05**. |
+| **`v26.4.3`**        | Statement-level (`FOR EACH STATEMENT`) triggers with `REFERENCING OLD/NEW TABLE` transition tables; `DROP TYPE ... CASCADE`; `ALTER COLUMN SET DATA TYPE` with automatic secondary-index rewrite; encrypted online fast restores (`WITH EXPERIMENTAL COPY`); `IMPORT INTO ... WITH execution_locality`; secondary-index-accelerated row-level TTL (`sql.ttl.index_scan.auto_max_expired_fraction`, default `0.05`); fixed LDR destination PTS bug that could resurrect deleted rows. | **Private source** (binary-only under CSL).             |
 
 ## 3. Pebble Storage Engine & Fork Ecosystem Impact
 

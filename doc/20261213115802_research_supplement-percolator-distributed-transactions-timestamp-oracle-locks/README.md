@@ -42,8 +42,8 @@ To support incremental observers triggered by column updates without full-table 
 ## 5. Sources
 
 - [Large-scale Incremental Processing Using Distributed Transactions and Notifications -- Peng & Dabek (OSDI 2010)](https://www.usenix.org/legacy/event/osdi10/tech/full_papers/Peng.pdf)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Split-brain commit/abort on client crash | Secondary locks remain present after the coordinator client dies mid-commit | Always designate a single primary lock as the atomic commit point; resolve orphaned secondary locks strictly by checking primary status |
-| Snapshot anomalies from clock skew | Using unsynchronized local wall clocks instead of a monotonic oracle | Obtain both `start_ts` and `commit_ts` from a strictly increasing Timestamp Oracle |
-| Write-skew anomalies under snapshot isolation | Snapshot isolation prevents write-write conflicts but not disjoint-key read-write cycles | Promote invariants requiring serializability onto a shared key/row write or explicit lock |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Split-brain commit/abort on client crash | Secondary locks remain present after the coordinator client dies mid-commit | Always designate a single primary lock as the atomic commit point; resolve orphaned secondary locks strictly by checking primary status |
+  | Snapshot anomalies from clock skew | Using unsynchronized local wall clocks instead of a monotonic oracle | Obtain both `start_ts` and `commit_ts` from a strictly increasing Timestamp Oracle |
+  | Write-skew anomalies under snapshot isolation | Snapshot isolation prevents write-write conflicts but not disjoint-key read-write cycles | Promote invariants requiring serializability onto a shared key/row write or explicit lock |

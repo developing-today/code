@@ -5,20 +5,16 @@ Use `clues` and `read <clue>` to collect testimony, `options` for the list
 of people, rooms (or watches in `bell`), and objects, and
 `set <person> <room> <object>` (`set <person> <watch> <object>` in `bell`) to
 record a hypothesis. Use `clear <person>` to revise a conflicting deduction.
-of people, rooms, and objects, and `set <person> <room> <object>` to record
-a hypothesis. Use `clear <person>` to revise a conflicting deduction.
 `submit` checks the complete grid and names the first contradictory fact
 without supplying the answer. `restart` opens a fresh notebook for the active
 case, `help` prints the active case's command summary, and `quit` exits with
 `BYE archivists-conspiracy`.
-without supplying the answer. `restart` opens a fresh notebook.
 
 Build and verify in Fleet with `bash build.sh` and
 `python3 -B smoke.py ./archivists-conspiracy` from this directory using the
 ID Explorer starter tooling. The transcript shows a mistaken theory,
 revision, and a complete solve. This example is local; there is no graph or
 hosted registry integration.
-revision, and a complete solve. This first case is local; there is no graph or hosted registry integration.
 
 Use `save` to copy an AC1 notebook checkpoint. `load <token>` restores
 the saved hypotheses, even those that are unfinished or mistaken. A
@@ -51,9 +47,22 @@ Use `progress` for a spoiler-free overview of all three cases. It shows
 the active notebook, how many rows are filled, and which cases are closed.
 A full grid marked `review` is ready to submit, not necessarily correct.
 
-## Commands, wire formats, and replies
+## Cases
 
-Implemented in [`main.roc`](main.roc):
+Use `cases` to list all three investigations:
+
+- `folio` — **The Missing Folio** (3 people).
+- `seal` — **The Misplaced Seal** (4 people, six witness facts).
+- `bell` — **The Bell at Midnight** (4 people, four chronological watches
+  replacing rooms: `dawn`, `midday`, `dusk`, `midnight`; `options` reveals the
+  order).
+
+Switching cases keeps each notebook in memory, and `restart` clears only the
+active case. In the `bell` case, use `timeline` to read the current hypotheses
+in watch order from `dawn` to `midnight`; empty watches stay visible and the
+view does not change or validate your notebook.
+
+## Checkpoints and progress
 
 - `save` / `load <token>` — copy or restore a per-case `AC1` notebook
   checkpoint (replies `LOADED AC1` on success or `ERROR invalid AC1 checkpoint`
@@ -73,18 +82,11 @@ Implemented in [`main.roc`](main.roc):
   notebook, how many rows are filled (`folio` out of 3, `seal` out of 4, `bell`
   out of 4), and which cases are closed. A full grid marked `review` is ready
   to submit, not necessarily correct.
-## Checkpoints and progress
-Switching cases keeps each notebook in memory, and `restart` clears only the
-active case. In the `bell` case, use `timeline` to read the current hypotheses
-in watch order from `dawn` to `midnight`; empty watches stay visible and the
-view does not change or validate your notebook.
-- `folio` — **The Missing Folio** (3 people).
-- `seal` — **The Misplaced Seal** (4 people, six witness facts).
-- `bell` — **The Bell at Midnight** (4 people, four chronological watches
-  replacing rooms: `dawn`, `midday`, `dusk`, `midnight`; `options` reveals the
-  order).
-Use `cases` to list all three investigations:
-## Cases
+
+## Commands, wire formats, and replies
+
+Implemented in [`main.roc`](main.roc):
+
 - **Additional commands**: `help` (prints the active case's command summary) and `quit` (`BYE archivists-conspiracy`). Blank lines leave state unchanged; `cases` lists all three investigations, and `folio` / `seal` / `bell` select the active notebook (`The Missing Folio selected.`, `The Misplaced Seal selected.`, `The Bell at Midnight selected.`).
 - **Per-case `options` and `set` syntax**:
   - `folio` (3 rows): `PEOPLE mara orin rhea; ROOMS dock loft gallery; OBJECTS key note ribbon.` (`set <person> <room> <object>`).
@@ -94,3 +96,14 @@ Use `cases` to list all three investigations:
   - Single-case `save` prints `SAVE <token>` (or `ERROR invalid notebook state`); `load <token>` prints `LOADED AC1` or `ERROR invalid AC1 checkpoint`.
   - Bundle `save all` prints `SAVE ALL ACA1|<folio|seal|bell>|<folio_ac1>|<seal_ac1>|<bell_ac1>`. `load all <token>` enforces a `170`-byte UTF-8 cap on the full `load all ...` command line and a `160`-byte UTF-8 cap on `<token>`, replying `LOADED ACA1` or `ERROR invalid ACA1 bundle` (including on bare `load all`).
 - **Progress and verification replies**: `progress` prints `PROGRESS active=<folio|seal|bell> folio=<n>/3(<open|review|closed>) seal=<n>/4(<state>) bell=<n>/4(<state>)`. Verification and inspection replies include `CLUES <ids>`, `ERROR unknown clue`, `ERROR unknown person`, `Case closed. Restart to investigate again.`, `Assign each person a distinct room and object.` (or `watch and object` in `bell`), `CONTRADICTION <id>; read that clue again.`, `SOLVED: the witnesses agree with your reconstruction.` (`folio`/`seal`), `SOLVED: the four watches and objects agree.` (`bell`), and `ERROR notebook has ambiguous hypotheses` on `timeline`.
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).

@@ -30,5 +30,5 @@ RFC 9580 modernizes the packet and algorithm suite:
 
 - Always match keys by full fingerprint rather than 8-octet Key ID to prevent collision/spoofing attacks.
 - Prefer v6 keys with `Ed25519`/`X25519` and v2 SEIPD AEAD encryption for new deployments, and avoid compressing attacker-controlled plaintext before encryption in oracle-exposed contexts.
-  - IETF RFC 9580, *OpenPGP* (July 2024; obsoletes RFC 4880, RFC 5581, RFC 6637): https://www.rfc-editor.org/info/rfc9580/
-  - Follow-on Extension, IETF RFC 9980, *Post-Quantum Cryptography in OpenPGP*: https://www.rfc-editor.org/info/rfc9980/
+  - IETF RFC 9580, _OpenPGP_ (July 2024; obsoletes RFC 4880, RFC 5581, RFC 6637): https://www.rfc-editor.org/info/rfc9580/
+  - Follow-on Extension, IETF RFC 9980, _Post-Quantum Cryptography in OpenPGP_: https://www.rfc-editor.org/info/rfc9980/

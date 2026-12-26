@@ -33,4 +33,4 @@ Physalia's paper emphasizes practical formal and simulation-based testing integr
 
 - Partitioning consensus state into fine-grained, topology-aligned cells converts global availability hazards into localized, independent failure units.
 - Fast deterministic simulation (`< 100 ms` unit-test feedback loops) dramatically increases how frequently engineers exercise distributed fault paths compared to slow cluster integration tests alone.
-- **Paper**: Marc Brooker, Tao Chen, Fan Ping (AWS), *Millions of Tiny Databases*, USENIX NSDI 2020
+- **Paper**: Marc Brooker, Tao Chen, Fan Ping (AWS), _Millions of Tiny Databases_, USENIX NSDI 2020

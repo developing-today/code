@@ -34,4 +34,4 @@ A `trait` defines an abstract interface of **associated items** that implementin
   2. Verify implementing `unsafe trait Marker {}` without the `unsafe` keyword on `impl` fails with `E0200`.
   3. Verify placing `pub fn foo(&self);` inside a `trait` definition is rejected as a syntax/visibility error (`E0449`).
   4. Verify implementing `trait Sub: Super {}` for a type `T` that does not implement `Super` fails compilation with a missing supertrait bound diagnostic.
-- **Primary Source**: The Rust Reference, *Traits* -- https://doc.rust-lang.org/reference/items/traits.html
+- **Primary Source**: The Rust Reference, _Traits_ -- https://doc.rust-lang.org/reference/items/traits.html

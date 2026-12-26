@@ -35,4 +35,5 @@ When a stored response carries a `Vary` header field, a cache MUST NOT reuse tha
 
 1. **Explicit `Cache-Control` everywhere**: API specs should never rely on heuristic caching; explicitly declare `no-store` for authenticated user data or `public, max-age=..., s-maxage=...` for cacheable representations.
 2. **Consistent `Vary` on negotiated endpoints**: Any endpoint varying output by `Accept`, `Accept-Encoding`, or `Accept-Language` must include the same `Vary` header on both default and non-default responses.
-- **`no-cache`**: Permits storing the response, but requires revalidation with the origin server before reuse -- it does *not* mean "do not store."
+
+- **`no-cache`**: Permits storing the response, but requires revalidation with the origin server before reuse -- it does _not_ mean "do not store."

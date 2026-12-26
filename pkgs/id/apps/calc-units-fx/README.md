@@ -20,6 +20,9 @@ The same line protocol works on every surface:
 - `pinned`: go back to the pinned table
 - `units`: list unit names
 - `clear`: clear the tape
+- `play` (also `start`/`begin`/`next`/`again`), `guess [<n>]` or a bare `<n>`, `hint`/`clue`, `undo`, `quit`, `score`: the conversion challenge below. A bare `guess` submits the button guess built with `add1`/`add10`/`add100`/`add1000`/`sub1`/`sub10`/`sub100`/`sub1000` (shown in every prompt, capped at 99999, floored at 0), so a whole game can be played from the Buttons row alone
+- `reset`: clear only the game; the tape and supplied rates are setup and survive (`clear`/`pinned` remove those), as do the seed, campaign rotation and earned difficulty
+- Command verbs are case-insensitive (`Play`, `HINT`, `Reset` all work; unit names keep their case, but the `to` keyword folds too, so `1 mi TO km` works), tabs count as whitespace, an empty line re-shows the prompt/ready line instead of doing nothing silently, and a command with trailing junk is refused with `ERROR usage: …` and changes nothing. Both views declare a state-aware button row — idle `Buttons: [play] [score] [help] [reset] [rates] [units] [clear]`, mid-round the `add*`/`sub*` builders plus `[guess]` and whichever of `[hint]`/`[undo]` can still do something, finished `[next] …` — and every label shown parses verbatim as a command valid in that state. The semantic layout's actions mirror the same state.
 
 Units: `m km cm mm um in ft yd mi nmi`, `kg g mg t lb oz st`, `s ms min h hr day wk`, `L mL gal qt` (US gallon and quart), `ha acre`, `J kJ cal kcal Wh kWh`, `W kW`, `N`, `Pa kPa bar atm`, `Hz`, `degC degF K`, and currency codes.
 
@@ -29,6 +32,10 @@ Input and arithmetic bounds enforced in `core/App.roc`:
 - Intermediate and final `Dec` magnitudes are bounded at `10^19` (`ERROR overflow`).
 - The conversion tape retains at most the `8` most recent entries.
 
+## Conversion challenge
+
+`play` starts a 6-round arcade challenge on top of the calculator: GOAL clear all 6 rounds by guessing each conversion as a whole number within the round's tolerance. The seed picks one of eight quantity variants per round (seed 0, campaign 1: 10 mi to km (±1), 100 degC to degF (±5), 5 ft to cm (±5), 100 USD to EUR at the pinned rate (±3), 60 mi/h to km/h (±2), and 2 kWh to kJ (±100); other seeds/campaigns ask e.g. 20 mi, 50 degC, 6 ft, 50 USD, 30 mi/h, 1 kWh, or 15 mi, 10 degC, 4 ft, 75 USD, 20 mi/h, 4 kWh). You have 3 lives with 3 tries each; a wrong guess says higher or lower with a `DANGER` warning (the last life and last try are flagged in every prompt), and running out of tries costs a life and 50 score. Each round allows 2 hints (the conversion rule, then a range), each −15 from that round's award of `100*level + tries bonus (50/25/0 for 0/1/2+ misses this round) + 10*streak + 25*difficulty - 15*hints` — counting misses rather than tries left means a life-loss tries reset cannot re-earn the bonus when the −50 penalty floors at a score of 0. A perfect first-try first campaign scores 2550 and grade S; losing grades D/F by progress. Paid-for hints stay visible in prompts, `score`, `help` and after a snapshot restore. Starting again after a begun game rotates the quantity variant, and winning raises the difficulty for the next campaign (tolerances tighten, awards grow by 25 per difficulty step up to step 3); losing rotates the variant without raising difficulty. `undo` steps back one game move but never refunds what it revealed or spent — hints, tries, lives, streak, misses and score penalties stay spent, a won/lost game cannot be resurrected, and using the calculator after `quit` clears the undo so quit → calculate → undo cannot bypass the pause (quit → undo alone still resumes). `quit` leaves with your score, and `score` reports the state. While a round is live the calculator is paused (`GAME PAUSED …`) and the tape — which can hold the very conversion being asked — is hidden from the layout, stdio view and `records` (the snapshot still carries it); `help` (which re-shows the prompt) and `reset` still work, and quitting, winning or losing hands the calculator and tape back. `reset` clears only the game, keeping the tape, supplied rates, seed, campaign rotation and earned difficulty — a begun game rotates on reset rather than farming the first variant again. With no game running the app is exactly the plain calculator.
+
 ## Currency rates
 
 The app carries the ECB euro foreign exchange reference rates of 2026-12-09 (29 currencies plus EUR) and always shows where its rates come from: `pinned ECB 2026-12-09 (offline)`, plus any codes supplied with `rate`. Currency results are shown to two decimals.
@@ -37,13 +44,13 @@ The calculator family design marks this app L5 (optional `http.fetch`, degrading
 
 ## Records and snapshots
 
-- `records` emits JSON with `app_id` (`"calc-units-fx"`), `rates_source` (`"ECB euro reference rates"`), `rates_date` (`"2026-12-09"`), `rates_mode` (`"pinned"` or `"pinned+supplied"`), `supplied` (array of `{ code, per_eur }`), and `tape` (array of `{ input, result }`).
-- `snapshot` emits JSON `{ steps, supplied, tape }`.
-- `restore` decodes JSON, falls back to `init(0)` on malformed JSON, keeps the last `8` tape entries with non-empty `input`, replays valid `supplied` overrides against the pinned table, and sets `last_msg` to `"RESTORED"`.
+- `records` emits JSON with `app_id` (`"calc-units-fx"`), `rates_source` (`"ECB euro reference rates"`), `rates_date` (`"2026-12-09"`), `rates_mode` (`"pinned"` or `"pinned+supplied"`), `supplied` (array of `{ code, per_eur }`), `tape` (array of `{ input, result }`, empty while a round is live so it cannot leak the answer), and `game` (`{ level, score, lives, tries, streak, status, hints, campaign, difficulty, misses, pending }`, status 0 = no game, 1 = playing, 2 = won, 3 = lost).
+- `snapshot` emits JSON `{ steps, supplied, tape, seed, game_level, game_score, game_lives, game_tries, game_hints, game_streak, game_status, game_campaign, game_difficulty, game_misses, game_pending, game_prev_*, game_has_prev }` (the `game_prev_*`/`game_has_prev` fields carry the one-step undo state, including campaign/difficulty/misses; `game_misses`/`game_pending`/`game_prev_misses` are additive).
+- `restore` decodes JSON, falls back to `init(0)` on malformed JSON, keeps the last `8` tape entries with non-empty, bounded `input`/`result`, and replays valid `supplied` overrides against the pinned table (at most 64 supplied codes). Game and undo fields are sanitized to a coherent, overflow-safe state: score is capped at the best total reachable with that many rounds completed at that difficulty, streak at the rounds completed (0 for a lost game), difficulty at the campaign count, and the undo state must be a plausible predecessor of the current state or it is dropped — so a tampered snapshot cannot mint lives, score, or a resurrected win. Legacy snapshots without game keys restore as the plain calculator with `last_msg` `"RESTORED"`; a legacy mid-round snapshot without `game_misses` derives misses from the tries left. A mid-challenge snapshot restores the round (including the button guess) and re-shows its prompt including any paid-for hints (won/lost snapshots show the final score and grade).
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 48 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 107 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-units-fx/core/main.roc

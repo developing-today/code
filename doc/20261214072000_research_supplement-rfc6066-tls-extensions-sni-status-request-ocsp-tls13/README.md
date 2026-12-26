@@ -43,8 +43,8 @@ This supplement synthesizes the core TLS extension definitions in [RFC 6066: Tra
 
 - [RFC 6066: Transport Layer Security (TLS) Extensions -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc6066)
 - [RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3 -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc8446)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| TLS 1.3 handshake aborts on legacy clients offering `status_request_v2` | Rejecting `ClientHello` containing `status_request_v2` instead of ignoring it in TLS 1.3 | Accept and ignore `status_request_v2` in TLS 1.3 `ClientHello`, and never echo it in TLS 1.3 server messages |
-| Client rejects stapled OCSP response or fails TLS 1.3 chain stapling | Treating TLS 1.3 `status_request` as a standalone `CertificateStatus` handshake message instead of a `CertificateEntry` extension | Parse `status_request` extensions per `CertificateEntry` in TLS 1.3 while retaining `CertificateStatus` parsing for TLS 1.2 |
-| Wrong virtual-host certificate served on multi-tenant edge | Missing `server_name` (SNI) extension or misconfigured default fallback certificate | Require clients to send `server_name` for virtual-hosted endpoints and decide explicitly between default-cert fallback vs. `unrecognized_name` alert |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | TLS 1.3 handshake aborts on legacy clients offering `status_request_v2` | Rejecting `ClientHello` containing `status_request_v2` instead of ignoring it in TLS 1.3 | Accept and ignore `status_request_v2` in TLS 1.3 `ClientHello`, and never echo it in TLS 1.3 server messages |
+  | Client rejects stapled OCSP response or fails TLS 1.3 chain stapling | Treating TLS 1.3 `status_request` as a standalone `CertificateStatus` handshake message instead of a `CertificateEntry` extension | Parse `status_request` extensions per `CertificateEntry` in TLS 1.3 while retaining `CertificateStatus` parsing for TLS 1.2 |
+  | Wrong virtual-host certificate served on multi-tenant edge | Missing `server_name` (SNI) extension or misconfigured default fallback certificate | Require clients to send `server_name` for virtual-hosted endpoints and decide explicitly between default-cert fallback vs. `unrecognized_name` alert |

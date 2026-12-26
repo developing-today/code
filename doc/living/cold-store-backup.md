@@ -35,7 +35,7 @@ lost laptop or a dead cloud database is a restore, not a loss.
 order (a failing step records its failure without starving downstream steps,
 and the script exits non-zero at the end if any step failed; guarded skips are
 not failures). The laptop scheduler reaches it through
-`scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
+`pkgs/cold-store-reaper/scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
 `origin/main` first, so a scheduled run is never pinned to the branch the
 shared development checkout happens to sit on (#6581).
 
@@ -83,10 +83,12 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 - Near-term: none recorded (the permanent streaming repair filter in
   `pkgs/cold-store-reaper/scripts/export-turso.sh` landed as `repair_dump.py`
   alongside `dedupe_dump.py` and `vector_index_dump.py`).
-- Long-term: read with the wider backups family (register X19): cold-store
-  nightly, Supabase DIY backups (X7), fleet-backups provisioning (#8584),
-  hash-tree scoping, Backblaze — the register notes backups is the most
-  fragmented domain, with no single owning epic.
+- Long-term: consolidated under the ratified Storage program (P8),
+  documented in `doc/living/storage-program.md` (ratified 2026-11-30),
+  tracked by developing-today/code#8805 (label `epic/storage`), which now
+  serves as the single owning epic for the wider backups family (register X19):
+  cold-store nightly, Supabase DIY backups (X7), fleet-backups provisioning
+  (#8584), hash-tree scoping, and Backblaze.
 
 ## Recorded decisions
 
@@ -107,12 +109,12 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 
 ## Future ideas not yet specced
 
-- A single owning epic for the whole backups family (register X19 note).
+- ~~A single owning epic for the whole backups family (register X19 note).~~ _(Resolved by the ratified P8 Storage program in `doc/living/storage-program.md`, tracking epic developing-today/code#8805.)_
 
 ## Links
 
 - Register entry X6 (pm-stack/design-register-2026-11-11.md, developing-today/code)
 - Design: `cold-store-r2-layout-design-2026-10-25.md` (this directory)
-- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
+- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `nightly-from-main.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
 - Fix PRs: developing-today/code#1373, #1383
 - Upstream-quirk filing: developing-today/code#8811

@@ -28,11 +28,20 @@ MIN_AGE = inv.MIN_AGE_SECONDS
 
 def row(**kw):
     base = dict(
-        path="/x/wt", primary="/x/code", branch="lane/x", head="abc",
-        is_primary=False, locked=False, prunable=False, dirty_files=0,
-        commits_not_on_origin=0, head_ancestor_of_origin_main=True,
-        live_cwd=False, last_commit_epoch=NOW - 90000,
-        newest_mtime_epoch=NOW - 90000, size_bytes=1000,
+        path="/x/wt",
+        primary="/x/code",
+        branch="lane/x",
+        head="abc",
+        is_primary=False,
+        locked=False,
+        prunable=False,
+        dirty_files=0,
+        commits_not_on_origin=0,
+        head_ancestor_of_origin_main=True,
+        live_cwd=False,
+        last_commit_epoch=NOW - 90000,
+        newest_mtime_epoch=NOW - 90000,
+        size_bytes=1000,
     )
     base.update(kw)
     return inv.WorktreeRow(**base)

@@ -74,17 +74,17 @@
 - **Acceptance sketch**:
   1. Add release workflow emitting signed `id-<product>-<platform>-v<version>` manifests and ship NixOS/systemd service units + `id serve stop`.
   2. Wire the chosen custom domain and DNS records for the published ID book.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0054` | 2 | **Deduped / partially covered (`#21527` + `id-groups`)** | Group key agreement (BeeKEM / p2panda-encryption DCGKA rotation) and signed revocable grants are covered by `#21527` and `id-groups/src/encryption/`; external pre-release cryptography audit remains an ops gate. |
-| `IDEA-0055` | 2 | **Clustered -> Packet O1-D** | `#5685` tiered CI benchmark & adversarial DoS programme (`#5891` generator, `#5892` DoS catalogue, `#5893` CI tiering, `#5894` baseline, `#5897` regression gates). |
-| `IDEA-0426` | 3 | **Clustered -> Packet O1-E** | Versioned release workflow, tag-and-publish changelog gate, and binary self-update mechanism. |
-| `IDEA-0428` | 3 | **Clustered -> Packet O1-E** | Book custom domain wiring (hostname, DNS records, GitHub Pages custom domain). |
-| `IDEA-0429` | 3 | **Flagged: milestone tracking item** | "Close Phase 12 and tag the first release" — roadmap tracking checklist rather than a single engineering issue (depends on Packet O1-E). |
-| `IDEA-0431` | 3 | **Clustered -> Packet O1-E** | Daemon mode, systemd/NixOS service units, and `stop` verb for `id serve`. |
-| `IDEA-0432` | 3 | **Clustered -> Packet O1-E** | Per-product platform release tag grammar (`id-<product>-<platform>-v<version>`) and signed release manifest. |
-| `IDEA-0551` | 3 | **Deduped -> open `#21492`** | PARC Smalltalk/Masterscope live read-only world, graph, and capability cross-reference inspector is verbatim `#21492`. |
-| `IDEA-0634` | 2 | **Clustered -> Packet O1-A** | Unified cross-platform app test harness (`id world test-matrix`) sweeping declared platforms and required/optional/any-of/revoked capability matrices. |
-| `IDEA-0635` | 2 | **Clustered -> Packet O1-A** | Deterministic multiplayer network and storage simulator (`pkgs/id/crates/id-netsim/`, FoundationDB/Turmoil lineage) for latency, partitions, torn writes, and Byzantine frames in CI. |
-| `IDEA-0648` | 2 | **Clustered -> Packet O1-B** | Multi-TB hub disaster recovery: store-specific PITR (Litestream/Postgres/Redpanda), live non-blocking `host_drill.rs` drills, and monotonic `lease_epoch` split-brain fencing (`#7572`). |
-| `IDEA-0649` | 2 | **Clustered -> Packet O1-C** | Privacy-preserving `OwnerReport` v2 author observability (platform mix, capability pre-flight shortfall histograms, 6-vector `QuotaCap` attribution, k-anonymity, OTLP, optional IETF PPM DAP/Prio3). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0054` | 2 | **Deduped / partially covered (`#21527` + `id-groups`)** | Group key agreement (BeeKEM / p2panda-encryption DCGKA rotation) and signed revocable grants are covered by `#21527` and `id-groups/src/encryption/`; external pre-release cryptography audit remains an ops gate. |
+     | `IDEA-0055` | 2 | **Clustered -> Packet O1-D** | `#5685` tiered CI benchmark & adversarial DoS programme (`#5891` generator, `#5892` DoS catalogue, `#5893` CI tiering, `#5894` baseline, `#5897` regression gates). |
+     | `IDEA-0426` | 3 | **Clustered -> Packet O1-E** | Versioned release workflow, tag-and-publish changelog gate, and binary self-update mechanism. |
+     | `IDEA-0428` | 3 | **Clustered -> Packet O1-E** | Book custom domain wiring (hostname, DNS records, GitHub Pages custom domain). |
+     | `IDEA-0429` | 3 | **Flagged: milestone tracking item** | "Close Phase 12 and tag the first release" — roadmap tracking checklist rather than a single engineering issue (depends on Packet O1-E). |
+     | `IDEA-0431` | 3 | **Clustered -> Packet O1-E** | Daemon mode, systemd/NixOS service units, and `stop` verb for `id serve`. |
+     | `IDEA-0432` | 3 | **Clustered -> Packet O1-E** | Per-product platform release tag grammar (`id-<product>-<platform>-v<version>`) and signed release manifest. |
+     | `IDEA-0551` | 3 | **Deduped -> open `#21492`** | PARC Smalltalk/Masterscope live read-only world, graph, and capability cross-reference inspector is verbatim `#21492`. |
+     | `IDEA-0634` | 2 | **Clustered -> Packet O1-A** | Unified cross-platform app test harness (`id world test-matrix`) sweeping declared platforms and required/optional/any-of/revoked capability matrices. |
+     | `IDEA-0635` | 2 | **Clustered -> Packet O1-A** | Deterministic multiplayer network and storage simulator (`pkgs/id/crates/id-netsim/`, FoundationDB/Turmoil lineage) for latency, partitions, torn writes, and Byzantine frames in CI. |
+     | `IDEA-0648` | 2 | **Clustered -> Packet O1-B** | Multi-TB hub disaster recovery: store-specific PITR (Litestream/Postgres/Redpanda), live non-blocking `host_drill.rs` drills, and monotonic `lease_epoch` split-brain fencing (`#7572`). |
+     | `IDEA-0649` | 2 | **Clustered -> Packet O1-C** | Privacy-preserving `OwnerReport` v2 author observability (platform mix, capability pre-flight shortfall histograms, 6-vector `QuotaCap` attribution, k-anonymity, OTLP, optional IETF PPM DAP/Prio3). |

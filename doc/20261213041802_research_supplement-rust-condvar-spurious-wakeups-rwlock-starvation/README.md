@@ -43,9 +43,9 @@ This supplement synthesizes blocking synchronization contracts in Rust from [Con
 
 - [Condvar in std::sync -- Rust Documentation](https://doc.rust-lang.org/beta/std/sync/struct.Condvar.html)
 - [RwLock in tokio::sync -- Docs.rs](https://docs.rs/tokio/latest/tokio/sync/struct.RwLock.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Premature wakeup on unmet state | Single `if` check around `Condvar::wait` instead of a loop | Always use `Condvar::wait_while` (or a `while` predicate loop) under the `MutexGuard` |
-| Lost notification / permanent hang | Notifier mutates state outside mutex or signals without updating state | Mutate predicate state while holding the `Mutex` before calling `notify_one`/`notify_all` |
-| Recursive read-lock deadlock (`R -> W -> R`) | Same thread/task acquires two overlapping `read()` guards on a fair/write-preferring `RwLock` | Never re-acquire `read()` while holding a `RwLockReadGuard`; split outer locking methods from lock-free inner helpers |
-| Unpredictable writer starvation across OSes | Relying on `std::sync::RwLock` fairness guarantees | Use a fair lock (`tokio::sync::RwLock` in async code, or benchmarked `Mutex` / fair `RwLock`) when writer progress is latency-sensitive |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Premature wakeup on unmet state | Single `if` check around `Condvar::wait` instead of a loop | Always use `Condvar::wait_while` (or a `while` predicate loop) under the `MutexGuard` |
+  | Lost notification / permanent hang | Notifier mutates state outside mutex or signals without updating state | Mutate predicate state while holding the `Mutex` before calling `notify_one`/`notify_all` |
+  | Recursive read-lock deadlock (`R -> W -> R`) | Same thread/task acquires two overlapping `read()` guards on a fair/write-preferring `RwLock` | Never re-acquire `read()` while holding a `RwLockReadGuard`; split outer locking methods from lock-free inner helpers |
+  | Unpredictable writer starvation across OSes | Relying on `std::sync::RwLock` fairness guarantees | Use a fair lock (`tokio::sync::RwLock` in async code, or benchmarked `Mutex` / fair `RwLock`) when writer progress is latency-sensitive |

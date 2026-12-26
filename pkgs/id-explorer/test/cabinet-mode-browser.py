@@ -15,6 +15,7 @@ Serves `pkgs/id-explorer/` on an ephemeral localhost port, loads the real
      `.task-row`, and `.task-transfer-body textarea`.
   4. Zero horizontal overflow and zero console/page errors throughout.
 """
+
 from __future__ import annotations
 
 import functools
@@ -287,11 +288,25 @@ def main() -> int:
             for width, height in viewports:
                 for theme in themes:
                     label = f"{width}x{height}-{theme}"
-                    context = browser.new_context(viewport={"width": width, "height": height})
+                    context = browser.new_context(
+                        viewport={"width": width, "height": height}
+                    )
                     page = context.new_page()
-                    page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {msg.text}") if msg.type == "error" else None)
-                    page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"))
-                    page.goto(f"{base_url}/__cabinet_mode_test.html", wait_until="networkidle")
+                    page.on(
+                        "console",
+                        lambda msg, lbl=label: (
+                            console_errors.append(f"[{lbl}] {msg.text}")
+                            if msg.type == "error"
+                            else None
+                        ),
+                    )
+                    page.on(
+                        "pageerror",
+                        lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"),
+                    )
+                    page.goto(
+                        f"{base_url}/__cabinet_mode_test.html", wait_until="networkidle"
+                    )
                     page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
 
                     # 1. Semantic apps in both standalone and ?cabinet=1 (data-cabinet="play")
@@ -304,59 +319,114 @@ def main() -> int:
                             )
                             checks += 1
                             if not res.get("ok"):
-                                failures.append(f"[{label}/{app_id}/{mode}] setup failed: {res}")
+                                failures.append(
+                                    f"[{label}/{app_id}/{mode}] setup failed: {res}"
+                                )
                                 continue
-                            g = page.evaluate("() => window.__geom(['header', '.tool-form', '#surface', '#controls'])")
+                            g = page.evaluate(
+                                "() => window.__geom(['header', '.tool-form', '#surface', '#controls'])"
+                            )
                             tf = g[".tool-form"]
                             hd = g["header"]
                             sf = g["#surface"]
                             ct = g["#controls"]
-                            if not tf or tf["display"] == "none" or tf["h"] < 80 or tf["w"] < 200:
-                                failures.append(f"[{label}/{app_id}/{mode}] .tool-form hidden or collapsed: {tf}")
+                            if (
+                                not tf
+                                or tf["display"] == "none"
+                                or tf["h"] < 80
+                                or tf["w"] < 200
+                            ):
+                                failures.append(
+                                    f"[{label}/{app_id}/{mode}] .tool-form hidden or collapsed: {tf}"
+                                )
                             if g["__docOverflow"]:
-                                failures.append(f"[{label}/{app_id}/{mode}] horizontal overflow {g['__scrollW']}>{g['__clientW']}")
+                                failures.append(
+                                    f"[{label}/{app_id}/{mode}] horizontal overflow {g['__scrollW']}>{g['__clientW']}"
+                                )
                             if cabinet:
-                                for name, other in (("header", hd), ("#surface", sf), ("#controls", ct)):
+                                for name, other in (
+                                    ("header", hd),
+                                    ("#surface", sf),
+                                    ("#controls", ct),
+                                ):
                                     if other and other["h"] > 0 and overlaps(tf, other):
-                                        failures.append(f"[{label}/{app_id}/{mode}] .tool-form overlaps {name}: tf={tf} other={other}")
+                                        failures.append(
+                                            f"[{label}/{app_id}/{mode}] .tool-form overlaps {name}: tf={tf} other={other}"
+                                        )
                                 if not sf or sf["h"] < 80:
-                                    failures.append(f"[{label}/{app_id}/{mode}] #surface collapsed: {sf}")
+                                    failures.append(
+                                        f"[{label}/{app_id}/{mode}] #surface collapsed: {sf}"
+                                    )
                                 # Verify interactive submit in cabinet mode
                                 page.click('.tool-form button[type="submit"]')
                                 sent = page.evaluate("() => window.__sent")
                                 if not sent:
-                                    failures.append(f"[{label}/{app_id}/{mode}] submit produced no command")
-                            contrasts = page.evaluate("() => window.__checkContrast('.tool-form label span, .tool-form input, .tool-form button')")
+                                    failures.append(
+                                        f"[{label}/{app_id}/{mode}] submit produced no command"
+                                    )
+                            contrasts = page.evaluate(
+                                "() => window.__checkContrast('.tool-form label span, .tool-form input, .tool-form button')"
+                            )
                             low = [c for c in contrasts if c["ratio"] < 4.5]
                             if low:
-                                failures.append(f"[{label}/{app_id}/{mode}] low contrast (<4.5:1): {low}")
-                            print(f"SEMANTIC {label} {app_id} ({mode}): tf={tf['w']}x{tf['h']} sf={sf['w']}x{sf['h']} overflow={g['__docOverflow']} minC={min(c['ratio'] for c in contrasts):.2f}:1")
+                                failures.append(
+                                    f"[{label}/{app_id}/{mode}] low contrast (<4.5:1): {low}"
+                                )
+                            print(
+                                f"SEMANTIC {label} {app_id} ({mode}): tf={tf['w']}x{tf['h']} sf={sf['w']}x{sf['h']} overflow={g['__docOverflow']} minC={min(c['ratio'] for c in contrasts):.2f}:1"
+                            )
 
                     # 2. Arcade game in cabinet play mode: #hold-mode-toggle visible, grid unaffected
-                    res = page.evaluate("() => window.__setupArcade({ id: 'cave-copter', title: 'Cave Copter' })")
+                    res = page.evaluate(
+                        "() => window.__setupArcade({ id: 'cave-copter', title: 'Cave Copter' })"
+                    )
                     checks += 1
-                    g = page.evaluate("() => window.__geom(['header', '#surface', '#controls', '#hold-mode-toggle'])")
+                    g = page.evaluate(
+                        "() => window.__geom(['header', '#surface', '#controls', '#hold-mode-toggle'])"
+                    )
                     hm = g["#hold-mode-toggle"]
                     sf = g["#surface"]
                     if not hm or hm["display"] == "none" or hm["w"] < 80:
-                        failures.append(f"[{label}/cave-copter] #hold-mode-toggle hidden: {hm}")
+                        failures.append(
+                            f"[{label}/cave-copter] #hold-mode-toggle hidden: {hm}"
+                        )
                     elif width <= 600 and hm["h"] < 44:
-                        failures.append(f"[{label}/cave-copter] #hold-mode-toggle touch target < 44px: {hm}")
+                        failures.append(
+                            f"[{label}/cave-copter] #hold-mode-toggle touch target < 44px: {hm}"
+                        )
                     if hm and sf and overlaps(hm, sf):
-                        failures.append(f"[{label}/cave-copter] #hold-mode-toggle overlaps #surface: hm={hm} sf={sf}")
+                        failures.append(
+                            f"[{label}/cave-copter] #hold-mode-toggle overlaps #surface: hm={hm} sf={sf}"
+                        )
                     if g["__docOverflow"]:
-                        failures.append(f"[{label}/cave-copter] horizontal overflow {g['__scrollW']}>{g['__clientW']}")
+                        failures.append(
+                            f"[{label}/cave-copter] horizontal overflow {g['__scrollW']}>{g['__clientW']}"
+                        )
                     if "tool" in res.get("mainTemplateAreas", ""):
-                        failures.append(f"[{label}/cave-copter] arcade grid unexpectedly got tool area: {res['mainTemplateAreas']}")
-                    before = page.locator("#hold-mode-toggle").get_attribute("aria-pressed")
+                        failures.append(
+                            f"[{label}/cave-copter] arcade grid unexpectedly got tool area: {res['mainTemplateAreas']}"
+                        )
+                    before = page.locator("#hold-mode-toggle").get_attribute(
+                        "aria-pressed"
+                    )
                     page.click("#hold-mode-toggle")
-                    after = page.locator("#hold-mode-toggle").get_attribute("aria-pressed")
+                    after = page.locator("#hold-mode-toggle").get_attribute(
+                        "aria-pressed"
+                    )
                     if before == after:
-                        failures.append(f"[{label}/cave-copter] #hold-mode-toggle click did not toggle aria-pressed")
-                    hm_contrast = page.evaluate("() => window.__checkContrast('#hold-mode-toggle')")
+                        failures.append(
+                            f"[{label}/cave-copter] #hold-mode-toggle click did not toggle aria-pressed"
+                        )
+                    hm_contrast = page.evaluate(
+                        "() => window.__checkContrast('#hold-mode-toggle')"
+                    )
                     if any(c["ratio"] < 4.5 for c in hm_contrast):
-                        failures.append(f"[{label}/cave-copter] #hold-mode-toggle low contrast: {hm_contrast}")
-                    print(f"ARCADE   {label} cave-copter (cabinet): holdBtn={hm['w']}x{hm['h']} areas={res['mainTemplateAreas']!r} c={hm_contrast[0]['ratio']:.2f}:1")
+                        failures.append(
+                            f"[{label}/cave-copter] #hold-mode-toggle low contrast: {hm_contrast}"
+                        )
+                    print(
+                        f"ARCADE   {label} cave-copter (cabinet): holdBtn={hm['w']}x{hm['h']} areas={res['mainTemplateAreas']!r} c={hm_contrast[0]['ratio']:.2f}:1"
+                    )
 
                     # 3. Checklist contrast check across dark + all 4 light themes
                     for cl_theme in ("dark", "paper", "meadow", "sky", "ink"):
@@ -368,8 +438,12 @@ def main() -> int:
                         )
                         low_cl = [c for c in cl_contrast if c["ratio"] < 4.5]
                         if low_cl:
-                            failures.append(f"[{width}x{height}-{cl_theme}/checklist] low contrast (<4.5:1): {low_cl}")
-                        print(f"CHECKLIST {width}x{height}-{cl_theme}: min={min(c['ratio'] for c in cl_contrast):.2f}:1")
+                            failures.append(
+                                f"[{width}x{height}-{cl_theme}/checklist] low contrast (<4.5:1): {low_cl}"
+                            )
+                        print(
+                            f"CHECKLIST {width}x{height}-{cl_theme}: min={min(c['ratio'] for c in cl_contrast):.2f}:1"
+                        )
                     page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
 
                     context.close()
@@ -389,7 +463,9 @@ def main() -> int:
             print("  " + f, file=sys.stderr)
         return 1
 
-    print(f"ALL CABINET-MODE BROWSER CHECKS PASSED ({checks} scenarios, 0 errors, 0 overflow, 0 overlaps).")
+    print(
+        f"ALL CABINET-MODE BROWSER CHECKS PASSED ({checks} scenarios, 0 errors, 0 overflow, 0 overlaps)."
+    )
     return 0
 
 

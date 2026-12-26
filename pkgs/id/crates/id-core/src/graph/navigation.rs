@@ -699,7 +699,7 @@ pub struct Request {
     /// leave it at 0, which binds their cursors to generation 0 only.
     pub authority_generation: u64,
     /// How many results this page may hold (clamped to
-    /// `1..=`[`Bounds::max_page_size`]).
+    /// <code>1..=[Bounds::max_page_size]</code>).
     pub page_size: usize,
 }
 
@@ -875,14 +875,15 @@ fn paginate<T>(
         .transpose()?;
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
     candidates.dedup_by(|a, b| a.0 == b.0);
-    let mut truncated = fanout_cut;
-    if candidates.len() > bounds.max_results {
+    let truncated = if candidates.len() > bounds.max_results {
         candidates.truncate(bounds.max_results);
-        truncated = Some(Truncation {
+        Some(Truncation {
             bound: Bound::Results,
             limit: bounds.max_results,
-        });
-    }
+        })
+    } else {
+        fanout_cut
+    };
     let page_size = request.page_size.clamp(1, bounds.max_page_size.max(1));
     let mut rest = candidates
         .into_iter()

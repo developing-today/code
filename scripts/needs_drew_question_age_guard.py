@@ -7,6 +7,7 @@ an answered question is closed (not left alerting), and a
 cancelled question stops alerting. Live wiring stays with the
 umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -39,7 +40,9 @@ def validate(items) -> list:
                 f.append(f"{p} duplicate open question for ledger id")
             open_ids.add(q.ledger_id)
             if q.age_hours > MAX_UNANSWERED_AGE_HOURS and not q.escalated:
-                f.append(f"{p} unanswered {q.age_hours}h over {MAX_UNANSWERED_AGE_HOURS}h bound without escalation")
+                f.append(
+                    f"{p} unanswered {q.age_hours}h over {MAX_UNANSWERED_AGE_HOURS}h bound without escalation"
+                )
         if q.state == "answered":
             if not q.answered_by:
                 f.append(f"{p} answered question names no answerer")
@@ -54,8 +57,9 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([NeedsDrewQuestion("led-1")]) == []
-    assert validate([NeedsDrewQuestion("led-1", age_hours=200),
-                     NeedsDrewQuestion("led-1")])
+    assert validate(
+        [NeedsDrewQuestion("led-1", age_hours=200), NeedsDrewQuestion("led-1")]
+    )
     print("needs_drew_question_age_guard self-check OK")
 
 

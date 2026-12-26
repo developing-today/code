@@ -40,10 +40,10 @@ Each container inside a Pod is tracked in one of three states (inspectable via `
 
 1. **Graceful termination**: Upon deletion, kubelet executes any `preStop` hook and sends `SIGTERM` to container main processes, waiting up to `terminationGracePeriodSeconds` (default `30s`). If processes remain after the grace period expires, the container runtime sends `SIGKILL` (commonly reported as exit code `137`) and cleans up the pause container if present.
 2. **Fast termination (`RestartAllContainers`)**: When a `RestartAllContainers` action triggers, kubelet terminates all running containers immediately **without** waiting for `terminationGracePeriodSeconds` and **without** executing `preStop` hooks.
-| Phase | Meaning |
-| --- | --- |
-| `Pending` | Accepted by the cluster, but one or more containers are not yet set up and ready (includes scheduling wait and image pulls). |
-| `Running` | Bound to a node and all containers created; at least one container is running, starting, or restarting. |
-| `Succeeded` | All containers terminated with exit code `0` and will not be restarted. |
-| `Failed` | All containers terminated, at least one exited non-zero or was terminated by the system, and it will not be restarted. |
-| `Unknown` | Pod state cannot be obtained, typically due to communication loss with the node. |
+   | Phase | Meaning |
+   | --- | --- |
+   | `Pending` | Accepted by the cluster, but one or more containers are not yet set up and ready (includes scheduling wait and image pulls). |
+   | `Running` | Bound to a node and all containers created; at least one container is running, starting, or restarting. |
+   | `Succeeded` | All containers terminated with exit code `0` and will not be restarted. |
+   | `Failed` | All containers terminated, at least one exited non-zero or was terminated by the system, and it will not be restarted. |
+   | `Unknown` | Pod state cannot be obtained, typically due to communication loss with the node. |

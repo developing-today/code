@@ -50,5 +50,5 @@ When `Domain` is omitted, the cookie is marked `host-only-flag = true` and scope
   2. Verify IP literal request hosts never domain-match suffix `Domain` attributes.
   3. Verify `path=/app` does not match `/application` (boundary `/` check).
   4. Verify `Cookie` header ordering preserves longer path before shorter path and older `creation-time` before newer on equal paths.
-- **Primary Source**: A. Barth, *HTTP State Management Mechanism*, RFC 6265, April 2011 -- https://www.rfc-editor.org/rfc/rfc6265
+- **Primary Source**: A. Barth, _HTTP State Management Mechanism_, RFC 6265, April 2011 -- https://www.rfc-editor.org/rfc/rfc6265
   Serialized as `name=value` joined by `; ` (`0x3B 0x20`).

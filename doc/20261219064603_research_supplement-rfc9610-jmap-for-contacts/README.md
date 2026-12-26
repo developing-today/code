@@ -28,4 +28,4 @@ An account supporting the contacts data model manages two primary object types:
 - **Standard JMAP Methods**: Supports standard core JMAP operations (`ContactCard/get`, `ContactCard/changes`, `ContactCard/set`, `ContactCard/query`, `AddressBook/get`, `AddressBook/set`).
 - **Server Normalization vs. Rejection**: On `/set`, a server may transform submitted contact properties as long as changed fields are returned in the response per RFC 8620 Section 5.3, or reject invalid mutations with an `invalidProperties` `SetError`.
 - **Tokenized Text Search**: Outside quoted phrases, whitespace divides search tokens that must all match the contact; servers may apply whole-word stemming (e.g., matching `"buses"` for `"bus"` without matching `"business"`).
-- Primary Source: Neil Jenkins, *JSON Meta Application Protocol (JMAP) for Contacts*, IETF RFC 9610 (Proposed Standard, December 2024).
+- Primary Source: Neil Jenkins, _JSON Meta Application Protocol (JMAP) for Contacts_, IETF RFC 9610 (Proposed Standard, December 2024).

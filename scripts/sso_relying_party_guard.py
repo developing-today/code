@@ -10,8 +10,10 @@ flow, the Drew-only gate relaxes without redesign, agent callers
 use the scoped agent role, and gaps in #9077 are filed on #9077.
 This guard names each violation of that contract.
 """
+
 ROLES = {"owner", "orchestrator", "agent", "read-only"}
 SURFACES = {"browser-dashboard", "service-to-service", "native-sync"}
+
 
 def evaluate(snap):
     f = []
@@ -38,21 +40,28 @@ def evaluate(snap):
         f.append("link-table-home-wrong")
     return f
 
+
 def _self_check():
-    ok = {"redesigns_identity": False, "accounts_per_person": 1,
-          "parallel_role_system": False,
-          "roles_used": ["owner", "agent", "read-only"],
-          "surface_flows": {"browser-dashboard": "auth-code-pkce",
-                            "service-to-service": "service-token",
-                            "native-sync": "device"},
-          "gate_relaxable_without_redesign": True,
-          "agent_role": "agent", "agent_scope_bounded": True,
-          "identity_gaps_filed_elsewhere": False,
-          "link_table_home": "tenancy-db"}
+    ok = {
+        "redesigns_identity": False,
+        "accounts_per_person": 1,
+        "parallel_role_system": False,
+        "roles_used": ["owner", "agent", "read-only"],
+        "surface_flows": {
+            "browser-dashboard": "auth-code-pkce",
+            "service-to-service": "service-token",
+            "native-sync": "device",
+        },
+        "gate_relaxable_without_redesign": True,
+        "agent_role": "agent",
+        "agent_scope_bounded": True,
+        "identity_gaps_filed_elsewhere": False,
+        "link_table_home": "tenancy-db",
+    }
     assert evaluate(ok) == []
-    assert "parallel-role-system" in evaluate(
-        dict(ok, parallel_role_system=True))
+    assert "parallel-role-system" in evaluate(dict(ok, parallel_role_system=True))
     print("sso_relying_party_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

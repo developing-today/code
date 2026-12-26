@@ -28,4 +28,4 @@ RFC 8164 defines how an HTTP/2 client can transparently encrypt **`http://`** (p
   2. Verify opportunistic security is rejected if the `/.well-known/http-opportunistic` JSON array does not contain the exact target `http://` origin (scheme + host + port).
   3. Verify `https://` requests never bypass full PKIX hostname/chain validation even when the same host advertises opportunistic HTTP/2.
   4. Verify browser/client security context treats opportunistically encrypted `http://` responses as non-secure (`isSecureContext == false`).
-- **Primary Source**: M. Nottingham and M. Thomson, *Opportunistic Security for HTTP/2*, RFC 8164 -- https://www.rfc-editor.org/rfc/rfc8164
+- **Primary Source**: M. Nottingham and M. Thomson, _Opportunistic Security for HTTP/2_, RFC 8164 -- https://www.rfc-editor.org/rfc/rfc8164

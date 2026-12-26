@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b661` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F874-F876`)
-- **Primary Source**: IETF RFC 9633, *Deterministic Networking (DetNet) YANG Data Model* (X. Geng, Y. Ryoo, D. Fedyk, R. Rahman, Z. Li, Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9633/
+- **Primary Source**: IETF RFC 9633, _Deterministic Networking (DetNet) YANG Data Model_ (X. Geng, Y. Ryoo, D. Fedyk, R. Rahman, Z. Li, Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9633/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

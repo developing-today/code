@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9595 - YANG Schema Item iDentifier (YANG SID)
 
 - **Batch / Track**: `21513-b654` / Track D (`D865-D867`)
-- **Primary Source**: IETF RFC 9595, *YANG Schema Item iDentifier (YANG SID)* (Proposed Standard, M. Veillette, A. Pelov, I. Petrov, C. Bormann, M. Richardson, July 2024)
+- **Primary Source**: IETF RFC 9595, _YANG Schema Item iDentifier (YANG SID)_ (Proposed Standard, M. Veillette, A. Pelov, I. Petrov, C. Bormann, M. Richardson, July 2024)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9595/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -16,7 +16,7 @@ YANG data models identify schema items using human-readable string names, which 
 - **Objective 1 (MUST)**: Every 63-bit unsigned integer is either:
   1. unassigned as a SID, or
   2. **immutably mapped to EXACTLY one YANG name**.
-  Only the one-way transition from unassigned to that immutable mapping is permitted; SIDs are assigned permanently and never reassigned.
+     Only the one-way transition from unassigned to that immutable mapping is permitted; SIDs are assigned permanently and never reassigned.
 - **Objective 2 (SHOULD)**: Every YANG name in active use has exactly one SID assigned (avoiding both unassigned active names and duplicate SIDs for the same name).
 - When a new revision of a YANG module introduces additional schema items, newly allocated SIDs are appended to the existing set of permanently assigned SIDs.
 

@@ -7,6 +7,7 @@ with idempotent intents and two-way reconciliation, service-signed
 snapshots with supply audit, bound conversion quotes, and grant
 pending-hold/refund windows. Pure core; live ledger stays open.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

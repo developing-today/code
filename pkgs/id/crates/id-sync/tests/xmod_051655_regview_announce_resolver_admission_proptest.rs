@@ -1,3 +1,8 @@
+// ABI scope: pure Rust id-sync cross-module proptest (`registry_view`, `announcement`, `discovery_resolver`, `admission`).
+// Outside the Wasm32 guest FFI boundaries in `pkgs/id/examples/roc-world/ABI.md`
+// (Plaza ABI v1) and `pkgs/id/examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1);
+// defines no FFI exports, host shims, or Roc platform bindings.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Cross-module property-based tests for `registry_view`, `announcement`,
 //! `discovery_resolver`, and `admission` (`#4406`, `#20785`).

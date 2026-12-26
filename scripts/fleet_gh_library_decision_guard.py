@@ -7,6 +7,7 @@ verb surface is sufficient. Either way the decision record must be
 complete, linked from #9016, and no consumer may regress to raw gh
 for covered calls.
 """
+
 from __future__ import annotations
 
 
@@ -50,7 +51,8 @@ def _good() -> dict:
 
 def main() -> int:
     assert validate(_good()) == []
-    bad = _good(); bad["raw_gh_regressions"] = ["fleet-queue"]
+    bad = _good()
+    bad["raw_gh_regressions"] = ["fleet-queue"]
     assert any("raw gh" in f for f in validate(bad))
     print("fleet_gh_library_decision_guard self-check ok")
     return 0

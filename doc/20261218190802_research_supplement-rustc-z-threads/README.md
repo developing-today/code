@@ -31,5 +31,5 @@ Historically, `rustc` ran its frontend phases (parsing, macro expansion, name re
   2. Verify `-Z threads=0` succeeds cleanly by resolving available logical CPUs rather than failing with a zero-thread panic.
   3. Verify invalid values (`-Z threads=abc` or negative numbers) fail CLI parsing with a clear option error.
   4. Verify combining `-Z threads=4` with `-C incremental=<dir>` completes cleanly across cold and warm incremental rebuilds without query-cache corruption.
-- **Primary Source**: The Rust Unstable Book, *threads* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/threads.html
-  - Cargo `-j` parallelizes across *different crates* in the dependency graph; `-Z threads` parallelizes *within a single large crate* (particularly beneficial for monolithic leaf crates or incremental rebuilds where crate-level parallelism is 1).
+- **Primary Source**: The Rust Unstable Book, _threads_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/threads.html
+  - Cargo `-j` parallelizes across _different crates_ in the dependency graph; `-Z threads` parallelizes _within a single large crate_ (particularly beneficial for monolithic leaf crates or incremental rebuilds where crate-level parallelism is 1).

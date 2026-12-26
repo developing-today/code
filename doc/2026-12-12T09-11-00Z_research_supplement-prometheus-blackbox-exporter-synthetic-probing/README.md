@@ -50,9 +50,9 @@ Primary references:
 3. **Use Local Caching DNS for High-Target Probers**: Avoid overwhelming
    upstream recursive resolvers when probing large target fleets on 15s-30s
    scrape intervals.
-| Aspect | Behavior | Operational Detail |
-| --- | --- | --- |
-| **Multi-target `/probe` pattern** | Prometheus passes target URLs via relabeling (`__param_target` -> `instance`) instead of hardcoding targets in `blackbox.yml` | One stateless exporter deployment can probe hundreds of heterogeneous endpoints using reusable `module` definitions |
-| **Supported probers** | `http` (HTTP/HTTPS + TLS + body/header checks), `dns`, `tcp`, `icmp`, `grpc` | Exposes `probe_success`, `probe_duration_seconds`, phase timings (`probe_http_duration_seconds`), and `probe_ssl_earliest_cert_expiry` |
-| **Probe timeout coupling** | Automatically derived from Prometheus `scrape_timeout` (minus a small network offset) unless capped lower in `blackbox.yml` | Misaligned module vs. scrape timeouts cause silent scrape failures instead of clean `probe_success == 0` |
-| **DNS resolution behavior** | Resolves target hostnames on every probe without internal caching (except `unix` and literal IP targets) | High-frequency probing against many hostnames should point at a local caching resolver (e.g., `systemd-resolved` or NodeLocal DNSCache) |
+   | Aspect | Behavior | Operational Detail |
+   | --- | --- | --- |
+   | **Multi-target `/probe` pattern** | Prometheus passes target URLs via relabeling (`__param_target` -> `instance`) instead of hardcoding targets in `blackbox.yml` | One stateless exporter deployment can probe hundreds of heterogeneous endpoints using reusable `module` definitions |
+   | **Supported probers** | `http` (HTTP/HTTPS + TLS + body/header checks), `dns`, `tcp`, `icmp`, `grpc` | Exposes `probe_success`, `probe_duration_seconds`, phase timings (`probe_http_duration_seconds`), and `probe_ssl_earliest_cert_expiry` |
+   | **Probe timeout coupling** | Automatically derived from Prometheus `scrape_timeout` (minus a small network offset) unless capped lower in `blackbox.yml` | Misaligned module vs. scrape timeouts cause silent scrape failures instead of clean `probe_success == 0` |
+   | **DNS resolution behavior** | Resolves target hostnames on every probe without internal caching (except `unix` and literal IP targets) | High-frequency probing against many hostnames should point at a local caching resolver (e.g., `systemd-resolved` or NodeLocal DNSCache) |

@@ -53,13 +53,13 @@ Per [Object Storage on CRAQ](https://www.usenix.org/legacy/event/usenix09/tech/f
 
 - [Chain Replication for Supporting High Throughput and Availability (OSDI 2004)](https://www.usenix.org/legacy/event/osdi04/tech/full_papers/renesse/renesse.pdf)
 - [Object Storage on CRAQ: High-Throughput Chain Replication for Read-Mostly Workloads (USENIX ATC 2009)](https://www.usenix.org/legacy/event/usenix09/tech/full_papers/terrace/terrace.pdf)
-  - *Head failure*: Master removes `H` and promotes `H+1` as new head; updates not yet forwarded from `H` are cleanly dropped (never committed at `T`), while queries at `T` continue uninterrupted.
-  - *Tail failure*: Master removes `T` and promotes `T-1` as new tail; all committed updates are already at `T-1` by the prefix invariant.
-  - *Internal node `S` failure*: Master links `S-1` directly to `S+1`; `S-1` resends its `Sent_{S-1}` unacknowledged updates to `S+1` to preserve the prefix invariant.
-  - *Fault tolerance*: A chain of length `C` tolerates up to `C - 1` fail-stop server crashes.
-| Dimension | Classical Chain Replication | CRAQ | Raft / Multi-Paxos Quorum |
-| --- | --- | --- | --- |
-| Read throughput | Bounded by single tail `T` | Scales linearly with chain size `C` on read-mostly workloads | Bounded by leader (unless ReadIndex/follower reads used) |
-| Write latency | `C - 1` serial hops (higher tail latency) | `C - 1` serial hops | 1 RTT to majority quorum |
-| Straggler sensitivity | High: any single slow replica stalls all writes | High: any slow replica stalls commits and keeps keys dirty | Low: tolerates `f` slow replicas out of `2f + 1` |
-| Failure model | Fail-stop + external replicated master (Paxos/ZooKeeper) | Fail-stop + external replicated master | Self-contained crash-fault consensus |
+  - _Head failure_: Master removes `H` and promotes `H+1` as new head; updates not yet forwarded from `H` are cleanly dropped (never committed at `T`), while queries at `T` continue uninterrupted.
+  - _Tail failure_: Master removes `T` and promotes `T-1` as new tail; all committed updates are already at `T-1` by the prefix invariant.
+  - _Internal node `S` failure_: Master links `S-1` directly to `S+1`; `S-1` resends its `Sent_{S-1}` unacknowledged updates to `S+1` to preserve the prefix invariant.
+  - _Fault tolerance_: A chain of length `C` tolerates up to `C - 1` fail-stop server crashes.
+    | Dimension | Classical Chain Replication | CRAQ | Raft / Multi-Paxos Quorum |
+    | --- | --- | --- | --- |
+    | Read throughput | Bounded by single tail `T` | Scales linearly with chain size `C` on read-mostly workloads | Bounded by leader (unless ReadIndex/follower reads used) |
+    | Write latency | `C - 1` serial hops (higher tail latency) | `C - 1` serial hops | 1 RTT to majority quorum |
+    | Straggler sensitivity | High: any single slow replica stalls all writes | High: any slow replica stalls commits and keeps keys dirty | Low: tolerates `f` slow replicas out of `2f + 1` |
+    | Failure model | Fail-stop + external replicated master (Paxos/ZooKeeper) | Fail-stop + external replicated master | Self-contained crash-fault consensus |

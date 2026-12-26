@@ -34,6 +34,9 @@ export const MAX_META_SESSIONS_PER_PREFIX = 32;
  * so an ordinary Bridge batch proof can never be replayed as policy. */
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
 
+const encoder = new TextEncoder();
+const EMPTY_BODY_HASH_HEX = bytesToHex(blake3(new Uint8Array(0)));
+
 const TEXT_ENCODER = new TextEncoder();
 let cachedEmptyBodyHashHex: string | null = null;
 
@@ -62,6 +65,14 @@ function isValidFiniteNumber(value: unknown): value is number {
 
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();
+
+function isFiniteTimestamp(value: number): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isValidExpiresAt(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
 /** Isolate-scoped operational counters for Bridge authentication paths. */
 export interface BridgeAuthStats {

@@ -64,16 +64,16 @@
 - **Acceptance sketch**:
   1. Produce a short trade-off ADR comparing Redis hot-store + SQLite export and Redpanda vs NATS against store-port conformance invariants.
   2. Either open bounded adapter implementation slices or mark deferred with explicit trigger thresholds.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0011` | 1 | **Clustered -> Packet S1-A** | Adopt IndexedDB request-batch profile v2 with whole-database atomic commit (`#9082` verdict). |
-| `IDEA-0030` | 2 | **Clustered -> Packet S1-B** | Port `id-events` ingest semantics onto Turso row layer as `EventStoreBackend` (E6, `turso.rs:39`). |
-| `IDEA-0032` | 2 | **Clustered -> Packet S1-D** | Staged store decomposition: Redis hot store + system-of-record SQLite export path (`#5807`, `#5824`). |
-| `IDEA-0159` | 3 | **Clustered -> Packet S1-A** | Browser transaction atomicity proof (abort multi-store IndexedDB tx after first provisional write, retry idempotently across concurrent tabs). |
-| `IDEA-0165` | 3 | **Clustered -> Packet S1-C** | Foreign-store adapter contract and CI interop-matrix conformance harness (`#5803`). |
-| `IDEA-0171` | 3 | **Clustered -> Packet S1-A** | IndexedDB fixture and conformance changes (`port-v1.json` active row, profile-keyed expectations, unique profile-to-verifier mapping). |
-| `IDEA-0184` | 3 | **Clustered -> Packet S1-C** | Trait-store topic-membership operations (`associate_tx`, `remove_tx`, `resolve_topics`, `topics` in `store_traits.rs:623`). |
-| `IDEA-0187` | 3 | **Clustered -> Packet S1-C** | Wire `port_adapter` into `id-store/src/lib.rs` public exports (slice `9110-09`, `port_adapter.rs:33`). |
-| `IDEA-0443` | 3 | **Clustered -> Packet S1-D** | Evaluate Redpanda alongside NATS as a replication spine / graph-change feed store backend. |
-| `IDEA-0444` | 3 | **Deduped -> open `#21512`** | Parquet and S3 object-bucket cold-history/backup adapters are covered by `#21512`. |
-| `IDEA-0555` | 2 | **Deduped -> open `#21498`** | Operator-chosen `[storage.needs]` declaration contract in `app.toml` is verbatim `#21498`. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0011` | 1 | **Clustered -> Packet S1-A** | Adopt IndexedDB request-batch profile v2 with whole-database atomic commit (`#9082` verdict). |
+     | `IDEA-0030` | 2 | **Clustered -> Packet S1-B** | Port `id-events` ingest semantics onto Turso row layer as `EventStoreBackend` (E6, `turso.rs:39`). |
+     | `IDEA-0032` | 2 | **Clustered -> Packet S1-D** | Staged store decomposition: Redis hot store + system-of-record SQLite export path (`#5807`, `#5824`). |
+     | `IDEA-0159` | 3 | **Clustered -> Packet S1-A** | Browser transaction atomicity proof (abort multi-store IndexedDB tx after first provisional write, retry idempotently across concurrent tabs). |
+     | `IDEA-0165` | 3 | **Clustered -> Packet S1-C** | Foreign-store adapter contract and CI interop-matrix conformance harness (`#5803`). |
+     | `IDEA-0171` | 3 | **Clustered -> Packet S1-A** | IndexedDB fixture and conformance changes (`port-v1.json` active row, profile-keyed expectations, unique profile-to-verifier mapping). |
+     | `IDEA-0184` | 3 | **Clustered -> Packet S1-C** | Trait-store topic-membership operations (`associate_tx`, `remove_tx`, `resolve_topics`, `topics` in `store_traits.rs:623`). |
+     | `IDEA-0187` | 3 | **Clustered -> Packet S1-C** | Wire `port_adapter` into `id-store/src/lib.rs` public exports (slice `9110-09`, `port_adapter.rs:33`). |
+     | `IDEA-0443` | 3 | **Clustered -> Packet S1-D** | Evaluate Redpanda alongside NATS as a replication spine / graph-change feed store backend. |
+     | `IDEA-0444` | 3 | **Deduped -> open `#21512`** | Parquet and S3 object-bucket cold-history/backup adapters are covered by `#21512`. |
+     | `IDEA-0555` | 2 | **Deduped -> open `#21498`** | Operator-chosen `[storage.needs]` declaration contract in `app.toml` is verbatim `#21498`. |

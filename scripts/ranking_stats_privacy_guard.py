@@ -15,19 +15,14 @@ def evaluate(plan):
     mode = plan.get("strict_profile_stats_mode")
     if mode not in STRICT_MODES:
         findings.append(
-            "strict profile stats mode must be one of %r, got %r"
-            % (STRICT_MODES, mode)
+            "strict profile stats mode must be one of %r, got %r" % (STRICT_MODES, mode)
         )
     if plan.get("private_rows_in_shared_statistics"):
         findings.append("private rows must not enter shared ranking statistics")
     if not plan.get("private_only_corpus_diff_test"):
-        findings.append(
-            "need a test with corpora differing only in private rows"
-        )
+        findings.append("need a test with corpora differing only in private rows")
     if not plan.get("visible_ranking_invariant_under_private_rows"):
-        findings.append(
-            "visible ranking must be invariant under private-row changes"
-        )
+        findings.append("visible ranking must be invariant under private-row changes")
     if mode == "versioned-public" and not plan.get("public_weighting_versioned"):
         findings.append("public weighting must be versioned")
     if mode == "partitioned" and not plan.get("partitions_follow_authorization_scope"):

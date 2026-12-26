@@ -39,8 +39,8 @@ This supplement synthesizes the lifecycle restrictions, namespace-targeting beha
 
 - [Ephemeral Containers -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/)
 - [Pod v1 -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Privilege escalation via ad-hoc debug containers | Granting unrestricted `pods/ephemeralcontainers` `patch`/`update` across production namespaces | Scope `pods/ephemeralcontainers` RBAC to break-glass roles and enforce Pod Security Admission / `ValidatingAdmissionPolicy` on debug image registries |
-| Unbounded CPU/memory contention during incident debugging | Ephemeral containers cannot set `resources` limits and share the node/Pod cgroup envelope | Keep debug sessions short-lived, avoid heavy profiling dumps into node rootfs, and recycle debugged Pods afterward |
-| Empty `ps` view when debugging a container | Omitting `targetContainerName` (`--target`) on Pods without `shareProcessNamespace: true` | Pass `--target=<container>` with `kubectl debug` so the runtime joins the target container's PID namespace |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Privilege escalation via ad-hoc debug containers | Granting unrestricted `pods/ephemeralcontainers` `patch`/`update` across production namespaces | Scope `pods/ephemeralcontainers` RBAC to break-glass roles and enforce Pod Security Admission / `ValidatingAdmissionPolicy` on debug image registries |
+  | Unbounded CPU/memory contention during incident debugging | Ephemeral containers cannot set `resources` limits and share the node/Pod cgroup envelope | Keep debug sessions short-lived, avoid heavy profiling dumps into node rootfs, and recycle debugged Pods afterward |
+  | Empty `ps` view when debugging a container | Omitting `targetContainerName` (`--target`) on Pods without `shareProcessNamespace: true` | Pass `--target=<container>` with `kubectl debug` so the runtime joins the target container's PID namespace |

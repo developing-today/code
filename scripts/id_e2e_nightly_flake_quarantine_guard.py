@@ -6,13 +6,15 @@ quarantine carries an owner and an expiry, the quarantined share stays
 under a cap, expired quarantines fail the gate, and a quarantined test
 is never counted as passing. Re-enabling needs fresh green evidence.
 """
+
 from __future__ import annotations
 
 import sys
 
 
-def validate_quarantine(entries: list, total_tests: int, today: str,
-                        max_share: float = 0.05) -> list[str]:
+def validate_quarantine(
+    entries: list, total_tests: int, today: str, max_share: float = 0.05
+) -> list[str]:
     errors: list[str] = []
     seen = set()
     for e in entries:
@@ -38,14 +40,20 @@ def validate_quarantine(entries: list, total_tests: int, today: str,
         errors.append("total_tests must be positive")
     elif len(entries) / total_tests > max_share:
         errors.append(
-            f"quarantined {len(entries)}/{total_tests} over share cap "
-            f"{max_share}")
+            f"quarantined {len(entries)}/{total_tests} over share cap {max_share}"
+        )
     return errors
 
 
 def main() -> int:
-    entries = [{"test": "e2e::login", "owner": "felix",
-                "expires": "2027-01-15", "counted_as_pass": False}]
+    entries = [
+        {
+            "test": "e2e::login",
+            "owner": "felix",
+            "expires": "2027-01-15",
+            "counted_as_pass": False,
+        }
+    ]
     errs = validate_quarantine(entries, 200, "2026-12-24")
     print("id_e2e_nightly_flake_quarantine_guard self-check:", errs or "ok")
     return 1 if errs else 0

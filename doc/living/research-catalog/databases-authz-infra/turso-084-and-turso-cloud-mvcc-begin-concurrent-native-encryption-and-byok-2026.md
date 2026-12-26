@@ -21,37 +21,40 @@ As of late December 2026, **`v0.8.4`** (Nov 20, 2026) is the latest stable relea
 ## Architecture & MVCC Internals
 
 ### 1. Hekaton-Style MVCC on the SQLite File Format
+
 - **Mode switching & safety**: `PRAGMA journal_mode = 'mvcc'` flips the two version bytes in the SQLite file header so stock SQLite refuses to open an active MVCC file rather than misreading it; once a checkpoint completes, switching back to plain SQLite is a constant-time header flip ([CMU Database Group Seminar Notes](https://sparsenotes.com/posts/2026/11/turso-mvcc-sqlite-compatible-rdbms-mikael-francoeur/)).
 - **In-memory `MVStore` & logical redo log**: Inspired by Microsoft's Hekaton paper (Larson et al., 2012), active transactions read a consistent snapshot and append private row versions into a lock-free `SkipMap<Rowid, Mutex<RowVersions>>` (`MVStore`). `MvccCursor` acts as a decorator stepping `MVStore` and the on-disk SQLite B-tree cursor together. On `COMMIT`, Turso validates against write-write conflicts (dropping isolation from **serializable to snapshot isolation**), appends **only changed rows and delete tombstones** (not 4 KB physical pages) to a separate logical redo log (`<db>-log`), leaves the SQLite `-wal` empty during normal operation, and runs incremental GC on the commit path ([Turso Group Commit](https://turso.tech/blog/turso-group-commit), [CMU Database Group Seminar Notes](https://sparsenotes.com/posts/2026/11/turso-mvcc-sqlite-compatible-rdbms-mikael-francoeur/)).
 - **Checkpointing & crash recovery**: Triggered by default when `<db>-log` reaches **4 MB**, a checkpoint flushes live latest row versions into physical SQLite B-tree pages -> WAL (`fsync`) -> main DB (`fsync`), then clears `<db>-log`, truncates `-wal`, and clears `MVStore`. On restart, recovery truncates any interrupted WAL and replays `<db>-log` entries above `persistent_tx_ts_max`.
 - **Async-first runtime & sync**: `step()` is non-blocking (returning a row, `I/O pending`, `lock-busy`, or `yield`), making the engine embeddable in async Rust runtimes, mobile apps, and agent sandboxes alongside Turso's push/pull sync protocol. CI validates SQLite compatibility by passing **95%–97%** of relevant SQLite TCL test files, differential fuzzing, and running stock SQLite `PRAGMA integrity_check` via `@cross-check-integrity`.
 
 ### 2. Group Commit (`v0.7` -> `v0.8`) & Benchmark Numbers
+
 - **Why `v0.7` stalled**: Every `BEGIN CONCURRENT` commit held the commit lock across `pwrite` + `fsync`, forcing `N` concurrent commits to pay `N` sequential disk flushes.
 - **How `v0.8` fixed it**: Committing transactions enqueue their log record for a monotonic ticket (no artificial timer). The first thread to acquire the commit lock leads the batch—writing all queued records in ticket order, executing **one shared `fsync`**, and advancing `durable_through` to wake parked waiters ([Turso Group Commit](https://turso.tech/blog/turso-group-commit)).
 - **Vendor-published benchmarks** (1,000 tx/s Poisson open-loop latency, disjoint keys, pooled over 3 runs; plus 8-thread 1 ms compute throughput):
 
-| Engine / Configuration | `p50` | `p90` | `p99` | `p99.9` (Pooled) | `p99.9` (1 -> 32 Conns) | `max` |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Turso `v0.8` (MVCC + Group Commit)** | `0.87 ms` | `1.33 ms` | `1.67 ms` | `5.85 ms` | **`14 ms` -> `2.4 ms`** | `46.3 ms` |
-| **Turso `v0.7` (MVCC, no Group Commit)** | `6.67 s` | `11.2 s` | `12.8 s` | `13.1 s` | Up to **`157 s`** at 32 conns | `13.1 s` |
-| **SQLite (WAL, single writer)** | `1.35 ms` | `5.37 ms` | `129 ms` | `730 ms` | **`73 ms` -> `1.2 s`** | `2.53 s` |
+| Engine / Configuration                   | `p50`     | `p90`     | `p99`     | `p99.9` (Pooled) | `p99.9` (1 -> 32 Conns)       | `max`     |
+| ---------------------------------------- | --------- | --------- | --------- | ---------------- | ----------------------------- | --------- |
+| **Turso `v0.8` (MVCC + Group Commit)**   | `0.87 ms` | `1.33 ms` | `1.67 ms` | `5.85 ms`        | **`14 ms` -> `2.4 ms`**       | `46.3 ms` |
+| **Turso `v0.7` (MVCC, no Group Commit)** | `6.67 s`  | `11.2 s`  | `12.8 s`  | `13.1 s`         | Up to **`157 s`** at 32 conns | `13.1 s`  |
+| **SQLite (WAL, single writer)**          | `1.35 ms` | `5.37 ms` | `129 ms`  | `730 ms`         | **`73 ms` -> `1.2 s`**        | `2.53 s`  |
 
 - On **8 threads with 1 ms compute per transaction**, Turso MVCC measured **`4x` faster** than SQLite (`16%` faster even with zero compute) ([Concurrent Writes in Practice](https://turso.tech/blog/concurrent-writes-in-practice)). Notably, `v0.8` tail latency **decreases** as concurrency rises because larger groups amortize the single leader `fsync`.
 
 ## Native AEAD Encryption & Turso Cloud BYOK
 
 ### 1. Local Turso Database vs. Turso Cloud BYOK
+
 Turso separates encryption into two distinct operational models with different key encodings and audit maturity ([Encrypting SQLite Databases with Turso](https://turso.tech/blog/encrypting-sqlite-databases-with-turso), [SQLite Encryption in Production](https://turso.tech/blog/sqlite-encryption-in-production)):
 
-| Dimension | Local Turso Database (MIT Rust Engine) | Turso Cloud BYOK (Hosted) |
-| --- | --- | --- |
-| **Maturity / Audit** | Requires `--experimental-encryption` (not yet formally third-party audited) | Production-ready; self-service on **Pro plan+** (since Feb 2026; SOC2 Type II volume encryption underneath) |
-| **Key Format & Handling** | **Hex-encoded** 256-bit key (`openssl rand -hex 32`); in memory for session | **Base64-encoded** 256-bit key (`openssl rand -base64 32`) via `remoteEncryptionKey`; in memory only during query processing, never written to disk or logs |
-| **Supported Ciphers** | `aegis256` / `aegis128l` (+ SIMD `x2`/`x4`), `aes256gcm` / `aes128gcm` (**no** `chacha20poly1305`) | `aegis256` / `aegis128l`, `aes256gcm` / `aes128gcm`, **`chacha20poly1305`** (RFC 8439, no-AES-NI targets) |
-| **Encrypted Surface** | Every DB page + WAL file (AEAD tags detect wrong key/tampering) | DB pages + WAL; supports branching (must pass same key), PITR, and embedded replica sync |
-| **Overhead (AEGIS-256, 75/25 R/W)** | **`0.5%`–`2.8%` mixed**, `0.2%` (100K rows) to `5.5%` (15M rows) read, `9%`–`14%` write | Comparable engine overhead absorbed by network RTT |
-| **In-Place Rekeying** | **Not yet supported** (requires `.dump` -> new DB -> import with downtime) | **Not yet supported** (same export/reimport cycle) |
+| Dimension                           | Local Turso Database (MIT Rust Engine)                                                             | Turso Cloud BYOK (Hosted)                                                                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Maturity / Audit**                | Requires `--experimental-encryption` (not yet formally third-party audited)                        | Production-ready; self-service on **Pro plan+** (since Feb 2026; SOC2 Type II volume encryption underneath)                                                 |
+| **Key Format & Handling**           | **Hex-encoded** 256-bit key (`openssl rand -hex 32`); in memory for session                        | **Base64-encoded** 256-bit key (`openssl rand -base64 32`) via `remoteEncryptionKey`; in memory only during query processing, never written to disk or logs |
+| **Supported Ciphers**               | `aegis256` / `aegis128l` (+ SIMD `x2`/`x4`), `aes256gcm` / `aes128gcm` (**no** `chacha20poly1305`) | `aegis256` / `aegis128l`, `aes256gcm` / `aes128gcm`, **`chacha20poly1305`** (RFC 8439, no-AES-NI targets)                                                   |
+| **Encrypted Surface**               | Every DB page + WAL file (AEAD tags detect wrong key/tampering)                                    | DB pages + WAL; supports branching (must pass same key), PITR, and embedded replica sync                                                                    |
+| **Overhead (AEGIS-256, 75/25 R/W)** | **`0.5%`–`2.8%` mixed**, `0.2%` (100K rows) to `5.5%` (15M rows) read, `9%`–`14%` write            | Comparable engine overhead absorbed by network RTT                                                                                                          |
+| **In-Place Rekeying**               | **Not yet supported** (requires `.dump` -> new DB -> import with downtime)                         | **Not yet supported** (same export/reimport cycle)                                                                                                          |
 
 - **Per-tenant cryptographic isolation**: Because Turso Cloud provisions per-tenant/per-agent databases cheaply (one client reportedly creates `90,000` databases/day), SaaS and agent platforms can assign one encrypted DB + unique KMS/secret-manager key per user—eliminating cross-tenant query bugs and shared-secret blast radius.
 

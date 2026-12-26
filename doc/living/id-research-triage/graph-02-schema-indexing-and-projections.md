@@ -71,15 +71,15 @@
 - **Problem statement**: `#6377`/`#6381` need an explicit decision on compile-time `web/dist` embedding vs runtime loading before wiring Atlas-derived file-tag views.
 - **Acceptance criteria**:
   1. Record the embedding ADR and wire `#6381` file-tag views accordingly.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0231` | 3 | **Clustered -> Packet G2-D** | Explicit embedder compatibility boundary with minimal headless graph-snapshot + renderer consumer fixture. |
-| `IDEA-0232` | 3 | **Clustered -> Packet G2-D** | First app (`#2031`) composing reusable slices (durable generic event bodies, did-it schema/evaluator `#3788`). |
-| `IDEA-0234` | 3 | **Clustered -> Packet G2-C** | Full-fidelity knowledge interchange and export carrying revisions, links, and provenance (`#6439`). |
-| `IDEA-0236` | 3 | **Clustered -> Packet G2-E** | IRC-first chat on ID (channels as graph-linked objects, signed 1:1 envelopes, dedicated chat ALPN). |
-| `IDEA-0241` | 3 | **Clustered -> Packet G2-E** | Roclet reactive notebooks as an ID app (authoritative source/attachments/dependency hashes + pinned guest recomputation). |
-| `IDEA-0242` | 3 | **Clustered -> Packet G2-C** | Session headers and segment checkpoints in the event graph (`#2240`). |
-| `IDEA-0243` | 3 | **Clustered -> Packet G2-A** | Versioned schema registry (`succeeds` edges for same-schema; signed provenance derivatives for cross-schema migration). |
-| `IDEA-0244` | 3 | **Clustered -> Packet G2-F** | Web asset embedding decision for `#6377`/`#6381` (compile-time `web/dist` vs runtime) + Atlas file-tag wiring. |
-| `IDEA-0569` | 2 | **Clustered -> Packet G2-A** | External typed object/entity/link creation pipeline with `AppendAdmission` schema validation and watcher fan-out. |
-| `IDEA-0636` | 2 | **Clustered -> Packet G2-B** | Content-addressed bidirectional schema lens runtime (Cambria lineage: rename/add/remove/hoist/plunge/wrap/convert, BLAKE3 `lens_hash`). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0231` | 3 | **Clustered -> Packet G2-D** | Explicit embedder compatibility boundary with minimal headless graph-snapshot + renderer consumer fixture. |
+     | `IDEA-0232` | 3 | **Clustered -> Packet G2-D** | First app (`#2031`) composing reusable slices (durable generic event bodies, did-it schema/evaluator `#3788`). |
+     | `IDEA-0234` | 3 | **Clustered -> Packet G2-C** | Full-fidelity knowledge interchange and export carrying revisions, links, and provenance (`#6439`). |
+     | `IDEA-0236` | 3 | **Clustered -> Packet G2-E** | IRC-first chat on ID (channels as graph-linked objects, signed 1:1 envelopes, dedicated chat ALPN). |
+     | `IDEA-0241` | 3 | **Clustered -> Packet G2-E** | Roclet reactive notebooks as an ID app (authoritative source/attachments/dependency hashes + pinned guest recomputation). |
+     | `IDEA-0242` | 3 | **Clustered -> Packet G2-C** | Session headers and segment checkpoints in the event graph (`#2240`). |
+     | `IDEA-0243` | 3 | **Clustered -> Packet G2-A** | Versioned schema registry (`succeeds` edges for same-schema; signed provenance derivatives for cross-schema migration). |
+     | `IDEA-0244` | 3 | **Clustered -> Packet G2-F** | Web asset embedding decision for `#6377`/`#6381` (compile-time `web/dist` vs runtime) + Atlas file-tag wiring. |
+     | `IDEA-0569` | 2 | **Clustered -> Packet G2-A** | External typed object/entity/link creation pipeline with `AppendAdmission` schema validation and watcher fan-out. |
+     | `IDEA-0636` | 2 | **Clustered -> Packet G2-B** | Content-addressed bidirectional schema lens runtime (Cambria lineage: rename/add/remove/hoist/plunge/wrap/convert, BLAKE3 `lens_hash`). |

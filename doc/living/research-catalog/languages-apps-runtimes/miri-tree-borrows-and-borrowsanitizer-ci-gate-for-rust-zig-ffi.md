@@ -52,11 +52,11 @@ To satisfy both **Tree Borrows + Strict Provenance** (Tier 1 Miri) and **foreign
 
 ## 4. Comparative Matrix: UB Detection Tools for Rust/Zig/Roc CI
 
-| Tool | Scope | Aliasing Model | Crosses Rust↔C/Zig FFI? | Typical CI Cost | Current Status (Dec 2026) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`Miri` (`-Zmiri-tree-borrows -Zmiri-strict-provenance`)** | Pure-Rust `unsafe` + FFI marshaling unit tests | Tree Borrows + Strict Provenance | No (blind inside foreign `.so`/`.a`; limited `libffi`) | `10×`–`100×` native (fast on filtered unit tests) | Production nightly (`rustup component add miri`) |
-| **ASan + UBSan + Zig `ReleaseSafe`** | Full Rust + C + Zig integration tests | Memory bounds, UAF, alignment, integer/null UB (no Rust aliasing) | **Yes** (native compiled binaries) | `1.5×`–`3×` native | Production today |
-| **`BorrowSanitizer` (`BSan`)** | Native Rust + C/C++/Zig multi-language binaries | Tree Borrows via LLVM `__retag` instrumentation | **Yes** (detects foreign writes invalidating protected Rust borrows) | Native-speed instrumentation (research prototype) | Research (`arXiv:2612.19480v1`); upstream `rustc` MCP pending |
+| Tool                                                        | Scope                                           | Aliasing Model                                                    | Crosses Rust↔C/Zig FFI?                                              | Typical CI Cost                                   | Current Status (Dec 2026)                                     |
+| :---------------------------------------------------------- | :---------------------------------------------- | :---------------------------------------------------------------- | :------------------------------------------------------------------- | :------------------------------------------------ | :------------------------------------------------------------ |
+| **`Miri` (`-Zmiri-tree-borrows -Zmiri-strict-provenance`)** | Pure-Rust `unsafe` + FFI marshaling unit tests  | Tree Borrows + Strict Provenance                                  | No (blind inside foreign `.so`/`.a`; limited `libffi`)               | `10×`–`100×` native (fast on filtered unit tests) | Production nightly (`rustup component add miri`)              |
+| **ASan + UBSan + Zig `ReleaseSafe`**                        | Full Rust + C + Zig integration tests           | Memory bounds, UAF, alignment, integer/null UB (no Rust aliasing) | **Yes** (native compiled binaries)                                   | `1.5×`–`3×` native                                | Production today                                              |
+| **`BorrowSanitizer` (`BSan`)**                              | Native Rust + C/C++/Zig multi-language binaries | Tree Borrows via LLVM `__retag` instrumentation                   | **Yes** (detects foreign writes invalidating protected Rust borrows) | Native-speed instrumentation (research prototype) | Research (`arXiv:2612.19480v1`); upstream `rustc` MCP pending |
 
 ## 5. Cross-Platform, WebAssembly & Android Implications
 

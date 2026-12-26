@@ -14,6 +14,10 @@ import layout.Layout
 ##   edit guards (`viewer` -> `cap_denied`).
 ## - Composable `id-layout` sidebar + Kanban board adapting to viewport size.
 ## - Escape-free `roc-stdio` line protocol (`create`, `move`, `link`, `board`, `quit`).
+## - Arcade challenge mode (`challenge`/`play`): five deterministic, escalating
+##   triage rounds (status transitions, priority, blockers, story points, and a
+##   combined release puzzle) with 3 lives, streak scoring, paid hints, grades,
+##   and a HUD plus declared `[Challenge] [Hint] [Next] [Help]` button row.
 
 Issue : {
     id : U64,
@@ -41,6 +45,13 @@ StrEdge : {
     to : Str,
 }
 
+ChallengeQ : {
+    prompt : Str,
+    options : List(Str),
+    answer : U64,
+    hint_text : Str,
+}
+
 Model : {
     issues : List(Issue),
     dag_edges : List(Edge),
@@ -51,6 +62,17 @@ Model : {
     stdio_issues : List(StrIssue),
     stdio_edges : List(StrEdge),
     stdio_reply : Str,
+    # Arcade challenge state. Idle defaults (state "idle", round 0) keep
+    # records and the snapshot byte-identical to the pre-challenge format.
+    ch_state : Str,
+    ch_level : U64,
+    ch_round : U64,
+    ch_score : I64,
+    ch_lives : U64,
+    ch_streak : U64,
+    ch_best : U64,
+    ch_hints : U64,
+    ch_hint_used : Bool,
 }
 
 App := {}.{
@@ -87,6 +109,15 @@ init = |_seed| {
     stdio_issues: [],
     stdio_edges: [],
     stdio_reply: "READY jira",
+    ch_state: "idle",
+    ch_level: 1,
+    ch_round: 0,
+    ch_score: 0,
+    ch_lives: 3,
+    ch_streak: 0,
+    ch_best: 0,
+    ch_hints: 0,
+    ch_hint_used: Bool.False,
 }
 
 stdio_init : U64 -> Model
@@ -100,7 +131,14 @@ update = |model, pid, ev|
         model
     } else {
         match RocJson.decode(ev) {
-            Err(_) => { ..model, outcome: "refused" }
+            # A plain-text challenge command (text box / Quake terminal hosts
+            # that forward the raw line) drives the same logic as stdio.
+            # Anything else undecodable keeps the legacy refusal.
+            Err(_) => if is_challenge_text(model, ev) {
+                challenge_outcome(stdio_update(model, ev))
+            } else {
+                { ..model, outcome: "refused" }
+            }
             Ok(doc) => apply_json_cmd(model, pid, doc)
         }
     }
@@ -218,6 +256,29 @@ apply_json_cmd = |model, pid, doc| {
         }
     } else if kind == "FilterSprint" {
         { ..model, sprint_filter: RocJson.get_string_or(doc, "sprint", ""), outcome: "filtered" }
+    } else if kind == "Challenge" or kind == "Play" {
+        challenge_outcome(stdio_update(model, "challenge"))
+    } else if kind == "Hint" {
+        challenge_outcome(stdio_update(model, "hint"))
+    } else if kind == "Next" {
+        challenge_outcome(stdio_update(model, "next"))
+    } else if kind == "Lab" {
+        challenge_outcome(stdio_update(model, "lab"))
+    } else if kind == "Quit" and model.ch_state != "idle" {
+        challenge_outcome(stdio_update(model, "quit"))
+    } else if kind == "Answer" {
+        pick = u64_field(doc, "answer")
+        pick2 = if pick == 0 { u64_field(doc, "choice") } else { pick }
+        challenge_outcome(stdio_update(model, "answer ${U64.to_str(pick2)}"))
+    } else if kind == "Command" or kind == "Text" or kind == "Input" {
+        raw_text = RocJson.get_string_or(doc, "text", "")
+        cmd_text = if raw_text == "" { RocJson.get_string_or(doc, "command", "") } else { raw_text }
+        cmd_text2 = if cmd_text == "" { RocJson.get_string_or(doc, "input", "") } else { cmd_text }
+        if is_challenge_text(model, cmd_text2) {
+            challenge_outcome(stdio_update(model, cmd_text2))
+        } else {
+            { ..model, outcome: "refused" }
+        }
     } else {
         { ..model, outcome: "refused" }
     }
@@ -230,7 +291,26 @@ stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
     match cmd.command {
         "" => model
-        "quit" => { ..model, stdio_reply: "BYE" }
+        # Idle `quit` keeps the legacy BYE; in a challenge it exits to the lab.
+        "quit" => if model.ch_state == "idle" {
+            { ..model, stdio_reply: "BYE" }
+        } else {
+            challenge_exit(model)
+        }
+        "challenge" => challenge_start(model)
+        "play" => challenge_start(model)
+        "answer" => challenge_answer_text(model, Line.arg(cmd, 0) ?? "")
+        "1" => challenge_bare(model, 1)
+        "2" => challenge_bare(model, 2)
+        "3" => challenge_bare(model, 3)
+        "4" => challenge_bare(model, 4)
+        "hint" => challenge_hint(model)
+        "next" => challenge_next(model)
+        "lab" => if model.ch_state == "idle" {
+            { ..model, stdio_reply: "LAB: no challenge running - type challenge/play to start | [Challenge] [Hint] [Next] [Help]" }
+        } else {
+            challenge_exit(model)
+        }
         "create" => {
             key = Line.arg(cmd, 0) ?? ""
             if key == "" {
@@ -286,9 +366,18 @@ stdio_update = |model, raw_line| {
                 stdio_reply: "BOARD issues=${U64.to_str(List.len(model.stdio_issues))} edges=${U64.to_str(List.len(model.stdio_edges))}",
             }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: create <key> | move <key> <status> | link <from> <type> <to> | board | quit",
+        # Idle help is byte-identical to the legacy text; challenge help is
+        # shown once a challenge is running (the view panel advertises it).
+        "help" => if model.ch_state == "idle" {
+            {
+                ..model,
+                stdio_reply: "COMMANDS: create <key> | move <key> <status> | link <from> <type> <to> | board | quit",
+            }
+        } else {
+            {
+                ..model,
+                stdio_reply: "CHALLENGE COMMANDS: challenge/play | answer <1-4> or bare 1-4 | hint (-30, once per round) | next (harder after a win, retry after a loss) | quit/lab to exit | help | [Challenge] [Hint] [Next] [Help]",
+            }
         }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
@@ -296,6 +385,297 @@ stdio_update = |model, raw_line| {
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
+
+# --- Arcade challenge mode ---------------------------------------------------
+#
+# Five deterministic rounds per level, escalating across the tracker's own
+# domain: (1) adjacent status transition, (2) priority triage, (3) which
+# blocker holds the release, (4) remaining story points, (5) a combined
+# blocker + transition + cycle puzzle. Issue ids and story points scale with
+# the level, so `next` after a campaign win (level + 1) is a harder variant,
+# while `next` after a loss retries the same level. 3 lives for the whole
+# campaign: a wrong answer costs a life and retries the same question, a
+# correct answer scores 100 + 50*(round-1) + 25*streak + 50*(level-1), and
+# a hint costs 30 (once per round; score may go negative). Challenge play
+# never touches issues, edges, or the audit count.
+
+is_challenge_text : Model, Str -> Bool
+is_challenge_text = |model, text| {
+    c = Line.parse_line(text).command
+    c == "challenge"
+    or c == "play"
+    or c == "answer"
+    or c == "hint"
+    or c == "next"
+    or c == "lab"
+    or (model.ch_state != "idle" and (c == "1" or c == "2" or c == "3" or c == "4" or c == "quit" or c == "help"))
+}
+
+challenge_outcome : Model -> Model
+challenge_outcome = |model| { ..model, outcome: "challenge-${model.ch_state}" }
+
+challenge_question : U64, U64 -> ChallengeQ
+challenge_question = |lvl_raw, rnd| {
+    lvl = if lvl_raw == 0 { 1 } else { lvl_raw }
+    extra = lvl - 1
+    if rnd == 1.U64 {
+        {
+            prompt: "ISS-${U64.to_str(100 + lvl)} is in_progress. Which status is the only adjacent forward step?",
+            options: ["backlog", "todo", "review", "done"],
+            answer: 3,
+            hint_text: "Columns run backlog -> todo -> in_progress -> review -> done, one adjacent step at a time.",
+        }
+    } else if rnd == 2.U64 {
+        a = 200 + lvl
+        {
+            prompt: "Triage first: ISS-${U64.to_str(a)} critical/todo, ISS-${U64.to_str(a + 1)} low/review, ISS-${U64.to_str(a + 2)} medium/backlog, ISS-${U64.to_str(a + 3)} high/done. Which issue do you triage first?",
+            options: ["ISS-${U64.to_str(a)}", "ISS-${U64.to_str(a + 1)}", "ISS-${U64.to_str(a + 2)}", "ISS-${U64.to_str(a + 3)}"],
+            answer: 1,
+            hint_text: "Highest priority among issues that are not done wins; done work needs no triage.",
+        }
+    } else if rnd == 3.U64 {
+        a = 300 + lvl
+        {
+            prompt: "ISS-${U64.to_str(a)} blocks ISS-${U64.to_str(a + 1)}, ISS-${U64.to_str(a + 1)} blocks ISS-${U64.to_str(a + 2)} (the release). ISS-${U64.to_str(a)} is done, ISS-${U64.to_str(a + 1)} is in_progress, ISS-${U64.to_str(a + 2)} is todo. Which issue blocks the release right now?",
+            options: ["ISS-${U64.to_str(a)}", "ISS-${U64.to_str(a + 1)}", "ISS-${U64.to_str(a + 2)}", "nothing blocks it"],
+            answer: 2,
+            hint_text: "Follow the blocks chain from the release backwards to the first issue that is not done.",
+        }
+    } else if rnd == 4.U64 {
+        p1 = 3 + extra
+        p2 = 5 + extra
+        p3 = 8 + extra
+        p4 = 2 + extra
+        remaining = p1 + p3 + p4
+        {
+            prompt: "A sprint holds issues of ${U64.to_str(p1)}, ${U64.to_str(p2)}, ${U64.to_str(p3)} and ${U64.to_str(p4)} story points. The ${U64.to_str(p2)}-point issue is done. How many points remain?",
+            options: [U64.to_str(remaining), U64.to_str(remaining + p2), U64.to_str(remaining - p1), U64.to_str(p3)],
+            answer: 1,
+            hint_text: "Add every issue except the done one; done points no longer count against the sprint.",
+        }
+    } else {
+        a = 500 + lvl
+        {
+            prompt: "ISS-${U64.to_str(a)} (critical, review) blocks ISS-${U64.to_str(a + 1)} (high, todo); ISS-${U64.to_str(a + 2)} (low, backlog) relates_to ISS-${U64.to_str(a + 1)}. The release needs ISS-${U64.to_str(a + 1)} done. What is the correct next move?",
+            options: [
+                "Move ISS-${U64.to_str(a + 1)} todo -> done, skipping steps",
+                "Move ISS-${U64.to_str(a)} review -> done to unblock ISS-${U64.to_str(a + 1)}",
+                "Move ISS-${U64.to_str(a + 2)} backlog -> done first",
+                "Link ISS-${U64.to_str(a + 1)} blocks ISS-${U64.to_str(a)}",
+            ],
+            answer: 2,
+            hint_text: "Clear the hard blocker first with an adjacent step; relates_to never blocks, and the reverse link would form a cycle.",
+        }
+    }
+}
+
+challenge_hud : Model -> Str
+challenge_hud = |model| {
+    danger = if model.ch_state == "playing" and model.ch_lives == 1.U64 {
+        " | DANGER: last life!"
+    } else {
+        ""
+    }
+    "Goal: clear 5 triage rounds | Level: ${U64.to_str(model.ch_level)} Round: ${U64.to_str(model.ch_round)}/5 Score: ${I64.to_str(model.ch_score)} Lives: ${U64.to_str(model.ch_lives)} Streak: ${U64.to_str(model.ch_streak)} Best: ${U64.to_str(model.ch_best)} Hints: ${U64.to_str(model.ch_hints)}${danger}"
+}
+
+challenge_grade : Model -> Str
+challenge_grade = |model|
+    if model.ch_state == "won" {
+        if model.ch_score >= 1100.I64 { "S" }
+        else if model.ch_score >= 900.I64 { "A" }
+        else if model.ch_score >= 700.I64 { "B" }
+        else if model.ch_score >= 500.I64 { "C" }
+        else { "D" }
+    } else if model.ch_score >= 600.I64 {
+        "C"
+    } else if model.ch_score >= 350.I64 {
+        "D"
+    } else {
+        "F"
+    }
+
+challenge_option_at : ChallengeQ, U64 -> Str
+challenge_option_at = |q, idx| match List.get(q.options, idx) {
+    Ok(text) => text
+    Err(_) => ""
+}
+
+challenge_options_text : ChallengeQ -> Str
+challenge_options_text = |q|
+    "1) ${challenge_option_at(q, 0)}  2) ${challenge_option_at(q, 1)}  3) ${challenge_option_at(q, 2)}  4) ${challenge_option_at(q, 3)}"
+
+challenge_reply : Model, Str -> Str
+challenge_reply = |model, prefix|
+    if model.ch_state == "playing" {
+        q = challenge_question(model.ch_level, model.ch_round)
+        "${prefix} | ${challenge_hud(model)} | Q: ${q.prompt} | ${challenge_options_text(q)} | [Challenge] [Hint] [Next] [Help] | answer <1-4> or bare 1-4, hint -30"
+    } else if model.ch_state == "round_won" {
+        "${prefix} | ${challenge_hud(model)} | Round ${U64.to_str(model.ch_round)} cleared - type next for round ${U64.to_str(model.ch_round + 1)} (harder) | [Challenge] [Hint] [Next] [Help]"
+    } else if model.ch_state == "won" {
+        "${prefix} WIN grade=${challenge_grade(model)} | ${challenge_hud(model)} | next = harder level ${U64.to_str(model.ch_level + 1)}, challenge = restart level 1, quit/lab = exit | [Challenge] [Hint] [Next] [Help]"
+    } else if model.ch_state == "lost" {
+        "${prefix} LOSE grade=${challenge_grade(model)} | ${challenge_hud(model)} | next = retry level ${U64.to_str(model.ch_level)}, challenge = restart level 1, quit/lab = exit | [Challenge] [Hint] [Next] [Help]"
+    } else {
+        "${prefix} | ${challenge_hud(model)} | Type challenge/play to start | [Challenge] [Hint] [Next] [Help]"
+    }
+
+challenge_prompt_text : Model -> Str
+challenge_prompt_text = |model|
+    if model.ch_state == "playing" {
+        "Q: ${challenge_question(model.ch_level, model.ch_round).prompt}"
+    } else if model.ch_state == "round_won" {
+        "Round ${U64.to_str(model.ch_round)} cleared - press Next or type next for a harder round."
+    } else if model.ch_state == "won" {
+        "WIN grade=${challenge_grade(model)} - next starts harder level ${U64.to_str(model.ch_level + 1)}."
+    } else if model.ch_state == "lost" {
+        "LOSE grade=${challenge_grade(model)} - next retries level ${U64.to_str(model.ch_level)}."
+    } else {
+        "Arcade triage: press Challenge or type challenge/play. Answer 1-4, a hint costs 30, you have 3 lives."
+    }
+
+challenge_choices_text : Model -> Str
+challenge_choices_text = |model|
+    if model.ch_state == "playing" {
+        challenge_options_text(challenge_question(model.ch_level, model.ch_round))
+    } else {
+        "Commands: challenge/play | answer <1-4> or bare 1-4 | hint (-30) | next | quit/lab | help"
+    }
+
+challenge_fresh : Model, U64, Str -> Model
+challenge_fresh = |model, lvl, prefix| {
+    m2 = {
+        ..model,
+        ch_state: "playing",
+        ch_level: lvl,
+        ch_round: 1,
+        ch_score: 0,
+        ch_lives: 3,
+        ch_streak: 0,
+        ch_best: 0,
+        ch_hints: 0,
+        ch_hint_used: Bool.False,
+    }
+    { ..m2, stdio_reply: challenge_reply(m2, prefix) }
+}
+
+challenge_start : Model -> Model
+challenge_start = |model|
+    if model.ch_state == "playing" or model.ch_state == "round_won" {
+        { ..model, stdio_reply: challenge_reply(model, "CHALLENGE already running") }
+    } else {
+        challenge_fresh(model, 1, "CHALLENGE START")
+    }
+
+challenge_exit : Model -> Model
+challenge_exit = |model| {
+    m2 = {
+        ..model,
+        ch_state: "idle",
+        ch_level: 1,
+        ch_round: 0,
+        ch_score: 0,
+        ch_lives: 3,
+        ch_streak: 0,
+        ch_best: 0,
+        ch_hints: 0,
+        ch_hint_used: Bool.False,
+    }
+    {
+        ..m2,
+        stdio_reply: "CHALLENGE_EXIT final score=${I64.to_str(model.ch_score)} level=${U64.to_str(model.ch_level)} round=${U64.to_str(model.ch_round)}/5 state=${model.ch_state} | back to the tracker lab | [Challenge] [Hint] [Next] [Help]",
+    }
+}
+
+challenge_bare : Model, U64 -> Model
+challenge_bare = |model, pick|
+    if model.ch_state == "idle" {
+        # Bare digits keep the legacy unknown-command reply when idle.
+        { ..model, stdio_reply: "ERR: unknown_command" }
+    } else {
+        challenge_answer(model, pick)
+    }
+
+challenge_answer_text : Model, Str -> Model
+challenge_answer_text = |model, text| match U64.from_str(text) {
+    Ok(pick) => challenge_answer(model, pick)
+    Err(_) => { ..model, stdio_reply: challenge_reply(model, "ERR: usage answer <1-4>") }
+}
+
+challenge_answer : Model, U64 -> Model
+challenge_answer = |model, pick|
+    if model.ch_state != "playing" {
+        note = if model.ch_state == "round_won" {
+            "ERR: round already cleared - type next"
+        } else if model.ch_state == "idle" {
+            "ERR: no challenge running - type challenge/play"
+        } else {
+            "ERR: challenge finished - type next or challenge"
+        }
+        { ..model, stdio_reply: challenge_reply(model, note) }
+    } else if pick < 1.U64 or pick > 4.U64 {
+        { ..model, stdio_reply: challenge_reply(model, "ERR: usage answer <1-4>") }
+    } else if pick == challenge_question(model.ch_level, model.ch_round).answer {
+        pts = 100 + 50 * (model.ch_round - 1) + 25 * model.ch_streak + 50 * (model.ch_level - 1)
+        streak2 = model.ch_streak + 1
+        m2 = {
+            ..model,
+            ch_state: if model.ch_round == 5.U64 { "won" } else { "round_won" },
+            ch_score: model.ch_score + pts.to_i64_wrap(),
+            ch_streak: streak2,
+            ch_best: if streak2 > model.ch_best { streak2 } else { model.ch_best },
+        }
+        { ..m2, stdio_reply: challenge_reply(m2, "CORRECT +${U64.to_str(pts)}") }
+    } else {
+        lives2 = if model.ch_lives == 0 { 0 } else { model.ch_lives - 1 }
+        m2 = {
+            ..model,
+            ch_state: if lives2 == 0 { "lost" } else { "playing" },
+            ch_lives: lives2,
+            ch_streak: 0,
+        }
+        note = if lives2 == 0 { "WRONG -1 life" } else { "WRONG -1 life, try again" }
+        { ..m2, stdio_reply: challenge_reply(m2, note) }
+    }
+
+challenge_hint : Model -> Model
+challenge_hint = |model|
+    if model.ch_state != "playing" {
+        { ..model, stdio_reply: challenge_reply(model, "ERR: hint needs a running round - type challenge/play or next") }
+    } else {
+        q = challenge_question(model.ch_level, model.ch_round)
+        if model.ch_hint_used {
+            { ..model, stdio_reply: challenge_reply(model, "HINT (already paid this round): ${q.hint_text}") }
+        } else {
+            m2 = {
+                ..model,
+                ch_score: model.ch_score - 30,
+                ch_hints: model.ch_hints + 1,
+                ch_hint_used: Bool.True,
+            }
+            { ..m2, stdio_reply: challenge_reply(m2, "HINT (-30): ${q.hint_text}") }
+        }
+    }
+
+challenge_next : Model -> Model
+challenge_next = |model|
+    if model.ch_state == "round_won" {
+        m2 = {
+            ..model,
+            ch_state: "playing",
+            ch_round: model.ch_round + 1,
+            ch_hint_used: Bool.False,
+        }
+        { ..m2, stdio_reply: challenge_reply(m2, "NEXT round ${U64.to_str(m2.ch_round)} - harder") }
+    } else if model.ch_state == "won" {
+        challenge_fresh(model, model.ch_level + 1, "NEXT LEVEL ${U64.to_str(model.ch_level + 1)} - harder")
+    } else if model.ch_state == "lost" {
+        challenge_fresh(model, model.ch_level, "RETRY level ${U64.to_str(model.ch_level)}")
+    } else if model.ch_state == "playing" {
+        { ..model, stdio_reply: challenge_reply(model, "ERR: finish this round first - answer <1-4>") }
+    } else {
+        { ..model, stdio_reply: challenge_reply(model, "ERR: no challenge running - type challenge/play") }
+    }
 
 # --- DAG reachability (BFS with visited set & fuel bound) ------------------
 
@@ -401,6 +781,22 @@ layout = |model, width, _height| {
         Ui.table("Issues", List.concat([header_row], issue_rows)),
     ])
 
+    # Arcade challenge HUD: goal/score/round in plain view text, a literal
+    # bracket button row for text hosts, and declared semantic buttons so
+    # default-controls / text-box / Quake-terminal hosts can all drive it.
+    challenge_panel = Ui.panel("Arcade Challenge", [
+        Ui.text(challenge_hud(model)),
+        Ui.text(challenge_prompt_text(model)),
+        Ui.text(challenge_choices_text(model)),
+        Ui.text("[Challenge] [Hint] [Next] [Help]"),
+        Ui.form("challenge_controls", [
+            Ui.button("challenge", "Challenge"),
+            Ui.button("hint", "Hint"),
+            Ui.button("next", "Next"),
+            Ui.button("help", "Help"),
+        ]),
+    ])
+
     body = match bp {
         SM => Ui.section("Jira Compact", [board_panel, sidebar_node])
         _ => Ui.split("h", [22, 78], [sidebar_node, board_panel])
@@ -411,8 +807,14 @@ layout = |model, width, _height| {
     )
     doc = Ui.doc(
         "Jira Tracker",
-        Ui.document([Ui.page("Jira Tracker", [body, status])]),
-        [Ui.action("create", "create_issue", "Create Issue")],
+        Ui.document([Ui.page("Jira Tracker", [body, challenge_panel, status])]),
+        [
+            Ui.action("create", "create_issue", "Create Issue"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("help", "help", "Help"),
+        ],
     )
     Ui.render_json(doc)
 }
@@ -444,7 +846,14 @@ snapshot = |model| {
     issues_j = Str.join_with(List.map(model.issues, encode_issue), ",")
     hard_j = Str.join_with(List.map(model.dag_edges, encode_edge), ",")
     soft_j = Str.join_with(List.map(model.soft_links, encode_edge), ",")
-    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}}"
+    # Additive only: an idle challenge adds nothing, so the idle snapshot is
+    # byte-identical to the legacy JIR1 format and old snapshots restore idle.
+    challenge_j = if model.ch_state == "idle" {
+        ""
+    } else {
+        ",\"challenge\":{\"state\":${Line.json_quote(model.ch_state)},\"level\":${U64.to_str(model.ch_level)},\"round\":${U64.to_str(model.ch_round)},\"score\":${I64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"streak\":${U64.to_str(model.ch_streak)},\"best\":${U64.to_str(model.ch_best)},\"hints\":${U64.to_str(model.ch_hints)},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }}}"
+    }
+    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}}"
 }
 
 restore : Str -> Model
@@ -465,7 +874,13 @@ restore = |text| match RocJson.decode(text) {
             })
             hard = List.map(RocJson.get_array_or(doc, "dag_edges", []), decode_edge)
             soft = List.map(RocJson.get_array_or(doc, "soft_links", []), decode_edge)
-            {
+            # Legacy snapshots have no "challenge" field: restore idle.
+            ch = RocJson.get_or_null(doc, "challenge")
+            ch_state_raw = RocJson.get_string_or(ch, "state", "")
+            ch_active = ch_state_raw == "playing" or ch_state_raw == "round_won" or ch_state_raw == "won" or ch_state_raw == "lost"
+            ch_round_raw = u64_field(ch, "round")
+            ch_lives_raw = u64_field(ch, "lives")
+            base = {
                 issues: issues,
                 dag_edges: hard,
                 soft_links: soft,
@@ -475,6 +890,20 @@ restore = |text| match RocJson.decode(text) {
                 stdio_issues: [],
                 stdio_edges: [],
                 stdio_reply: "READY jira",
+                ch_state: if ch_active { ch_state_raw } else { "idle" },
+                ch_level: if !ch_active or u64_field(ch, "level") == 0 { 1 } else { u64_field(ch, "level") },
+                ch_round: if !ch_active { 0 } else if ch_round_raw == 0 { 1 } else if ch_round_raw > 5.U64 { 5 } else { ch_round_raw },
+                ch_score: if ch_active { i64_field(ch, "score") } else { 0 },
+                ch_lives: if !ch_active { 3 } else if ch_lives_raw > 3.U64 { 3 } else { ch_lives_raw },
+                ch_streak: if ch_active { u64_field(ch, "streak") } else { 0 },
+                ch_best: if ch_active { u64_field(ch, "best") } else { 0 },
+                ch_hints: if ch_active { u64_field(ch, "hints") } else { 0 },
+                ch_hint_used: ch_active and u64_field(ch, "hint_used") == 1.U64,
+            }
+            if ch_active {
+                { ..base, stdio_reply: challenge_reply(base, "RESTORED") }
+            } else {
+                base
             }
         }
 }
@@ -497,6 +926,7 @@ decode_edge = |val| match RocJson.as_array(val) {
 
 # --- Shared helpers --------------------------------------------------------
 
+
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
@@ -514,6 +944,15 @@ as_u64 = |val| match RocJson.as_number(val) {
 
 u64_field : RocJson, Str -> U64
 u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
+
+i64_field : RocJson, Str -> I64
+i64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
+    Ok(s) => match I64.from_str(s) {
+        Ok(n) => n
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
@@ -603,4 +1042,130 @@ expect {
     and stdio_view(line_replay) == "ERR: issue_already_exists"
     and line_replay.stdio_issues == [{ key: "ISS-1", status: "review" }]
     and line_replay.audit_count == line_moved.audit_count
+}
+
+# Challenge: win all five rounds (answers 3, 1, 2, 1, 2), then `next` starts
+# the harder level 2 and `quit` exits back to idle.
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "answer 1")
+    g4 = stdio_update(g3, "next")
+    g5 = stdio_update(g4, "2")
+    g6 = stdio_update(g5, "next")
+    g7 = stdio_update(g6, "answer 1")
+    g8 = stdio_update(g7, "next")
+    g9 = stdio_update(g8, "2")
+    ng = stdio_update(g9, "next")
+    out = stdio_update(ng, "quit")
+    g0.ch_state == "playing" and g0.ch_round == 1.U64 and g0.ch_lives == 3.U64
+    and Str.contains(stdio_view(g0), "Goal: clear 5 triage rounds")
+    and Str.contains(stdio_view(g0), "[Challenge] [Hint] [Next] [Help]")
+    and g1.ch_state == "round_won" and g1.ch_score == 100.I64
+    and g9.ch_state == "won" and g9.ch_score == 1250.I64
+    and g9.ch_lives == 3.U64 and g9.ch_streak == 5.U64 and g9.ch_best == 5.U64
+    and Str.contains(stdio_view(g9), "WIN grade=S")
+    and Str.contains(view(g9), "Score: 1250")
+    and Str.contains(view(g9), "[Challenge] [Hint] [Next] [Help]")
+    and ng.ch_state == "playing" and ng.ch_level == 2.U64 and ng.ch_round == 1.U64
+    and ng.ch_score == 0.I64 and ng.ch_lives == 3.U64
+    and Str.contains(stdio_view(ng), "ISS-102")
+    and out.ch_state == "idle" and Str.contains(stdio_view(out), "CHALLENGE_EXIT")
+    and g9.audit_count == 0.U64
+}
+
+# Challenge: lose all 3 lives on round 1 (correct is 3), DANGER on the last
+# life, then `next` retries the same level and `lab` exits.
+expect {
+    g0 = stdio_update(stdio_init(0), "play")
+    g1 = stdio_update(g0, "answer 1")
+    g2 = stdio_update(g1, "2")
+    g3 = stdio_update(g2, "answer 4")
+    retry = stdio_update(g3, "next")
+    out = stdio_update(retry, "lab")
+    g1.ch_lives == 2.U64 and g1.ch_state == "playing" and g1.ch_streak == 0.U64
+    and g2.ch_lives == 1.U64 and Str.contains(stdio_view(g2), "DANGER: last life!")
+    and Str.contains(view(g2), "DANGER: last life!")
+    and g3.ch_state == "lost" and g3.ch_lives == 0.U64 and g3.ch_score == 0.I64
+    and Str.contains(stdio_view(g3), "LOSE grade=F")
+    and retry.ch_state == "playing" and retry.ch_level == 1.U64
+    and retry.ch_round == 1.U64 and retry.ch_lives == 3.U64
+    and out.ch_state == "idle" and Str.contains(stdio_view(out), "CHALLENGE_EXIT")
+}
+
+# Challenge: hint costs 30 once per round, invalid answers and early `next`
+# cost no life, a cleared round cannot be scored twice, `next` advances.
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    h1 = stdio_update(g0, "hint")
+    h2 = stdio_update(h1, "hint")
+    bad1 = stdio_update(h2, "answer 9")
+    bad2 = stdio_update(bad1, "answer x")
+    early = stdio_update(bad2, "next")
+    won_round = stdio_update(early, "3")
+    again = stdio_update(won_round, "3")
+    round2 = stdio_update(again, "next")
+    help_text = stdio_update(round2, "help")
+    h1.ch_score < 0.I64 and h1.ch_hints == 1.U64 and h1.ch_hint_used == Bool.True
+    and Str.contains(stdio_view(h1), "HINT (-30):")
+    and h2.ch_score == h1.ch_score and h2.ch_hints == 1.U64
+    and bad1.ch_lives == 3.U64 and bad2.ch_lives == 3.U64 and bad2.ch_state == "playing"
+    and early.ch_round == 1.U64 and early.ch_state == "playing"
+    and won_round.ch_state == "round_won" and won_round.ch_score == 70.I64
+    and again.ch_score == 70.I64 and again.ch_state == "round_won"
+    and round2.ch_state == "playing" and round2.ch_round == 2.U64
+    and round2.ch_hint_used == Bool.False
+    and Str.contains(view(round2), "Round: 2/5")
+    and Str.contains(stdio_view(help_text), "CHALLENGE COMMANDS:")
+}
+
+# Challenge snapshot round-trip mid-round, plus legacy/idle snapshot parity.
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    snap = snapshot(g3)
+    restored = restore(snap)
+    answered = stdio_update(restored, "answer 1")
+    legacy = restore("{\"v\":\"JIR1\",\"issues\":[],\"dag_edges\":[],\"soft_links\":[],\"audit_count\":7,\"outcome\":\"created\",\"sprint_filter\":\"\"}")
+    Str.contains(snap, "\"challenge\":{")
+    and restored.ch_state == "playing" and restored.ch_round == 2.U64
+    and restored.ch_score == 70.I64 and restored.ch_hints == 1.U64
+    and restored.ch_hint_used == Bool.True and restored.ch_lives == 3.U64
+    and Str.contains(stdio_view(restored), "RESTORED")
+    and Str.contains(stdio_view(restored), "Round: 2/5")
+    and answered.ch_state == "round_won" and answered.ch_score == 245.I64
+    and legacy.ch_state == "idle" and legacy.audit_count == 7.U64
+    and legacy.stdio_reply == "READY jira"
+    and snapshot(init(0)) == "{\"v\":\"JIR1\",\"issues\":[],\"dag_edges\":[],\"soft_links\":[],\"audit_count\":0,\"outcome\":\"init\",\"sprint_filter\":\"\"}"
+}
+
+# Idle behaviour is preserved, and the world/JSON + plain-text host paths
+# drive the same challenge; tracker commands still work during a challenge.
+expect {
+    idle_help = stdio_update(stdio_init(0), "help")
+    idle_quit = stdio_update(stdio_init(0), "quit")
+    idle_bare = stdio_update(stdio_init(0), "1")
+    w0 = update(init(0), 1, "{\"kind\":\"Challenge\"}")
+    w1 = update(w0, 1, "{\"kind\":\"Answer\",\"answer\":3}")
+    w2 = update(w1, 1, "next")
+    w3 = update(w2, 1, "{\"kind\":\"Command\",\"text\":\"hint\"}")
+    c1 = stdio_update(stdio_init(0), "challenge")
+    c2 = stdio_update(c1, "create ISS-9")
+    c3 = stdio_update(c2, "board")
+    stdio_view(idle_help) == "COMMANDS: create <key> | move <key> <status> | link <from> <type> <to> | board | quit"
+    and stdio_view(idle_quit) == "BYE"
+    and stdio_view(idle_bare) == "ERR: unknown_command"
+    and !(Str.contains(records(init(0)), "challenge"))
+    and Str.contains(view(init(0)), "Goal: clear 5 triage rounds")
+    and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and w0.ch_state == "playing" and w0.outcome == "challenge-playing"
+    and w1.ch_state == "round_won" and w1.ch_score == 100.I64
+    and w2.ch_state == "playing" and w2.ch_round == 2.U64
+    and w3.ch_hints == 1.U64 and w3.ch_score == 70.I64
+    and stdio_view(c2) == "CREATED ISS-9 status=backlog"
+    and stdio_view(c3) == "BOARD issues=1 edges=0"
+    and c3.audit_count == 1.U64 and c3.ch_state == "playing"
 }

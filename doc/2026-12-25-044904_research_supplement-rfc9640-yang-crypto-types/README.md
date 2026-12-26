@@ -3,7 +3,7 @@
 - **Batch**: `21513-b663` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E877-E879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9640, *YANG Data Types and Groupings for Cryptography* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9640/
+- **Primary Source**: IETF RFC 9640, _YANG Data Types and Groupings for Cryptography_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9640/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

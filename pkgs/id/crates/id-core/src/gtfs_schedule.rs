@@ -565,7 +565,7 @@ fn parse_csv_table(
         Ok(())
     };
     let finish_row = |row: &mut Vec<String>, rows: &mut Vec<Vec<String>>| {
-        if !rows.is_empty() && rows.len() - 1 >= max_rows {
+        if !rows.is_empty() && rows.len() > max_rows {
             return Err(GtfsParseError::TooManyRows {
                 table: table.to_owned(),
                 max_rows,

@@ -5,8 +5,10 @@ A script that mktemp-creates a worktree must install a cleanup trap
 before creation, remove it on every exit path, and never leak
 multi-GB trees. Pure policy core over script facts.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class Script:
@@ -16,6 +18,7 @@ class Script:
     removes_worktree_and_dir: bool
     prune_after_remove: bool
     leaked_bytes: int
+
 
 def evaluate(s: Script) -> list[str]:
     f = []
@@ -33,10 +36,12 @@ def evaluate(s: Script) -> list[str]:
         f.append("leaked-worktree-bytes-present")
     return f
 
+
 def _self_check() -> None:
     assert evaluate(Script(True, True, True, True, True, 0)) == []
-    assert evaluate(Script(True, False, False, False, False, 4*1024**3))
+    assert evaluate(Script(True, False, False, False, False, 4 * 1024**3))
     print("sync_worktree_cleanup_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

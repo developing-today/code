@@ -54,9 +54,9 @@ Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post
 3. [IETF Hybrid Key Exchange in TLS 1.3: ECDHE-MLKEM](https://datatracker.ietf.org/doc/html/draft-ietf-tls-ecdhe-mlkem)
 4. [rustls/rustls Repository](https://github.com/rustls/rustls)
 5. [ml-kem Crate Documentation](https://docs.rs/ml-kem/latest/ml_kem/)
-Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post-quantum KEM shared secret (ML-KEM-768) so the session remains secure as long as *either* primitive holds (see [IETF TLS ECDHE-MLKEM Draft](https://datatracker.ietf.org/doc/html/draft-ietf-tls-ecdhe-mlkem) and [rustls/rustls Repository](https://github.com/rustls/rustls)).
-| Primitive | Public Key | Ciphertext / Sig | HNDL Urgency | Migration Strategy in ID |
-| --- | --- | --- | --- | --- |
-| X25519 / Ed25519 | 32 B | 32 B / 64 B | Vulnerable to future CRQC | Classical baseline |
-| `X25519MLKEM768` (Hybrid KEM) | 1,216 B | 1,120 B | High (adopt early) | Default transport & MLS KEM via `rustls` / PQ ciphersuite |
-| ML-DSA-65 (FIPS 204) | 1,952 B | 3,309 B | Lower (no retroactive forgery) | Crypto-agile algorithm IDs + Merkle-batched roots |
+   Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post-quantum KEM shared secret (ML-KEM-768) so the session remains secure as long as _either_ primitive holds (see [IETF TLS ECDHE-MLKEM Draft](https://datatracker.ietf.org/doc/html/draft-ietf-tls-ecdhe-mlkem) and [rustls/rustls Repository](https://github.com/rustls/rustls)).
+   | Primitive | Public Key | Ciphertext / Sig | HNDL Urgency | Migration Strategy in ID |
+   | --- | --- | --- | --- | --- |
+   | X25519 / Ed25519 | 32 B | 32 B / 64 B | Vulnerable to future CRQC | Classical baseline |
+   | `X25519MLKEM768` (Hybrid KEM) | 1,216 B | 1,120 B | High (adopt early) | Default transport & MLS KEM via `rustls` / PQ ciphersuite |
+   | ML-DSA-65 (FIPS 204) | 1,952 B | 3,309 B | Lower (no retroactive forgery) | Crypto-agile algorithm IDs + Merkle-batched roots |

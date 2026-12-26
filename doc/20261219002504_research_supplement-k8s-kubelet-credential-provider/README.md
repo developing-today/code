@@ -42,12 +42,13 @@ When `ServiceAccountNodeAudienceRestriction` is enabled, the `system:nodes` grou
 1. **Prefer `cacheType: Token` when credentials encode pod-scoped claims** to avoid leaking pull credentials across pods sharing a ServiceAccount, reserving `ServiceAccount` for SA-scoped registry grants.
 2. **Treat `AuthConfig` as username/password pairs** (empty username or password is valid for token-only registries) and return `auth: null` when a plugin cannot authenticate a matched image.
 3. **Keep `matchImages` patterns tightly scoped** with explicit domain segment counts so unrelated registries do not trigger unnecessary exec-plugin forks on every image pull.
-  - Kubernetes Documentation, *Configure a kubelet image credential provider* (Stable since v1.26), https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/
-  - Kubernetes API Reference, *Kubelet Configuration (v1)* (`CredentialProviderConfig`), https://kubernetes.io/docs/reference/config-api/kubelet-config.v1/
-  - Kubernetes API Reference, *Kubelet CredentialProvider (v1)* (`CredentialProviderRequest` / `CredentialProviderResponse`), https://kubernetes.io/docs/reference/config-api/kubelet-credentialprovider.v1/
-| Field | API Object | Behavior |
-| --- | --- | --- |
-| `defaultCacheDuration` | `CredentialProviderConfig` | Fallback in-memory TTL if plugin omits `cacheDuration`. |
-| `cacheDuration` | `CredentialProviderResponse` | Per-response TTL; `null` uses `defaultCacheDuration`; `0` disables caching. |
-| `cacheKeyType` | `CredentialProviderResponse` | Required: `Image`, `Registry`, or `Global`; invalid values cause kubelet to discard the response. |
-| `tokenAttributes` | `CredentialProviderConfig` | Opts into projected pod ServiceAccount tokens (`KubeletServiceAccountTokenForCredentialProviders`, v1.33+): configures non-empty `serviceAccountTokenAudience`, `cacheType` (`Token` for per-token isolation or `ServiceAccount` for shared SA caching), and `requireServiceAccount`. |
+
+- Kubernetes Documentation, _Configure a kubelet image credential provider_ (Stable since v1.26), https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/
+- Kubernetes API Reference, _Kubelet Configuration (v1)_ (`CredentialProviderConfig`), https://kubernetes.io/docs/reference/config-api/kubelet-config.v1/
+- Kubernetes API Reference, _Kubelet CredentialProvider (v1)_ (`CredentialProviderRequest` / `CredentialProviderResponse`), https://kubernetes.io/docs/reference/config-api/kubelet-credentialprovider.v1/
+  | Field | API Object | Behavior |
+  | --- | --- | --- |
+  | `defaultCacheDuration` | `CredentialProviderConfig` | Fallback in-memory TTL if plugin omits `cacheDuration`. |
+  | `cacheDuration` | `CredentialProviderResponse` | Per-response TTL; `null` uses `defaultCacheDuration`; `0` disables caching. |
+  | `cacheKeyType` | `CredentialProviderResponse` | Required: `Image`, `Registry`, or `Global`; invalid values cause kubelet to discard the response. |
+  | `tokenAttributes` | `CredentialProviderConfig` | Opts into projected pod ServiceAccount tokens (`KubeletServiceAccountTokenForCredentialProviders`, v1.33+): configures non-empty `serviceAccountTokenAudience`, `cacheType` (`Token` for per-token isolation or `ServiceAccount` for shared SA caching), and `requireServiceAccount`. |

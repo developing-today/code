@@ -33,4 +33,5 @@ When consuming untrusted `application/yaml` over HTTP or webhooks:
 1. **Disable arbitrary object instantiation**: Always use safe-loading modes (YAML Core/JSON schema) that reject language-specific constructor tags.
 2. **Bound alias expansion**: Guard against "billion laughs" exponential entity expansion via YAML anchors (`&`) and aliases (`*`) by capping alias depth, total node count, and maximum nesting depth.
 3. **Handle multi-document streams explicitly**: Reject or explicitly iterate `---`-delimited multi-document streams when an endpoint expects a single configuration object.
-  - IETF RFC 9512 (February 2024), *YAML Media Type* (`https://www.rfc-editor.org/info/rfc9512/`)
+
+- IETF RFC 9512 (February 2024), _YAML Media Type_ (`https://www.rfc-editor.org/info/rfc9512/`)

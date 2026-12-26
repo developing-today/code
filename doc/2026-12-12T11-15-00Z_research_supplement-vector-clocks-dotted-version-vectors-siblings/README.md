@@ -57,8 +57,8 @@ Primary references:
 3. **Avoid Aggressive Clock Truncation**: If actor sets change, retire actors
    via explicit membership/anti-entropy compaction rather than dropping old
    entries arbitrarily.
-| Mechanism | Structure & Comparison | Key Property / Limitation |
-| --- | --- | --- |
-| **Vector Clock** | Map of `(process_id -> counter)`; `A < B` iff `A[i] <= B[i]` for all `i` and strictly less for at least one `j` | Captures exact causality without synchronized wall clocks; incomparable vectors (`!(A <= B)` and `!(B <= A)`) prove concurrency |
-| **Version Vector** | Same partial-order lattice attached to data replicas rather than arbitrary computation events | Grows linearly with every writer ID; using client IDs causes unbounded metadata growth |
-| **Clock Pruning / Truncation** | Dropping oldest `(actor, counter)` pairs beyond a threshold (as in original Dynamo) | Breaks exact ancestry checks and can resurrect deleted/superseded values during reconciliation |
+   | Mechanism | Structure & Comparison | Key Property / Limitation |
+   | --- | --- | --- |
+   | **Vector Clock** | Map of `(process_id -> counter)`; `A < B` iff `A[i] <= B[i]` for all `i` and strictly less for at least one `j` | Captures exact causality without synchronized wall clocks; incomparable vectors (`!(A <= B)` and `!(B <= A)`) prove concurrency |
+   | **Version Vector** | Same partial-order lattice attached to data replicas rather than arbitrary computation events | Grows linearly with every writer ID; using client IDs causes unbounded metadata growth |
+   | **Clock Pruning / Truncation** | Dropping oldest `(actor, counter)` pairs beyond a threshold (as in original Dynamo) | Breaks exact ancestry checks and can resurrect deleted/superseded values during reconciliation |

@@ -46,7 +46,7 @@ This supplement synthesizes Prometheus TSDB on-disk architecture, compaction hea
 - [Configuration -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
 - [Command-Line Flags -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/command-line/prometheus/)
 - [promtool -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/command-line/promtool/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Abrupt loss of days of history on minor size overshoot | Huge compacted or backfilled block triggers whole-block eviction when size limit is crossed | Keep backfill blocks small and monitor TSDB block sizes with `promtool tsdb list` / `promtool tsdb analyze` |
-| Corrupt backup restore from live `data/` snapshot | Copying `wal/`, `chunks_head/`, and `wbl/` mid-write without atomic snapshot | Use the Prometheus HTTP snapshot API or exclude `wal/`, `chunks_head/`, and `wbl/` when taking non-atomic backups |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Abrupt loss of days of history on minor size overshoot | Huge compacted or backfilled block triggers whole-block eviction when size limit is crossed | Keep backfill blocks small and monitor TSDB block sizes with `promtool tsdb list` / `promtool tsdb analyze` |
+  | Corrupt backup restore from live `data/` snapshot | Copying `wal/`, `chunks_head/`, and `wbl/` mid-write without atomic snapshot | Use the Prometheus HTTP snapshot API or exclude `wal/`, `chunks_head/`, and `wbl/` when taking non-atomic backups |

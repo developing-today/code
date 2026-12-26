@@ -319,6 +319,10 @@ class TestLaunchStep(unittest.TestCase):
         self.assertEqual(skips, [])
         send_prompt.assert_called_once()
         self.assertEqual(send_prompt.call_args.args[0], "ses_resume")
+        prompt = send_prompt.call_args.args[1]
+        self.assertIn("verify the PR's merged state with Fleet GitHub", prompt)
+        self.assertIn("Do not complete a task while its PR is open or unmerged", prompt)
+        self.assertIn("park the task with the PR URL as the resume point", prompt)
         self.assertEqual(launched[0]["session_id"], "ses_resume")
         self.assertEqual(launched[0]["requested_session_id"], "ses_resume")
         self.assertEqual(len(binds), 1)

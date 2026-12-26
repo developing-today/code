@@ -29,7 +29,7 @@ Historical compiler benchmarks during the rollout of multi-CGU release builds (`
 
 - **Library authors**: Apply `#[inline]` selectively to small, public, non-generic functions (generic functions are already instantiated in downstream crates); avoid `#[inline]` on large bodies to prevent CGU duplication bloat.
 - **Release tuning**: Prefer `-C codegen-units=1` or `-C lto=thin` for production release profiles rather than relying on unstable `-Z inline-in-all-cgus` overrides, reserving `-Z inline-in-all-cgus=no` for compiler/CGU-bloat profiling and benchmarking.
-  - Rust Compiler Tracking Issue #45320, *Enable multiple CGUs in release mode by default* -- https://github.com/rust-lang/rust/issues/45320
-  - Rust Internals, *ThinLTO and `-Z inline-in-all-cgus=no` benchmarking* -- https://internals.rust-lang.org/t/help-test-out-thinlto/6017
-  - Rust Standard Library Developers Guide, *When to `#[inline]`* -- https://std-dev-guide.rust-lang.org/policy/inline.html
-  - Nicholas Nethercote, *Back-end parallelism in the Rust compiler* -- https://nnethercote.github.io/2023/07/11/back-end-parallelism-in-the-rust-compiler.html
+  - Rust Compiler Tracking Issue #45320, _Enable multiple CGUs in release mode by default_ -- https://github.com/rust-lang/rust/issues/45320
+  - Rust Internals, _ThinLTO and `-Z inline-in-all-cgus=no` benchmarking_ -- https://internals.rust-lang.org/t/help-test-out-thinlto/6017
+  - Rust Standard Library Developers Guide, _When to `#[inline]`_ -- https://std-dev-guide.rust-lang.org/policy/inline.html
+  - Nicholas Nethercote, _Back-end parallelism in the Rust compiler_ -- https://nnethercote.github.io/2023/07/11/back-end-parallelism-in-the-rust-compiler.html

@@ -299,7 +299,7 @@ impl Relations {
             .unwrap_or_default()
     }
     fn term(&self, key: &[u8]) -> Term {
-        self.terms.get(key).cloned().unwrap_or(Term::Typed {
+        self.terms.get(key).cloned().unwrap_or_else(|| Term::Typed {
             type_tag: 0,
             bytes: key.to_vec(),
         })
@@ -413,14 +413,15 @@ type Bindings = BTreeMap<String, Vec<u8>>;
 fn unify(arg: &Arg, value: &[u8], bindings: &mut Bindings, terms: &Relations) -> bool {
     match arg {
         Arg::Const(term) => bytes(term) == value,
-        Arg::Var(var) => match bindings.get(var.name()) {
-            Some(bound) => bound == value,
-            None => {
+        Arg::Var(var) => {
+            if let Some(bound) = bindings.get(var.name()) {
+                bound == value
+            } else {
                 bindings.insert(var.name().to_owned(), value.to_vec());
                 let _ = terms;
                 true
             }
-        },
+        }
     }
 }
 
@@ -811,13 +812,14 @@ pub fn compile(program: &Program) -> Result<CompiledProgram, DatalogError> {
 fn unify_compiled(arg: &CompiledArg, value: &[u8], b: &mut Bindings) -> bool {
     match arg {
         CompiledArg::Const { bytes, .. } => bytes.as_slice() == value,
-        CompiledArg::Var(v) => match b.get(v.name()) {
-            Some(ex) => ex == value,
-            None => {
+        CompiledArg::Var(v) => {
+            if let Some(ex) = b.get(v.name()) {
+                ex == value
+            } else {
                 b.insert(v.name().to_owned(), value.to_vec());
                 true
             }
-        },
+        }
     }
 }
 

@@ -52,15 +52,17 @@ In an interactive editor and knowledge workspace like `pkgs/id`, undo/redo is th
 3. CodeMirror 6 Reference Manual, _History (`@codemirror/commands`)_: https://codemirror.net/docs/ref/#commands.history
 4. ProseMirror Reference Manual, _`prosemirror-history`_: https://prosemirror.net/docs/ref/#history
 5. Rust `undo` Crate Documentation: https://docs.rs/undo/latest/undo/
-- **ProseMirror `prosemirror-history`**: Separates *local* user steps from *remote* peer steps. When a remote transaction arrives, ProseMirror rebases (maps) the local undo stack's inverse steps through the remote position mapping so pressing `Ctrl+Z` undoes *only the local user's last action* without clobbering a collaborator's concurrent edits ([ProseMirror History Reference](https://prosemirror.net/docs/ref/#history)).
-- **CRDT Alignment**: In a CRDT-backed editor (such as Automerge/Yjs/ProseMirror collab), undo is a *forward compensating operation* rather than a raw snapshot rollback, preserving monotonic causality across synced peers.
-| Model | Preserves Branched Redo | Collaborative-Safe | Session Persistence | UX Complexity |
-| :--- | :--- | :--- | :--- | :--- |
-| Simple linear stack | No (truncated on edit) | No | Optional | Lowest |
-| Emacs undo-as-entry | Yes (linearized) | Single-user | Optional | Medium (surprising to novices) |
-| Vim undo tree | Yes (explicit tree) | Single-user | Built-in (`undofile`) | High (needs tree/time UI) |
-| CodeMirror 6 / ProseMirror | Linear default + rebase | Yes (step rebasing) | External | Low (familiar `Ctrl+Z`) |
-1. GNU Emacs Lisp Reference Manual, *Undo*: https://www.gnu.org/software/emacs/manual/html_node/elisp/Undo.html
-2. Vim Documentation, *Undo and Redo (`undo.txt`)*: https://vimhelp.org/undo.txt.html
-3. CodeMirror 6 Reference Manual, *History (`@codemirror/commands`)*: https://codemirror.net/docs/ref/#commands.history
-4. ProseMirror Reference Manual, *`prosemirror-history`*: https://prosemirror.net/docs/ref/#history
+
+- **ProseMirror `prosemirror-history`**: Separates _local_ user steps from _remote_ peer steps. When a remote transaction arrives, ProseMirror rebases (maps) the local undo stack's inverse steps through the remote position mapping so pressing `Ctrl+Z` undoes _only the local user's last action_ without clobbering a collaborator's concurrent edits ([ProseMirror History Reference](https://prosemirror.net/docs/ref/#history)).
+- **CRDT Alignment**: In a CRDT-backed editor (such as Automerge/Yjs/ProseMirror collab), undo is a _forward compensating operation_ rather than a raw snapshot rollback, preserving monotonic causality across synced peers.
+  | Model | Preserves Branched Redo | Collaborative-Safe | Session Persistence | UX Complexity |
+  | :--- | :--- | :--- | :--- | :--- |
+  | Simple linear stack | No (truncated on edit) | No | Optional | Lowest |
+  | Emacs undo-as-entry | Yes (linearized) | Single-user | Optional | Medium (surprising to novices) |
+  | Vim undo tree | Yes (explicit tree) | Single-user | Built-in (`undofile`) | High (needs tree/time UI) |
+  | CodeMirror 6 / ProseMirror | Linear default + rebase | Yes (step rebasing) | External | Low (familiar `Ctrl+Z`) |
+
+1. GNU Emacs Lisp Reference Manual, _Undo_: https://www.gnu.org/software/emacs/manual/html_node/elisp/Undo.html
+2. Vim Documentation, _Undo and Redo (`undo.txt`)_: https://vimhelp.org/undo.txt.html
+3. CodeMirror 6 Reference Manual, _History (`@codemirror/commands`)_: https://codemirror.net/docs/ref/#commands.history
+4. ProseMirror Reference Manual, _`prosemirror-history`_: https://prosemirror.net/docs/ref/#history

@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Panel
 import graph.Graph
 import lib.RocJson
@@ -17,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -160,14 +161,11 @@ trim_bytes = |bs| {
     if e <= s { [] } else { List.sublist(bs, { start: s, len: e - s }) }
 }
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 13 or b == 10
-
 trim_left_idx : List(U8), U64, U64 -> U64
 trim_left_idx = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         trim_left_idx(bs, i + 1, n)
     } else {
         i
@@ -178,7 +176,7 @@ trim_right_idx : List(U8), U64, U64 -> U64
 trim_right_idx = |bs, s, e| {
     if e <= s {
         s
-    } else if is_space(List.get(bs, e - 1) ?? 0) {
+    } else if RocText.is_space(List.get(bs, e - 1) ?? 0) {
         trim_right_idx(bs, s, e - 1)
     } else {
         e
@@ -206,7 +204,7 @@ scan_non_space : List(U8), U64, U64 -> U64
 scan_non_space = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         i
     } else {
         scan_non_space(bs, i + 1, n)
@@ -543,7 +541,7 @@ check_userinfo_pass = |bs, i, n, saw_colon, pass_len| {
 
 is_high_entropy_secret : List(U8), U64 -> Bool
 is_high_entropy_secret = |bs, n| {
-    if n < 20 or contains_sub(bs, Str.to_utf8("://")) or List.any(bs, is_space) or (List.get(bs, 0) ?? 0) == 47 {
+    if n < 20 or contains_sub(bs, Str.to_utf8("://")) or List.any(bs, RocText.is_space) or (List.get(bs, 0) ?? 0) == 47 {
         Bool.False
     } else {
         stats = List.fold(bs, { mask: 0.U8, uniq: [] }, |acc, b| {
@@ -1002,7 +1000,7 @@ cmd_template = |model, doc| {
 format_env_val : Str -> Str
 format_env_val = |val| {
     info = bytes_of(val)
-    needs_quote = List.any(info.bytes, |b| is_space(b) or b == 35 or b == 34)
+    needs_quote = List.any(info.bytes, |b| RocText.is_space(b) or b == 35 or b == 34)
     if !needs_quote {
         info.text
     } else {
@@ -1859,7 +1857,7 @@ challenge_adjust : Model, U64, Bool -> Model
 challenge_adjust = |m, step, up| if m.game_status != 1 {
     { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge." }
 } else {
-    pick = if up { m.game_pick + step } else if m.game_pick > step { m.game_pick - step } else { 1 }
+    pick = if up { if m.game_pick + step > 1000000 { 1000000 } else { m.game_pick + step } } else if m.game_pick > step { m.game_pick - step } else { 1 }
     challenge_finish({ ..m, game_pick: pick, ok: Bool.True, message: "Pick: ${pick.to_str()}. Type guess to commit it, or + / - to move it." })
 }
 
@@ -1884,7 +1882,7 @@ challenge_guess = |m, guess| {
         direction = if guess < answer { "too low" } else { "too high" }
         if m.game_tries > 1 {
             tries = m.game_tries - 1
-            challenge_finish({ ..m, game_tries: tries, game_pick: guess, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." })
+            challenge_finish({ ..m, game_tries: tries, game_pick: if guess >= 1 and guess <= 1000000 { guess } else { m.game_pick }, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." })
         } else if m.game_lives > 1 {
             lives = m.game_lives - 1
             challenge_finish({ ..m, game_lives: lives, game_tries: 3, game_streak: 0, game_pick: 1, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed, the answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round again: ${challenge_prompt(m.game_level)}" })
@@ -1982,4 +1980,9 @@ challenge_apply_state = |m, text| {
     } else {
         m
     }
+}
+
+expect {
+    played = challenge_play(init(0), ["play", "guess 0", "guess 999999999"])
+    snapshot(restore(snapshot(played))) == snapshot(played)
 }

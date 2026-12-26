@@ -17,28 +17,31 @@ Collaborative editing and local-first state synchronization rely on two classica
 
 ## Core Trade-Off Matrix
 
-| Dimension | Server-Serialized OT (e.g., ProseMirror Collab) | Pure CRDTs (Yjs, Automerge, Loro) | Hybrid Event-Graph Replay (Eg-walker) |
-| :--- | :--- | :--- | :--- |
-| **Authority / Topology** | Requires central authority to impose linear step history | Peer-to-peer / multi-master; arbitrary DAGs | Peer-to-peer / arbitrary event DAGs |
-| **Offline & Long Branches** | Rebase/transform cost grows with divergence; server bottleneck | Native offline editing & arbitrary branch merges | Native offline editing & arbitrary branch merges |
-| **Runtime Memory Overhead** | Minimal (plain document + small unconfirmed step queue) | High (persistent per-character IDs & tombstones in RAM/disk) | Near-plain-text in RAM; temporary CRDT state discarded after merge |
-| **Rich-Text Schema Integrity** | Strong—authority validates steps against document schema | Requires careful mark/tree modeling (e.g., Peritext, Fugue, movable trees) | Currently proven for plain text; rich-text/tree extensions emerging |
-| **Garbage Collection & History** | Server compacts old steps freely | Yjs GCs by default (no native branch DAG); Automerge/Loro retain full history | Compact event graph on disk; critical versions bound partial replay |
+| Dimension                        | Server-Serialized OT (e.g., ProseMirror Collab)                | Pure CRDTs (Yjs, Automerge, Loro)                                             | Hybrid Event-Graph Replay (Eg-walker)                               |
+| :------------------------------- | :------------------------------------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| **Authority / Topology**         | Requires central authority to impose linear step history       | Peer-to-peer / multi-master; arbitrary DAGs                                   | Peer-to-peer / arbitrary event DAGs                                 |
+| **Offline & Long Branches**      | Rebase/transform cost grows with divergence; server bottleneck | Native offline editing & arbitrary branch merges                              | Native offline editing & arbitrary branch merges                    |
+| **Runtime Memory Overhead**      | Minimal (plain document + small unconfirmed step queue)        | High (persistent per-character IDs & tombstones in RAM/disk)                  | Near-plain-text in RAM; temporary CRDT state discarded after merge  |
+| **Rich-Text Schema Integrity**   | Strong—authority validates steps against document schema       | Requires careful mark/tree modeling (e.g., Peritext, Fugue, movable trees)    | Currently proven for plain text; rich-text/tree extensions emerging |
+| **Garbage Collection & History** | Server compacts old steps freely                               | Yjs GCs by default (no native branch DAG); Automerge/Loro retain full history | Compact event graph on disk; critical versions bound partial replay |
 
 ## Architectural Decision Criteria
 
 ### When Operational Transform Wins
+
 - A single authoritative server already owns persistence, authentication, and schema validation (e.g., [ProseMirror Collab Steps](../protocols-standards/prosemirror-collab-steps.md)).
 - Clients are mostly online or tolerate short offline queues that rebase cleanly onto a linear server version.
 - Strict structural invariants (nested tables, custom AST nodes, permissions per block) must be enforced atomically before broadcast.
 
 ### When CRDTs Win
+
 - True **local-first** or **peer-to-peer** operation is required where devices edit offline for hours or days and sync over arbitrary meshes without a central coordinator (see [Offline Sync & Revalidation](../crosscutting/offline-sync-revalidation.md)).
 - Multi-device or multi-user branching, conflict-free merging, and deterministic convergence across untrusted relays (including E2EE relays) are first-class requirements.
 - Library selection within the CRDT space hinges on bundle size, history needs, and tree semantics—detailed in [Loro vs. Yjs vs. Automerge (2026)](./loro-yjs-automerge-crdt-comparison-2026.md).
 
 ### When Hybrid Event-Graph Replay (Eg-walker) Matters
-- Traditional CRDTs force every replica to persist and load internal CRDT metadata even during strictly sequential editing. **Eg-walker** (Gentle & Kleppmann, 2024) stores an append-only event DAG alongside a plain document state (rope/piece table) and constructs a temporary CRDT *only* across concurrent intervals between critical versions—combining P2P DAG support with OT-class memory efficiency (see [Event Graph Walker (Eg-walker)](./event-graph-walker-eg-walker-crdt.md)).
+
+- Traditional CRDTs force every replica to persist and load internal CRDT metadata even during strictly sequential editing. **Eg-walker** (Gentle & Kleppmann, 2024) stores an append-only event DAG alongside a plain document state (rope/piece table) and constructs a temporary CRDT _only_ across concurrent intervals between critical versions—combining P2P DAG support with OT-class memory efficiency (see [Event Graph Walker (Eg-walker)](./event-graph-walker-eg-walker-crdt.md)).
 
 ## Integration Notes for `developing-today/code`
 

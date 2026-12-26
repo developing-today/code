@@ -20,7 +20,8 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 | Team takes fewer than its bid | Minus 10 per bid trick                         |
 | Nil seat takes no trick       | Plus 100                                       |
 | Nil seat takes any trick      | Minus 100, and those tricks count as bags      |
-| Every 10 bags                 | Minus 100, and the bag count drops by 10       |
+| Every 10 bags                 | Minus 100 per full ten, bag count drops by 10 each time |
+| Hint (once per turn)          | Minus 5 to the hinting seat's team             |
 
 A team's bid is the sum of its seats' bids other than nil, and only those seats' tricks count toward it.
 
@@ -36,20 +37,28 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 - A seat sees its own hand, its partner's name, and its legal plays on its turn.
 - Other hands appear only as card counts. A spectator sees no hand at all.
-- Records carry counts, bids, tricks won, scores, bags, the open trick, the commitment and the journal, never a card still in a hand. The journal names cards only as they are played and in the reveal after the hand.
-- A restore rebuilds the deal from the seed and hand number, so the deck and the commitment are always the dealer's own, and refuses a snapshot whose hands and trick do not hold each remaining card once.
+- Records carry counts, bids, tricks won, scores, bags, the open trick, the commitment and the journal, never a card still in a hand. The journal names cards only as they are played and in the reveal after the hand. A hint suggestion is redacted from records and from every other viewer's message.
+- A restore rebuilds the deal from the seed and hand number, so the deck and the commitment are always the dealer's own, and refuses (with an explanatory fresh deal) a snapshot whose remaining cards do not belong to the seats they were dealt to, or whose trick order, turn, bid pattern, counts, winner/scores or journal shape is unreachable. Journal reveals must be the exact deal the seed produced for that finished hand, each journal trick line must be exactly the trick played at its position in the match (every card dealt to the seat that played it in that hand, so a finished hand's trick lines stay valid when those cards are held again in a later hand, and the current hands cannot be dressed up as an old trick), no other journal line or stored message may name a card still held (the stored message naming the public card just played must be exactly that play), a stored hint must be exactly the current CPU suggestion, and hand 1 cannot carry positive scores or bags (only hint charges move the score before a hand is scored). Legacy snapshots without the assist/abandon/home keys restore with those at zero/home = viewer; an idle snapshot is byte-identical to the legacy format.
 
 ## Commands
+
+Commands are case-insensitive, with aliases `view`, `b`, `p`, `auto`, `suggest`, `rematch`, `restart`, `?` and `exit`; extra arguments are refused and a refused command changes no game state, not even the step count. The view declares one verbatim `Buttons: [...]` row whose bracketed texts are exact commands valid in the current state: bid choices or legal plays on your turn, `cpu` while waiting (no peek buttons), and `next`/`reset`/`help` when the match is over. `GOAL:`, `SCORE:` and `GRADE:` lines are always shown.
 
 | Command                    | Effect                                                             |
 | -------------------------- | ------------------------------------------------------------------ |
 | `as n\|e\|s\|w\|spectator` | Choose the viewer                                                  |
 | `bid <1-13\|nil>`          | Bid on your turn during the bidding phase                          |
 | `play <card>`              | Play a card on your turn                                           |
+| `cpu`                      | Bid/play the current seat by CPU (assist for your home team; free for the opposing seats) |
+| `hint`                     | Suggest your bid/card on your turn, for -5 points and an assist    |
+| `next`                     | After a finished match, rematch on the next seed; the target rises by 100 if your home team won and eases by 100 (floor 100) if it lost |
+| `reset`                    | Restart the same seed/target/viewer setup                          |
 | `new <seed> [target]`      | Start a new match; the target is 10 to 2000 points, 500 by default |
 | `help`, `quit`             | Show the commands, or end the session                              |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
+
+Invalid commands explain what was wrong and what to do instead, and change nothing. The viewer has a home seat: viewing another seat's hand, even via `spectator`, charges a peek assist to the home team, while returning home or spectating is free; CPU ducking sheds a non-winning card instead of trumping in over a partner or failing its own nil. Dynamic `DANGER` lines flag projected bags near 10, a nil alive or failed, a set or must-win-every-trick contract, and match point; pressure rises from hand 6. A finished match is graded (S/A/B/C/D/F) on margin, hands taken, the winning team's assists, abandoned matches and leftover bags, capped by target tier so a farmed 10-point match cannot grade like a 500-point one. Abandoning a started match with `new`/`reset`, or replaying a known deal with `reset` or by naming its seed again in `new`, counts against the grade; steps, assists, abandons and home carry across matches.
 
 ## Build and test
 
@@ -64,12 +73,14 @@ bash apps/spades/stdio/build.sh
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/spades/app.toml` (`id = "spades"`, `version = "0.1.0"`, `route = "/spades"`)
+- **Manifest:** `pkgs/id/apps/spades/app.toml` (`id = "spades"`, `name = "Spades"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/spades"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spades-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/spades/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (29 `expect` checks via `roc test pkgs/id/apps/spades/core/main.roc`)
 
-Solo play (2026-12-24): `cpu` bids/plays the current seat, so one human
-can play against CPU seats; `hint` suggests your bid/card on your turn;
-`next` starts a new match after this one ends. Button row:
-`[Cpu] [Hint] [Next] [Help]`.
+Solo play: `cpu` bids/plays the current seat, so one human can play
+against CPU seats (opposing cpu is free, home-team cpu and peeks count
+as assists); `hint` suggests your bid/card on your turn for -5 points;
+`next` rematches after this match ends (target escalating on a home
+win, easing on a loss) and `reset` replays the same setup. The declared
+`Buttons: [...]` row always lists exact commands valid now.

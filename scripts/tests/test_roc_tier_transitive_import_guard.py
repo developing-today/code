@@ -11,27 +11,33 @@ class TierTransitiveGuardTest(unittest.TestCase):
         self.assertEqual(validate(_good()), [])
 
     def test_transitive_effectful_reach_flagged(self):
-        rec = _good(); rec["packages"]["roc-rng"]["imports"] = ["id-shell"]
+        rec = _good()
+        rec["packages"]["roc-rng"]["imports"] = ["id-shell"]
         self.assertTrue(validate(rec))
 
     def test_direct_effectful_reach_flagged(self):
-        rec = _good(); rec["packages"]["roc-deck"]["imports"] = ["id-shell"]
+        rec = _good()
+        rec["packages"]["roc-deck"]["imports"] = ["id-shell"]
         self.assertTrue(validate(rec))
 
     def test_unknown_tier_flagged(self):
-        rec = _good(); rec["packages"]["roc-rng"]["tier"] = "spicy"
+        rec = _good()
+        rec["packages"]["roc-rng"]["tier"] = "spicy"
         self.assertTrue(validate(rec))
 
     def test_missing_tier_flagged(self):
-        rec = _good(); rec["packages"]["roc-rng"]["tier"] = None
+        rec = _good()
+        rec["packages"]["roc-rng"]["tier"] = None
         self.assertTrue(validate(rec))
 
     def test_self_import_flagged(self):
-        rec = _good(); rec["packages"]["roc-rng"]["imports"] = ["roc-rng"]
+        rec = _good()
+        rec["packages"]["roc-rng"]["imports"] = ["roc-rng"]
         self.assertTrue(validate(rec))
 
     def test_unrecorded_import_flagged(self):
-        rec = _good(); rec["packages"]["roc-deck"]["imports"] = ["roc-ghost"]
+        rec = _good()
+        rec["packages"]["roc-deck"]["imports"] = ["roc-ghost"]
         self.assertTrue(validate(rec))
 
     def test_empty_packages_flagged(self):

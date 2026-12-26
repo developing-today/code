@@ -47,8 +47,8 @@ This model supports three core topologies:
 
 - [Build a Connector -- OpenTelemetry Documentation](https://opentelemetry.io/docs/collector/extend/custom-component/connector/)
 - [Span Metrics Connector -- OpenTelemetry Collector Contrib](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/spanmetricsconnector/README.md)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| High-cardinality metric explosion from `spanmetrics` | Adding unbounded span attributes (such as `user.id` or raw URL paths) into `dimensions` | Restrict `spanmetrics` dimensions to bounded low-cardinality keys (e.g., `http.route`, `url.scheme`, status code) |
-| Missing `target_info` or broken service correlation in Prometheus | Incoming spans omit `service.name` or `service.instance.id` resource attributes | Enforce `service.name` and `service.instance.id` at SDK instrumentation or via a `resource` processor upstream of `spanmetrics` |
-| Unintended pipeline cycles or fan-out amplification | Wiring a connector as both exporter and receiver of the same pipeline | Keep connector DAGs strictly acyclic and place `memory_limiter` ahead of fan-out connectors |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | High-cardinality metric explosion from `spanmetrics` | Adding unbounded span attributes (such as `user.id` or raw URL paths) into `dimensions` | Restrict `spanmetrics` dimensions to bounded low-cardinality keys (e.g., `http.route`, `url.scheme`, status code) |
+  | Missing `target_info` or broken service correlation in Prometheus | Incoming spans omit `service.name` or `service.instance.id` resource attributes | Enforce `service.name` and `service.instance.id` at SDK instrumentation or via a `resource` processor upstream of `spanmetrics` |
+  | Unintended pipeline cycles or fan-out amplification | Wiring a connector as both exporter and receiver of the same pipeline | Keep connector DAGs strictly acyclic and place `memory_limiter` ahead of fan-out connectors |

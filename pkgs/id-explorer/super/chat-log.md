@@ -15,7 +15,7 @@ Nothing was permanent and there was no log view.
 `chat-log.mjs` adds the archive in the same Durable Object database:
 
 - `chat_log(seq, at, actor, alias, channel, cabinet, room, text,
-  blocked, blocked_by)` — one row per accepted chat message, **never
+blocked, blocked_by)` — one row per accepted chat message, **never
   trimmed**. On first open it backfills whatever chat the events window
   still holds.
 - `chat_mutes(actor, muted_by, at, expires)` — mod mutes.

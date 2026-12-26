@@ -307,14 +307,18 @@ class TestConcurrentDrain(unittest.TestCase):
             seen.append((cursor, high))
             return [
                 [{"value": i}, {"value": "issue_new"}, {"value": "{}"}, {"value": NOW}]
-                for i in [2, 4, 7, 9] if cursor < i <= high
+                for i in [2, 4, 7, 9]
+                if cursor < i <= high
             ][:2]
 
         with patch.object(store, "_rows", side_effect=page):
             rows = list(store.events_between("issue_new", 0, 7))
         self.assertEqual([r["id"] for r in rows], [2, 4, 7])
         self.assertEqual(seen, [(0, 7), (4, 7)])
-        with patch.object(store, "_rows", return_value=[]), self.assertRaises(StoreError):
+        with (
+            patch.object(store, "_rows", return_value=[]),
+            self.assertRaises(StoreError),
+        ):
             list(store.events_between("issue_new", 0, 7))
 
     def test_sql_keeps_new_work_and_prevents_cursor_regression(self):

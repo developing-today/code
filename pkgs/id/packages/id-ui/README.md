@@ -2,9 +2,9 @@
 
 Typed semantic UI value contracts.
 
-`package.roc` exports one module: `EmbedSlot`, depending on `layout` (`../id-layout/package.roc`).
+`package.roc` exports four modules: `EmbedSlot`, `FocusRing`, `Viewport`, and `SplitPane`, depending on `layout` (`../id-layout/package.roc`).
 
-## Module
+## Modules
 
 ### `EmbedSlot` (`EmbedSlot.roc`)
 
@@ -28,6 +28,28 @@ Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed 
   - `with_fallback : Spec, Str -> Spec` — Returns a copy of `spec` with its `fallback` field updated.
   - `with_cap : Spec, Str -> Spec` — Idempotently adds a non-empty capability string to `spec.caps`.
   - `without_cap : Spec, Str -> Spec` — Removes any matching capability string from `spec.caps`.
+  - `is_valid : Spec -> Bool` — Returns `Bool.True` when `spec.app_id` and `spec.slot` are non-empty, and `spec.src` is also non-empty for `Kind.Wasm`.
+
+### `FocusRing` (`FocusRing.roc`)
+
+Pure keyboard, gamepad, and accessibility focus-traversal ring portable across desktop, web, Android, and TUI.
+
+- **Types**: `Item`, `State`.
+- **Functions**: `init`, `len`, `enabled_count`, `current`, `clear_focus`, `is_enabled`, `focus_id`, `next`, `prev`, `set_enabled`.
+
+### `Viewport` (`Viewport.roc`)
+
+Pure cross-platform responsive viewport breakpoints (`600`, `840`, `1200` dp/px) and saturating scroll-window geometry.
+
+- **Types**: `ScrollWindow`, `VisibleRange`.
+- **Functions**: `classify_width`, `columns_for_width`, `gutter_for_width`, `max_scroll`, `clamp_scroll`, `scroll_progress_bps`, `visible_range`, `is_item_visible`.
+
+### `SplitPane` (`SplitPane.roc`)
+
+Pure cross-platform adaptive split-pane and master-detail divider geometry with divider thickness accounting and single-pane collapse on narrow viewports.
+
+- **Types**: `Config`.
+- **Functions**: `layout_mode`, `clamp_primary`, `primary_size`, `secondary_size`, `resize`, `snap_ratio_bps`, `toggle_collapse`.
 
 ## Verification
 

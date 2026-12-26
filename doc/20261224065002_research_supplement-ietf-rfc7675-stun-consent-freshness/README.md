@@ -25,4 +25,4 @@ In WebRTC deployments, untrusted web applications running inside a browser can i
 
 - **Defense Against Browser-Launched Floods**: Bounding unacknowledged media transmission to 30 seconds limits the blast radius of zombie or redirected WebRTC flows.
 - **Per-5-Tuple Granularity**: Because consent is scoped to a single 5-tuple, path migrations or ICE restarts must re-establish consent on the new candidate pair before sending media.
-- **Primary Source**: [IETF RFC 7675](https://www.rfc-editor.org/info/rfc7675/) -- *Session Traversal Utilities for NAT (STUN) Usage for Consent Freshness*, M. Perumal, D. Wing, R. Ravindranath, T. Reddy, M. Thomson (October 2015, Proposed Standard)
+- **Primary Source**: [IETF RFC 7675](https://www.rfc-editor.org/info/rfc7675/) -- _Session Traversal Utilities for NAT (STUN) Usage for Consent Freshness_, M. Perumal, D. Wing, R. Ravindranath, T. Reddy, M. Thomson (October 2015, Proposed Standard)

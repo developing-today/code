@@ -1,12 +1,18 @@
+import lib.RocText
 import lib.RocJson
 
 # Loom Loop is a six-level arcade campaign over strand crossings. Each
 # level hides its target weave: the view never prints it, and the only
-# feedback is how many crossings currently match. Every weave costs one
-# move from the level budget, clearing a level banks points for the
-# moves left over, and running out of moves ends the attempt (retrying
-# keeps the score banked so far). An odd seed flips every target
-# crossing over <-> under, so the same campaign plays mirrored.
+# feedback is how many crossings currently match (with the change from
+# the last weave). Every weave costs one move from the level budget,
+# clearing a level banks points for the moves left over, and running
+# out of moves ends the attempt (retrying keeps the score banked so
+# far). A hint names the first wrong crossing for two moves, and
+# Next (pressed twice to confirm) skips a level for 30 points and no
+# bonus, so a stuck player is never at a dead end; after a win, Next
+# starts the next seed's campaign. An odd seed flips every target
+# crossing over <-> under, so the same campaign plays mirrored, and
+# seed + 1 always flips the parity, so consecutive campaigns mirror.
 
 Model : {
     seed : U64,
@@ -50,8 +56,44 @@ base_targets = ["OUO", "OUUO", "UOOUO", "OUOUU", "UOUOUO", "OOUUOU"]
 champion_notice : Str
 champion_notice = "Champion weaver! Campaign complete."
 
-out_of_moves_notice : Str
-out_of_moves_notice = "Out of moves! Press enter to retry this level."
+stage_names : List(Str)
+stage_names = ["Apprentice", "Journeyman", "Weaver", "Pattern-keeper", "Master", "Grand Loom"]
+
+help_notice : Str
+help_notice = "Help: match the hidden OVER/UNDER pattern; the Correct count is your only clue. [Weave] cycles OPEN>OVER>UNDER>OPEN for 1 move. [Hint] names one wrong crossing for 2 moves. [Next] twice skips a level (-30 pts, no bonus); after a win [Next] starts the next seed. [Retry] restarts the level, [Reset] replays the campaign."
+
+button_row : Str
+button_row = "Buttons: [Hint] [Weave] [Undo] [Retry] [Next] [Help] [Reset]"
+
+# The lost/won notices are derived from saved fields (level, loom,
+# score) so a restored LL2 save shows the same guidance as live play.
+lost_notice : U64, U64, U64 -> Str
+lost_notice = |level, correct, limit|
+    if level >= 6 {
+        "Out of moves! Correct: ${correct.to_str()}/${limit.to_str()}. [Retry] level 6 (banked score kept) or [Next] twice for a new campaign."
+    } else {
+        "Out of moves! Correct: ${correct.to_str()}/${limit.to_str()}. [Retry] this level (banked score kept) or [Next] twice to skip it (-30 pts)."
+    }
+
+won_notice : Model -> Str
+won_notice = |model|
+    "${champion_notice} Score ${model.score.to_str()}. [Next] starts seed ${next_seed(model.seed).to_str()} (mirrored), [Reset]/[Retry] replay seed ${model.seed.to_str()}."
+
+next_seed : U64 -> U64
+next_seed = |seed| (seed + 1) % 100
+
+moves_left_of : Model -> U64
+moves_left_of = |model| if budget(model.level) >= model.moves { budget(model.level) - model.moves } else { 0 }
+
+danger_suffix : U64 -> Str
+danger_suffix = |moves_left|
+    if moves_left == 0 {
+        " !! OUT OF MOVES"
+    } else if moves_left <= 3 {
+        " !! DANGER: ${moves_left.to_str()} moves left"
+    } else {
+        ""
+    }
 
 level_index : U64 -> U64
 level_index = |level| if level == 0 { 0 } else { level - 1 }
@@ -82,13 +124,19 @@ blank_loom = |count| Str.join_with(List.repeat("?", count), "")
 correct_count : U64, U64, Str -> U64
 correct_count = |seed, level, loom| {
     target_bytes = Str.to_utf8(target_for(seed, level))
-    marks = List.map_with_index(Str.to_utf8(loom), |byte, i| if byte == byte_at(target_bytes, i) { 1 } else { 0 })
+    marks = List.map_with_index(Str.to_utf8(loom), |byte, i| if byte == RocText.byte_at(target_bytes, i) { 1 } else { 0 })
     List.fold(marks, 0, |acc, mark| acc + mark)
 }
 
-feedback_notice : U64, U64, Str -> Str
-feedback_notice = |seed, level, loom|
-    "Correct: ${correct_count(seed, level, loom).to_str()}/${crossings(level).to_str()} crossings."
+feedback_notice : U64, U64, Str, U64 -> Str
+feedback_notice = |seed, level, loom, moves| {
+    left = if budget(level) >= moves { budget(level) - moves } else { 0 }
+    "Correct: ${correct_count(seed, level, loom).to_str()}/${crossings(level).to_str()} crossings.${danger_suffix(left)}"
+}
+
+level_intro : U64 -> Str
+level_intro = |level|
+    "Level ${level.to_str()} (${str_at(stage_names, level_index(level), "Weaver")}): match all ${crossings(level).to_str()} hidden crossings in ${budget(level).to_str()} moves. [Hint] costs 2 moves."
 
 init : U64 -> Model
 init = |seed| {
@@ -100,7 +148,7 @@ init = |seed| {
     moves: 0,
     score: 0,
     phase: "in_progress",
-    notice: "Find the hidden weave.",
+    notice: "Find the hidden weave. ${level_intro(1)}",
 }
 
 retry_level : Model -> Model
@@ -111,49 +159,218 @@ retry_level = |model| {
     history: [],
     moves: 0,
     phase: "in_progress",
-    notice: "Level ${model.level.to_str()} restarted. Find the hidden weave.",
+    notice: "Level ${model.level.to_str()} restarted, banked score ${model.score.to_str()} kept. ${level_intro(model.level)}",
 }
 
+# Every declared button label lowercases to a command here, and the
+# text box / terminal accepts exactly the same words (plus the short
+# key aliases). Nothing is silently ignored: unknown or out-of-place
+# input answers with a notice naming the working commands. The only
+# silent events are non-release pointer JSON (press/drag host noise).
 update : Model, U64, Str -> Model
 update = |model, _pid, event| {
     limit = crossings(model.level)
     pointer = click_row(event, limit)
-    if event == "reset" or event == "RESET" {
+    tap = tap_index(event)
+    is_reset = event == "reset" or event == "Reset" or event == "RESET"
+    is_help = event == "help" or event == "Help" or event == "HELP" or event == "?"
+    is_next = event == "next" or event == "Next" or event == "NEXT" or event == "n" or event == "N"
+    is_hint = event == "hint" or event == "Hint" or event == "HINT" or event == "h" or event == "H"
+    is_retry = event == "retry" or event == "Retry" or event == "RETRY" or event == "r" or event == "R"
+    is_undo = event == "undo" or event == "Undo" or event == "UNDO" or event == "u" or event == "U"
+    is_enter = event == "enter" or event == "Enter" or event == "ENTER" or event == "space" or event == "Space" or event == "SPACE"
+    is_weave = is_enter or event == "weave" or event == "Weave" or event == "WEAVE" or event == "flip" or event == "Flip" or event == "FLIP"
+    move_prev = event == "left" or event == "Left" or event == "LEFT" or event == "a" or event == "A" or event == "up" or event == "Up" or event == "UP" or event == "w" or event == "W"
+    move_next = event == "right" or event == "Right" or event == "RIGHT" or event == "d" or event == "D" or event == "down" or event == "Down" or event == "DOWN" or event == "s" or event == "S"
+    if is_reset {
         init(model.seed)
-    } else if model.phase == "won" {
-        model
-    } else if model.phase == "lost" {
-        if event == "enter" or event == "space" or event == "r" or event == "R" {
+    } else if is_help {
+        { ..model, notice: help_notice }
+    } else if is_next {
+        next_action(model)
+    } else if is_hint {
+        hint_action(model)
+    } else if is_retry {
+        if model.phase == "won" {
+            base = init(model.seed)
+            { ..base, notice: "Campaign replay (seed ${model.seed.to_str()}). ${level_intro(1)}" }
+        } else {
             retry_level(model)
+        }
+    } else if model.phase == "won" {
+        if is_enter {
+            next_campaign(model)
+        } else {
+            { ..model, notice: won_notice(model) }
+        }
+    } else if model.phase == "lost" {
+        if is_enter {
+            retry_level(model)
+        } else {
+            { ..model, notice: lost_notice(model.level, correct_count(model.seed, model.level, model.loom), limit) }
+        }
+    } else if pointer < limit {
+        rotate(model, pointer)
+    } else if tap != 255 {
+        if tap < limit {
+            rotate(model, tap)
+        } else {
+            { ..model, notice: "No crossing [${tap.to_str()}] on level ${model.level.to_str()} (crossings 0-${(limit - 1).to_str()}). ${feedback_notice(model.seed, model.level, model.loom, model.moves)}" }
+        }
+    } else if is_undo {
+        undo(model)
+    } else if move_prev {
+        select(model, if model.cursor == 0 { limit - 1 } else { model.cursor - 1 })
+    } else if move_next {
+        select(model, (model.cursor + 1) % limit)
+    } else if is_weave {
+        rotate(model, model.cursor)
+    } else if Str.starts_with(event, "{") {
+        if Str.contains(event, "release") {
+            { ..model, notice: "Click a crossing row (0-${(limit - 1).to_str()}) to weave it. ${feedback_notice(model.seed, model.level, model.loom, model.moves)}" }
         } else {
             model
         }
-    } else if event == "r" or event == "R" {
-        retry_level(model)
-    } else if pointer < limit {
-        rotate(model, pointer)
-    } else if event == "undo" or event == "UNDO" or event == "u" or event == "U" {
-        undo(model)
-    } else if event == "left" or event == "a" {
-        { ..model, cursor: if model.cursor == 0 { limit - 1 } else { model.cursor - 1 } }
-    } else if event == "right" or event == "d" {
-        { ..model, cursor: (model.cursor + 1) % limit }
-    } else if event == "flip" or event == "enter" or event == "space" {
-        rotate(model, model.cursor)
-    } else if event == "tap:0" {
-        rotate(model, 0)
-    } else if event == "tap:1" {
-        rotate(model, 1)
-    } else if event == "tap:2" {
-        rotate(model, 2)
-    } else if event == "tap:3" {
-        rotate(model, 3)
-    } else if event == "tap:4" {
-        rotate(model, 4)
-    } else if event == "tap:5" {
-        rotate(model, 5)
     } else {
-        model
+        { ..model, notice: unknown_notice(event) }
+    }
+}
+
+unknown_notice : Str -> Str
+unknown_notice = |event|
+    if event == "" {
+        "Empty command. Try [Hint], [Weave], [Next] or [Help]."
+    } else if List.len(Str.to_utf8(event)) <= 24 {
+        "Unknown command '${event}'. Try [Hint], [Weave], [Undo], [Retry], [Next], [Help] or [Reset]."
+    } else {
+        "Unknown command. Try [Hint], [Weave], [Undo], [Retry], [Next], [Help] or [Reset]."
+    }
+
+tap_index : Str -> U64
+tap_index = |event|
+    if event == "tap:0" or event == "0" {
+        0
+    } else if event == "tap:1" or event == "1" {
+        1
+    } else if event == "tap:2" or event == "2" {
+        2
+    } else if event == "tap:3" or event == "3" {
+        3
+    } else if event == "tap:4" or event == "4" {
+        4
+    } else if event == "tap:5" or event == "5" {
+        5
+    } else {
+        255
+    }
+
+select : Model, U64 -> Model
+select = |model, cursor| {
+    pair = str_at(pair_names, cursor, "?/?")
+    mark = mark_name(RocText.byte_at(Str.to_utf8(model.loom), cursor))
+    { ..model, cursor: cursor, notice: "Selected [${cursor.to_str()}] ${pair}: ${mark}. [Weave] cycles it for 1 move." }
+}
+
+# A hint costs two moves from the budget, so the price is already in
+# the LL2 snapshot's move count and restoring cannot refund it. It
+# is refused when it would leave no move to act on, and it never
+# changes the loom itself.
+hint_action : Model -> Model
+hint_action = |model| {
+    left = moves_left_of(model)
+    if model.phase == "won" {
+        { ..model, notice: "No hint needed: ${won_notice(model)}" }
+    } else if model.phase == "lost" {
+        { ..model, notice: "Out of moves, so no hint. ${lost_notice(model.level, correct_count(model.seed, model.level, model.loom), crossings(model.level))}" }
+    } else if left <= 2 {
+        { ..model, notice: "Hint needs 2 spare moves; only ${left.to_str()} left. Weave carefully, [Retry], or [Next] twice to skip (-30 pts)." }
+    } else {
+        index = first_wrong(model)
+        target_byte = RocText.byte_at(Str.to_utf8(target_for(model.seed, model.level)), index)
+        pair = str_at(pair_names, index, "?/?")
+        {
+            ..model,
+            cursor: index,
+            moves: model.moves + 2,
+            notice: "Hint (-2 moves): [${index.to_str()}] ${pair} is ${mark_name(target_byte)}. Moves left: ${(left - 2).to_str()}.${danger_suffix(left - 2)}",
+        }
+    }
+}
+
+first_wrong : Model -> U64
+first_wrong = |model| {
+    loom_bytes = Str.to_utf8(model.loom)
+    target_bytes = Str.to_utf8(target_for(model.seed, model.level))
+    limit = crossings(model.level)
+    wrong = |i| i < limit and RocText.byte_at(loom_bytes, i) != RocText.byte_at(target_bytes, i)
+    if wrong(0) {
+        0
+    } else if wrong(1) {
+        1
+    } else if wrong(2) {
+        2
+    } else if wrong(3) {
+        3
+    } else if wrong(4) {
+        4
+    } else {
+        5
+    }
+}
+
+next_campaign : Model -> Model
+next_campaign = |model| {
+    seed = next_seed(model.seed)
+    base = init(seed)
+    { ..base, notice: "Next campaign (seed ${seed.to_str()}, mirrored weave)! ${level_intro(1)}" }
+}
+
+# Next is the escape hatch, guarded by a confirm press so a stray
+# click cannot throw a level away. The pending confirm lives only
+# in the notice text, which snapshots do not save, so restoring a
+# save always cancels a half-pressed skip. Skipping is priced into
+# saved fields: the -30 lands in score, and giving up the final
+# level spends the budget, so LL2 restore derives the same phase.
+skip_confirm_notice : Model -> Str
+skip_confirm_notice = |model|
+    if model.level >= 6 and model.phase == "lost" {
+        "Start the next campaign (seed ${next_seed(model.seed).to_str()})? Press [Next] again to confirm, or [Retry] level 6."
+    } else if model.level >= 6 {
+        "Give up level 6 for -30 pts and no bonus? Press [Next] again to confirm, or weave to stay."
+    } else {
+        "Skip level ${model.level.to_str()} for -30 pts and no bonus? Press [Next] again to confirm, or weave to stay."
+    }
+
+next_action : Model -> Model
+next_action = |model| {
+    docked = if model.score >= 30 { model.score - 30 } else { 0 }
+    if model.phase == "won" {
+        next_campaign(model)
+    } else if model.notice != skip_confirm_notice(model) {
+        { ..model, notice: skip_confirm_notice(model) }
+    } else if model.level < 6 {
+        next_level = model.level + 1
+        {
+            seed: model.seed,
+            level: next_level,
+            loom: blank_loom(crossings(next_level)),
+            cursor: 0,
+            history: [],
+            moves: 0,
+            score: docked,
+            phase: "in_progress",
+            notice: "Skipped level ${model.level.to_str()} (-30 pts). ${level_intro(next_level)}",
+        }
+    } else if model.phase == "in_progress" {
+        {
+            ..model,
+            moves: budget(model.level),
+            score: docked,
+            phase: "lost",
+            notice: "Gave up on the final level (-30 pts). ${lost_notice(model.level, correct_count(model.seed, model.level, model.loom), crossings(model.level))}",
+        }
+    } else {
+        next_campaign(model)
     }
 }
 
@@ -163,7 +380,7 @@ rotate = |model, index| {
         model
     } else {
         bytes = Str.to_utf8(model.loom)
-        current = byte_at(bytes, index)
+        current = RocText.byte_at(bytes, index)
         next = if current == unknown_byte { over_byte } else if current == over_byte { under_byte } else { unknown_byte }
         match List.set(bytes, index, next) {
             Ok(changed) => {
@@ -197,7 +414,7 @@ settle = |model, index, loom| {
                 moves: moves,
                 score: score,
                 phase: "won",
-                notice: champion_notice,
+                notice: won_notice({ ..model, score: score }),
             }
         } else {
             next_level = model.level + 1
@@ -210,7 +427,7 @@ settle = |model, index, loom| {
                 moves: 0,
                 score: score,
                 phase: "in_progress",
-                notice: "Level ${model.level.to_str()} cleared! +${bonus.to_str()} pts",
+                notice: "Level ${model.level.to_str()} cleared! +${bonus.to_str()} pts *** ${level_intro(next_level)}",
             }
         }
     } else if moves >= limit {
@@ -221,16 +438,20 @@ settle = |model, index, loom| {
             history: bounded_history,
             moves: moves,
             phase: "lost",
-            notice: out_of_moves_notice,
+            notice: lost_notice(model.level, correct_count(model.seed, model.level, loom), crossings(model.level)),
         }
     } else {
+        before = correct_count(model.seed, model.level, model.loom)
+        after = correct_count(model.seed, model.level, loom)
+        delta = if after > before { " (+1)" } else if after < before { " (-1)" } else { " (no change)" }
+        left = limit - moves
         {
             ..model,
             loom: loom,
             cursor: index,
             history: bounded_history,
             moves: moves,
-            notice: feedback_notice(model.seed, model.level, loom),
+            notice: "Correct: ${after.to_str()}/${crossings(model.level).to_str()} crossings${delta}. Moves left: ${left.to_str()}.${danger_suffix(left)}",
         }
     }
 }
@@ -243,10 +464,10 @@ undo = |model|
                 ..model,
                 loom: previous,
                 history: List.drop_last(model.history, 1),
-                notice: feedback_notice(model.seed, model.level, previous),
+                notice: "${feedback_notice(model.seed, model.level, previous, model.moves)} Undone; the move is not refunded.",
             }
         }
-        Err(_) => model
+        Err(_) => { ..model, notice: "Nothing to undo. ${feedback_notice(model.seed, model.level, model.loom, model.moves)}" }
     }
 
 view : Model -> Str
@@ -256,16 +477,25 @@ view = |model| {
     rows = List.map_with_index(List.repeat("", limit), |_slot, i| {
         marker = if i == model.cursor { "> " } else { "  " }
         pair = str_at(pair_names, i, "?/?")
-        mark = mark_name(byte_at(bytes, i))
+        mark = mark_name(RocText.byte_at(bytes, i))
         "${marker}[${i.to_str()}] ${pair}: ${mark}"
     })
     correct = correct_count(model.seed, model.level, model.loom)
     limit_budget = budget(model.level)
     moves_left = if limit_budget >= model.moves { limit_budget - model.moves } else { 0 }
     header = "LOOM LOOP  Level ${model.level.to_str()}/6  Score ${model.score.to_str()}"
-    status = "Correct: ${correct.to_str()}/${limit.to_str()}  Moves left: ${moves_left.to_str()}"
-    controls = "Controls: a/d move, enter/space weave, u undo, r retry level, reset restart campaign."
-    "${Str.join_with(rows, "\n")}\n${header}\n${status}\n${model.notice}\n${controls}"
+    banner = if model.phase == "won" {
+        "  *** CHAMPION ***"
+    } else if model.phase == "lost" {
+        "  !! OUT OF MOVES"
+    } else {
+        danger_suffix(moves_left)
+    }
+    status = "Correct: ${correct.to_str()}/${limit.to_str()}  Moves left: ${moves_left.to_str()}${banner}"
+    stage = str_at(stage_names, level_index(model.level), "Weaver")
+    goal = "Goal (${stage}): match all ${limit.to_str()} hidden crossings before the ${limit_budget.to_str()}-move budget runs out; the Correct count is your only clue."
+    controls = "Controls: a/d/w/s or arrows select, enter/space/weave cycle, 0-5 or tap:N weave directly, h hint (-2 moves), u undo, r retry, n next/skip, ? help, reset replay campaign."
+    "${Str.join_with(rows, "\n")}\n${header}\n${status}\n${model.notice}\n${goal}\n${button_row}\n${controls}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -308,7 +538,13 @@ restore_current = |saved| {
             init(0)
         } else {
             phase = if loom == target_for(seed, level) { "won" } else if moves >= budget(level) { "lost" } else { "in_progress" }
-            notice = if phase == "won" { champion_notice } else if phase == "lost" { out_of_moves_notice } else { feedback_notice(seed, level, loom) }
+            notice = if phase == "won" {
+                won_notice({ seed: seed, level: level, loom: loom, cursor: 0, history: [], moves: moves, score: score, phase: phase, notice: "" })
+            } else if phase == "lost" {
+                lost_notice(level, correct_count(seed, level, loom), crossings(level))
+            } else {
+                feedback_notice(seed, level, loom, moves)
+            }
             restored = {
                 seed: seed,
                 level: level,
@@ -344,7 +580,7 @@ restore_legacy = |saved| {
                         moves: 0,
                         score: 160,
                         phase: "in_progress",
-                        notice: "Level 1 cleared! +160 pts",
+                        notice: "Level 1 cleared! +160 pts *** ${level_intro(2)}",
                     }
                 } else {
                     {
@@ -356,7 +592,7 @@ restore_legacy = |saved| {
                         moves: 0,
                         score: 0,
                         phase: "in_progress",
-                        notice: feedback_notice(0, 1, loom),
+                        notice: feedback_notice(0, 1, loom, 0),
                     }
                 }
             }
@@ -408,9 +644,9 @@ records = |model| {
     correct = correct_count(model.seed, model.level, model.loom)
     limit = crossings(model.level)
     summary = if model.phase == "won" {
-        "Champion weaver: cleared all 6 levels with ${model.score.to_str()} points."
+        "Champion weaver: cleared all 6 levels with ${model.score.to_str()} points. Next starts seed ${next_seed(model.seed).to_str()}."
     } else if model.phase == "lost" {
-        "Out of moves on level ${model.level.to_str()} with ${model.score.to_str()} points."
+        "Out of moves on level ${model.level.to_str()} with ${model.score.to_str()} points; retry keeps the banked score."
     } else {
         "Level ${model.level.to_str()} of 6, ${model.score.to_str()} points, ${correct.to_str()}/${limit.to_str()} crossings correct."
     }
@@ -458,12 +694,6 @@ u64_at = |list, index, fallback| match List.get(list, index) {
     Err(_) => fallback
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(value) => value
-    Err(_) => 0
-}
-
 unknown_byte : U8
 unknown_byte = 63
 
@@ -508,10 +738,10 @@ won_campaign = play(init(0), campaign_moves)
 expect List.len(pair_names) == 6 and pair_names == ["A/B", "A/C", "B/C", "A/D", "B/D", "C/D"]
 expect init(0).loom == "???" and init(0).level == 1 and init(0).score == 0 and init(0).moves == 0 and init(0).phase == "in_progress"
 expect init(101).seed == 1 and init(100).seed == 0 and snapshot(init(1)) == "LL2:01:1:0:0:???"
-expect update(init(0), 1, "tap:0").loom == "O??" and update(init(0), 1, "tap:0").moves == 1 and update(init(0), 1, "tap:0").notice == "Correct: 1/3 crossings."
+expect update(init(0), 1, "tap:0").loom == "O??" and update(init(0), 1, "tap:0").moves == 1 and update(init(0), 1, "tap:0").notice == "Correct: 1/3 crossings (+1). Moves left: 9."
 expect play(init(0), ["tap:0", "undo"]).loom == "???" and play(init(0), ["tap:0", "undo"]).moves == 1
 expect update(init(0), 1, click_release("0", "1")).loom == "?O?" and update(init(0), 1, click_release("0", "3")).loom == "???" and update(init(0), 1, click_release("28", "0")).loom == "???"
-expect update(init(0), 1, "a").cursor == 2 and play(init(0), ["d", "d", "d"]).cursor == 0 and update(init(0), 1, "tap:5") == init(0)
+expect update(init(0), 1, "a").cursor == 2 and play(init(0), ["d", "d", "d"]).cursor == 0 and update(init(0), 1, "tap:5").loom == "???" and update(init(0), 1, "tap:5").moves == 0 and Str.contains(update(init(0), 1, "tap:5").notice, "No crossing [5]")
 expect solution.level == 2 and solution.score == 160 and solution.loom == "????" and solution.moves == 0 and solution.phase == "in_progress"
 expect {
     cleared = play(init(1), ["tap:0", "tap:0", "tap:1", "tap:2", "tap:2"])
@@ -527,7 +757,7 @@ expect {
     retried.level == 2 and retried.score == 160 and retried.moves == 0 and retried.loom == "????"
 }
 expect won_campaign.phase == "won" and won_campaign.score == 970 and won_campaign.level == 6 and won_campaign.loom == "OOUUOU"
-expect update(won_campaign, 1, "r") == won_campaign and update(won_campaign, 1, "enter") == won_campaign and update(won_campaign, 1, "tap:0") == won_campaign and update(won_campaign, 1, "reset") == init(0)
+expect update(won_campaign, 1, "reset") == init(0) and update(won_campaign, 1, "tap:0").phase == "won" and update(won_campaign, 1, "tap:0").loom == won_campaign.loom and Str.contains(update(won_campaign, 1, "tap:0").notice, "[Next]")
 expect update(solution, 1, "reset") == init(0) and update(play(init(5), ["tap:0"]), 1, "reset") == init(5)
 expect {
     restored = restore(snapshot(mid_level))
@@ -548,3 +778,84 @@ expect !Str.contains(view(init(0)), "OUO") and Str.contains(view(init(0)), "Leve
 expect Str.starts_with(view(init(0)), "> [0] A/B: OPEN\n  [1] A/C: OPEN\n  [2] B/C: OPEN\nLOOM LOOP  Level 1/6  Score 0")
 expect Str.contains(view(solution), "[3] A/D: OPEN") and Str.contains(view(solution), "Level 2/6  Score 160") and Str.contains(view(solution), "Correct: 0/4") and Str.contains(view(solution), "Level 1 cleared! +160 pts")
 expect wants(init(0)) == "{}"
+
+# --- Arcade loop: goal, hint, next/skip, danger, no silent input ---
+expect Str.contains(view(init(0)), "[Hint] [Weave] [Undo] [Retry] [Next] [Help] [Reset]") and Str.contains(view(init(0)), "Goal (Apprentice): match all 3 hidden crossings") and Str.contains(view(won_campaign), "*** CHAMPION ***") and Str.contains(view(failed), "!! OUT OF MOVES")
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.moves == 2 and hinted.loom == "???" and hinted.cursor == 0
+    and Str.contains(hinted.notice, "Hint (-2 moves): [0] A/B is OVER")
+    and snapshot(hinted) == "LL2:00:1:0:2:???" and restore(snapshot(hinted)).moves == 2
+}
+expect {
+    hinted = play(init(0), ["tap:0", "h"])
+    hinted.moves == 3 and hinted.cursor == 1 and Str.contains(hinted.notice, "[1] A/C is UNDER")
+}
+expect {
+    low = play(init(0), List.repeat("tap:0", 8))
+    refused = update(low, 1, "hint")
+    low.moves == 8 and refused.moves == 8 and refused.loom == low.loom
+    and Str.contains(refused.notice, "Hint needs 2 spare moves; only 2 left")
+    and Str.contains(view(play(init(0), List.repeat("tap:0", 7))), "!! DANGER: 3 moves left")
+}
+expect {
+    asking = update(solution, 1, "next")
+    skipped = play(solution, ["next", "next"])
+    asking.level == 2 and asking.score == 160 and Str.contains(asking.notice, "Press [Next] again")
+    and skipped.level == 3 and skipped.score == 130 and skipped.loom == "?????" and skipped.moves == 0
+    and restore(snapshot(skipped)).level == 3 and restore(snapshot(skipped)).score == 130
+    and play(init(0), ["next", "next"]).level == 2 and play(init(0), ["next", "next"]).score == 0
+    and play(init(0), ["next", "tap:0", "next"]).level == 1
+}
+expect Str.contains(update(init(0), 1, "bogus").notice, "Unknown command 'bogus'") and update(init(0), 1, "bogus").moves == 0 and Str.contains(update(init(0), 1, "").notice, "Empty command") and Str.contains(update(init(0), 1, "undo").notice, "Nothing to undo") and Str.contains(play(init(0), ["tap:0", "undo"]).notice, "not refunded")
+expect Str.contains(update(init(0), 1, click_release("0", "3")).notice, "Click a crossing row") and update(init(0), 1, "{\"event\":\"press\",\"type\":\"pointer\"}") == init(0)
+expect update(init(0), 1, "A").cursor == 2 and update(init(0), 1, "D").cursor == 1 and update(init(0), 1, "W").cursor == 2 and update(init(0), 1, "S").cursor == 1 and Str.contains(update(init(0), 1, "D").notice, "Selected [1] A/C: OPEN")
+expect update(init(0), 1, "1").loom == "?O?" and update(init(0), 1, "Weave").loom == "O??" and Str.contains(update(init(0), 1, "?").notice, "Help:") and Str.contains(update(init(0), 1, "HELP").notice, "[Hint] names one wrong crossing")
+expect {
+    retried = play(solution, ["tap:0", "Retry"])
+    retried.level == 2 and retried.score == 160 and retried.moves == 0 and retried.loom == "????"
+}
+
+# Win to completion with a paid hint, then Next into the mirrored
+# seed-1 campaign; Retry/enter from a win are live, not dead ends.
+expect {
+    hinted_win = play(init(0), List.append(["hint"], "tap:0"))
+    hinted_win.moves == 3 and hinted_win.loom == "O??"
+}
+expect {
+    full = play(play(init(0), ["hint"]), campaign_moves)
+    full.phase == "won" and full.score == 950 and full.level == 6
+    and update(full, 1, "next").seed == 1 and update(full, 1, "next").level == 1
+    and update(full, 1, "next").score == 0 and update(full, 1, "next").loom == "???"
+    and update(full, 1, "enter").seed == 1
+    and update(full, 1, "r").seed == 0 and update(full, 1, "r").level == 1 and update(full, 1, "r").score == 0
+    and update(full, 1, "hint").moves == full.moves and Str.contains(update(full, 1, "help").notice, "Help:")
+}
+expect update(won_campaign, 1, "next").seed == 1 and Str.contains(update(won_campaign, 1, "next").notice, "mirrored")
+
+# Lose to completion: burn level 1, retry and clear it; skip out of
+# a loss; and burn the final level, then move on to a new campaign.
+expect {
+    recovered = play(update(failed, 1, "Retry"), ["tap:0", "tap:1", "flip", "tap:2"])
+    recovered.level == 2 and recovered.score == 160 and recovered.phase == "in_progress"
+    and update(failed, 1, "weave").phase == "lost" and update(failed, 1, "weave").moves == 10
+    and Str.contains(update(failed, 1, "weave").notice, "[Retry]")
+    and update(failed, 1, "hint").moves == 10
+    and play(failed, ["next", "next"]).level == 2 and play(failed, ["next", "next"]).score == 0
+}
+expect {
+    level6 = play(init(0), List.drop_last(campaign_moves, 9))
+    burned = play(level6, List.repeat("tap:0", 15))
+    level6.level == 6 and level6.score == 810 and level6.moves == 0
+    and burned.phase == "lost" and burned.moves == 15 and burned.score == 810
+    and restore(snapshot(burned)).phase == "lost"
+    and play(burned, ["next", "next"]).seed == 1 and play(burned, ["next", "next"]).level == 1
+    and update(burned, 1, "retry").level == 6 and update(burned, 1, "retry").score == 810
+}
+expect {
+    level6 = play(init(0), List.drop_last(campaign_moves, 9))
+    gave_up = play(level6, ["next", "next"])
+    gave_up.phase == "lost" and gave_up.moves == 15 and gave_up.score == 780
+    and snapshot(gave_up) == "LL2:00:6:780:15:??????"
+    and restore(snapshot(gave_up)).phase == "lost" and restore(snapshot(gave_up)).score == 780
+}

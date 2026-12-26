@@ -1,0 +1,27 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "pico8/beacon",
+    "systemId": "pico8",
+    "profileId": "pico8-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "029f725e0889f1cba4438e7fc3365847fc9b1ec1aa14ce2be4fb5abb76fe3871",
+    "sizeBytes": 2403,
+    "description": "Original clean-room PICO-8-compatible cartridge exercising __gfx__, __gff__, __map__, __sfx__, __music__, rectfill, circfill, oval, ovalfill, spr, map, print, btn/btnp, cartdata/dget/dset persistence, compound assigns, single-line if, // comments, and !=.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/pico8.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "O (increment & save cartdata[0])"
+    },
+    "deepLink": "/try/system/pico8/cart/beacon/?sha256=029f725e0889"
+  }
+]

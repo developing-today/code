@@ -911,7 +911,9 @@ html[data-id-theme][data-id-theme] body {
   background-color: #0b111c;
   color: #edf4ff;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #80f1c6;
 }
 html[data-id-theme][data-id-theme] body a.logo {

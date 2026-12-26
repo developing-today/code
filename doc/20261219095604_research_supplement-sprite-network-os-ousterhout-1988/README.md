@@ -21,6 +21,8 @@ Developed at UC Berkeley for networked Sun-2 and Sun-3 workstations, Sprite targ
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the IEEE Computer and archive PDF URLs resolve.
-  - J. K. Ousterhout, A. R. Cherenson, F. Douglis, M. N. Nelson, and B. B. Welch, "The Sprite Network Operating System," *IEEE Computer*, Vol. 21, No. 2, February 1988, pp. 23-36 (DOI 10.1109/2.16): <https://www.computer.org/csdl/magazine/co/1988/02/r2023/13rRUwInvDH>
-1. **Prefix Tables for Namespace Management**: Although the file system is partitioned into administrative *domains* hosted on separate servers, users see a single unified hierarchy. Each workstation maintains a dynamic *prefix table* mapping path prefixes to server tokens, simplifying reconfiguration without static per-host mount tables.
-4. **Transparent Process Migration (`Proc_Migrate`)**: Idle workstations can host migrated processes (processes sharing a heap migrate together). To preserve complete transparency, Sprite assigns each process a *home machine* and forwards location-dependent kernel calls back to the home node.
+
+- J. K. Ousterhout, A. R. Cherenson, F. Douglis, M. N. Nelson, and B. B. Welch, "The Sprite Network Operating System," _IEEE Computer_, Vol. 21, No. 2, February 1988, pp. 23-36 (DOI 10.1109/2.16): <https://www.computer.org/csdl/magazine/co/1988/02/r2023/13rRUwInvDH>
+
+1. **Prefix Tables for Namespace Management**: Although the file system is partitioned into administrative _domains_ hosted on separate servers, users see a single unified hierarchy. Each workstation maintains a dynamic _prefix table_ mapping path prefixes to server tokens, simplifying reconfiguration without static per-host mount tables.
+2. **Transparent Process Migration (`Proc_Migrate`)**: Idle workstations can host migrated processes (processes sharing a heap migrate together). To preserve complete transparency, Sprite assigns each process a _home machine_ and forwards location-dependent kernel calls back to the home node.

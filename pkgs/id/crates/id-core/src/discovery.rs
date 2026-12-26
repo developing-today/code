@@ -179,7 +179,7 @@ fn parse_embedded_defaults(json: &str) -> Result<(Defaults, DefaultsProvenance)>
     // `mode` by itself is policy, not a customization. An empty or
     // mode-only file is therefore the const-only build promised by the
     // defaults format.
-    let effective = defaults.bootstrap.len() > 0
+    let effective = !defaults.bootstrap.is_empty()
         || defaults.topic.is_some()
         || defaults.topic_secret.is_some()
         || !defaults.web_bindings.is_empty()
@@ -390,6 +390,7 @@ pub const MAX_PEER_NAME_BYTES: usize = 256;
 /// assert_eq!(announcement.blob_count, 42);
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PeerAnnouncement {
     /// The peer's Ed25519 public key, serving as its unique identity.
     pub node_id: EndpointId,
@@ -1484,5 +1485,23 @@ mod tests {
         assert_eq!(cfg.topic, DEFAULT_TOPIC);
         let cfg = resolve_config(&[], Some("private"), Some("secret"), false, true).unwrap();
         assert_eq!(cfg.topic, "private");
+    }
+
+    #[test]
+    fn peer_announcement_rejects_unknown_serde_fields() {
+        let announcement = make_announcement(7, Some("alpha"), 42);
+        let mut val = serde_json::to_value(&announcement).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PeerAnnouncement>(val.clone()).unwrap(),
+            announcement
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<PeerAnnouncement>(val).is_err());
+
+        let bytes = postcard::to_allocvec(&announcement).unwrap();
+        let decoded: PeerAnnouncement = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, announcement);
     }
 }

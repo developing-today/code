@@ -627,10 +627,8 @@ mod tests {
 
     #[test]
     fn provisioned_bearer_file_rejects_control_characters_without_leaking_value() {
-        let dir = std::env::temp_dir().join(format!(
-            "fleet-commander-test-ctrl-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fleet-commander-test-ctrl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bearer");
         std::fs::write(&path, "tok\r\nX-Evil: 1\n").unwrap();

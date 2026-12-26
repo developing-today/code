@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b660` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H871-H873`)
-- **Primary Source**: IETF RFC 9623, *Implementing Interfaces to Transport Services* (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9623/
+- **Primary Source**: IETF RFC 9623, _Implementing Interfaces to Transport Services_ (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9623/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

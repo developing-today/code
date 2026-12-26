@@ -7,6 +7,7 @@ restore from a different head is a partial restore and must be named
 as one (never reported as an exact hit), and a miss must not be
 counted as a hit.
 """
+
 from __future__ import annotations
 
 import sys
@@ -36,14 +37,17 @@ def validate_cache_keys(entries: list) -> list[str]:
             errors.append(f"shard {shard} cache key does not embed toolchain")
         kind = e.get("restore_kind")
         if kind not in RESTORE_KINDS:
-            errors.append(f"shard {shard} restore_kind {kind!r} not one of {RESTORE_KINDS}")
+            errors.append(
+                f"shard {shard} restore_kind {kind!r} not one of {RESTORE_KINDS}"
+            )
             continue
         head = e.get("head_sha") or ""
         restored = e.get("restored_head_sha") or ""
         if kind == "exact" and restored != head:
             errors.append(
                 f"shard {shard} stale cache restored as exact hit "
-                f"(restored {restored or 'unknown'} != head {head or 'unknown'})")
+                f"(restored {restored or 'unknown'} != head {head or 'unknown'})"
+            )
         if kind == "miss" and e.get("counted_as_hit"):
             errors.append(f"shard {shard} cache miss counted as hit")
         if kind == "partial" and not restored:
@@ -52,10 +56,17 @@ def validate_cache_keys(entries: list) -> list[str]:
 
 
 def main() -> int:
-    entries = [{"shard": "id-0", "cache_key": "id-abc123-rust1.99",
-                "lockfile_hash": "abc123", "toolchain": "rust1.99",
-                "restore_kind": "exact", "head_sha": "h1",
-                "restored_head_sha": "h1"}]
+    entries = [
+        {
+            "shard": "id-0",
+            "cache_key": "id-abc123-rust1.99",
+            "lockfile_hash": "abc123",
+            "toolchain": "rust1.99",
+            "restore_kind": "exact",
+            "head_sha": "h1",
+            "restored_head_sha": "h1",
+        }
+    ]
     errs = validate_cache_keys(entries)
     print("id_shard_cache_key_guard self-check:", errs or "ok")
     return 1 if errs else 0

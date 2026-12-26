@@ -8,6 +8,7 @@ and a task success, the backlog drains oldest-first, and no item
 is dispatched twice after recovery. Live wiring stays with the
 umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -35,16 +36,26 @@ def validate(items) -> list:
         p = f"{r.upstream}:"
         if r.backlog_items < 0 or r.oldest_age_hours < 0 or r.consecutive_502 < 0:
             f.append(f"{p} backlog counts/ages cannot be negative")
-        if r.backlog_items > 0 and r.oldest_age_hours > MAX_BACKLOG_AGE_HOURS and not r.escalated:
-            f.append(f"{p} oldest backlog item {r.oldest_age_hours}h over {MAX_BACKLOG_AGE_HOURS}h bound without escalation")
+        if (
+            r.backlog_items > 0
+            and r.oldest_age_hours > MAX_BACKLOG_AGE_HOURS
+            and not r.escalated
+        ):
+            f.append(
+                f"{p} oldest backlog item {r.oldest_age_hours}h over {MAX_BACKLOG_AGE_HOURS}h bound without escalation"
+            )
         if r.consecutive_502 >= ESCALATE_AFTER_502_STREAK and not r.escalated:
             f.append(f"{p} {r.consecutive_502} consecutive 502s without escalation")
         if r.reported_recovered and not (r.session_probe_ok and r.task_probe_ok):
-            f.append(f"{p} reported recovered without both session and task probe success")
+            f.append(
+                f"{p} reported recovered without both session and task probe success"
+            )
         if r.backlog_items > 0 and not r.drain_oldest_first:
             f.append(f"{p} backlog is not draining oldest-first")
         if r.duplicate_dispatches > 0:
-            f.append(f"{p} {r.duplicate_dispatches} duplicate dispatches after recovery")
+            f.append(
+                f"{p} {r.duplicate_dispatches} duplicate dispatches after recovery"
+            )
         if r.backlog_items == 0 and r.oldest_age_hours > 0:
             f.append(f"{p} empty backlog still reports an oldest-item age")
     return f
@@ -52,9 +63,19 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([SyncBacklog("pm-dispatch")]) == []
-    assert validate([SyncBacklog("pm-dispatch", backlog_items=9, oldest_age_hours=72,
-                                  consecutive_502=5, task_probe_ok=False,
-                                  reported_recovered=True, duplicate_dispatches=1)])
+    assert validate(
+        [
+            SyncBacklog(
+                "pm-dispatch",
+                backlog_items=9,
+                oldest_age_hours=72,
+                consecutive_502=5,
+                task_probe_ok=False,
+                reported_recovered=True,
+                duplicate_dispatches=1,
+            )
+        ]
+    )
     print("pm_dispatch_sync_backlog_guard self-check OK")
 
 

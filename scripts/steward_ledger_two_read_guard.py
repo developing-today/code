@@ -10,6 +10,7 @@ file is not evidence; disagreeing reads are recorded as disagreement,
 never averaged into a fact; corrections append and reference the
 original entry, never rewrite it.
 """
+
 from __future__ import annotations
 
 
@@ -27,9 +28,13 @@ def evaluate(record: dict) -> list[str]:
         reads = entry.get("reads") or []
         if entry.get("kind") == "correction":
             if not entry.get("corrects"):
-                findings.append(f"correction {eid} does not reference the original entry")
+                findings.append(
+                    f"correction {eid} does not reference the original entry"
+                )
             if entry.get("rewrites_original"):
-                findings.append(f"correction {eid} rewrites the original instead of appending")
+                findings.append(
+                    f"correction {eid} rewrites the original instead of appending"
+                )
             continue
         if len(reads) < 2:
             findings.append(f"entry {eid} recorded from fewer than two reads")
@@ -39,16 +44,24 @@ def evaluate(record: dict) -> list[str]:
             findings.append(f"entry {eid} reads are not independent on-disk sources")
         for read in reads:
             if not read.get("on_disk"):
-                findings.append(f"entry {eid} read from {read.get('source', '?')} is not an on-disk read")
+                findings.append(
+                    f"entry {eid} read from {read.get('source', '?')} is not an on-disk read"
+                )
             if read.get("interim_summary"):
-                findings.append(f"entry {eid} figure taken from an interim mid-run summary")
+                findings.append(
+                    f"entry {eid} figure taken from an interim mid-run summary"
+                )
             if read.get("carried_over"):
-                findings.append(f"entry {eid} figure carried over from a prior run probe file")
+                findings.append(
+                    f"entry {eid} figure carried over from a prior run probe file"
+                )
         values = [r.get("value") for r in reads]
         if len(set(map(str, values))) > 1 and entry.get("recorded_as_fact"):
             findings.append(f"entry {eid} disagreeing reads recorded as fact")
         if len(set(map(str, values))) == 1 and entry.get("recorded_value") != values[0]:
-            findings.append(f"entry {eid} recorded value differs from the agreeing reads")
+            findings.append(
+                f"entry {eid} recorded value differs from the agreeing reads"
+            )
         windows = {r.get("window") for r in reads}
         if len(windows) > 1:
             findings.append(f"entry {eid} reads span different windows")
@@ -56,9 +69,29 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"entries": [{"id": "e1", "recorded_as_fact": True, "recorded_value": 42,
-                         "reads": [{"source": "queue.db", "on_disk": True, "value": 42, "window": "w1"},
-                                   {"source": "probe.json", "on_disk": True, "value": 42, "window": "w1"}]}]}
+    good = {
+        "entries": [
+            {
+                "id": "e1",
+                "recorded_as_fact": True,
+                "recorded_value": 42,
+                "reads": [
+                    {
+                        "source": "queue.db",
+                        "on_disk": True,
+                        "value": 42,
+                        "window": "w1",
+                    },
+                    {
+                        "source": "probe.json",
+                        "on_disk": True,
+                        "value": 42,
+                        "window": "w1",
+                    },
+                ],
+            }
+        ]
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("steward_ledger_two_read_guard self-check OK")

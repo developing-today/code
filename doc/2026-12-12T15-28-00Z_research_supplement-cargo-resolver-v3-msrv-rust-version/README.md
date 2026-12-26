@@ -72,7 +72,7 @@ How `fallback` works:
   https://doc.rust-lang.org/cargo/reference/rust-version.html
 - The Cargo Book -- Configuration (`resolver.incompatible-rust-versions`):
   https://doc.rust-lang.org/cargo/reference/config.html
-| Resolver Version | Default Edition / MSRV | Key Behavior Change |
-| --- | --- | --- |
-| **`resolver = "1"`** | Edition 2015/2018 default | Classic feature unification across build/dev/target deps; ignores dependency `rust-version` |
-| **`resolver = "3"`** | Edition 2024 default (Rust 1.84+) | Switches `resolver.incompatible-rust-versions` default from `allow` to **`fallback`** |
+  | Resolver Version | Default Edition / MSRV | Key Behavior Change |
+  | --- | --- | --- |
+  | **`resolver = "1"`** | Edition 2015/2018 default | Classic feature unification across build/dev/target deps; ignores dependency `rust-version` |
+  | **`resolver = "3"`** | Edition 2024 default (Rust 1.84+) | Switches `resolver.incompatible-rust-versions` default from `allow` to **`fallback`** |

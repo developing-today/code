@@ -30,4 +30,5 @@ Firecracker pairs hardware virtualization with strict host-process sandboxing:
 ## 4. Trade-Offs and Boundaries
 
 Firecracker intentionally omits PCI passthrough (GPUs), live migration, Windows guests, and nested virtualization. Workloads needing those features require Cloud Hypervisor or QEMU/VFIO instead.
-- **Primary Source**: A. Agache, M. Brooker, A. Iordache, A. Liguori, R. Neugebauer, P. Piwonka, and D.-M. Popa, *Firecracker: Lightweight Virtualization for Serverless Applications*, 17th USENIX NSDI, February 2020 (`https://files.usenix.org/s3fs-public/cdn/nsdi20-paper-agache.pdf`)
+
+- **Primary Source**: A. Agache, M. Brooker, A. Iordache, A. Liguori, R. Neugebauer, P. Piwonka, and D.-M. Popa, _Firecracker: Lightweight Virtualization for Serverless Applications_, 17th USENIX NSDI, February 2020 (`https://files.usenix.org/s3fs-public/cdn/nsdi20-paper-agache.pdf`)

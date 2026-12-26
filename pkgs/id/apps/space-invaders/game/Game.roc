@@ -7,17 +7,25 @@ import lib.Term
 #
 # One player defends the bottom of a 40x20 field against a 4x8 alien
 # formation that marches sideways, drops a row at each edge, and drops
-# bombs. The game advances on the host's `time.tick:1000` subscription;
+# bombs. The game advances on the host's `time.tick:500` subscription;
 # the player moves and fires with key events. Everything is a pure
 # function of (model, event): ticks and keystrokes are journaled like
 # any other world input, the bomb pattern comes from a xorshift PRNG
 # carried in the model, and the journal replays a game exactly.
 #
-# Controls: Left/Right arrows, A/D or J/L move two columns per press
-# (buttons: [<] [>] [FIRE]), Space/Up/F fires, Enter (or R) starts
-# the next wave after a clear and retries after a loss. Clearing a
-# wave pays a 100*wave bonus and an extra life (max 5); the formation
-# marches faster as it thins, like the arcade original.
+# Goal: clear wave 5 to win (then endless waves), and never let the
+# formation land. Controls: Left/Right arrows, A/D or J/L move two
+# columns per press, Space/Up/F/W/K fires, P pauses/resumes, Enter
+# (or R) starts the next wave after a clear and retries after a loss,
+# and the text commands left/right/fire/pause/next/reset/help (any
+# case, padded ok) do the same from a text box or terminal. The
+# frame declares its button row — [Left] [Right] [Fire] [Pause] /
+# [Next] [Reset] — for the default-controls deck. Clearing a wave
+# pays a 100*wave bonus and an extra life (max 5); the formation
+# marches faster as it thins and in later waves, starts lower, and
+# bombs more often and in greater numbers, like the arcade original
+# turned up. Every dead press answers on the status line instead of
+# failing silently, and the best score survives resets.
 #
 # The frame is data: `view`/`layout` render a `Screen` and the shell
 # paints it in whichever presentation mode the session negotiated
@@ -40,6 +48,8 @@ Model : {
     bullet_x : U64,
     bullet_y : U64,
     bombs : List({ x : U64, y : U64 }),
+    best : U64,
+    msg : Str,
 }
 
 Game := {}.{
@@ -75,8 +85,13 @@ alien_rows = 4
 alien_cols : U64
 alien_cols = 8
 
+## HUD + 20 field rows + ground rule + status line + two button rows.
 frame_height : U64
-frame_height = 22
+frame_height = 25
+
+## Clearing this wave wins the game; later waves are endless.
+final_wave : U64
+final_wave = 5
 
 ## The full formation: alien_rows x alien_cols live cells, row-major.
 formation : Str
@@ -103,13 +118,28 @@ init = |seed| {
         bullet_x: 0,
         bullet_y: 0,
         bombs: [],
+        best: 0,
+        msg: wave_msg(1),
     }
 }
 
-## A fresh formation for `wave`, keeping score, lives, and the PRNG.
+## The status-line greeting for a wave: goal first, danger named.
+wave_msg : U64 -> Str
+wave_msg = |wave|
+    if wave == final_wave {
+        "FINAL WAVE - CLEAR IT TO WIN!"
+    } else if wave > final_wave {
+        "ENDLESS WAVE ${wave.to_str()} - SURVIVE!"
+    } else {
+        "WAVE ${wave.to_str()} - 32 INVADERS INBOUND!"
+    }
+
+## A fresh formation for `wave`, keeping score, lives, best, and the
+## PRNG. Later waves start lower (capped, so the ship still has room
+## to work) instead of topping out at wave 4 forever.
 wave_start : Model, U64 -> Model
 wave_start = |model, wave| {
-    oy = if wave < 4 { wave } else { 4 }
+    oy = if wave < 7 { wave } else { 7 }
     {
         phase: "playing",
         score: model.score,
@@ -126,7 +156,18 @@ wave_start = |model, wave| {
         bullet_x: 0,
         bullet_y: 0,
         bombs: [],
+        best: if model.best > model.score { model.best } else { model.score },
+        msg: wave_msg(wave),
     }
+}
+
+## A brand-new game that keeps the two things a reset must not drop:
+## the best score and the PRNG stream (so a retry is not a replay of
+## the exact same bomb pattern).
+reset_game : Model -> Model
+reset_game = |model| {
+    fresh = wave_start({ ..model, score: 0, lives: 3 }, 1)
+    { ..fresh, best: if model.best > model.score { model.best } else { model.score }, msg: "NEW GAME - CLEAR WAVE 5 TO WIN!" }
 }
 
 # --- update ------------------------------------------------------------------
@@ -148,23 +189,74 @@ update = |model, _pid, ev|
         Err(_) => input(model, ev)
     }
 
+help_msg : Str
+help_msg = "A/D MOVE SPACE FIRE P PAUSE ENTER NEXT"
+
+unknown_msg : Str
+unknown_msg = "UNKNOWN - TRY LEFT FIRE PAUSE NEXT RESET"
+
 ## Participant input: button/text commands, or raw terminal bytes.
+## Text commands are trimmed and case-folded, so the button deck, a
+## text box, and the Quake terminal all speak the same language
+## (" FIRE ", "Shoot", and "[Fire]" are one command). An unrecognized
+## word answers on the status line; it never falls through to
+## Key.parse, where "help" would otherwise move and pause by letter.
 input : Model, Str -> Model
-input = |model, ev|
-    if ev == "left" {
+input = |model, ev| {
+    cmd = normalize(ev)
+    if Str.starts_with(Str.trim(ev), "{") {
+        # Host JSON that is not a tick is not player input; never let
+        # its letters steer the ship through Key.parse.
+        model
+    } else if cmd == "left" or cmd == "[left]" or cmd == "a" or cmd == "j" or cmd == "<" {
         apply_key(model, Left)
-    } else if ev == "right" {
+    } else if cmd == "right" or cmd == "[right]" or cmd == "d" or cmd == "l" or cmd == ">" {
         apply_key(model, Right)
-    } else if ev == "fire" or ev == "space" {
+    } else if cmd == "fire" or cmd == "[fire]" or cmd == "shoot" or cmd == "space" or cmd == "f" or cmd == "w" or cmd == "k" or ev == " " {
         apply_key(model, Up)
-    } else if ev == "pause" or ev == "p" {
-        if model.phase == "playing" { { ..model, phase: "paused" } }
-        else if model.phase == "paused" { { ..model, phase: "playing" } }
-        else { model }
-    } else if ev == "next" or ev == "restart" or ev == "enter" {
+    } else if cmd == "pause" or cmd == "[pause]" or cmd == "p" {
+        toggle_pause(model)
+    } else if cmd == "resume" {
+        if model.phase == "paused" { toggle_pause(model) }
+        else if model.phase == "playing" { { ..model, msg: "NOT PAUSED - KEEP FIRING!" } }
+        else { { ..model, msg: "ENTER = NEXT   RESET = NEW GAME" } }
+    } else if cmd == "next" or cmd == "[next]" or cmd == "enter" or cmd == "continue" or cmd == "start" or cmd == "r" {
         advance_after_end(model)
+    } else if cmd == "reset" or cmd == "[reset]" or cmd == "restart" or cmd == "retry" or cmd == "new" {
+        reset_game(model)
+    } else if cmd == "help" or cmd == "?" or cmd == "h" {
+        { ..model, msg: help_msg }
+    } else if is_word(cmd) {
+        { ..model, msg: unknown_msg }
     } else {
         List.fold(Key.parse(ev), model, apply_key)
+    }
+}
+
+## Trim and ASCII-lowercase a text command.
+normalize : Str -> Str
+normalize = |ev| {
+    lowered = List.map(Str.to_utf8(Str.trim(ev)), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte })
+    match Str.from_utf8(lowered) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+## A plain word (letters, spaces, ?) is a text command, known or not;
+## anything else (escape sequences, digits, symbols) is raw keys.
+is_word : Str -> Bool
+is_word = |cmd|
+    cmd != "" and List.all(Str.to_utf8(cmd), |byte| (byte >= 97 and byte <= 122) or byte == 32 or byte == 63)
+
+toggle_pause : Model -> Model
+toggle_pause = |model|
+    if model.phase == "playing" {
+        { ..model, phase: "paused", msg: "PAUSED - P OR ENTER TO RESUME" }
+    } else if model.phase == "paused" {
+        { ..model, phase: "playing", msg: "" }
+    } else {
+        { ..model, msg: "ENTER = NEXT   RESET = NEW GAME" }
     }
 
 apply_key : Model, Key -> Model
@@ -173,25 +265,39 @@ apply_key = |model, key|
         match key {
             Left | Char("a") | Char("A") | Char("j") | Char("J") => move_player(model, 0)
             Right | Char("d") | Char("D") | Char("l") | Char("L") => move_player(model, 1)
-            Up | Char(" ") | Char("f") | Char("F") => fire(model)
-            _ => model
+            Up | Char(" ") | Char("f") | Char("F") | Char("w") | Char("W") | Char("k") | Char("K") => fire(model)
+            Char("p") | Char("P") => toggle_pause(model)
+            Char("h") | Char("H") | Char("?") => { ..model, msg: help_msg }
+            Enter | Char("r") | Char("R") => advance_after_end(model)
+            _ => { ..model, msg: unknown_msg }
+        }
+    } else if model.phase == "paused" {
+        match key {
+            Enter | Char("p") | Char("P") => toggle_pause(model)
+            Char("h") | Char("H") | Char("?") => { ..model, msg: help_msg }
+            _ => { ..model, msg: "PAUSED - P OR ENTER TO RESUME" }
         }
     } else {
         match key {
             Enter | Char("r") | Char("R") => advance_after_end(model)
-            _ => model
+            Char("h") | Char("H") | Char("?") => { ..model, msg: help_msg }
+            _ => { ..model, msg: "ENTER = NEXT   RESET = NEW GAME" }
         }
     }
 
-## After a wave clear the next wave starts; after a loss, a fresh game.
+## After a wave clear (or the wave-5 win) the next wave starts;
+## after a loss, a fresh game. Pressed mid-wave or mid-pause it
+## explains itself instead of doing nothing.
 advance_after_end : Model -> Model
 advance_after_end = |model|
-    if model.phase == "won" {
+    if model.phase == "won" or model.phase == "victory" {
         wave_start(model, model.wave + 1)
     } else if model.phase == "lost" {
-        wave_start({ ..model, score: 0, lives: 3 }, 1)
+        reset_game(model)
+    } else if model.phase == "paused" {
+        toggle_pause(model)
     } else {
-        model
+        { ..model, msg: "CLEAR ALL INVADERS FIRST - FIRE!" }
     }
 
 ## Two columns per press: one column per keystroke on a 40-wide field
@@ -199,17 +305,29 @@ advance_after_end = |model|
 move_player : Model, U64 -> Model
 move_player = |model, dir|
     if dir == 0 {
-        if model.player_x > 2 { { ..model, player_x: model.player_x - 2 } } else { { ..model, player_x: 1 } }
+        if model.player_x == 1 {
+            { ..model, msg: "EDGE OF FIELD!" }
+        } else if model.player_x > 2 {
+            { ..model, player_x: model.player_x - 2, msg: "" }
+        } else {
+            { ..model, player_x: 1, msg: "" }
+        }
     } else {
-        if model.player_x + 3 < field_width { { ..model, player_x: model.player_x + 2 } } else { { ..model, player_x: field_width - 2 } }
+        if model.player_x == field_width - 2 {
+            { ..model, msg: "EDGE OF FIELD!" }
+        } else if model.player_x + 3 < field_width {
+            { ..model, player_x: model.player_x + 2, msg: "" }
+        } else {
+            { ..model, player_x: field_width - 2, msg: "" }
+        }
     }
 
 fire : Model -> Model
 fire = |model|
     if model.bullet_on == 1 {
-        model
+        { ..model, msg: "RELOADING - ONE BULLET AT A TIME" }
     } else {
-        started = { ..model, bullet_on: 1, bullet_x: model.player_x, bullet_y: player_row - 1 }
+        started = { ..model, bullet_on: 1, bullet_x: model.player_x, bullet_y: player_row - 1, msg: "" }
         collide_bullet(started)
     }
 
@@ -227,9 +345,11 @@ tick = |model|
             after_bullet
         } else {
             # The formation accelerates as it thins (arcade rule):
-            # <=16 aliens march an extra step on odd ticks, <=8 every tick.
+            # <=16 aliens march an extra step on odd ticks, <=8 every
+            # tick. Later waves press harder still: an extra step
+            # every 4th tick from wave 3, every 2nd from wave 6.
             marched_once = march(after_bullet)
-            after_march = if marched_once.phase == "playing" and (aliens_left(marched_once) <= 8 or (aliens_left(marched_once) <= 16 and stepped.ticks % 2 == 1)) {
+            after_march = if marched_once.phase == "playing" and (aliens_left(marched_once) <= 8 or (aliens_left(marched_once) <= 16 and stepped.ticks % 2 == 1) or (marched_once.wave >= 3 and stepped.ticks % 4 == 0) or (marched_once.wave >= 6 and stepped.ticks % 2 == 0)) {
                 march(marched_once)
             } else {
                 marched_once
@@ -266,13 +386,24 @@ collide_bullet : Model -> Model
 collide_bullet = |model|
     match alien_at(model, model.bullet_x, model.bullet_y) {
         Ok(index) => {
-            killed = { ..model, aliens: set_alien(model.aliens, index, 0), bullet_on: 0, score: model.score + points_for_row(index / alien_cols) }
+            points = points_for_row(index / alien_cols)
+            killed = { ..model, aliens: set_alien(model.aliens, index, 0), bullet_on: 0, score: model.score + points }
             if aliens_left(killed) == 0 {
                 # Wave-clear bonus + extra life (capped): a quarter
-                # should buy a reason to chase the next wave.
-                { ..killed, phase: "won", score: killed.score + 100 * killed.wave, lives: if killed.lives < 5 { killed.lives + 1 } else { killed.lives } }
+                # should buy a reason to chase the next wave. Clearing
+                # the final wave wins the game; Next then runs endless.
+                bonus = 100 * killed.wave
+                total = killed.score + bonus
+                {
+                    ..killed,
+                    phase: if killed.wave >= final_wave { "victory" } else { "won" },
+                    score: total,
+                    best: if killed.best > total { killed.best } else { total },
+                    lives: if killed.lives < 5 { killed.lives + 1 } else { killed.lives },
+                    msg: if killed.wave >= final_wave { "YOU WIN! FINAL BONUS +${bonus.to_str()}" } else { "WAVE ${killed.wave.to_str()} CLEAR! BONUS +${bonus.to_str()}" },
+                }
             } else {
-                killed
+                { ..killed, best: if killed.best > killed.score { killed.best } else { killed.score }, msg: "+${points.to_str()} HIT! ${aliens_left(killed).to_str()} INVADERS LEFT" }
             }
         }
 
@@ -303,7 +434,7 @@ descend = |model, extent| {
     drop_rows = 1
     dropped = { ..model, oy: model.oy + drop_rows, dir: if model.dir == 1 { 0 } else { 1 } }
     if dropped.oy + extent.max_row >= player_row {
-        { ..dropped, lives: 0, phase: "lost" }
+        { ..dropped, lives: 0, phase: "lost", best: if dropped.best > dropped.score { dropped.best } else { dropped.score }, msg: "THEY LANDED! GAME OVER - ENTER RETRY" }
     } else {
         dropped
     }
@@ -317,21 +448,38 @@ move_bombs = |model| {
     hit = List.any(fallen, |bomb| bomb.y == player_row and bomb.x + 1 >= model.player_x and bomb.x <= model.player_x + 1)
     if hit {
         lives = if model.lives > 0 { model.lives - 1 } else { 0 }
-        cleared = { ..model, bombs: [], bullet_on: 0, lives: lives }
-        if lives == 0 { { ..cleared, phase: "lost" } } else { cleared }
+        # Respawn centered with a clear sky: the hit costs a life,
+        # not the next one too.
+        cleared = { ..model, bombs: [], bullet_on: 0, lives: lives, player_x: 20, best: if model.best > model.score { model.best } else { model.score } }
+        if lives == 0 {
+            { ..cleared, phase: "lost", msg: "SHIP DESTROYED! ENTER TO RETRY" }
+        } else if lives == 1 {
+            { ..cleared, msg: "HULL HIT! LAST LIFE - DODGE!" }
+        } else {
+            { ..cleared, msg: "HULL HIT! ${lives.to_str()} LIVES LEFT" }
+        }
     } else {
         { ..model, bombs: List.keep_if(fallen, |bomb| bomb.y < player_row) }
     }
 }
 
-## One bomb per tick at most, from a deterministic PRNG draw: roughly
-## one tick in three, from the bottom alien of a drawn column.
+## Bomb pressure by wave: at most 3 bombs in flight on wave 1, up to
+## 6 from wave 4; a spawn chance of 4-in-12 on wave 1 (the old
+## one-in-three) rising to 8-in-12 from wave 5.
+bomb_cap : U64 -> U64
+bomb_cap = |wave| 3 + (if wave > 4 { 3 } else if wave > 1 { wave - 1 } else { 0 })
+
+bomb_chance : U64 -> U64
+bomb_chance = |wave| 3 + (if wave > 5 { 5 } else { wave })
+
+## One bomb per tick at most, from a deterministic PRNG draw, from
+## the bottom alien of a drawn column.
 spawn_bomb : Model -> Model
 spawn_bomb = |model| {
     rng = xorshift(model.rng)
     drawn = { ..model, rng: rng }
     col = (rng / 8) % alien_cols
-    if rng % 3 == 0 and List.len(model.bombs) < 3 {
+    if rng % 12 < bomb_chance(model.wave) and List.len(model.bombs) < bomb_cap(model.wave) {
         match bottom_alien(drawn, col) {
             Ok(alien) =>
                 if alien.y + 1 < player_row {
@@ -489,17 +637,55 @@ frame = |model| {
         with_bombs
     }
     with_player = Screen.put_text(with_bullet, model.player_x - 1, 1 + player_row, "/A\\", { fg: 51, bg: 0, bold: Bool.True })
-    grounded = Screen.rule(with_player, 0, frame_height - 1, field_width, "=", { fg: 240, bg: 0, bold: Bool.False })
+    grounded = Screen.rule(with_player, 0, frame_height - 4, field_width, "=", { fg: 240, bg: 0, bold: Bool.False })
+    # Status line: the last event's feedback, or the live danger/goal.
+    with_status = Screen.put_text(grounded, 0, frame_height - 3, status_line(model), { fg: status_color(model), bg: 0, bold: Bool.True })
+    # Declared button row for the default-controls deck; the same
+    # words work as text-box / terminal commands.
+    with_buttons = Screen.put_text(with_status, 0, frame_height - 2, "[Left] [Right] [Fire] [Pause]", { fg: 51, bg: 0, bold: Bool.False })
+    decked = Screen.put_text(with_buttons, 0, frame_height - 1, "[Next] [Reset]  BEST ${model.best.to_str()}  ? HELP", { fg: 51, bg: 0, bold: Bool.False })
     if model.phase == "paused" {
-        Screen.put_text(grounded, 12, 10, "PAUSED - P TO RESUME", { fg: 226, bg: 0, bold: Bool.True })
+        Screen.put_text(decked, 12, 10, "PAUSED - P TO RESUME", { fg: 226, bg: 0, bold: Bool.True })
+    } else if model.phase == "victory" {
+        Screen.put_text(decked, 5, 10, "YOU WIN! ENTER = ENDLESS MODE", { fg: 46, bg: 0, bold: Bool.True })
     } else if model.phase == "won" {
-        Screen.put_text(grounded, 5, 10, "WAVE CLEAR! ENTER = NEXT WAVE", { fg: 46, bg: 0, bold: Bool.True })
+        Screen.put_text(decked, 5, 10, "WAVE CLEAR! ENTER = NEXT WAVE", { fg: 46, bg: 0, bold: Bool.True })
     } else if model.phase == "lost" {
-        Screen.put_text(grounded, 7, 10, "GAME OVER - ENTER TO RETRY", { fg: 196, bg: 0, bold: Bool.True })
+        Screen.put_text(decked, 2, 10, "GAME OVER SCORE ${model.score.to_str()} ENTER=RETRY", { fg: 196, bg: 0, bold: Bool.True })
     } else {
-        grounded
+        decked
     }
 }
+
+## What the player needs to hear right now: explicit feedback wins,
+## then imminent danger, then the goal.
+status_line : Model -> Str
+status_line = |model|
+    if model.msg != "" {
+        model.msg
+    } else if model.phase != "playing" {
+        "ENTER = NEXT   RESET = NEW GAME"
+    } else if List.any(model.bombs, |bomb| bomb.y >= player_row - 3) {
+        "BOMB INBOUND - MOVE!"
+    } else if aliens_left(model) > 0 and model.oy + live_extent(model).max_row >= player_row - 4 {
+        "!! INVADERS LOW - CLEAR THEM NOW !!"
+    } else if model.lives == 1 {
+        "LAST LIFE - DODGE THE BOMBS!"
+    } else if model.wave >= final_wave {
+        "GOAL: CLEAR THIS WAVE TO WIN!"
+    } else {
+        "GOAL: CLEAR WAVE 5 - DON'T LET THEM LAND"
+    }
+
+status_color : Model -> U8
+status_color = |model|
+    if model.phase == "lost" {
+        196
+    } else if model.phase == "won" or model.phase == "victory" {
+        46
+    } else {
+        226
+    }
 
 glyph_for_row : U64 -> Str
 glyph_for_row = |row|
@@ -529,7 +715,9 @@ color_for_row = |row|
 
 result_outcome : Model -> Str
 result_outcome = |model|
-    if model.phase == "won" {
+    if model.phase == "victory" {
+        "win"
+    } else if model.phase == "won" {
         "wave_clear"
     } else if model.phase == "lost" {
         "game_over"
@@ -539,7 +727,7 @@ result_outcome = |model|
 
 result_summary : Model -> Str
 result_summary = |model|
-    "Space Invaders wave ${model.wave.to_str()} score ${model.score.to_str()} (${model.phase})"
+    "Space Invaders wave ${model.wave.to_str()} score ${model.score.to_str()} best ${model.best.to_str()} (${model.phase})"
 
 records : Model -> Str
 records = |model| encode_or_crash(
@@ -551,6 +739,8 @@ records = |model| encode_or_crash(
         { key: "aliens_left", value: RocJson.Number(aliens_left(model).to_str()) },
         { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
         { key: "ship_x", value: RocJson.Number(model.player_x.to_str()) },
+        { key: "best", value: RocJson.Number(model.best.to_str()) },
+        { key: "msg", value: RocJson.String(status_line(model)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -565,7 +755,7 @@ records = |model| encode_or_crash(
     ]),
 )
 
-## The game runs on a one-second tick (the host's fastest default).
+## The game runs on a half-second tick.
 wants : Model -> Str
 wants = |_model| encode_or_crash(
     RocJson.Object([
@@ -576,8 +766,9 @@ wants = |_model| encode_or_crash(
 )
 
 ## The whole model as one JSON object; `restore` reads it back with
-## per-field defaults, so a checkpoint the game cannot parse restarts
-## the current wave's shape rather than trapping.
+## per-field defaults (legacy snapshots included) and reconciles
+## impossible states, so a checkpoint the game cannot parse restarts
+## sensibly rather than trapping or softlocking.
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
@@ -596,9 +787,19 @@ snapshot = |model| encode_or_crash(
         { key: "bullet_x", value: RocJson.Number(model.bullet_x.to_str()) },
         { key: "bullet_y", value: RocJson.Number(model.bullet_y.to_str()) },
         { key: "bombs", value: RocJson.Array(List.map(model.bombs, |bomb| RocJson.Array([RocJson.Number(bomb.x.to_str()), RocJson.Number(bomb.y.to_str())]))) },
+        { key: "best", value: RocJson.Number(model.best.to_str()) },
+        { key: "msg", value: RocJson.String(model.msg) },
     ]),
 )
 
+## Legacy snapshots (no best/msg, possibly paused) restore with
+## defaults — best starts at the restored score, pause is kept —
+## and every field is reconciled so a hostile or half-written
+## checkpoint cannot softlock the game: zero aliens mid-play is a
+## wave clear, zero lives is a loss, a landed formation has invaded,
+## an out-of-field bullet is gone, rng 0 (xorshift's fixed point,
+## which would bomb the same column every tick) is reseeded, and
+## score/wave/lives/bombs are capped before they can overflow.
 restore : Str -> Model
 restore = |text|
     match RocJson.decode(text) {
@@ -607,25 +808,50 @@ restore = |text|
             fresh = init(0)
             aliens = string_field(event, "aliens")
             phase = string_field(event, "phase")
-            {
-                phase: if phase == "won" or phase == "lost" { phase } else { "playing" },
-                score: num_field(event, "score", fresh.score),
-                lives: num_field(event, "lives", fresh.lives),
-                wave: num_field(event, "wave", fresh.wave),
+            score = clamp(num_field(event, "score", fresh.score), 0, 999999)
+            bullet_x = clamp(num_field(event, "bullet_x", fresh.bullet_x), 0, field_width - 1)
+            bullet_y = num_field(event, "bullet_y", fresh.bullet_y)
+            rng = num_field(event, "rng", fresh.rng)
+            msg = string_field(event, "msg")
+            reconcile({
+                phase: if phase == "won" or phase == "victory" or phase == "lost" or phase == "paused" { phase } else { "playing" },
+                score: score,
+                lives: if phase == "lost" { 0 } else { clamp(num_field(event, "lives", fresh.lives), 0, 5) },
+                wave: clamp(num_field(event, "wave", fresh.wave), 1, 99),
                 ticks: num_field(event, "ticks", fresh.ticks),
-                rng: num_field(event, "rng", fresh.rng),
+                rng: if rng == 0 { fresh.rng } else { rng },
                 player_x: clamp(num_field(event, "player_x", fresh.player_x), 1, field_width - 2),
                 dir: if num_field(event, "dir", fresh.dir) == 1 { 1 } else { 0 },
                 ox: clamp(num_field(event, "ox", fresh.ox), 0, field_width - 2),
                 oy: clamp(num_field(event, "oy", fresh.oy), 0, player_row),
-                aliens: if Str.count_utf8_bytes(aliens) == 32 { aliens } else { formation },
-                bullet_on: if num_field(event, "bullet_on", fresh.bullet_on) == 1 { 1 } else { 0 },
-                bullet_x: num_field(event, "bullet_x", fresh.bullet_x),
-                bullet_y: num_field(event, "bullet_y", fresh.bullet_y),
-                bombs: bombs_field(event),
-            }
+                aliens: if valid_aliens(aliens) { aliens } else { formation },
+                bullet_on: if num_field(event, "bullet_on", fresh.bullet_on) == 1 and bullet_y < player_row { 1 } else { 0 },
+                bullet_x: bullet_x,
+                bullet_y: clamp(bullet_y, 0, player_row - 1),
+                bombs: List.take_first(bombs_field(event), 6),
+                best: clamp(num_field(event, "best", score), 0, 999999),
+                msg: if Str.count_utf8_bytes(msg) <= 40 { msg } else { "" },
+            })
         }
     }
+
+valid_aliens : Str -> Bool
+valid_aliens = |aliens|
+    Str.count_utf8_bytes(aliens) == 32 and List.all(Str.to_utf8(aliens), |cell| cell == 48 or cell == 49)
+
+reconcile : Model -> Model
+reconcile = |model| {
+    extent = live_extent(model)
+    if model.lives == 0 {
+        { ..model, phase: "lost", msg: if model.msg == "" { "GAME OVER - ENTER TO RETRY" } else { model.msg } }
+    } else if extent.count == 0 and (model.phase == "playing" or model.phase == "paused") {
+        { ..model, phase: if model.wave >= final_wave { "victory" } else { "won" }, msg: if model.msg == "" { "WAVE CLEAR! ENTER = NEXT WAVE" } else { model.msg } }
+    } else if (model.phase == "playing" or model.phase == "paused") and model.oy + extent.max_row >= player_row {
+        { ..model, lives: 0, phase: "lost", msg: "THEY LANDED! GAME OVER - ENTER RETRY" }
+    } else {
+        model
+    }
+}
 
 bombs_field = |event|
     match RocJson.get(event, "bombs") {
@@ -800,7 +1026,8 @@ playthrough = List.fold(
 expect playthrough.score == 10 and playthrough.ticks == 5
 expect playthrough.phase == "playing" and playthrough.lives == 3 and aliens_left(playthrough) == 31
 expect playthrough.bullet_on == 0 and playthrough.player_x == 22
-expect Str.starts_with(records(playthrough), "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5,\"ship_x\":22,\"app_result\":{")
+expect Str.starts_with(records(playthrough), "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5,\"ship_x\":22,\"best\":")
+expect Str.contains(records(playthrough), ",\"app_result\":{")
 expect Str.contains(records(playthrough), "\"app_id\":\"space-invaders\"")
 expect Str.contains(records(playthrough), "\"result_kind\":\"score\"")
 
@@ -850,4 +1077,75 @@ expect {
     paused.phase == "paused" and tick(paused).ticks == paused.ticks
     and update(paused, 0, "pause").phase == "playing"
     and Str.contains(wants(init(0)), "time.tick:500")
+}
+
+# Lane VT: no silent dead presses — case/padding/aliases work, and
+# unknown words, mid-wave Next, edge bumps, and reloading all answer.
+expect update(init(0), 0, " FIRE ").bullet_on == 1 and update(init(0), 0, "Shoot").bullet_on == 1
+expect update(init(0), 0, "[Left]").player_x == 18 and update(init(0), 0, "help").msg == help_msg
+expect {
+    unknown = update(init(0), 0, "warp")
+    unknown.msg == unknown_msg and unknown.player_x == 20 and unknown.phase == "playing"
+}
+expect Str.contains(update(init(0), 0, "next").msg, "CLEAR ALL INVADERS")
+expect Str.contains(fire(fire(init(0))).msg, "RELOADING")
+expect Str.contains(move_player({ ..init(0), player_x: 1 }, 0).msg, "EDGE")
+expect {
+    paused = update(init(0), 0, "P")
+    paused.phase == "paused"
+    and Str.contains(update(paused, 0, "left").msg, "PAUSED")
+    and update(paused, 0, "enter").phase == "playing"
+}
+
+# Escalation: lower starts, more and likelier bombs in later waves;
+# reset keeps the best score instead of dropping it.
+expect wave_start(init(0), 9).oy == 7 and Str.contains(wave_start(init(0), 5).msg, "FINAL WAVE")
+expect bomb_cap(1) == 3 and bomb_cap(4) == 6 and bomb_chance(1) == 4 and bomb_chance(5) == 8
+expect {
+    reset = update({ ..init(0), score: 500, wave: 3, lives: 1, best: 777 }, 0, "reset")
+    reset.phase == "playing" and reset.wave == 1 and reset.score == 0 and reset.lives == 3 and reset.best == 777
+}
+
+# The frame declares its buttons and names the danger/goal.
+expect List.any(Term.text_lines(frame(init(0))), |line| Str.contains(line, "[Left] [Right] [Fire] [Pause]"))
+expect List.any(Term.text_lines(frame(init(0))), |line| Str.contains(line, "[Next] [Reset]"))
+expect Str.contains(status_line({ ..init(0), msg: "", oy: 12 }), "INVADERS LOW")
+expect Str.contains(status_line({ ..init(0), msg: "" }), "CLEAR WAVE 5")
+
+# Legacy snapshot (no best/msg, paused, rng 0, bullet out of field)
+# restores reconciled, not softlocked; zero aliens mid-play is a clear.
+legacy : Model
+legacy = restore("{\"phase\":\"paused\",\"score\":250,\"lives\":2,\"wave\":2,\"ticks\":9,\"rng\":0,\"player_x\":20,\"dir\":1,\"ox\":1,\"oy\":2,\"aliens\":\"11111111111111111111111111111111\",\"bullet_on\":1,\"bullet_x\":20,\"bullet_y\":99,\"bombs\":[]}")
+
+expect legacy.phase == "paused" and legacy.best == 250 and legacy.rng != 0 and legacy.bullet_on == 0
+expect restore("{\"phase\":\"playing\",\"lives\":2,\"wave\":2,\"aliens\":\"00000000000000000000000000000000\"}").phase == "won"
+expect aliens_left(restore("{\"phase\":\"playing\",\"aliens\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}")) == 32
+
+# Win played to completion through `update`: last alien of wave 5,
+# shot down with the fire command and a host tick, then Next runs
+# the endless wave 6 with score and lives carried over.
+final_shot : Model
+final_shot = List.fold(
+    ["fire", tick_event],
+    { ..init(0), phase: "playing", wave: 5, score: 1000, best: 1000, lives: 2, aliens: "10000000000000000000000000000000", ox: 10, oy: 15, player_x: 11, msg: "" },
+    |model, event| update(model, 0, event),
+)
+
+expect final_shot.phase == "victory" and final_shot.score == 1530 and final_shot.lives == 3 and final_shot.best == 1530
+expect Str.contains(final_shot.msg, "YOU WIN")
+expect {
+    endless = update(final_shot, 0, "next")
+    endless.phase == "playing" and endless.wave == 6 and endless.score == 1530 and aliens_left(endless) == 32
+}
+
+# Lose played to completion through `update`: the last life ends on
+# a host tick, then restart begins a fresh game keeping the best.
+final_bomb : Model
+final_bomb = update({ ..init(0), lives: 1, score: 400, best: 900, bombs: [{ x: 20, y: player_row - 1 }] }, 0, tick_event)
+
+expect final_bomb.phase == "lost" and final_bomb.lives == 0 and final_bomb.best == 900
+expect Str.contains(final_bomb.msg, "SHIP DESTROYED")
+expect {
+    retry = update(final_bomb, 0, "restart")
+    retry.phase == "playing" and retry.wave == 1 and retry.score == 0 and retry.lives == 3 and retry.best == 900
 }

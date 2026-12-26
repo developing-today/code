@@ -689,7 +689,9 @@ mod tests {
         let ref_a = published(&mut plane, &p_a, b"same", 0);
         let ref_b = published(&mut plane, &p_b, b"same", 0);
         assert!(refs.publish_cas(&plane, &ref_a) && refs.publish_cas(&plane, &ref_b));
-        let cap_a = plane.mint(&ref_a, Operation::Read, &refs, 0).expect("mint a");
+        let cap_a = plane
+            .mint(&ref_a, Operation::Read, &refs, 0)
+            .expect("mint a");
         let mut moved = cap_a.clone();
         moved.partition = p_b;
         assert_eq!(
@@ -717,7 +719,9 @@ mod tests {
         let mut refs = Refs::default();
         // Enter GC candidacy at t=100, then re-publish before grace expires.
         assert_eq!(plane.sweep(&eu(), &refs, 100).marked, 1);
-        let republished = plane.publish(&receipt, 100 + GRACE_MS - 1).expect("republish");
+        let republished = plane
+            .publish(&receipt, 100 + GRACE_MS - 1)
+            .expect("republish");
         // Re-publishing cleared GC candidacy, so the next sweep only marks fresh candidacy.
         let sweep = plane.sweep(&eu(), &refs, 100 + GRACE_MS);
         assert!(sweep.deleted.is_empty());

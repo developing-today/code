@@ -9,39 +9,51 @@ The game is pure: it reads no clock and no random source, so the same seed and t
 - The board is a 7x7 square with its four 2x2 corners cut away, leaving 33 holes. All holes but one start with a peg.
 - A peg jumps up, down, left or right over a neighbouring peg into the empty hole just beyond it. The jumped peg is removed.
 - The game ends when no jump is left. One peg left in the centre is a perfect finish.
+- Finishing with **5 pegs or fewer is a WIN** and earns `next`; **6 or more is a LOSE**, and `reset` retries the same seed. There is no seed-shopping command: the seed is set when the run starts, and `next` is locked until a WIN.
+- A WIN's `next` deals the next seed/start hole at the next level, where scores multiply by the level. A loss retries the same seed, with the attempt count rising.
 
-| Pegs left at the end | Finish                  |
-| -------------------- | ----------------------- |
-| 1, in the centre     | Perfect                 |
-| 1, elsewhere         | One peg left            |
-| 2 or 3               | Excellent               |
-| 4 or 5               | Good                    |
-| 6 or more            | The number of pegs left |
+| Pegs left at the end | Finish                  | Grade (before hint-debt caps) |
+| -------------------- | ----------------------- | ----------------------------- |
+| 1, in the centre     | Perfect                 | S (clean: no hints/restarts)  |
+| 1, elsewhere         | One peg left            | A                             |
+| 2 or 3               | Excellent               | B                             |
+| 4 or 5               | Good                    | C                             |
+| 6 to 9               | The number of pegs left | D                             |
+| 10 or more           | The number of pegs left | F                             |
+
+Score is 100 per peg removed plus a finish bonus (perfect 5000, one peg 3000, 2–3 pegs 1500, 4–5 pegs 500), multiplied by the level, minus hint debt.
+
+**Hints** are capped at **5 per run** with escalating debt (100/200/300/400/500, subtracted from the score and capping the grade; re-asking on the same board charges again). Hint debt and the attempt count survive `reset`, `quit`/`resume`, a loss, an earned `next`, and snapshot restore — none of them shed debt. The hint itself is only ever revealed by buying one; it never appears in the view or records before that.
 
 ## Seeds
 
-The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is the classic centre start. Seeds 1 to 32 pick the other holes in reading order, from the top row down.
+The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is the classic centre start. Seeds 1 to 32 pick the other holes in reading order, from the top row down. An earned `next` advances the seed by one (wrapping at the `U64` maximum).
 
 ## Controls
 
+Every view ends with a state-aware `Buttons:` row. Each button label is exactly a command the parser accepts verbatim — the default-controls deck sends it as-is, and the text box / terminal take the same commands. Only live commands are offered (no `undo`/`reset` before a jump, no `hint` past the cap or after the end, no `next` until a WIN earns it). Button-only play works: `select` a peg that can jump, then press one of its `jump` buttons.
+
 | Surface | Control                                                               |
 | ------- | --------------------------------------------------------------------- |
+| Text    | `select <row,col>` selects a peg that can jump; `deselect` clears it  |
 | Text    | `jump <row,col> <row,col>` jumps from the first hole to the second    |
-| Text    | `undo`, `reset`, `new <seed>`                                         |
+| Text    | `hint` (capped, debt), `undo`, `reset` (retry seed, attempt +1)      |
+| Text    | `next` (only after a WIN), `quit`, `resume`                           |
+| Pointer | Button row under the board (undo / hint / next / reset bands), routed through the same commands, so gating and debt apply |
 | Pointer | Click a peg that can jump to select it, then click a highlighted hole |
 | Pointer | Click the selected peg again to deselect it; a secondary click undoes |
 
-Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events expect a JSON `type: "pointer"`, `event: "release"`, `is_click: true` payload with 0-based `x` (column) and `y` (row) and `button` set to `"primary"` or `"secondary"`.
+Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events expect a JSON `type: "pointer"`, `event: "release"`, `is_click: true` payload with 0-based `x` (column) and `y` (row) and `button` set to `"primary"` or `"secondary"`. Junk, unknown and extra-argument input is a loud `ERROR:` notice and changes nothing else; a real click that does nothing is likewise an `ERROR:` (non-click pointer events such as presses are filtered silently).
 
 ## Views and records
 
-The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and the holes it can jump into as `+`, with the pegs left, the jumps available and the moves made.
+The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and the holes it can jump into as `+`, with the level, seed, start hole, score, pegs left, jumps available, moves made, hints left, debt and attempts. Every view carries a `GOAL:` line, a `DANGER:` line (dead-end and stranded-peg warnings), any `ERROR:`/`NOTICE:` line, a bought hint, and the `Buttons:` row. A finished board banners `GAME OVER: WIN` or `GAME OVER: LOSE` with its S–F grade; a quit board banners `QUIT` with `[resume] [reset]` buttons.
 
-`records` emits JSON containing `app_id` (`"peg-solitaire"`), `seed`, `start` (`"<row>,<col>"`), `board`, `pegs`, `jumps`, `moves`, `over`, `perfect`, `tier`, and an `app_result` object (`app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "finished"`, `summary`).
+`records` emits JSON containing `app_id` (`"peg-solitaire"`), `seed`, `start` (`"<row>,<col>"`), `board`, `pegs`, `jumps`, `moves`, `over`, `perfect`, `tier`, `grade`, `score`, `level`, `hints_used`, `hints_left`, `debt`, `attempts`, `quit`, `notice`, `warning`, `next_earned`, `next_seed`, and an `app_result` object (`app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "lost"`, `summary`).
 
 ## Snapshot
 
-`snapshot` encodes a JSON `version: 1` object with `version`, `seed`, `history`, `selected` (0-based board index, or `49` when no peg is selected), and `board` (without selection highlighting). `restore` re-deals and replays `history`, checks that `version == 1`, `seed` and `selected` are numeric, `selected` is either `49` or a peg with at least one legal jump, and `board` matches the replayed state; otherwise it falls back to `init(0)`.
+`snapshot` encodes a JSON `version: 1` object with `version`, `seed`, `history`, `selected` (0-based board index, or `49` when no peg is selected), `hint`, and `board` (without selection highlighting), plus additive `hints`/`debt`, `attempts`, `level`, `quit` and `notice` fields that are omitted at their default/zero values — so legacy snapshots encode byte-identically and old snapshot strings still restore. `restore` re-deals and replays `history`, validating to reachable-state bounds: history must be canonical jumps that each apply and reproduce `board`, `selected` must be `49` or a peg with a legal jump, a stored `hint` must be exactly the hint that board would sell and be paid for (`hints`/`debt` must agree, at most 5 hints), and `attempts`/`level`/`quit`/`notice` must be in range; otherwise it falls back to `init(0)`.
 
 ## Manifest and capabilities
 
@@ -53,7 +65,7 @@ Declared in `app.toml` (`id = "peg-solitaire"`, `name = "Peg Solitaire"`, `versi
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 22 `expect` checks):
+From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 44 `expect` checks):
 
 ```sh
 roc test apps/peg-solitaire/game/main.roc
@@ -63,5 +75,3 @@ bash apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
-
-Score: 100 per peg removed plus a finish bonus (perfect 5000). `hint` selects and names the jump that leaves the most jumps open. Buttons under the board: [Undo] [Hint] [Reset]; text commands still work in the terminal/text box.

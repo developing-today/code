@@ -24,8 +24,7 @@ class OpenMetricsGuardTest(unittest.TestCase):
         self.assertTrue(validate(rec))
 
     def test_total_suffix_collision_flagged(self):
-        rec = dict(_good(),
-                   metric_families=["http_requests", "http_requests_total"])
+        rec = dict(_good(), metric_families=["http_requests", "http_requests_total"])
         self.assertTrue(validate(rec))
 
     def test_oversized_exemplar_flagged(self):

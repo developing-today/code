@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9575 - DRIP Entity Tag (DET) Authentication Formats and Protocols for Broadcast Remote Identification (RID)
 
 - **Batch / Track**: `21513-b654` / Track B (`B865-B867`)
-- **Primary Source**: IETF RFC 9575, *DRIP Entity Tag (DET) Authentication Formats and Protocols for Broadcast Remote Identification (RID)* (Proposed Standard, Internet Area, A. Wiethuechter, S. Card, R. Moskowitz, June 2024)
+- **Primary Source**: IETF RFC 9575, _DRIP Entity Tag (DET) Authentication Formats and Protocols for Broadcast Remote Identification (RID)_ (Proposed Standard, Internet Area, A. Wiethuechter, S. Card, R. Moskowitz, June 2024)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9575/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

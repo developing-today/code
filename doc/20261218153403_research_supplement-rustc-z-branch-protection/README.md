@@ -32,4 +32,4 @@ The unstable `rustc` flag `-Z branch-protection=<options>` enables hardware-assi
   2. Verify `-Z branch-protection=pac-ret,leaf,b-key` switches signing instructions to `pacibsp`/`autibsp` including leaf functions.
   3. Verify invalid combinations (`-Z branch-protection=leaf` without `pac-ret`, or unknown tokens) fail `rustc` CLI validation with a non-zero exit code.
   4. Verify passing `-Z branch-protection=bti` on a non-AArch64 target (e.g., `x86_64-unknown-linux-gnu`) is rejected cleanly.
-- **Primary Source**: The Rust Unstable Book, *branch-protection* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html
+- **Primary Source**: The Rust Unstable Book, _branch-protection_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html

@@ -13,7 +13,9 @@ def evaluate(plan):
     if plan.get("admin_token_in_worker_secrets_or_env"):
         findings.append("admin token must never be placed in Worker secrets/env")
     if not plan.get("day_to_day_token_scoped"):
-        findings.append("day-to-day token scoped to Workers/KV/R2/D1/Queues + Tail read")
+        findings.append(
+            "day-to-day token scoped to Workers/KV/R2/D1/Queues + Tail read"
+        )
     if not plan.get("r2_token_bucket_scoped"):
         findings.append("R2 token must be bucket-scoped")
     if not plan.get("inference_token_inference_only"):

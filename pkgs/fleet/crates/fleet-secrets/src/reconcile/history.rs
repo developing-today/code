@@ -1622,8 +1622,9 @@ mod tests {
         .expect_err("newline destination must fail");
         assert!(matches!(err, HistoryError::Schema(_)));
 
-        let err = ProtectedHistoryReceipt::seal(&key, &nonces, &hid, "dest-a", &binding, "   ", &art)
-            .expect_err("blank copy_digest must fail");
+        let err =
+            ProtectedHistoryReceipt::seal(&key, &nonces, &hid, "dest-a", &binding, "   ", &art)
+                .expect_err("blank copy_digest must fail");
         assert!(matches!(err, HistoryError::Schema(_)));
     }
 
@@ -1659,7 +1660,14 @@ mod tests {
             destination: "dest-a".to_string(),
         };
         assert_eq!(
-            plan_additive_repair(&rec, &incident, &receipt, &key, Some(&blank_review), repair_date),
+            plan_additive_repair(
+                &rec,
+                &incident,
+                &receipt,
+                &key,
+                Some(&blank_review),
+                repair_date
+            ),
             Err(HistoryError::RepairNeedsReview)
         );
 

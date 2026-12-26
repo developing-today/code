@@ -6,6 +6,7 @@ checks the transitive closure: a pure-tier package must not reach an
 effectful-tier package through any chain of intermediates, every
 package's tier must be known, and self-imports are named.
 """
+
 import sys
 
 TIERS = {"pure", "capability", "effectful"}
@@ -27,8 +28,7 @@ def validate(record):
     packages = record.get("packages") or {}
     if not packages:
         findings.append("no packages recorded")
-    imports = {name: (info.get("imports") or [])
-               for name, info in packages.items()}
+    imports = {name: (info.get("imports") or []) for name, info in packages.items()}
     for name, info in packages.items():
         tier = info.get("tier")
         if tier not in TIERS:
@@ -42,17 +42,19 @@ def validate(record):
             for reached in sorted(_closure(name, imports)):
                 if packages.get(reached, {}).get("tier") == "effectful":
                     findings.append(
-                        f"{name}: pure package transitively reaches "
-                        f"effectful {reached}")
+                        f"{name}: pure package transitively reaches effectful {reached}"
+                    )
     return findings
 
 
 def _good():
-    return {"packages": {
-        "roc-deck": {"tier": "pure", "imports": ["roc-rng"]},
-        "roc-rng": {"tier": "pure", "imports": []},
-        "id-shell": {"tier": "effectful", "imports": ["roc-deck"]},
-    }}
+    return {
+        "packages": {
+            "roc-deck": {"tier": "pure", "imports": ["roc-rng"]},
+            "roc-rng": {"tier": "pure", "imports": []},
+            "id-shell": {"tier": "effectful", "imports": ["roc-deck"]},
+        }
+    }
 
 
 def main():

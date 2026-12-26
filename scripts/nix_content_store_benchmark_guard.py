@@ -8,6 +8,7 @@ downside keeps the design for option value. Surface: pruning per
 consumer kind, retention/usage admin, ACL'd trusted sharing, and
 per-tenant derivation lists as complete backups. Pure core.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

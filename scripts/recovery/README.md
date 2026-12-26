@@ -17,3 +17,18 @@ Supported COPY identifiers are unquoted ASCII SQL identifiers; quoted/comma-bear
 Apply only after verifying Turso-specific constraint/trigger behavior. Existing live tables require missing-key-only reconciliation, canonical temporal key matching, and explicit conflict review, not replacement. The local candidate includes all ingest parent rows for FK verification; this is not permission to overwrite live parents. No data or credentials belong in the repository.
 
 `import_runtime.py` defaults to dry-run and requires explicit reviewed SQLite and SQL hashes for apply. It guards existing parent uniqueness, preserves existing parent values, and creates new runtime tables atomically. An uncertain COMMIT is never automatically retried. `import_aa_missing.py` separately restores only the reviewed three source and 157 sheet IDs, refusing existing IDs or drift in baseline counts/column layout. Existing 79 AA conflicts, including source 41, are never updated. Both importers refuse HTTP redirects and require intact transaction batons.
+## Scheduled CI Verification
+
+The recovery pipeline test suites are run nightly by
+`.github/workflows/scripts-test.yml` (`scripts-test`, cron `17 7 * * *` — daily
+at 07:17 UTC, plus `workflow_dispatch`; catalogued in
+`doc/fleet-schedule-registry.md`):
+
+- **Run recovery import pipeline tests (#17718):** discovers and executes the
+  9 `unittest` modules under `scripts/recovery/` (`test_exact_flags.py`,
+  `test_import_aa_missing.py`, `test_import_config_sources.py`,
+  `test_import_mirror_history.py`, `test_import_platform_missing.py`,
+  `test_import_runtime.py`, `test_pg_copy_archive.py`,
+  `test_prepare_runtime.py`, and `test_read_pipeline.py`).
+- **Run #12518 authenticated UI capability-gap receipt test:** runs
+  `python3 -I scripts/recovery/test_12518_authenticated_ui_check.py`.

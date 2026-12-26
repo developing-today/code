@@ -2,9 +2,17 @@
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
+export const INTERSECTION_DROP_DX = 176
+export const INTERSECTION_DROP_DY = -76
 const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WAREHOUSE_HALF_H
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
+export function intersectionDrop(iris) {
+  const gx = Math.max(0, Math.round((iris?.x ?? 0) / W))
+  const gy = Math.max(0, Math.round(-(iris?.y ?? 0) / H))
+  const tileX = gx * W, tileY = -gy * H
+  return { x: tileX + INTERSECTION_DROP_DX, y: tileY + INTERSECTION_DROP_DY, tileX, tileY }
+}
 // The suffixes are outlet numbers, never decimal fractions.
 const outlets=[
   {port:1,a:1,b:17,dx:-744,dy:0},
@@ -192,14 +200,15 @@ const tracks=new Map()
 function track(walk,iris){
   const id=[walk.x,walk.y,iris.x,iris.y].join('/')
   if(tracks.has(id))return tracks.get(id)
-  const top=walk.y-310, row=iris.y-310, spine=walk.x+360
-  const east=iris.x>spine,drop=iris.x+(east?-176:176)
+  const dropPt=intersectionDrop(iris)
+  const top=walk.y-310, row=dropPt.tileY-310, spine=walk.x+360
+  const drop=dropPt.x, east=drop>spine
   const points=[[walk.x,walk.y],[walk.x,top]]
   // Every entrance feeds the eastbound ceiling header. For a same-row
   // westbound trip switch onto its parallel rail before turning back.
   const line=!east&&row===top?row-192:row
   if(line!==top)points.push([spine,top],[spine,line])
-  points.push([drop,line],[drop,iris.y+32])
+  points.push([drop,line],[drop,dropPt.y])
   const pieces=[]
   let x=walk.x,y=walk.y
   function straight(u,v){
@@ -215,7 +224,7 @@ function track(walk,iris){
     pieces.push({x,y,u,v,turn,angle:Math.atan2(dy,dx),cx:x+ex*62,cy:y+ey*62})
     x=u;y=v
   }
-  straight(drop,iris.y+32)
+  straight(drop,dropPt.y)
   // Reserve time for every junction, even on an express run.
   const last=pieces.length-1
   const weight=p=>p.turn ? .48 : Math.min(4,Math.sqrt(p.length/220))
@@ -246,9 +255,9 @@ export function tubeFrame(from,to,t){
   const pieces=track(walk,iris)
   if(clock>=3.6)return {x:iris.x,y:iris.y,angle:-Math.PI/2,clock}
   if(clock>=3.39){
-    // Stay on the buried row to the outlet, then rise into the iris.
-    // Reverse the same two sections on the way back to the walk-in.
-    const end=pieces.at(-1), along=smooth((clock-3.39)/.16), rise=smooth((clock-3.55)/.05)
+    // Travel orthogonally underground from the central-intersection shaft
+    // to the target iris circle, reversing symmetrically on return legs.
+    const end=pieces.at(-1), along=smooth((clock-3.39)/.12), rise=smooth((clock-3.51)/.09)
     return {x:end.u+(iris.x-end.u)*along,y:end.v+(iris.y-end.v)*rise,angle:-Math.PI/2,clock}
   }
   const p=pieces.find(p=>clock<=p.end)||pieces.at(-1)
@@ -463,16 +472,17 @@ export function layoutForStation(p) {
       }else if(stagger){
         const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
         dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
-        dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
+        dy=(row-(rows-1)/2)*(p.y?490:266)+(i%2?(p.y?23:16):(p.y?-23:-16))
       }else{
-        const radius=p.y?282:i<8?318:133
+        const radius=p.y?282:i<8?307:130
         const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
         dx=radius*Math.cos(angle)
         dy=radius*Math.sin(angle)
       }
       if(transpose)[dx,dy]=[dy,dx]
-      const x=482+Math.round(dx)+next(19)-9+(p.y?ring*6:0)
-      const y=465+Math.round(dy)+next(19)-9+(p.y?ring*6:0)
+      const jitter=p.y?19:15, halfJitter=jitter>>1
+      const x=482+Math.round(dx)+next(jitter)-halfJitter+(p.y?ring*6:0)
+      const y=(p.y?465:500)+Math.round(dy)+next(jitter)-halfJitter+(p.y?ring*6:0)
       points.push([right?x:-x,south?y:-y])
     }
     for(let i=0;i<perBay;i++){
@@ -555,6 +565,7 @@ function tile(p, catalog) {
   }
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
+    add('drop','',INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,64,40,{solid:false})
     for(const v of outlets){
       const station={...p,port:v.port}
       if(outlet(station))add('iris',dot(station),v.dx,v.dy,60,40,{solid:false,station})
@@ -665,16 +676,48 @@ function drawItem(c,o,active,open,shut,time) {
     const lw=Math.max(44,String(o.label).length*10+12)
     box(c,-lw/2,27,lw,18,'#0d1e2bcc')
     lettering(c,o.label,0,41,15,silver,lw-4)
+  } else if(o.kind==='drop') {
+    const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-310-o.y
+    oval(c,0,0,36,20,iron)
+    oval(c,0,-2,30,16,dark)
+    oval(c,0,-3,24,12,'#19404f')
+    box(c,-31,headerTop+62,62,-headerTop-62,'#a7ffff18')
+    box(c,-10,headerTop+62,8,-headerTop-62,'#e2ffff14')
+    for(const s of [-1,1]) {
+      box(c,s*30-2,headerTop+62,4,-headerTop-62,silver)
+      box(c,s*20-2,headerTop+68,3,-headerTop-70,'#c3fcff44')
+    }
+    oval(c,0,-106,33,9,iron)
+    oval(c,0,-110,32,8,silver)
+    oval(c,0,-111,26,6,'#a7ffff22')
+    if(c.beginPath && c.arc && c.stroke) {
+      c.save()
+      c.lineCap='butt'
+      c.strokeStyle='#a7ffff24'
+      c.lineWidth=60
+      c.beginPath()
+      c.arc(62,headerTop+62,62,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.strokeStyle=silver
+      c.lineWidth=4
+      c.beginPath()
+      c.arc(62,headerTop+62,92,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.beginPath()
+      c.arc(62,headerTop+62,32,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.restore()
+    }
   } else if(o.kind==='tube') {
     oval(c,0,0,42,24,iron)
     oval(c,0,-3,36,20,dark)
     oval(c,0,-4,30,16,'#285561')
-    // Vertical glass riser extending continuously into the overhead ceiling header run.
-    box(c,-34,-272,68,272,'#a7ffff22')
-    box(c,-12,-272,10,272,'#e2ffff18')
+    // Vertical glass riser extending continuously into the overhead ceiling header run (-310 centerline).
+    box(c,-34,-248,68,248,'#a7ffff22')
+    box(c,-12,-248,10,248,'#e2ffff18')
     for(const s of [-1,1]) {
-      box(c,s*33-2,-272,4,274,silver)
-      box(c,s*23-2,-256,4,254,'#c3fcff58')
+      box(c,s*33-2,-248,4,250,silver)
+      box(c,s*23-2,-232,4,230,'#c3fcff58')
       box(c,s<0?-32:32-shut*32,-100,32*shut,105,'#90d3d5b0')
     }
     // Open collar flange rings (translucent glass center, never a closed cap on top).
@@ -691,30 +734,30 @@ function drawItem(c,o,active,open,shut,time) {
       c.strokeStyle='#a7ffff28'
       c.lineWidth=64
       c.beginPath()
-      c.arc(62,-272,62,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,62,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.strokeStyle=silver
       c.lineWidth=4
       c.beginPath()
-      c.arc(62,-272,94,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,94,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.beginPath()
-      c.arc(62,-272,30,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,30,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.restore()
     } else {
-      box(c,-34,-334,96,62,'#a7ffff28')
+      box(c,-34,-310,96,62,'#a7ffff28')
     }
     // Ceiling header run (soft faded outer sections, never an abrupt capped top).
-    box(c,62,-366,188,64,'#a7ffff22')
-    box(c,250,-366,76,64,'#a7ffff10')
-    box(c,62,-368,240,4,silver)
-    box(c,62,-304,240,4,silver)
-    box(c,62,-356,220,3,'#e7ffff66')
+    box(c,62,-342,188,64,'#a7ffff22')
+    box(c,250,-342,76,64,'#a7ffff10')
+    box(c,62,-344,240,4,silver)
+    box(c,62,-280,240,4,silver)
+    box(c,62,-332,220,3,'#e7ffff66')
     for(const hx of [118,218]) {
-      box(c,hx,-384,6,18,iron)
-      box(c,hx-4,-370,14,70,iron)
-      box(c,hx-2,-368,10,66,'#7ea3b066')
+      box(c,hx,-360,6,18,iron)
+      box(c,hx-4,-346,14,70,iron)
+      box(c,hx-2,-344,10,66,'#7ea3b066')
     }
   } else if(o.kind==='terminal') {
     oval(c,0,4,26,12,iron)
@@ -859,7 +902,68 @@ export function warehouse(api) {
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
         paintFixture(c,o,{time})
       }
+      drawOverhead(c,x,y,w,h)
     }
+    c.restore()
+  }
+  function drawOverhead(c,x,y,w,h) {
+    if(!c?.beginPath||!c?.stroke)return
+    const silver='#b4c6cc',iron='#53657a'
+    const drawPipe=(x1,y1,x2,y2)=>{
+      const horiz=y1===y2
+      c.beginPath()
+      c.moveTo(x1,y1)
+      c.lineTo(x2,y2)
+      for(const [width,col] of [[68,'#132f4399'],[62,'#78bacb88'],[55,'#204c6688'],[49,'#31667788'],[43,'#193d5288']]){
+        c.lineWidth=width;c.strokeStyle=col;c.stroke()
+      }
+      c.lineWidth=3;c.strokeStyle=silver
+      c.beginPath()
+      if(horiz){
+        c.moveTo(x1,y1-31);c.lineTo(x2,y2-31)
+        c.moveTo(x1,y1+31);c.lineTo(x2,y2+31)
+      }else{
+        c.moveTo(x1-31,y1);c.lineTo(x2-31,y2)
+        c.moveTo(x1+31,y1);c.lineTo(x2+31,y2)
+      }
+      c.stroke()
+      const lo=horiz?Math.min(x1,x2):Math.min(y1,y2)
+      const hi=horiz?Math.max(x1,x2):Math.max(y1,y2)
+      c.strokeStyle='#9cf5eb88';c.lineWidth=4
+      for(let d=lo+71;d<hi;d+=142){
+        c.beginPath()
+        if(horiz){c.moveTo(d,y1-34);c.lineTo(d,y1+34)}
+        else{c.moveTo(x1-34,d);c.lineTo(x1+34,d)}
+        c.stroke()
+      }
+    }
+    c.save()
+    c.lineCap='butt'
+    c.lineJoin='round'
+    visible(x,y,w+400,h+1020,p=>{
+      const X=p.x*W,Y=-p.y*H
+      const left=p.x===0?X:X-HALF_W
+      const right=X+HALF_W
+      // Persistent east-west ceiling header at y = Y - 310.
+      if(Math.abs(Y-310-y)<=h/2+120) drawPipe(left,Y-310,right,Y-310)
+      // Persistent parallel westbound return header on walk-in rows.
+      if(p.y%4===0&&Math.abs(Y-502-y)<=h/2+120) drawPipe(left,Y-502,right,Y-502)
+      // Persistent north-south distribution spine on walk-in columns.
+      if(p.x%4===0&&Math.abs(X+360-x)<=w/2+120){
+        const bottom=p.y===0?Y-310:Y+HALF_H
+        drawPipe(X+360,Y-HALF_H,X+360,bottom)
+        for(const jy of (p.y%4===0?[Y-310,Y-502]:[Y-310])){
+          c.fillStyle=iron
+          c.beginPath()
+          c.ellipse(X+360,jy,38,38,0,0,Math.PI*2)
+          c.fill()
+          c.fillStyle='#a7ffff22'
+          c.beginPath()
+          c.ellipse(X+360,jy,30,30,0,0,Math.PI*2)
+          c.fill()
+        }
+      }
+    })
     c.restore()
   }
 
@@ -1240,6 +1344,9 @@ export function warehouse(api) {
     signal('cancel')
     trip=null
   }
+  function abort() {
+    trip=null
+  }
   function visit(p){
     if(!prefs.visited[key(p)]) {prefs.visited[key(p)]=true;save()}
   }
@@ -1357,5 +1464,5 @@ export function warehouse(api) {
   function drawRemote(c,subject,avatar) {
     drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
   }
-  return {objects,draw,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
+  return {objects,draw,drawOverhead,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel,abort}
 }
