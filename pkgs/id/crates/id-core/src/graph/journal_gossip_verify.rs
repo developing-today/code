@@ -105,7 +105,7 @@ impl JournalGossipVerifier {
 
     /// How many records are waiting for an earlier rotation.
     #[must_use]
-    pub fn waiting(&self) -> usize {
+    pub const fn waiting(&self) -> usize {
         self.waiting.len()
     }
 
@@ -179,7 +179,10 @@ impl JournalGossipVerifier {
             return Verdict::Wait;
         }
         if from < active {
-            return match self.handovers.get(usize::try_from(from).unwrap_or(usize::MAX)) {
+            return match self
+                .handovers
+                .get(usize::try_from(from).unwrap_or(usize::MAX))
+            {
                 Some(held) if held == handover => Verdict::Accept,
                 _ => reject("a different rotation already holds this epoch"),
             };

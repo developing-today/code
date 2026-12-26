@@ -1784,10 +1784,23 @@ fn gossip_verifier_orders_rotations_and_promotes_waiting_records() {
     let p0 = policy_of(5, 2, &[&w0a, &w0b]);
     let p1 = policy_of(5, 2, &[&w1a, &w1b]);
     let p2 = policy_of(5, 2, &[&w2a, &w2b]);
-    let genesis = make_genesis(JournalMode::StrictChain, &writer, p0.clone(), "gossip-verify");
+    let genesis = make_genesis(
+        JournalMode::StrictChain,
+        &writer,
+        p0.clone(),
+        "gossip-verify",
+    );
     let (entries, accs) = build_strict_chain(&genesis, &writer, 12);
     let h01 = make_handover(
-        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p1.clone(),
+        &genesis,
+        0,
+        None,
+        &entries[3],
+        accs[3],
+        None,
+        &p0,
+        &[&w0a, &w0b],
+        p1.clone(),
         &[&w1a, &w1b],
     );
     let h12 = make_handover(
@@ -1803,7 +1816,15 @@ fn gossip_verifier_orders_rotations_and_promotes_waiting_records() {
         &[&w2a, &w2b],
     );
     let rival = make_handover(
-        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p2.clone(),
+        &genesis,
+        0,
+        None,
+        &entries[3],
+        accs[3],
+        None,
+        &p0,
+        &[&w0a, &w0b],
+        p2.clone(),
         &[&w2a, &w2b],
     );
     let cp8 = make_checkpoint(&genesis, &writer, &entries[7], accs[7], None, &[&w2a, &w2b]);
@@ -1814,20 +1835,20 @@ fn gossip_verifier_orders_rotations_and_promotes_waiting_records() {
 
     let mut verifier = JournalGossipVerifier::new(genesis.clone()).unwrap();
     let prune = GossipRecord::Prune(Box::new(tombstone.clone()));
-    let second = GossipRecord::Handover(Box::new(h12.clone()));
+    let second = GossipRecord::Handover(Box::new(h12));
     assert_eq!(verifier.check(&prune), Verdict::Wait);
     assert_eq!(verifier.check(&second), Verdict::Wait);
     assert_eq!(verifier.check(&second), Verdict::Wait);
     assert_eq!(verifier.waiting(), 2);
 
-    let first = GossipRecord::Handover(Box::new(h01.clone()));
+    let first = GossipRecord::Handover(Box::new(h01));
     assert_eq!(verifier.check(&first), Verdict::Accept);
     assert_eq!(verifier.chain().active_epoch, 2);
     assert_eq!(verifier.waiting(), 0);
     let promoted = verifier.take_promoted();
     assert_eq!(promoted.len(), 2);
     assert!(promoted.contains(&prune) && promoted.contains(&second));
-    assert!(verifier.take_promoted().is_empty());
+    assert_eq!(verifier.take_promoted(), Vec::new());
 
     // Held rotations answer again; a rival for a held epoch does not.
     assert_eq!(verifier.check(&first), Verdict::Accept);
