@@ -1673,3 +1673,14 @@ expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[{\"id\":\"q2\",\"for_tick\":99,\"steer\":0,\"fire\":false}],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"z\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"lives\":9}") == initial
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"hints\":4}") == initial
+
+expect victory.phase == "active"
+expect victory.phase == "overrun"
+expect victory.wave == 6
+expect victory.score == 450
+expect victory.score == 400
+expect victory.tick == 42
+expect List.len(victory.enemies) == 1
+expect List.len(w5j.enemies) == 1
+expect w5j.score == 450
+expect Str.contains(victory.message, "VICTORY")
