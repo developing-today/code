@@ -1982,3 +1982,66 @@ fn prune_tombstone_identity_is_stable_for_the_same_signer_set() {
     decoded.verify_against_policy(0, &policy).unwrap();
     assert_eq!(decoded.tombstone_id().unwrap(), id);
 }
+
+// IDEA-0686: a store seeds journal gossip with what it holds, and a second
+// store applies the gossiped rotation through its own verified apply.
+#[test]
+fn gossip_seeds_from_one_store_and_applies_rotations_to_another() {
+    use id_core::graph::journal_gossip::{GossipLimits, GossipLog};
+
+    let dir = tempdir().unwrap();
+    let (writer, w0a, w0b, w1a, w1b) = (
+        key_from_seed(1),
+        key_from_seed(10),
+        key_from_seed(11),
+        key_from_seed(20),
+        key_from_seed(21),
+    );
+    let (p0, p1) = (
+        policy_of(4, 2, &[&w0a, &w0b]),
+        policy_of(4, 2, &[&w1a, &w1b]),
+    );
+    let genesis = make_genesis(JournalMode::StrictChain, &[&writer], p0.clone(), "gossip");
+    let source = GraphJournalStore::open(dir.path().join("source.redb")).unwrap();
+    let target = GraphJournalStore::open(dir.path().join("target.redb")).unwrap();
+    let mut handover = None;
+    for store in [&source, &target] {
+        store.put_genesis(&genesis).unwrap();
+        let (entries, accs) = build_chain_with_skips(store, &genesis, &writer, 10);
+        let cp4 = make_checkpoint(&genesis, &writer, &entries[3], accs[3], None, None, &[&w0a, &w0b]);
+        store.ingest_checkpoint(&cp4).unwrap();
+        handover = Some(make_handover(
+            &genesis,
+            0,
+            None,
+            &entries[3],
+            accs[3],
+            Some(cp4.id),
+            &p0,
+            &[&w0a, &w0b],
+            p1.clone(),
+            &[&w1a, &w1b],
+        ));
+    }
+    let h01 = handover.unwrap();
+    source.maintenance().apply_witness_handover(&h01).unwrap();
+
+    let mut log = GossipLog::new(GossipLimits::default());
+    let seed = source.maintenance().seed_gossip(&genesis.id, &mut log).unwrap();
+    assert_eq!((seed.published, seed.skipped), (1, 0));
+    assert_eq!(seed.verifier.chain().active_epoch, 1);
+    assert_eq!(log.summary(&genesis.id).count, 1);
+
+    assert!(target.maintenance().list_handovers(&genesis.id).unwrap().is_empty());
+    let report = target.maintenance().apply_gossiped_handovers(&genesis.id, &log);
+    assert_eq!((report.applied, report.already), (1, 0), "{:?}", report.failed);
+    assert_eq!(target.maintenance().list_handovers(&genesis.id).unwrap(), vec![h01]);
+    let again = target.maintenance().apply_gossiped_handovers(&genesis.id, &log);
+    assert_eq!((again.applied, again.already), (0, 1));
+
+    let unknown = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x77; 32]));
+    assert!(matches!(
+        source.maintenance().seed_gossip(&unknown, &mut log),
+        Err(JournalMaintenanceError::GenesisNotFound(_))
+    ));
+}
