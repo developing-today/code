@@ -32,25 +32,26 @@ messages.
 RFC 9854 registers three new RPL Control Message Options carried in DIO
 messages:
 
-| Option Code | Name | Key Fields and Semantics |
-| --- | --- | --- |
-| `0x0B` | **RREQ** | `S` (Symmetric bit, initialized to `1`, cleared to `0` on any asymmetric hop), `H` (1=hop-by-hop, 0=source route), `Compr` (4-bit prefix elision octets when `H=0`), `L` (2-bit lifetime), `RankLimit` (8-bit, `0`=infinity), `Orig SeqNo` (8-bit), optional `Address Vector` |
-| `0x0C` | **RREP** | `G` (Gratuitous RREP flag, Section 7), `H` (must match RREQ), `Compr`, `L`, `RankLimit`, `Delta` (6-bit offset added modulo 256 to `RREQ-InstanceID` on local `RPLInstanceID` collision at `TargNode`), optional `Address Vector` |
-| `0x0D` | **ART** (AODV-RPL Target) | `Dest SeqNo` (8-bit), 7-bit `Prefix Length` (`0` denotes full 128-bit address), variable-length `Target Prefix / Address` |
+| Option Code | Name                      | Key Fields and Semantics                                                                                                                                                                                                                                                      |
+| ----------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0x0B`      | **RREQ**                  | `S` (Symmetric bit, initialized to `1`, cleared to `0` on any asymmetric hop), `H` (1=hop-by-hop, 0=source route), `Compr` (4-bit prefix elision octets when `H=0`), `L` (2-bit lifetime), `RankLimit` (8-bit, `0`=infinity), `Orig SeqNo` (8-bit), optional `Address Vector` |
+| `0x0C`      | **RREP**                  | `G` (Gratuitous RREP flag, Section 7), `H` (must match RREQ), `Compr`, `L`, `RankLimit`, `Delta` (6-bit offset added modulo 256 to `RREQ-InstanceID` on local `RPLInstanceID` collision at `TargNode`), optional `Address Vector`                                             |
+| `0x0D`      | **ART** (AODV-RPL Target) | `Dest SeqNo` (8-bit), 7-bit `Prefix Length` (`0` denotes full 128-bit address), variable-length `Target Prefix / Address`                                                                                                                                                     |
 
 ### 2.1 Instance Lifetime Encoding (`L` Field)
 
 | `L` Value | Instance Lifetime |
-| --- | --- |
-| `0x00` | No explicit limit |
-| `0x01` | 16 seconds |
-| `0x02` | 64 seconds |
-| `0x03` | 256 seconds |
+| --------- | ----------------- |
+| `0x00`    | No explicit limit |
+| `0x01`    | 16 seconds        |
+| `0x02`    | 64 seconds        |
+| `0x03`    | 256 seconds       |
 
 - `REJOIN_REENABLE` default: **15 minutes**.
 - Default `RREP_WAIT_TIME`: `1/4` of the `L` duration (`0` when `L == 0`).
 
 ### 2.2 ART Cardinality Rules
+
 - Every `RREQ-DIO` MUST contain at least one `ART` option. Intermediate routers
   perform multi-target intersection pruning when forwarding multi-target RREQs.
 - Every `RREP-DIO` MUST contain exactly one `ART` option.

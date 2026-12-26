@@ -20,9 +20,11 @@ To close that gap, Signal deployed the **Sparse Post-Quantum Ratchet (SPQR)** in
 ## 2. Protocol Architecture: `ML-KEM Braid` & Triple Ratchet
 
 ### 2.1 Why ML-KEM Cannot Drop Directly Into Double Ratchet
+
 Standardized NIST **ML-KEM-768** (FIPS 203) is a Key Encapsulation Mechanism (KEM), not a non-interactive Diffie-Hellman key exchange, and its public keys and ciphertexts are **over an order of magnitude larger** than Curve25519's 32-byte keys. Attaching a fresh ML-KEM encapsulation key or ciphertext to every small chat or CRDT sync frame would blow up bandwidth and MTU budgets.
 
 ### 2.2 How `ML-KEM Braid` Solves Size, Loss, and Reordering
+
 At SPQR's core is **`ML-KEM Braid`**, a Sparse Continuous Key Agreement (SCKA) protocol built on the formally verified **`libcrux-ml-kem`** Rust implementation:
 
 1. **Alternating Streaming Rounds**: Alice streams chunks of a fresh ML-KEM encapsulation key (`EK`) opportunistically across outgoing messages; once Bob reconstructs `EK`, he computes `(CT, K) = KEM.Encaps(EK)` and streams chunks of `CT` back until Alice reconstructs `CT`, recovers `K`, and starts the next epoch.
@@ -31,24 +33,25 @@ At SPQR's core is **`ML-KEM Braid`**, a Sparse Continuous Key Agreement (SCKA) p
 4. **Triple Ratchet Mixing & Downgrade-Safe Fallback**: PQXDH derives three separate HKDF outputs (`root`, `chain`, and `SPQR` keys). Every message key mixes the classical symmetric ratchet, the classical DH ratchet, and the current SPQR ML-KEM-768 epoch secret. If a peer does not speak SPQR, the sender observes the absence of SPQR header data and falls back cleanly while preserving full Double Ratchet guarantees.
 
 ### 2.3 Trade-Offs & Future Optimizations
-- **Slower PQ Post-Compromise Security (PCS) Rate**: Because reconstructing `EK` and `CT` spans multiple messages (hence *Sparse*), post-quantum PCS heals across several exchanges rather than every single turn. Classical PCS remains identical to Double Ratchet.
+
+- **Slower PQ Post-Compromise Security (PCS) Rate**: Because reconstructing `EK` and `CT` spans multiple messages (hence _Sparse_), post-quantum PCS heals across several exchanges rather than every single turn. Classical PCS remains identical to Double Ratchet.
 - **Katana Research Direction (PQShield)**: PQShield noted an orthogonal ratcheting-KEM construction (**Katana**) that saves **~40%** in combined public-key + ciphertext size over ML-KEM-768, enabling faster PQ PCS if standardized in the future; Signal deliberately chose standardized IND-CCA ML-KEM over faster ad-hoc schemes.
 
 ## 3. Late-2026 Formal Verification Milestones (ACM CCS 2026 & Dec 2026)
 
-| Verification Effort | Date & Venue | Scope & Toolchain | Verified Findings & Open Gaps |
-| :--- | :--- | :--- | :--- |
-| **Verification-Constrained Rust (`spqr` crate)** | Nov 12, 2026 (ACM CCS 2026, CE Labs / Cryspen) | **ProVerif** (symbolic design + code-extracted models) + **`hax` → F\*** on Signal's public `SparsePostQuantumRatchet` Rust crate; proofs run in CI. | Proved panic, integer-overflow, and OOB freedom plus functional correctness of Galois-field erasure-code arithmetic; caught missing boundary input checks and an early state-machine bug where the epoch counter advanced too early. **Open**: no computational reduction proof yet for `ML-KEM Braid` SCKA, and only parts of the `spqr` crate are verified. |
-| **ARM Machine-Code Verification of `libsignal`** | Dec 17, 2026 ([arXiv:2612.26424](https://arxiv.org/html/2612.26424), Google DeepMind) | Compiled Rust `libsignal` to **ARM machine code** and proved security properties in **Lean** across full PQXDH + Triple Ratchet composition. | Proved Triple Ratchet is no weaker than Double Ratchet even if an attacker chooses SPQR keys; validated against **46 realistic bugs** modeled on 15 `libsignal` vulnerabilities fixed in 2024–2026. |
+| Verification Effort                              | Date & Venue                                                                          | Scope & Toolchain                                                                                                                                    | Verified Findings & Open Gaps                                                                                                                                                                                                                                                                                                                                 |
+| :----------------------------------------------- | :------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Verification-Constrained Rust (`spqr` crate)** | Nov 12, 2026 (ACM CCS 2026, CE Labs / Cryspen)                                        | **ProVerif** (symbolic design + code-extracted models) + **`hax` → F\*** on Signal's public `SparsePostQuantumRatchet` Rust crate; proofs run in CI. | Proved panic, integer-overflow, and OOB freedom plus functional correctness of Galois-field erasure-code arithmetic; caught missing boundary input checks and an early state-machine bug where the epoch counter advanced too early. **Open**: no computational reduction proof yet for `ML-KEM Braid` SCKA, and only parts of the `spqr` crate are verified. |
+| **ARM Machine-Code Verification of `libsignal`** | Dec 17, 2026 ([arXiv:2612.26424](https://arxiv.org/html/2612.26424), Google DeepMind) | Compiled Rust `libsignal` to **ARM machine code** and proved security properties in **Lean** across full PQXDH + Triple Ratchet composition.         | Proved Triple Ratchet is no weaker than Double Ratchet even if an attacker chooses SPQR keys; validated against **46 realistic bugs** modeled on 15 `libsignal` vulnerabilities fixed in 2024–2026.                                                                                                                                                           |
 
 ## 4. Comparison: Signal SPQR vs. Keyhive / BeeKEM & Transport PQ for `id`
 
-| Dimension | Transport PQ (`Iroh 1.7` / `dimpl` `X25519MLKEM768`) | Signal SPQR / Triple Ratchet (`ML-KEM Braid`) | Ink & Switch Keyhive / BeeKEM (CGKA) |
-| :--- | :--- | :--- | :--- |
-| **Topology** | Live point-to-point QUIC / DTLS transport sessions | Asynchronous 1:1 messaging (store-and-forward / offline peers) | Multi-device & multi-user local-first CRDT groups (concurrent offline edits) |
-| **PQ Forward Secrecy & PCS** | Ephemeral handshake only (no store-and-forward ratchet) | Continuous PQ FS + sparse PQ PCS across offline messages | Group key agreement (CGKA) with concurrent epochs & causal graph merges; PQ KEM extensions still maturing |
-| **Loss / Out-of-Order Tolerance** | Handled by QUIC / DTLS retransmission | Native via Galois-field erasure-coded chunk streaming | Native via causal DAG / Automerge / Subduction sync |
-| **Rust / Wasm / Android Fit** | Pure Rust (`noq` / `dimpl`), runs on Android & Wasm | Rust (`libcrux-ml-kem`, `spqr` crate); clean `no_std`/Wasm/Android path | Pure Rust (`keyhive` / Automerge Repo 3.0); targets `id` shared documents |
+| Dimension                         | Transport PQ (`Iroh 1.7` / `dimpl` `X25519MLKEM768`)    | Signal SPQR / Triple Ratchet (`ML-KEM Braid`)                           | Ink & Switch Keyhive / BeeKEM (CGKA)                                                                      |
+| :-------------------------------- | :------------------------------------------------------ | :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| **Topology**                      | Live point-to-point QUIC / DTLS transport sessions      | Asynchronous 1:1 messaging (store-and-forward / offline peers)          | Multi-device & multi-user local-first CRDT groups (concurrent offline edits)                              |
+| **PQ Forward Secrecy & PCS**      | Ephemeral handshake only (no store-and-forward ratchet) | Continuous PQ FS + sparse PQ PCS across offline messages                | Group key agreement (CGKA) with concurrent epochs & causal graph merges; PQ KEM extensions still maturing |
+| **Loss / Out-of-Order Tolerance** | Handled by QUIC / DTLS retransmission                   | Native via Galois-field erasure-coded chunk streaming                   | Native via causal DAG / Automerge / Subduction sync                                                       |
+| **Rust / Wasm / Android Fit**     | Pure Rust (`noq` / `dimpl`), runs on Android & Wasm     | Rust (`libcrux-ml-kem`, `spqr` crate); clean `no_std`/Wasm/Android path | Pure Rust (`keyhive` / Automerge Repo 3.0); targets `id` shared documents                                 |
 
 ## 5. Concrete Relevance & Recommendations for `id`, `Super`, and `Fleet`
 
