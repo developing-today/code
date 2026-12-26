@@ -1,7 +1,7 @@
 # RFC 9815 Living Specification: BGP Link State (BGP-LS) Shortest Path First (SPF) Routing
 
 - **Batch / Track**: `21513-b701` / Track D (`D928-D930`)
-- **Primary Source**: [RFC 9815](https://www.rfc-editor.org/info/rfc9815/) -- *BGP Link State (BGP-LS) Shortest Path First (SPF) Routing* (IETF Standards Track, Proposed Standard, July 2025; K. Patel, A. Lindem, S. Zandi, W. Henderickx; LSVR WG, RTG Area; DOI `10.17487/RFC9815`)
+- **Primary Source**: [RFC 9815](https://www.rfc-editor.org/info/rfc9815/) -- _BGP Link State (BGP-LS) Shortest Path First (SPF) Routing_ (IETF Standards Track, Proposed Standard, July 2025; K. Patel, A. Lindem, S. Zandi, W. Henderickx; LSVR WG, RTG Area; DOI `10.17487/RFC9815`)
 - **Builds On**: BGP-4 (RFC 4271), Multiprotocol BGP (RFC 4760), BGP-LS (RFC 9552), Revised Error Handling (RFC 7606), SPF Back-Off (RFC 8405), Extended BGP Messages (RFC 8654)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -14,14 +14,14 @@ RFC 9815 defines **BGP-LS-SPF** (`AFI 16388 / SAFI 80`), replacing BGP's standar
 
 ## 2. Protocol Extensions, TLVs, and IANA Assignments
 
-| Registry / Component | Code Point | Semantics |
-| --- | --- | --- |
-| SAFI Values | `80` (`BGP-LS-SPF`) | Negotiated via MP-BGP Capability (`AFI 16388 / SAFI 80`); Protocol-ID MUST be `4` (Direct) for Node/Link NLRIs |
-| BGP-LS NLRI / Attribute TLV | `1181` (Sequence Number) | Mandatory 64-bit strictly increasing sequence number (persisted across restarts); missing => `treat-as-withdraw` |
-| BGP-LS NLRI / Attribute TLV | `1184` (SPF Status) | 1-octet status: Node (`1`=unreachable, `2`=no-transit), Link (`1`=unreachable), Prefix (`1`=unreachable); `0`/`255` malformed |
-| BGP-LS NLRI / Attribute TLV | `1185` (AF Link Descriptor) | 1-octet AF for unnumbered links (`1`=IPv4, `2`=IPv6); required for unnumbered links to enter SPF |
-| Deprecated Early TLVs | `1180`, `1182`, `1183` | SPF Capability, IPv4/IPv6 Link Prefix Length -- deprecated |
-| BGP Error (Notification) Code | `9` | `Loss of LSDB Synchronization` (triggers session reset when LSDB sync is lost) |
+| Registry / Component          | Code Point                  | Semantics                                                                                                                     |
+| ----------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| SAFI Values                   | `80` (`BGP-LS-SPF`)         | Negotiated via MP-BGP Capability (`AFI 16388 / SAFI 80`); Protocol-ID MUST be `4` (Direct) for Node/Link NLRIs                |
+| BGP-LS NLRI / Attribute TLV   | `1181` (Sequence Number)    | Mandatory 64-bit strictly increasing sequence number (persisted across restarts); missing => `treat-as-withdraw`              |
+| BGP-LS NLRI / Attribute TLV   | `1184` (SPF Status)         | 1-octet status: Node (`1`=unreachable, `2`=no-transit), Link (`1`=unreachable), Prefix (`1`=unreachable); `0`/`255` malformed |
+| BGP-LS NLRI / Attribute TLV   | `1185` (AF Link Descriptor) | 1-octet AF for unnumbered links (`1`=IPv4, `2`=IPv6); required for unnumbered links to enter SPF                              |
+| Deprecated Early TLVs         | `1180`, `1182`, `1183`      | SPF Capability, IPv4/IPv6 Link Prefix Length -- deprecated                                                                    |
+| BGP Error (Notification) Code | `9`                         | `Loss of LSDB Synchronization` (triggers session reset when LSDB sync is lost)                                                |
 
 ## 3. SPF Decision Process, Convergence, and Error Handling
 

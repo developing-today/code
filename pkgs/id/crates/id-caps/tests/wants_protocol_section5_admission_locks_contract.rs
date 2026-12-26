@@ -49,7 +49,11 @@ fn verbs_scopes_and_limits_match_section_5() -> Result<(), String> {
     check_eq(&Verb::ALL.len(), &verb_specs.len(), "Verb::ALL length")?;
     for (verb, expected_name, expected_scope) in verb_specs {
         check_eq(&verb.name(), &expected_name, "Verb::name")?;
-        check_eq(&Verb::from_name(expected_name), &Some(verb), "Verb::from_name")?;
+        check_eq(
+            &Verb::from_name(expected_name),
+            &Some(verb),
+            "Verb::from_name",
+        )?;
         check_eq(&verb.scope(), &expected_scope, "Verb::scope")?;
     }
 
@@ -65,7 +69,11 @@ fn verbs_scopes_and_limits_match_section_5() -> Result<(), String> {
     for (name, expected_scope) in scope_specs {
         check_eq(&scope_by_name(name), &Some(expected_scope), "scope_by_name")?;
     }
-    check_eq(&scope_by_name("unknown_scope"), &None, "unknown scope returns None")?;
+    check_eq(
+        &scope_by_name("unknown_scope"),
+        &None,
+        "unknown scope returns None",
+    )?;
 
     check_eq(&MAX_LOCK_DEPTH, &12usize, "MAX_LOCK_DEPTH")?;
     check_eq(&MAX_LOCK_NODES, &128usize, "MAX_LOCK_NODES")?;
@@ -125,7 +133,10 @@ fn all_eleven_refusal_codes_and_name_validation_match_section_5_2() -> Result<()
     let error_codes = [
         (LockError::Parse("bad".to_owned()), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb("fly".to_owned()), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb("fly".to_owned()),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),

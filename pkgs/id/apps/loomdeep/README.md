@@ -201,10 +201,10 @@ For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](..
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `version = "0.1.0"`, `route = "/loomdeep"`)
+- **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/loomdeep"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (26 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (26 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total
 
 ## Arcade controls (core game)
 

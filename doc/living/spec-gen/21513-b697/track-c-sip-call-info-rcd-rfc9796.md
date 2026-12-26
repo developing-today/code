@@ -16,12 +16,12 @@ RFC 9796 extends the SIP `Call-Info` header field to transport Rich Call Data (R
 
 RFC 9796 registers one new `purpose` token (`jcard`) and three new `Call-Info` header parameters in the IANA SIP Header Field Parameters registry:
 
-| Parameter / Token | Predefined Values | Syntax & Normative Rules |
-| --- | --- | --- |
-| `purpose=jcard` | N/A (purpose value) | Identifies a `Call-Info` URI referencing a jCard object (`https:`, `data:application/json`, or `cid:` per RFC 2392). MUST resolve to a single two-element `["vcard", [...]]` array; URI-referenced jCards MUST NOT contain nested URI references. |
-| `call-reason` | No | Quoted string conveying caller-provided intent. SHOULD be at most 64 characters and MUST avoid clickable URIs or misleading formatting. |
-| `verified` | Yes (`"true"`) | Predefined value `"true"` only, asserting that RCD claims were verified per RFC 9795 Section 8. Absence implies unverified data. |
-| `integrity` | No | Quoted string `<alg>-<base64_digest>` aligned with RFC 9795 `rcdi` and W3C Subresource Integrity (SRI). Mandatory algorithms: `sha256`, `sha384`, `sha512`. Should not be included unless `verified="true"` is also present. |
+| Parameter / Token | Predefined Values   | Syntax & Normative Rules                                                                                                                                                                                                                          |
+| ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `purpose=jcard`   | N/A (purpose value) | Identifies a `Call-Info` URI referencing a jCard object (`https:`, `data:application/json`, or `cid:` per RFC 2392). MUST resolve to a single two-element `["vcard", [...]]` array; URI-referenced jCards MUST NOT contain nested URI references. |
+| `call-reason`     | No                  | Quoted string conveying caller-provided intent. SHOULD be at most 64 characters and MUST avoid clickable URIs or misleading formatting.                                                                                                           |
+| `verified`        | Yes (`"true"`)      | Predefined value `"true"` only, asserting that RCD claims were verified per RFC 9795 Section 8. Absence implies unverified data.                                                                                                                  |
+| `integrity`       | No                  | Quoted string `<alg>-<base64_digest>` aligned with RFC 9795 `rcdi` and W3C Subresource Integrity (SRI). Mandatory algorithms: `sha256`, `sha384`, `sha512`. Should not be included unless `verified="true"` is also present.                      |
 
 ### jCard Profile and Multimedia Constraints
 
