@@ -99,7 +99,10 @@ start using them.
 | Concept                                     | Use                           | Instead of                                                      |
 | ------------------------------------------- | ----------------------------- | --------------------------------------------------------------- |
 | Pages over a total count, and a pager bar   | `id-interaction` `Pagination` | `id-foundation` `Pagination` (retired)                          |
-| Integer token bucket with an explicit clock | `id-runtime` `RateLimit`      | `id-runtime` `TokenBucket` (retired)                            |
+| Integer token bucket with an explicit clock | `id-runtime` `RateLimit`      | `id-runtime` and `id-foundation` `TokenBucket` (retired)        |
+| Capped exponential retry delays and jitter  | `id-runtime` `Backoff`        | `id-foundation` `BackoffPlan` (retired)                         |
+| A usage limit per time window               | `id-runtime` `SlidingWindow`  | `id-foundation` `SlidingQuota` (retired)                        |
+| Heartbeat liveness: alive, suspect, dead    | `id-runtime` `HeartbeatWatch` | `id-sync` `PeerHeartbeat` (retired)                             |
 | Saturating U64 arithmetic                   | `id-foundation` `Sat`         | `add_sat`/`sub_sat` in `Clamp`, `ByteSize`, …                   |
 | Byte reads, whitespace trimming             | `id-foundation` `Ascii`       | private `byte_at`, `is_ws`, `trim_*` copies                     |
 | JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies                        |
