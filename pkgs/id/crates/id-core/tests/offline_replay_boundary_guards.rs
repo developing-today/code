@@ -88,7 +88,7 @@ fn tampered_body_after_serialization_is_rejected_by_content_addressed_id_check()
     assert_eq!(round_tripped, decl);
 
     // Mutate a field inside the JSON body without updating the content-addressed id.
-    let tampered = json.replace(""deny"", ""warn"");
+    let tampered = json.replace("\"deny\"", "\"warn\"");
     assert_ne!(tampered, json);
     let err = serde_json::from_str::<BoundaryDeclaration>(&tampered);
     assert!(err.is_err());
