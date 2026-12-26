@@ -18,7 +18,7 @@ use id_worlds::world_blob_authorization::{
     WorldBlobAccessDenied, resolve_world_blob_authorization,
 };
 use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
-use id_worlds::worlds::Worlds;
+use id_worlds::groups::worlds::Worlds;
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -57,7 +57,7 @@ proptest! {
         let children = hashseq_children(&raw_bytes);
         prop_assert!(children.len() <= raw_bytes.len() / 32);
 
-        let initial = FoldedWorlds::new(Worlds::new(), HashMap::new());
+        let initial = FoldedWorlds::new(Worlds::empty(), HashMap::new());
         let refreshing = RefreshingWorlds::new(initial);
         let snap_before = refreshing
             .snapshot()
@@ -71,7 +71,7 @@ proptest! {
                 .ok_or_else(|| TestCaseError::fail("snapshot missing after failed refresh"))?;
             prop_assert!(Arc::ptr_eq(&snap_before, &snap_after));
         } else {
-            let next = FoldedWorlds::new(Worlds::new(), HashMap::new());
+            let next = FoldedWorlds::new(Worlds::empty(), HashMap::new());
             let res: Result<(), &str> = refreshing.try_refresh(Ok(next));
             prop_assert_eq!(res, Ok(()));
             let snap_after = refreshing
@@ -105,7 +105,9 @@ proptest! {
                 &hub,
                 None,
                 &world_name,
-                JoinCapability(cap_bytes),
+                JoinCapability::from_wire(
+                    cap_bytes.iter().map(|b| format!("{b:02x}")).collect(),
+                ),
             )
             .await;
             prop_assert_eq!(res, Err(WorldBlobAccessDenied));
