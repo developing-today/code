@@ -138,7 +138,7 @@ proptest! {
                 completed: None,
                 notice: None
             }
-        ));
+        ), "expected Duplicate with no notice");
     }
 
     #[test]
@@ -199,11 +199,11 @@ proptest! {
         let mut informer = LoopInformer::new(local_key, 16, 60);
 
         let unaddressed = informer.arrive(&query, &[], false, 1_050);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         let self_granted = informer.arrive(&query, &[self_grant], false, 1_050);
-        prop_assert_eq!(self_granted, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&self_granted, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(self_granted.notice().is_none());
     }
 }
