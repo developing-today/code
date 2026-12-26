@@ -324,8 +324,8 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     const expandedAfterEsc = await page.getAttribute("#search", "aria-expanded");
     assert.equal(expandedAfterEsc, "false", "Escape must collapse combobox (aria-expanded='false')");
 
-    // Re-open on 'chess', navigate with ArrowDown, and press Enter to select
-    await page.fill("#search", "chess");
+    // Re-open on 'sokoban', navigate with ArrowDown, and press Enter to select
+    await page.fill("#search", "sokoban");
     await page.waitForTimeout(200);
     assert.equal(await page.getAttribute("#search", "aria-expanded"), "true");
     await page.keyboard.press("ArrowDown");
@@ -339,11 +339,15 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
       expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
       title: (document.querySelector("#title")?.textContent || "").trim(),
       href: location.href,
+      playerOpen: Boolean(document.querySelector("#player")?.open),
     }));
 
     assertNoPageErrors();
     assert.ok(
-      afterEnter.expanded === "false" || /chess/i.test(afterEnter.title) || afterEnter.href.includes("chess"),
+      afterEnter.expanded === "false" ||
+        afterEnter.playerOpen ||
+        /sokoban/i.test(afterEnter.title) ||
+        afterEnter.href.includes("sokoban"),
       `Enter on highlighted combobox option must select/activate or collapse dropdown, got ${JSON.stringify(afterEnter)}`,
     );
   });
@@ -663,7 +667,9 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     const capturedUpstream = [];
     const atlasFetch = async (url, init) => {
       const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
-      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const rawBody =
+        init?.body ?? (url instanceof Request && url.body ? await url.clone().text() : null);
+      const body = rawBody ? JSON.parse(String(rawBody)) : null;
       const launchpadUser =
         body?.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
       capturedUpstream.push({ url: urlStr, headers: init?.headers, body, launchpadUser });
@@ -797,7 +803,19 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
       const input = document.querySelector("#search");
       const controlsId = input?.getAttribute("aria-controls");
       const popup = controlsId ? document.getElementById(controlsId) : null;
-      return (popup?.textContent || "").trim();
+      if (!popup) return "";
+      const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p) continue;
+        const style = getComputedStyle(p);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
+        if (chunk) parts.push(chunk);
+      }
+      return parts.join(" ");
     });
 
     assertNoExternalRequests();

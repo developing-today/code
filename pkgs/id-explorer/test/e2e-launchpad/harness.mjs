@@ -335,7 +335,16 @@ function deterministicUnitVector(text, dims = 32) {
   return vec.map((v) => v / norm);
 }
 
-export function createFakeAi({ vectorsByText = {}, fail = false, dims = 32 } = {}) {
+function inferEmbeddingDims(model, explicitDims) {
+  if (explicitDims !== undefined) return explicitDims;
+  const m = String(model ?? "").toLowerCase();
+  if (/bge-small|minilm/.test(m)) return 384;
+  if (/bge-base|arctic-embed-m/.test(m)) return 768;
+  if (/bge-large|bge-m3/.test(m)) return 1024;
+  return 32;
+}
+
+export function createFakeAi({ vectorsByText = {}, fail = false, dims } = {}) {
   const calls = [];
   return {
     calls,
@@ -344,6 +353,7 @@ export function createFakeAi({ vectorsByText = {}, fail = false, dims = 32 } = {
       if (fail) {
         throw typeof fail === "string" ? new Error(fail) : new Error("Workers AI unavailable");
       }
+      const effectiveDims = inferEmbeddingDims(model, dims);
       const raw = input?.text ?? input?.prompt ?? input ?? "";
       const texts = Array.isArray(raw) ? raw : [String(raw)];
       const data = texts.map((t) => {
@@ -352,9 +362,9 @@ export function createFakeAi({ vectorsByText = {}, fail = false, dims = 32 } = {
         for (const [k, v] of Object.entries(vectorsByText)) {
           if (lower.includes(k.toLowerCase())) return v;
         }
-        return deterministicUnitVector(t, dims);
+        return deterministicUnitVector(t, effectiveDims);
       });
-      return { shape: [data.length, data[0]?.length ?? dims], data };
+      return { shape: [data.length, data[0]?.length ?? effectiveDims], data };
     },
   };
 }
@@ -1227,32 +1237,53 @@ export async function inspectVisibleStatsStrip(page) {
     if (!detail) {
       return { found: false, text: "", rect: null, height: 0, insideCollapsedDetails: null };
     }
-    const candidates = Array.from(
-      detail.querySelectorAll("dl, ul, ol, div, section, aside, p, table, header, figure"),
-    ).filter((el) => {
-      if (el.closest("details:not([open])")) return false;
+    const isHidden = (el, stopAt) => {
+      for (let cur = el; cur && cur !== stopAt; cur = cur.parentElement) {
+        if (cur.hidden) return true;
+        const style = getComputedStyle(cur);
+        if (style.display === "none" || style.visibility === "hidden") return true;
+      }
+      return false;
+    };
+    const visibleTokenText = (root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p || p.closest("details:not([open])") || isHidden(p, root.parentElement)) continue;
+        const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
+        if (chunk) parts.push(chunk);
+      }
+      return parts.join(" ");
+    };
+    const candidates = [];
+    for (const el of detail.querySelectorAll(
+      "dl, ul, ol, div, section, aside, p, table, header, figure",
+    )) {
+      if (el.closest("details:not([open])")) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const txt = visibleTokenText(el);
       // Compact stats container (not the entire article prose) containing numeric stats & labels.
-      if (txt.length === 0 || txt.length > 600) return false;
+      if (txt.length === 0 || txt.length > 600) continue;
       const hasOpens = /\bopens?\b/i.test(txt);
       const hasUsers = /\b(users?|players?)\b/i.test(txt);
       const hasHours = /\b(hours?|hrs?|play\s*time|played)\b|\d+(?:\.\d+)?\s*h\b/i.test(txt);
       const hasReplays = /\breplays?\b/i.test(txt);
       const hasDigit = /\d/.test(txt);
-      return hasDigit && [hasOpens, hasUsers, hasHours, hasReplays].filter(Boolean).length >= 3;
-    });
-    const best = candidates.sort(
-      (a, b) => (a.textContent || "").length - (b.textContent || "").length,
-    )[0];
-    const rect = best ? best.getBoundingClientRect().toJSON() : null;
+      if (hasDigit && [hasOpens, hasUsers, hasHours, hasReplays].filter(Boolean).length >= 3) {
+        candidates.push({ el, txt });
+      }
+    }
+    const best = candidates.sort((a, b) => a.txt.length - b.txt.length)[0];
+    const rect = best ? best.el.getBoundingClientRect().toJSON() : null;
     return {
       found: Boolean(best),
-      text: best ? (best.textContent || "").replace(/\s+/g, " ").trim() : "",
+      text: best ? best.txt : "",
       rect,
       height: rect ? rect.height : 0,
-      insideCollapsedDetails: best ? Boolean(best.closest("details:not([open])")) : null,
+      insideCollapsedDetails: best ? Boolean(best.el.closest("details:not([open])")) : null,
     };
   });
 }

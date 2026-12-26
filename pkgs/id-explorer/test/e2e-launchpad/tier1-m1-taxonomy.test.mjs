@@ -559,12 +559,25 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     assert.ok(cleanTags.length > 0, `${target.id} must have non-host user tags`);
 
     const matchedChips = await page.evaluate((tags) => {
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
-          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
-          const dt = el.dataset?.tag || "";
           const href = el.getAttribute("href") || "";
+          if (
+            el.dataset?.genre ||
+            el.classList?.contains("genre-chip") ||
+            NON_CHIP_IDS.has(el.id) ||
+            el.closest(".actions, .social, .names") ||
+            href.includes("alias=") ||
+            href.includes("namespace=")
+          ) {
+            return false;
+          }
+          const dt = el.dataset?.tag || "";
           const txt = (el.textContent || "").trim().toLowerCase();
           return tags.some(
             (slug) =>
@@ -604,12 +617,25 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     await waitForStoreReady(page);
 
     const matchedTopicChips = await page.evaluate((topics) => {
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
-          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
-          const dt = el.dataset?.topic || "";
           const href = el.getAttribute("href") || "";
+          if (
+            el.dataset?.genre ||
+            el.classList?.contains("genre-chip") ||
+            NON_CHIP_IDS.has(el.id) ||
+            el.closest(".actions, .social, .names") ||
+            href.includes("alias=") ||
+            href.includes("namespace=")
+          ) {
+            return false;
+          }
+          const dt = el.dataset?.topic || "";
           const txt = (el.textContent || "").trim().toLowerCase();
           return topics.some(
             (slug) =>
@@ -645,12 +671,25 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     await waitForStoreReady(page);
 
     const clickableMechanics = await page.evaluate((mechanics) => {
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
-          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
-          const dm = el.dataset?.mechanic || "";
           const href = el.getAttribute("href") || "";
+          if (
+            el.dataset?.genre ||
+            el.classList?.contains("genre-chip") ||
+            NON_CHIP_IDS.has(el.id) ||
+            el.closest(".actions, .social, .names") ||
+            href.includes("alias=") ||
+            href.includes("namespace=")
+          ) {
+            return false;
+          }
+          const dm = el.dataset?.mechanic || "";
           const txt = (el.textContent || "").trim().toLowerCase();
           return mechanics.some(
             (slug) =>
@@ -696,36 +735,56 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     const totalListings = body.listings.length;
 
     const clickedKind = await page.evaluate(({ topics, tags }) => {
-      const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
+      const nodes = Array.from(document.querySelectorAll("#detail button, #detail a")).filter((el) => {
+        const href = el.getAttribute("href") || "";
+        return !(
+          el.dataset?.genre ||
+          el.classList?.contains("genre-chip") ||
+          NON_CHIP_IDS.has(el.id) ||
+          el.closest(".actions, .social, .names") ||
+          href.includes("alias=") ||
+          href.includes("namespace=")
+        );
+      });
+      // Pass 1: prefer explicit data-topic / data-tag or ?topic= / ?tag= hrefs
       for (const el of nodes) {
-        if (el.dataset?.genre || el.classList?.contains("genre-chip")) continue;
         const dt = el.dataset?.topic || "";
         const href = el.getAttribute("href") || "";
-        const txt = (el.textContent || "").trim().toLowerCase();
         for (const slug of topics) {
-          if (
-            dt === slug ||
-            href.includes(`topic=${encodeURIComponent(slug)}`) ||
-            txt.includes(slug) ||
-            txt.includes(slug.replace(/-/g, " "))
-          ) {
+          if (dt === slug || href.includes(`topic=${encodeURIComponent(slug)}`)) {
             el.click();
             return { kind: "topic", slug };
           }
         }
       }
       for (const el of nodes) {
-        if (el.dataset?.genre || el.classList?.contains("genre-chip")) continue;
         const dt = el.dataset?.tag || "";
         const href = el.getAttribute("href") || "";
+        for (const slug of tags) {
+          if (dt === slug || href.includes(`tag=${encodeURIComponent(slug)}`)) {
+            el.click();
+            return { kind: "tag", slug };
+          }
+        }
+      }
+      // Pass 2: fallback to text matching on remaining non-action chips
+      for (const el of nodes) {
+        const txt = (el.textContent || "").trim().toLowerCase();
+        for (const slug of topics) {
+          if (txt.includes(slug) || txt.includes(slug.replace(/-/g, " "))) {
+            el.click();
+            return { kind: "topic", slug };
+          }
+        }
+      }
+      for (const el of nodes) {
         const txt = (el.textContent || "").trim().toLowerCase();
         for (const slug of tags) {
-          if (
-            dt === slug ||
-            href.includes(`tag=${encodeURIComponent(slug)}`) ||
-            txt.includes(slug) ||
-            txt.includes(slug.replace(/-/g, " "))
-          ) {
+          if (txt.includes(slug) || txt.includes(slug.replace(/-/g, " "))) {
             el.click();
             return { kind: "tag", slug };
           }

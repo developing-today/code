@@ -187,10 +187,23 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
 
     const audit = await page.evaluate((topics) => {
       const detail = document.querySelector("#detail");
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
       const interactive = Array.from(detail.querySelectorAll("button, a"));
       const hasTopicChip = interactive.some((el) => {
-        if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
         const href = el.getAttribute("href") || "";
+        if (
+          el.dataset?.genre ||
+          el.classList?.contains("genre-chip") ||
+          NON_CHIP_IDS.has(el.id) ||
+          el.closest(".actions, .social, .names") ||
+          href.includes("alias=") ||
+          href.includes("namespace=")
+        ) {
+          return false;
+        }
         const txt = (el.textContent || "").trim().toLowerCase();
         return topics.some(
           (tp) =>
@@ -431,11 +444,17 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
       atlasDoorToken: "super-secret-door-token",
       atlasFetch: async (url, init) => {
         const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
-        const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+        const rawBody =
+          init?.body ?? (url instanceof Request && url.body ? await url.clone().text() : null);
+        const parsed = rawBody ? JSON.parse(String(rawBody)) : {};
         const launchpadUser =
           parsed.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
         upstreamCalls.push({ ...parsed, launchpad_user: launchpadUser });
-        return Response.json({ groups: [] });
+        return Response.json({
+          query: parsed.query ?? "test",
+          launchpadUser,
+          groups: [{ source: "atlas-live", status: "ok", results: [] }],
+        });
       },
     });
 

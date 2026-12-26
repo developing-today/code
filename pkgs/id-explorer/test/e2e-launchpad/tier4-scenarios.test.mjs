@@ -173,7 +173,20 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     await page.waitForTimeout(350);
     const popupText = await page.evaluate(() => {
       const ctrl = document.querySelector("#search")?.getAttribute("aria-controls");
-      return (ctrl ? document.getElementById(ctrl)?.textContent : "") || "";
+      const popup = ctrl ? document.getElementById(ctrl) : null;
+      if (!popup) return "";
+      const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p) continue;
+        const style = getComputedStyle(p);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
+        if (chunk) parts.push(chunk);
+      }
+      return parts.join(" ");
     });
     assertNoExternalRequests();
     assertNoPageErrors();
@@ -361,10 +374,23 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     await page.goto(`${server.baseUrl}/try/store/?id=trip-cost`, { waitUntil: "domcontentloaded" });
     await waitForStoreReady(page);
     const hasTopicChip = await page.evaluate((tp) => {
+      const NON_CHIP_IDS = new Set([
+        "launch", "download", "bookmark", "add-collection",
+        "view-publisher", "follow", "feature", "hide-release", "assign",
+      ]);
       const detail = document.querySelector("#detail");
       return Array.from(detail.querySelectorAll("button, a")).some((el) => {
-        if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
         const href = el.getAttribute("href") || "";
+        if (
+          el.dataset?.genre ||
+          el.classList?.contains("genre-chip") ||
+          NON_CHIP_IDS.has(el.id) ||
+          el.closest(".actions, .social, .names") ||
+          href.includes("alias=") ||
+          href.includes("namespace=")
+        ) {
+          return false;
+        }
         const txt = (el.textContent || "").trim().toLowerCase();
         return (
           el.dataset?.topic === tp ||

@@ -335,9 +335,17 @@ describe("Tier 2 — M3 Boundaries, Corner Cases & Robustness (Features #11–#1
     const h = createStoreHarness(t, { ai });
     for (const badLimit of ["-5", "0", "999999", "notanumber"]) {
       const res = await h.getSemantic("puzzle", { limit: badLimit });
-      assertSemanticRouteContract(res);
-      assert.notEqual(res.status, 500);
+      assert.equal(
+        "listings" in (res.body ?? {}),
+        false,
+        `GET /try/store/api/semantic?limit=${badLimit} must NOT fall through to catalog { listings } dump`,
+      );
+      assert.ok(
+        res.status === 200 || res.status === 400,
+        `With env.AI configured, bad limit=${badLimit} must return 200 (clamped) or 400 (never 500/503), got ${res.status}`,
+      );
       if (res.status === 200) {
+        assert.ok(Array.isArray(res.body?.results), "Semantic 200 response must include results array");
         assert.ok(res.body.results.length <= 100, `Excessive limit=${badLimit} must be clamped`);
       }
     }
@@ -460,11 +468,17 @@ describe("Tier 2 — M3 Boundaries, Corner Cases & Robustness (Features #11–#1
       atlasDoorToken: "secret-token",
       atlasFetch: async (url, init) => {
         const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
-        const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+        const rawBody =
+          init?.body ?? (url instanceof Request && url.body ? await url.clone().text() : null);
+        const parsed = rawBody ? JSON.parse(String(rawBody)) : {};
         const launchpadUser =
           parsed.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
         seenUsers.push(launchpadUser);
-        return Response.json({ groups: [] });
+        return Response.json({
+          query: parsed.query ?? "test",
+          launchpadUser,
+          groups: [{ source: "atlas-live", status: "ok", results: [] }],
+        });
       },
     });
 
