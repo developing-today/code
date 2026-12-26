@@ -519,8 +519,8 @@ apply_challenge = |model, words| match Commands.arg(words, 0) {
         Commands.fail(model, "No quiz running. Enter challenge to start one.")
     } else {
         left = { ..model, game_seed: 0, game_round: 0, game_score: 0, game_streak: 0, game_lives: 0, game_answer: 0, game_hint: 0 }
-        where = if model.game_round > 5 { "" } else { " at round ${model.game_round.to_str()}/5" }
-        challenge_view(left, "Left the quiz${where} with score ${model.game_score.to_str()}. Enter challenge to start again, or use the explainer.", Bool.True)
+        round_note = if model.game_round > 5 { "" } else { " at round ${model.game_round.to_str()}/5" }
+        challenge_view(left, "Left the quiz${round_note} with score ${model.game_score.to_str()}. Enter challenge to start again, or use the explainer.", Bool.True)
     }
     "challenge" | "quiz" | "restart" => {
         if List.len(words) == 1 {
