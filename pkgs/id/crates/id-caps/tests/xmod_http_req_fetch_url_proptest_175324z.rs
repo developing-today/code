@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(normalized.is_ok());
         if let Ok(norm) = normalized {
             prop_assert_eq!(norm.as_str(), domain.as_str());
-            prop_assert_eq!(normalize_http_fetch_host(&raw_entry), domain);
+            prop_assert_eq!(normalize_http_fetch_host(&raw_entry), domain.clone());
 
             let https_default = format!("https://{domain}/v1/items");
             let https_explicit_443 = format!("https://{domain}:443/v1/items");
@@ -222,7 +222,7 @@ proptest! {
         prop_assert!(validate_host_header_bindings(&bindings).is_ok());
 
         let url_a = format!("https://{domain_a}/v2/resource");
-        let matched: Vec<&HostHeaderBinding> = bindings_for(&bindings, &url_a).collect();
+        let matched: Vec<&HostHeaderBinding> = bindings_for(&bindings, &url_a);
         let expected: Vec<&HostHeaderBinding> = bindings
             .iter()
             .filter(|b| http_fetch_entry_admits(&b.entry, &url_a))
