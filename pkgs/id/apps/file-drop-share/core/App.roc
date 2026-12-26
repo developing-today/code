@@ -1856,3 +1856,36 @@ expect {
         and List.is_empty(restore(wrapped).presets)
         and restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 2 0 0 600 3 0 0 0").challenge_banked == 600
 }
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    Str.contains(snapshot(c4), "\nchallenge 1 2 75 0 2 1 1 1")
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    restore(snapshot(c4)) == c4
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    Str.starts_with(snapshot(pinned), "{") and restore(snapshot(pinned)) == pinned
+}
+
+expect {
+    small = update(init(0), 1, "drop report.bin 4KiB")
+    !Str.contains(snapshot(small), "\nchallenge ") and restore(snapshot(small)) == small and restore(snapshot(small)).challenge_set == 0
+}
+
+expect restore("file-drop-share 1\nclock 0\nok 1\nmessage ok") == { ..init(0), message: "ok" }
+expect restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 1 9 0 0 3 0 0 1") == init(0)

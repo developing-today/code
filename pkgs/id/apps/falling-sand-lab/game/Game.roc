@@ -1455,3 +1455,62 @@ expect {
         Str.contains(view(filled), "erase the collector first") and
         Str.contains(view(blocked), "Collector has 10 cells that are not sand")
 }
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    through.progress == 0 and through.score == 0 and through.status == 0
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    collector_count(through.grid, sand) == 0
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    count_of(through.grid, sand) == 8
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    won = play(through, ["pick erase", "rect 28 19 39 19", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 35 15", "tick 5"])
+    won.status == 1
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    won = play(through, ["pick erase", "rect 28 19 39 19", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 35 15", "tick 5"])
+    won.progress == 8
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    won = play(through, ["pick erase", "rect 28 19 39 19", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 35 15", "tick 5"])
+    won.score > 200 and Str.contains(view(won), "YOU WIN level 1")
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    delivered.progress == 4 and delivered.score == 100
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    drained = play(delivered, ["pick erase", "rect 28 19 39 19", "tick 3"])
+    drained.progress == 0 and drained.score == 0 and drained.status == 0
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    drained = play(delivered, ["pick erase", "rect 28 19 39 19", "tick 3"])
+    lost = play(drained, ["tick 500", "tick 92"])
+    lost.status == 2 and lost.ticks_left == 0 and lost.progress == 0
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    drained = play(delivered, ["pick erase", "rect 28 19 39 19", "tick 3"])
+    lost = play(drained, ["tick 500", "tick 92"])
+    retried = update(lost, 0, "restart")
+    Str.contains(view(lost), "TIME UP") and retried.status == 0 and retried.level == 1 and retried.ticks_left == 600 and retried.grid == (init(0)).grid
+}
