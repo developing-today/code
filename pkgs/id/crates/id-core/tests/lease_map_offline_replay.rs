@@ -220,7 +220,7 @@ fn cancel_and_remove_on_unknown_keys_are_idempotent_noops() {
     assert!(!map.remove(999));
     assert_eq!(map.len(), 0);
     assert_eq!(map.renew_all(0, 100), Vec::new());
-    assert_eq!(map.reap_expired(u64::MAX), Vec::new());
+    assert!(map.reap_expired(u64::MAX).is_empty());
 
     // Unknown key has no high-water mark yet, so epoch 0 or 1 can register.
     assert!(map.register(999, 50, 1).is_ok());
