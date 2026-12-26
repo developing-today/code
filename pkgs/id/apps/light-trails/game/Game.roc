@@ -1322,3 +1322,63 @@ expect {
     crashed = run(1, ["tick", "tick", "w", "tick", "a", "tick", "a", "tick", "s", "tick"])
     winner(crashed) == "B" and restore(snapshot(crashed)) == crashed
 }
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B<(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B<^(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B>(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B^(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bv(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bv(human)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bx>(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bx^(human)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B^(human)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bx<^(cpu)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "B>(human)")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "Bv<(cpu)")
+}
