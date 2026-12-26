@@ -158,6 +158,15 @@ export const PICO8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "pico8-v1",
   displayName: "PICO-8-compatible",
   runtimeId: "pico8-lua-subset",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "PICO-8",
+    tier: "clean-room-subset",
+    guestFormat: "PICO-8 text cartridge (.p8)",
+    scope:
+      "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
   status: "active",

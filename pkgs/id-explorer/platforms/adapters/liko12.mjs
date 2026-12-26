@@ -153,6 +153,15 @@ export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "liko12-diskos-v1",
   displayName: "LIKO-12 (DiskOS Subset)",
   runtimeId: "liko12-lua-subset",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "LIKO-12",
+    tier: "clean-room-subset",
+    guestFormat: "LIKO-12 virtual disk (.lk12)",
+    scope:
+      "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
   status: "experimental",
