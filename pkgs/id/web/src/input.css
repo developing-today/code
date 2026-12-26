@@ -561,6 +561,20 @@ div:has(> #display-name-input) {
   color: var(--color-primary);
 }
 
+#main .file-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background-color: color-mix(in oklch, var(--color-accent) 14%, var(--color-base-100));
+}
+
+[data-files-filtered] {
+  padding: 1rem;
+  color: var(--color-base-content);
+  background: var(--color-base-200);
+  border-inline-start: 3px solid var(--color-accent);
+  font-size: 0.875rem;
+}
+
 .file-item .tag-pill,
 .file-item .file-badge-auto,
 .file-item .file-badge-archive,

@@ -709,3 +709,43 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     },
   };
 }
+
+// Keep background shortcuts and controller polling out of menus. Focus mode
+// temporarily restores the pad without changing the selected session filter.
+export function playControlsHidden(body) {
+  const { cabinet, sessionTab } = body.dataset;
+  return cabinet === "tools" || (!body.hasAttribute("data-focus") &&
+    (sessionTab === "saves" || sessionTab === "share"));
+}
+
+// These filters show overlapping groups of controls. Use a single radio
+// group with one Tab stop and arrow-key selection.
+export function bindSessionFilters(body, buttons, cancelHold) {
+  function select(button) {
+    const mode = button.dataset.sessionTab;
+    if (mode === "all") delete body.dataset.sessionTab;
+    else body.dataset.sessionTab = mode;
+    if (playControlsHidden(body)) cancelHold();
+    for (const other of buttons) {
+      other.setAttribute("aria-checked", String(other === button));
+      other.tabIndex = other === button ? 0 : -1;
+    }
+  }
+  buttons.forEach((button, i) => {
+    button.onclick = () => select(button);
+    button.onkeydown = event => {
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.altKey || event.ctrlKey) return;
+      let next;
+      switch (event.key) {
+        case "ArrowRight": case "ArrowDown": next = (i + 1) % buttons.length; break;
+        case "ArrowLeft": case "ArrowUp": next = (i + buttons.length - 1) % buttons.length; break;
+        case "Home": next = 0; break;
+        case "End": next = buttons.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      select(buttons[next]);
+      buttons[next].focus();
+    };
+  });
+}

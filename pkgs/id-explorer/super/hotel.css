@@ -1096,13 +1096,61 @@ body:has(#compose:not([hidden])) .goto-banner {
 #panel.game-view:not(.framed) .cabinet-tools {
   display: none;
 }
-#panel.game-view.framed.tools-open > header {
+/* Pin the title, menu and exit above a two-column action grid. A wrapped
+   row of actions must never cover the title or sit behind the score sheet. */
+#panel.game-view.framed:is(.tools-open, :has(.cabinet-scores)) > header {
   top: max(4px, env(safe-area-inset-top));
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: end;
+  right: max(6px, env(safe-area-inset-right));
+  width: min(360px, calc(100% - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
   background: #18132cf7;
+  border: 1px solid var(--id-border);
   border-radius: 14px;
+  box-shadow: 0 12px 32px #05031699;
+}
+#panel.game-view.framed.tools-open > header {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+}
+#panel.game-view.framed.tools-open > header img {
+  grid-area: 1 / 1;
+  justify-self: center;
+}
+#panel.game-view.framed.tools-open > header h2 {
+  grid-area: 1 / 2 / 2 / 5;
+  margin: 0;
+}
+#panel.game-view.framed.tools-open > header .cabinet-tools {
+  grid-area: 1 / 5;
+}
+#panel.game-view.framed.tools-open > header #exit {
+  grid-area: 1 / 6;
+}
+#panel.game-view.framed.tools-open > header > :is(button, a):not(:where(.cabinet-tools, #exit)) {
+  grid-column: span 3;
+  justify-content: center;
+  white-space: normal;
+  padding: 4px;
+  border-radius: 10px;
+  background: #302644;
+}
+#panel.game-view.framed:has(.cabinet-scores) > header {
+  display: flex;
+  flex-direction: row;
+  justify-content: end;
+  padding: 0;
+}
+#panel.game-view.framed:has(.cabinet-scores) > header > :not(.cabinet-tools, .cabinet-scores-toggle, #exit) {
+  display: none;
+}
+#panel.game-view.framed > header .cabinet-scores-toggle[aria-expanded="true"] {
+  margin-right: auto;
+  padding-inline: 12px;
+  color: var(--ink);
+  background: var(--mint);
 }
 #panel.game-view > header button {
   min-height: 44px;
@@ -1111,11 +1159,12 @@ body:has(#compose:not([hidden])) .goto-banner {
   position: absolute;
   top: calc(56px + env(safe-area-inset-top));
   right: max(6px, env(safe-area-inset-right));
-  width: min(410px, 96vw);
+  width: min(410px, calc(100% - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  overflow-wrap: anywhere;
   padding: 16px;
   border-radius: 18px;
   border: 1px solid #53456c;
-  max-height: 65dvh;
+  max-height: min(65dvh, calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow: auto;
   background: #141024;
   box-shadow: 0 12px 50px #0503169c;

@@ -106,45 +106,20 @@
       </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
-        <nav
-          class="row session-tabs"
-          id="session-tabs"
-          aria-label="Session panels"
-          role="tablist"
-        >
-          <button
-            type="button"
-            role="tab"
-            data-session-tab="all"
-            aria-selected="true"
-          >
+        <div class="session-tabs" id="session-tabs" role="radiogroup" aria-label="Session panels">
+          <button type="button" role="radio" data-session-tab="all" aria-checked="true">
             All
           </button>
-          <button
-            type="button"
-            role="tab"
-            data-session-tab="play"
-            aria-selected="false"
-          >
+          <button type="button" role="radio" data-session-tab="play" aria-checked="false" tabindex="-1">
             Play
           </button>
-          <button
-            type="button"
-            role="tab"
-            data-session-tab="saves"
-            aria-selected="false"
-          >
+          <button type="button" role="radio" data-session-tab="saves" aria-checked="false" tabindex="-1">
             Saves
           </button>
-          <button
-            type="button"
-            role="tab"
-            data-session-tab="share"
-            aria-selected="false"
-          >
+          <button type="button" role="radio" data-session-tab="share" aria-checked="false" tabindex="-1">
             Multiplayer &amp; Share
           </button>
-        </nav>
+        </div>
         <div class="row" id="keys"></div>
         <p id="activity" hidden></p>
         <div class="row" id="seats" hidden>

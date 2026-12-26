@@ -53,7 +53,7 @@ import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGri
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
+import { bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -1933,7 +1933,7 @@ function controls(kind) {
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
   }
   if (classic) {
-    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && !playControlsHidden(document.body) && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
       id,pad:$("keys"),surface,encode,response:arena?.response,vertical:verticalFlight,
       begin(){
@@ -1990,7 +1990,7 @@ function controls(kind) {
       // Remember held buttons while a dialog has focus so closing it cannot
       // replay the action in the underlying game.
       if (!edges.pressed.length || replayActive || browsing || restoring || document.hidden ||
-          !document.hasFocus() || document.body.dataset.state !== "ready" ||
+          !document.hasFocus() || document.body.dataset.state !== "ready" || playControlsHidden(document.body) ||
           document.querySelector("dialog[open]") ||
           document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
       for (const token of edges.pressed) input(token);
@@ -3797,7 +3797,9 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) watchControllers(surface,id,input);
+    if (game) watchControllers(surface, id, key => {
+      if (!playControlsHidden(document.body)) input(key);
+    });
     if (game || (id==="pacifism" || hasSoloBoard(id)) && !replay) {
       scorebook=mountScorebook({
         id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
@@ -3893,7 +3895,7 @@ async function start() {
   }
   if (id==="asteroids") {
     const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
-      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
+      document.body.dataset.state==="ready" && !playControlsHidden(document.body);
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),vertical:verticalFlight,
       running:()=>flightReady() && !paused,
@@ -4220,14 +4222,14 @@ $("step").onclick = () => {
 if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
   document.addEventListener("keydown",e=>{
     if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
-        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        playControlsHidden(document.body) || document.querySelector("dialog[open]") ||
         !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
     e.preventDefault();
     input(e.key);
   });
 }
 surface.onkeydown = e=>{
-  if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
+  if (replayActive || pilot || e.defaultPrevented || playControlsHidden(document.body)) return;
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
     e.preventDefault();input("map");return;
@@ -4272,14 +4274,5 @@ window.addEventListener("pagehide",e=>{
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
-for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-  tabBtn.onclick = () => {
-    const mode = tabBtn.dataset.sessionTab;
-    if (!mode || mode === "all") delete document.body.dataset.sessionTab;
-    else document.body.dataset.sessionTab = mode;
-    for (const other of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-      other.setAttribute("aria-selected", String(other === tabBtn));
-    }
-  };
-}
+bindSessionFilters(document.body, document.querySelectorAll("#session-tabs button[data-session-tab]"), () => cancelHold());
 start().catch(fail);

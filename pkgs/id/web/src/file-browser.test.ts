@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindFileListKeyboard, bindFileSearch, fileListUrl } from "./file-browser";
+import { bindFileListKeyboard, bindFileRows, bindFileSearch, fileListUrl } from "./file-browser";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -114,6 +114,73 @@ describe("file browser", () => {
     rows[1].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
     expect(clicks).toEqual(["gamma.md", "beta.md"]);
     unbind();
+  });
+
+  // Oracle: every visibility change leaves exactly one visible Tab stop
+  // when there are visible files. Hidden rows can never be activated.
+  it("binds the initial list and reconciles keyboard navigation when auto files change visibility", () => {
+    document.body.innerHTML = `
+      <input type="checkbox" id="show-auto">
+      <div id="file-list-content"><ul>
+        <li class="file-item" data-kind="auto" data-name="backup"><a href="/hash/abc">backup</a></li>
+        <li class="file-item" data-kind="primary" data-name="note"><a href="/edit/note">note</a></li>
+        <li class="file-item" data-kind="archive" data-name="old"><a href="/hash/def">old</a></li>
+      </ul></div>`;
+    const binding = bindFileRows()!;
+    const show = document.querySelector<HTMLInputElement>("#show-auto")!;
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".file-item"));
+    const tabs = () => rows.map((row) => row.tabIndex);
+    const key = (i: number, value: string) =>
+      rows[i].dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true }));
+
+    expect(tabs()).toEqual([-1, 0, -1]);
+    key(1, "End");
+    expect(document.activeElement).toBe(rows[1]);
+    show.click();
+    expect(tabs()).toEqual([-1, 0, -1]);
+    key(1, "ArrowDown");
+    expect(document.activeElement).toBe(rows[2]);
+    expect(document.getElementById("file-list-live")?.textContent).toContain("old, 3 of 3");
+    show.click();
+    expect(tabs()).toEqual([-1, 0, -1]);
+    expect(document.getElementById("file-list-live")?.textContent).toContain("note, 1 of 1");
+
+    const opened: string[] = [];
+    for (const row of rows) {
+      row.querySelector("a")!.addEventListener("click", (event) => {
+        event.preventDefault();
+        opened.push(row.dataset.name!);
+      });
+    }
+    key(1, "Enter");
+    expect(opened).toEqual(["note"]);
+    binding.dispose();
+    key(1, "Enter");
+    expect(opened).toEqual(["note"]);
+  });
+
+  // Oracle: a filtered page explains why it is empty and uses only the
+  // current list after a server refresh. A genuine empty result is left alone.
+  it("recovers from an entirely filtered page after a partial swap", () => {
+    document.body.innerHTML = `
+      <input type="checkbox" id="show-auto">
+      <div id="file-list-content"><ul><li class="file-item" data-kind="primary" data-name="a"></li></ul></div>`;
+    const binding = bindFileRows()!;
+    const content = document.getElementById("file-list-content")!;
+    const show = document.querySelector<HTMLInputElement>("#show-auto")!;
+    content.innerHTML = '<ul><li class="file-item" data-kind="archive" data-name="b"></li></ul>';
+    binding.refresh();
+    expect(content.querySelector("[data-files-filtered]")?.textContent).toContain("show auto/archive");
+    expect(content.querySelector('[tabindex="0"]')).toBeNull();
+    show.click();
+    expect(content.querySelector("[data-files-filtered]")).toBeNull();
+    expect(content.querySelector('[tabindex="0"]')?.getAttribute("data-name")).toBe("b");
+    show.click();
+    expect(content.querySelector("#file-list-live")).toBeNull();
+    content.innerHTML = "<p>No matching files</p>";
+    binding.refresh();
+    expect(content.textContent).toBe("No matching files");
+    binding.dispose();
   });
 
   it("applies a native sort form with current search and deleted state", () => {

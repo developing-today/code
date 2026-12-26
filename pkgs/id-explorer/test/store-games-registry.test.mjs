@@ -21,6 +21,8 @@ function extractStoreCategorizer() {
   const categoryMatch = src.match(/function category\(x\) \{[\s\S]*?\n\}/);
   assert.ok(categoryMatch, "Expected category() in store/store.mjs");
 
+  const gameMatch = src.match(/function isGame\(x\) \{[\s\S]*?\n\}/);
+  assert.ok(gameMatch, "Expected isGame() in store/store.mjs");
   const factory = new Function(
     `const LEGACY_GAME_GENRES = new Set(${legacyMatch[1]});
      const sections = new Map(${sectionsMatch[1]}.flatMap(([label, names]) => names.split(" ").map(id => [id, label])));
@@ -28,7 +30,8 @@ function extractStoreCategorizer() {
      ${recommendableMatch[0]}
      ${racingMatch[0]}
      ${categoryMatch[0]}
-     return { sections, LEGACY_GAME_GENRES, category, recommendable };`,
+     ${gameMatch[0]}
+     return { sections, LEGACY_GAME_GENRES, category, isGame, recommendable };`,
   );
 
   return { src, ...factory() };
@@ -130,6 +133,20 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
   assert.ok(src.includes('x.hasProgression === true'), "Expected Progression badge check");
   assert.ok(src.includes('x.hasReplayOverlay === true'), "Expected Replay badge check");
   assert.ok(src.includes('x.qualityTier === "arcade"'), "Expected Arcade tier badge check");
+});
+
+test("oracle: playable examples belong to both shelves, without treating runtime samples as games", () => {
+  const { category, isGame } = extractStoreCategorizer();
+  const packaged = JSON.parse(readFileSync(resolve(PKG_DIR, "src/packaged.json"), "utf8"));
+  for (const id of ["burrow", "cells", "colony", "orbit"]) {
+    const item = { ...packaged.find(x => x.id === id), namespace: "id", kind: "app" };
+    assert.equal(category(item), "Examples & Fixtures", id);
+    assert.equal(isGame(item), true, id);
+    for (const kind of ["fixture-subset", "platform", "cartridge-machine"])
+      assert.equal(isGame({ ...item, kind }), false, id);
+    assert.equal(isGame({ ...item, hidden: true }), false, id);
+    assert.equal(isGame({ ...item, namespace: "other" }), false, id);
+  }
 });
 
 test("oracle: super/arcade-games.mjs covers all packaged games while rejecting CLI and unknown terminals", () => {

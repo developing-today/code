@@ -395,7 +395,14 @@ function category(x) {
   ) return "Games";
   return typeof x.id === "string" && x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
-const isGame = x => !x.hidden && category(x)==="Games";
+// A playable example can appear in both Games and Examples & Fixtures.
+// Runtime samples and cartridge machines remain separate from ID apps.
+function isGame(x) {
+  if (x.hidden) return false;
+  const section = category(x);
+  return section === "Games" || (section === "Examples & Fixtures" && x.kind === "app" &&
+    (x.category === "game" || x.category === "simulation"));
+}
 const keywords = new Map([
   ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
@@ -540,7 +547,7 @@ function matches(x, query) {
   const extra = x.namespace === "id" ? keywords.get(x.id) : "";
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
-  const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+  const index = [x.id,x.title,x.description,x.namespace,x.name,category(x),extra,
     touchGame(x) ? "touch games" : "",
     racing(x) ? "racing race" : "", x.id==="windward" ? "sailing sailboat regatta" : "",
     x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
@@ -1130,10 +1137,30 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   return entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group === "Games" ? isGame(x) :
+      group === "Touch games" ? touchGame(x) : group === "Racing & sailing" ? racing(x) :
+      !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matches(x,query))
     .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
+}
+// The directory has its own filters. A mood, publisher or search on the
+// underlying page must never redirect a choice to a different release.
+function selectDirectoryListing(id, mode = "") {
+  directory.close();
+  publisher = activeMood = "";
+  tab = "all";
+  $("#search").value = "";
+  $("#platform").value = mode;
+  browse(id);
+}
+function focusListing() {
+  const title = $("#title");
+  if (title) {
+    title.tabIndex = -1;
+    title.focus({preventScroll:true});
+  }
+  $("#detail").scrollIntoView({block:"start"});
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -1153,17 +1180,18 @@ function renderDirectory() {
     const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
     const item = el("li");
     const row = button("",async ()=>{
-      if (direct) directoryState = {
+      const previous = direct && {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        genre:activeGenre, scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, mood:activeMood, scroll:list.scrollTop, sheetScroll:directory.scrollTop, selected:x.id
       };
-      directory.close();
-      publisher = "";
-      tab = "all";
-      $("#search").value = $("#platform").value = "";
-      browse(x.id);
-      if (direct) await launch(x,1);
-      else $("#detail").scrollIntoView({block:"start"});
+      selectDirectoryListing(x.id);
+      if (!direct) return focusListing();
+      directoryState = previous;
+      try { await launch(x,1); }
+      finally {
+        // A redirected conversation or failed launch has no player close event.
+        if (!playerActive && directoryState === previous) directoryState = undefined;
+      }
     });
     row.dataset.id = x.id;
     const label = el("span");
@@ -1183,14 +1211,8 @@ function renderDirectory() {
       info.onclick = event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        directory.close();
-        tab = "all";
-        $("#search").value = "";
-        $("#platform").value = mode;
-        browse(x.id);
-        $("#title").tabIndex = -1;
-        $("#title").focus({preventScroll:true});
-        $("#detail").scrollIntoView({block:"start"});
+        selectDirectoryListing(x.id, mode);
+        focusListing();
       };
       item.classList.add("game-entry");
       item.append(info);
@@ -1200,6 +1222,7 @@ function renderDirectory() {
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
   revealCovers();
   list.scrollTop = 0;
+  if (!directory.open) directory.scrollTop = 0;
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
@@ -1212,7 +1235,9 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   select.replaceChildren(new Option("All modes",""),...modeFilters
     .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
   if ([...select.options].some(option=>option.value===before)) select.value = before;
-  const options = [...new Set(entries().map(category))].sort();
+  const groups = new Set(entries().map(category));
+  if (entries().some(isGame)) groups.add("Games");
+  const options = [...groups].sort();
   if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
@@ -1229,6 +1254,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   if (!directory.open) directory.showModal();
   if (state) {
     const list = $("#directory-list");
+    directory.scrollTop = state.sheetScroll ?? 0;
     list.scrollTop = state.scroll;
     [...list.querySelectorAll("button")].find(b=>b.dataset.id===state.selected)?.focus({preventScroll:true});
   }
@@ -1251,12 +1277,8 @@ if ($("#directory-random")) {
   $("#directory-random").onclick = () => {
     const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
     if (!pick) return;
-    directory.close();
-    publisher = "";
-    tab = "all";
-    $("#search").value = $("#platform").value = "";
-    browse(pick.id);
-    $("#detail").scrollIntoView({block:"start"});
+    selectDirectoryListing(pick.id);
+    focusListing();
   };
 }
 $("#directory-reset").onclick = ()=>{
@@ -1285,7 +1307,7 @@ $("#directory-close").onclick = ()=>directory.close();
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
-  activeGenre = "";
+  activeMood = activeGenre = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
   $("#search").value = $("#platform").value = "";
   syncGenreUrl("");
@@ -1458,13 +1480,46 @@ function setupHome() {
   const summary=el("summary","Filters");
   filters.append(summary,sort,$("#platform"));
   tools.append(filters);
-  filters.addEventListener("toggle",()=>summary.textContent=filters.open?"Done":"Filters"+($("#platform").value || activeMood || sort.value!=="recommended"?" •":""));
+  filters.addEventListener("toggle",syncFilterSummary);
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
 }
 
-function jumpToListing(id) {
+function syncFilterSummary() {
+  const filters = $(".store-filters");
+  if (!filters) return;
+  const count = [$("#platform").value, activeMood, activeGenre].filter(Boolean).length;
+  filters.querySelector("summary").textContent = filters.open ? "Done" :
+    count ? "Filters ("+count+")" : $("#catalog-sort").value !== "recommended" ? "Filters •" : "Filters";
+}
+
+function renderActiveFilters() {
+  syncFilterSummary();
+  const strip = $("#active-filters");
+  if (!strip) return;
+  strip.replaceChildren();
+  const remove = (label, clear) => {
+    const chip = button(label+" ×", () => {
+      clear();
+      browse();
+      (strip.querySelector("button") || $("#search")).focus();
+    });
+    chip.setAttribute("aria-label", "Remove filter " + label);
+    strip.append(chip);
+  };
+  if (activeGenre) remove(genreDisplayLabel(activeGenre), () => {
+    activeGenre = $("#directory-genre").value = "";
+    syncGenreUrl("");
+  });
+  const mood = MOOD_CHIPS.find(chip=>chip.id===activeMood);
+  if (mood) remove(mood.label, () => { activeMood = ""; });
+  const platform = $("#platform");
+  if (platform.value) remove(platform.selectedOptions[0].text, () => { platform.value = ""; });
+  strip.hidden = !strip.childElementCount;
+}
+
+function jumpToListing(id, scroll = true) {
   if (!id) return;
   publisher = "";
   tab = "all";
@@ -1474,7 +1529,7 @@ function jumpToListing(id) {
   $("#search").value = $("#platform").value = "";
   syncGenreUrl("");
   browse(id);
-  $("#detail").scrollIntoView({block:"start"});
+  if (scroll) focusListing();
 }
 function ensureDiscoveryChrome() {
   const tools = $(".tools");
@@ -1839,6 +1894,7 @@ function browse(prefer = app.snapshot()) {
   scanCopies();
   const picks = discoveryPicks();
   renderDiscoveryChrome(picks);
+  renderActiveFilters();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
@@ -2520,6 +2576,7 @@ function leave(hidden = false) {
     tab = previous.tab;
     publisher = previous.publisher;
     activeGenre = previous.genre || "";
+    activeMood = previous.mood || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -2670,13 +2727,10 @@ async function start() {
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
     chooseListing(item) {
       if (!entries().includes(item)) return;
-      tab = "all";
-      publisher = "";
-      $("#search").value = $("#platform").value = "";
-      browse(item.id);
+      jumpToListing(item.id, false);
       if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
-      else $("#detail").scrollIntoView({block:"start"});
+      else focusListing();
     },
   });
   $("#platform").onchange = ()=>browse();
@@ -2720,6 +2774,8 @@ async function start() {
     tab = b.dataset.tab;
     if (tab === "saved") {
       shelf = "saved";
+      activeMood = activeGenre = $("#directory-genre").value = "";
+      syncGenreUrl("");
       $("#search").value = $("#platform").value = "";
     }
     browse();

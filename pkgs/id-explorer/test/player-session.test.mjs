@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { bindSessionFilters, playControlsHidden } from "../player/default-controls.mjs";
+
+const modes = ["all", "play", "saves", "share"];
+
+function session() {
+  const body = { dataset: {}, hasAttribute(name) { return name === "data-focus" && this.focused; } };
+  let focused, cancels = 0;
+  const buttons = modes.map(sessionTab => ({
+    dataset: { sessionTab },
+    focus() { focused = this; },
+    setAttribute(name, value) { this[name] = value; },
+  }));
+  bindSessionFilters(body, buttons, () => cancels++);
+  return { body, buttons, focused: () => focused, cancels: () => cancels };
+}
+
+test("oracle: every session filter has one checked Tab stop and keyboard navigation wraps", () => {
+  for (const [i, mode] of modes.entries()) {
+    for (const [key, target] of [
+      ["ArrowLeft", (i + 3) % 4], ["ArrowUp", (i + 3) % 4],
+      ["ArrowRight", (i + 1) % 4], ["ArrowDown", (i + 1) % 4],
+      ["Home", 0], ["End", 3],
+    ]) {
+      const { body, buttons, focused } = session();
+      buttons[i].onclick();
+      assert.equal(body.dataset.sessionTab ?? "all", mode);
+      let prevented = false;
+      buttons[i].onkeydown({ key, preventDefault() { prevented = true; } });
+      assert.equal(prevented, true);
+      assert.equal(body.dataset.sessionTab ?? "all", modes[target]);
+      assert.equal(focused(), buttons[target]);
+      for (const [j, button] of buttons.entries()) {
+        assert.equal(button.tabIndex, j === target ? 0 : -1);
+        assert.equal(button["aria-checked"], String(j === target));
+      }
+    }
+  }
+});
+
+test("oracle: navigation shortcuts and Tab keep their browser behavior", () => {
+  const { buttons, body } = session();
+  for (const event of [{ key: "Tab" }, { key: "ArrowLeft", altKey: true }, { key: "Home", isComposing: true }]) {
+    buttons[0].onkeydown({ ...event, preventDefault: () => assert.fail("unexpected shortcut interception") });
+    assert.equal(body.dataset.sessionTab, undefined);
+  }
+});
+
+test("oracle: Focus restores play controls without losing the filter and Options always blocks them", () => {
+  for (const [i, mode] of modes.entries()) {
+    const { body, buttons, cancels } = session();
+    const hidesPad = mode === "saves" || mode === "share";
+    buttons[i].onclick();
+    assert.equal(cancels(), hidesPad ? 1 : 0);
+    assert.equal(playControlsHidden(body), hidesPad);
+    body.focused = true;
+    assert.equal(playControlsHidden(body), false);
+    body.focused = false;
+    assert.equal(playControlsHidden(body), hidesPad);
+    assert.equal(body.dataset.sessionTab ?? "all", mode);
+    body.dataset.cabinet = "tools";
+    assert.equal(playControlsHidden(body), true);
+  }
+});
+
+test("oracle: session HTML and CSS agree with the player input state", () => {
+  const html = readFileSync(new URL("../player/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(html, /id="session-tabs"[^>]*role="radiogroup"/);
+  const filters = [...html.matchAll(/<button[^>]*role="radio"[^>]*data-session-tab="(\w+)"[^>]*>/g)];
+  assert.deepEqual(filters.map(m => m[1]), modes);
+  for (const [tag, mode] of filters) {
+    assert.ok(tag.includes('aria-checked="' + (mode === "all") + '"'));
+    assert.equal(tag.includes('tabindex="-1"'), mode !== "all");
+  }
+  assert.match(css, /\[data-focus\] #session-tabs\s*\{\s*display: none/);
+  assert.match(css, /body:not\(\[data-focus\]\):is\(\[data-session-tab="saves"\], \[data-session-tab="share"\]\)\s+#controls > :is\(#keys, #line/);
+  // Record every snapshot before suppressing input so a held reset does
+  // not fire again when leaving Options.
+  const poll = source.slice(source.indexOf("const edges = gamepadEdges("), source.indexOf("gamepadControls = { destroy()"));
+  assert.match(poll, /held = edges\.held;[\s\S]*playControlsHidden\(document\.body\)[\s\S]*return;\s*for \(const token of edges\.pressed\) input\(token\)/);
+});
