@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use id_worlds::safety_review_queue::ClosureLog;
 use id_worlds::safety_transparency::{
     ReadAuthority, TransparencyAction, TransparencyError, ViewLimits, ViewRequest, WorldActor,
@@ -165,7 +165,7 @@ proptest! {
         );
 
         let cells = aggregate_preflight_shortfalls(&samples, threshold, samples.len().max(1))
-            .map_err(|err| TestCaseError::fail(format!("aggregate failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("aggregate failed: {err:?}")))?;
 
         let mut expected: BTreeMap<PreflightShortfallKind, BTreeSet<u8>> = BTreeMap::new();
         for &(p, kind) in &raw_samples {
@@ -190,7 +190,7 @@ proptest! {
         kind in shortfall_kind_strategy(),
     ) {
         let mut acc = PreflightShortfallAccumulator::new(2, budget)
-            .map_err(|err| TestCaseError::fail(format!("accumulator init failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("accumulator init failed: {err:?}")))?;
 
         for i in 0..budget {
             let key = [u8::try_from(i % 255).unwrap_or(0); 16];
@@ -198,7 +198,7 @@ proptest! {
                 participant: key,
                 kind,
             })
-            .map_err(|err| TestCaseError::fail(format!("within-budget observe failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("within-budget observe failed: {err:?}")))?;
         }
 
         let overflow = acc.observe(PreflightShortfallSample {
@@ -254,6 +254,6 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let res = replay(Cursor::new(b""), &closures, &req, &DenyAllReaders);
-        prop_assert!(matches!(res, Err(TransparencyError::Refused { .. })), "assertion failed");
+        prop_assert!(matches!(res, Err(TransparencyError::NotAuthorized)), "assertion failed");
     }
 }
