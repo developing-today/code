@@ -78,15 +78,15 @@ proptest! {
         prop_assert_eq!(coord.capacity(), 4);
 
         let first = coord.observe(req_id, res_orig, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res_orig });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: res_orig });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
 
         let second = coord.observe(req_id, res_other, expires_at, now);
         prop_assert_eq!(
-            second,
-            ShortCircuit::Attached {
+            &second,
+            &ShortCircuit::Attached {
                 reservation: res_orig,
                 attachments: 1,
             }
@@ -147,7 +147,7 @@ proptest! {
         prop_assert_eq!(coord.evicted_count(), 1);
 
         let evicted = coord.observe(req_id, res_retry, expires_at, now);
-        prop_assert_eq!(evicted, ShortCircuit::ResultEvicted { reservation: res_orig });
+        prop_assert_eq!(&evicted, &ShortCircuit::ResultEvicted { reservation: res_orig });
         prop_assert!(!evicted.requires_execution());
         prop_assert!(!evicted.is_short_circuited());
 
