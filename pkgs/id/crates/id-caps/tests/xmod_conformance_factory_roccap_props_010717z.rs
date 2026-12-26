@@ -17,7 +17,8 @@ use id_caps::roc_cap_req::{
 };
 use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::used_caps::{PurityPartition, UsedCaps};
-use id_caps::world_caps::{CapName, ImpurityKind, PROVIDER_REGISTRY, PurityLevel};
+use id_caps::cap_profile::CapName;
+use id_caps::world_caps::{ImpurityKind, PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 
 fn arb_surface_idx() -> impl Strategy<Value = usize> {
