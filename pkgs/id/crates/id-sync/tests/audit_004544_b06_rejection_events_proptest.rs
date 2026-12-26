@@ -17,9 +17,9 @@ use proptest::prelude::*;
 
 fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
     prop_oneof![
-        Just(IngressPath::Gossip),
-        Just(IngressPath::Direct),
-        Just(IngressPath::AntiEntropy),
+        Just(IngressPath::Remote),
+        Just(IngressPath::Local),
+        Just(IngressPath::Internal),
     ]
 }
 
@@ -33,6 +33,7 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
         Just(RejectReason::FutureSkew),
         Just(RejectReason::Replay),
         Just(RejectReason::SignerMismatch {
+            claimed: "peer-b".to_owned(),
             bound_to: "peer-a".to_owned(),
         }),
         Just(RejectReason::NotAuthorized {
@@ -48,7 +49,7 @@ fn build_chain(reasons: &[RejectReason], base_time: u64) -> Vec<RejectionEvent> 
         let ev = RejectionEvent {
             sequence: idx as u64,
             observed_at: base_time + (idx as u64),
-            path: IngressPath::Gossip,
+            path: IngressPath::Remote,
             reason: reason.clone(),
             claimed_signer: format!("signer-{idx}"),
             verifying_key: [idx as u8; 32],
@@ -128,8 +129,8 @@ proptest! {
             .into_iter()
             .map(|(identity, key, scope)| SignerAuthorization {
                 identity,
-                key,
-                scopes: vec![scope],
+                verifying_key: key,
+                scopes: std::collections::BTreeSet::from([scope]),
             })
             .collect();
         let mut reversed = signers.clone();
