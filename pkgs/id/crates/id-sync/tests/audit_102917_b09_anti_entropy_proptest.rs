@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_sync::federation::slices::b09_anti_entropy::{
-    INVENTORY_DOMAIN, Inventory, divergence, diverged_objects, object_digest,
+    INVENTORY_DOMAIN, Inventory, diverged_objects, divergence, object_digest,
 };
 use proptest::prelude::*;
 

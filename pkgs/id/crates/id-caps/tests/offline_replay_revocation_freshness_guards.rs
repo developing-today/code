@@ -63,10 +63,8 @@ fn behind_and_diverged_frontiers_refuse_even_when_freshly_confirmed() {
     let contract = FreshnessContract::at_least(required).with_max_age(300);
 
     // Lagging frontier must be refused with Behind even when confirmed_at == now.
-    let lagging_pos = PolicyPosition::confirmed(
-        Frontier::from_inputs(vec![rel("revocations", 9)]),
-        2_000,
-    );
+    let lagging_pos =
+        PolicyPosition::confirmed(Frontier::from_inputs(vec![rel("revocations", 9)]), 2_000);
     let lagging_decision = decide("vault", &contract, &lagging_pos, 2_000);
     assert_eq!(
         lagging_decision,
@@ -104,10 +102,7 @@ fn stricter_of_takes_tighter_age_and_higher_frontier_and_rejects_diverged_contra
         Some(&Frontier::from_inputs(vec![rel("revocations", 9)]))
     );
 
-    let incompatible = FreshnessContract::at_least(Frontier::from_inputs(vec![list(
-        "revocations",
-        9,
-        2,
-    )]));
+    let incompatible =
+        FreshnessContract::at_least(Frontier::from_inputs(vec![list("revocations", 9, 2)]));
     assert!(a.stricter_of(&incompatible).is_err());
 }

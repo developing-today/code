@@ -11,7 +11,7 @@ try {
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",r=>r.request().method()==="GET"?r.continue():r.abort());
-    for(const file of ["player.mjs","player.css","forms.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs"]){
+    for(const file of ["player.mjs","player.css","hold.mjs","default-controls.mjs","virtual-stick.mjs","forms.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs"]){
       await page.route(origin+"/try/player/"+file,r=>r.fulfill({path:"player/"+file,
         contentType:file.endsWith("css")?"text/css":"text/javascript"}));
     }

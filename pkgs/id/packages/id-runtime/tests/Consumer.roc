@@ -4,6 +4,22 @@ import runtime.Debounce
 import runtime.Agenda
 import runtime.History
 import runtime.RateLimit
+import runtime.CircuitBreaker
+import runtime.Lease
+import runtime.RetryBudget
+import runtime.Semaphore
+import runtime.TokenBucket
+import runtime.SlidingWindow
+import runtime.HealthGate
+import runtime.TimeoutBudget
+import runtime.Cooldown
+import runtime.HeartbeatWatch
+import runtime.HedgeTimer
+import runtime.ConcurrencyCap
+import runtime.DeadLetterCap
+import runtime.WarmupRamp
+import runtime.BatchFlush
+import runtime.IdleTimeout
 
 Consumer := {}.{}
 
@@ -141,3 +157,39 @@ expect {
         }
     }
 }
+
+## A breaker starts closed; a vacant lease is expired and has no time left.
+expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, cooldown_ms: 1000, half_open_max_probes: 1 }) {
+    Ok(breaker) => CircuitBreaker.is_closed(breaker)
+    Err(_) => Bool.False
+}
+expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0
+
+## RetryBudget, Semaphore, TokenBucket: one public behaviour each, through the package.
+expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
+expect Semaphore.init(0) == Err(InvalidCapacity)
+expect TokenBucket.init(0, 2, 1000, 0) == Err(InvalidCapacity)
+
+## SlidingWindow: one public behaviour each, through the package.
+expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
+
+## HealthGate, TimeoutBudget: one public behaviour each, through the package.
+expect HealthGate.init(0, 2, 5_000, 100) == Err(InvalidThreshold)
+expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
+
+## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
+expect Cooldown.init(0) == Err(InvalidInterval)
+expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
+
+expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
+
+expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
+
+expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
+
+expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
+
+expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
+
+## IdleTimeout: one public behaviour each, through the package.
+expect IdleTimeout.init(0, 0) == Err(InvalidConfig)

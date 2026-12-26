@@ -102,11 +102,13 @@ impl PeerMemory {
         }
     }
 
-    /// The transport remembered for `peer`, if it is still fresh under `policy` at `now`.
+    /// The transport remembered for `peer`, if it is still fresh and listed in `policy`.
     #[must_use]
     pub fn fresh_success(&self, peer: &str, policy: &FallbackPolicy, now: u64) -> Option<&str> {
         let (transport, at) = self.peers.get(peer)?.last_good.as_ref()?;
-        (now.saturating_sub(*at) <= policy.memory_ttl_ms).then_some(transport.as_str())
+        (now.saturating_sub(*at) <= policy.memory_ttl_ms
+            && policy.order.iter().any(|allowed| allowed == transport))
+        .then_some(transport.as_str())
     }
 
     /// When `transport` may be tried for `peer` again, under `policy`.
@@ -250,8 +252,9 @@ impl Negotiation {
         })
     }
 
-    /// Reports how `probe` ended at `now`, and records it in `memory`. When a remembered
-    /// transport fails, the rest of the policy order is planned behind it, once.
+    /// Reports how `probe` ended at `now`, and records it in `memory`. A connection reported
+    /// after the issued deadline counts as a failure. When a remembered transport fails, the
+    /// rest of the policy order is planned behind it, once.
     pub fn report(
         &mut self,
         probe: &Probe,
@@ -260,11 +263,11 @@ impl Negotiation {
         memory: &mut PeerMemory,
     ) {
         match result {
-            ProbeResult::Connected => {
+            ProbeResult::Connected if now <= probe.deadline => {
                 memory.remember_success(&self.peer, &probe.transport, now);
                 self.state = NegotiationState::Connected(probe.transport.clone());
             }
-            ProbeResult::Failed => {
+            ProbeResult::Failed | ProbeResult::Connected => {
                 memory.remember_failure(&self.peer, &probe.transport, now);
                 if !self.fell_back && self.plan.len() == 1 {
                     self.fell_back = true;
@@ -348,6 +351,27 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_change_does_not_reuse_a_removed_transport() {
+        let mut memory = PeerMemory::new();
+        memory.remember_success("peer", "wss", 100);
+        let mut policy = policy();
+        policy.order = vec!["iroh-relay".to_owned(), "iroh-direct".to_owned()];
+
+        assert_eq!(memory.fresh_success("peer", &policy, 101), None);
+        assert_eq!(
+            memory.plan("peer", &policy, 101),
+            vec!["iroh-relay", "iroh-direct"]
+        );
+        let mut negotiation = Negotiation::start("peer", &policy, &memory, 101);
+        assert_eq!(negotiation.next_probe(101).unwrap().transport, "iroh-relay");
+
+        policy.order.clear();
+        let mut negotiation = Negotiation::start("peer", &policy, &memory, 102);
+        assert_eq!(negotiation.state(), &NegotiationState::Exhausted);
+        assert_eq!(negotiation.next_probe(102), None);
+    }
+
+    #[test]
     fn a_failed_remembered_transport_falls_back_to_the_policy_order() {
         let mut memory = PeerMemory::new();
         memory.remember_success("peer", "wss", 0);
@@ -389,6 +413,39 @@ mod tests {
         slow.report(&second, ProbeResult::Failed, 5_000, &mut memory);
         assert_eq!(slow.next_probe(5_000), None);
         assert_eq!(slow.state(), &NegotiationState::Exhausted);
+    }
+
+    #[test]
+    fn a_late_connection_is_not_remembered() {
+        let policy = policy();
+        let mut memory = PeerMemory::new();
+        memory.remember_success("peer", "wss", 0);
+        let mut negotiation = Negotiation::start("peer", &policy, &memory, 0);
+        let first = negotiation.next_probe(0).unwrap();
+        assert_eq!(first.transport, "wss");
+
+        let late = first.deadline + 1;
+        negotiation.report(&first, ProbeResult::Connected, late, &mut memory);
+        assert_eq!(negotiation.state(), &NegotiationState::Probing);
+        assert_eq!(memory.fresh_success("peer", &policy, late), None);
+        assert!(memory.ready_at("peer", "wss", &policy) > late);
+
+        let fallback = negotiation.next_probe(late).unwrap();
+        assert_eq!(fallback.transport, "iroh-direct");
+        negotiation.report(
+            &fallback,
+            ProbeResult::Connected,
+            fallback.deadline,
+            &mut memory,
+        );
+        assert_eq!(
+            negotiation.state(),
+            &NegotiationState::Connected("iroh-direct".to_owned())
+        );
+        assert_eq!(
+            memory.fresh_success("peer", &policy, fallback.deadline),
+            Some("iroh-direct")
+        );
     }
 
     #[test]

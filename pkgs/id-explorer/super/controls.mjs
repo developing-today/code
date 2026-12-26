@@ -99,10 +99,32 @@ export const DRAG_SPRINT_PX = 110
 // past 12px streams continuous directional input scaled into walk/run/sprint tiers.
 export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
   let point=null
+  let winBound=false
   const hasDrag=typeof onDrag==='function'
+  const win=canvas?.ownerDocument?.defaultView ?? (typeof window!=='undefined' ? window : null)
+  const onWinEnd=e=>{
+    if(!point)return
+    if(e && e.type!=='blur' && e.pointerId!==undefined && point.id!==undefined && e.pointerId!==point.id)return
+    clear()
+  }
+  const detachWin=()=>{
+    if(!winBound || !win)return
+    winBound=false
+    win.removeEventListener?.('pointerup',onWinEnd)
+    win.removeEventListener?.('pointercancel',onWinEnd)
+    win.removeEventListener?.('blur',onWinEnd)
+  }
+  const attachWin=()=>{
+    if(winBound || !win)return
+    winBound=true
+    win.addEventListener?.('pointerup',onWinEnd)
+    win.addEventListener?.('pointercancel',onWinEnd)
+    win.addEventListener?.('blur',onWinEnd)
+  }
   const clear=()=>{
     const wasDragging=Boolean(point?.dragging)
     point=null
+    detachWin()
     if(wasDragging&&hasDrag)onDrag(0,0,null)
   }
   canvas.oncontextmenu=e=>e.preventDefault()
@@ -114,6 +136,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}
+    attachWin()
     try{canvas.setPointerCapture?.(e.pointerId)}catch{}
   }
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{
@@ -122,6 +145,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
   }
   canvas.onpointermove=e=>{
     if(!point||point.id!==e.pointerId)return
+    if(e.buttons===0){clear();return}
     const dx=e.clientX-point.x,dy=e.clientY-point.y
     const dist=Math.hypot(dx,dy)
     if(!Number.isFinite(dist)||dist<=DRAG_DEADZONE_PX){
@@ -148,13 +172,15 @@ export function pollGamepad(prefs=defaults,getGamepads=()=>globalThis.navigator?
   const idle={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
   let pads
   try{pads=typeof getGamepads==='function'?getGamepads():[]}catch{return idle}
-  if(!pads)return idle
+  if(!pads || typeof pads[Symbol.iterator]!=='function')return idle
   let pad=null
-  for(const candidate of pads){
-    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
-      pad=candidate;break
+  try{
+    for(const candidate of pads){
+      if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
+        pad=candidate;break
+      }
     }
-  }
+  }catch{return idle}
   if(!pad)return idle
   const cfg=prefs&&typeof prefs==='object'?prefs:defaults
   const deadzone=Number.isFinite(cfg.gamepadDeadzone)?Math.max(0,Math.min(0.9,cfg.gamepadDeadzone)):defaults.gamepadDeadzone

@@ -31,10 +31,15 @@ assert.deepEqual(rec.party, [
   { hero: "Warrior", hp: 500, alive: true, potions: 0, score: 0 },
 ]);
 assert.deepEqual(fresh.wants().subscribe, [], "no beat before the first key");
-for (const bad of ["q", "jump", "tick", "W", "5"]) {
+for (const bad of ["q", "jump", "tick", "5"]) {
+  // Unknown input changes no play state. It may tape a "?" so the help
+  // message it shows replays from the snapshot.
   const before = fresh.snapshot();
+  const party = JSON.stringify(fresh.records().party);
   fresh.update(1, bad);
-  assert.equal(fresh.snapshot(), before, `ignored input changed state: ${bad}`);
+  const after = fresh.snapshot();
+  assert.ok(after === before || after === `${before}?`, `ignored input changed state: ${bad} (${after})`);
+  assert.equal(JSON.stringify(fresh.records().party), party, `ignored input changed the party: ${bad}`);
 }
 
 const pair = await WebWasmApp.instantiate(bytes, 0n);
@@ -72,10 +77,15 @@ assert.deepEqual(
   [270, 1, 4140, "Valkyrie", 328],
 );
 assert.match(game.view(), /The party escaped the dungeon!/);
-const done = game.snapshot();
+// Input after the win changes no play state (a key may still tape, so
+// replay gives back the same snapshot).
+const done = JSON.stringify(game.records());
 game.update(1, "d");
 game.update(1, "tick");
-assert.equal(game.snapshot(), done, "input after the win is ignored");
+assert.equal(JSON.stringify(game.records()), done, "input after the win is ignored");
+const replayed = await WebWasmApp.instantiate(bytes, 0n);
+replayed.restore(game.snapshot());
+assert.equal(replayed.snapshot(), game.snapshot());
 game.update(1, "reset");
 assert.equal(game.records().beat, 0);
 console.log(

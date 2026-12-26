@@ -50,10 +50,15 @@ export function portraitV3(id, seed=0, source={}, retain=[]) {
     const choices = edition3[key];
     return [key, choices[mix(id,key,seed,3) % choices.length]];
   }));
-  for (const key of retain) {
-    if (!keys3.includes(key) || !edition3[key].includes(source[key]))
+  const src = source && typeof source === "object" ? source : {};
+  const keep = retain == null ? [] : retain;
+  if (typeof keep[Symbol.iterator] !== "function") {
+    throw new RangeError("Cannot inherit portrait trait.");
+  }
+  for (const key of keep) {
+    if (!keys3.includes(key) || !Object.hasOwn(src, key) || !edition3[key].includes(src[key]))
       throw new RangeError("Cannot inherit portrait trait.");
-    result[key] = source[key];
+    result[key] = src[key];
   }
   return result;
 }
@@ -361,16 +366,18 @@ function animal(base,pose,[p,s,a,b,d]) {
 }
 
 function trim({frame,crest},[p,s,a,b,d]) {
-  if (!frame) return "";
-  const spoke = {
+  if (typeof frame !== "string" || !frame) return "";
+  const spokes = {
     Halo: path("M-8 4H8L6 7H-6Z",gold,1),
     Pearls: dot(0,5,3,a,1),
     "Sun rays": path("M-4 2L0 10L4 2Z",gold,1),
     Mosaic: path("M-6 5L0 1L6 5L0 9Z",s,1),
     Orbit: star(0,6,6,white),
     Laurel: path("M-6 3Q4 0 6 8Q-2 10-6 3Z",b,1),
-  }[frame];
-  const badge = {
+  };
+  if (!Object.hasOwn(spokes, frame)) return "";
+  const spoke = spokes[frame];
+  const badges = {
     Star: star(0,0,10,gold),
     Moon: path("M3 -7A7 7 0 1 0 7 3Q-3 4 3 -7Z",white,0),
     Heart: path("M0 7Q-12 -2-6 -6Q-3 -8 0 -4Q3 -8 6 -6Q12 -2 0 7Z",pink,0),
@@ -379,8 +386,8 @@ function trim({frame,crest},[p,s,a,b,d]) {
     Bolt: path("M0 -8L-6 1H0L-2 8L7 -2H2L5 -8Z",gold,0),
     Anchor: dot(0,-5,2,white)+path("M0 -3V6M-6 1Q0 11 6 1M-4 -1H4","none",2).replace("<path ",'<path stroke="'+white+'" '),
     Flower: dot(4,0,4,pink)+dot(-4,0,4,pink)+dot(0,-4,4,pink)+dot(0,4,4,pink)+dot(0,0,3,gold),
-  }[crest] ?? "";
-  if (!spoke) return "";
+  };
+  const badge = typeof crest === "string" && Object.hasOwn(badges, crest) ? badges[crest] : "";
   return '<g class="id-portrait-trim">'+
     Array.from({length:24},(_,i)=>move("rotate("+i*15+" 60 60) translate(60 0)",spoke)).join("")+
     move("translate(31 96)",dot(0,0,12,p,2)+dot(0,0,10,d)+badge)+'</g>';

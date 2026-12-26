@@ -71,10 +71,16 @@ def run_conformance(make_adapter):
     check("overwrite", overwrite)
 
     def delete_absent(a):
-        a.put("k", b"v")
-        a.delete("k")
-        _expect(a.get("k") is None, "deleted key absent")
-        a.delete("k")  # delete is idempotent
+        a.put("app/deleted", b"v")
+        a.put("app/retained", b"neighbor")
+        for _ in range(2):
+            a.delete("app/deleted")
+            _expect(a.get("app/deleted") is None, "deleted key absent")
+            _expect(a.list("app/") == ["app/retained"], "delete updates prefix listing")
+            _expect(
+                a.get("app/retained") == b"neighbor",
+                "delete preserves neighboring value",
+            )
 
     check("delete_absent", delete_absent)
     check(

@@ -9,27 +9,52 @@ Prices use cents and sizes use thousandths. Cross multiplication chooses the low
 ## Challenge mode
 
 Type `challenge` to start a five-round arcade game. Each round shows two
-packages (pasta, rice, coffee, detergent, then a close-call trail mix —
-margins shrink as rounds rise) and asks which is cheaper per unit:
-`answer a`, `answer b`, or `answer tie`. Correct answers earn 100–300 pts
-plus a 25-pt-per-streak bonus; a wrong answer costs 50 pts and one of
-three lives, and losing all three ends the game early. `hint` reveals both
-unit rates for 30 pts once per round (repeats are free), but only with at
-least 30 pts banked — there are no free hints at score 0. `next` advances
-after answering (and starts a fresh game once one is finished); skipping
-an unanswered round is refused with a danger warning. While a round is
-unanswered the calculator is locked (`compare`, `example`, presets,
-history, pin, undo/redo, and export are refused, and earlier results are
-hidden) so it cannot be used as an answer oracle. Finishing all five
-rounds awards a grade from S (5 wins) to F (0 wins); a perfect run scores
-1250 pts. The view always shows the goal/score line and a
-`Buttons: [challenge] [answer a] [answer b] [answer tie] [next] [hint]
-[help] [reset]` row whose labels are exact commands; capitalised or
-bracketed forms (`Answer B`, `[answer b]`) and bare `a`/`b`/`tie` work
-too. Challenge state is
-saved in snapshots inside an `up2` envelope wrapping the usual
-inner snapshot, so a game restores exactly; legacy `compare ...` and
-`ws1` snapshots still restore with no game in progress.
+packages and asks which is cheaper per unit: `answer a`, `answer b`, or
+`answer tie` (bare `a`/`b`/`tie` also work). Margins shrink as rounds
+rise. Correct answers earn 100–300 pts plus a 25-pt-per-streak bonus; a
+wrong answer costs 50 pts and one of three lives, and losing all three
+ends the game early. `next` advances after answering; skipping an
+unanswered round is refused. While a round is unanswered the calculator
+is locked (`compare`, `example`, presets, history, pin, undo/redo, and
+export are refused, and earlier results are hidden) so it cannot be
+used as an answer oracle.
+
+`hint` reveals both unit rates for 30 pts once per round (repeats in
+the same round are free). If the score cannot cover it, the shortfall
+goes on a debt tab: earnings repay the tab before banking, and the tab
+survives `quit`, `reset`, and snapshot restore — there is no way to
+launder it. `quit` (or `reset`) mid-game forfeits: recorded as a loss
+with grade F and no easing. Starting a challenge mid-game is refused;
+finish, quit, or reset first.
+
+The first game on seed 0 is the legacy fixed board; every later attempt
+(and any seeded game) deals a fresh board derived from the attempt and
+seed, so a memorised answer tape cannot be farmed by restarting.
+Winning a game (3+ round wins) raises the tier for the next game:
+tighter margins and +10 pts per round per tier, up to tier 5. Losing
+eases the next game instead: 4 lives and wider margins, with the grade
+capped at A.
+
+Grades run S–F on 5/4/3/2/1/0 round wins, all reachable; S additionally
+requires no hints, no debt, and an uneased game (a hinted or eased
+perfect run grades A), and a forfeit grades F. The view always shows
+`GOAL:` / `DANGER:` / `SCORE:` / `GRADE:` lines and a verbatim,
+state-aware `Buttons:` row listing the exact command tokens that fire
+right now, for example `Buttons: answer a | answer b | answer tie |
+hint | quit | help | reset` during an unanswered round. Commands are
+exact: capitalised, bracketed, or punctuated forms (`Answer B`,
+`[answer b]`, `answer b!`) and any other junk or inapplicable input
+return an `ERROR:` message and change no state.
+
+Challenge state is saved in snapshots: a game whose meta fields are all
+at their legacy defaults still serialises as the old `up2` envelope,
+byte for byte, while attempt/debt/tier/easing/forfeit/seed state uses
+the additive `up3` envelope wrapping the usual inner snapshot, so a
+game restores exactly. Legacy `compare ...`, `ws1`, and `up2` snapshots
+still restore as before. Forged challenge records are bounds-checked
+field by field before any arithmetic and must be reachable (lives match
+losses, score is capped by what the wins could have earned plus the
+debt tab), or the snapshot is rejected.
 
 ## Workspace commands
 
@@ -51,14 +76,14 @@ Declared in `app.toml` (`id = "unit-price"`, `version = "0.1.0"`, `primary_genre
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`
 - Web WASM bundle: `web/unit-price-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 37 `expect` checks)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 53 `expect` checks)
 
 ## Tests and builds
 
 Run in the pinned ID build environment from `pkgs/id/apps/unit-price/`:
 
 ```sh
-roc test core/main.roc        # 37 expect checks in core/App.roc
+roc test core/main.roc        # 53 expect checks in core/App.roc
 bash program/build.sh         # builds program/unit-price.wasm
 bash web/build.sh             # builds web/unit-price-web.wasm
 bash stdio/build.sh           # builds stdio/unit-price-stdio

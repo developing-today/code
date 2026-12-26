@@ -20,7 +20,7 @@ calls this page refers to.
 
 | Path               | What it holds                                                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.toml`         | The manifest: `[app]`, `[program]`, `[interfaces.web]` and `[platforms]`. Every manifest has these four sections.                     |
+| `app.toml`         | The manifest: `[app]`, `[program]`, `[interfaces.web]` and `[platforms]` are present in every packaged app; `AppManifest` also accepts optional `[interfaces.cli]`, `[interfaces.input]`, `[capabilities]`, `[resources]`, `[accessibility]`, `[curator]`, `[bridge]`, `[specializations]`, `[purity]`, `[performance]`, `[assets]`, and `[platforms.transport]` sections. |
 | `README.md`        | What the app is and how to play or use it.                                                                                            |
 | `core/` or `game/` | The app's own package: `main.roc` (`package [App]` or `package [Game]`) and the module itself. Games use `game/`; other apps `core/`. |
 | `program/main.roc` | The `roc-world` host, which the `[program]` section points to.                                                                        |

@@ -419,7 +419,7 @@ pub(super) async fn snapshot_live_world_with_dir_sync(
     if !is_due(policy, previous.as_ref(), now_secs) {
         return Ok(());
     }
-    let dir = world_snapshot_dir(snapshot_root, name);
+    let dir = world_snapshot_dir(snapshot_root, name)?;
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("creating snapshot directory {}", dir.display()))?;
     let taking = dir.join(format!(".{now_secs:020}.taking"));
@@ -500,12 +500,13 @@ pub fn snapshot_settings_body(
         .get(name)
         .with_context(|| format!("no world {name:?} in this data root"))?;
     let sets = list_sets(&snapshot_root, name)?;
+    let dir = world_snapshot_dir(&snapshot_root, name)?;
     Ok(serde_json::json!({
         "world": name,
         "state": record.state,
         "policy": file.snapshot_policy(name),
         "own_policy": record.snapshots.is_some(),
-        "dir": world_snapshot_dir(&snapshot_root, name),
+        "dir": dir,
         "sets": sets,
     }))
 }

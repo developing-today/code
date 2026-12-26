@@ -262,7 +262,10 @@ mod tests {
         let (a, _) = scoped(&public, HiddenHops::Invisible);
         let (b, _) = scoped(&private, HiddenHops::Invisible);
         assert_eq!(a, b);
-        assert!(!b.outcomes.contains(&PathOutcome::Failed(PathFailure::FanOut)));
+        assert!(
+            !b.outcomes
+                .contains(&PathOutcome::Failed(PathFailure::FanOut))
+        );
 
         let open = Policy(BTreeSet::from([OPEN, SECRET]));
         let unscoped = resolve(

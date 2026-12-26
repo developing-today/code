@@ -10,6 +10,7 @@
 RFC 9694 (BCP 13) updates RFC 6838 Section 4.2.7 by establishing explicit criteria for defining new top-level media types (the token to the left of `/` in a media type) and initializing IANA's formal "Top-Level Media Types" registry.
 
 Mandatory criteria (Sections 2.1 and 4.1):
+
 - Standards Action required: every new top-level media type MUST be defined in a Standards Track RFC (RFC 8126 Section 4.9), with an IANA Considerations section requesting addition to the Top-Level Media Types registry.
 - Clear inclusion/exclusion boundaries: the defining RFC MUST clearly state what does and does not belong under the new top-level type so expert reviewers can evaluate future subtype registrations.
 - Security considerations: the RFC MUST clearly document security considerations applying to all or a significant subset of subtypes (noting also in Section 1.1 that a media type may be attacker-controlled).
@@ -19,6 +20,7 @@ Mandatory criteria (Sections 2.1 and 4.1):
 ## 2. Cell D893 - Negative Criteria and Non-Standard Local Patterns
 
 RFC 9694 Section 2.3 and Section 3 codify explicit anti-patterns that MUST NOT be used to justify a new top-level media type:
+
 - No pointer into another registry: a top-level type must not wrap another identifier space (such as `oid/nnnnn`) to create duplicate registrations.
 - No protocol-element or type-system mapping: a top-level type MUST NOT be defined to map file extensions, URI schemes, RDF/ontologies, or programming-language type systems onto media types. When such metadata is needed, use a single registered type/subtype with an explicit parameter (for example, `application/octet-string; filename=foo.dcat` or `application/scheme-handler; scheme=http` instead of Linux's local `x-scheme-handler/http`).
 - No aliases and no `X-` prefix: new top-level types SHOULD NOT alias widely used existing types, and `X-` prefixed top-level types cannot be registered and SHOULD NOT be used (aligned with RFC 6648).
@@ -27,6 +29,7 @@ RFC 9694 Section 2.3 and Section 3 codify explicit anti-patterns that MUST NOT b
 ## 3. Cell D894 - Mapping to `developing-today/code` (`pkgs/id`)
 
 For `pkgs/id` content typing, blob dispatch, and URI/media-type registries (Refs #21513, #18437):
+
 - Subtype-first extensibility: `pkgs/id` document, world, and artifact payloads should register structured subtypes under `application/*` (or existing top-level types like `text/*`, `image/*`, `model/*`) with explicit parameters rather than inventing custom unregistered top-level prefixes or `x-*` types.
 - Parameterized metadata instead of pseudo-types: following RFC 9694 Section 2.3, local filesystem/URI dispatch hints (directory listings, `id:` scheme handlers, extension mappings) should be represented via parameters on registered types rather than non-standard top-level tokens like `inode/*` or `x-scheme-handler/*`.
 - Untrusted media-type dispatch discipline: Section 1.1's warning that media types can be attacker-controlled reinforces `pkgs/id`'s admission-gate rule to validate canonical content structure rather than trusting declared top-level types for execution or rendering dispatch.

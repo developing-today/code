@@ -2,7 +2,7 @@
 
 ## The shape
 
-The aggregator on the laptop is the only detector and decider for ordinary notification classes. It sends Web Push (VAPID) directly to subscribed browsers and phones. A Cloudflare relay exists as a dead-man's switch for the case where the laptop itself is silent; the relay Worker is deployed (by hand, 2026-11-26, #14950) and its routes are routed in code, but its aggregator leg is inert without a configured relay URL (§5, D5). The phone-side receivers are two service workers: the aggregator PWA worker (`aggregator/src/sw-source.ts`, served as `/sw.js`) and the console Android app's worker (`console/public/sw.js`, inside a TWA). Which of the two workers owns a given phone's subscription in production is UNVERIFIED from code alone.
+The aggregator on the laptop is the only detector and decider for ordinary notification classes. It sends Web Push (VAPID) directly to subscribed browsers and phones. A Cloudflare relay exists as a dead-man's switch for the case where the laptop itself is silent; the relay Worker is deployed via GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and its routes are routed in code, but its aggregator leg is inert without a configured relay URL (§5, D5). The phone-side receivers are two service workers: the aggregator PWA worker (`aggregator/src/sw-source.ts`, served as `/sw.js`) and the console Android app's worker (`console/public/sw.js`, inside a TWA). Which of the two workers owns a given phone's subscription in production is UNVERIFIED from code alone.
 
 ## Detect
 
@@ -18,27 +18,28 @@ The engine in `aggregator/src/alerts.ts` (`runAlertTick`, `runDashboardNotificat
 
 - Quiet hours default to 23:00–07:00 America/Chicago (`DEFAULT_QUIET`). Quiet hours hold every class except breakthrough classes.
 - Dedupe keys on subscription, class, object reference, and state fingerprint.
-- A stored class map decides enablement per subscription. Legacy subscription rows default to `incident` only; new subscriptions default to all eight classes on.
+- A stored class map decides enablement per subscription. Legacy subscription rows default to `incident` only; new subscriptions default to all nine classes on.
 - Every attempt is logged to `notification_sends` and to the notification history with one of these outcomes: `sent`, `suppressed-quiet`, `suppressed-dedupe`, `suppressed-cooldown`, `gone`, `error`, `queued`, `queue-cancelled`, `recovered`. The `/notifications` page measures that log.
 
 Non-breakthrough candidates that pass the filters are queued and delivered as one digest push. A state that disappears, or a class that is muted, cancels its pending digest entry.
 
-## The eight classes
+## The nine classes
 
-Preference classes are the keys of `NOTIFICATION_CLASS_DEFAULTS` in `aggregator/src/notifications.ts`. The count is eight (D14). Issue #8882, now closed, described "six notification classes" in that file; the code has since added `section-risk` as the seventh and `prompt` as the eighth. This chapter enumerates the eight in the code, not the six in the issue.
+Preference classes are the keys of `NOTIFICATION_CLASS_DEFAULTS` in `aggregator/src/notifications.ts`. The count is nine (D14). Issue #8882, now closed, described "six notification classes" in that file; the code has since added `section-risk`, `prompt` (#10035), and `trouble` (#14084), and renamed `needs-drew` to `needs-user`. This chapter enumerates the nine in the code, not the six in the issue.
 
 1. `incident` — a watchdog reports something down. Always immediate; quiet hours never hold an incident. Breakthrough class. An incident also gets one escalation delivery. Acknowledge and close happen on `/alerts`.
-2. `needs-drew` — an item enters the needs-Drew tier on the attention page. This class carries raised single questions with tappable answers and decision sets (§6).
+2. `needs-user` (formerly `needs-drew`) — an item escalates to the needs-user stage on the attention page. This class carries raised single questions with tappable answers and decision sets (§6).
 3. `quota-wall` — a pool hits its limit well before reset, or a sole-door pool walls at all. "Well before" is `QUOTA_WELL_BEFORE_RESET_MS` = 24 hours in `notifications.ts`. Breakthrough for the sole-door case.
 4. `quota-near-wall` — a sole-door pool crosses 85% of a window.
 5. `section-risk` — a whole route section fails or is at severe risk (§4).
 6. `stack-health` — a monitored stack service starts failing its probe. Sentinel state is authoritative over health-derived candidates when both exist. Health hooks post incidents with the `stackHealth` extension.
-7. `blocked-age` — a needs-Drew item stays unacted for 24 hours, then 48 hours, then weekly. Digest-only, except the 48-hour step, which is a breakthrough. The thresholds are `BLOCKED_AGE_REMINDER_MS` (24 hours) and `BLOCKED_AGE_BREAKTHROUGH_MS` (48 hours).
-8. `prompt` — a prompt submitted with notifications on reaches an answer or fails. Two gates apply: the per-submission opt-in and this subscription-side class toggle.
+7. `trouble` — a console notifier reports a sustained service, token, or worker problem (#14084).
+8. `blocked-age` — a needs-user item stays unacted for 24 hours, then 48 hours, then weekly. Digest-only, except the 48-hour step, which is a breakthrough. The thresholds are `BLOCKED_AGE_REMINDER_MS` (24 hours) and `BLOCKED_AGE_BREAKTHROUGH_MS` (48 hours).
+9. `prompt` — a prompt submitted with notifications on reaches an answer or fails. Two gates apply: the per-submission opt-in and this subscription-side class toggle.
 
 Three delivery shapes sit outside the preference classes: `digest` (the queued delivery in §Decide), `test` (`POST /api/push/test`), and per-class test sends (`POST /api/push/test-class`, one landing URL per class). The relay-only `stack.silent` episode pushes in §5 ride the `incident` preference class.
 
-The snapshot builder constructs candidates for six classes: `needs-drew`, `blocked-age`, `quota-wall`, `quota-near-wall`, `section-risk`, and `stack-health`. `incident` and `prompt` arrive through their own producers: alert intake and the prompt lifecycle.
+The snapshot builder constructs candidates for six classes: `needs-user` (formerly `needs-drew`), `blocked-age`, `quota-wall`, `quota-near-wall`, `section-risk`, and `stack-health`. `incident`, `trouble`, and `prompt` arrive through their own producers: alert intake, the console notifier (#14084), and the prompt lifecycle.
 
 Per-class toggles and quiet hours are set on `/alerts/preferences`. Subscription routes are `POST /api/push/subscriptions`, `POST /api/push/test`, `POST /api/push/test-class`, and `GET /api/sw-probe`.
 
@@ -62,7 +63,7 @@ The normal send path is `aggregator/src/push.ts` `sendPush`: Web Push with VAPID
 The relay is deployed and routed, but the relay path is not live end-to-end in production (D5): the aggregator leg is inert without a configured relay URL. The facts, in order:
 
 - `pm-stack/notify-relay/` holds a Cloudflare Worker (`pm-notify`) built as a dead-man's switch. The aggregator client (`aggregator/src/notify-relay.ts`) posts a heartbeat every 60 seconds (`NOTIFY_RELAY_HEARTBEAT_MS`) and mirrors push subscriptions to the relay. The relay re-arms an alarm at last-beat plus 150 seconds; on silence it sends one `stack.silent` push, and on recovery one recovered push.
-- `pm-stack/platform/workers.json` records `pm-notify` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment; the pre-deployment record — not deployed, null address — is superseded).
+- `pm-stack/platform/workers.json` records `pm-notify` as in service, deployed via GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment; the pre-deployment record — not deployed, null address — is superseded).
 - With no relay URL configured, the aggregator side is inert. With no heartbeats arriving, the relay side is inert.
 - The relay's event-mirror route (`POST /mirror/event`) and its answer routes (`GET /answer/:ledgerId`, `POST /api/needs-drew/:ledgerId/answer`) **are routed**: the relay source header lists them in its closed route list, and every other path returns 404. The code wins (D5, resolved as to deployment and routing): what does not exist in production today is the live end-to-end path — with no relay URL configured the aggregator posts no heartbeats, so phone answers go to the laptop aggregator (§6) until the laptop-side wiring lands.
 

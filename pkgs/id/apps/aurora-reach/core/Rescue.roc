@@ -35,7 +35,8 @@ Model : {
     tank : U64, armor : U64, jets : U64, log : Str,
     # Transient feedback for the last command; never in the LR1 log,
     # so a rejected command leaves the checkpoint byte-identical.
-    note : Str,
+    # bad marks a rejected command, shown as a loud ERROR line.
+    note : Str, bad : Bool,
 }
 
 Chart : {
@@ -96,7 +97,7 @@ launch = |seed, stage, tank, armor, jets, score, total, log| {
         rabbit: if seed == 0 or seed == 5 { map.b } else if seed == 1 or seed == 3 { map.c } else { map.a },
         bear: if seed == 0 or seed == 2 { map.c } else if seed == 1 or seed == 4 { map.b } else { map.a },
         can: map.can, pearl: map.pearl, rocks: map.rocks, first: map.first, second: map.second,
-        tank: tank, armor: armor, jets: jets, log: log, note: "",
+        tank: tank, armor: armor, jets: jets, log: log, note: "", bad: Bool.False,
     }
 }
 
@@ -174,7 +175,7 @@ sail = |m, cmd, at, heading, leap| {
             ..m, pos: at, h: heading, turn: m.turn + 1, fuel: fuel, hull: hull,
             jumps: jumps, first: k1, second: k2, status: status,
             score: score, total: m.total + boarded, saved: saved,
-            note: note,
+            note: note, bad: Bool.False,
             fox: if at == m.fox { 99 } else { m.fox },
             rabbit: if at == m.rabbit { 99 } else { m.rabbit },
             bear: if at == m.bear { 99 } else { m.bear },
@@ -215,13 +216,18 @@ canon = |text|
     else if text == "Jets" or text == "JETS" or text == "[jets]"
         or text == "Upgrade jets" or text == "upgrade jets" { "jets" }
     else if text == "Restart" or text == "RESTART" or text == "[rescue]"
-        or text == "Restart rescue" { "restart" }
+        or text == "[restart]" or text == "Restart rescue" { "restart" }
+    else if text == "help" or text == "Help" or text == "HELP"
+        or text == "[help]" { "help" }
     else { text }
 
 play : Model, Str -> Model
 play = |m, raw| {
     cmd = canon(raw)
     if cmd == "restart" or cmd == "rescue" { embark(m.seed) }
+    else if cmd == "help" {
+        { ..m, bad: Bool.False, note: "Commands: w a s d, jump W A S D, wait ., tank/armor/jets at upgrade, rescue restarts, ocean is Free Sail." }
+    }
     else if m.status == "upgrade" {
         if cmd == "tank" or cmd == "armor" or cmd == "jets" {
             next = launch(
@@ -232,9 +238,9 @@ play = |m, raw| {
                 m.score, m.total, Str.concat(m.log, " ${cmd}"),
             )
             { ..next, note: "Bay ${next.stage.to_str()} of 3. Rescue two, then dock at H." }
-        } else { { ..m, note: "Choose an upgrade first: tank, armor or jets." } }
+        } else { { ..m, bad: Bool.True, note: "Choose an upgrade first: tank, armor or jets." } }
     } else if m.status != "playing" {
-        { ..m, note: "Voyage over. rescue restarts this chart; ocean is Free Sail." }
+        { ..m, bad: Bool.True, note: "Voyage over. rescue restarts this chart; ocean is Free Sail." }
     } else if cmd == "." { sail(m, cmd, m.pos, m.h, Bool.False) }
     else {
         heading = if cmd == "w" or cmd == "W" { 0 } else if cmd == "d" or cmd == "D" { 1 }
@@ -242,11 +248,11 @@ play = |m, raw| {
         leap = cmd == "W" or cmd == "D" or cmd == "S" or cmd == "A"
         at = landing(m.pos, heading, if leap { 2 } else { 1 })
         if heading == 4 {
-            { ..m, note: "Unknown command. Sail w a s d, jump W A S D, wait ." }
+            { ..m, bad: Bool.True, note: "Unknown command. Sail w a s d, jump W A S D, wait ." }
         } else if leap and m.jumps == 0 {
-            { ..m, note: "No jump charges left. Rescue the fox for +2." }
+            { ..m, bad: Bool.True, note: "No jump charges left. Rescue the fox for +2." }
         } else if !water(m, at) {
-            { ..m, note: "Blocked by island or edge; no fuel spent." }
+            { ..m, bad: Bool.True, note: "Blocked by island or edge; no fuel spent." }
         } else { sail(m, cmd, at, heading, leap) }
     }
 }
@@ -329,7 +335,8 @@ readout = |m| {
         else if m.status == "upgrade" { "Upgrade for the next crossing with tank, armor or jets." }
         else if m.saved >= 2 { "Return to the lighthouse H or risk a third rescue." }
         else { "Rescue at least two animals, then sail home to H." }
-    danger = if m.note != "" { "Note: ${m.note}" }
+    danger = if m.note != "" and m.bad { "ERROR: ${m.note} No move made." }
+        else if m.note != "" { "Note: ${m.note}" }
         else if m.status == "playing" and m.fuel <= 3 {
             "DANGER: fuel low. Dock with two aboard, or grab + or R."
         } else if m.status == "playing" and m.hull == 1 {
@@ -347,7 +354,7 @@ readout = |m| {
     head = [
         "Last Rescue   Stage ${m.stage.to_str()}/3   Turn ${m.turn.to_str()}",
         "Fuel ${m.fuel.to_str()}   Hull ${m.hull.to_str()}   Jumps ${m.jumps.to_str()}",
-        "Aboard ${m.saved.to_str()}/3   Total ${m.total.to_str()}   Score ${m.score.to_str()}",
+        "Aboard ${m.saved.to_str()}/3   Total ${m.total.to_str()}   Score ${m.score.to_str()}   Grade ${if m.total >= 9 { "S" } else if m.total >= 7 { "A" } else if m.total >= 4 { "B" } else if m.total >= 2 { "C" } else { "-" }}",
         goal,
         danger,
     ]
@@ -427,4 +434,19 @@ expect {
     and play(start, "rescuex").fuel == start.fuel
     and List.any(readout(low), |line| Str.contains(line, "DANGER: fuel low"))
     and List.any(readout(start), |line| Str.contains(line, "Buttons: [w]"))
+}
+
+# Rejected commands are loud ERRORs with a byte-identical log; help
+# is free and also leaves the log alone, so an LR1 replay carrying
+# either is still rejected on restore.
+expect {
+    start = embark(0)
+    bad = play(start, "rescuex")
+    helped = play(start, "help")
+    bad.bad and bad.log == start.log and bad.fuel == start.fuel
+    and List.any(readout(bad), |line| Str.contains(line, "ERROR: Unknown command"))
+    and !helped.bad and helped.log == start.log
+    and Str.contains(helped.note, "Commands:")
+    and resume("LR1 0 help") == start
+    and List.any(readout({ ..start, total: 9 }), |line| Str.contains(line, "Grade S"))
 }

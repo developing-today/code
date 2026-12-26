@@ -10,7 +10,8 @@ The line host can send `tick` (or `step`) manually. Try `Right Jump tick tick ti
 
 Declared in [`app.toml`](app.toml):
 
-- **App ID / version**: `bellhop-peak` (`0.1.0`)
+- **App ID / version**: `bellhop-peak` (`0.1.0`), `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
+- **Program (`[program]`)**: `kind = "roc-world"`, `source = "program/"`
 - **Web route**: `/bellhop-peak` (`mode = "adapter"`, `wasm_bundle = "web/bellhop-peak-web.wasm"`)
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
 - **Purity and permissions**: `purity = "impure"`, `permissions = ["time.tick"]`

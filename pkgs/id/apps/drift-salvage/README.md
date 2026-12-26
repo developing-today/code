@@ -30,6 +30,6 @@ All three hosts use the same integer simulation. A snapshot stores the orbit off
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/drift-salvage-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (36 inline `expect` checks).
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` while `m.phase == "in_progress"` (`350 - 25 * (m.sector - 1)` ms, floored at `200` ms from sector 7 onward), and `{}` otherwise (36 inline `expect` checks).
 
 Test and build each target from `pkgs/id` using `roc test apps/drift-salvage/game/main.roc`, `bash apps/drift-salvage/program/build.sh`, `bash apps/drift-salvage/web/build.sh`, and `bash apps/drift-salvage/stdio/build.sh`.

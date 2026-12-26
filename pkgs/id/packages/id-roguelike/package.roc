@@ -1,1 +1,1 @@
-package [RunHistory, Progression] {}
+package [RunHistory, Progression] { foundation: "../id-foundation/package.roc" }

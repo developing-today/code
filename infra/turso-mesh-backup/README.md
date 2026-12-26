@@ -71,16 +71,17 @@ by name; it is never committed or copied into the Nix store.
 Secrets are by name only: the repository URL and the NAME of the
 restic password variable arrive through the unit's EnvironmentFile,
 materialized from Bitwarden at install time; the same local-only file
-contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B
-coverage uses fake Turso, exporter, compressor, and Restic executables.
-This slice does not perform a live export, R2 write, or timer activation.
+contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B unit
+coverage uses fake Turso, exporter, compressor, and Restic executables
+without performing live exports or R2 writes during tests; live timer
+activation status is tracked in `doc/fleet-schedule-registry.md` above.
 
 Restic re-encrypts snapshot metadata when copying between repositories, so a
 copied snapshot receives a new storage ID. Its `original` field retains the
 source snapshot ID. Mesh verification compares these lineage IDs and rejects
 missing, extra, or duplicate lineages without removing destination snapshots.
 
-## Class-A restore verification (code#13463, first R2 slice)
+## Class-A restore verification (code#13463: R2, laptop, and Drive slices)
 
 `pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run`
 restores the newest tagged snapshot for each class-A database from one
@@ -113,8 +114,7 @@ the daily class-B job. The service reads the R2 repository URL and the
 Restic password-variable name from the local-only environment file. It
 writes `class-a.r2.json` under `~/backups/mesh/restore-verification` and
 uses the user's runtime directory for temporary restore data. The timer
-is not installed or enabled; the other leg/store pairs remain unscheduled,
-and the mesh watchdog stays disabled.
+is not installed or enabled yet, and the mesh watchdog stays disabled.
 
 The repo-shipped `systemd/turso-mesh-restore-verify-class-a-laptop.service`
 and `.timer` add the Wednesday 08:10 class-A/laptop slice, following the
@@ -122,8 +122,7 @@ Tuesday R2 slot one pair per week. The unit reads
 `TURSO_MESH_LAPTOP_REPOSITORY` and the Restic password-variable name from
 the same local-only environment file, and writes `class-a.laptop.json` to
 the existing watchdog receipt directory. Its timer is not installed or
-enabled; the other leg/store pairs remain unscheduled, and the mesh
-watchdog stays disabled.
+enabled yet, and the mesh watchdog stays disabled.
 
 The repo-shipped `systemd/turso-mesh-restore-verify-class-a-drive.service`
 and `.timer` add the Thursday 08:10 class-A/Drive slice, following the

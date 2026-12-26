@@ -1,11 +1,11 @@
 ## Pure monotonic fenced lease state machine portable across CLI, desktop, web, Android, and cloud hosts.
 Lease := {}.{
-    State := {
+    State : {
         holder : Str,
         token : U64,
         expires_at_ms : U64,
         next_token : U64,
-    }.{}
+    }
 
     u64_max : U64
     u64_max = 18446744073709551615
