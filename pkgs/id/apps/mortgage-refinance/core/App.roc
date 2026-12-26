@@ -1133,7 +1133,7 @@ restore = |text| {
 
 valid_snapshot : List(Str) -> Bool
 valid_snapshot = |segments| {
-    folded = List.fold(segments, { index: 0, ok: Bool.True }, |acc, segment| {
+    folded = List.fold(segments, { index: 0.U64, ok: Bool.True }, |acc, segment| {
         ok = if acc.index == 0 {
             segment == "v2" or segment == "v3"
         } else if acc.index == 1 and List.get(segments, 0) == Ok("v3") {
@@ -1154,7 +1154,7 @@ command_segment = |segment| {
 ## Exactly `seed ` plus at least one digit, nothing else.
 seed_segment : Str -> Bool
 seed_segment = |segment| {
-    folded = List.fold(Str.to_utf8(segment), { index: 0, ok: Bool.True }, |acc, b| {
+    folded = List.fold(Str.to_utf8(segment), { index: 0.U64, ok: Bool.True }, |acc, b| {
         { index: acc.index + 1, ok: acc.ok and (acc.index < 5 or (b >= 48 and b <= 57)) }
     })
     Str.starts_with(segment, "seed ") and folded.index > 5 and folded.ok
