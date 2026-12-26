@@ -701,4 +701,210 @@ test("oracle: behavioral runtime check of Atlas fallback URL guard, in-flow clic
   assert.deepEqual(opened, ["https://example.com/note"]);
 });
 
+function createTrackedWindowDom() {
+  const docEntries = new Map();
+  const winEntries = new Map();
+  const isCapture = (opts) => (typeof opts === "boolean" ? opts : Boolean(opts?.capture));
+
+  const add = (map, type, fn, opts) => {
+    const cap = isCapture(opts);
+    if (!map.has(type)) map.set(type, []);
+    map.get(type).push({ fn, capture: cap });
+  };
+  const remove = (map, type, fn, opts) => {
+    const list = map.get(type);
+    if (!list) return;
+    const cap = isCapture(opts);
+    const idx = list.findIndex((e) => e.fn === fn && e.capture === cap);
+    if (idx >= 0) list.splice(idx, 1);
+  };
+  const dispatch = (map, type, event = {}) => {
+    for (const entry of [...(map.get(type) ?? [])]) entry.fn(event);
+  };
+  const listFor = (map, type) => [...(map.get(type) ?? [])];
+
+  const win = {
+    addEventListener(type, fn, opts) { add(winEntries, type, fn, opts); },
+    removeEventListener(type, fn, opts) { remove(winEntries, type, fn, opts); },
+    dispatch(type, event = {}) { dispatch(winEntries, type, event); },
+    listeners(type) { return listFor(winEntries, type); },
+  };
+  const doc = {
+    activeElement: null,
+    defaultView: win,
+    createElement(tag) { return makeElement(tag, doc); },
+    addEventListener(type, fn, opts) { add(docEntries, type, fn, opts); },
+    removeEventListener(type, fn, opts) { remove(docEntries, type, fn, opts); },
+    dispatch(type, event = {}) { dispatch(docEntries, type, event); },
+    listeners(type) { return listFor(docEntries, type); },
+  };
+  return { doc, win };
+}
+
+test("oracle: in-flow outside-pointer closes immediately on non-primary button and cleans up capture/window/timeout listeners", async () => {
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ position: "static" });
+  try {
+    const { doc, win } = createTrackedWindowDom();
+    const input = doc.createElement("input");
+    input.id = "directory-search";
+    const listbox = doc.createElement("div");
+    listbox.id = "directory-search-listbox";
+    const outsideBtn = doc.createElement("button");
+
+    const combo = createSearchCombobox({
+      input,
+      listbox,
+      idPrefix: "inflow-fix-opt",
+      outsidePointerTimeoutMs: 30,
+      getSuggestions: () => ({ apps: [{ id: "irc", score: 1, listing: CATALOG[0] }], filters: [] }),
+    });
+
+    const assertZeroOutsideListeners = (phase) => {
+      assert.equal(doc.listeners("pointerup").length, 0, `${phase}: pointerup listener leaked`);
+      assert.equal(doc.listeners("pointercancel").length, 0, `${phase}: pointercancel listener leaked`);
+      assert.equal(doc.listeners("contextmenu").length, 0, `${phase}: contextmenu listener leaked`);
+      assert.equal(win.listeners("blur").length, 0, `${phase}: window blur listener leaked`);
+    };
+
+    const openCombo = () => {
+      input.value = "chat";
+      input.dispatch("input");
+      assert.equal(combo.isOpen(), true);
+    };
+
+    // 1. Non-primary button (right-click button: 2, middle-click button: 1) outside closes immediately with zero listeners attached.
+    for (const button of [2, 1]) {
+      openCombo();
+      doc.dispatch("pointerdown", { target: outsideBtn, button, pointerType: "mouse" });
+      assert.equal(combo.isOpen(), false, `button=${button} outside pointerdown must close immediately`);
+      assertZeroOutsideListeners(`non-primary button=${button}`);
+    }
+
+    // Right-click inside the input keeps dropdown open.
+    openCombo();
+    doc.dispatch("pointerdown", { target: input, button: 2, pointerType: "mouse" });
+    assert.equal(combo.isOpen(), true, "right-click inside input must not close dropdown");
+    assertZeroOutsideListeners("right-click inside input");
+
+    // 2. Primary outside pointerdown attaches capture-phase listeners on doc + blur on window, cleaned up by contextmenu.
+    doc.dispatch("pointerdown", { target: outsideBtn, button: 0, pointerType: "mouse" });
+    assert.equal(combo.isOpen(), true);
+    assert.deepEqual(doc.listeners("pointerup").map((e) => e.capture), [true]);
+    assert.deepEqual(doc.listeners("pointercancel").map((e) => e.capture), [true]);
+    assert.deepEqual(doc.listeners("contextmenu").map((e) => e.capture), [true]);
+    assert.equal(win.listeners("blur").length, 1);
+
+    doc.dispatch("contextmenu", { target: outsideBtn });
+    assert.equal(combo.isOpen(), false, "contextmenu must close stuck in-flow dropdown");
+    assertZeroOutsideListeners("after contextmenu");
+
+    // 3. Window blur (e.g. dragging into an iframe or switching windows) closes and cleans up all listeners.
+    openCombo();
+    doc.dispatch("pointerdown", { target: outsideBtn, button: 0, pointerType: "mouse" });
+    input.dispatch("blur");
+    assert.equal(combo.isOpen(), true);
+    win.dispatch("blur");
+    assert.equal(combo.isOpen(), false, "window blur must close in-flow dropdown when pointerup is missed");
+    assertZeroOutsideListeners("after window blur");
+
+    // 4. Bounded safety timeout closes and cleans up all listeners if neither pointerup nor blur ever fires.
+    openCombo();
+    doc.dispatch("pointerdown", { target: outsideBtn, button: 0, pointerType: "mouse" });
+    input.dispatch("blur");
+    await new Promise((r) => setTimeout(r, 8));
+    assert.equal(combo.isOpen(), true, "in-flow dropdown stays open before safety timeout elapses");
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(combo.isOpen(), false, "safety timeout must close stuck in-flow dropdown");
+    assertZeroOutsideListeners("after safety timeout");
+
+    // 5. Focus recovery before timeout cancels fallback timer and cleans up all listeners while keeping dropdown open.
+    openCombo();
+    doc.dispatch("pointerdown", { target: outsideBtn, button: 0, pointerType: "mouse" });
+    input.dispatch("focus");
+    assertZeroOutsideListeners("after focus recovery");
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(combo.isOpen(), true, "focus recovery must cancel pending fallback close");
+
+    combo.destroy();
+    assert.equal(doc.listeners("pointerdown").length, 0);
+    assertZeroOutsideListeners("after destroy");
+  } finally {
+    if (origGetComputedStyle === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = origGetComputedStyle;
+  }
+});
+
+test("oracle: stale blurTimer never slams dropdown shut on same-tick blur->focus/input/open while normal Tab blur still closes", async () => {
+  const { doc } = createTrackedWindowDom();
+  const input = doc.createElement("input");
+  input.id = "search";
+  const listbox = doc.createElement("div");
+  listbox.id = "search-listbox";
+
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    idPrefix: "blur-fix-opt",
+    getSuggestions: () => ({ apps: [{ id: "irc", score: 1, listing: CATALOG[0] }], filters: [] }),
+  });
+
+  // 1. Open -> blur -> same-tick focus (both with activeElement === input and with shim activeElement === null).
+  input.value = "chat";
+  input.dispatch("input");
+  assert.equal(combo.isOpen(), true);
+  doc.activeElement = input;
+  input.dispatch("blur");
+  input.dispatch("focus");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), true, "same-tick blur -> focus must NOT slam dropdown shut");
+
+  doc.activeElement = null;
+  input.dispatch("blur");
+  input.dispatch("focus");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), true, "same-tick blur -> focus must cancel blurTimer even when activeElement is null");
+
+  // 2. Closed -> blur -> same-tick focus re-opens and stays open after tick.
+  combo.close();
+  assert.equal(combo.isOpen(), false);
+  input.dispatch("blur");
+  input.dispatch("focus");
+  assert.equal(combo.isOpen(), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), true, "closed -> blur -> same-tick focus must stay open after tick");
+
+  // 3. Open -> blur -> same-tick input stays open after tick.
+  input.dispatch("blur");
+  input.value = "cha";
+  input.dispatch("input");
+  assert.equal(combo.isOpen(), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), true, "open -> blur -> same-tick input must stay open after tick");
+
+  // 4. Open -> blur while doc.activeElement === input (without separate focus event) stays open.
+  doc.activeElement = input;
+  input.dispatch("blur");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), true, "blurTimer callback must not close while doc.activeElement === input");
+
+  // 5. Normal Tab blur (doc.activeElement moved away or null) still closes cleanly on next tick.
+  doc.activeElement = doc.createElement("button");
+  input.dispatch("blur");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), false, "normal Tab blur must close when activeElement !== input");
+
+  // Also verify normal blur with activeElement === null (minimal DOM shim behavior).
+  input.value = "chat";
+  input.dispatch("input");
+  assert.equal(combo.isOpen(), true);
+  doc.activeElement = null;
+  input.dispatch("blur");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(combo.isOpen(), false, "normal blur must close when activeElement is null");
+
+  combo.destroy();
+});
+
+
 

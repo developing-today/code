@@ -913,6 +913,7 @@ export function createSearchCombobox({
   fetchAtlas = null,
   atlasDebounceMs = 400,
   atlasMinChars = 3,
+  outsidePointerTimeoutMs = 1500,
 } = {}) {
   if (!input || !listbox) {
     return {
@@ -943,6 +944,12 @@ export function createSearchCombobox({
   listbox.setAttribute("role", "listbox");
   listbox.hidden = true;
 
+  const outsideTimeoutMs =
+    Number.isFinite(outsidePointerTimeoutMs) && outsidePointerTimeoutMs >= 0
+      ? outsidePointerTimeoutMs
+      : 1500;
+  const CAPTURE_OPTS = { capture: true };
+
   let isOpen = false;
   let activeIndex = -1;
   let options = [];
@@ -956,10 +963,18 @@ export function createSearchCombobox({
   let blurTimer = null;
   let outsidePointerActive = false;
   let outsideCloseTimer = null;
+  let outsidePointerFallbackTimer = null;
   let pendingOutsideUpCleanup = null;
 
   function announce(message) {
     if (status) status.textContent = message;
+  }
+
+  function clearBlurTimer() {
+    if (blurTimer !== null) {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+    }
   }
 
   function clearOutsidePointerPending() {
@@ -968,9 +983,14 @@ export function createSearchCombobox({
       clearTimeout(outsideCloseTimer);
       outsideCloseTimer = null;
     }
+    if (outsidePointerFallbackTimer !== null) {
+      clearTimeout(outsidePointerFallbackTimer);
+      outsidePointerFallbackTimer = null;
+    }
     if (pendingOutsideUpCleanup) {
-      pendingOutsideUpCleanup();
+      const cleanup = pendingOutsideUpCleanup;
       pendingOutsideUpCleanup = null;
+      cleanup();
     }
   }
 
@@ -1014,6 +1034,7 @@ export function createSearchCombobox({
 
   function close() {
     cancelAtlas();
+    clearBlurTimer();
     clearOutsidePointerPending();
     if (atlasStatus === "loading") {
       atlasStatus = "hidden";
@@ -1026,6 +1047,7 @@ export function createSearchCombobox({
   }
 
   function open() {
+    clearBlurTimer();
     clearOutsidePointerPending();
     isOpen = true;
     listbox.hidden = false;
@@ -1239,6 +1261,7 @@ export function createSearchCombobox({
   }
 
   function handleInput() {
+    clearBlurTimer();
     const raw = String(input.value ?? "");
     const trimmed = raw.trim();
     lastRenderedQuery = trimmed;
@@ -1314,6 +1337,7 @@ export function createSearchCombobox({
   }
 
   function handleFocus() {
+    clearBlurTimer();
     clearOutsidePointerPending();
     const trimmed = String(input.value ?? "").trim();
     if (trimmed && !isIdShortcut(trimmed) && !isOpen) {
@@ -1323,10 +1347,12 @@ export function createSearchCombobox({
 
   function handleBlur() {
     if (outsidePointerActive) return;
-    if (blurTimer !== null) clearTimeout(blurTimer);
+    clearBlurTimer();
     blurTimer = setTimeout(() => {
       blurTimer = null;
-      if (!outsidePointerActive) close();
+      if (!outsidePointerActive && doc?.activeElement !== input) {
+        close();
+      }
     }, 0);
   }
 
@@ -1338,39 +1364,63 @@ export function createSearchCombobox({
     const idx = Number(rawIdx);
     if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) return;
     event.preventDefault();
-    if (blurTimer !== null) {
-      clearTimeout(blurTimer);
-      blurTimer = null;
-    }
+    clearBlurTimer();
     activate(idx);
   }
 
   function handleDocumentPointerdown(event) {
     if (!isOpen) return;
-    const target = event.target;
+    const target = event?.target;
     if (target === input || listbox.contains?.(target)) return;
+    // Non-primary buttons (e.g. right-click button === 2 opening a context menu)
+    // do not activate an underlying click target and may never emit pointerup.
+    if (typeof event?.button === "number" && event.button !== 0) {
+      clearOutsidePointerPending();
+      close();
+      return;
+    }
     // If the listbox is rendered in normal document flow (static/relative), closing
     // immediately on pointerdown shifts targets below it upward before mouseup/click.
     // Defer closing until after pointerup/click finishes so clicked buttons stay put.
     if (isInFlowListbox()) {
+      clearBlurTimer();
       clearOutsidePointerPending();
       outsidePointerActive = true;
+      const win =
+        typeof doc?.defaultView?.addEventListener === "function"
+          ? doc.defaultView
+          : null;
       const finishOutside = () => {
-        if (pendingOutsideUpCleanup) {
-          pendingOutsideUpCleanup();
-          pendingOutsideUpCleanup = null;
+        if (outsidePointerFallbackTimer !== null) {
+          clearTimeout(outsidePointerFallbackTimer);
+          outsidePointerFallbackTimer = null;
         }
+        if (pendingOutsideUpCleanup) {
+          const cleanup = pendingOutsideUpCleanup;
+          pendingOutsideUpCleanup = null;
+          cleanup();
+        }
+        if (outsideCloseTimer !== null) return;
         outsideCloseTimer = setTimeout(() => {
           outsideCloseTimer = null;
           outsidePointerActive = false;
           close();
         }, 0);
       };
-      doc?.addEventListener?.("pointerup", finishOutside);
-      doc?.addEventListener?.("pointercancel", finishOutside);
+      const finishImmediate = () => {
+        clearOutsidePointerPending();
+        close();
+      };
+      doc?.addEventListener?.("pointerup", finishOutside, CAPTURE_OPTS);
+      doc?.addEventListener?.("pointercancel", finishOutside, CAPTURE_OPTS);
+      doc?.addEventListener?.("contextmenu", finishImmediate, CAPTURE_OPTS);
+      win?.addEventListener?.("blur", finishImmediate);
+      outsidePointerFallbackTimer = setTimeout(finishImmediate, outsideTimeoutMs);
       pendingOutsideUpCleanup = () => {
-        doc?.removeEventListener?.("pointerup", finishOutside);
-        doc?.removeEventListener?.("pointercancel", finishOutside);
+        doc?.removeEventListener?.("pointerup", finishOutside, CAPTURE_OPTS);
+        doc?.removeEventListener?.("pointercancel", finishOutside, CAPTURE_OPTS);
+        doc?.removeEventListener?.("contextmenu", finishImmediate, CAPTURE_OPTS);
+        win?.removeEventListener?.("blur", finishImmediate);
       };
       return;
     }
@@ -1399,8 +1449,8 @@ export function createSearchCombobox({
     getOptions: () => [...options],
     destroy() {
       cancelAtlas();
+      clearBlurTimer();
       clearOutsidePointerPending();
-      if (blurTimer !== null) clearTimeout(blurTimer);
       input.removeEventListener("input", handleInput);
       input.removeEventListener("keydown", handleKeydown);
       input.removeEventListener("focus", handleFocus);
