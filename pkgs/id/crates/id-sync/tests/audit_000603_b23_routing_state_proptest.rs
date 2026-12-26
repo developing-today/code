@@ -126,7 +126,7 @@ proptest! {
         };
         let env1 = sign_envelope(&signing_key(1), "alice", SCOPE, &wrong_obs.encode(), [1; 32], now);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env1, now),
+            state.ingest(IngressPath::Remote, &env1, now),
             Err(Refusal::ObserverMismatch)
         );
 
@@ -140,7 +140,7 @@ proptest! {
         };
         let env2 = sign_envelope(&signing_key(1), "alice", SCOPE, &bad_exp.encode(), [2; 32], now);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env2, now),
+            state.ingest(IngressPath::Remote, &env2, now),
             Err(Refusal::BadExpiry)
         );
 
@@ -154,7 +154,7 @@ proptest! {
         };
         let env3 = sign_envelope(&signing_key(1), "alice", SCOPE, &long_ttl.encode(), [3; 32], now);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env3, now),
+            state.ingest(IngressPath::Remote, &env3, now),
             Err(Refusal::TtlTooLong)
         );
 
@@ -168,7 +168,7 @@ proptest! {
         };
         let env4 = sign_envelope(&signing_key(1), "alice", SCOPE, &wrong_time.encode(), [4; 32], now);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env4, now),
+            state.ingest(IngressPath::Remote, &env4, now),
             Err(Refusal::TimeMismatch)
         );
 
@@ -194,7 +194,7 @@ proptest! {
             links: links.clone(),
         };
         let env = sign_envelope(&signing_key(1), "alice", SCOPE, &obs.encode(), [10; 32], now);
-        state.ingest(IngressPath::Direct, &env, now).unwrap();
+        state.ingest(IngressPath::Remote, &env, now).unwrap();
 
         prop_assert_eq!(state.held_observation_count(), 1);
         prop_assert_eq!(state.stale_observation_count(now), 0);
