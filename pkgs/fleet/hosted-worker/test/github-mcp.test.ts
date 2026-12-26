@@ -464,8 +464,24 @@ test("F25 oracle: dispatchWorkflow allows only allowlisted workflows and rejects
     },
   );
 
-  // Concatenated secret-named keys and ${...} expansion refused (Challenger 2 #8)
-  for (const key of ["GHTOKEN", "SECRETKEY", "APITOKEN", "APIKEY", "PRIVATEKEY", "CREDENTIAL", "PASSWD", "ACCESSKEY"]) {
+  // Concatenated secret-named keys and ${...} expansion refused (Challenger 2 #8 & R2)
+  for (const key of [
+    "GHTOKEN",
+    "GITHUBTOKEN",
+    "AUTHTOKEN",
+    "APISECRET",
+    "CLIENTSECRET",
+    "OAUTHTOKEN",
+    "SESSIONCOOKIE",
+    "MYTOKEN",
+    "SECRETKEY",
+    "APITOKEN",
+    "APIKEY",
+    "PRIVATEKEY",
+    "CREDENTIAL",
+    "PASSWD",
+    "ACCESSKEY",
+  ]) {
     await assert.rejects(
       () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { [key]: "value" } }),
       (err: unknown) => {
@@ -475,14 +491,16 @@ test("F25 oracle: dispatchWorkflow allows only allowlisted workflows and rejects
       },
     );
   }
-  await assert.rejects(
-    () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { target: "${IFS}id" } }),
-    (err: unknown) => {
-      assert.equal((err as { status?: number }).status, 403);
-      assert.equal((err as { code?: string }).code, "workflow_input_forbidden");
-      return true;
-    },
-  );
+  for (const val of ["${IFS}id", "\uff04(id)", "a\x0bb", "a\x0cb", "a\u2028b", "a\u2029b"]) {
+    await assert.rejects(
+      () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { target: val } }),
+      (err: unknown) => {
+        assert.equal((err as { status?: number }).status, 403, `val ${JSON.stringify(val)}`);
+        assert.equal((err as { code?: string }).code, "workflow_input_forbidden", `val ${JSON.stringify(val)}`);
+        return true;
+      },
+    );
+  }
 });
 
 test("regression(Challenger 2 #11): mergePullRequest refuses whitespace-padded protected labels", async () => {

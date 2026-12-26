@@ -114,7 +114,23 @@ const FULL_CALLER = {
   seat: "disposable-seat-01",
   scopes: ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"],
   repos: [ALLOWED_REPO],
-  capabilities: ["fleet.*"],
+  capabilities: [
+    "fleet.enrollment.status",
+    "fleet.repo.branches.list",
+    "fleet.repo.pulls.list",
+    "fleet.repo.pulls.get",
+    "fleet.repo.pulls.diff",
+    "fleet.repo.issues.list",
+    "fleet.queue.enqueue",
+    "fleet.queue.readback",
+    "fleet.test.dispatch",
+    "fleet.test.status",
+    "fleet.test.logs",
+    "fleet.pr.create",
+    "fleet.pr.update",
+    "fleet.pr.comment",
+    "fleet.pr.merge",
+  ],
 };
 
 test(
@@ -130,15 +146,24 @@ test(
     const wrongRoute = await dispatch(bearerReq("/v1/mcp/tools", OTHER_SERVICE_TOKEN), deps);
     assert.equal(wrongRoute.status, 403);
 
-    // Read-only caller sees only fleet:read tools
+    // Read-only caller with explicit non-wildcard capabilities sees only fleet:read tools
     const readRes = await dispatch(
+      bearerReq(
+        `/v1/mcp/tools?scopes=fleet:read&repos=${encodeURIComponent(ALLOWED_REPO)}&capabilities=fleet.enrollment.status,fleet.repo.branches.list,fleet.repo.pulls.list,fleet.repo.pulls.get,fleet.repo.pulls.diff,fleet.repo.issues.list`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(readRes.status, 200);
+    // Wildcard capability on unpolicied GET /v1/mcp/tools is rejected 403
+    const wildRes = await dispatch(
       bearerReq(
         `/v1/mcp/tools?scopes=fleet:read&repos=${encodeURIComponent(ALLOWED_REPO)}&capabilities=fleet.enrollment.status,fleet.repo.*`,
         MCP_SERVICE_TOKEN,
       ),
       deps,
     );
-    assert.equal(readRes.status, 200);
+    assert.equal(wildRes.status, 403);
     const readBody = (await readRes.json()) as { tools: { name: string }[] };
     const names = readBody.tools.map((t) => t.name);
     assert.ok(names.includes("fleet.enrollment.status"));
@@ -737,19 +762,131 @@ test(
 );
 
 test(
-  "regression(Challenger 2 #4): unpolicied service token rejects wildcard capabilities: ['*']",
+  "regression(Challenger 2 #4 & R2 #1): unpolicied service token rejects any wildcard capability",
   withDb(async (d1) => {
     const { deps } = await makeMcpEnv(d1);
-    const res = await dispatch(
+    for (const badCap of ["*", " * ", "ns:*", "fleet:*", "fleet.*", "fleet.pr.*"]) {
+      const res = await dispatch(
+        callReq({
+          tool: "fleet.enrollment.status",
+          args: {},
+          caller: { ...FULL_CALLER, capabilities: [badCap] },
+        }),
+        deps,
+      );
+      assert.equal(res.status, 403, `expected 403 for capability ${JSON.stringify(badCap)}`);
+      assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
+    }
+  }),
+);
+
+test(
+  "regression(Challenger 2 R2 #3 & #4): array-nested packet smuggling blocked on enqueue/readback and list truncated never leaks forbidden rows",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const arrayCases: Array<[string, Record<string, unknown>]> = [
+      ["array payload", { schema: "repo-task/v1", payload: [{ repo: FORBIDDEN_REPO }] }],
+      ["array payload.items", { schema: "repo-task/v1", payload: { items: [{ repo: FORBIDDEN_REPO }] } }],
+      ["array implementation_repo", { schema: "repo-task/v1", payload: [{ implementation_repo: FORBIDDEN_REPO }] }],
+      ["arbitrary nested key", { schema: "repo-task/v1", payload: { meta: { extra: { repo: FORBIDDEN_REPO } } } }],
+    ];
+    for (const [label, packet] of arrayCases) {
+      const res = await dispatch(
+        callReq({
+          tool: "fleet.queue.enqueue",
+          idempotency_key: `q-arr-${label.replace(/\W+/g, "-")}`,
+          args: { repo: ALLOWED_REPO, queue: "repo-health-code-pilot", packet },
+          caller: FULL_CALLER,
+        }),
+        deps,
+      );
+      assert.equal(res.status, 403, label);
+      assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability", label);
+    }
+
+    const baseTask = {
+      queue: "trunc-oracle-q",
+      manual_only: false,
+      body: null,
+      metadata: {},
+      priority: 1,
+      status: "queued",
+      not_before: null,
+      worker_id: null,
+      claimed_at: null,
+      lease_until: null,
+      lane_id: null,
+      platform: null,
+      attempts: 0,
+      max_attempts: 3,
+      claim_provider: null,
+      claim_model: null,
+      claim_variant: null,
+      claim_session_id: null,
+      resume_session_id: null,
+      progress: {},
+      result: {},
+      last_error: null,
+      park_kind: null,
+      wait_kind: null,
+      ready_condition: null,
+      required_budget_minutes: null,
+      last_checked_at: null,
+      check_outcome: null,
+      created_at: "2026-12-26T04:00:00Z",
+      updated_at: "2026-12-26T04:00:00Z",
+      completed_at: null,
+      blocked_deps: [],
+      dep_next_recheck_at: null,
+      dep_blocked_until: null,
+      dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
+    };
+
+    const allowedRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Allowed task",
+      dedupe_key: "m5-trunc-allowed",
+      payload: { schema: "repo-task/v1", kind: "generic", repo: ALLOWED_REPO },
+    });
+    const arraySmuggleRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Array smuggle task",
+      dedupe_key: "m5-trunc-array-smuggle",
+      payload: { schema: "repo-task/v1", kind: "generic", repo: ALLOWED_REPO, items: [{ repo: FORBIDDEN_REPO }] },
+    });
+    for (let i = 0; i < 25; i++) {
+      await deps.queueStore!.insertTask({
+        ...baseTask,
+        title: `Forbidden task ${i}`,
+        dedupe_key: `m5-trunc-forbidden-${i}`,
+        payload: { schema: "repo-task/v1", kind: "generic", repo: FORBIDDEN_REPO },
+      });
+    }
+
+    const listRes = await dispatch(
       callReq({
-        tool: "fleet.enrollment.status",
-        args: {},
-        caller: { ...FULL_CALLER, capabilities: ["*"] },
+        tool: "fleet.queue.readback",
+        args: { queue: "trunc-oracle-q" },
+        caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
       }),
       deps,
     );
-    assert.equal(res.status, 403);
-    assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      data: { rows: Array<{ id: number }>; total: number; truncated: boolean };
+    };
+    assert.equal(listBody.data.rows.length, 1);
+    assert.equal(listBody.data.rows[0]?.id, allowedRow.id);
+    assert.equal(listBody.data.rows.some((r) => r.id === arraySmuggleRow.id), false);
+    assert.equal(listBody.data.total, 1);
+    assert.equal(listBody.data.truncated, false);
   }),
 );
 

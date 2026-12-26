@@ -402,11 +402,26 @@ const QUEUE_READBACK_BASE_KEYS = [
   "platform",
 ] as const;
 
-function collectPacketRepos(node: unknown, out: string[], depth = 0): string | null {
-  if (!isRecord(node)) return null;
+function collectPacketRepos(
+  node: unknown,
+  out: string[],
+  depth = 0,
+  seen: WeakSet<object> = new WeakSet(),
+): string | null {
+  if (node === null || typeof node !== "object") return null;
   if (depth > 16) return "packet nesting depth exceeds limit";
+  if (seen.has(node)) return null;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const err = collectPacketRepos(item, out, depth + 1, seen);
+      if (err) return err;
+    }
+    return null;
+  }
+  const record = node as Record<string, unknown>;
   for (const key of ["repo", "implementation_repo"] as const) {
-    const raw = node[key];
+    const raw = record[key];
     if (raw === undefined || raw === null) continue;
     if (typeof raw !== "string") {
       return `packet ${key} must be a repository string`;
@@ -414,13 +429,11 @@ function collectPacketRepos(node: unknown, out: string[], depth = 0): string | n
     const trimmed = raw.trim();
     if (trimmed) out.push(trimmed);
   }
-  if (isRecord(node["payload"])) {
-    const err = collectPacketRepos(node["payload"], out, depth + 1);
-    if (err) return err;
-  }
-  if (isRecord(node["packet"])) {
-    const err = collectPacketRepos(node["packet"], out, depth + 1);
-    if (err) return err;
+  for (const value of Object.values(record)) {
+    if (value !== null && typeof value === "object") {
+      const err = collectPacketRepos(value, out, depth + 1, seen);
+      if (err) return err;
+    }
   }
   return null;
 }
@@ -514,7 +527,7 @@ export function resolveEffectiveCaller(
           "caller must specify explicit scopes, repos, and capabilities",
         );
       }
-      if (requested.capabilities.some((cap) => cap.trim() === "*" || cap.trim() === "ns:*")) {
+      if (requested.capabilities.some((cap) => cap.includes("*"))) {
         throw new FailClosed(
           403,
           "forbidden_capability",
@@ -1198,34 +1211,42 @@ async function executeTool(
         };
       }
       const wantRich = args["rich"] === true;
+      const requestedLimit =
+        typeof args["limit"] === "number" && Number.isInteger(args["limit"])
+          ? Math.max(1, Math.min(500, args["limit"]))
+          : 20;
+      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
         rich: true,
+        limit: fetchLimit,
       };
       const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
       let scopedResp: JsonObject = resp;
       if (resp["ok"] === true && Array.isArray(resp["rows"])) {
-        const filteredRows: Json[] = [];
+        const filteredAll: Json[] = [];
         for (const row of resp["rows"]) {
           const taskRepos = extractTaskRepos(row);
           if (!taskRepos || taskRepos.length === 0) continue;
           if (!taskRepos.every((r) => allowedRepos.has(r))) continue;
           if (repo && !taskRepos.every((r) => r === repo)) continue;
           if (wantRich || !isRecord(row)) {
-            filteredRows.push(row as Json);
+            filteredAll.push(row as Json);
           } else {
             const baseRow: JsonObject = {};
             for (const k of QUEUE_READBACK_BASE_KEYS) {
               baseRow[k] = (row[k] ?? null) as Json;
             }
-            filteredRows.push(baseRow);
+            filteredAll.push(baseRow);
           }
         }
+        const pageRows = filteredAll.slice(0, requestedLimit);
         scopedResp = {
           ...resp,
-          rows: filteredRows,
-          total: filteredRows.length,
+          rows: pageRows,
+          total: filteredAll.length,
+          truncated: filteredAll.length > requestedLimit,
         };
       }
       return {
