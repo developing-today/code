@@ -19,7 +19,7 @@ Roc and checked against the FIPS 180-2 vectors.
 
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `pastebin` (`0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
+- **App ID / Name / Version**: `pastebin` (`name = "Pastebin"`, `0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/pastebin"`, `wasm_bundle = "web/pastebin-web.wasm"`
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -28,7 +28,7 @@ Roc and checked against the FIPS 180-2 vectors.
 
 ## Build & Verification
 
-- Pure tests (`38` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
+- Pure tests (`39` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
 - Build targets:
   - `bash program/build.sh` → `program/pastebin.wasm`
   - `bash web/build.sh` → `web/pastebin-web.wasm`

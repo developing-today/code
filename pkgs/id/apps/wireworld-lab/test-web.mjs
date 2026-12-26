@@ -130,7 +130,7 @@ assert.equal(drawn[3 * W + 2], "t");
 assert.equal(drawn[6 * W + 5], "H");
 assert.equal(lab.records().conductors, 7 + 5);
 
-for (const bad of ["", "nonsense", "step 0", "step 101", "step 5 please", "wire 24 0", "line 0 0 5 2", "erase 0 1", "load nowhere"]) {
+for (const bad of ["", "nonsense", "{nonsense", "step 0", "step 101", "step 5 please", "wire 24 0", "line 0 0 5 2", "erase 0 1", "load nowhere"]) {
   const before = lab.records();
   lab.update(1, bad);
   assert.equal(lab.records().board, before.board, `illegal command changed the board: ${bad}`);
@@ -179,17 +179,47 @@ const clean = await WebWasmApp.instantiate(bytes, 1n);
 clean.update(1, "step 100");
 assert.equal(hinted.records().score, clean.records().score - 100, "the hint is not free");
 assert.equal(hinted.records().grade, "B", "the hint caps the grade");
-// The probe cannot be chased for goal pulses, and heads cannot be painted
-// beside the target probe to mint them.
+// The probe cannot be chased for goal pulses, and heads cannot be injected
+// partway down the wire to mint them: injection is source-only.
 const chased = await WebWasmApp.instantiate(bytes, 1n);
 chased.update(1, "probe 3 1");
 chased.update(1, "step");
 assert.equal(chased.records().pulses, 0, "a chased probe earns no goal pulse");
 const near = await WebWasmApp.instantiate(bytes, 1n);
 const nearBoard = near.records().board;
-near.update(1, "head 20 1");
-assert.equal(near.records().board, nearBoard);
-assert.ok(near.view().includes("Notice: Too close to the target probe"));
+for (const inject of ["head 20 1", "head 18 0", "tail 10 1", "cycle 10 1"]) {
+  near.update(1, inject);
+  assert.equal(near.records().board, nearBoard, `mid-board injection refused: ${inject}`);
+  assert.ok(near.view().includes("Notice: Electron injection is source-only"), `injection explains itself: ${inject}`);
+}
+near.update(1, "step 100");
+assert.equal(near.records().app_result.outcome, "won", "the honest electron still wins");
+// Restart hides a paid hint but does not refund it.
+const hintRestart = await WebWasmApp.instantiate(bytes, 1n);
+hintRestart.update(1, "hint");
+hintRestart.update(1, "restart");
+assert.equal(hintRestart.records().hint_used, 1, "restart keeps the hint paid");
+hintRestart.update(1, "step 100");
+assert.equal(hintRestart.records().score, clean.records().score - 100, "no hint refund via restart");
+assert.equal(hintRestart.records().grade, "B", "the grade cap survives restart");
+// A fabricated legacy (version-1) snapshot is a free sandbox, not a farm:
+// it may skip presets, but winning there banks nothing and raises no level.
+const legacySeed = await WebWasmApp.instantiate(bytes, 1n);
+const legacyDoc = JSON.stringify({ version: 1, seed: 1, history: [], tick: 0, board: legacySeed.records().board, hash: legacySeed.records().hash });
+const legacy = await WebWasmApp.instantiate(bytes, 0n);
+legacy.restore(legacyDoc);
+legacy.update(1, "next");
+assert.equal(legacy.records().preset, "clock", "legacy next still advances freely");
+assert.equal(legacy.records().level, 1);
+assert.equal(legacy.records().banked, 0);
+const legacyWon = await WebWasmApp.instantiate(bytes, 0n);
+legacyWon.restore(legacyDoc);
+legacyWon.update(1, "step 100");
+assert.equal(legacyWon.records().app_result.outcome, "won");
+assert.ok(legacyWon.view().includes("legacy lab: no score is banked"), "legacy WIN line promises no bank");
+legacyWon.update(1, "next");
+assert.equal(legacyWon.records().level, 1, "legacy win raises no level");
+assert.equal(legacyWon.records().banked, 0, "legacy win banks nothing");
 
 // Replay determinism and restores at every step of a script.
 const script = ["load clock", "step 10", "line 20 2 20 8", "probe 20 8", "step 25", "erase 5 3", tap(22, 2), "step 7"];
