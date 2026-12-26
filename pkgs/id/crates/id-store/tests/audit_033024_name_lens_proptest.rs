@@ -116,7 +116,7 @@ proptest! {
 
         prop_assert_eq!(proj_fwd.lens_version, LENS_VERSION);
         prop_assert_eq!(proj_fwd.policy_version, policy_version);
-        prop_assert_eq!(proj_fwd.entries, proj_rev.entries);
+        prop_assert_eq!(&proj_fwd.entries, &proj_rev.entries);
         prop_assert_eq!(proj_fwd.entries.len(), candidates.len());
 
         for pair in proj_fwd.entries.windows(2) {
@@ -139,7 +139,7 @@ proptest! {
         let cohort_lens = Lens::InteractionCohort { cohort };
         let cohort_fwd = project(&candidates, &evidence, &[], &[], &cohort_lens, &policy).unwrap();
         let cohort_rev = project(&reversed, &evidence, &[], &[], &cohort_lens, &policy).unwrap();
-        prop_assert_eq!(cohort_fwd.entries, cohort_rev.entries);
+        prop_assert_eq!(&cohort_fwd.entries, &cohort_rev.entries);
 
         // Cohort score must never exceed TotalPopularity score for the same candidate.
         for c_entry in &cohort_fwd.entries {
