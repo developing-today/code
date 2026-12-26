@@ -77,7 +77,7 @@ impl GraphJournalMaintenanceStore<'_> {
                 .into_iter()
                 .map(GossipRecord::Fence),
         );
-        let (mut published, mut skipped) = (0, 0);
+        let (mut published, mut skipped) = (0_usize, 0_usize);
         for record in records {
             if verifier.check(&record).accepts() && held(&log.publish(&record)) {
                 published += 1;

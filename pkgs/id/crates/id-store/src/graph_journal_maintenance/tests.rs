@@ -2008,7 +2008,15 @@ fn gossip_seeds_from_one_store_and_applies_rotations_to_another() {
     for store in [&source, &target] {
         store.put_genesis(&genesis).unwrap();
         let (entries, accs) = build_chain_with_skips(store, &genesis, &writer, 10);
-        let cp4 = make_checkpoint(&genesis, &writer, &entries[3], accs[3], None, None, &[&w0a, &w0b]);
+        let cp4 = make_checkpoint(
+            &genesis,
+            &writer,
+            &entries[3],
+            accs[3],
+            None,
+            None,
+            &[&w0a, &w0b],
+        );
         store.ingest_checkpoint(&cp4).unwrap();
         handover = Some(make_handover(
             &genesis,
@@ -2027,19 +2035,41 @@ fn gossip_seeds_from_one_store_and_applies_rotations_to_another() {
     source.maintenance().apply_witness_handover(&h01).unwrap();
 
     let mut log = GossipLog::new(GossipLimits::default());
-    let seed = source.maintenance().seed_gossip(&genesis.id, &mut log).unwrap();
+    let seed = source
+        .maintenance()
+        .seed_gossip(&genesis.id, &mut log)
+        .unwrap();
     assert_eq!((seed.published, seed.skipped), (1, 0));
     assert_eq!(seed.verifier.chain().active_epoch, 1);
     assert_eq!(log.summary(&genesis.id).count, 1);
 
-    assert!(target.maintenance().list_handovers(&genesis.id).unwrap().is_empty());
-    let report = target.maintenance().apply_gossiped_handovers(&genesis.id, &log);
-    assert_eq!((report.applied, report.already), (1, 0), "{:?}", report.failed);
-    assert_eq!(target.maintenance().list_handovers(&genesis.id).unwrap(), vec![h01]);
-    let again = target.maintenance().apply_gossiped_handovers(&genesis.id, &log);
+    assert!(
+        target
+            .maintenance()
+            .list_handovers(&genesis.id)
+            .unwrap()
+            .is_empty()
+    );
+    let report = target
+        .maintenance()
+        .apply_gossiped_handovers(&genesis.id, &log);
+    assert_eq!(
+        (report.applied, report.already),
+        (1, 0),
+        "{:?}",
+        report.failed
+    );
+    assert_eq!(
+        target.maintenance().list_handovers(&genesis.id).unwrap(),
+        vec![h01]
+    );
+    let again = target
+        .maintenance()
+        .apply_gossiped_handovers(&genesis.id, &log);
     assert_eq!((again.applied, again.already), (0, 1));
 
-    let unknown = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x77; 32]));
+    let unknown =
+        EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x77; 32]));
     assert!(matches!(
         source.maintenance().seed_gossip(&unknown, &mut log),
         Err(JournalMaintenanceError::GenesisNotFound(_))
