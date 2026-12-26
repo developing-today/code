@@ -21,6 +21,7 @@ import sync.EpochFence
 import sync.SequenceGap
 import sync.ReplicaLag
 import sync.AckTracker
+import sync.ChunkProgress
 
 Consumer := {}.{}
 
@@ -477,3 +478,10 @@ expect ReplicaLag.lag_of(100, 105) == 0
 
 ## AckTracker: one public behaviour each, through the package.
 expect AckTracker.init(0) == Err(InvalidWindow)
+
+expect {
+    match ChunkProgress.init(0, 512) {
+        Ok(progress) => ChunkProgress.is_complete(progress)
+        Err(_) => Bool.False
+    }
+}
