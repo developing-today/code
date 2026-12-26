@@ -181,6 +181,12 @@
         <select id="directory-genre" aria-label="Filter by genre">
           <option value="">All genres</option>
         </select>
+        <select id="directory-topic" aria-label="Filter by topic">
+          <option value="">All topics</option>
+        </select>
+        <select id="directory-tag" aria-label="Filter by tag">
+          <option value="">All tags</option>
+        </select>
         <select id="directory-mode" aria-label="Session mode and trust">
           <option value="">All modes</option>
         </select>
@@ -188,6 +194,12 @@
         <button id="directory-random" type="button">Random</button>
         <button type="button" id="directory-reset">Reset</button>
       </div>
+      <div
+        id="directory-active-filters"
+        class="active-filter-pills directory-active-filters"
+        aria-label="Active directory filters"
+        hidden
+      ></div>
       <a id="game-gallery" href="/try/player/?app=midway" hidden
         >Browse Midway games by genre →</a
       >

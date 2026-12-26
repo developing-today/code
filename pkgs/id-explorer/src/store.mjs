@@ -6,25 +6,27 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { GENRE_CATALOG } from "../store/publish.mjs";
 
-export const GENRE_CATALOG = Object.freeze([
-  "action", "action-roguelike", "adventure", "arcade", "automation",
-  "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
-  "calculator", "card", "collaboration", "cybersecurity", "deckbuilder",
-  "dev-tool", "dice", "dungeon-crawler", "economy", "everyday-tool",
-  "falling-sand", "fighting", "indie", "logic", "maze",
-  "mmorpg", "music", "platform", "precision-platformer", "productivity",
-  "programming", "push-your-luck", "puzzle", "replay-overlay", "roguelike",
-  "rpg", "sandbox", "simulation", "social", "strategy",
-  "survivors-like", "tabletop", "tactics", "utility",
-]);
+export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
 const GENRE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const RESERVED_PROTO_IDS = new Set([
+  "__proto__", "constructor", "prototype",
+  "toString", "valueOf", "hasOwnProperty",
+  "tostring", "valueof", "hasownproperty",
+]);
+const SEED_HOST_NOISE_TAGS = new Set([
+  "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
+  "terminal-text", "semantic-ui", "canvas-screen",
+  "roc-stdio", "roc-web-wasm", "roc-world",
+  "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+]);
 
 export function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
-    GENRE_SLUG_PATTERN.test(value) && !RESERVED_PROTO_IDS.has(value);
+    GENRE_SLUG_PATTERN.test(value) && !RESERVED_PROTO_IDS.has(value) &&
+    !RESERVED_PROTO_IDS.has(value.toLowerCase());
 }
 
 export function genreFallbackIcon(primaryGenre) {
@@ -102,24 +104,60 @@ function categoryFallbackGenre(item) {
   return "utility";
 }
 
+const WEB_SEED_TAXONOMY = new Map([
+  ["flight", { category: "simulation", topics: ["simulations", "science"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "flocking", "replay"] }],
+  ["crew-calls", { category: "social", topics: ["communication", "time"], hosts: ["html"], tags: ["social", "scheduling", "calendar", "time-zones"] }],
+  ["signal-loom", { category: "game", topics: ["puzzles"], hosts: ["html"], tags: ["puzzle", "logic", "daily", "game"] }],
+  ["table-workshop", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["csv", "spreadsheet", "export", "offline-first"] }],
+  ["peers", { category: "tool", topics: ["dev", "productivity"], hosts: ["html"], tags: ["diff", "sync", "backup", "dev-tool"] }],
+  ["graph", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["graph", "notes", "research", "id-graph"] }],
+  ["web-wasm", { category: "tool", topics: ["dev"], hosts: ["wasm"], tags: ["platform", "dev-tool", "runtime"] }],
+  // Platform, cartridge-machine, and fixture-subset showcase seeds from platforms/listings.mjs.
+  ["roc-world", { category: "tool", topics: ["dev"], hosts: ["world", "wasm"], tags: ["platform", "dev-tool", "runtime", "plaza"] }],
+  ["roc-world-pure", { category: "tool", topics: ["dev"], hosts: ["world", "wasm"], tags: ["platform", "dev-tool", "runtime", "pure"] }],
+  ["rust-world", { category: "tool", topics: ["dev"], hosts: ["world", "wasm"], tags: ["dev-tool", "sdk", "rust", "example"] }],
+  ["zig-sdk", { category: "tool", topics: ["dev"], hosts: ["world", "wasm"], tags: ["dev-tool", "sdk", "zig", "example"] }],
+  ["roc-stdio", { category: "tool", topics: ["dev"], hosts: ["cli", "terminal-text"], tags: ["platform", "dev-tool", "runtime", "console"] }],
+  ["roc-html", { category: "tool", topics: ["dev"], hosts: ["html", "semantic-ui"], tags: ["platform", "dev-tool", "presenter"] }],
+  ["roc-gopher", { category: "tool", topics: ["dev", "networking"], hosts: ["gopher"], tags: ["platform", "dev-tool", "protocol", "presenter"] }],
+  ["roc-gemini", { category: "tool", topics: ["dev", "networking"], hosts: ["gemini"], tags: ["platform", "dev-tool", "protocol", "presenter"] }],
+  ["roc-telnet", { category: "tool", topics: ["dev", "networking"], hosts: ["telnet", "terminal-text"], tags: ["platform", "dev-tool", "protocol", "presenter"] }],
+  ["roc-ssh", { category: "tool", topics: ["dev", "networking", "security"], hosts: ["ssh", "terminal-text"], tags: ["platform", "dev-tool", "protocol", "presenter"] }],
+  ["roc-egui", { category: "tool", topics: ["dev"], hosts: ["wasm"], tags: ["programming", "desktop", "preview", "example"] }],
+  ["roc-iced", { category: "tool", topics: ["dev"], hosts: ["wasm"], tags: ["programming", "desktop", "preview", "example"] }],
+  ["chip-8", { category: "tool", topics: ["dev", "simulations"], hosts: ["wasm", "canvas-screen"], tags: ["programming", "simulation", "vm", "emulator"] }],
+  ["wasm-4", { category: "tool", topics: ["dev", "arcade"], hosts: ["wasm", "canvas-screen"], tags: ["arcade", "programming", "fantasy-console", "cartridge"] }],
+  ["flock-roc", { category: "simulation", topics: ["simulations", "science"], hosts: ["wasm", "canvas-screen"], tags: ["simulation", "flocking", "example"] }],
+]);
+
 function ensureSeedGenres(item) {
+  const seedTax = WEB_SEED_TAXONOMY.get(item.id);
+  const category = typeof item.category === "string" && item.category
+    ? item.category
+    : (seedTax?.category || (["platform", "cartridge-machine", "fixture-subset"].includes(item.kind) ? "tool" : "utility"));
   const rawGenres = Array.isArray(item.genres) ? item.genres.filter(isValidGenreSlug) : [];
   const rawPrimary = isValidGenreSlug(item.primaryGenre) ? item.primaryGenre : "";
   const idFallback = FALLBACK_GENRES_BY_ID.get(item.id);
-  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre(item);
+  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category });
   const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
   const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
+  const rawTopics = Array.isArray(item.topics) && item.topics.length ? item.topics : (seedTax?.topics ?? []);
+  const topics = [...new Set(rawTopics.filter(isValidGenreSlug))];
+  const rawHosts = Array.isArray(item.hosts) && item.hosts.length ? item.hosts : (seedTax?.hosts ?? []);
+  const hosts = [...new Set(rawHosts.filter(isValidGenreSlug))];
+  const rawTags = Array.isArray(item.tags) && item.tags.length ? item.tags : (seedTax?.tags ?? [...genres, ...topics]);
+  const tags = [...new Set(rawTags.filter(t => isValidGenreSlug(t) && !SEED_HOST_NOISE_TAGS.has(t)))];
   const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
     ? item.cabinetIcon
     : genreFallbackIcon(primaryGenre);
   // The browser renderer may provide a touch board even for a text guest.
   const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
-  return { ...item, primaryGenre, genres, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
+  return { ...item, category, primaryGenre, genres, topics, hosts, tags, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
 const SEED_META_FIELDS = [
-  "category", "primaryGenre", "genres", "tags", "playStyle", "era", "players",
+  "category", "primaryGenre", "genres", "topics", "hosts", "tags", "playStyle", "era", "players",
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot",
@@ -152,11 +190,13 @@ const seeds = [
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
+  const webTax = WEB_SEED_TAXONOMY.get(id);
   const meta = courses.some(([key])=>key===id) ? {
-    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],playStyle:"real-time",
-    tags:["racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
+    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],
+    topics:["arcade"],hosts:["canvas-screen"],playStyle:"real-time",
+    tags:["arcade","game","racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
     players:"1",mechanics:["steering","time-trial"],hasProgression:true,
-  } : {};
+  } : (webTax ? { ...webTax } : {});
   if (pkgMeta) {
     for (const field of SEED_META_FIELDS) {
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
@@ -820,6 +860,27 @@ export function discoverManifest(rawManifest, hints = {}) {
     genres = [primaryGenre];
   } else if (genres !== undefined) {
     primaryGenre = genres[0];
+  }
+  if (app.topics !== undefined) {
+    check(Array.isArray(app.topics) && app.topics.length >= 1 && app.topics.length <= 8, "Invalid app.topics");
+    for (const t of app.topics) {
+      check(typeof t === "string" && isValidGenreSlug(t), "Invalid app.topics entry");
+    }
+    check(new Set(app.topics).size === app.topics.length, "Duplicate topic in app.topics");
+  }
+  if (app.tags !== undefined) {
+    check(Array.isArray(app.tags) && app.tags.length >= 1 && app.tags.length <= 16, "Invalid app.tags");
+    for (const t of app.tags) {
+      check(typeof t === "string" && isValidGenreSlug(t) && !SEED_HOST_NOISE_TAGS.has(t), "Invalid app.tags entry");
+    }
+    check(new Set(app.tags).size === app.tags.length, "Duplicate tag in app.tags");
+  }
+  if (app.mechanics !== undefined) {
+    check(Array.isArray(app.mechanics) && app.mechanics.length >= 1 && app.mechanics.length <= 16, "Invalid app.mechanics");
+    for (const m of app.mechanics) {
+      check(typeof m === "string" && isValidGenreSlug(m) && !SEED_HOST_NOISE_TAGS.has(m), "Invalid app.mechanics entry");
+    }
+    check(new Set(app.mechanics).size === app.mechanics.length, "Duplicate mechanic in app.mechanics");
   }
   let wasmBundle = null;
   if (platforms.wasm_bundle !== undefined) {
