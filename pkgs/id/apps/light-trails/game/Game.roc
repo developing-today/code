@@ -1000,9 +1000,10 @@ digits_in = |bytes, start, count| List.all(List.map_with_index(List.repeat("", c
 seed_fits : List(U8) -> Bool
 seed_fits = |bytes| {
     limit = Str.to_utf8("18446744073709551615")
+    compared : U64
     compared = List.fold(
         List.map_with_index(limit, |_z, i| i),
-        0u64,
+        0,
         |acc, i| {
             digit = digit_at(bytes, 839 + i)
             bound = digit_at(limit, i)
