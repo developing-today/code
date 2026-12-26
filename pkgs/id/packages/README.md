@@ -379,3 +379,12 @@ For a smaller response that contains only matching signatures, use
 `python3 scripts/roc-kit.py list --json --matched-signatures History.undo`.
 Module-only lookups still include the full signature list. Use `--all` for
 packages outside the portable kit.
+## Scheduled CI Verification
+
+Package contract witnesses under `pkgs/id/packages/` are checked nightly by
+`.github/workflows/scripts-test.yml` (`scripts-test`, cron `17 7 * * *` — daily
+at 07:17 UTC, plus `workflow_dispatch`; tracked in #17379 and catalogued in
+`doc/fleet-schedule-registry.md`). Specifically, the scheduled suite verifies
+witness exports such as `sort_hand :` in `pkgs/id/packages/id-cards/Cards.roc`
+and `commit_checked_all :` in
+`pkgs/id/packages/id-hidden-view/HiddenView.roc`.
