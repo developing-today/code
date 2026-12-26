@@ -364,7 +364,11 @@ normalize_cmd = |raw| {
     # Replace tabs/CR/LF with spaces then collapse runs
     cleaned = List.map(Str.to_utf8(lower), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b })
     spaced = Str.from_utf8_lossy(cleaned)
-    words = List.keep_if(Str.split_on(spaced, " "), |w| w != "" and w != "the" and w != "a" and w != "an")
+    unbracketed = List.map(Str.split_on(spaced, " "), |w| {
+        no_open = if Str.starts_with(w, "[") { Str.drop_prefix(w, "[") } else { w }
+        if Str.ends_with(no_open, "]") { Str.drop_suffix(no_open, "]") } else { no_open }
+    })
+    words = List.keep_if(unbracketed, |w| w != "" and w != "the" and w != "a" and w != "an")
     Str.join_with(words, " ")
 }
 
@@ -2198,4 +2202,11 @@ expect {
         rank_of(400) == "Harbor Legend" and
         has_substr(view(update(init(0), 1, "score")), "Rank: New Arrival") and
         play(init(999999), ["new"]).seed == 0
+}
+
+# 45. Bracketed button labels parse verbatim, incl. multi-word actions.
+expect {
+    play(init(0), ["[take lantern]", "[east]", "[look]"]) ==
+        play(init(0), ["take lantern", "east", "look"]) and
+        normalize_cmd("[episode 1]") == "episode 1"
 }
