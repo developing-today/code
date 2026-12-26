@@ -94,14 +94,25 @@ async function exercise() {
   const records = async () => JSON.parse(await page.textContent("#records"));
   const activeJob = async () => page.locator(".tool-jobs button[aria-pressed=true]").textContent();
   const submit = () => page.locator(".tool-form form button[type=submit]").click();
-  const waitForToolCommand = (id, command) => page.waitForFunction(
-    ({ id, command }) => Object.entries(localStorage).some(([key, text]) => {
-      if (!key.startsWith("id-activity/v1/" + id)) return false;
-      try { return JSON.parse(text).toolCommand === command; }
-      catch { return false; }
-    }),
-    { id, command },
-  );
+  const waitForToolCommand = async (id, command) => {
+    try {
+      await page.waitForFunction(
+        ({ id, command }) => Object.entries(localStorage).some(([key, text]) => {
+          if (!key.startsWith("id-activity/v1/" + id)) return false;
+          try { return JSON.parse(text).toolCommand === command; }
+          catch { return false; }
+        }),
+        { id, command },
+      );
+    } catch (error) {
+      const entries = await page.evaluate(() => Object.entries(localStorage)
+        .filter(([key]) => key.startsWith("id-activity/v1/"))
+        .map(([key, text]) => ({ key, text: text.slice(0, 2000) })));
+      console.log("TOOL_ACTIVITY_DEBUG", JSON.stringify(entries));
+      console.log("TOOL_RECORD_DEBUG", JSON.stringify(await records()));
+      throw error;
+    }
+  };
 
   try {
     await open("subnet-cidr");
