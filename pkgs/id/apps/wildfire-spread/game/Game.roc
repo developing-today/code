@@ -724,7 +724,7 @@ expect update(init(0), 1, "[Break]") == update(init(0), 1, "x")
 expect {
     unknown = update(init(0), 1, "Banana")
     unknown.path == "!" and unknown.breaks == 12 and unknown.clock == 0 and unknown.cursor == 88
-        and Str.contains(unknown.note, "Unknown command")
+        and Str.contains(unknown.note, "Unknown or empty command")
         and update(init(0), 1, "nextplease") == unknown
         and update(init(0), 1, "Breaks") == unknown
         and restore(snapshot(unknown)) == unknown
@@ -805,7 +805,7 @@ expect {
     Str.contains(view(stuffed), "Buttons: [Step] [Burn] [Reset] [Help]")
         and burned.phase == "lost" and burned.path == "g" and restore(snapshot(burned)) == burned
 }
-expect restore("WF1102") == init(0) and restore("WF1102ax") == play(init(0), "ax")
+expect restore("WF1102") == init(0) and restore("WF1102a$") == play(init(0), "ax")
     and restore("WF2:137:3:0:g").phase == "lost" and snapshot(restore("WF2:137:3:0:g")) == "WF2:137:3:0:g"
     and restore("WF2:0:2:601:") == init(0) and restore("WF2:9000:2:0:") == init(0)
     and restore("WF2:0:2:0:") == init(0) and restore("WF2:137:3:0:z") == init(0)
