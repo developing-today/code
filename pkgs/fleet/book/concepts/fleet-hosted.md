@@ -314,6 +314,16 @@ decisions store or no feed store wired the build refuses and
 the scheduled handler logs and skips — fail closed, never a
 partial write.
 
+The feed door also serves the read-only `GET /v1/feed/ainventory-sources`
+route (`src/routes/ainventory.ts`, `src/ainventory-sources.ts`, #17051)
+backed by the `FLEET_CONFIG_D1` binding (`fleet-config` D1, `ainventory_sources`).
+It requires an authenticated caller on the `feed` door, rejects any query
+string with `400 unsupported_query`, and returns
+`{ route: "fleet-config-ainventory-sources", batches }`. When `FLEET_CONFIG_D1`
+is unbound it fails closed with `503 ainventory_source_store_not_configured`,
+and on D1 read or schema errors it fails closed with
+`503 ainventory_source_read_failed`.
+
 ## The actions-exec door
 
 The actions-exec door (#18230, `src/actions-exec.ts`,

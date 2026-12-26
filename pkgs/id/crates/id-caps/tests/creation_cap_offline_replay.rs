@@ -312,7 +312,10 @@ fn namespace_object_kind_and_rights_validation_enforced_across_serde() {
             max: MAX_NAMESPACE_LEN,
         })
     );
-    assert_eq!(Namespace::new("world//nested"), Err(NameError::EmptySegment));
+    assert_eq!(
+        Namespace::new("world//nested"),
+        Err(NameError::EmptySegment)
+    );
     assert_eq!(Namespace::new("/leading"), Err(NameError::EmptySegment));
     assert_eq!(Namespace::new("bad space"), Err(NameError::BadChar(' ')));
 
