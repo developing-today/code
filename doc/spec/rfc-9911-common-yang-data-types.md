@@ -24,12 +24,12 @@ Namespace: `urn:ietf:params:xml:ns:yang:ietf-yang-types`
 
 ### 3.1 14 New Types Added in RFC 9911
 
-| Category | New Typedefs | Notes |
-| --- | --- | --- |
-| Calendar Date | `date`, `date-no-zone` | ISO 8601 / RFC 3339 date with optional or omitted timezone |
-| Time of Day | `time`, `time-no-zone` | Time of day with leap-second (`60`) support |
+| Category             | New Typedefs                                                                                                                                  | Notes                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Calendar Date        | `date`, `date-no-zone`                                                                                                                        | ISO 8601 / RFC 3339 date with optional or omitted timezone              |
+| Time of Day          | `time`, `time-no-zone`                                                                                                                        | Time of day with leap-second (`60`) support                             |
 | Duration (32/64-bit) | `hours32`, `minutes32`, `seconds32`, `centiseconds32`, `milliseconds32`, `microseconds32`, `microseconds64`, `nanoseconds32`, `nanoseconds64` | Unsigned integer durations (`centiseconds32` maps SMIv2 `TimeInterval`) |
-| Localization | `language-tag` | BCP 47 / RFC 5646 language tag (maps SMIv2 `LangTag`) |
+| Localization         | `language-tag`                                                                                                                                | BCP 47 / RFC 5646 language tag (maps SMIv2 `LangTag`)                   |
 
 ### 3.2 18 Retained Types
 
@@ -41,12 +41,12 @@ Namespace: `urn:ietf:params:xml:ns:yang:ietf-inet-types`
 
 ### 4.1 10 New Types Added in RFC 9911
 
-| Category | New Typedefs | Notes |
-| --- | --- | --- |
-| IP Protocols | `protocol-number`, `upper-layer-protocol-number` | `uint8` IPv4 protocol / IPv6 next-header values |
-| Link-Local Addresses | `ip-address-link-local`, `ipv4-address-link-local`, `ipv6-address-link-local` | Union plus IPv4 `169.254.0.0/16` (RFC 3927) and IPv6 `fe80::/10` (RFC 4291) |
-| Address + Prefix | `ip-address-and-prefix`, `ipv4-address-and-prefix`, `ipv6-address-and-prefix` | Interface address combined with prefix length (`<addr>/<len>`) |
-| Host & Email | `host-name`, `email-address` | `host-name` (`length "2..max"`, RFC 952/1123); internationalized `email-address` (RFC 5322 / RFC 6532) |
+| Category             | New Typedefs                                                                  | Notes                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| IP Protocols         | `protocol-number`, `upper-layer-protocol-number`                              | `uint8` IPv4 protocol / IPv6 next-header values                                                        |
+| Link-Local Addresses | `ip-address-link-local`, `ipv4-address-link-local`, `ipv6-address-link-local` | Union plus IPv4 `169.254.0.0/16` (RFC 3927) and IPv6 `fe80::/10` (RFC 4291)                            |
+| Address + Prefix     | `ip-address-and-prefix`, `ipv4-address-and-prefix`, `ipv6-address-and-prefix` | Interface address combined with prefix length (`<addr>/<len>`)                                         |
+| Host & Email         | `host-name`, `email-address`                                                  | `host-name` (`length "2..max"`, RFC 952/1123); internationalized `email-address` (RFC 5322 / RFC 6532) |
 
 ### 4.2 Updated Union and 17 Retained Types
 

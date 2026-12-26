@@ -42,11 +42,11 @@ When `signedAttrs` is absent:
 
 To preserve post-quantum collision resistance matching each ML-DSA security level when `signedAttrs` is present:
 
-| ML-DSA Parameter Set | Mandatory to Support (MUST) | Recommended to Support (SHOULD) | Suitable Digest Algorithms |
-| --- | --- | --- | --- |
+| ML-DSA Parameter Set  | Mandatory to Support (MUST)     | Recommended to Support (SHOULD)                    | Suitable Digest Algorithms                                                  |
+| --------------------- | ------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------- |
 | `ML-DSA-44` (Level 2) | SHA-512 (`id-sha512`, RFC 5754) | SHAKE256 (`id-shake256`, RFC 8702, 512-bit output) | SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512, SHAKE128, SHAKE256 |
-| `ML-DSA-65` (Level 3) | SHA-512 (`id-sha512`, RFC 5754) | SHAKE256 (`id-shake256`, RFC 8702, 512-bit output) | SHA-384, SHA-512, SHA3-384, SHA3-512, SHAKE256 |
-| `ML-DSA-87` (Level 5) | SHA-512 (`id-sha512`, RFC 5754) | SHAKE256 (`id-shake256`, RFC 8702, 512-bit output) | SHA-512, SHA3-512, SHAKE256 |
+| `ML-DSA-65` (Level 3) | SHA-512 (`id-sha512`, RFC 5754) | SHAKE256 (`id-shake256`, RFC 8702, 512-bit output) | SHA-384, SHA-512, SHA3-384, SHA3-512, SHAKE256                              |
+| `ML-DSA-87` (Level 5) | SHA-512 (`id-sha512`, RFC 5754) | SHAKE256 (`id-shake256`, RFC 8702, 512-bit output) | SHA-512, SHA3-512, SHAKE256                                                 |
 
 - For both `id-sha512` and `id-shake256`, `AlgorithmIdentifier.parameters` MUST be omitted.
 - When `id-shake256` is used in CMS per RFC 8702, the fixed output length is 512 bits (64 bytes).

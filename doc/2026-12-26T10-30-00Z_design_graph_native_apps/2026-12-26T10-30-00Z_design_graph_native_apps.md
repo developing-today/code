@@ -10,11 +10,11 @@ Roc apps, their code, art and data are reusable graph objects. Hosts give the sa
 
 Wasm provides isolation; the Roc platform supplies a narrow, host-mediated set of effects. There is no ambient network, file or clock authority. The pure browser ABI currently instantiates without imports; a future privileged platform still uses explicit, narrowly granted effects. Meeting the approved versioned ABI makes a module compatible, not admitted or proved safe.
 
-| Input | Admission path |
-| --- | --- |
+| Input                                                | Admission path                                                                                                                                                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Actual Roc source submitted for unreviewed execution | Compile in the controlled build environment with pinned toolchain and dependencies. Automatically admit only the resulting checked artifact when isolation, declared effects and resource limits pass. |
-| Reviewed or first-party compatible Wasm | Use the same execution sandbox, host-effect checks and budgets after review or first-party admission. Link its source when available; otherwise label source unavailable. |
-| Other prebuilt binaries or JavaScript | Review or first-party only. Do not assume a raw artifact can run in the Roc/Wasm platform or open an unreviewed execution path. |
+| Reviewed or first-party compatible Wasm              | Use the same execution sandbox, host-effect checks and budgets after review or first-party admission. Link its source when available; otherwise label source unavailable.                              |
+| Other prebuilt binaries or JavaScript                | Review or first-party only. Do not assume a raw artifact can run in the Roc/Wasm platform or open an unreviewed execution path.                                                                        |
 
 Time and gas/fuel are core execution bounds, alongside memory, bandwidth, output and concurrency limits. Measure enforcement on the actual hosts; a validated module shape or a replay event count is not fuel metering. Treat guest output as data, and make cancellation and refusal visible. Privileged HTTP, file and other effects require clear warnings and controls; dependent libraries using them stay pinned until an update is approved. Preserve source, compiler, options, dependencies and output identities in the build record. Reports, takedown and security retraction act within each host's reach; an isolated device cannot receive a new decision until it reconnects. [Isolation](https://github.com/developing-today/code/issues/32438) · [Roc publishing](https://github.com/developing-today/code/issues/32439) · [Metering](https://github.com/developing-today/code/issues/32474)
 
@@ -57,13 +57,13 @@ Start with measured cold/warm requests and wire bytes, initialization time and a
 
 ## Work order and evidence
 
-| Sequence | Evidence to record |
-| --- | --- |
-| 1. Isolation and resource enforcement | Owned app exercises the allowed platform contract, refusal and bounded execution on supported hosts; compile and runtime receipts are separate. |
-| 2. One graph-native reference app | Typed Roc graph reads with bounded streaming, reusable verified art/code, demo inputs, web/native conformance, measured cold startup and network-disabled replay. |
-| 3. Durable publication, authority and sync | Provenance and versioned manifests, cache/pin and reconnect fixtures, local/peer/Cloudflare adapters. Keep catalogue limits attributable. |
-| 4. Historical play and score evidence | Exact archived validators and graph effect verification first, then historical forks, variant boards and official comparable views. |
-| 5. Broader selection and publisher rollout | Complete selectable policies and typed ranking, compare/fork tooling, reviewed Wasm and automated source admission after the isolation gate is proven. |
+| Sequence                                   | Evidence to record                                                                                                                                                |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Isolation and resource enforcement      | Owned app exercises the allowed platform contract, refusal and bounded execution on supported hosts; compile and runtime receipts are separate.                   |
+| 2. One graph-native reference app          | Typed Roc graph reads with bounded streaming, reusable verified art/code, demo inputs, web/native conformance, measured cold startup and network-disabled replay. |
+| 3. Durable publication, authority and sync | Provenance and versioned manifests, cache/pin and reconnect fixtures, local/peer/Cloudflare adapters. Keep catalogue limits attributable.                         |
+| 4. Historical play and score evidence      | Exact archived validators and graph effect verification first, then historical forks, variant boards and official comparable views.                               |
+| 5. Broader selection and publisher rollout | Complete selectable policies and typed ranking, compare/fork tooling, reviewed Wasm and automated source admission after the isolation gate is proven.            |
 
 ### Initial merged slice
 

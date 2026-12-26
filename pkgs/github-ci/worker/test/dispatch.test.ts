@@ -311,7 +311,12 @@ describe("sync-queue dispatcher (#32397)", () => {
 
   it("respects retry backoff: a retry row dispatches only once next_retry_at passes", async () => {
     const db = new FakeQueueDb();
-    db.seedQueue({ repo: "developing-today/fleet", status: "retry", attempts: 1, next_retry_at: "2026-12-26T12:10:00Z" });
+    db.seedQueue({
+      repo: "developing-today/fleet",
+      status: "retry",
+      attempts: 1,
+      next_retry_at: "2026-12-26T12:10:00Z",
+    });
     db.seedQueue({
       repo: "developing-today-forks/opencode",
       status: "retry",

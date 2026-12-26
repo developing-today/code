@@ -33,10 +33,10 @@ SD-JWTs MAY also be represented in JWS Flattened or General JSON Serialization b
 
 Each Disclosure is a base64url-encoded UTF-8 JSON array. Canonicalization is intentionally avoided ("source string hardening", Appendix B): the digest is computed directly over the US-ASCII bytes of the base64url-encoded Disclosure string, and the raw hash bytes are base64url-encoded without padding.
 
-| Disclosure Kind | JSON Array Form | Placement in Payload | Undisclosed Behavior |
-| :--- | :--- | :--- | :--- |
-| Object property | `[salt, claim_name, claim_value]` | Digest placed in parent object's `_sd` array (shuffled or sorted to hide original order) | Claim omitted from processed payload |
-| Array element | `[salt, claim_value]` | Replaced in-place by single-key object `{"...": "<digest>"}` | Placeholder element removed from array |
+| Disclosure Kind | JSON Array Form                   | Placement in Payload                                                                     | Undisclosed Behavior                   |
+| :-------------- | :-------------------------------- | :--------------------------------------------------------------------------------------- | :------------------------------------- |
+| Object property | `[salt, claim_name, claim_value]` | Digest placed in parent object's `_sd` array (shuffled or sorted to hide original order) | Claim omitted from processed payload   |
+| Array element   | `[salt, claim_value]`             | Replaced in-place by single-key object `{"...": "<digest>"}`                             | Placeholder element removed from array |
 
 - **Salt:** Unique per claim, cryptographically random, RECOMMENDED minimum **128 bits** of entropy.
 - **Claim Name Restrictions:** `claim_name` MUST NOT be `"_sd"` or `"..."`, and MUST NOT collide with an existing plaintext key in the same JSON object.

@@ -56,9 +56,9 @@ RDAP IP network objects (Section 5.4 of RFC 9083) include geofeed URLs in their 
 
 ## 4. IANA Registrations (Section 6)
 
-| IANA Registry | Registered Value | Key Details |
-| --- | --- | --- |
-| RDAP Extensions | `geofeed1` | Version 1 RDAP geofeed extension; Reference: RFC 9877 |
-| Link Relations | `geofeed` | Refers to a resource with IP geofeed location information |
-| Media Types | `application/geofeed+csv` | Always UTF-8; no `charset` parameter; Intended usage: COMMON |
-| Structured Syntax Suffixes | `+csv` | References RFC 4180, RFC 7111; fragment identifiers follow `text/csv` when defined, else media-type specific |
+| IANA Registry              | Registered Value          | Key Details                                                                                                  |
+| -------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| RDAP Extensions            | `geofeed1`                | Version 1 RDAP geofeed extension; Reference: RFC 9877                                                        |
+| Link Relations             | `geofeed`                 | Refers to a resource with IP geofeed location information                                                    |
+| Media Types                | `application/geofeed+csv` | Always UTF-8; no `charset` parameter; Intended usage: COMMON                                                 |
+| Structured Syntax Suffixes | `+csv`                    | References RFC 4180, RFC 7111; fragment identifiers follow `text/csv` when defined, else media-type specific |
