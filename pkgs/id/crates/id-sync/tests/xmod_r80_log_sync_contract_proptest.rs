@@ -89,14 +89,17 @@ proptest! {
         prop_assert!(frame_msg.contains(&detail));
 
         let refused_msg = format!("{}", SyncError::Refused(requested));
-        prop_assert!(refused_msg.contains(&format!("{:?}", requested)));
+        let requested_dbg = format!("{:?}", requested);
+        prop_assert!(refused_msg.contains(&requested_dbg));
 
         let pull_refused_msg = format!("{}", SyncError::PullRefused);
         prop_assert!(pull_refused_msg.contains("pull policy"));
 
         let mismatch_msg = format!("{}", SyncError::Mismatch { requested, answered });
-        prop_assert!(mismatch_msg.contains(&format!("{:?}", requested)));
-        prop_assert!(mismatch_msg.contains(&format!("{:?}", answered)));
+        let requested_dbg2 = format!("{:?}", requested);
+        prop_assert!(mismatch_msg.contains(&requested_dbg2));
+        let answered_dbg = format!("{:?}", answered);
+        prop_assert!(mismatch_msg.contains(&answered_dbg));
 
         let range_msg = format!("{}", SyncError::Range(detail.clone()));
         prop_assert!(range_msg.contains(&detail));
