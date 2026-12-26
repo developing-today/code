@@ -3173,10 +3173,10 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-// These two non-sensitive calculators keep an exact committed form command
+// These non-sensitive calculators keep an exact committed form command
 // in the existing private activity envelope. Other tools never persist form
 // inputs here; their snapshots remain the only restore source.
-const toolRestoreApps=new Set(["subnet-cidr","resistor-code"]);
+const toolRestoreApps=new Set(["subnet-cidr","resistor-code","ohms-led-divider"]);
 let activity, recoveryOwner, locked=false, lastCalculation="", lastToolCommand="", scope="local";
 let device=false, manualPrefix="", notebookScope="";
 // Only the original device ID inherits legacy device checkpoints. A web
