@@ -25,9 +25,12 @@ use proptest::prelude::*;
 fn arb_purity() -> impl Strategy<Value = PurityLevel> {
     prop_oneof![
         Just(PurityLevel::L1Pure),
-        Just(PurityLevel::L2DeterministicIo),
-        Just(PurityLevel::L3LocalSideEffects),
-        Just(PurityLevel::L4Networked),
+        Just(PurityLevel::L2ReproducibleWithDeps),
+        Just(PurityLevel::L3JournalPure),
+        Just(PurityLevel::L4GraphContained),
+        Just(PurityLevel::L5FetchImpure),
+        Just(PurityLevel::L6GathererPipeline),
+        Just(PurityLevel::UnscopedImpure),
     ]
 }
 
