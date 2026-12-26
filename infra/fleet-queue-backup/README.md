@@ -80,7 +80,15 @@ decisions.
   `bash systemd/test-install-units-main-checkout.sh`,
   `bash systemd/test-install-units-worktree.sh`,
   `bash systemd/test-update-checkout.sh`.
-  All of these run in the `fleet-queue-backup tests` workflow.
+  All of these run in the `fleet-queue-backup tests` workflow
+  (`.github/workflows/fleet-queue-backup-tests.yml`, push to `main`
+  filtered to `infra/fleet-queue-backup/**`).
+- `.github/workflows/fleet-queue-backup-d1.yml` — the scheduled CF-3
+  GitHub Actions backup workflow (`15 2 * * *` daily logical export
+  and `45 10,16,22 * * *` UTC read-only row-count verification, plus
+  `workflow_dispatch` with optional `verify_only`; #14943), tracked
+  in `doc/fleet-schedule-registry.md` (Surface 4) so backups continue
+  even when the laptop timer host is offline.
 
 ## Credentials
 

@@ -34,6 +34,7 @@ pub(crate) const MAX_TOTAL_BACKUP_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 /// Metadata + verified archive bytes for one online `IDBUNDLE/2` backup held in
 /// the node's backup catalog.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StoredBackupRecord {
     /// Backup identifier from `NodeBackupManifest::backup_id`.
     pub(crate) backup_id: String,
@@ -56,6 +57,7 @@ pub(crate) struct StoredBackupRecord {
 /// `DefaultHomeStore` so all state survives cold restarts cleanly and stays
 /// 100% isolated in memory under `--ephemeral`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PersistenceBackupPersisted {
     #[serde(default)]
     pub(crate) store_snapshot: GamePersistenceSnapshot,
@@ -200,4 +202,68 @@ pub(crate) fn router() -> Router<AppState> {
             post(backup_handlers::api_backup_restore_post)
                 .layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BYTES)),
         )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn stored_backup_record_rejects_unknown_field() {
+        let valid = r#"{
+            "backup_id": "bkp-1",
+            "node_id": "node-1",
+            "created_at_ms": 1700000000000,
+            "manifest_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "archive_blake3": "1111111111111111111111111111111111111111111111111111111111111111",
+            "entries_count": 2,
+            "archive_bytes": [1, 2, 3]
+        }"#;
+        let parsed: StoredBackupRecord = serde_json::from_str(valid).unwrap();
+        assert_eq!(parsed.backup_id, "bkp-1");
+
+        let with_extra = r#"{
+            "backup_id": "bkp-1",
+            "node_id": "node-1",
+            "created_at_ms": 1700000000000,
+            "manifest_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "archive_blake3": "1111111111111111111111111111111111111111111111111111111111111111",
+            "entries_count": 2,
+            "archive_bytes": [1, 2, 3],
+            "injected_authority": "admin"
+        }"#;
+        let err = serde_json::from_str::<StoredBackupRecord>(with_extra).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn persistence_backup_persisted_rejects_unknown_top_level_and_nested_fields() {
+        let valid = br#"{"backups":{}}"#;
+        assert!(PersistenceBackupState::from_persisted_bytes(valid).is_ok());
+
+        let unknown_top = br#"{"backups":{},"extra_flag":true}"#;
+        let err_top = PersistenceBackupState::from_persisted_bytes(unknown_top).unwrap_err();
+        assert!(err_top.to_string().contains("unknown field"), "unexpected error: {err_top}");
+
+        let unknown_nested = br#"{
+            "backups": {
+                "bkp-1": {
+                    "backup_id": "bkp-1",
+                    "node_id": "node-1",
+                    "created_at_ms": 1,
+                    "manifest_digest": "aa",
+                    "archive_blake3": "bb",
+                    "entries_count": 0,
+                    "archive_bytes": [],
+                    "unexpected": 1
+                }
+            }
+        }"#;
+        let err_nested = PersistenceBackupState::from_persisted_bytes(unknown_nested).unwrap_err();
+        assert!(
+            err_nested.to_string().contains("unknown field"),
+            "unexpected error: {err_nested}"
+        );
+    }
 }

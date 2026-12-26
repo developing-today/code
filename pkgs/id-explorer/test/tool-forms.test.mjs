@@ -275,6 +275,7 @@ test("oracle: restored snapshot commands select matching tool jobs and inputs", 
     for (const [id, command, jobName, values] of [
       ["subnet-cidr", "cidr 192.0.2.129/26", "Network", ["192.0.2.129/26"]],
       ["resistor-code", "bands4 red red red gold", "4 bands", ["red", "red", "red", "gold"]],
+      ["ohms-led-divider", "led supply=5 vf=2 i=20mA count=1", "LED resistor", ["5", "2", "20", "1"]],
     ]) {
       const root = createToolForm(id, () => {}, { initialCommand: command });
       const active = root.querySelectorAll("button").find(button => button.getAttribute("aria-pressed") === "true");
