@@ -43,6 +43,15 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "microw8-v1",
   displayName: "MicroW8",
   runtimeId: "microw8",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "MicroW8",
+    tier: "cartridge-runtime",
+    guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
+    scope:
+      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
   status: "active",

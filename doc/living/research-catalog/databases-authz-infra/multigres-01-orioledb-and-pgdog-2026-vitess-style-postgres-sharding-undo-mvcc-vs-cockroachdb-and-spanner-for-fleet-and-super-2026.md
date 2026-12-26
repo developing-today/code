@@ -51,7 +51,7 @@ During Multigres HA verification, Mats Kindahl's team modeled PostgreSQL streami
 3. `S3` has no knowledge of `S2`'s promotion and independently promotes from the same `TLI 1` switch LSN to `TLI 2`.
 4. When `S2` later recovers and runs `pg_rewind` against `S3`, both timeline history files share the exact same parent `TLI`, new `TLI 2`, and switch LSN. Both `findCommonAncestorTimeline` and the same-TLI shortcut conclude no rewind is needed, leaving `S2` with phantom unacknowledged writes (`W1`) that never existed on `S3`.
 
-**Proposed upstream fix**: Embed a **UUIDv7** in each timeline history entry so `findCommonAncestorTimeline` and the same-TLI shortcut distinguish independent promotions even when `TLI` number and switch LSN collide. This is a high-signal operational lesson for *any* PostgreSQL HA stack (including CloudNativePG and Patroni), not just Multigres.
+**Proposed upstream fix**: Embed a **UUIDv7** in each timeline history entry so `findCommonAncestorTimeline` and the same-TLI shortcut distinguish independent promotions even when `TLI` number and switch LSN collide. This is a high-signal operational lesson for _any_ PostgreSQL HA stack (including CloudNativePG and Patroni), not just Multigres.
 
 ### Current Maturity & Explicit Caveats (Dec 2026)
 
@@ -108,14 +108,14 @@ Written in Rust (`Tokio` + `bytes`, 88.3% Rust, PGO-compiled Linux releases), Pg
 
 ## Architectural Comparison Matrix (Late 2026)
 
-| Dimension | Multigres `v0.1.0` | OrioleDB `v1.10.3` | PgDog `v0.1.69` | CockroachDB `v26.x` | Google Spanner |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Core Mechanism** | Vitess-style PG control plane + proxy | PG Table Access Method (UNDO MVCC) | Rust L7 pooler + SQL shard router | Distributed Raft KV + PG wire SQL | Paxos + TrueTime managed global SQL |
-| **License** | Apache-2.0 | Apache-2.0 OR PostgreSQL (+ patent grant) | AGPL-3.0 (+ EE) | BSL / Closed-source repo (Sep 2026) | Proprietary GCP managed |
-| **Upstream PG Compatibility** | Unmodified PG (optional 2-phase sync) | Patched PG fork pinned in `.pgtags` | Unmodified upstream PG (14–18) | PG wire-compatible (partial extensions) | PG interface (subset of PG extensions) |
-| **Horizontal Sharding** | Planned (`TableGroup`; **not in v0.1**) | Single-node vertical (multimaster planned) | Production (`HASH`/`LIST`/`RANGE`/schema + 2PC) | Mature automatic range splitting | Mature automatic splits |
-| **HA / Failover** | Built-in `Multiorch` consensus | Standard PG replication (hardened in beta15/16) | External (CloudNativePG / Patroni / Cloud SQL) | Built-in Raft consensus | Built-in multi-region Paxos |
-| **Production Readiness (Dec 2026)** | Alpha (experimentation only) | Public beta (not for production) | Production-ready (selected features experimental) | Production-mature | Production-mature |
+| Dimension                           | Multigres `v0.1.0`                      | OrioleDB `v1.10.3`                              | PgDog `v0.1.69`                                   | CockroachDB `v26.x`                     | Google Spanner                         |
+| :---------------------------------- | :-------------------------------------- | :---------------------------------------------- | :------------------------------------------------ | :-------------------------------------- | :------------------------------------- |
+| **Core Mechanism**                  | Vitess-style PG control plane + proxy   | PG Table Access Method (UNDO MVCC)              | Rust L7 pooler + SQL shard router                 | Distributed Raft KV + PG wire SQL       | Paxos + TrueTime managed global SQL    |
+| **License**                         | Apache-2.0                              | Apache-2.0 OR PostgreSQL (+ patent grant)       | AGPL-3.0 (+ EE)                                   | BSL / Closed-source repo (Sep 2026)     | Proprietary GCP managed                |
+| **Upstream PG Compatibility**       | Unmodified PG (optional 2-phase sync)   | Patched PG fork pinned in `.pgtags`             | Unmodified upstream PG (14–18)                    | PG wire-compatible (partial extensions) | PG interface (subset of PG extensions) |
+| **Horizontal Sharding**             | Planned (`TableGroup`; **not in v0.1**) | Single-node vertical (multimaster planned)      | Production (`HASH`/`LIST`/`RANGE`/schema + 2PC)   | Mature automatic range splitting        | Mature automatic splits                |
+| **HA / Failover**                   | Built-in `Multiorch` consensus          | Standard PG replication (hardened in beta15/16) | External (CloudNativePG / Patroni / Cloud SQL)    | Built-in Raft consensus                 | Built-in multi-region Paxos            |
+| **Production Readiness (Dec 2026)** | Alpha (experimentation only)            | Public beta (not for production)                | Production-ready (selected features experimental) | Production-mature                       | Production-mature                      |
 
 ## Cross-Platform, Wasm & Android Implications
 

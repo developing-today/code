@@ -223,3 +223,16 @@ outstanding requests after replay.
 - Capability execution and result values:
   [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
   [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).
+
+## Scope vs cartridge machine adapters (#32083)
+
+Plaza ABI v1 governs **ID/Roc app execution platforms** running ordinary
+compiled Roc/Rust/Zig catalog guests (`init`/`update`/`view`, `records`,
+`wants`, `snapshot`/`restore`). Fixed-capability **cartridge machine
+adapters** under `pkgs/id-explorer/platforms/` (Contract #3, documented in
+`pkgs/id-explorer/platforms/vm-abi-v1.md`) and their declarations under
+`pkgs/id/platforms/fantasy-console/` (`kind = "cartridge-machine"`,
+`roc_app_platform = false`) sit beside Plaza ABI v1 to execute
+machine-specific cartridges, stories, and ROMs; they are not ID/Roc app
+platforms unless separately promoted through `#21467`
+(`id-platform-conformance`).

@@ -25,13 +25,13 @@ related_items:
 
 ## Architecture, Protocol Layers & Security Hardening
 
-| Layer | Crate / Component | Wire & Auth Mechanism | Role in `id` & `Fleet` |
-| :--- | :--- | :--- | :--- |
-| **Endpoint & Transport** | `iroh 1.4.0` (`noq` QUIC) | TLS 1.3 Raw Public Keys (`RFC 7250`) mutual Ed25519 auth; QUIC hole-punching + relay fallback | Dial-by-`EndpointId` peer mesh across desktop, Android, and Fleet servers |
-| **Connection Gate** | `EndpointHooks` + `Router` ALPN dispatch | Per-connection lifecycle callbacks inspecting peer `EndpointId` and negotiated ALPN | Fail-closed peer allowlisting before any `iroh-blobs` or `irpc` handler executes |
-| **Control & RPC** | `irpc 1.0` | Cancellation-safe multiplexed streaming RPC over QUIC streams with stable `1.0` wire format | Workspace metadata sync, pairing handshakes, and capability token exchange |
-| **Verified Bulk Data** | `iroh-blobs` (`BLAKE3` + `HashSeq`) | 32-byte BLAKE3 content addressing; `HashSeq` blob lists for directories/archives | Resumable, chunk-verified transfer of attachments, game cartridges, and Nix NARs |
-| **Relay & Discovery** | `iroh-relay` + `iroh-dns-server` (Pkarr/DoH) | Standard WebPKI TLS + encrypted WebSocket relay fallback when UDP hole-punching fails | Unthrottled private relay & endpoint discovery hosted on NixOS/`Fleet` |
+| Layer                    | Crate / Component                            | Wire & Auth Mechanism                                                                         | Role in `id` & `Fleet`                                                           |
+| :----------------------- | :------------------------------------------- | :-------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| **Endpoint & Transport** | `iroh 1.4.0` (`noq` QUIC)                    | TLS 1.3 Raw Public Keys (`RFC 7250`) mutual Ed25519 auth; QUIC hole-punching + relay fallback | Dial-by-`EndpointId` peer mesh across desktop, Android, and Fleet servers        |
+| **Connection Gate**      | `EndpointHooks` + `Router` ALPN dispatch     | Per-connection lifecycle callbacks inspecting peer `EndpointId` and negotiated ALPN           | Fail-closed peer allowlisting before any `iroh-blobs` or `irpc` handler executes |
+| **Control & RPC**        | `irpc 1.0`                                   | Cancellation-safe multiplexed streaming RPC over QUIC streams with stable `1.0` wire format   | Workspace metadata sync, pairing handshakes, and capability token exchange       |
+| **Verified Bulk Data**   | `iroh-blobs` (`BLAKE3` + `HashSeq`)          | 32-byte BLAKE3 content addressing; `HashSeq` blob lists for directories/archives              | Resumable, chunk-verified transfer of attachments, game cartridges, and Nix NARs |
+| **Relay & Discovery**    | `iroh-relay` + `iroh-dns-server` (Pkarr/DoH) | Standard WebPKI TLS + encrypted WebSocket relay fallback when UDP hole-punching fails         | Unthrottled private relay & endpoint discovery hosted on NixOS/`Fleet`           |
 
 ### Key Question 1: ALPN AuthZ Hardening (`EndpointHooks` & `iroh-blobs` Push Prevention)
 
@@ -67,12 +67,12 @@ Relying on public `n0` relays introduces latency variance, rate limits, and thir
 
 ## Trade-Offs, Failure Modes & Performance Characteristics
 
-| Dimension | Strength | Failure Mode / Mitigation |
-| :--- | :--- | :--- |
-| **Throughput & Resumability** | Near-line-rate QUIC + BLAKE3 Bao chunk verification; instant resume on flaky mobile links | Large `HashSeq` transfers on symmetric NATs fall back to `iroh-relay`; self-host relays near users to avoid bottlenecks |
-| **Cryptographic Agility** | Single Ed25519 + BLAKE3 stack eliminates negotiation bugs and shrinks mobile binaries | Hard-coded primitives mean future post-quantum migration requires new endpoint/key types |
-| **Observability (`qlog` & Metrics)** | Per-endpoint metrics and `qlog` frame tracing isolate connection stalls per peer | Never enable `SSLKEYLOGFILE` / TLS key logging in production builds |
-| **Crate Versioning** | `iroh 1.4` and `irpc 1.0` provide stable API/wire foundations | `iroh-blobs` split between `0.35` (conservative prod) and `0.104` canary; pin exact versions and monitor security advisories |
+| Dimension                            | Strength                                                                                  | Failure Mode / Mitigation                                                                                                    |
+| :----------------------------------- | :---------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| **Throughput & Resumability**        | Near-line-rate QUIC + BLAKE3 Bao chunk verification; instant resume on flaky mobile links | Large `HashSeq` transfers on symmetric NATs fall back to `iroh-relay`; self-host relays near users to avoid bottlenecks      |
+| **Cryptographic Agility**            | Single Ed25519 + BLAKE3 stack eliminates negotiation bugs and shrinks mobile binaries     | Hard-coded primitives mean future post-quantum migration requires new endpoint/key types                                     |
+| **Observability (`qlog` & Metrics)** | Per-endpoint metrics and `qlog` frame tracing isolate connection stalls per peer          | Never enable `SSLKEYLOGFILE` / TLS key logging in production builds                                                          |
+| **Crate Versioning**                 | `iroh 1.4` and `irpc 1.0` provide stable API/wire foundations                             | `iroh-blobs` split between `0.35` (conservative prod) and `0.104` canary; pin exact versions and monitor security advisories |
 
 ---
 
@@ -86,14 +86,17 @@ Relying on public `n0` relays introduces latency variance, rate limits, and thir
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Documentation & Release Notes)
+
 - `iroh 1.0` (Jul 2026), `iroh 1.4.0` (Oct 13, 2026), `iroh-gossip` (Nov 2, 2026), and `irpc 1.0` (Nov 3, 2026) shipped on the `noq` QUIC engine with Ed25519 `EndpointId`s, RFC 7250 Raw Public Keys in TLS 1.3, `EndpointHooks` for connection auth/inspection, per-endpoint metrics, and standalone `iroh-blobs` (`0.35` conservative prod / `0.104` canary; Oct 2, 2026 push-mask security advisory patched) ([Iroh Blog — Road to `1.0`](https://www.iroh.computer/blog/the-road-to-iroh-1-0), [Iroh Roadmap](https://www.iroh.computer/roadmap), [Iroh Blog](https://www.iroh.computer/blog)).
 - Relay, Pkarr, DoH, and DoT connections use standard WebPKI TLS (with encrypted WebSocket relay fallback), while direct peer-to-peer QUIC uses TLS 1.3 RFC 7250 Raw Public Keys ([go-iroh Interop Spec](https://github.com/tmc/go-iroh)).
 - `iroh-blobs` addresses opaque byte sequences by 32-byte BLAKE3 hashes and folders/collections via `HashSeq`, with share tickets packing `EndpointId`, relay/address hints, and blob hash ([Dashbeam Reference](https://github.com/tonyantony300/dashbeam)).
 
 ### Vendor Claims
+
 - `n0-computer` reports that dropping IPFS/libp2p for Ed25519 + QUIC + BLAKE3 achieved near-optimal transfer throughput and a small enough footprint for mobile embedding in DeltaChat ([Iroh Blog — Road to `1.0`](https://www.iroh.computer/blog/the-road-to-iroh-1-0)).
 
 ### Speculation & Open Engineering Questions
+
 - **Cloudflare Tunnel vs. Direct Public IP for `iroh-relay`**: Running `iroh-relay` HTTPS/WebSocket behind Cloudflare Tunnel hides the homelab origin IP cleanly, but disables UDP STUN on that hostname unless a separate direct-IP STUN/relay endpoint is advertised; measure hole-punch success rates across both topologies on `Fleet`.
 
 ---

@@ -1,7 +1,7 @@
 # RFC 9788: Header Protection for Cryptographically Protected Email
 
 - **Batch / Track**: `21513-b695` / Track D (`D919-D921`)
-- **Primary Source**: RFC 9788 -- *Header Protection for Cryptographically Protected Email* (D. K. Gillmor, B. Hoeneisen, A. Melnikov; IETF LAMPS WG; August 2025; Proposed Standard; updates RFC 8551)
+- **Primary Source**: RFC 9788 -- _Header Protection for Cryptographically Protected Email_ (D. K. Gillmor, B. Hoeneisen, A. Melnikov; IETF LAMPS WG; August 2025; Proposed Standard; updates RFC 8551)
 - **Canonical URL**: https://www.rfc-editor.org/rfc/rfc9788.html
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -17,10 +17,10 @@ RFC 9788 supersedes the legacy S/MIME 3.1 `message/rfc822` wrapping scheme (`RFC
 
 ### 2.1 `Content-Type` Parameters
 
-| Parameter | Valid Values | Placement & Normative Rules |
-| --- | --- | --- |
-| `hp` | `"clear"`, `"cipher"` | MUST appear only on the `Content-Type` at the root of the Cryptographic Payload (MUST be ignored elsewhere). `"clear"` indicates signed-only Header Protection; `"cipher"` indicates signed-and-encrypted Header Protection. MUST NOT emit `hp="cipher"` on an unencrypted message; renderers MUST NOT treat `hp="cipher"` as proof of an actual encryption layer. |
-| `hp-legacy-display` | `1` | Placed only on a `text/plain` or `text/html` Main Body Part leaf inside an encrypted Cryptographic Payload when a decorative Legacy Display Element was prepended for decryption-capable Legacy MUAs. MUST NOT be added to attachments (`Content-Disposition: attachment`) or non-Main Body Parts. |
+| Parameter           | Valid Values          | Placement & Normative Rules                                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hp`                | `"clear"`, `"cipher"` | MUST appear only on the `Content-Type` at the root of the Cryptographic Payload (MUST be ignored elsewhere). `"clear"` indicates signed-only Header Protection; `"cipher"` indicates signed-and-encrypted Header Protection. MUST NOT emit `hp="cipher"` on an unencrypted message; renderers MUST NOT treat `hp="cipher"` as proof of an actual encryption layer. |
+| `hp-legacy-display` | `1`                   | Placed only on a `text/plain` or `text/html` Main Body Part leaf inside an encrypted Cryptographic Payload when a decorative Legacy Display Element was prepended for decryption-capable Legacy MUAs. MUST NOT be added to attachments (`Content-Disposition: attachment`) or non-Main Body Parts.                                                                 |
 
 ### 2.2 `HP-Outer` Header Field
 
@@ -33,11 +33,11 @@ RFC 9788 supersedes the legacy S/MIME 3.1 `message/rfc822` wrapping scheme (`RFC
 
 An HCP is a local composer function `hcp(name, val_in) -> val_out` applied only to Non-Structural Header Fields on encrypted messages (`val_out` is either identical to `val_in`, `null` for removal, or 7-bit clean printable ASCII / RFC 2047 encoded-word without control or NUL characters). The HCP name never appears on the wire.
 
-| Registered HCP | Behavior | Recommended Default |
-| --- | --- | --- |
-| `hcp_baseline` | Replaces `Subject` with literal `[...]`; removes `Comments` and `Keywords` (`null`); passes all other fields unchanged. | **Yes** (Recommended default; MUST obscure at least `Subject`) |
-| `hcp_shy` | Extends `hcp_baseline`: strips display-names from `From`, `To`, `Cc` (retaining `addr-spec` only) and normalizes `Date` to UTC. | No |
-| `hcp_no_confidentiality` | Returns `val_in` unchanged for all fields. | No (MUST NOT be default without local override) |
+| Registered HCP           | Behavior                                                                                                                        | Recommended Default                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `hcp_baseline`           | Replaces `Subject` with literal `[...]`; removes `Comments` and `Keywords` (`null`); passes all other fields unchanged.         | **Yes** (Recommended default; MUST obscure at least `Subject`) |
+| `hcp_shy`                | Extends `hcp_baseline`: strips display-names from `From`, `To`, `Cc` (retaining `addr-spec` only) and normalizes `Date` to UTC. | No                                                             |
+| `hcp_no_confidentiality` | Returns `val_in` unchanged for all fields.                                                                                      | No (MUST NOT be default without local override)                |
 
 - **From `addr-spec` Preservation**: `hcp("From", val_in)` SHOULD preserve the `addr-spec` so MTA-authenticated outer `From` checks do not trigger false mismatch warnings.
 - **Usability**: MUAs SHOULD NOT require Ordinary Users to choose or define an HCP.

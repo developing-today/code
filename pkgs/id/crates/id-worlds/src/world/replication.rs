@@ -125,6 +125,7 @@ pub const SESSION_NONCE_BYTES: usize = 16;
 /// A position in a world's replicated journal: how many entries the chain
 /// has absorbed, and the rolling digest over their exact bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicationCursor {
     /// Number of journal entries absorbed into the chain so far.
     pub ordinal: u64,
@@ -310,6 +311,7 @@ impl ReplicationKind {
 /// The unsigned replication envelope. Every field is bound by the
 /// signature in [`SignedReplicationEnvelope`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicationEnvelope {
     /// Envelope contract version; must equal
     /// [`REPLICATION_ENVELOPE_VERSION`].
@@ -783,6 +785,7 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
 /// replication stream actually carries (as the payload of the transport
 /// framing, see [`crate::frames`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedReplicationEnvelope {
     /// The envelope; every field is signed.
     pub envelope: ReplicationEnvelope,
@@ -2801,5 +2804,46 @@ mod tests {
 
         assert!(ReplicationKind::Terminal.is_terminal());
         assert!(!ReplicationKind::Tail.is_terminal());
+    }
+
+    #[test]
+    fn replication_serde_types_reject_unknown_fields() {
+        let key = signing_key(7);
+        let source = source_of(&key);
+        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
+        let signed = signed_tail(&key, base, [0; 32], entry_payload());
+
+        let mut cursor_val = serde_json::to_value(base).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ReplicationCursor>(cursor_val.clone()).unwrap(),
+            base
+        );
+        cursor_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ReplicationCursor>(cursor_val).is_err());
+
+        let mut env_val = serde_json::to_value(&signed.envelope).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ReplicationEnvelope>(env_val.clone()).unwrap(),
+            signed.envelope
+        );
+        env_val
+            .as_object_mut()
+            .unwrap()
+            .insert("shadow_source".to_owned(), serde_json::json!("spoof"));
+        assert!(serde_json::from_value::<ReplicationEnvelope>(env_val).is_err());
+
+        let mut signed_val = serde_json::to_value(&signed).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SignedReplicationEnvelope>(signed_val.clone()).unwrap(),
+            signed
+        );
+        signed_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unauthenticated_ext".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<SignedReplicationEnvelope>(signed_val).is_err());
     }
 }

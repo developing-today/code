@@ -15,7 +15,7 @@ const M = (1n << 64n) - 1n;
 const xs = s => { s = s === 0n ? 88172645463325252n : s; const a = (s ^ (s << 13n)) & M; const b = (a ^ (a >> 7n)) & M; return (b ^ (b << 17n)) & M; };
 const SEATS = ["p1", "p2", "p3", "p4"], TEAMS = ["A", "B"];
 const TARGET = 5000;
-const HELP = "draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, next, as p1-p4|turn|spectator, new, reset";
+const HELP = "[Draw] [Hint] [Next] [New] [Reset] draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, hint, next, as p1-p4|turn|spectator, new, reset";
 const RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"], SUITS = "CDHS";
 const isJoker = c => c >= 104;
 const rank = c => (isJoker(c) ? 0 : (c % 52) % 13 + 1);
@@ -328,12 +328,21 @@ function agree(app, ref, label) {
   assert.equal(app.view(), view(ref), `${label}: view`);
   checked++;
 }
+// A rejected command tapes "invalid" so its message replays; the play
+// state and its hash stay the same.
+const played = (text) => {
+  const doc = JSON.parse(text);
+  doc.history = doc.history.filter((entry) => entry !== "invalid");
+  return JSON.stringify(doc);
+};
 function step(app, ref, cmd, label) {
-  const before = app.snapshot();
+  const before = played(app.snapshot());
   app.update(1, cmd);
   const next = apply(ref, cmd);
-  if (!next) assert.equal(app.snapshot(), before, `${label}: rejected ${cmd} changed state`);
-  return next || ref;
+  if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
+  // A rejected command now explains itself; the reference keeps that
+  // message and nothing else from the app.
+  return next || { ...ref, message: app.records().message };
 }
 
 const NOISE = ["", "fly", "pickup ZZ", "meld /", "discard", "as p5", "draw draw", "next", "meld 2C", "as spectator", "as turn", "as p1", "as p3"];

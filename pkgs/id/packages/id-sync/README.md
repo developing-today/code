@@ -179,3 +179,10 @@ or `max` to order stamps. Exhausted clocks return `Err(Exhausted)`.
 `Watermark` tracks how far a replica has applied a remote log: `advance` and
 `observe_target` never move backward, `lag` and `progress_bps` report how far
 behind it is, and `cluster_floor` is the safe compaction floor across peers.
+
+- `VectorClock`
+  - Types: `Entry := { node : U64, tick : U64 }`.
+  - Functions: `u64_max`, `empty`, `tick_of` (`0` when absent), `set_tick` (keeps ascending `node` order and omits zero ticks), `increment` (`Try(List(Entry), [Exhausted])`), `increment_saturating`, `merge` (pointwise maximum), `compare` (`Equal`, `Before`, `After`, or `Concurrent`), `is_concurrent`, `dominates`, `is_descendant_of`, `node_count`, `max_tick`.
+- `Watermark`
+  - Types: `State := { applied : U64, target : U64 }`.
+  - Functions: `init`, `observe_target`, `advance`, `lag`, `is_caught_up`, `merge_floor` (minimum `applied` across two peers), `merge_head` (maximum `target` across two peers), `cluster_floor` (`Try(U64, [EmptyCluster])`), `progress_bps` (`0..=10000`).

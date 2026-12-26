@@ -122,7 +122,8 @@ fn all_seven_cap_error_codes_and_constructors_match_section_3() -> Result<(), St
 }
 
 #[test]
-fn result_and_subscription_and_loc_watch_events_match_section_3_wire_format() -> Result<(), String> {
+fn result_and_subscription_and_loc_watch_events_match_section_3_wire_format() -> Result<(), String>
+{
     let ok_val = parse_json(&result_event("r1", Ok(json!(42))), "ok result_event")?;
     check_eq(
         &ok_val,
