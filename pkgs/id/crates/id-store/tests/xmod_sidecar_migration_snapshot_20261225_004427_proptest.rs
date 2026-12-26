@@ -81,7 +81,7 @@ proptest! {
         prop_assert!(matches!(
             mismatch_reads,
             Err(MigrationError::InconsistentReads { .. })
-        ));
+        ), "expected InconsistentReads");
         if let Err(err) = mismatch_reads {
             prop_assert_eq!(err.class(), "inconsistent_source");
         }
@@ -93,7 +93,7 @@ proptest! {
         let mut bad_digest = digest;
         bad_digest[flip_idx] ^= 0x01;
         let bad_att = LegacySourceView::attested(&bytes, &bad_digest);
-        prop_assert!(matches!(bad_att, Err(MigrationError::DigestMismatch { .. })));
+        prop_assert!(matches!(bad_att, Err(MigrationError::DigestMismatch { .. })), "expected DigestMismatch");
         if let Err(err) = bad_att {
             prop_assert_eq!(err.class(), "digest_mismatch");
         }
@@ -102,7 +102,7 @@ proptest! {
         prop_assert!(matches!(
             missing_subj,
             Err(MigrationError::SubjectAbsent { .. })
-        ));
+        ), "expected SubjectAbsent");
         if let Err(err) = missing_subj {
             prop_assert_eq!(err.class(), "subject_absent");
         }
@@ -124,7 +124,7 @@ proptest! {
         prop_assert!(matches!(
             bad_res,
             Err(MigrationError::InconsistentTag { .. })
-        ));
+        ), "expected InconsistentTag");
     }
 
     #[test]

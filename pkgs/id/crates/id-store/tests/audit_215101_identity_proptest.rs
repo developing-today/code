@@ -52,7 +52,7 @@ proptest! {
     }
 
     #[test]
-    fn is_identity_kind_matches_exact_constant_only(kind in "\PC{0,32}") {
+    fn is_identity_kind_matches_exact_constant_only(kind in "\\p{C}{0,32}") {
         prop_assert_eq!(is_identity_kind(&kind), kind == IDENTITY_KIND);
     }
 }

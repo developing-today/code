@@ -53,7 +53,7 @@ proptest! {
         kind in arb_generic_kind(),
         group in prop::option::of(arb_hash()),
         after in arb_unique_after(MAX_AFTER),
-        seq_num in 0u64..16,
+        seq_num in 0u32..16,
         backlink_seed in arb_hash(),
         body in prop::option::of(prop::collection::vec(any::<u8>(), 0..128)),
         flip_idx in any::<usize>(),
@@ -114,7 +114,7 @@ proptest! {
     #[test]
     fn sign_enforces_seq_num_backlink_invariant(
         key_bytes in any::<[u8; 32]>(),
-        nonzero_seq in 1u64..1000,
+        nonzero_seq in 1u32..1000,
         backlink in arb_hash(),
     ) {
         let key = SigningKey::from_bytes(&key_bytes);
