@@ -5,9 +5,10 @@ import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
 // Game-mode guidance (goal, challenge and button lines) sits beside the
-// tool's own answer lines; these checks are about the answer.
+// tool's own answer lines; these checks are about the answer. Config
+// sections like [Interface] and [Peer] are answer lines.
 const isAnswer = (line) =>
-  !/^(GOAL|Challenge|Buttons):|^Goal: \d+ \||^Type play to start/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
+  !/^(GOAL|Challenge|Buttons):|^Goal: \d+ \||^Type play to start/.test(line);
 
 const file = new URL("./web/wireguard-planner-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));

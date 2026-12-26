@@ -68,7 +68,7 @@ function check(command, lines) {
   assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
-  assert.deepEqual(app.records().lines, lines, command);
+  assert.deepEqual(app.records().lines.filter((line) => !line.startsWith("Decode challenge:")), lines, command);
   checked++;
 }
 // The issue's worked example, and the fixture's base58 string, which is
