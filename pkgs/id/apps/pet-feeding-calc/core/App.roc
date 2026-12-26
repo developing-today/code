@@ -1985,3 +1985,339 @@ expect {
         and Str.contains(view(fresh), "12.5 kg pet, food 370 kcal/100g, 2% rule")
         and fresh_settled.game_level == 2 and fresh_settled.game_score == 125
 }
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "10 kg pet, food 350 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "10.5 kg pet, food 350 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "11 kg pet, food 370 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "11.5 kg pet, food 370 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "11.5 kg pet, food 380 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "12.5 kg pet, food 370 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "12.5 kg pet, food 400 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "13 kg pet, food 370 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "13.5 kg pet, food 390 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "13.5 kg pet, food 420 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "14 kg pet, food 390 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "14 kg pet, food 400 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "14 kg pet, food 420 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "14 kg pet, food 430 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "14.5 kg pet, food 430 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "15 kg pet, food 390 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "15 kg pet, food 420 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "15 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "15.5 kg pet, food 390 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "15.5 kg pet, food 460 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16 kg pet, food 410 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16 kg pet, food 440 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16.5 kg pet, food 410 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16.5 kg pet, food 420 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16.5 kg pet, food 440 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "16.5 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "17 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "17.5 kg pet, food 410 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "17.5 kg pet, food 440 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "17.5 kg pet, food 470 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "18 kg pet, food 480 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "18.5 kg pet, food 430 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "18.5 kg pet, food 460 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "19 kg pet, food 460 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "19 kg pet, food 470 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "19.5 kg pet, food 470 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "20 kg pet, food 430 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "20 kg pet, food 490 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "20.5 kg pet, food 430 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "20.5 kg pet, food 500 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "21 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "21 kg pet, food 480 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "21.5 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "21.5 kg pet, food 460 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "21.5 kg pet, food 490 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "22.5 kg pet, food 450 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "22.5 kg pet, food 480 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "23.5 kg pet, food 470 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "23.5 kg pet, food 500 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "24 kg pet, food 500 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "24 kg pet, food 510 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "24.5 kg pet, food 510 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "25 kg pet, food 530 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "25.5 kg pet, food 540 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "26 kg pet, food 520 kcal/100g")
+}
+
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "26.5 kg pet, food 530 kcal/100g")
+}
