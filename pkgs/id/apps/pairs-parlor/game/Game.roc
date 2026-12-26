@@ -727,3 +727,51 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect !Str.contains(view(init(0)), "AD  ")
+expect Str.contains(view(play(init(0), "x")), "AD  ")
+expect {
+    hinted = update(init(0), 1, "hint")
+    Str.contains(view(hinted), "row 3, column 2") and !Str.contains(view(hinted), "AD  ")
+}
+expect snapshot(play(init(0), "x")) == "P2AAMxAM"
+expect {
+    r = restore("P2AAMxAM")
+    p = play(init(0), "x")
+    r.pos == p.pos and r.choice == p.choice and r.journal == p.journal
+}
+expect {
+    r = restore("P2AAMxAM")
+    p = play(init(0), "x")
+    r.msg == p.msg and r.msg_arg == p.msg_arg and r.turn == p.turn and r.player == p.player
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.phase == "teal"
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.rose == 0 and lost.teal == 6
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 11
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    grade_label(lost) == "F" and score_points(lost) == 0
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.level == 1
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.seed == 1
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.attempt == 1
+}
