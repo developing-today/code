@@ -774,7 +774,7 @@ play = |m, keys| Tape.play(m, keys, tape_key)
 
 ## A dot on the tape is a manual tick.
 tape_key : Model, Str -> Model
-tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
+tape_key = |m, key| if key == "." { update(m, 1, "wait") } else { update(m, 1, key) }
 
 # The header holds the seed and the difficulty; the tape holds every
 # input that mattered, refused ones as uppercase markers, so restore
@@ -860,7 +860,7 @@ expect {
 expect update(play(init(0), route_zero), 1, "[reset]") == init(0) and (update(play(init(0), route_zero), 1, "[build]")).phase == "won" and Str.contains((update(play(init(0), route_zero), 1, "[build]")).msg, "run is over") and restore(snapshot(update(play(init(0), route_zero), 1, "[build]"))) == update(play(init(0), route_zero), 1, "[build]")
 expect init(93) == init(3) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect play(init(0), "....").beats == 0 and play(init(0), "....").path == "WWWW" and play(init(0), "uq").path == "UQ" and !(play(init(0), "uq").started) and restore(snapshot(play(init(0), "uq"))) == play(init(0), "uq")
-expect restore("${snapshot(play(init(0), "x."))}q") == init(0)
+expect restore("${snapshot(play(init(0), "x."))}z") == init(0)
 expect restore("LR1104") == init(0) and restore("LR1002") == init(0) and restore("LR1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1379") and Str.contains(records(play(init(0), route_zero)), "\"grade\":\"S\"")
 # Selection wraps, the pick follows the living, and a hopeless run ends
