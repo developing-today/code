@@ -262,6 +262,7 @@ pub fn sign_list(key: &SigningKey, version: &ListVersion) -> String {
     hex_encode(&key.sign(&canonical_list_bytes(version)).to_bytes())
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, ListStoreError> {
     let malformed = || ListStoreError::MalformedSignature {
         id: id.to_owned(),
@@ -333,6 +334,7 @@ impl ListVersionStore {
     /// [`canonical_list_bytes`], then the entry-count delta
     /// against the previous version is recorded. A refusal
     /// leaves the version staged.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn validate(
         &mut self,
         id: &str,
