@@ -1085,7 +1085,7 @@ expect {
 expect {
     m0 = deal({ ..init(7), hand_no: 2 })
     m1 = run(m0, ["as p1", "bid 1"])
-    m2 = run(m0, ["as p4", "bid 4"])
+    m2 = bid_turn(m0, "4")
     m3 = run(m0, ["as spectator", "bid 1"])
     m4 = run(m0, ["as p4", "bid 2", "as p1", "bid 0", "as p2", "bid 1", "as p3", "bid 3"])
     m1.last_msg == "ERROR: not_your_turn p4"
