@@ -26,8 +26,9 @@ use proptest::prelude::*;
 
 fn registered_cap_name() -> impl Strategy<Value = CapName> {
     let caps: Vec<CapName> = PROVIDER_REGISTRY
-        .iter()
-        .filter_map(|m| CapName::parse(m.name).ok())
+        .ordered_names()
+        .into_iter()
+        .filter_map(|name| CapName::parse(name).ok())
         .collect();
     prop::sample::select(caps)
 }
