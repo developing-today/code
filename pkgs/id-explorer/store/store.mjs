@@ -495,6 +495,36 @@ function isNonAppListing(x) {
   if (!x || typeof x !== "object") return true;
   return listingTaxonomyTokens(x).some(t => NON_APP_LISTING_KINDS.has(t));
 }
+function isOfficialIdListing(x) {
+  return Boolean(x && typeof x === "object" && x.namespace === "id");
+}
+function isOfficialPlatformListing(x) {
+  return isOfficialIdListing(x) && isPlatformCategoryListing(x);
+}
+function isOfficialCartridgeMachineListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    isCartridgeMachineCategoryListing(x)
+  );
+}
+function isOfficialFixtureSubsetListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    !isCartridgeMachineCategoryListing(x) &&
+    listingTaxonomyTokens(x).some(t => FIXTURE_LISTING_KINDS.has(t))
+  );
+}
+function matchesBrowseTab(tab, x, isSaved = false, isFeatured = false) {
+  if (!x || typeof x !== "object") return false;
+  if (tab === "all") return true;
+  if (tab === "featured") return Boolean(isFeatured);
+  if (tab === "platform") return isOfficialPlatformListing(x);
+  if (tab === "machine") return isOfficialCartridgeMachineListing(x);
+  if (tab === "saved") return Boolean(isSaved);
+  return false;
+}
 function isRawGameListing(x, isRacing) {
   if (!x || typeof x !== "object") return false;
   if (x.namespace !== "id") return false;
@@ -783,8 +813,8 @@ const availability = [
   ["Touch games","@touch",touchGame],
   ["Browser apps","@browser",x=>x?.namespace==="id" && x.launch && !isNonAppListing(x)],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
-  ["Platform previews","@example",x=>x?.namespace==="id" && isPlatformCategoryListing(x)],
-  ["Cartridge machines","@machine",x=>x?.namespace==="id" && isCartridgeMachineCategoryListing(x)],
+  ["Platform previews","@example",x=>isOfficialPlatformListing(x)],
+  ["Cartridge machines","@machine",x=>isOfficialCartridgeMachineListing(x)],
   ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x?.launch],
 ];
@@ -1242,7 +1272,11 @@ function directoryAddress() {
 const copies = new Set(), activity = new Set();
 const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
 const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
-const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : x.kind==="cartridge-machine" ? "Open preview" : x.kind==="fixture-subset" ? "Preview" : isGame(x) ? "Play" : "Open";
+const openLabel = x=>resumable(x) ? "Resume" :
+  isOfficialPlatformListing(x) ? "Preview" :
+  isOfficialCartridgeMachineListing(x) ? "Open preview" :
+  isOfficialFixtureSubsetListing(x) ? "Preview" :
+  isGame(x) ? "Play" : "Open";
 function scanCopies() {
   copies.clear();
   activity.clear();
@@ -3016,8 +3050,7 @@ function browse(prefer = app.snapshot()) {
   const sort = $("#catalog-sort")?.value || "recommended";
   const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
-    (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
+    matchesBrowseTab(tab, x, onShelf(x), featuredListing(x)) &&
     available(x) &&
     matchesMood(x, activeMood) &&
     matchesGenreFilter(x, activeGenre) &&
@@ -3043,9 +3076,9 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
-      x.kind === "platform" ? "Browser platform" :
-      x.kind === "cartridge-machine" ? "Cartridge machine" :
-      x.kind === "fixture-subset" ? "Fixture preview" : category(x);
+      isOfficialPlatformListing(x) ? "Browser platform" :
+      isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
+      isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
     const titleRow = el("strong",x.title);
     const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
     if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
@@ -3201,9 +3234,9 @@ function launchGuide(x) {
   const board = builtIn && boardGames.has(x.id);
   const pad = builtIn && (game || commandPad(x.id));
   const offline = offlineFile(x);
-  const presenter = builtIn && x.kind==="platform";
-  const cartridgeMachine = builtIn && x.kind==="cartridge-machine";
-  const fixturePreview = builtIn && x.kind==="fixture-subset";
+  const presenter = isOfficialPlatformListing(x);
+  const cartridgeMachine = isOfficialCartridgeMachineListing(x);
+  const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
   const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
@@ -3563,12 +3596,12 @@ function show() {
       list.append(el("span",label));
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
-      x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
+      isOfficialPlatformListing(x) ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
     info.append(el("p",caption),list);
   } else if (x.namespace==="id" && x.machineTarget) {
     const list = el("div",null,"tags runtimes");
     list.append(el("span",x.machineTarget));
-    const caption = x.kind==="cartridge-machine" ? "Cartridge machine target" : "Fixture preview target";
+    const caption = isOfficialCartridgeMachineListing(x) ? "Cartridge machine target" : "Fixture preview target";
     info.append(el("p",caption),list);
   }
   const reqList = asArray(x.required).filter(k => typeof k === "string");
@@ -3577,9 +3610,9 @@ function show() {
     ["Required",reqList.join(", ") || "None listed"],["Optional",optList.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ];
-  if (x.namespace==="id" && (x.kind==="cartridge-machine" || x.kind==="fixture-subset")) {
+  if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
     compatRows.unshift(
-      ["Classification",x.kind==="cartridge-machine" ? "Cartridge machine runtime" : "Fixture / SDK preview"],
+      ["Classification",isOfficialCartridgeMachineListing(x) ? "Cartridge machine runtime" : "Fixture / SDK preview"],
       ["ID/Roc app platform","No (requires #21467 conformance)"],
     );
     if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
@@ -3595,7 +3628,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded && !(x.namespace==="id" && (x.kind==="platform" || x.kind==="cartridge-machine" || x.kind==="fixture-subset"))) body.append(el("p",x.degraded));
+  if (x.degraded && !(isOfficialPlatformListing(x) || isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x))) body.append(el("p",x.degraded));
   info.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],

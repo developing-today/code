@@ -20,26 +20,66 @@ function compareLex(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function asTrimmedString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function asSafeText(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function firstNonEmptyString(list) {
+  if (!Array.isArray(list)) return "";
+  for (const item of list) {
+    const s = asTrimmedString(item);
+    if (s) return s;
+  }
+  return "";
+}
+
 function normalizeText(value) {
-  if (value === null || value === undefined) return "";
-  return String(value).normalize("NFC").toLowerCase().trim();
+  if (typeof value === "string") return value.normalize("NFC").toLowerCase().trim();
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value).normalize("NFC").toLowerCase().trim();
+  }
+  return "";
+}
+
+function singularizeLabel(norm) {
+  if (!norm) return "";
+  if (norm.length >= 4 && norm.endsWith("ies")) {
+    return norm.slice(0, -3) + "y";
+  }
+  if (norm.length >= 4 && /(?:ch|sh|x|z)es$/.test(norm)) {
+    return norm.slice(0, -2);
+  }
+  if (norm.length >= 4 && norm.endsWith("s") && !norm.endsWith("ss")) {
+    return norm.slice(0, -1);
+  }
+  return norm;
+}
+
+function isDuplicateCategoryGenre(cat, genre) {
+  const normCat = normalizeText(cat);
+  const normGenre = normalizeText(genre);
+  if (!normCat || !normGenre) return false;
+  if (normCat === normGenre) return true;
+  return singularizeLabel(normCat) === singularizeLabel(normGenre);
 }
 
 function asStringList(value) {
   if (Array.isArray(value)) {
     const out = [];
     for (const item of value) {
-      if (item === null || item === undefined) continue;
-      const s = String(item).trim();
+      const s = asTrimmedString(item);
       if (s) out.push(s);
     }
     return out;
   }
-  if (typeof value === "string") {
-    const s = value.trim();
-    return s ? [s] : [];
-  }
-  return [];
+  const s = asTrimmedString(value);
+  return s ? [s] : [];
 }
 
 function resolveKeywords(listing, ctx) {
@@ -81,13 +121,10 @@ function resolveSessionRows(listing, ctx) {
 
 function resolveCategoryLabel(listing, ctx) {
   if (typeof ctx?.category === "function") {
-    const c = ctx.category(listing);
-    if (typeof c === "string" && c.trim()) return c.trim();
+    const c = asTrimmedString(ctx.category(listing));
+    if (c) return c;
   }
-  if (typeof listing?.category === "string" && listing.category.trim()) {
-    return listing.category.trim();
-  }
-  return "";
+  return asTrimmedString(listing?.category);
 }
 
 function isSafeIconPath(path) {
@@ -200,14 +237,15 @@ export function findPrefixTerms(sortedTerms, prefix, maxExpansions = MAX_PREFIX_
 }
 
 function extractListingFields(listing, ctx = {}) {
-  const id = String(listing?.id ?? "");
-  const title = String(listing?.title ?? "");
-  const name = String(listing?.name ?? "");
-  const upstreamName = String(listing?.upstreamName ?? "");
+  const id = asSafeText(listing?.id);
+  const title = asSafeText(listing?.title);
+  const name = asSafeText(listing?.name);
+  const upstreamName = asSafeText(listing?.upstreamName);
   const listingAliases = resolveAliases(listing, ctx);
   const resolvedCategory = resolveCategoryLabel(listing, ctx);
-  const rawCategory = typeof listing?.category === "string" ? listing.category.trim() : "";
-  const primaryGenre = String(listing?.primaryGenre ?? listing?.primary_genre ?? "").trim();
+  const rawCategory = asTrimmedString(listing?.category);
+  const primaryGenre =
+    asTrimmedString(listing?.primaryGenre) || asTrimmedString(listing?.primary_genre);
   const genres = [...new Set([primaryGenre, ...asStringList(listing?.genres)].filter(Boolean))];
   const tags = asStringList(listing?.tags);
   const topics = asStringList(listing?.topics);
@@ -216,13 +254,14 @@ function extractListingFields(listing, ctx = {}) {
   const platforms = asStringList(listing?.platforms);
   const required = asStringList(listing?.required);
   const optional = asStringList(listing?.optional);
-  const playStyle = String(listing?.playStyle ?? listing?.play_style ?? "").trim();
-  const era = String(listing?.era ?? "").trim();
-  const qualityTier = String(listing?.qualityTier ?? "").trim();
-  const description = String(listing?.description ?? "");
-  const audience = String(listing?.audience ?? "");
+  const playStyle =
+    asTrimmedString(listing?.playStyle) || asTrimmedString(listing?.play_style);
+  const era = asTrimmedString(listing?.era);
+  const qualityTier = asTrimmedString(listing?.qualityTier);
+  const description = asSafeText(listing?.description);
+  const audience = asSafeText(listing?.audience);
   const extraKeywords = resolveKeywords(listing, ctx);
-  const offline = typeof ctx?.offlineFile === "function" ? String(ctx.offlineFile(listing) || "") : "";
+  const offline = typeof ctx?.offlineFile === "function" ? asSafeText(ctx.offlineFile(listing)) : "";
   const touch = typeof ctx?.touchGame === "function" ? Boolean(ctx.touchGame(listing)) : false;
   const race = typeof ctx?.racing === "function" ? Boolean(ctx.racing(listing)) : false;
   const gameHost = typeof ctx?.isGameHost === "function" ? ctx.isGameHost(listing) : null;
@@ -404,7 +443,7 @@ export function buildIndex(listings, ctx = {}) {
   };
 
   const addFacet = (kind, rawValue) => {
-    const clean = String(rawValue ?? "").trim();
+    const clean = asTrimmedString(rawValue);
     if (!clean) return;
     const key = kind === "category" ? clean : clean.toLowerCase();
     const map = facetMaps[kind];
@@ -462,6 +501,7 @@ export function buildIndex(listings, ctx = {}) {
     const entry = {
       id,
       listing,
+      resolvedCategory: fields.resolvedCategory || fields.rawCategory || "",
       normTitle: normalizeText(fields.title),
       normId: normalizeText(id),
       normName: normalizeText(fields.name),
@@ -787,6 +827,7 @@ export function search(index, query, opts = {}) {
       id,
       score,
       listing: entry.listing,
+      ...(entry.resolvedCategory ? { resolvedCategory: entry.resolvedCategory } : {}),
       exactPin: pinTiers.get(id) ?? 0,
       matchedField: detectMatchedField(entry, normQuery, fieldTerms),
     });
@@ -903,6 +944,14 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
 
   if (local.length === 0 && semantic.length === 0) return [];
 
+  const lookupEntry = (id) => {
+    if (!lookup) return null;
+    if (lookup instanceof Map) return lookup.get(id) ?? null;
+    if (lookup.byId instanceof Map) return lookup.byId.get(id) ?? null;
+    if (typeof lookup === "function") return lookup(id) ?? null;
+    return null;
+  };
+
   const lookupListing = (id) => {
     if (!lookup) return null;
     if (lookup instanceof Map) {
@@ -912,8 +961,20 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     if (lookup.byId instanceof Map) {
       return lookup.byId.get(id)?.listing ?? null;
     }
-    if (typeof lookup === "function") return lookup(id) ?? null;
+    if (typeof lookup === "function") {
+      const hit = lookup(id);
+      return hit?.listing ?? hit ?? null;
+    }
     return null;
+  };
+
+  const lookupResolvedCategory = (id) => {
+    const hit = lookupEntry(id);
+    if (!hit || typeof hit !== "object") return "";
+    return (
+      asTrimmedString(hit.resolvedCategory) ||
+      asTrimmedString(hit.listing?.resolvedCategory)
+    );
   };
 
   const merged = new Map();
@@ -928,6 +989,8 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
         id: item.id,
         score: 1 / (rrfK + rank),
         listing: item.listing ?? lookupListing(item.id),
+        resolvedCategory:
+          asTrimmedString(item.resolvedCategory) || lookupResolvedCategory(item.id),
         exactPin: item.exactPin ?? 0,
         matchedField: item.matchedField,
         localRank: rank,
@@ -950,16 +1013,24 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
       }
       return item.listing ?? null;
     };
+    const resolveSemanticCategory = () =>
+      lookup ? lookupResolvedCategory(item.id) : asTrimmedString(item.resolvedCategory);
     const prev = merged.get(item.id);
     if (prev) {
       prev.score += contrib;
       if (rank < prev.semanticRank) prev.semanticRank = rank;
       if (!prev.listing) prev.listing = resolveSemanticListing();
+      if (!prev.resolvedCategory) {
+        prev.resolvedCategory = resolveSemanticCategory();
+      }
     } else {
       merged.set(item.id, {
         id: item.id,
         score: contrib,
         listing: resolveSemanticListing(),
+        // Trust boundary: authoritative local/lookup resolvedCategory always takes
+        // precedence over an untrusted semantic hit's resolvedCategory.
+        resolvedCategory: resolveSemanticCategory(),
         exactPin: 0,
         matchedField: "semantic",
         localRank: Infinity,
@@ -979,10 +1050,11 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     return compareLex(a.id, b.id);
   });
 
-  return out.map(({ id, score, listing, exactPin, matchedField }) => ({
+  return out.map(({ id, score, listing, resolvedCategory, exactPin, matchedField }) => ({
     id,
     score,
     listing,
+    ...(resolvedCategory ? { resolvedCategory } : {}),
     ...(exactPin ? { exactPin } : {}),
     ...(matchedField ? { matchedField } : {}),
   }));
@@ -1229,6 +1301,12 @@ export function createSearchCombobox({
       for (const hit of validApps) {
         const listing = hit.listing;
         const opt = makeEl("div", null, "search-option search-option-app");
+        const safeTitle =
+          typeof listing.title === "string"
+            ? listing.title
+            : typeof listing.title === "number" && Number.isFinite(listing.title)
+              ? String(listing.title)
+              : "";
         if (isSafeIconPath(listing.cabinetIcon)) {
           const icon = makeEl("img", null, "search-option-icon");
           icon.src = listing.cabinetIcon;
@@ -1237,18 +1315,26 @@ export function createSearchCombobox({
           icon.height = 24;
           opt.append(icon);
         } else {
-          const badge = makeEl("span", String(listing.title || "?").slice(0, 1).toUpperCase(), "search-option-monogram");
+          const monoChar = (safeTitle || "?").slice(0, 1).toUpperCase();
+          const badge = makeEl("span", monoChar, "search-option-monogram");
           badge.setAttribute("aria-hidden", "true");
           opt.append(badge);
         }
         const textWrap = makeEl("span", null, "search-option-text");
-        const titleEl = makeEl("strong", String(listing.title ?? ""), "search-option-title");
+        const titleEl = makeEl("strong", safeTitle, "search-option-title");
         const metaParts = [];
-        if (typeof listing.category === "string" && listing.category) metaParts.push(displayFacetLabel("category", listing.category));
+        const resolvedCat =
+          asTrimmedString(hit.resolvedCategory) || asTrimmedString(listing.category);
+        const catLabel = resolvedCat ? displayFacetLabel("category", resolvedCat) : "";
+        if (catLabel) metaParts.push(catLabel);
         const primaryGenre =
-          (typeof listing.primaryGenre === "string" && listing.primaryGenre) ||
-          (Array.isArray(listing.genres) && typeof listing.genres[0] === "string" ? listing.genres[0] : "");
-        if (primaryGenre) metaParts.push(displayFacetLabel("genre", primaryGenre));
+          asTrimmedString(listing.primaryGenre) ||
+          asTrimmedString(listing.primary_genre) ||
+          firstNonEmptyString(listing.genres);
+        const genreLabel = primaryGenre ? displayFacetLabel("genre", primaryGenre) : "";
+        if (genreLabel && !isDuplicateCategoryGenre(catLabel, genreLabel)) {
+          metaParts.push(genreLabel);
+        }
         const metaEl = makeEl("small", metaParts.join(" · "), "search-option-meta");
         textWrap.append(titleEl, metaEl);
         opt.append(textWrap);
