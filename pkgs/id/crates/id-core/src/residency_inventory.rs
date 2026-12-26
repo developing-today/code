@@ -37,7 +37,9 @@ use crate::residency::{
     evaluate,
 };
 
-/// A class of deployment resource that can retain or process content. Every class maps
+/// A class of deployment resource that can retain or process content.
+///
+/// Every class maps
 /// to exactly one residency plane; classes are the unit of the inventory's completeness
 /// rule (a class is recorded, declared absent, or unsupported).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -97,6 +99,8 @@ pub struct ResourceRecord {
     pub kind: ResourceKind,
 }
 
+/// The deployment configuration for residency admission.
+///
 /// The deployment configuration for residency admission: the resource records, the
 /// evidence bound to each resource, and the resource classes the operator explicitly
 /// declares do not exist in this deployment.
@@ -294,7 +298,9 @@ pub fn admit_world_restore(
     admit_world(inventory, scope, now, verifier)
 }
 
-/// Admit submitting managed work to an execution host. A storage pin alone is
+/// Admit submitting managed work to an execution host.
+///
+/// A storage pin alone is
 /// insufficient (design §2): the host itself must be a recorded execution host with
 /// current, trusted processing evidence, and the journal the work will be recorded in
 /// must admit on the storage plane. A host the deployment does not record is

@@ -1,3 +1,5 @@
+//! Addressable live streams.
+//!
 //! Addressable live streams: the signed stream descriptor, chained
 //! signed chunk records and the finite lifecycle state machine (slice
 //! A9123-stream-records, issue #10246; parent #9123; design

@@ -20,7 +20,7 @@ From `app.toml`:
 - **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
 - **WASM bundle:** `wasm_bundle = "web/hitori-web.wasm"`
-- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:663`)
 
 ## Deals
 
@@ -89,7 +89,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
 ```
 
-All game rules and 33 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+All game rules and 33 inline `expect` tests live in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
+
+- All three `build.sh` scripts reject extra arguments (`if [[ $# -ne 0 ]]`, exiting with status `2`).
+- `program/build.sh` builds `program/hitori.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/hitori-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hitori hitori-web.wasm`.
+- `stdio/build.sh` builds `stdio/hitori-stdio` (`--target=x64musl`).
 
 Lane RQ: live score, `undo`, `hint`, `next`, `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell.
 

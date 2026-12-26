@@ -38,7 +38,9 @@ use iroh_blobs::Hash;
 use serde::{Deserialize, Serialize};
 
 /// How many hashes a single announcement carries before it is marked
-/// truncated. Worlds smaller than this announce everything; larger ones
+/// truncated.
+///
+/// Worlds smaller than this announce everything; larger ones
 /// announce a prefix and rely on the rendezvous (public server) query for
 /// the rest. 256 keeps a postcard frame well under a typical gossip
 /// message size while covering the common small-world case.
@@ -391,7 +393,9 @@ pub fn announce(
     HolderAnnouncement::new(node_id, world, held, now_secs())
 }
 
-/// Whether a world should be announced publicly. Membership-gated (private)
+/// Whether a world should be announced publicly.
+///
+/// Membership-gated (private)
 /// worlds must never be announced on the shared plane; only worlds the caller
 /// has classified as public are eligible. The caller is responsible for that
 /// classification — this helper just documents the contract.

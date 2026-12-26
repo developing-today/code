@@ -1,4 +1,5 @@
 //! Conservative first-slice display policy for a wearable checklist shortcut.
+//!
 //! The adapter owns per-seat pin storage, lock/pairing signals, and invoking the
 //! phone's real reader authorization check. Nothing here resolves an ID URI.
 
@@ -81,7 +82,9 @@ pub const fn wearable_checklist(
 }
 
 /// Match a watch tap against the phone's current local pin, then query current
-/// reader authority for the selected target. The returned target is suitable
+/// reader authority for the selected target.
+///
+/// The returned target is suitable
 /// only for the immediate open; the lookup key is never its authorization.
 ///
 /// The adapter supplies the current pairing and reader state, current time,

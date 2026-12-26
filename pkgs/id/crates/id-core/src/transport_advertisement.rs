@@ -76,7 +76,9 @@ pub struct TransportEntry {
     pub broker: Option<String>,
 }
 
-/// The unsigned advertisement (v1). `subject` is the server's ID
+/// The unsigned advertisement (v1).
+///
+/// `subject` is the server's ID
 /// identity fingerprint: the lower-case hex of its Ed25519 identity
 /// public key — the same key a paired client already pins; no new
 /// key type is introduced (record Decision 1).
@@ -276,6 +278,8 @@ pub struct Selection<'a> {
     pub degraded: bool,
 }
 
+/// Freshest valid advertisement wins (record Decisions 1+3).
+///
 /// Freshest valid wins (record Decisions 1+3): among the ads that
 /// verify against `pinned_subject`, a fresh ad always beats an
 /// expired one; within each class the highest `sequence` wins and
@@ -317,7 +321,9 @@ pub fn select_freshest<'a>(
 
 /// Durable per-subject sequence counter (invariant 8): persists
 /// the last issued sequence beside the identity key so a restart
-/// never reissues a lower sequence. The file holds the last issued
+/// never reissues a lower sequence.
+///
+/// The file holds the last issued
 /// sequence as bare decimal digits; writes are atomic
 /// (write-temp-then-rename in the same directory).
 #[derive(Debug, Clone)]
@@ -360,7 +366,9 @@ pub const RECOMMENDED_TTL_SECONDS: u64 = 60 * 60;
 /// Server-side minter (#8214 slice 4): owns the subject identity
 /// key and the durable SequenceFile beside it, and produces the
 /// one current signed advertisement the server publishes (Decision
-/// 1). Minting follows Decision 3: a new ad (sequence + 1) is
+/// 1).
+///
+/// Minting follows Decision 3: a new ad (sequence + 1) is
 /// minted on any transport change and at least once per TTL;
 /// between those events the current ad's bytes are stable, so
 /// every substrate (the .well-known handler, a broker mirror, the
@@ -721,7 +729,9 @@ impl AdCache {
 }
 
 /// A source of signed advertisements: the `.well-known` HTTPS
-/// endpoint, the Workers rendezvous, or a broker mirror. Substrates
+/// endpoint, the Workers rendezvous, or a broker mirror.
+///
+/// Substrates
 /// are untrusted (Decision 1): an implementation may return forged,
 /// stale, or no data, and resolution stays correct. The HTTPS
 /// implementations live with the client's HTTP stack; this trait
@@ -733,6 +743,8 @@ pub trait Substrate {
     fn fetch(&self, subject: &str) -> Option<SignedAdvertisement>;
 }
 
+/// Resolve a subject's advertisement (record Decision 2).
+///
 /// Resolve a subject's advertisement (record Decision 2): consult
 /// the cache first, then every substrate, and let the signed
 /// object decide — freshest valid wins across all sources, with
@@ -981,7 +993,9 @@ mod minter_tests {
 // pinned subject is what makes a hostile substrate fail closed.
 
 /// An injected HTTPS GET: returns the response body for `url`, or
-/// `None` when the fetch fails or the substrate has nothing. This
+/// `None` when the fetch fails or the substrate has nothing.
+///
+/// This
 /// is the seam the caller's HTTP stack binds to; implementations
 /// must use plain HTTPS (Decision 2, invariant 5).
 pub trait FetchBytes {
@@ -1012,7 +1026,9 @@ pub fn well_known_url(host: &str, subject: &str) -> String {
 }
 
 /// `H(subject)` for the Workers rendezvous (Decision 2.3): the
-/// lowercase hex SHA-256 of the subject fingerprint string. The
+/// lowercase hex SHA-256 of the subject fingerprint string.
+///
+/// The
 /// rendezvous learns only this hash, never the named subject
 /// (record privacy note, Decision 3). The Workers component must
 /// key its stored blobs by this same value.
@@ -1058,7 +1074,9 @@ impl<F: FetchBytes> Substrate for WellKnownSubstrate<F> {
 }
 
 /// The hosted-mirror substrate (Decision 2.3): fetch the subject's
-/// signed ad from the Workers rendezvous by `H(subject)`. The
+/// signed ad from the Workers rendezvous by `H(subject)`.
+///
+/// The
 /// rendezvous stores opaque signed blobs only; it holds no keys
 /// and cannot mint or alter ads.
 #[derive(Debug)]
@@ -1084,7 +1102,9 @@ impl<F: FetchBytes> Substrate for RendezvousSubstrate<F> {
 }
 
 /// Bootstrap hints learned from DNS `_id.<host>` TXT records
-/// (Decision 2.4). DNS is bootstrap-only and never authoritative:
+/// (Decision 2.4).
+///
+/// DNS is bootstrap-only and never authoritative:
 /// hints name the hosts for the well-known and rendezvous
 /// substrates, and everything those substrates return is still
 /// authenticated by signature (Decision 1). A TXT record carries
@@ -1121,6 +1141,7 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
 /// Background revalidation (Decision 3): when a resolution came
 /// back degraded — an expired last-known-good in use — the caller
 /// revalidates in the background by re-walking every substrate.
+///
 /// This is that re-walk: it folds any fresher valid ad into the
 /// cache and returns the post-revalidation selection, which is
 /// non-degraded exactly when a substrate produced a fresh ad.
