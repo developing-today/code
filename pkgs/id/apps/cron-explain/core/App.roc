@@ -1665,7 +1665,7 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                     game_round = if quiz_ok { raw_round } else { 0 }
                     raw_status = json_u64(doc, "arc_status", 3)
                     raw_level = json_u64(doc, "arc_level", 8)
-                    raw_ascore = json_u64(doc, "arc_score", 2020)
+                    raw_ascore = json_u64(doc, "arc_score", 999999999)
                     arc_ok = if raw_status == 0 {
                         Bool.True
                     } else if raw_level == 0 or raw_ascore > 2020 or json_u64(doc, "arc_hints", 1) > 1 {
