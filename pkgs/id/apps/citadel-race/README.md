@@ -16,7 +16,7 @@ The pure Roc world drives the browser, program and stdio hosts. Snapshots store 
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "citadel-race"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/citadel-race"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`). In `game/Game.roc`, `wants` returns `{"v":1,"subscribe":[],"requests":[]}` and 13 inline `expect` checks verify rules and replay, including a solo win and a solo loss played to completion through `update` alone.
+`app.toml` declares `[app]` (`id = "citadel-race"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/citadel-race"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`). In `game/Game.roc`, `wants` returns `"{}"` and 13 inline `expect` checks verify rules and replay, including a solo win and a solo loss played to completion through `update` alone.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
