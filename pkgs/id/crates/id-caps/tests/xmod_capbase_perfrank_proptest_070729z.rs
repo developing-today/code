@@ -69,7 +69,7 @@ proptest! {
             "2026-12-25T07:07:29Z",
         );
         prop_assert!(baseline.key_is_current());
-        prop_assert_eq!(baseline.message_set(), initial_refs);
+        prop_assert_eq!(baseline.message_set(), initial_refs.clone());
         prop_assert_eq!(baseline.history.len(), 1);
 
         // Reconnecting with the exact same release and unchanged set => SameReleaseAndTable or Proceed(narrowed=false).
