@@ -306,7 +306,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.pin_binding(&b_other_ns),
             Err(NamespaceStackError::NamespaceMismatch { .. })
-        ));
+        ), "expected NamespaceMismatch");
         prop_assert!(manifest.is_empty());
 
         // Pinning valid binding succeeds and is idempotent.
@@ -326,13 +326,13 @@ proptest! {
         prop_assert!(matches!(
             manifest.pin_binding(&b_conflict),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected ConflictingPin");
 
         // Lookup with mismatched comparison profile fails with ProfileMismatch.
         prop_assert!(matches!(
             manifest.get(&wrong_profile_query),
             Err(NamespaceStackError::ProfileMismatch { .. })
-        ));
+        ), "expected ProfileMismatch");
     }
 
     #[test]

@@ -152,7 +152,7 @@ proptest! {
         // Canonical CBOR encode/decode round-trip preserves full state.
         let encoded = state.encode().unwrap();
         let decoded = RegistryState::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, state);
+        prop_assert_eq!(&decoded, &state);
 
         // Revoke removes both definition and lease, and survives CBOR round-trip.
         let g4 = state.revoke(&auth, &ctx, g3, &ns_id).unwrap();
