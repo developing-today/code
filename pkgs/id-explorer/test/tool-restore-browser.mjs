@@ -51,7 +51,7 @@ const assets = {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     assert.ok(path.startsWith("/try/player/") || path.startsWith("/try/community/") ||
-      path.startsWith("/try/store/") || path === "/try/runtime.mjs", req.url);
+      path.startsWith("/try/platforms/") || path.startsWith("/try/store/") || path === "/try/runtime.mjs", req.url);
     const file = root + (path.endsWith("/") ? path + "index.html" : path);
     return new Response(await readFile(file), { headers: { "content-type": mime[file.split(".").pop()] } });
   },
