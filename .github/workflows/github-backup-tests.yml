@@ -102,7 +102,8 @@ jobs:
         run: |
           for test_file in \
             infra/github-backup/rehost/worker/test/protocol.test.mjs \
-            infra/github-backup/rehost/worker/test/version.test.mjs; do
+            infra/github-backup/rehost/worker/test/version.test.mjs \
+            infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs; do
             if [ ! -f "$test_file" ]; then
               echo "::error::rehost Worker test file missing: $test_file — the suite was not run."
               exit 1
@@ -110,7 +111,8 @@ jobs:
           done
           node --test \
             infra/github-backup/rehost/worker/test/protocol.test.mjs \
-            infra/github-backup/rehost/worker/test/version.test.mjs
+            infra/github-backup/rehost/worker/test/version.test.mjs \
+            infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs
           echo "github-backup rehost Worker tests passed."
 
       - name: Run the github-backup Worker tests (node --test)
