@@ -243,15 +243,6 @@ def classify_pull_entry(meta, *, repo, allowed_fork_owners):
             "head_repo": head_repo,
         }
     if not head_repo:
-        if is_fork is False and repo_lower and not is_private:
-            return {
-                "eligible": True,
-                "fork": False,
-                "untrusted": False,
-                "visibility": visibility,
-                "reason": "same_repo",
-                "head_repo": repo,
-            }
         return {
             "eligible": False,
             "fork": True,
@@ -644,7 +635,15 @@ def build_incremental_pack(
         if os.path.basename(pack["key"]) not in available_packs:
             return None, f"missing_previous_pack:{os.path.basename(pack['key'])}"
 
-    prev_candidates = set()
+    base_candidates = {
+        oid
+        for oid in (base_pack.get("covers_oids") or [])
+        if isinstance(oid, str) and OID_RE.fullmatch(oid)
+    }
+    if not base_candidates:
+        return None, "missing_base_pack_covers_oids"
+
+    prev_candidates = set(base_candidates)
     if isinstance(previous_doc.get("head"), str):
         prev_candidates.add(previous_doc["head"])
     for ref in previous_doc.get("refs") or []:
@@ -659,14 +658,43 @@ def build_incremental_pack(
                 prev_candidates.add(oid)
 
     try:
-        shared_oids = _existing_oids_in_mirror(mirror, sorted(prev_candidates))
-        if not shared_oids:
+        prev_shared_oids = _existing_oids_in_mirror(mirror, sorted(prev_candidates))
+        if prev_shared_oids:
+            reuse_input = (
+                "\n".join(current_revs)
+                + "\n"
+                + "\n".join(f"^{oid}" for oid in prev_shared_oids)
+                + "\n"
+            )
+            reuse_listing = _git(
+                mirror, "rev-list", "--objects", "--stdin", input_text=reuse_input
+            )
+            if not any(line.strip() for line in reuse_listing.splitlines()):
+                # Ref-only update (e.g. deletion or branch alias to existing commit):
+                # reuse previous pack chain without increasing chain length.
+                return {
+                    "reused": True,
+                    "packs": [dict(p) for p in prev_packs],
+                    "new_pack": None,
+                    "pack_path": None,
+                    "delta_chain_length": len(prev_deltas),
+                }, None
+
+        # Multi-hop delta-pack invariant: build every delta cumulatively against
+        # `base_pack["covers_oids"]` ONLY (never mixing intermediate Gen N-2 OIDs).
+        # Then `base_oids` is ALWAYS the exact conjunctive prerequisite set required
+        # by `delta.pack`, and every tip in `covers_oids` is complete given
+        # `objects(base_oids) ∪ objects(delta.pack)`.
+        base_shared_oids = _existing_oids_in_mirror(mirror, sorted(base_candidates))
+        if len(base_shared_oids) != len(base_candidates):
+            return None, "base_oid_missing_in_mirror"
+        if not base_shared_oids:
             return None, "no_shared_base_oids"
 
         rev_input = (
             "\n".join(current_revs)
             + "\n"
-            + "\n".join(f"^{oid}" for oid in shared_oids)
+            + "\n".join(f"^{oid}" for oid in base_shared_oids)
             + "\n"
         )
         obj_listing = _git(
@@ -683,8 +711,7 @@ def build_incremental_pack(
                 obj_ids.append(oid)
 
         if not obj_ids:
-            # Ref-only update (e.g. deletion or branch alias to existing commit):
-            # reuse previous pack chain without increasing chain length.
+            # All current objects are already contained in the base pack.
             return {
                 "reused": True,
                 "packs": [dict(p) for p in prev_packs],
@@ -725,7 +752,7 @@ def build_incremental_pack(
             "bytes": delta_bytes,
             "sha256": delta_sha256,
             "kind": "delta",
-            "base_oids": shared_oids,
+            "base_oids": base_shared_oids,
             "covers_oids": sorted(current_tip_oids),
         }
         return {
@@ -776,8 +803,28 @@ def _upload_and_verify_bytes(bucket, key, local_path, staging, label):
             os.unlink(readback)
 
 
+_MISSING_PREFIX_MARKERS = (
+    "directory not found",
+    "object not found",
+    "not found",
+    "no such file or directory",
+    "nosuchkey",
+)
+
+
+def _lsf_optional(bucket, key_prefix):
+    """Run rclone lsf, returning '' when the prefix does not exist yet."""
+    try:
+        return _run(["rclone", "lsf", _remote(bucket, key_prefix)])
+    except RuntimeError as exc:
+        lower = str(exc).lower()
+        if any(marker in lower for marker in _MISSING_PREFIX_MARKERS):
+            return ""
+        raise
+
+
 def _list_packs(bucket, prefix):
-    listing = _run(["rclone", "lsf", _remote(bucket, f"{prefix}/packs/")])
+    listing = _lsf_optional(bucket, f"{prefix}/packs/")
     return {name.strip() for name in listing.splitlines() if name.strip()}
 
 
@@ -1011,8 +1058,8 @@ def publish_repo(
             json.dump(manifest_doc, fh, indent=2, sort_keys=True)
             fh.write("\n")
         manifest_key = f"{prefix}/generations/{generation_id}/manifest.json"
-        existing_manifest = _run(
-            ["rclone", "lsf", _remote(bucket, f"{prefix}/generations/{generation_id}/")]
+        existing_manifest = _lsf_optional(
+            bucket, f"{prefix}/generations/{generation_id}/"
         )
         if "manifest.json" in existing_manifest.splitlines():
             raise RuntimeError(
@@ -1160,6 +1207,13 @@ def _parser():
 
 
 def _validate_args(args):
+    parts = args.repo.split("/")
+    if len(parts) != 2 or not all(
+        bundle_cold.REPO_PART.fullmatch(part) for part in parts
+    ):
+        raise ValueError("--repo must be OWNER/REPO using safe path components")
+    if not BUCKET_PART.fullmatch(args.bucket):
+        raise ValueError("--bucket must be a safe R2 bucket name")
     if args.max_delta_chain < 0:
         raise ValueError("--max-delta-chain must be >= 0")
     if not (0.0 < args.max_delta_ratio <= 1.0):

@@ -118,6 +118,18 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         self.assertIn("--incremental", self.text)
         self.assertIn("--include-pull-refs", self.text)
 
+    def test_incremental_default_false_and_pr_pagination_follows_link_next(self):
+        # Oracle: incremental defaults to false until M3 conjunctive delta selection
+        # deploys live, and PR metadata fetches all open PRs via Link rel="next".
+        inc_block = re.search(
+            r"(?ms)^      incremental:\n(.*?)(?=^      include_pull_refs:)", self.text
+        )
+        self.assertIsNotNone(inc_block)
+        self.assertRegex(inc_block.group(1), r"(?m)^        default: false$")
+        self.assertIn('rel="next"', self.text)
+        self.assertIn("state=open", self.text)
+        self.assertIn("state=closed", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

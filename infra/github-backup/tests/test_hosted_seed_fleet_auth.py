@@ -181,6 +181,21 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
                 self.assertFalse(os.path.exists(root))
                 git_mock.assert_not_called()
 
+    def test_non_numeric_git_config_count_raises_instead_of_overwriting(self):
+        # Oracle: invalid GIT_CONFIG_COUNT fails loudly rather than resetting to 0
+        # and clobbering GIT_CONFIG_KEY_0.
+        for bad in ("abc", "-1", "1.5", " 1"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    hosted_seed_fleet._build_git_auth_env(
+                        {
+                            "GITHUB_SOURCE_TOKEN": "tok",
+                            "GIT_CONFIG_COUNT": bad,
+                            "GIT_CONFIG_KEY_0": "existing.key",
+                            "GIT_CONFIG_VALUE_0": "existing.val",
+                        }
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

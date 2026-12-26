@@ -59,10 +59,12 @@ def _build_git_auth_env(base_env, token_env=None):
     raw = f"x-access-token:{token}".encode("utf-8")
     b64 = base64.b64encode(raw).decode("ascii")
     raw_count = env.get("GIT_CONFIG_COUNT", "0")
-    try:
-        idx = int(raw_count) if raw_count else 0
-    except ValueError:
+    if raw_count == "":
         idx = 0
+    elif re.fullmatch(r"[0-9]+", raw_count):
+        idx = int(raw_count)
+    else:
+        raise ValueError(f"invalid GIT_CONFIG_COUNT: {raw_count!r}")
     env[f"GIT_CONFIG_KEY_{idx}"] = "http.https://github.com/.extraheader"
     env[f"GIT_CONFIG_VALUE_{idx}"] = f"AUTHORIZATION: basic {b64}"
     env["GIT_CONFIG_COUNT"] = str(idx + 1)
