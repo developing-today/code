@@ -182,7 +182,29 @@ proptest! {
             clearance,
             origin,
         };
-        prop_assert_eq!(policy.authority_generation(), generation);
+        // Current contract (query_policy.rs `authority_generation`): the
+        // classified policy's generation is a SHA-256 fingerprint of the
+        // wrapped authority generation, clearance, origin, and the
+        // classification catalogue — a reclassification must advance it —
+        // not the wrapped generation verbatim.
+        let same_policy = ClassifiedGraphPolicy {
+            authority: &auth,
+            classifications: &classifications,
+            clearance,
+            origin,
+        };
+        prop_assert_eq!(policy.authority_generation(), same_policy.authority_generation());
+        let bumped_auth = ConstAuthority {
+            allow: authority_allow,
+            generation: generation.wrapping_add(1),
+        };
+        let bumped_policy = ClassifiedGraphPolicy {
+            authority: &bumped_auth,
+            classifications: &classifications,
+            clearance,
+            origin,
+        };
+        prop_assert_ne!(policy.authority_generation(), bumped_policy.authority_generation());
         prop_assert_eq!(policy.may_read(&g), authority_allow && expected_class_ok);
     }
 }
