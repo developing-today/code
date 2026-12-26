@@ -701,4 +701,79 @@ describe("Epic #32234 M1 remediation regression suite", () => {
     expect(computeBackoffSeconds(1, 60, 15)).toBe(15);
     expect(computeBackoffSeconds(3, 60, 15)).toBe(15);
   });
+
+  it("oracle: parseRetryAfterMs accepts only unsigned integer seconds or strict RFC 9110 HTTP-dates", () => {
+    const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+    for (const bad of [".5", "1.", "1 2", "2026-12-26T12:01:00Z", "1e5", "0x10", "123abc", "1_0", "  ", ""]) {
+      expect(parseRetryAfterMs(bad, now), JSON.stringify(bad)).toBeNull();
+    }
+    expect(computeRateLimitWaitMs(429, new Headers({ "retry-after": ".5" }), now, 120_000)).toBe(60_000);
+    expect(computeRateLimitWaitMs(429, new Headers({ "retry-after": "1." }), now, 120_000)).toBe(60_000);
+    expect(computeRateLimitWaitMs(429, new Headers({ "retry-after": "1 2" }), now, 120_000)).toBe(60_000);
+    // Strict RFC 9110 IMF-fixdate, RFC 850, and asctime formats
+    expect(parseRetryAfterMs("Sat, 26 Dec 2026 12:01:30 GMT", now)).toBe(90_000);
+    expect(parseRetryAfterMs("Saturday, 26-Dec-26 12:01:30 GMT", now)).toBe(90_000);
+    expect(parseRetryAfterMs("Sat Dec 26 12:01:30 2026", now)).toBe(90_000);
+    expect(parseRetryAfterMs("Sat Dec  5 12:00:00 2026", Date.UTC(2026, 11, 5, 11, 59, 0))).toBe(60_000);
+  });
+
+  it("oracle: enqueueRehostSyncStmt collapses dirty_refs_json containing non-string elements to [\"*\"]", () => {
+    const stmt = enqueueRehostSyncStmt({
+      repo: "developing-today/code",
+      dirtyRefs: ["refs/heads/main"],
+      sourceProvenance: "webhook:push",
+    });
+    expect(stmt.sql).toContain("SELECT 1 FROM json_each(github_rehost_sync_queue.dirty_refs_json)");
+    expect(stmt.sql).toContain("WHERE type != 'text'");
+  });
+
+  it("oracle: refUpsertStmt and claimDelivery recover from malformed existing timestamps", async () => {
+    const refStmt = refUpsertStmt({
+      repo: "developing-today/code",
+      refName: "refs/heads/main",
+      oid: "aaa",
+      kind: "head",
+      deleted: false,
+      lastEventAt: "2026-12-26T12:00:00.000Z",
+      lastDeliveryId: "d-mal",
+      sourceProvenance: "webhook:push",
+    });
+    expect(refStmt.sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_refs.last_event_at) IS NULL");
+    expect(refStmt.sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_event_at) IS NOT NULL");
+
+    const delStmt = insertDeliveryProcessingStmt({
+      deliveryId: "mal-ts-1",
+      event: "push",
+      repo: "developing-today/code",
+      action: null,
+      receivedAt: "2026-12-26T12:10:00.000Z",
+      payloadHash: "h2",
+    });
+    expect(delStmt.sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', github_webhook_deliveries.received_at) IS NULL");
+    expect(delStmt.sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.received_at) IS NOT NULL");
+
+    const queueMock = fetchMock.get(QUEUE);
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
+      tursoRows([
+        [
+          { type: "text", value: "processing" },
+          { type: "text", value: "bad-ts" },
+        ],
+      ]),
+    );
+    queueMock
+      .intercept({ path: "/v2/pipeline", method: "POST" })
+      .reply(200, () => tursoRows([], { affected_row_count: 1 }));
+    const workerEnv = { ...env } as unknown as Parameters<typeof claimDelivery>[0];
+    const reclaimed = await claimDelivery(workerEnv, {
+      deliveryId: "mal-ts-1",
+      event: "push",
+      repo: "developing-today/code",
+      action: null,
+      receivedAt: "2026-12-26T12:10:00.000Z",
+      payloadHash: "h2",
+    });
+    expect(reclaimed).toEqual({ duplicate: false, priorStatus: "processing" });
+  });
 });

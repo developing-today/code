@@ -178,6 +178,26 @@ describe("advanceSnapshot default_branch guard (#6945)", () => {
     ).resolves.toBe(false);
     expect(del).toHaveLength(0);
   });
+
+  it("both head and !head branches recover from malformed existing fetched_at", async () => {
+    const headCaptured: CapturedInsert[] = [];
+    vi.stubGlobal("fetch", fakeTurso({ exists: true, defBranch: "main" }, headCaptured));
+    await expect(
+      advanceSnapshot(queueEnv, "developing-today/code", SHA, "refs/heads/main", NOW, "main"),
+    ).resolves.toBe(true);
+    expect(headCaptured).toHaveLength(1);
+    expect(headCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at) IS NULL");
+    expect(headCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) IS NOT NULL");
+
+    const seedCaptured: CapturedInsert[] = [];
+    vi.stubGlobal("fetch", fakeTurso({ exists: false, defBranch: null }, seedCaptured));
+    await expect(
+      advanceSnapshot(queueEnv, "developing-today/code", SHA, "refs/heads/feature-x", NOW, "main"),
+    ).resolves.toBe(true);
+    expect(seedCaptured).toHaveLength(1);
+    expect(seedCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at) IS NULL");
+    expect(seedCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) IS NOT NULL");
+  });
 });
 
 describe("advanceSnapshot property: head_sha invariant (#6945, testing doctrine)", () => {

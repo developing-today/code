@@ -132,7 +132,13 @@ export function insertDeliveryProcessingStmt(rec: Omit<DeliveryRecord, "status">
           WHERE github_webhook_deliveries.status = 'failed'
              OR (
                github_webhook_deliveries.status = 'processing'
-               AND strftime('%Y-%m-%dT%H:%M:%fZ', excluded.received_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', github_webhook_deliveries.received_at, '+5 minutes')
+               AND (
+                 strftime('%Y-%m-%dT%H:%M:%fZ', excluded.received_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', github_webhook_deliveries.received_at, '+5 minutes')
+                 OR (
+                   strftime('%Y-%m-%dT%H:%M:%fZ', github_webhook_deliveries.received_at) IS NULL
+                   AND strftime('%Y-%m-%dT%H:%M:%fZ', excluded.received_at) IS NOT NULL
+                 )
+               )
              )`,
     args: [
       tArg(rec.deliveryId),
@@ -161,7 +167,8 @@ function isExpiredProcessingLease(existingReceivedAt: string | null, incomingRec
   if (!existingReceivedAt) return false;
   const existingMs = Date.parse(existingReceivedAt);
   const incomingMs = Date.parse(incomingReceivedAt);
-  if (!Number.isFinite(existingMs) || !Number.isFinite(incomingMs)) return false;
+  if (!Number.isFinite(incomingMs)) return false;
+  if (!Number.isFinite(existingMs)) return true;
   return incomingMs - existingMs >= DELIVERY_PROCESSING_LEASE_MS;
 }
 
@@ -252,7 +259,11 @@ export function refUpsertStmt(entry: MirrorRefEntry): Stmt {
             stale_after_seconds = excluded.stale_after_seconds,
             source_provenance = excluded.source_provenance,
             updated_at = excluded.updated_at
-          WHERE strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_event_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_refs.last_event_at)`,
+          WHERE strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_event_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_refs.last_event_at)
+             OR (
+               strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_refs.last_event_at) IS NULL
+               AND strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_event_at) IS NOT NULL
+             )`,
     args: [
       tArg(entry.repo),
       tArg(entry.refName),

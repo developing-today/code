@@ -164,6 +164,11 @@ export function enqueueRehostSyncStmt(input: EnqueueSyncInput): Stmt {
     WHEN NOT json_valid(github_rehost_sync_queue.dirty_refs_json)
       OR json_type(github_rehost_sync_queue.dirty_refs_json) != 'array'
       THEN '["*"]'
+    WHEN EXISTS (
+      SELECT 1 FROM json_each(github_rehost_sync_queue.dirty_refs_json)
+      WHERE type != 'text'
+    )
+      THEN '["*"]'
     WHEN github_rehost_sync_queue.dirty_refs_json LIKE '%"*"%' OR excluded.dirty_refs_json LIKE '%"*"%' THEN '["*"]'
     ELSE (
       SELECT CASE

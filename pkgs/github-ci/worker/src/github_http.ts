@@ -14,9 +14,17 @@ export interface RateLimitInfo {
   resource: string | null;
 }
 
+const DAY_SHORT = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+const DAY_LONG = "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
+const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
+const TIME_OF_DAY = "\\d{2}:\\d{2}:\\d{2}";
+const IMF_FIXDATE_RE = new RegExp(`^${DAY_SHORT}, \\d{2} ${MONTH} \\d{4} ${TIME_OF_DAY} GMT$`);
+const RFC850_DATE_RE = new RegExp(`^${DAY_LONG}, \\d{2}-${MONTH}-\\d{2} ${TIME_OF_DAY} GMT$`);
+const ASCTIME_DATE_RE = new RegExp(`^${DAY_SHORT} ${MONTH} (?:\\d{2}| \\d) ${TIME_OF_DAY} \\d{4}$`);
+
 /**
- * Parse an HTTP `Retry-After` header (delta-seconds or HTTP-date) into a
- * non-negative millisecond wait. Returns null when absent or invalid.
+ * Parse an HTTP `Retry-After` header (delta-seconds or strict RFC 9110 HTTP-date)
+ * into a non-negative millisecond wait. Returns null when absent or invalid.
  */
 export function parseRetryAfterMs(headerValue: string | null | undefined, nowMs: number = Date.now()): number | null {
   if (typeof headerValue !== "string") return null;
@@ -26,10 +34,16 @@ export function parseRetryAfterMs(headerValue: string | null | undefined, nowMs:
     const seconds = Number(trimmed);
     return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
   }
-  // Reject signed/float numeric strings (e.g. "-5", "+10", "1.5") before V8 Date.parse(),
-  // which otherwise interprets them as dates in 2001 and clamps them to 0 ms.
-  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
-  const dateMs = Date.parse(trimmed);
+  // Accept only strict RFC 9110 HTTP-dates before calling V8 Date.parse() so
+  // quirks like ".5", "1.", "1 2", "-5", "+10", or "1.5" never parse to 2001.
+  let dateStr: string | null = null;
+  if (IMF_FIXDATE_RE.test(trimmed) || RFC850_DATE_RE.test(trimmed)) {
+    dateStr = trimmed;
+  } else if (ASCTIME_DATE_RE.test(trimmed)) {
+    dateStr = `${trimmed} GMT`;
+  }
+  if (dateStr === null) return null;
+  const dateMs = Date.parse(dateStr);
   if (!Number.isFinite(dateMs)) return null;
   return Math.max(0, dateMs - nowMs);
 }
