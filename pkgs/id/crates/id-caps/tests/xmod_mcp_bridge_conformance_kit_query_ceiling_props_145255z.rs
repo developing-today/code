@@ -111,7 +111,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             BridgeError::DefinitionChanged { expected, actual } if expected != actual
-        ));
+        ), "expected DefinitionChanged");
         prop_assert!(session.is_terminated());
 
         // Even presenting the original definitions cannot revive a terminated session.
@@ -146,7 +146,7 @@ proptest! {
             prop_assert!(matches!(
                 session.tool_action(tool, &json!({})),
                 Err(BridgeError::NotJoined { .. })
-            ));
+            ), "expected NotJoined");
         }
 
         let mut join_args = json!({ "capability": cap, "after": after });
@@ -378,15 +378,15 @@ proptest! {
         let res = cap.attenuate(new_exp, frontier("feed", new_seq));
         if new_exp > base_exp {
             prop_assert_eq!(
-                res,
-                Err(CeilingAttenuateError::LaterExpiry {
+                &res,
+                &Err(CeilingAttenuateError::LaterExpiry {
                     cap_expires_at: base_exp,
                     requested: new_exp,
                 })
             );
             prop_assert_eq!(res.unwrap_err().code(), "cap_later_expiry");
         } else if new_seq > base_seq {
-            prop_assert_eq!(res, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(&res, &Err(CeilingAttenuateError::RaisedCeiling));
             prop_assert_eq!(res.unwrap_err().code(), "cap_raised_ceiling");
         } else {
             let att = res.unwrap();
@@ -398,7 +398,7 @@ proptest! {
 
         // Incomparable input set always fails when expiry is valid.
         let incomp = cap.attenuate(base_exp, frontier("other-feed", 0));
-        prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+        prop_assert_eq!(&incomp, &Err(CeilingAttenuateError::IncomparableCeiling));
         prop_assert_eq!(incomp.unwrap_err().code(), "cap_incomparable_ceiling");
     }
 

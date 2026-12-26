@@ -106,7 +106,7 @@ proptest! {
         prop_assert_eq!(ag_a.agreement_hash_hex().len(), 64);
 
         // Self-diff is equivalent and has neither widening nor narrowing.
-        let self_diff = diff_agreements(&ag_a, &ag_a);
+        let self_diff = diff_agreements(&ag_a, &ag_a, Some(&PROVIDER_REGISTRY));
         prop_assert!(self_diff.is_equivalent());
         prop_assert!(!self_diff.has_widening());
         prop_assert!(!self_diff.has_narrowing());
@@ -117,16 +117,16 @@ proptest! {
         for cap in &caps_a {
             let cls = PROVIDER_REGISTRY.class_for_name(cap);
             if cls.disclosing() {
-                prop_assert!(disclosures.contains(cls.disclosure_message));
+                prop_assert!(disclosures.contains(cls.message.unwrap()));
             }
         }
 
         // Diff between A and B: subset relation implies no widening and auto-approval under default silent narrowing.
         let set_a: BTreeSet<&String> = caps_a.iter().collect();
         let set_b: BTreeSet<&String> = caps_b.iter().collect();
-        let diff = diff_agreements(&ag_a, &ag_b);
+        let diff = diff_agreements(&ag_a, &ag_b, Some(&PROVIDER_REGISTRY));
         let policy = SilentNarrowingPolicy::default();
-        let decision = evaluate_approval_policy(&ag_a, &ag_b, &policy);
+        let decision = evaluate_approval_policy(&ag_a, &ag_b, None, None, Some(&PROVIDER_REGISTRY), &policy);
         if set_b.is_subset(&set_a) {
             prop_assert!(!diff.has_widening());
             prop_assert!(diff.is_strictly_narrower_or_equal());
