@@ -189,9 +189,12 @@ Complete these steps in order after merging the M1–M3 branches to `main`:
    - Existing: `issues`, `issue_comment`, `pull_request`, `push`, `repository`
    - Add: `create`, `delete`, `installation`, `installation_repositories`
 3. **Provision `ADMIN_TOKEN` on `github-ci`** so operators can query `GET /admin/sync-queue` and trigger `POST /admin/repair` (currently fails closed with `503` when unset).
-4. **Dispatch mode before M3 multi-pack serving is verified live**:
-   - Dispatch `.github/workflows/github-backup-rehost-sync.yml` with `incremental: false` until M3's multi-pack `selectPack` / manifest loading is confirmed live on `git.security.cab`.
-   - Once M3 is live, switch dispatches to `incremental: true` and confirm `delta_chain_length` / `delta_pack_bytes` metrics in `$GITHUB_STEP_SUMMARY`.
+4. **Dispatch mode before M2+M3 incremental delta fix is verified live**:
+   - Keep `.github/workflows/github-backup-rehost-sync.yml` at `incremental: false` (self-contained full `base` packs) until **all** of the following are verified:
+     1. M3 `selectPack` enforces a **conjunctive** (`every`) `base_oids` check rather than an existential (`some`) check against client `have`s, and M2's `base_oids` / `covers_oids` contract matches cumulative or single-step deltas cleanly.
+     2. A real multi-generation `git fetch` test (Gen 1 → Gen 2 → Gen 3 with stale and partial-branch clients) passes against packs selected by M3.
+     3. M3's updated multi-pack serving is deployed and verified live on `git.security.cab`.
+   - Only after those gates pass, switch dispatches to `incremental: true` and confirm `delta_chain_length` / `delta_pack_bytes` metrics in `$GITHUB_STEP_SUMMARY`.
 5. **Enable `verify_rehost_clones.py --check-api`** as a hard gate in `github-backup-rehost-sync.yml` after M3 deploys `/api/v1/<owner>/<repo>/status` to live `git.security.cab` (already implemented and unit-tested in M2).
 6. **Wire `github-ci` dispatcher hook** to invoke `.github/workflows/github-backup-rehost-sync.yml` via `workflow_dispatch` with `repo` from `FLEET_REPOS` when `github_rehost_sync_queue` has `pending`/`retry` rows.
 7. **Run live fixture-repo & `developing-today/code` benchmark comparison** against the baseline in §2 (`251` branches / `55` open PRs; run `51786332767` `85s` pack publish + `84s` verify), recording p50/p95 census latency and incremental pack byte savings.
