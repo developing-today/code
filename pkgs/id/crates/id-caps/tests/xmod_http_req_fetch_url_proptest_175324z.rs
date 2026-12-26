@@ -227,7 +227,7 @@ proptest! {
             .iter()
             .filter(|b| http_fetch_entry_admits(&b.entry, &url_a))
             .collect();
-        prop_assert_eq!(matched, expected);
+        prop_assert_eq!(matched.clone(), expected);
         prop_assert_eq!(matched.len(), 1);
         prop_assert_eq!(matched[0].entry.as_str(), domain_a.as_str());
     }
