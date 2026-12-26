@@ -123,10 +123,13 @@ proptest! {
             return Err(TestCaseError::fail("initial publish failed"));
         };
         let conflict_res = reg.publish(&bundle_b.to_bytes());
-        prop_assert!(matches!(
-            conflict_res,
-            Err(RegistryError::ProvenanceViolation { .. })
-        ));
+        prop_assert!(
+            matches!(
+                conflict_res,
+                Err(RegistryError::ProvenanceViolation { .. })
+            ),
+            "expected provenance violation for conflicting publish"
+        );
         if let Err(err) = conflict_res {
             prop_assert_eq!(err.code(), "provenance_violation");
         }
