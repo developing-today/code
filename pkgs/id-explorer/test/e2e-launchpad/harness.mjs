@@ -7,9 +7,14 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
+import { hasOverride } from "../../community/target.mjs";
 import { Catalog } from "../../src/catalog.mjs";
 import { runsPublicSchemaSql } from "../../src/runs.mjs";
-import { storeResponse } from "../../src/store.mjs";
+import {
+  atlasSearchResponse,
+  semanticSearchResponse,
+  storeResponse,
+} from "../../src/store.mjs";
 import { catalogDb } from "../catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "../roc-wasm-fixture.mjs";
 
@@ -412,12 +417,41 @@ export function discoverAtlasRoutesFromSource() {
   };
 }
 
+function storeOptionsFromEnv(env, waitUntil) {
+  return {
+    ...env,
+    graph: env?.graph !== undefined ? env.graph : (env?.GRAPH ?? null),
+    waitUntil: typeof env?.waitUntil === "function" ? env.waitUntil : waitUntil,
+  };
+}
+
+function dispatchStoreApi(req, storage, actor, assets, r2, effectiveEnv, ctx, vectorCache) {
+  const pathname = new URL(req.url).pathname;
+  if (pathname === "/try/store/api/semantic") {
+    return semanticSearchResponse(req, effectiveEnv, { ctx, vectorCache });
+  }
+  if (pathname === "/try/store/api/atlas") {
+    const atlasOpts =
+      typeof effectiveEnv?.fetch === "function" ? { fetch: effectiveEnv.fetch } : {};
+    return atlasSearchResponse(req, effectiveEnv, actor, atlasOpts);
+  }
+  return storeResponse(
+    req,
+    storage,
+    actor,
+    assets,
+    r2,
+    storeOptionsFromEnv(effectiveEnv, ctx?.waitUntil ?? effectiveEnv?.waitUntil),
+  );
+}
+
 export function createStoreHarness(t, opts = {}) {
   const storage = opts.storage ?? createCatalogStorage(t);
   const d1 = opts.d1 !== undefined ? opts.d1 : opts.initD1 === false ? null : createD1Database(t);
   const r2 = opts.r2 !== undefined ? opts.r2 : createR2Mock();
   const assets = opts.assets ?? createMockAssets(opts.assetOverrides);
   const actors = createActors();
+  const vectorCache = new Map();
   const waitUntilPromises = [];
   const waitUntil = (p) => {
     waitUntilPromises.push(Promise.resolve(p));
@@ -474,7 +508,7 @@ export function createStoreHarness(t, opts = {}) {
       };
     }
     try {
-      return await storeResponse(req, storage, actor, assets, r2, effectiveEnv, ctx);
+      return await dispatchStoreApi(req, storage, actor, assets, r2, effectiveEnv, ctx, vectorCache);
     } finally {
       if (typeof atlasFetchFn === "function") {
         globalThis.fetch = origFetch;
@@ -765,7 +799,6 @@ function safeDiskPath(baseDir, relPath) {
 const STATIC_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png|wasm|json|webmanifest|ftl|md|txt)$/i;
 const AUX_API_PREFIXES = [
   "/try/graph/api",
-  "/try/player/profile",
   "/try/player/progress",
   "/try/community/profiles",
   "/try/community/circles",
@@ -784,6 +817,7 @@ export async function startLaunchpadServer(t, opts = {}) {
   const r2 = opts.r2 ?? createR2Mock();
   const assets = opts.assets ?? createMockAssets(opts.assetOverrides);
   const actors = createActors();
+  const vectorCache = new Map();
   const waitUntilPromises = [];
   const waitUntil = (p) => {
     waitUntilPromises.push(Promise.resolve(p));
@@ -885,7 +919,7 @@ export async function startLaunchpadServer(t, opts = {}) {
           headers: reqHeaders,
           body: rawBuf && rawBuf.length > 0 ? rawBuf : undefined,
         });
-        const webRes = await storeResponse(
+        const webRes = await dispatchStoreApi(
           webReq,
           storage,
           currentActor,
@@ -893,6 +927,7 @@ export async function startLaunchpadServer(t, opts = {}) {
           r2,
           currentEnv,
           { waitUntil },
+          vectorCache,
         );
         const buf = Buffer.from(await webRes.arrayBuffer());
         res.writeHead(webRes.status, Object.fromEntries(webRes.headers.entries()));
@@ -905,6 +940,19 @@ export async function startLaunchpadServer(t, opts = {}) {
         if (pathname === "/try/store/auth" || pathname.startsWith("/try/store/auth/")) {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ok: true, guest: Boolean(currentActor.guest), actor: currentActor }));
+          return;
+        }
+        if (pathname === "/try/player/profile") {
+          if (req.method !== "GET") {
+            res.writeHead(405, { "cache-control": "no-store" });
+            res.end();
+            return;
+          }
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "cache-control": "private, no-store",
+          });
+          res.end(JSON.stringify({ id: currentActor?.guest ? null : (currentActor?.id ?? null) }));
           return;
         }
         const isAuxApi = AUX_API_PREFIXES.some(
@@ -994,8 +1042,18 @@ export async function startLaunchpadServer(t, opts = {}) {
         const disk = safeDiskPath(ID_EXPLORER_DIR, mapped);
         if (disk) {
           const mime = MIME_TYPES[extname(disk).toLowerCase()] || "application/octet-stream";
+          let payload = readFileSync(disk);
+          if (
+            (pathname === "/try/player/" || pathname === "/try/player/index.html") &&
+            !hasOverride(url.searchParams)
+          ) {
+            payload = Buffer.from(
+              payload.toString("utf8").replace("<body>", '<body data-launchpad data-league="1">'),
+              "utf8",
+            );
+          }
           res.writeHead(200, { "content-type": mime });
-          res.end(readFileSync(disk));
+          res.end(payload);
           return;
         }
       }
@@ -1068,7 +1126,14 @@ export async function startLaunchpadServer(t, opts = {}) {
     },
     async getCatalog(actor = currentActor) {
       const req = new Request(`${baseUrl}/try/store/api`, { method: "GET" });
-      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv, { waitUntil });
+      const webRes = await storeResponse(
+        req,
+        storage,
+        actor,
+        assets,
+        r2,
+        storeOptionsFromEnv(currentEnv, waitUntil),
+      );
       return { status: webRes.status, body: await webRes.json() };
     },
     async postOp(opBody, actor = currentActor) {
@@ -1077,7 +1142,14 @@ export async function startLaunchpadServer(t, opts = {}) {
         headers: { origin: baseUrl, "content-type": "application/json" },
         body: JSON.stringify(opBody),
       });
-      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv, { waitUntil });
+      const webRes = await storeResponse(
+        req,
+        storage,
+        actor,
+        assets,
+        r2,
+        storeOptionsFromEnv(currentEnv, waitUntil),
+      );
       return { status: webRes.status, body: await webRes.json() };
     },
     flushWaitUntil,
