@@ -749,6 +749,7 @@ const ATLAS_DEBOUNCE_MS = 400;
 const ATLAS_TIMEOUT_MS = 12000;
 
 let cachedSearchIndex = null;
+let cachedAdminSearchIndex = null;
 let cachedSearchListings = null;
 let cachedSearchCount = -1;
 let openIdShortcut = null;
@@ -774,14 +775,23 @@ function searchContext() {
   };
 }
 
-function getSearchIndex() {
+function getSearchIndex(includeHidden = false) {
   const listings = Array.isArray(data?.listings) ? data.listings : [];
-  if (cachedSearchIndex && cachedSearchListings === listings && cachedSearchCount === listings.length) {
-    return cachedSearchIndex;
+  if (cachedSearchListings !== listings || cachedSearchCount !== listings.length) {
+    cachedSearchIndex = null;
+    cachedAdminSearchIndex = null;
+    cachedSearchListings = listings;
+    cachedSearchCount = listings.length;
   }
-  cachedSearchIndex = buildSearchIndex(listings, searchContext());
-  cachedSearchListings = listings;
-  cachedSearchCount = listings.length;
+  if (includeHidden) {
+    if (!cachedAdminSearchIndex) {
+      cachedAdminSearchIndex = buildSearchIndex(listings, { ...searchContext(), includeHidden: true });
+    }
+    return cachedAdminSearchIndex;
+  }
+  if (!cachedSearchIndex) {
+    cachedSearchIndex = buildSearchIndex(listings, searchContext());
+  }
   return cachedSearchIndex;
 }
 
@@ -797,9 +807,15 @@ function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
   const trimmed = String(query ?? "").trim();
   if (!trimmed) return [...candidates].sort(emptyComparator);
   const normKey = trimmed.normalize("NFC").toLowerCase();
-  const index = getSearchIndex();
+  const includeHidden = candidates.some(
+    x => Boolean(x?.hidden || x?.private || String(x?.visibility ?? "").trim().toLowerCase() === "private"),
+  );
+  const index = getSearchIndex(includeHidden);
   const allowed = new Set(candidates.map(x => x.id));
-  const localHits = runCatalogSearch(index, trimmed, { filter: x => allowed.has(x.id) });
+  const localHits = runCatalogSearch(index, trimmed, {
+    filter: x => allowed.has(x.id),
+    includeHidden,
+  });
   const sem = semanticSurfaceState[surfaceKey];
   if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
     const fused = fuseSearchResults(localHits, sem.results, 60, index);

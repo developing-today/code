@@ -362,8 +362,9 @@ test("oracle: fuse() implements Reciprocal Rank Fusion (k=60), preserves exact p
   assert.equal(fusedPinned.find((x) => x.id === "rune-caverns")?.listing?.title, "Rune Caverns");
 });
 
-test("pbt: search() invariants hold across 150 randomized queries (no duplicates, honors filter & limit, zero substring recall loss)", () => {
+test("pbt: search() invariants hold across 150 randomized queries (no duplicates, hidden excluded by default, honors filter/limit/includeHidden, zero substring recall loss)", () => {
   const idx = buildIndex(SAMPLE_LISTINGS);
+  const adminIdx = buildIndex(SAMPLE_LISTINGS, { includeHidden: true });
   let seed = 0x13579bdf;
   const next = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -373,6 +374,7 @@ test("pbt: search() invariants hold across 150 randomized queries (no duplicates
     "drift", "drif", "river", "space", "rogue", "bake", "baking", "cook",
     "budget", "chat", "ghost", "slalom", "web", "tools", "games", "xyzzy",
     "constructor", "__proto__", "toString", "driftlien", "dungeon", "finance",
+    "secret", "hidden", "draft",
   ];
   for (let i = 0; i < 150; i++) {
     const wordCount = 1 + (next() % 3);
@@ -380,25 +382,52 @@ test("pbt: search() invariants hold across 150 randomized queries (no duplicates
     for (let w = 0; w < wordCount; w++) words.push(vocab[next() % vocab.length]);
     const q = words.join(" ");
     const limit = next() % 2 === 0 ? 1 + (next() % 5) : undefined;
-    const filter = next() % 3 === 0 ? (x) => !x.hidden : undefined;
+    const filter = next() % 3 === 0 ? (x) => x.category !== "Social" : undefined;
 
+    // 1. Default public search on public index never leaks hidden listings
     const hits = search(idx, q, { limit, filter });
     const ids = hits.map((h) => h.id);
     assert.equal(new Set(ids).size, ids.length, `duplicate ids for query ${JSON.stringify(q)}`);
+    assert.ok(hits.every((h) => !h.listing?.hidden), `hidden listing leaked for ${JSON.stringify(q)}`);
     if (limit !== undefined) {
       assert.ok(hits.length <= limit, `exceeded limit ${limit} for ${JSON.stringify(q)}`);
     }
     if (filter) {
       assert.ok(hits.every((h) => filter(h.listing)), `filter violated for ${JSON.stringify(q)}`);
     }
-    // Check zero recall loss vs legacy substring-AND when unlimited
+    // Check zero recall loss vs legacy substring-AND for visible listings when unlimited
+    if (limit === undefined) {
+      const qWords = q.toLowerCase().split(/\s+/);
+      for (const item of SAMPLE_LISTINGS) {
+        if (item.hidden) continue;
+        if (filter && !filter(item)) continue;
+        const hay = buildHaystack(item);
+        if (qWords.every((w) => hay.includes(w))) {
+          assert.ok(ids.includes(item.id), `recall loss: ${item.id} missed for ${JSON.stringify(q)}`);
+        }
+      }
+    }
+
+    // 2. Admin index still excludes hidden listings unless includeHidden: true is passed
+    const adminDefaultHits = search(adminIdx, q, { limit, filter });
+    assert.ok(
+      adminDefaultHits.every((h) => !h.listing?.hidden),
+      `admin index leaked hidden listing without includeHidden for ${JSON.stringify(q)}`,
+    );
+
+    const adminOptInHits = search(adminIdx, q, { limit, filter, includeHidden: true });
+    const adminIds = adminOptInHits.map((h) => h.id);
+    assert.equal(new Set(adminIds).size, adminIds.length, `duplicate admin ids for ${JSON.stringify(q)}`);
     if (limit === undefined) {
       const qWords = q.toLowerCase().split(/\s+/);
       for (const item of SAMPLE_LISTINGS) {
         if (filter && !filter(item)) continue;
         const hay = buildHaystack(item);
         if (qWords.every((w) => hay.includes(w))) {
-          assert.ok(ids.includes(item.id), `recall loss: ${item.id} missed for ${JSON.stringify(q)}`);
+          assert.ok(
+            adminIds.includes(item.id),
+            `admin includeHidden recall loss: ${item.id} missed for ${JSON.stringify(q)}`,
+          );
         }
       }
     }
@@ -530,4 +559,157 @@ test("oracle: suggest() handles non-finite limits symmetrically and buildHaystac
   assert.equal(infSuggest.apps.length, 2);
   assert.equal(infSuggest.filters.length, 1);
 });
+
+test("oracle: hidden and private listings are excluded by default across buildIndex, search, suggest, and BM25 vocabulary", () => {
+  const visible = [
+    {
+      id: "public-quartz",
+      title: "Public Quartz Miner",
+      description: "Mine crystalline quartz veins with a compass.",
+      category: "Games",
+      genres: ["mining"],
+      tags: ["quartz"],
+      topics: ["geology"],
+    },
+    {
+      id: "public-basalt",
+      title: "Basalt Quarry",
+      description: "Stack basalt blocks.",
+      category: "Games",
+      genres: ["puzzle"],
+      tags: ["blocks"],
+    },
+  ];
+  const hiddenVariants = [
+    {
+      id: "hidden-bool",
+      title: "Secret Quartz Bool",
+      description: "Hidden boolean quartz vault with xylophonia.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-bool"],
+      topics: ["geology"],
+      hidden: true,
+    },
+    {
+      id: "hidden-int",
+      title: "Secret Quartz Int",
+      description: "SQLite integer hidden=1 quartz entry.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-int"],
+      hidden: 1,
+    },
+    {
+      id: "private-flag",
+      title: "Private Quartz Flag",
+      description: "Private flag quartz draft.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-priv"],
+      private: true,
+    },
+    {
+      id: "private-visibility",
+      title: "Private Visibility Quartz",
+      description: "Uppercase PRIVATE visibility quartz draft.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-vis"],
+      visibility: " PRIVATE ",
+    },
+  ];
+
+  const cleanIdx = buildIndex(visible);
+  const mixedIdx = buildIndex([...visible, ...hiddenVariants]);
+
+  assert.equal(mixedIdx.count, visible.length);
+  assert.equal(mixedIdx.bm25.docCount, visible.length);
+  assert.deepEqual(mixedIdx.sortedTerms, cleanIdx.sortedTerms, "hidden terms must not leak into sortedTerms");
+  assert.equal(mixedIdx.byId.has("hidden-bool"), false);
+  assert.equal(mixedIdx.byId.has("hidden-int"), false);
+  assert.equal(mixedIdx.byId.has("private-flag"), false);
+  assert.equal(mixedIdx.byId.has("private-visibility"), false);
+
+  // Search scores and results are byte-for-byte identical whether hidden items were passed in or not
+  const cleanHits = search(cleanIdx, "quartz");
+  const mixedHits = search(mixedIdx, "quartz");
+  assert.deepEqual(
+    mixedHits.map((h) => ({ id: h.id, score: h.score })),
+    cleanHits.map((h) => ({ id: h.id, score: h.score })),
+  );
+  assert.deepEqual(search(mixedIdx, "xylophonia"), []);
+
+  // suggest() excludes hidden items from both apps and filters
+  const sug = suggest(mixedIdx, "quartz", { limit: 10 });
+  assert.deepEqual(sug.apps.map((a) => a.id), ["public-quartz"]);
+  assert.deepEqual(
+    sug.filters.filter((f) => f.kind === "tag" && f.value === "quartz").map((f) => f.count),
+    [1],
+  );
+  assert.deepEqual(suggest(mixedIdx, "secret-tag", { limit: 10 }), { apps: [], filters: [] });
+
+  // Hidden-only terms must not suppress typo tolerance or starve MAX_PREFIX_EXPANSIONS (20)
+  const interferenceListings = [
+    { id: "vis-compass", title: "Compass App", description: "Navigate with a compass." },
+    { id: "hid-typo-trap", title: "Compasx Trap", description: "compasx exact typo trap", hidden: true },
+    ...Array.from({ length: 25 }, (_, i) => ({
+      id: `hid-quasar-${i}`,
+      title: `Quasar${String(i).padStart(2, "0")}`,
+      description: `Hidden quasar${String(i).padStart(2, "0")} entry`,
+      hidden: true,
+    })),
+    { id: "vis-quasar", title: "Quasarzz Beacon", description: "Visible quasarzz beacon." },
+  ];
+  const noInterferenceIdx = buildIndex(interferenceListings);
+  assert.deepEqual(search(noInterferenceIdx, "compasx").map((h) => h.id), ["vis-compass"]);
+  assert.deepEqual(search(noInterferenceIdx, "quas").map((h) => h.id), ["vis-quasar"]);
+});
+
+test("oracle: admin includeHidden opt-in, all-hidden catalog, and post-index hidden mutation safety", () => {
+  const mixed = [
+    { id: "vis-1", title: "Visible Obsidian", description: "Public obsidian app", genres: ["puzzle"], tags: ["obsidian"] },
+    { id: "hid-1", title: "Hidden Obsidian", description: "Hidden obsidian release", genres: ["puzzle"], tags: ["obsidian"], hidden: true },
+    { id: "priv-1", title: "Private Obsidian", description: "Private obsidian release", genres: ["puzzle"], tags: ["obsidian"], visibility: "PRIVATE" },
+  ];
+
+  // Admin index opt-in allows admin search/suggest apps when explicitly requested,
+  // while default search/suggest still exclude hidden/private items and facets stay public-only.
+  const adminIdx = buildIndex(mixed, { includeHidden: true });
+  assert.equal(adminIdx.count, 3);
+  assert.deepEqual(search(adminIdx, "obsidian").map((h) => h.id), ["vis-1"]);
+  assert.deepEqual(suggest(adminIdx, "obsidian").apps.map((h) => h.id), ["vis-1"]);
+
+  const adminHits = search(adminIdx, "obsidian", { includeHidden: true });
+  assert.deepEqual(new Set(adminHits.map((h) => h.id)), new Set(["vis-1", "hid-1", "priv-1"]));
+  const adminSug = suggest(adminIdx, "obsidian", { includeHidden: true, limit: 10 });
+  assert.deepEqual(new Set(adminSug.apps.map((h) => h.id)), new Set(["vis-1", "hid-1", "priv-1"]));
+  const obsidianTag = adminSug.filters.find((f) => f.kind === "tag" && f.value === "obsidian");
+  assert.equal(obsidianTag?.count, 1, "facet counts must never include hidden/private listings even on admin index");
+
+  // All-hidden catalog returns clean empty index, search, and suggest
+  const allHiddenIdx = buildIndex([
+    { id: "only-hidden", title: "Ghost App", description: "Only hidden", hidden: true },
+    { id: "only-private", title: "Private App", description: "Only private", private: true },
+  ]);
+  assert.equal(allHiddenIdx.count, 0);
+  assert.equal(allHiddenIdx.bm25.docCount, 0);
+  assert.deepEqual(allHiddenIdx.sortedTerms, []);
+  assert.deepEqual(search(allHiddenIdx, "ghost"), []);
+  assert.deepEqual(suggest(allHiddenIdx, "ghost"), { apps: [], filters: [] });
+
+  // Post-index mutation listing.hidden = true is caught by search() and suggest()
+  const mutable = [
+    { id: "live-1", title: "Amber Lantern", description: "Glowing amber lantern." },
+    { id: "live-2", title: "Amber Compass", description: "Glowing amber compass." },
+  ];
+  const liveIdx = buildIndex(mutable);
+  assert.equal(search(liveIdx, "amber").length, 2);
+  mutable[0].hidden = true;
+  assert.deepEqual(search(liveIdx, "amber").map((h) => h.id), ["live-2"]);
+  assert.deepEqual(search(liveIdx, "lantern"), []);
+  assert.deepEqual(search(liveIdx, "amber lantern").map((h) => h.id), ["live-2"]);
+  assert.deepEqual(suggest(liveIdx, "amber").apps.map((h) => h.id), ["live-2"]);
+});
+
 

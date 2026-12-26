@@ -117,6 +117,14 @@ export function isIdShortcut(value) {
   return ID_SHORTCUT_RE.test(String(value ?? "").trim());
 }
 
+function isHiddenListing(listing) {
+  return Boolean(
+    listing?.hidden ||
+    listing?.private ||
+    String(listing?.visibility ?? "").trim().toLowerCase() === "private",
+  );
+}
+
 /**
  * Bounded Optimal String Alignment (Damerau-Levenshtein) edit distance.
  * Returns maxDist + 1 early whenever distance cannot be <= maxDist.
@@ -381,6 +389,7 @@ function displayFacetLabel(kind, value, modeNames) {
  */
 export function buildIndex(listings, ctx = {}) {
   const list = Array.isArray(listings) ? listings : [];
+  const includeHidden = Boolean(ctx?.includeHidden);
   const docs = [];
   const entries = [];
   const byId = new Map();
@@ -414,6 +423,8 @@ export function buildIndex(listings, ctx = {}) {
   for (let i = 0; i < list.length; i++) {
     const listing = list[i];
     if (!listing || typeof listing !== "object") continue;
+    const hidden = isHiddenListing(listing);
+    if (!includeHidden && hidden) continue;
     const fields = extractListingFields(listing, ctx);
     const id = fields.id || String(i);
 
@@ -442,7 +453,7 @@ export function buildIndex(listings, ctx = {}) {
     entries.push(entry);
     byId.set(id, entry);
 
-    if (!listing.hidden) {
+    if (!hidden) {
       const seenGenres = new Set(fields.genres.map((g) => g.toLowerCase()));
       for (const g of seenGenres) addFacet("genre", g);
 
@@ -557,6 +568,7 @@ export function search(index, query, opts = {}) {
   const uniqueTokens = [...new Set(rawTokens)];
   const lastToken = rawTokens.length ? rawTokens[rawTokens.length - 1] : "";
   const filterFn = typeof opts?.filter === "function" ? opts.filter : null;
+  const includeHidden = Boolean(opts?.includeHidden);
 
   const scores = new Map();
   const matchedTokenSets = new Map();
@@ -656,6 +668,7 @@ export function search(index, query, opts = {}) {
   // 5. Exact title/id/alias pinning & substring-AND recall safety net
   const pinTiers = new Map();
   for (const entry of index.entries) {
+    if (!includeHidden && isHiddenListing(entry.listing)) continue;
     const isExactPin =
       entry.normId === normQuery ||
       entry.normTitle === normQuery ||
@@ -696,6 +709,7 @@ export function search(index, query, opts = {}) {
   for (const [id, score] of scores) {
     const entry = index.byId.get(id);
     if (!entry) continue;
+    if (!includeHidden && isHiddenListing(entry.listing)) continue;
     if (filterFn && !filterFn(entry.listing)) continue;
     results.push({
       id,
@@ -748,7 +762,11 @@ export function suggest(index, prefix, opts = {}) {
   const appLimit = resolveSuggestLimit(opts?.appLimit, opts?.limit, 6);
   const filterLimit = resolveSuggestLimit(opts?.filterLimit, opts?.limit, 6);
 
-  const apps = search(index, raw, { limit: appLimit, filter: opts?.filter });
+  const apps = search(index, raw, {
+    limit: appLimit,
+    filter: opts?.filter,
+    includeHidden: Boolean(opts?.includeHidden),
+  });
   const normPrefix = normalizeText(raw);
   const matchedFilters = [];
 

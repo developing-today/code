@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { buildIndex, createSearchCombobox, isSafeResultUrl, suggest } from "../store/search.mjs";
+import { buildIndex, createSearchCombobox, fuse, isSafeResultUrl, search, suggest } from "../store/search.mjs";
 
 const PKG_DIR = resolve(import.meta.dirname, "..");
 const STORE_DIR = resolve(PKG_DIR, "store");
@@ -1027,3 +1027,91 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   assert.ok(browseCalls >= 3);
   assert.ok(taxonomySyncs >= 4);
 });
+
+test("oracle: store.mjs search helpers keep public search/combobox isolated while allowing admin rankCatalogQuery to find hidden listings", () => {
+  const storeJs = readFileSync(resolve(STORE_DIR, "store.mjs"), "utf8");
+  const start = storeJs.indexOf("// BEGIN_SEARCH_HELPERS");
+  const end = storeJs.indexOf("// END_SEARCH_HELPERS", start);
+  assert.ok(start >= 0 && end > start);
+  const helpersSrc = storeJs.slice(start, end);
+
+  const publicApp = {
+    id: "quartz-public",
+    namespace: "u-pub",
+    name: "quartz-public",
+    title: "Quartz Public",
+    description: "Public quartz utility",
+    genres: ["utility"],
+    tags: ["quartz"],
+  };
+  const hiddenApp = {
+    id: "quartz-hidden",
+    namespace: "u-pub",
+    name: "quartz-hidden",
+    title: "Quartz Hidden",
+    description: "Admin-hidden quartz release awaiting restore",
+    genres: ["utility"],
+    tags: ["quartz"],
+    hidden: true,
+  };
+  const listings = [publicApp, hiddenApp];
+
+  const harness = new Function(
+    "deps",
+    `
+    const {
+      buildSearchIndex, runCatalogSearch, suggestCatalog, fuseSearchResults,
+      keywords, aliases, sessionRows, modeNames, category, offlineFile, touchGame, racing,
+      midway, classics, data,
+    } = deps;
+    ${helpersSrc}
+    return { getSearchIndex, rankCatalogQuery, getComboboxSuggestions };
+    `,
+  )({
+    buildSearchIndex: buildIndex,
+    runCatalogSearch: search,
+    suggestCatalog: suggest,
+    fuseSearchResults: fuse,
+    keywords: new Map(),
+    aliases: new Map(),
+    sessionRows: () => [],
+    modeNames: new Map(),
+    category: () => "Tools",
+    offlineFile: () => "",
+    touchGame: () => false,
+    racing: () => false,
+    midway: new Map(),
+    classics: new Map(),
+    data: { listings, actor: { id: "admin-1", guest: false, admin: true } },
+  });
+
+  // Public candidates (e.g., directory or non-admin browse) use public index and never surface hidden releases
+  const publicIdx = harness.getSearchIndex(false);
+  assert.equal(publicIdx.count, 1);
+  assert.deepEqual(
+    harness.rankCatalogQuery([publicApp], "quartz", "directory", () => 0).map((x) => x.id),
+    ["quartz-public"],
+  );
+  assert.deepEqual(
+    harness.getComboboxSuggestions("quartz", "header").apps.map((x) => x.id),
+    ["quartz-public"],
+  );
+
+  // Admin browse candidates include hidden releases and opt into cached admin index for search-to-restore
+  const adminHits = harness.rankCatalogQuery(listings, "quartz", "header", () => 0);
+  assert.deepEqual(new Set(adminHits.map((x) => x.id)), new Set(["quartz-public", "quartz-hidden"]));
+  assert.equal(
+    harness.rankCatalogQuery(listings, "quartz-hidden", "header", () => 0)[0]?.id,
+    "quartz-hidden",
+  );
+  assert.deepEqual(
+    harness.rankCatalogQuery(listings, "awaiting restore", "header", () => 0).map((x) => x.id),
+    ["quartz-hidden"],
+  );
+  // Public combobox remains unaffected after admin index is built
+  assert.deepEqual(
+    harness.getComboboxSuggestions("quartz", "header").apps.map((x) => x.id),
+    ["quartz-public"],
+  );
+});
+
