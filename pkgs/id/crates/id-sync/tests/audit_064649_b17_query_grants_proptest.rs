@@ -93,7 +93,7 @@ proptest! {
         let extra = RelayGrant::issue(&keys[hops], &query, grants.last(), extra_child, expires_at);
         grants.push(extra);
         let err = verify_chain(&query, &grants, issued_at + 1).expect_err("must exceed hop budget");
-        prop_assert!(matches!(err, ChainError::HopBudgetExceeded { .. }));
+        prop_assert!(matches!(err, ChainError::HopBoundExceeded { .. }), "expected HopBoundExceeded");
     }
 
     #[test]
@@ -133,7 +133,7 @@ proptest! {
             grants: vec![grant],
             receipts: vec![receipt],
         };
-        let verified = verify_response(&query, &relayed, issued_at + 10)
+        let verified = verify_response(&query, &relay_key.verifying_key().to_bytes(), &relayed, issued_at + 10)
             .expect("valid relayed response");
         prop_assert!(!verified.is_direct());
         prop_assert_eq!(verified.hop_count(), 1);
@@ -144,9 +144,9 @@ proptest! {
             grants: relayed.grants,
             receipts: Vec::new(),
         };
-        let err = verify_response(&query, &missing_receipt, issued_at + 10)
+        let err = verify_response(&query, &relay_key.verifying_key().to_bytes(), &missing_receipt, issued_at + 10)
             .expect_err("receipt count mismatch must fail");
-        prop_assert_eq!(err, ResponseError::ReceiptCountMismatch);
+        prop_assert_eq!(err, ResponseError::ReceiptCount);
     }
 
     #[test]
@@ -178,7 +178,7 @@ proptest! {
             grants: Vec::new(),
             receipts: Vec::new(),
         };
-        let verified = verify_response(&query, &direct, issued_at + 5)
+        let verified = verify_response(&query, &resp_key.verifying_key().to_bytes(), &direct, issued_at + 5)
             .expect("valid direct response");
         prop_assert!(verified.is_direct());
         prop_assert_eq!(verified.hop_count(), 0);
