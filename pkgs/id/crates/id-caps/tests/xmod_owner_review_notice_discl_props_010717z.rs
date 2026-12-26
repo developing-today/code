@@ -45,7 +45,7 @@ proptest! {
         prop_assert!(queue.expire(now).is_empty());
         // Denying an unknown request fails closed without adding resolutions.
         let err = queue.deny(req_id, "owner-a", now);
-        prop_assert!(matches!(err, Err(ReviewError::NotPending { .. })));
+        prop_assert!(matches!(err, Err(ReviewError::NotPending { .. }), "expected NotPending");
         prop_assert!(queue.resolutions().is_empty());
     }
 

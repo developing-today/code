@@ -204,7 +204,7 @@ proptest! {
         } else {
             prop_assert!(comp.integrated.is_empty());
             prop_assert_eq!(comp.degraded.len(), 1);
-            prop_assert_eq!(comp.degraded[0].why, Absence::MissingComponent);
+            prop_assert_eq!(&comp.degraded[0].why, &Absence::MissingComponent);
         }
     }
 

@@ -13,7 +13,9 @@ use id_caps::composition_purity::{
     CapabilityProfile, CompositionMode, ISOLATION_BOUNDARY_VIOLATION, check_cross_boundary_call,
     evaluate,
 };
-use id_caps::mcp_attach::{McpAttachRegistry, McpPublicationResolver, McpResolution};
+use id_caps::mcp_attach::{
+    McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
+};
 use id_caps::mcp_gateway::{
     ATTACH_TOOL, DETACH_TOOL, McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS,
     STATUS_TOOL, alias_for,
@@ -25,7 +27,7 @@ use serde_json::{Value, json};
 struct NoopResolver;
 impl McpPublicationResolver for NoopResolver {
     fn resolve(&self, _target: &str) -> McpResolution {
-        McpResolution::NotFound
+        McpResolution::Unresolved { reason: "noop".to_owned() }
     }
 }
 
@@ -47,6 +49,7 @@ impl McpEndpointClient for NoopClient {
 
 fn known_cap() -> impl Strategy<Value = String> {
     let names: Vec<String> = PROVIDER_REGISTRY
+        .entries()
         .iter()
         .map(|m| m.name.to_owned())
         .filter(|n| n != "RegistryProbe")
@@ -130,7 +133,7 @@ proptest! {
         prop_assert!(!a1.is_empty());
 
         let mut gw = McpGateway::new(
-            McpAttachRegistry::new(),
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
             Box::new(NoopResolver),
             Box::new(NoopClient),
             admin_tools,
