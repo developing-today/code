@@ -167,11 +167,13 @@ proptest! {
         }
         prop_assert_eq!(DisplayMode::parse(&unknown), None);
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        // ProbeOutcome has a pub(crate) field on current main, so struct
+        // update syntax is unavailable externally; assign the public fields
+        // on a default instead (same value: conflicted defaults to false).
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
+        outcome.replay = Vec::new();
+        let outcome = outcome;
         prop_assert_eq!(DisplayMode::Text.tier(&outcome), PresentationTier::Tier3);
         prop_assert_eq!(DisplayMode::Auto.tier(&outcome), profile.tier());
         prop_assert_ne!(DisplayMode::Alternate.tier(&outcome), PresentationTier::Tier3);

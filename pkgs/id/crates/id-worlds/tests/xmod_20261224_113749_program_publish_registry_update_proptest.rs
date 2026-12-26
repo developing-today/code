@@ -88,7 +88,7 @@ proptest! {
         let removed = reg
             .unpublish(&content_hash, &good_sig)
             .map_err(|err| TestCaseError::fail(format!("author unpublish failed: {err}")))?;
-        prop_assert_eq!(removed.content_hash, content_hash);
+        prop_assert_eq!(removed.identity().content_hash, content_hash);
         prop_assert!(reg.is_empty());
 
         // AdmitAuthors refuses unauthorized signers and admits listed signers.
@@ -96,7 +96,7 @@ proptest! {
         if other.verifying_key() != author.verifying_key() {
             prop_assert!(matches!(
                 restricted.publish(&bytes),
-                Err(RegistryError::Refused(_))
+                Err(RegistryError::NotAdmitted(_))
             ));
         }
     }
@@ -126,10 +126,10 @@ proptest! {
 
         let offered = [v1.record(), v2.record()];
         let found = discover(&installed, offered.iter());
-        prop_assert_eq!(found.available.len(), 1);
-        prop_assert_eq!(found.available[0].version, base_ver.saturating_add(bump));
+        prop_assert_eq!(found.candidates.len(), 1);
+        prop_assert_eq!(found.candidates[0].version, base_ver.saturating_add(bump));
 
         let updated = updated_install_record(&installed, &v2);
-        prop_assert_eq!(updated.identity.version, base_ver.saturating_add(bump));
+        prop_assert_eq!(updated.program.version, base_ver.saturating_add(bump));
     }
 }
