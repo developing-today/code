@@ -502,12 +502,29 @@ describe("F20: server-side capability enforcement", () => {
     });
     const { access_token } = (await tokenRes.json()) as { access_token: string };
 
-    for (const path of ["/mcp?ns=foo&ns=*", "/mcp?ns=*&ns=foo", "/mcp?ns=foo&ns=foo", "/mcp?ns=foo&ns=bar"]) {
+    for (const path of ["/mcp?ns=foo&ns=*", "/mcp?ns=*&ns=foo", "/mcp?ns=foo&ns=foo", "/mcp?ns=foo&ns=bar", "/mcp?ns=foo&NS=*", "/mcp?NS=foo&ns=*"]) {
       const res = await worker.fetch(mcpPost(path, access_token), env);
       expect(res.status, path).toBe(403);
       expect(((await res.json()) as { error: string }).error).toBe("insufficient_scope");
     }
     expect(bridgeCalls).toHaveLength(0);
+
+    // Authorized ?NS=* strips uppercase NS before forwarding upstream.
+    const authStar = await worker.fetch(mcpPost("/mcp?NS=*", access_token), env);
+    expect(authStar.status).toBe(200);
+    expect(bridgeCalls).toHaveLength(1);
+    expect(new URL(bridgeCalls[0].url).search).toBe("");
+
+    // Unauthorized ?NS=* is rejected with 403 and never forwarded upstream.
+    const scoped = await authorizeAndExchange(env, {
+      scope: "mcpx",
+      capabilities: "ns:foo",
+    });
+    const { access_token: scopedToken } = (await scoped.tokenRes.json()) as { access_token: string };
+    const unauthStar = await worker.fetch(mcpPost("/mcp?NS=*", scopedToken), env);
+    expect(unauthStar.status).toBe(403);
+    expect(((await unauthStar.json()) as { error: string }).error).toBe("insufficient_scope");
+    expect(bridgeCalls).toHaveLength(1);
   });
 
   it("oracle(RFC 6750): accepts case-insensitive Bearer authorization scheme in authenticateAccessToken", async () => {

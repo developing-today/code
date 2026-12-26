@@ -53,8 +53,19 @@ export interface JsonRpcMessage {
   error?: unknown;
 }
 
+function getNsParamValues(url: URL): string[] {
+  const values: string[] = [];
+  for (const [k, v] of url.searchParams.entries()) {
+    if (k.toLowerCase() === "ns") {
+      values.push(v);
+    }
+  }
+  return values;
+}
+
 export function resolveFilterSelector(url: URL): FilterSelector {
-  const raw = url.searchParams.get("ns")?.trim() || null;
+  const nsValues = getNsParamValues(url);
+  const raw = nsValues[0]?.trim() || null;
   if (raw === "*") {
     return { raw, profile: raw, mode: "full", namespaces: [] };
   }
@@ -176,7 +187,7 @@ export function authorizeFilterSelector(url: URL, authz: CapabilityAuthz): Selec
     };
   }
 
-  const rawNsValues = url.searchParams.getAll("ns");
+  const rawNsValues = getNsParamValues(url);
   if (rawNsValues.length > 1) {
     return {
       ok: false,
