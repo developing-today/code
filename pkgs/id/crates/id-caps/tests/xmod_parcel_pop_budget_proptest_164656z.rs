@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![a.clone(), b]),
             Err(ParcelError::Overlap { .. })
-        ));
+        ), "expected Overlap");
 
         let child_outside = ParcelRecord {
             id: "child".to_owned(),
@@ -154,7 +154,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![a, child_outside]),
             Err(ParcelError::OutsideParent { .. })
-        ));
+        ), "expected OutsideParent");
     }
 
     #[test]
