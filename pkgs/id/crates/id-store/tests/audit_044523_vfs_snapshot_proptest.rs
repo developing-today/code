@@ -33,9 +33,9 @@ fn token_strategy() -> BoxedStrategy<String> {
 
 fn access_class_strategy() -> BoxedStrategy<AccessClass> {
     prop_oneof![
-        Just(AccessClass::Local),
-        Just(AccessClass::Remote),
-        Just(AccessClass::Archive),
+        Just(AccessClass::Scope),
+        Just(AccessClass::Public),
+        Just(AccessClass::StoredUnverified),
     ]
     .boxed()
 }
@@ -187,7 +187,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&tampered, &manifest_linked),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        ), "expected DigestMismatch");
     }
 
     /// `export_snapshot` must reject cross-scope rows with `ScopeMismatch` and
@@ -206,7 +206,7 @@ proptest! {
             "cid-a".to_owned(),
             "loc-a".to_owned(),
             10,
-            AccessClass::Local,
+            AccessClass::Scope,
             LocationState::Fresh,
             gen_num,
         );
@@ -216,7 +216,7 @@ proptest! {
             "cid-a".to_owned(),
             "loc-a".to_owned(),
             10,
-            AccessClass::Local,
+            AccessClass::Scope,
             LocationState::Fresh,
             gen_num,
         );
@@ -225,13 +225,13 @@ proptest! {
         prop_assert!(matches!(
             export_snapshot(&layout, &manifest_wrong, std::slice::from_ref(&row_wrong_scope)),
             Err(SnapshotError::ScopeMismatch { .. })
-        ));
+        ), "expected ScopeMismatch");
 
         let manifest_empty = make_manifest(&ns, &tenant, epoch, &[]);
         prop_assert!(matches!(
             export_snapshot(&layout, &manifest_empty, std::slice::from_ref(&row_good)),
             Err(SnapshotError::ProjectionMismatch { .. })
-        ));
+        ), "expected ProjectionMismatch");
     }
 
     /// `orphan_scan` must exclude content with any `Fresh` location, classify
@@ -267,7 +267,7 @@ proptest! {
                     "cid-target".to_owned(),
                     format!("loc-{i}"),
                     obs,
-                    AccessClass::Local,
+                    AccessClass::Scope,
                     st,
                     gen_num,
                 ),

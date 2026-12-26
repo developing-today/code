@@ -11,7 +11,7 @@
 use ed25519_dalek::SigningKey;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::location_ref::TypedLocator;
-use id_core::signed_envelope::SUITE_ED25519;
+use id_core::signed_envelope::{EnvelopeId, SUITE_ED25519};
 use id_store::location_index::{
     AccessClass, LocationAssertion, LocationEntry, LocationIndex, LocationIndexError,
     LocationState, LocationTombstoneV1, MAX_LABEL_BYTES, ScopeCursor, TOMBSTONE_DOMAIN,
@@ -370,7 +370,7 @@ proptest! {
 
         let cursor = ScopeCursor {
             head_generation: Some(1),
-            head_snapshot_id: Some(snap_id),
+            head_snapshot_id: Some(EnvelopeId::from_content_id(snap_id)),
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };
