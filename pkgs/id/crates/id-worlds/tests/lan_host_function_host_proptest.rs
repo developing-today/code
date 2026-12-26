@@ -2,8 +2,8 @@
 //! (`id-worlds` audit wave 45, Refs #20785).
 
 use id_core::connectivity::ConnectionPathKind;
-use id_worlds::instance_pool::lan_host::{LanGameHostController, LanHostError};
 use id_worlds::instance_pool::InstancePoolConfig;
+use id_worlds::instance_pool::lan_host::{LanGameHostController, LanHostError};
 use proptest::prelude::*;
 
 fn arb_ident() -> impl Strategy<Value = String> {
