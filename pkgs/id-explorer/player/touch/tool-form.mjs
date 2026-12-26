@@ -142,6 +142,66 @@ export function collectQuickActions(jobs, source = "fallback") {
   return actions;
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Recover the form job and values that reproduce a committed tool command.
+ * The round-trip through jobCommands is the oracle; ambiguous or unsupported
+ * command shapes leave the form at its documented starting values.
+ */
+function restoredJob(jobs, command) {
+  if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
+  for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
+    const job = jobs[jobIndex];
+    for (const pieces of Array.isArray(job?.commands) ? job.commands : []) {
+      if (!Array.isArray(pieces)) continue;
+      const seen = new Set();
+      const pattern = [];
+      let usable = true;
+      let previousWasField = false;
+      for (const piece of pieces) {
+        if (typeof piece !== "number" || !Number.isInteger(piece)) {
+          const literal = safeText(piece);
+          pattern.push(escapeRegExp(literal));
+          if (literal) previousWasField = false;
+          continue;
+        }
+        const field = job.fields?.[piece];
+        if (!field || field.lines || previousWasField) { usable = false; break; }
+        if (seen.has(piece)) pattern.push(`\\k<f${piece}>`);
+        else {
+          seen.add(piece);
+          pattern.push(`(?<f${piece}>[\\s\\S]*?)`);
+        }
+        previousWasField = true;
+      }
+      if (!usable || !seen.size) continue;
+      let match;
+      try { match = new RegExp(`^${pattern.join("")}$`).exec(command); }
+      catch { continue; }
+      if (!match) continue;
+      const values = job.fields.map(field => safeText(field?.start));
+      let valid = true;
+      for (const index of seen) {
+        const value = match.groups?.[`f${index}`];
+        const options = job.fields[index]?.options;
+        if (Array.isArray(options) && options.length &&
+            !options.some(option => safeText(option?.value) === value)) {
+          valid = false;
+          break;
+        }
+        values[index] = value;
+      }
+      if (!valid) continue;
+      const rebuilt = jobCommands(job, values);
+      if (rebuilt.length === 1 && rebuilt[0] === command) return { index: jobIndex, values };
+    }
+  }
+  return null;
+}
+
 /**
  * Build one tool's accessible, theme-aware form, or `null` when neither
  * `tools.mjs`, an explicit `options.schema`, nor `semantic-fallback.mjs`
@@ -153,6 +213,9 @@ export function createToolForm(id, send, options = {}) {
 
   const { jobs, source } = resolved;
   const filled = jobs.map(job => job.fields.map(field => field.start));
+  const restored = restoredJob(jobs, options?.initialCommand);
+  const initialIndex = restored?.index ?? 0;
+  if (restored) filled[initialIndex] = restored.values;
   const instanceId = `tool-form-${++formSeq}`;
   const errorId = `${instanceId}-error`;
   const outputId = `${instanceId}-output`;
@@ -212,7 +275,7 @@ export function createToolForm(id, send, options = {}) {
     outputBox.hidden = !value && !options?.showOutput;
   }
 
-  let current = 0;
+  let current = initialIndex;
   let submitSeq = 0;
   let fieldNodes = [];
 
@@ -339,7 +402,7 @@ export function createToolForm(id, send, options = {}) {
   }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
-  show(0);
+  show(initialIndex);
 
   root.setError = setError;
   root.clearError = () => setError("");

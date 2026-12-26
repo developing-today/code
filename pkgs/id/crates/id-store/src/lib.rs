@@ -105,6 +105,7 @@ pub mod graph_query_ir;
 pub mod identity;
 pub mod instance_persistence;
 pub mod issuer_rotation;
+pub mod lens_catalog;
 pub mod license_evidence;
 pub mod location_index;
 pub mod location_policy;

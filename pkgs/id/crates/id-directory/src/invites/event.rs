@@ -1016,7 +1016,10 @@ mod tests {
         let signing_error = InviteEvent::sign_terms(&key, &ticket, terms(Some(0)))
             .err()
             .unwrap();
-        assert_eq!(signing_error.to_string(), "an invite use cap must be positive when present");
+        assert_eq!(
+            signing_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
 
         // Recreate an invalid persisted v2 invite from an older writer.
         let invalid = signed(
@@ -1028,7 +1031,10 @@ mod tests {
         );
         assert!(invalid.verify_signature().is_ok());
         let decode_error = InviteEvent::from_bytes(&invalid.to_bytes()).err().unwrap();
-        assert_eq!(decode_error.to_string(), "an invite use cap must be positive when present");
+        assert_eq!(
+            decode_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
 
         for cap in [None, Some(1)] {
             let event = InviteEvent::sign_terms(&key, &ticket, terms(cap)).unwrap();
