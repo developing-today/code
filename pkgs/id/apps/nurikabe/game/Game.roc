@@ -1226,3 +1226,11 @@ expect move_budget(7) == 50 and move_budget(8) == 45 and move_budget(10) == 38 a
 
 # Records carry the campaign state and wants matches the manifest doc.
 expect Str.contains(records(play(0, ["hint"])), "\"debt\"") and Str.contains(records(play(0, ["hint"])), "\"attempt\"") and Str.contains(records(play(0, ["hint"])), "\"losses\"") and wants(init(0)) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+expect {
+    grid_click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":10,\"y\":7}"
+    update(init(0), 0, grid_click).history == ["sea G4"]
+}
+expect {
+    grid_click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":11,\"y\":7}"
+    update(init(0), 0, grid_click).history == ["sea G4"]
+}
