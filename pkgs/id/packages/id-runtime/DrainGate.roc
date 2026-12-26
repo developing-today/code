@@ -1,14 +1,14 @@
 ## Pure deterministic graceful-shutdown and drain-gate state machine portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Tracks bounded in-flight work, rejects new admissions once draining begins, and signals completion when in-flight count hits zero.
 DrainGate := {}.{
-    DrainGate : {
+    State : {
         max_in_flight : U64,
         in_flight : U64,
         draining : Bool,
     }
 
     ## Create an open drain gate with positive concurrency capacity (`max_in_flight > 0`).
-    init : U64 -> Try(DrainGate, [InvalidCapacity])
+    init : U64 -> Try(State, [InvalidCapacity])
     init = |max_in_flight| {
         if max_in_flight == 0 {
             Err(InvalidCapacity)
@@ -22,19 +22,19 @@ DrainGate := {}.{
     }
 
     ## Number of currently admitted in-flight operations.
-    in_flight : DrainGate -> U64
+    in_flight : State -> U64
     in_flight = |gate| gate.in_flight
 
     ## True once graceful drain has been initiated.
-    is_draining : DrainGate -> Bool
+    is_draining : State -> Bool
     is_draining = |gate| gate.draining
 
     ## True when draining has been initiated and all in-flight operations have finished.
-    is_drained : DrainGate -> Bool
+    is_drained : State -> Bool
     is_drained = |gate| gate.draining and gate.in_flight == 0
 
     ## Remaining admission slots while open (`0` once draining or at capacity).
-    remaining_capacity : DrainGate -> U64
+    remaining_capacity : State -> U64
     remaining_capacity = |gate| {
         if gate.draining or gate.in_flight >= gate.max_in_flight {
             0
@@ -44,7 +44,7 @@ DrainGate := {}.{
     }
 
     ## Transition the gate into draining mode so no further work is admitted.
-    begin_drain : DrainGate -> DrainGate
+    begin_drain : State -> State
     begin_drain = |gate| {
         max_in_flight: gate.max_in_flight,
         in_flight: gate.in_flight,
@@ -52,7 +52,7 @@ DrainGate := {}.{
     }
 
     ## Admit one unit of work if open and below `max_in_flight`.
-    try_enter : DrainGate -> Try(DrainGate, [Draining, AtCapacity])
+    try_enter : State -> Try(State, [Draining, AtCapacity])
     try_enter = |gate| {
         if gate.draining {
             Err(Draining)
@@ -68,7 +68,7 @@ DrainGate := {}.{
     }
 
     ## Release one completed unit of work without underflow.
-    leave : DrainGate -> Try(DrainGate, [NoInFlight])
+    leave : State -> Try(State, [NoInFlight])
     leave = |gate| {
         if gate.in_flight == 0 {
             Err(NoInFlight)
