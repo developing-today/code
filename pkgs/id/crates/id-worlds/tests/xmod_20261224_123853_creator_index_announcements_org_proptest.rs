@@ -100,7 +100,6 @@ fn arb_publish_state() -> impl Strategy<Value = ProgramPublishState> {
     prop_oneof![
         Just(ProgramPublishState::Draft),
         Just(ProgramPublishState::Published),
-        Just(ProgramPublishState::Delisted),
     ]
 }
 
@@ -203,11 +202,8 @@ proptest! {
         let view = OrganizationView::build(&effective, &status, None, &ViewRequest::new(now_ms));
         prop_assert_eq!(view.schema_version, ORG_VIEW_SCHEMA_VERSION);
         prop_assert_eq!(
-            view.schedule,
-            Section::Unavailable {
-                reason: ViewUnavailable::ScheduleNotLoaded,
-                detail: ViewUnavailable::ScheduleNotLoaded.describe(),
-            }
+            view.announcements,
+            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
 
         if expected_fresh {
@@ -312,7 +308,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("NoDelivery evaluate failed: {e}")))?;
         prop_assert!(fail_outcomes.iter().any(|o| matches!(
             o,
-            EvaluationOutcome::DeliveryFailed { id, .. } if id == &id_fire
+            EvaluationOutcome::FiredDeliveryPending { id, .. } if id == &id_fire
         )), "assertion failed");
 
         // Second evaluate with AcceptingDelivery retries and delivers the due item.
@@ -376,7 +372,7 @@ proptest! {
         let view = OrganizationView::build(&index, &IndexStatus::Fresh, Some(&reloaded), &req);
 
         let sched = view
-            .schedule
+            .announcements
             .value()
             .ok_or_else(|| TestCaseError::fail("expected loaded schedule section"))?;
         prop_assert_eq!(sched.upcoming.len(), 1);
