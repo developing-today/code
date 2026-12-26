@@ -79,7 +79,7 @@ proptest! {
             prop_assert!(matches!(
                 later,
                 Err(CeilingAttenuateError::LaterExpiry { .. })
-            ));
+            ), "expected LaterExpiry");
             if let Err(err) = later {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }
@@ -128,7 +128,7 @@ proptest! {
                 source_record: None,
             };
             let snap = Snapshot::new(vec![assertion]);
-            let profile = Profile::default();
+            let profile = Profile::INITIAL;
 
             // At or before ceiling and before expiry => Ok.
             let ok = serve_within_ceiling(
