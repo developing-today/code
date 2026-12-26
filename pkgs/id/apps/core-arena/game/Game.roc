@@ -1929,8 +1929,8 @@ restore = |raw| {
                 match U64.from_str(seed_str) {
                     Err(_) => init(0)
                     Ok(seed) => {
-                        replayed = List.fold(cmds, { m: init(seed), ok: Bool.True }, replay_step)
-                        if replayed.ok and snapshot(replayed.m) == raw { replayed.m } else { init(0) }
+                        replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
+                        if snapshot(replayed) == raw { replayed } else { init(0) }
                     }
                 }
             }
