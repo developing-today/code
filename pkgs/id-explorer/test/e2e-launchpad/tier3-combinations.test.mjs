@@ -296,9 +296,27 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
     const publicCatalog = (await h.getCatalog(h.actors.bob)).body.listings;
     assert.equal(publicCatalog.some((x) => x.id === hiddenId), false);
 
+    // Confirm the hidden listing still exists with recorded M2 stats for admins,
+    // and that default buildIndex() strips hidden entries even if handed an admin catalog.
+    const adminCatalog = (await h.getCatalog(h.actors.admin)).body.listings;
+    const hiddenRecord = adminCatalog.find((x) => x.id === hiddenId);
+    assert.ok(hiddenRecord?.hidden, "Admin catalog must retain hidden listing for auditability");
+    assert.ok(hiddenRecord.opens >= 1, "Hidden listing must retain recorded M2 opens stat");
+
     const index = buildIndex(publicCatalog);
     assert.equal(search(index, "stealthnebula777", { limit: 10 }).length, 0);
-    assert.equal(suggest(index, "stealth", { limit: 10 }).apps.length, 0);
+    // Generic prefix "stealth" legitimately matches public app `vaultbreak` (genre/tag `stealth-puzzle`),
+    // so assert hiddenId never leaks into either search() or suggest() while unique prefix "stealthnebula" yields 0 hits.
+    assert.equal(search(index, "stealth", { limit: 50 }).some((r) => r.id === hiddenId), false);
+    assert.equal(suggest(index, "stealth", { limit: 10 }).apps.some((a) => a.id === hiddenId), false);
+    const uniqueSug = suggest(index, "stealthnebula", { limit: 10 });
+    assert.equal(uniqueSug.apps.length, 0);
+    assert.equal(uniqueSug.filters.length, 0);
+
+    const adminDefaultIndex = buildIndex(adminCatalog);
+    assert.equal(search(adminDefaultIndex, "stealthnebula777", { limit: 10 }).length, 0);
+    assert.equal(suggest(adminDefaultIndex, "stealth", { limit: 10 }).apps.some((a) => a.id === hiddenId), false);
+    assert.equal(suggest(adminDefaultIndex, "stealthnebula", { limit: 10 }).apps.length, 0);
 
     const sem = await h.getSemantic("stealthnebula777", { limit: 10, actor: h.actors.bob });
     assert.equal("listings" in (sem.body ?? {}), false);
