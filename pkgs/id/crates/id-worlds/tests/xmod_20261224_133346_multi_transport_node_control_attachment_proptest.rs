@@ -107,12 +107,12 @@ proptest! {
         prop_assert_eq!(route.authorize_write(proposed_write).is_ok(), write_ok);
 
         let join_policy = WorldJoinPolicy {
-            min_carrier,
-            allow_readonly_fallback: allow_readonly,
+            min_join_carrier: min_carrier,
+            allow_read_only_below_min: allow_readonly,
         };
         let join_res = join_policy.authorize_join(join_carrier);
         if join_carrier.security_tier() >= min_carrier.security_tier() {
-            prop_assert_eq!(join_res, Ok(JoinAccess::FullSession));
+            prop_assert_eq!(join_res, Ok(JoinAccess::Full));
         } else if allow_readonly {
             prop_assert_eq!(join_res, Ok(JoinAccess::ReadOnly));
         } else {
@@ -157,7 +157,7 @@ proptest! {
         } else if is_write && !env_carrier.supports_writes() {
             prop_assert!(matches!(
                 res,
-                Err(TransportError::ReadOnlyCarrierWrite(_))
+                Err(TransportError::ReadOnlyCarrier(_))
             ));
         } else if env_carrier.security_tier() < min_carrier.security_tier() {
             prop_assert!(matches!(

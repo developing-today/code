@@ -41,8 +41,9 @@ proptest! {
         prop_assert_eq!(id.len(), 32);
 
         let root = PathBuf::from("/tmp/id-worlds-mig");
+        let mig_dir = migrations_dir(&root);
         prop_assert_eq!(
-            migrations_dir(&root).file_name().and_then(|n| n.to_str()),
+            mig_dir.file_name().and_then(|n| n.to_str()),
             Some(MIGRATION_DIR_NAME)
         );
         prop_assert!(source_record_path(&root, &world).starts_with(migrations_dir(&root)));
