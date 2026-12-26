@@ -126,17 +126,21 @@ Ingest outcomes are `accepted`, `duplicate`, `fork`, `waiting` and `refused` —
 
 ### Event-kind constants
 
-About 25 `kind` values are named as constants across `id-store`, `id-events` and `id-core`:
+34 `kind` values are named as `*_KIND` constants across `id-store` (20), `id-events` (12), `id-sync` (1), and `id-worlds` (1):
 
 ```text
-chat.message.v1        chat.anchor.v1         document.put
-document.remove        media.put              media.remove
-note.create            note.revise            note.link
-tag.set                tag.clear              session.checkpoint
-identity               issuer.rotation        device.add
-device.revoke          attestation.genesis    attestation.claim
-attestation.witness_decision                 attestation.objection
-idset.writer           idset.rescind          chained.message
+chat.message.v1              chat.anchor.v1               chat.resolution.v1
+chat.proposal.v1             chat.proposal-rejection.v1   chat.proposal-withdrawal.v1
+talk.post.v1                 document.put                 document.remove
+media.put                    media.remove                 note.create
+note.revise                  note.set_access              note.link
+tag.set                      tag.clear                    session.checkpoint
+identity                     issuer.rotation              device.add
+device.revoke                attestation.genesis          attestation.claim
+attestation.witness_decision attestation.objection        attestation.audit_report
+attestation.receipt          attestation.closure          idset.writer
+idset.rescind                idset.view                   chained.message
+world.move
 ```
 
 In addition, the group operation kinds are carried by `id_events::groups` — group create, member and role operations, validated in the event store's resolve and ingest paths. The group commands that produce them are in [Groups, documents, claims and keys](cli-groups-identity.md).
