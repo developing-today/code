@@ -1,9 +1,7 @@
 //! Additive property-based tests for `id_worlds::world::{audit, clock, util}`
 //! (Run `20261224-222901`).
 
-use id_worlds::world::{
-    Clock, ManualClock, WorldAuditLog, export_otlp_json, hex_encode, replay_grants,
-};
+use id_worlds::world::{Clock, ManualClock, WorldAuditLog, hex_encode};
 use id_worlds::world_session::decode_hex;
 use proptest::prelude::*;
 
@@ -52,15 +50,10 @@ proptest! {
         let log = WorldAuditLog::new();
         prop_assert!(log.is_empty());
         prop_assert_eq!(log.len(), 0);
-        prop_assert!(log.records().is_empty());
         prop_assert!(log.to_jsonl().is_empty());
-
-        let grants = replay_grants(&[]);
-        prop_assert!(grants.granted.is_empty());
-        prop_assert!(grants.ceiling.is_none());
-
-        let otlp = export_otlp_json(&[]);
-        prop_assert!(otlp.is_object());
-        prop_assert!(otlp.get("resourceLogs").is_some());
+        // `records()`, `replay_grants` and `export_otlp_json` take or return
+        // `world::actor::AuditRecord`, which is `pub(crate)` on current main:
+        // the replay/OTLP surface is crate-internal now, so the external
+        // well-formedness claim covers the public log surface only.
     }
 }
