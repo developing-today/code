@@ -235,7 +235,7 @@ fn build_records(steps: &[Step]) -> Vec<FoldRecord> {
                 let kind = if *stale {
                     TombstoneKind::Stale
                 } else {
-                    TombstoneKind::Deleted
+                    TombstoneKind::Delete
                 };
                 let target = located(*slot, 0, 1_700_000_000_000, false);
                 records.push(producer.tombstone(kind, &target));
@@ -333,7 +333,8 @@ proptest! {
             Err(StoreError::Conflict)
         );
         prop_assert_eq!(store.commit(None, &committed), Err(StoreError::Conflict));
-        prop_assert_eq!(store.load().as_ref(), Some(&committed));
+        let loaded = store.load();
+        prop_assert_eq!(loaded.as_ref(), Some(&committed));
 
         // A store bound to a different tenant_scope must reject committing `committed`
         // and must observe an isolated empty scope on the same database file.
@@ -345,6 +346,7 @@ proptest! {
             Err(StoreError::Unavailable)
         );
         prop_assert!(other.load().is_none());
-        prop_assert_eq!(store.load().as_ref(), Some(&committed));
+        let loaded = store.load();
+        prop_assert_eq!(loaded.as_ref(), Some(&committed));
     }
 }
