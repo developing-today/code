@@ -118,17 +118,29 @@ proptest! {
             optional: vec![],
         };
         let purity = PurityLevel::L5FetchImpure;
-        let decls = compose_capability_declarations(&doc, purity)
-            .expect("valid composition")
-            .expect("non-empty capability declarations");
+        let composed = compose_capability_declarations(&doc, purity);
+        if cap_str == "time.now" {
+            let decls = composed
+                .expect("valid composition")
+                .expect("non-empty capability declarations");
 
-        prop_assert!(decls.has_request_tag(cap));
-        prop_assert!(decls.has_result_tag(cap));
-        prop_assert!(decls.cap_req.contains(&request_tag_name(cap)));
-        prop_assert!(decls.cap_result.contains(&result_tag_name(cap)));
+            prop_assert!(decls.has_request_tag(cap));
+            prop_assert!(decls.has_result_tag(cap));
+            prop_assert!(decls.cap_req.contains(&request_tag_name(cap)));
+            prop_assert!(decls.cap_result.contains(&result_tag_name(cap)));
 
-        // Direct generators match composed output identically.
-        prop_assert_eq!(generate_cap_req(&doc, purity).expect("req"), decls.cap_req);
-        prop_assert_eq!(generate_cap_result(&doc, purity).expect("res"), decls.cap_result);
+            // Direct generators match composed output identically.
+            prop_assert_eq!(generate_cap_req(&doc, purity).expect("req"), decls.cap_req);
+            prop_assert_eq!(generate_cap_result(&doc, purity).expect("res"), decls.cap_result);
+        } else {
+            // Current contract (roc_cap_req.rs `generate_cap_result`,
+            // world_caps.rs `roc_success_u64_field`): only `time.now`
+            // and `random.u64` carry a proven typed result schema;
+            // providers without result metadata fail closed and a
+            // composition never returns a partial pair (production
+            // tests `test_scalar_result_golden_and_unknown_schema_refusal`
+            // and `unsupported_result_schema_never_returns_a_partial_pair`).
+            prop_assert!(composed.is_err());
+        }
     }
 }
