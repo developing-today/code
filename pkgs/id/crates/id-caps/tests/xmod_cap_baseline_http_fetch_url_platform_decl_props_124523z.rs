@@ -314,12 +314,12 @@ proptest! {
 
         // Reject forbidden forms.
         prop_assert!(validate_http_fetch_entry("").is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}/api")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:{bad_port}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}/api", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("user@{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!(" {}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}:{}", host, bad_port)).is_err());
         prop_assert!(validate_http_fetch_entry(&"a".repeat(MAX_HTTP_FETCH_URL_BYTES + 1)).is_err());
     }
 
@@ -473,20 +473,19 @@ proptest! {
         let mut d = base.clone();
         d.format_version = bad_ver;
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::UnsupportedFormat(bad_ver));
+        prop_assert_eq!(err.clone(), PlatformRefusal::UnsupportedFormat(bad_ver));
         prop_assert_eq!(err.code(), "unsupported_format");
 
         // Empty platform name.
         let mut d = base.clone();
         d.platform = "   ".to_owned();
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::EmptyField("platform"));
+        prop_assert_eq!(err.clone(), PlatformRefusal::EmptyField("platform"));
         prop_assert_eq!(err.code(), "empty_field");
 
         // Epoch not forward.
         let err = validate_platform_declaration(&base, Some(epoch)).unwrap_err();
-        prop_assert_eq!(
-            err,
+        prop_assert_eq!(err.clone(),
             PlatformRefusal::EpochNotForward {
                 previous: epoch,
                 offered: epoch,
@@ -498,22 +497,21 @@ proptest! {
         let mut d = base.clone();
         d.expires_at = Some(issued_at);
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::ExpiryNotAfterIssue);
+        prop_assert_eq!(err.clone(), PlatformRefusal::ExpiryNotAfterIssue);
         prop_assert_eq!(err.code(), "expiry_not_after_issue");
 
         // Duplicate offered capability.
         let mut d = base.clone();
         d.offered_capabilities = vec!["time.now".to_owned(), "time.now".to_owned()];
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::DuplicateEntry("time.now".to_owned()));
+        prop_assert_eq!(err.clone(), PlatformRefusal::DuplicateEntry("time.now".to_owned()));
         prop_assert_eq!(err.code(), "duplicate_entry");
 
         // Unknown capability (outside CATALOG).
         let mut d = base.clone();
         d.offered_capabilities = vec!["definitely.not.in.catalog".to_owned()];
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(
-            err,
+        prop_assert_eq!(err.clone(),
             PlatformRefusal::UnknownCapability("definitely.not.in.catalog".to_owned())
         );
         prop_assert_eq!(err.code(), "unknown_capability");
@@ -522,7 +520,7 @@ proptest! {
         let mut d = base;
         d.reserved_extensions.pop();
         let err = validate_platform_declaration(&d, None).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::ReservedExtensionsMismatch);
+        prop_assert_eq!(err.clone(), PlatformRefusal::ReservedExtensionsMismatch);
         prop_assert_eq!(err.code(), "reserved_extensions_mismatch");
     }
 
