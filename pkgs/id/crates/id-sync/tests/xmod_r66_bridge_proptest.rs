@@ -117,7 +117,8 @@ proptest! {
         let hash = body_hash_hex(&body);
         prop_assert_eq!(hash.len(), 64);
         prop_assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-        prop_assert_eq!(hash.as_str(), body_hash_hex(&body).as_str());
+        let body_hex = body_hash_hex(&body);
+        prop_assert_eq!(hash.as_str(), body_hex.as_str());
         if body.is_empty() {
             prop_assert!(hash.starts_with("af1349b9"));
         }
