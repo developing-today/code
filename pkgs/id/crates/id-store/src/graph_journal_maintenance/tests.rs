@@ -2043,12 +2043,9 @@ fn gossip_seeds_from_one_store_and_applies_rotations_to_another() {
     assert_eq!(seed.verifier.chain().active_epoch, 1);
     assert_eq!(log.summary(&genesis.id).count, 1);
 
-    assert!(
-        target
-            .maintenance()
-            .list_handovers(&genesis.id)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        target.maintenance().list_handovers(&genesis.id).unwrap(),
+        Vec::new()
     );
     let report = target
         .maintenance()
