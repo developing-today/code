@@ -430,7 +430,7 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       const headers = new Headers(init?.headers);
       expect(headers.get("authorization")).toBeNull();
       expect(headers.get("cookie")).toBeNull();
-      return new Response(JSON.stringify([{ id: "chess", title: "Chess", service: false, private_id: "do not return" }]));
+      return Response.json([{ id: "chess", title: "Chess", service: false, private_id: "do not return" }]);
     });
     vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) =>
       String(input) === "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json"
