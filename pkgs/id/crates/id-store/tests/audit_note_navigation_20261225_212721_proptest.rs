@@ -522,6 +522,6 @@ proptest! {
             &|id| if *id == missing_hash { None } else { Some(500) },
             &|_| true,
         );
-        prop_assert_eq!(result, Err(NoteGraphError::MissingReceiptTime(missing_hash)));
+        prop_assert!(matches!(&result, Err(NoteGraphError::MissingReceiptTime(h)) if *h == missing_hash), "expected MissingReceiptTime");
     }
 }

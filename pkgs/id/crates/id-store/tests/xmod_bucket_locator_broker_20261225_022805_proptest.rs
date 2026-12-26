@@ -226,7 +226,7 @@ proptest! {
                 MemoryStorage::new(),
             ),
             Err(BrokerError::MissingIsolation(_))
-        ));
+        ), "expected MissingIsolation for an empty bucket_id");
         prop_assert!(matches!(
             BucketBroker::new(
                 BucketRef {
