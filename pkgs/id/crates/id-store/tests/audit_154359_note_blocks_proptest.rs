@@ -58,7 +58,7 @@ proptest! {
 
         let bytes = tree.to_bytes().unwrap();
         let decoded = BlockTree::from_bytes(&bytes).unwrap();
-        prop_assert_eq!(decoded, tree);
+        prop_assert_eq!(decoded.clone(), tree);
 
         let all = decoded.all_ids();
         let expected_ids: Vec<BlockId> = id_list.into_iter().map(BlockId).collect();
