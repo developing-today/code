@@ -21,7 +21,7 @@ fn sample_query(limit: usize) -> Query {
     Query {
         patterns: vec![TriplePattern::default()],
         projection: vec![],
-        limit: Some(limit.max(1)),
+        limit: Some(limit.max(1) as u32),
         cursor: None,
     }
 }
@@ -38,7 +38,7 @@ proptest! {
     ) {
         let graph = LogicalGraphId::new([graph_byte; 32]);
         let q = sample_query(limit);
-        let frontier = Frontier::default();
+        let frontier = Frontier([0u8; 32]);
 
         let cap = QueryCap::issue(graph, &q, frontier.clone(), exp_a);
         let att = cap.attenuate(exp_b);
@@ -100,7 +100,7 @@ proptest! {
         prop_assert!(imp_union.contains(WorldPowers::implied_by(s2)));
 
         // Effective powers always contain both explicit and implied powers.
-        let eff = p.effective(s1);
+        let eff = WorldPowers::effective(s1, p);
         prop_assert!(eff.contains(p));
         prop_assert!(eff.contains(WorldPowers::implied_by(s1)));
 
