@@ -30,8 +30,11 @@ proptest! {
         prop_assert_eq!(JournalOrdering::parse(ord.as_str()), Some(ord));
         prop_assert_eq!(kind.is_durable(), !matches!(kind, NeedKind::EphemeralSessionScratch));
 
+        // Current contract (storage_needs.rs `storage_needs_from_app_toml`):
+        // needs live under `[storage.needs.<name>]`; a `[storage.<name>]`
+        // table is not examined and yields an empty `StorageNeeds`.
         let valid_toml = format!(
-            "[storage.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\n"
+            "[storage.needs.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\n"
         );
         let parsed = storage_needs_from_app_toml(&valid_toml);
         prop_assert!(parsed.is_ok());
@@ -42,7 +45,7 @@ proptest! {
 
         let forbidden = LOCATION_FIELDS[loc_idx];
         let bad_toml = format!(
-            "[storage.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\n{forbidden} = \"/tmp/nope\"\n"
+            "[storage.needs.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\n{forbidden} = \"/tmp/nope\"\n"
         );
         let err = storage_needs_from_app_toml(&bad_toml);
         prop_assert!(matches!(err, Err(StorageNeedsError::LocationField { .. })), "expected StorageNeedsError::LocationField");
