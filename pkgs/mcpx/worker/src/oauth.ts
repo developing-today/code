@@ -1431,10 +1431,11 @@ export async function authenticateAccessToken(
   env: OAuthEnv & { MACHINE_BEARER?: string },
 ): Promise<AuthResult> {
   const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) {
+  const bearerMatch = authorization ? /^Bearer\s+(.+)$/i.exec(authorization) : null;
+  if (!bearerMatch) {
     return { ok: false, status: 401, error: "invalid_token", reason: "missing or malformed Bearer token" };
   }
-  const token = authorization.slice("Bearer ".length).trim();
+  const token = bearerMatch[1].trim();
   if (!token) {
     return { ok: false, status: 401, error: "invalid_token", reason: "empty Bearer token" };
   }
