@@ -96,6 +96,10 @@
  */
 import { Turso, iArg, tArg, type TursoArg } from "./turso";
 import { queueNow, type SinkEnv } from "./sink";
+import { EVENT_INGEST_DDL } from "./refs";
+import { SYNC_QUEUE_DDL, enqueueRehostSyncStmt } from "./sync_queue";
+
+export const DEFAULT_META_STALE_AFTER_SECONDS = 3600;
 
 export const MIRROR_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS github_mirror_issues (
@@ -117,6 +121,11 @@ export const MIRROR_DDL: string[] = [
      merged INTEGER NOT NULL DEFAULT 0,
      draft INTEGER NOT NULL DEFAULT 0,
      head_sha TEXT, head_ref TEXT, base_ref TEXT,
+     head_repo TEXT,
+     is_fork INTEGER NOT NULL DEFAULT 0,
+     merged_at TEXT,
+     mergeable TEXT,
+     source_provenance TEXT,
      labels TEXT NOT NULL DEFAULT '[]',
      assignees TEXT NOT NULL DEFAULT '[]',
      comments INTEGER NOT NULL DEFAULT 0,
@@ -129,7 +138,11 @@ export const MIRROR_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS github_mirror_meta (
      repo TEXT PRIMARY KEY,
      last_webhook_at TEXT, last_webhook_event TEXT,
-     last_backfill_at TEXT)`,
+     last_backfill_at TEXT,
+     stale_after_seconds INTEGER NOT NULL DEFAULT 3600,
+     source_provenance TEXT,
+     last_sync_at TEXT,
+     last_generation_id TEXT)`,
   `CREATE TABLE IF NOT EXISTS github_mirror_tombstones (
      repo TEXT NOT NULL, number INTEGER NOT NULL,
      gh_updated_at TEXT,
@@ -162,6 +175,8 @@ export const MIRROR_DDL: string[] = [
      mirrored_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS github_label_history_issue
      ON github_label_history(repo, number, id)`,
+  ...EVENT_INGEST_DDL,
+  ...SYNC_QUEUE_DDL,
 ];
 
 type Obj = Record<string, unknown>;
@@ -278,6 +293,11 @@ export interface PrRow extends IssueRow {
   head_sha: string | null;
   head_ref: string | null;
   base_ref: string | null;
+  head_repo: string | null;
+  is_fork: number;
+  merged_at: string | null;
+  mergeable: string | null;
+  source_provenance: string;
   /**
    * The version of the comments count, kept separate from the
    * snapshot version (gh_updated_at): the backfill sweep joins the
@@ -289,17 +309,48 @@ export interface PrRow extends IssueRow {
   comments_gh_updated_at: string | null;
 }
 
-export function buildPrRow(payload: Obj, repo: string, bodyHash: string | null): PrRow {
+/**
+ * Determine whether a PR comes from a fork repository relative to `baseRepo`.
+ * Note: a PR whose head repo equals `baseRepo` (even when `baseRepo` itself is
+ * a fork repo like developing-today-forks/opencode) is a same-repo branch PR,
+ * NOT a cross-repo fork PR. An omitted, deleted, or incomplete head repo
+ * (`head.repo` absent/null or missing a non-empty `full_name`) is treated
+ * conservatively as a fork (fail-closed).
+ */
+function isCrossRepoForkPr(_head: Obj, baseRepo: string, headRepo: string | null): number {
+  if (headRepo === null || !headRepo.trim()) return 1;
+  return headRepo.toLowerCase() !== baseRepo.toLowerCase() ? 1 : 0;
+}
+
+function mergeableText(pr: Obj): string | null {
+  if (typeof pr.mergeable === "boolean") return pr.mergeable ? "true" : "false";
+  return str(pr, "mergeable");
+}
+
+export function buildPrRow(
+  payload: Obj,
+  repo: string,
+  bodyHash: string | null,
+  sourceProvenance = "webhook:pull_request",
+): PrRow {
   const pr = (payload.pull_request ?? {}) as Obj;
+  const head = (pr.head ?? {}) as Obj;
+  const headRepoObj = (head.repo ?? null) as Obj | null;
+  const headRepo = headRepoObj ? str(headRepoObj, "full_name") : null;
   const base = buildIssueRow({ issue: pr }, repo, bodyHash);
   return {
     ...base,
     comments_gh_updated_at: str(pr, "comments_updated_at") ?? base.gh_updated_at,
     merged: pr.merged === true || typeof pr.merged_at === "string" ? 1 : 0,
     draft: pr.draft === true ? 1 : 0,
-    head_sha: str((pr.head ?? {}) as Obj, "sha"),
-    head_ref: str((pr.head ?? {}) as Obj, "ref"),
+    head_sha: str(head, "sha"),
+    head_ref: str(head, "ref"),
     base_ref: str((pr.base ?? {}) as Obj, "ref"),
+    head_repo: headRepo,
+    is_fork: isCrossRepoForkPr(head, repo, headRepo),
+    merged_at: str(pr, "merged_at"),
+    mergeable: mergeableText(pr),
+    source_provenance: sourceProvenance,
   };
 }
 
@@ -360,40 +411,75 @@ interface Stmt {
 
 function metaStamp(repo: string, event: string, at: string): Stmt {
   return {
-    sql: `INSERT INTO github_mirror_meta (repo, last_webhook_at, last_webhook_event)
-          VALUES (?, ?, ?)
+    sql: `INSERT INTO github_mirror_meta (repo, last_webhook_at, last_webhook_event, stale_after_seconds, source_provenance)
+          VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(repo) DO UPDATE SET last_webhook_at = excluded.last_webhook_at,
-            last_webhook_event = excluded.last_webhook_event`,
-    args: [tArg(repo), tArg(at), tArg(event)],
+            last_webhook_event = excluded.last_webhook_event,
+            stale_after_seconds = excluded.stale_after_seconds,
+            source_provenance = excluded.source_provenance`,
+    args: [tArg(repo), tArg(at), tArg(event), iArg(DEFAULT_META_STALE_AFTER_SECONDS), tArg(`webhook:${event}`)],
   };
+}
+
+/**
+ * Staleness check matching IC-1 (`git.security.cab` contract):
+ * stale when the newest observed timestamp (`last_sync_at`, `last_webhook_at`,
+ * or `last_backfill_at`) is missing/unparseable or older than
+ * `stale_after_seconds`.
+ */
+export function isMirrorMetaStale(
+  meta: {
+    last_webhook_at?: string | null;
+    last_backfill_at?: string | null;
+    last_sync_at?: string | null;
+    stale_after_seconds?: number | null;
+  },
+  nowMs: number = Date.now(),
+): boolean {
+  const candidates = [meta.last_sync_at, meta.last_webhook_at, meta.last_backfill_at]
+    .filter((v): v is string => typeof v === "string" && v.length > 0)
+    .map((v) => Date.parse(v))
+    .filter((ms) => Number.isFinite(ms));
+  if (candidates.length === 0) return true;
+  const newestMs = Math.max(...candidates);
+  const staleAfter =
+    typeof meta.stale_after_seconds === "number" && Number.isFinite(meta.stale_after_seconds) && meta.stale_after_seconds > 0
+      ? meta.stale_after_seconds
+      : DEFAULT_META_STALE_AFTER_SECONDS;
+  return (nowMs - newestMs) / 1000 > staleAfter;
 }
 
 const MIRROR_TABLES = ["github_mirror_issues", "github_mirror_pull_requests"];
 
 /**
  * Idempotent column migration for databases created before
- * comments_gh_updated_at (and, later, parent_number) existed:
- * CREATE TABLE IF NOT EXISTS cannot add a column to an existing
- * table, so probe pragma_table_info and ALTER only when a column
- * is absent. A null probe (no COUNT row) means the table state is
- * unreadable — skip and let the writes surface any real error
- * rather than guessing.
+ * comments_gh_updated_at, parent_number, or Epic #32234 PR/meta columns
+ * existed: CREATE TABLE IF NOT EXISTS cannot add a column to an existing
+ * table, so probe pragma_table_info and ALTER only when a column is absent.
+ * A null probe (no COUNT row) means the table state is unreadable — skip
+ * and let the writes surface any real error rather than guessing.
  */
 async function ensureMirrorColumns(q: Turso): Promise<void> {
-  const present = await q.queryText(
-    `SELECT (SELECT COUNT(*) FROM pragma_table_info('github_mirror_issues') WHERE name = 'comments_gh_updated_at')
-          + (SELECT COUNT(*) FROM pragma_table_info('github_mirror_pull_requests') WHERE name = 'comments_gh_updated_at')
-          + (SELECT COUNT(*) FROM pragma_table_info('github_mirror_issues') WHERE name = 'parent_number')`,
-  );
-  // "3" = every migrated column present (the steady state); null =
-  // the probe returned no row, so the table state is unreadable —
-  // skip and let the writes surface any real error rather than
-  // guessing.
-  if (present === null || present === "3") return;
   const alters: [string, string][] = [
     ...MIRROR_TABLES.map((t): [string, string] => [t, "comments_gh_updated_at TEXT"]),
     ["github_mirror_issues", "parent_number INTEGER"],
+    ["github_mirror_pull_requests", "head_repo TEXT"],
+    ["github_mirror_pull_requests", "is_fork INTEGER NOT NULL DEFAULT 0"],
+    ["github_mirror_pull_requests", "merged_at TEXT"],
+    ["github_mirror_pull_requests", "mergeable TEXT"],
+    ["github_mirror_pull_requests", "source_provenance TEXT"],
+    ["github_mirror_meta", "stale_after_seconds INTEGER NOT NULL DEFAULT 3600"],
+    ["github_mirror_meta", "source_provenance TEXT"],
+    ["github_mirror_meta", "last_sync_at TEXT"],
+    ["github_mirror_meta", "last_generation_id TEXT"],
   ];
+  const probeParts = alters.map(([table, colDef]) => {
+    const colName = colDef.split(" ")[0];
+    return `(SELECT COUNT(*) FROM pragma_table_info('${table}') WHERE name = '${colName}')`;
+  });
+  const present = await q.queryText(`SELECT ${probeParts.join("\n          + ")}`);
+  // Steady state: all migrated columns present; null = unreadable probe.
+  if (present === null || present === String(alters.length)) return;
   for (const [table, column] of alters) {
     try {
       await q.execute(`ALTER TABLE ${table} ADD COLUMN ${column}`);
@@ -1092,14 +1178,18 @@ export function prUpsertStmt(row: PrRow): Stmt {
     sql: `INSERT INTO github_mirror_pull_requests (repo, number, title, body_hash,
             state, merged, draft, head_sha, head_ref, base_ref, labels,
             assignees, comments, comments_gh_updated_at, author, html_url,
-            gh_created_at, gh_updated_at, mirrored_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            gh_created_at, gh_updated_at, mirrored_at,
+            head_repo, is_fork, merged_at, mergeable, source_provenance)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE ${TOMBSTONE_GUARD_SQL}
           ON CONFLICT(repo, number) DO UPDATE SET
             title = excluded.title, body_hash = excluded.body_hash,
             state = excluded.state, merged = excluded.merged,
             draft = excluded.draft, head_sha = excluded.head_sha,
             head_ref = excluded.head_ref, base_ref = excluded.base_ref,
+            head_repo = excluded.head_repo, is_fork = excluded.is_fork,
+            merged_at = excluded.merged_at, mergeable = excluded.mergeable,
+            source_provenance = excluded.source_provenance,
             labels = excluded.labels, assignees = excluded.assignees,
             comments = CASE
               WHEN excluded.comments_gh_updated_at IS NULL
@@ -1140,6 +1230,11 @@ export function prUpsertStmt(row: PrRow): Stmt {
       tArg(row.gh_created_at),
       tArg(row.gh_updated_at),
       tArg(queueNow()),
+      tArg(row.head_repo),
+      iArg(row.is_fork),
+      tArg(row.merged_at),
+      tArg(row.mergeable),
+      tArg(row.source_provenance),
       tArg(row.repo),
       iArg(row.number),
       tArg(row.gh_updated_at),
@@ -1151,10 +1246,18 @@ export function prUpsertStmt(row: PrRow): Stmt {
 /** Upsert the PR mirror row from a `pull_request` webhook payload. */
 export async function mirrorPrEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
   const row = buildPrRow(payload, repo, await bodyHashOf((payload.pull_request ?? {}) as Obj));
+  const dirtyRefs: string[] = [];
+  if (row.number !== null) dirtyRefs.push(`refs/pull/${row.number}/head`);
+  if (row.head_ref && !row.is_fork) dirtyRefs.push(`refs/heads/${row.head_ref}`);
+  const syncStmt = enqueueRehostSyncStmt({
+    repo,
+    dirtyRefs,
+    sourceProvenance: `webhook:pull_request:${String(payload.action ?? "")}`,
+  });
   // Q7 history, as in mirrorIssueEvent; a PR's count version is its
   // own comments_gh_updated_at, and PRs carry no parent projection.
   await mirrorEvent(env, "pull_request", repo, true, row.number, (stored) => ({
-    stmts: [prUpsertStmt(row)],
+    stmts: [prUpsertStmt(row), syncStmt],
     history: stored ? snapshotHistory(stored, row, row.comments_gh_updated_at, true, senderOf(payload)) : [],
     labelHistory: labelHistoryStmts(stored, row, true, str(payload, "action"), senderOf(payload)),
   }));

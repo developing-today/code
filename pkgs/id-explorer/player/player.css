@@ -2362,7 +2362,12 @@ body:has(#game-dialog[open]) {
 
 /* Super supplies a game title and a way back outside this iframe. Keep the
    playfield and immediate controls together here, even after rotation.
-   Session, identity, saves and replay are available through Options. */
+   Session, identity, saves and replay are available through Options, which
+   lives in the shell's "…" overflow in a Super cabinet — no header row
+   pushes the game's top down; Pause/Step overlay as chips instead. */
+body[data-super-cabinet="1"][data-cabinet="play"] #cabinet-tools {
+  display: none;
+}
 body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a, [data-public-room]),
 body[data-cabinet] .bc :is(.bc-back, .bc-banner),
 body[data-cabinet="play"] main:not(.bc) > header > :not(#pause, #step, #cabinet-tools, .cabinet-offline),
@@ -2416,9 +2421,9 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
   height: 100dvh;
   padding: 4px;
   display: grid;
-  grid-template-areas: "bar" "field" "pad";
+  grid-template-areas: "field" "pad";
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   align-items: stretch;
   gap: 4px;
 }
@@ -2453,8 +2458,18 @@ body[data-cabinet="play"] main:not(.bc) > .tool-form {
   color: var(--text, #edf4ff);
 }
 body[data-cabinet="play"] main:not(.bc) > header {
-  grid-area: bar;
+  /* Overlay chips (Options standalone, Pause/Step) — never a layout row. */
+  position: fixed;
+  top: max(4px, env(safe-area-inset-top));
+  left: max(4px, env(safe-area-inset-left));
+  z-index: 6;
   flex-wrap: nowrap;
+  margin: 0;
+  pointer-events: none;
+}
+body[data-cabinet="play"] main:not(.bc) > header button {
+  pointer-events: auto;
+  background: #100e20b8;
 }
 body[data-cabinet="play"] main:not(.bc) > #audio-caption {
   position: fixed;
@@ -2476,13 +2491,20 @@ body[data-cabinet="play"] main > #surface {
   padding: 2px;
   container-type: size;
 }
+body[data-cabinet="play"] main > #surface {
+  display: flex;
+  flex-direction: column;
+}
 body[data-cabinet="play"] #surface .midway-scene {
+  /* Fill the field: the scene flexes to the available height and
+     letterboxes internally (meet/contain) instead of leaving a dead zone
+     under a width-limited board; status text keeps its natural height. */
   display: block;
+  flex: 1 1 auto;
+  min-height: 0;
   margin: auto;
   width: 100%;
   max-width: 100%;
-  height: auto;
-  max-height: 100cqh;
   object-fit: contain;
 }
 body[data-cabinet="play"] #surface > .atlas-art:first-child {
@@ -2508,7 +2530,8 @@ body[data-cabinet="play"] #controls #keys {
 }
 body[data-cabinet="play"] #controls #keys button {
   min-width: 0;
-  min-height: 46px;
+  /* Taller thumb targets claim portrait height the board can't use. */
+  min-height: clamp(46px, 8dvh, 76px);
   padding: 4px 2px;
   font-size: clamp(0.81rem, 2.6vw, 1rem);
   line-height: 1.12;
@@ -2518,9 +2541,9 @@ body[data-cabinet="play"] #controls #keys .direction-pad button {
 }
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
   body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
-    grid-template-areas: "field bar" "field pad";
+    grid-template-areas: "field pad";
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     gap: 4px 8px;
   }
   body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
