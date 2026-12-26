@@ -1654,3 +1654,33 @@ expect {
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "SCORE: p1=0 debt=0 net=0")
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "GRADE: -")
 }
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    a = update(m0, 1, "as p4")
+    a.viewer == "p4"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    a = update(m0, 1, "as p4")
+    a.last_msg == "VIEWER p4"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    Str.contains(m2.last_msg, "seat")
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: seat_locked"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: bid_must_be_0_to_3"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    b = bid_turn(m0, "4")
+    b.last_msg == "ERROR: bid_must_be_0_to_3"
+}
