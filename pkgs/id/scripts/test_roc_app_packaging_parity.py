@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from roc_app_packaging_parity import APPS_DIR, app_errors, check, main
+from roc_app_packaging_parity import APPS_DIR, UNBUILT, app_errors, check, main
 
 FULL = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
         "roc-telnet", "roc-ssh"]
@@ -73,6 +73,13 @@ class PackagingParity(unittest.TestCase):
             "unbuilt: declares roc-stdio but has no stdio/build.sh",
             "unbuilt: declares roc-world but has no program/build.sh",
         ])
+
+    def test_unbuilt_list_is_current(self):
+        # Each listed target still has its entry point and still has no
+        # build script; one that builds again comes off the list (#32247).
+        for app_id, folder in sorted(UNBUILT):
+            self.assertTrue((APPS_DIR / app_id / folder / "main.roc").is_file(), (app_id, folder))
+            self.assertFalse((APPS_DIR / app_id / folder / "build.sh").is_file(), (app_id, folder))
 
     def test_line_surfaces_need_the_world_program(self):
         supported = [item for item in FULL if item != "roc-world"]
