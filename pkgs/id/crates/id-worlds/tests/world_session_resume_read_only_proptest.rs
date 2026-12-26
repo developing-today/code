@@ -150,7 +150,7 @@ proptest! {
     }
 
     #[test]
-    fn join_with_unknown_resume_token_falls_back_cleanly_to_joined_session(
+    fn join_with_unknown_resume_token_falls_back_cleanly_to_fresh_snapshot(
         resume_token in "[0-9a-f]{16,48}",
     ) {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -175,11 +175,14 @@ proptest! {
                 .iter()
                 .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
                 .collect();
+            // A successful join now opens with a `snapshot` frame (there
+            // is no separate `joined` frame), and an unknown resume token
+            // is dropped, so the fallback is a fresh snapshot.
             assert!(
                 parsed
                     .iter()
-                    .any(|frame| frame.get("type").and_then(Value::as_str) == Some("joined")),
-                "expected joined frame on unknown resume_token fallback, got: {parsed:?}"
+                    .any(|frame| frame.get("type").and_then(Value::as_str) == Some("snapshot")),
+                "expected snapshot frame on unknown resume_token fallback, got: {parsed:?}"
             );
         });
     }

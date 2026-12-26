@@ -169,6 +169,10 @@ async fn world_net_admission_lock_lifecycle_over_loopback() -> anyhow::Result<()
     }
     let (router, addr) = spawn_loopback_host(Some("admin-secret")).await?;
     let client_ep = loopback_endpoint().await?;
+    // The host now caps concurrent connections per peer (4), and admin
+    // frames are served one operation per stream, so the lifecycle runs
+    // over a single connection with a fresh session per operation
+    // instead of one connection per operation.
     let mut client = WorldClient::connect(&client_ep, addr.clone()).await?;
 
     // Wrong admin token must be refused.
@@ -178,8 +182,8 @@ async fn world_net_admission_lock_lifecycle_over_loopback() -> anyhow::Result<()
     assert!(bad.is_err());
 
     // Valid admin token sets, lists, and clears the lock cleanly.
-    let mut client = WorldClient::connect(&client_ep, addr.clone()).await?;
-    let v1 = client
+    let mut session = client.fresh_session().await?;
+    let v1 = session
         .set_world_lock(
             "admin-secret",
             "enter",
@@ -188,16 +192,16 @@ async fn world_net_admission_lock_lifecycle_over_loopback() -> anyhow::Result<()
         .await?;
     assert!(v1 >= 1);
 
-    let mut client = WorldClient::connect(&client_ep, addr.clone()).await?;
-    let locks = client.world_locks("admin-secret").await?;
+    let mut session = client.fresh_session().await?;
+    let locks = session.world_locks("admin-secret").await?;
     assert!(locks.iter().any(|entry| entry["verb"] == "enter"));
 
-    let mut client = WorldClient::connect(&client_ep, addr.clone()).await?;
-    let cleared = client.clear_world_lock("admin-secret", "enter").await?;
+    let mut session = client.fresh_session().await?;
+    let cleared = session.clear_world_lock("admin-secret", "enter").await?;
     assert!(cleared);
 
-    let mut client = WorldClient::connect(&client_ep, addr.clone()).await?;
-    let cleared_again = client.clear_world_lock("admin-secret", "enter").await?;
+    let mut session = client.fresh_session().await?;
+    let cleared_again = session.clear_world_lock("admin-secret", "enter").await?;
     assert!(!cleared_again);
 
     router.shutdown().await?;

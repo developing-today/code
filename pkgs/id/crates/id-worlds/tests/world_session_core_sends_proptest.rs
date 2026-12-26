@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 
-use id_worlds::world::{WorldCore, WorldHandle, WorldLimits};
+use id_worlds::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
 use id_worlds::world_hub::WorldHub;
 use id_worlds::world_session::{Inbound, SessionIo, WorldService, run_session};
 use proptest::prelude::*;
@@ -129,10 +129,22 @@ proptest! {
         rt.block_on(async move {
             let core = WorldCore::new(&world_name, WorldLimits::default())
                 .map_err(|err| TestCaseError::fail(format!("WorldCore::new failed: {err}")))?;
-            let service = WorldService::new(WorldHandle::spawn(core), None);
+            let handle = WorldHandle::spawn(core);
+            // `preflight_query` now names the capability it pre-flights.
+            let (_participant, token) = handle
+                .issue("querier", WorldScopes::GUEST)
+                .await
+                .map_err(|err| TestCaseError::fail(format!("issue failed: {err}")))?;
+            let service = WorldService::new(handle, None);
             let hub = WorldHub::single_named(&world_name, service);
             let mut io = VecSessionIo::new(vec![
-                Inbound::Text(r#"{"type":"preflight_query"}"#.to_owned()),
+                Inbound::Text(
+                    serde_json::json!({
+                        "type": "preflight_query",
+                        "capability": token.expose(),
+                    })
+                    .to_string(),
+                ),
                 Inbound::Closed,
             ]);
 

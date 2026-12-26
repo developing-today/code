@@ -132,6 +132,10 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("invite failed: {err:?}")))?;
             let hub = WorldHub::single(service);
 
+            // Record query frames now carry the session capability, and
+            // `selected_records` uses the camelCase wire names
+            // (`requestId`, `maxObjects`, `maxBytes`).
+            let cap = invite.capability.clone();
             let mut io = ScriptedIo::new(vec![
                 serde_json::json!({
                     "type": "join",
@@ -140,44 +144,50 @@ proptest! {
                 // Prefix query: should only return alpha/* keys.
                 serde_json::json!({
                     "type": "records",
+                    "capability": cap,
                     "prefix": "alpha/",
                 }),
-                // Selected records with max_objects = 1: first present is granted,
+                // Selected records with maxObjects = 1: first present is granted,
                 // missing is missing, second present is over_budget.
                 serde_json::json!({
                     "type": "selected_records",
+                    "capability": cap,
                     "ids": ["alpha/1", "missing/key", "alpha/2"],
-                    "max_objects": 1,
-                    "max_bytes": 4096,
-                    "request_id": request_id,
+                    "maxObjects": 1,
+                    "maxBytes": 4096,
+                    "requestId": request_id,
                 }),
                 // Invalid: empty ids.
                 serde_json::json!({
                     "type": "selected_records",
+                    "capability": cap,
                     "ids": [],
-                    "max_objects": 1,
-                    "max_bytes": 1024,
-                    "request_id": request_id + 1,
+                    "maxObjects": 1,
+                    "maxBytes": 1024,
+                    "requestId": request_id + 1,
                 }),
                 // Invalid: duplicate ids.
                 serde_json::json!({
                     "type": "selected_records",
+                    "capability": cap,
                     "ids": ["alpha/1", "alpha/1"],
-                    "max_objects": 2,
-                    "max_bytes": 1024,
-                    "request_id": request_id + 2,
+                    "maxObjects": 2,
+                    "maxBytes": 1024,
+                    "requestId": request_id + 2,
                 }),
-                // Invalid: request_id exceeds JS safe-integer max.
+                // Invalid: requestId exceeds JS safe-integer max.
                 serde_json::json!({
                     "type": "selected_records",
+                    "capability": cap,
                     "ids": ["alpha/1"],
-                    "max_objects": 1,
-                    "max_bytes": 1024,
-                    "request_id": 9_007_199_254_740_992_u64,
+                    "maxObjects": 1,
+                    "maxBytes": 1024,
+                    "requestId": 9_007_199_254_740_992_u64,
                 }),
                 // No RecordsStore attached -> error.
                 serde_json::json!({
                     "type": "records_ticket",
+                    "capability": cap,
                 }),
             ]);
             run_session_with(&hub, &mut io, SessionConfig::default()).await;
@@ -210,7 +220,7 @@ proptest! {
                 })
                 .ok_or_else(|| TestCaseError::fail("missing selected_records frame"))?;
             prop_assert_eq!(
-                sel_frame.get("request_id").and_then(serde_json::Value::as_u64),
+                sel_frame.get("requestId").and_then(serde_json::Value::as_u64),
                 Some(request_id)
             );
             let selection = sel_frame

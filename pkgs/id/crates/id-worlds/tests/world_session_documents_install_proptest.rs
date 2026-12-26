@@ -153,7 +153,13 @@ proptest! {
                         .map(str::to_owned)
                         .ok_or_else(|| TestCaseError::fail("non-string document name"))
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?
+                // `add_bytes` leaves an `auto-*` temp tag behind for every
+                // planted blob; production's own session tests filter
+                // those out of the listing comparison the same way.
+                .into_iter()
+                .filter(|name| !name.starts_with("auto-"))
+                .collect();
 
             let expected: Vec<String> = expected_public
                 .into_iter()
