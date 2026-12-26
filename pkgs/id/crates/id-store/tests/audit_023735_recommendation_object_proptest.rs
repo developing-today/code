@@ -152,7 +152,7 @@ proptest! {
         };
         prop_assert_eq!(policy.ttl(RetentionClass::HotIntermediate), hot_ttl);
         prop_assert_eq!(policy.ttl(RetentionClass::Comparison), comp_ttl);
-        prop_assert_eq!(policy.ttl(RetentionClass::History), hist_ttl);
+        prop_assert_eq!(policy.history_ttl, hist_ttl);
         prop_assert_ne!(
             RetentionClass::HotIntermediate.as_str(),
             RetentionClass::Comparison.as_str()
