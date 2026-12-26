@@ -1888,3 +1888,43 @@ expect {
     g3 = stdio_update(g2, "hint")
     Str.contains(snapshot(g3), "\"level\":1,\"round\":2,\"score\":70,\"lives\":3,\"streak\":1,\"best\":1,")
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    seg = Str.concat("{\"challenge\":", List.get(parts, 1) ?? "")
+    Str.ends_with(seg, "\"seed\":0}}")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    seg = Str.concat("{\"challenge\":", List.get(parts, 1) ?? "")
+    Str.contains(seg, "\"seed\":0,")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    seg = Str.concat("{\"challenge\":", List.get(parts, 1) ?? "")
+    List.len(Str.to_utf8(seg)) > List.len(Str.to_utf8("{\"challenge\":{\"state\":\"playing\",\"level\":1,\"round\":2,\"score\":70,\"lives\":3,\"streak\":1,\"best\":1,\"hints\":1,\"hint_used\":1,\"seed\":0}}"))
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    seg = Str.concat("{\"challenge\":", List.get(parts, 1) ?? "")
+    Str.contains(seg, "\"hint_used\":1,\"seed\":0}")
+}
