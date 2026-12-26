@@ -1076,11 +1076,26 @@ body:has(#compose:not([hidden])) .goto-banner {
   opacity: 0.45;
 }
 
-/* Keep the actual game at viewport size when opening a cabinet. */
+/* Keep the actual game at viewport size when opening a cabinet. Opening an
+   app defaults to cabinet fullscreen (dialog fills the viewport, native
+   fullscreen on the dialog when available). .cabinet-windowed is the
+   cabinet-level window state inside Super: inset with Super visible around
+   it, independent of whether Super itself is fullscreen. */
 #panel.game-view.framed {
   padding: 0;
   width: 100vw;
 }
+#panel.game-view.cabinet-windowed {
+  inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  width: auto;
+  height: auto;
+  border: 1px solid #53456c;
+  border-radius: 16px;
+  box-shadow: 0 18px 60px #000a;
+}
+/* Side rail: floating …/X tab, draggable by its grip, dockable to either
+   edge; vertical position persists (inline top from cabinet.mjs). */
 #panel.game-view.framed > header {
   position: absolute;
   top: 30%;
@@ -1090,6 +1105,26 @@ body:has(#compose:not([hidden])) .goto-banner {
   padding: 0;
   border-radius: 15px 0 0 15px;
   background: #100e20af;
+  z-index: 5;
+}
+#panel.game-view.framed.rail-left > header {
+  right: auto;
+  left: env(safe-area-inset-left);
+  border-radius: 0 15px 15px 0;
+}
+#panel.game-view.framed .cabinet-rail-grip {
+  cursor: grab;
+  touch-action: none;
+  color: #9d94c4;
+  font-size: 16px;
+  min-height: 32px;
+}
+#panel.game-view.framed .cabinet-rail-grip:active {
+  cursor: grabbing;
+}
+#panel.game-view.framed.tools-open .cabinet-rail-grip,
+#panel.game-view:not(.framed) .cabinet-rail-grip {
+  display: none;
 }
 #panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, .cabinet-finished, #exit),
 #panel.game-view.framed:not(.tools-open) > header > :is(h2, img, a),
@@ -1097,12 +1132,15 @@ body:has(#compose:not([hidden])) .goto-banner {
   display: none;
 }
 #panel.game-view.framed.tools-open > header {
-  top: max(4px, env(safe-area-inset-top));
+  top: max(4px, env(safe-area-inset-top)) !important;
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: end;
   background: #18132cf7;
   border-radius: 14px;
+}
+#panel.game-view.framed.rail-left.tools-open > header {
+  justify-content: start;
 }
 #panel.game-view > header button {
   min-height: 44px;

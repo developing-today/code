@@ -3479,7 +3479,13 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (isSuperCabinet() && !edition) {
+  // In a Super cabinet the shell owns the chrome: Options lives in its "…"
+  // overflow (id-cabinet-options message), so this button is hidden there
+  // and no header row pushes the game's top down. Standalone/direct play
+  // keeps the in-page Options button as an overlay chip.
+  const inSuper=isSuperCabinet() && !edition;
+  if (inSuper) document.body.dataset.superCabinet="1";
+  if (inSuper) {
     const back=document.createElement("button");
     back.type="button";
     back.id="leave-game";
@@ -3527,6 +3533,15 @@ function cabinetTools() {
     document.body.dataset.cabinet=open ? "tools" : "play";
     tools.setAttribute("aria-expanded",String(open));
     tools.textContent=open ? "Back to game" : "Options";
+    // Back capture: while Options is open, the first Back press closes it
+    // (shell forwards id-cabinet-back) instead of exiting the cabinet. The
+    // shell caps consecutive captures, so Back always regains control.
+    if (inSuper) {
+      window.parent.postMessage(
+        { type: open ? "id-cabinet-back-arm" : "id-cabinet-back-disarm" },
+        location.origin,
+      );
+    }
     window.scrollTo(0,0);
     if (open) tools.focus({preventScroll:true});
     else {
@@ -3535,6 +3550,17 @@ function cabinetTools() {
     }
   }
   tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  if (inSuper) {
+    window.addEventListener("message",event=>{
+      if (event.origin!==location.origin || event.source!==window.parent) return;
+      if (event.data?.type==="id-cabinet-options") {
+        switchView(document.body.dataset.cabinet==="play");
+      } else if (event.data?.type==="id-cabinet-back") {
+        // Captured Back: close our own back-able state (Options) only.
+        if (document.body.dataset.cabinet==="tools") switchView(false);
+      }
+    });
+  }
   document.addEventListener("keydown",event=>{
     if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
         document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
