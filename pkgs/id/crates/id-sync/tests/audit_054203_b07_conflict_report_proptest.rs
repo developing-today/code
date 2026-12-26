@@ -46,7 +46,7 @@ proptest! {
             parents.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
-        prop_assert_eq!(decoded.parents, expected_parents);
+        prop_assert_eq!(&decoded.parents, &expected_parents);
         prop_assert_eq!(&decoded.body, &body);
 
         // Re-encoding the decoded header is byte-for-byte identical.
