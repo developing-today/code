@@ -14,7 +14,7 @@ use id_worlds::safety_report::{
 use id_worlds::safety_review_queue::{
     ClosureDecision, ClosureLog, Moderators, QueueError, QueuePolicy, ReviewQueue, SignedClosure,
 };
-use id_worlds::world_records::Records;
+use id_worlds::world::Records;
 use proptest::prelude::*;
 
 fn arb_reason() -> impl Strategy<Value = ReportReason> {
