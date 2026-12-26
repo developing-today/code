@@ -1,13 +1,13 @@
 ## Pure deterministic half-open byte range `[start, end)` arithmetic portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Provides bounds-checked range construction, overlap/intersection, clamping to a total byte length, and underflow-free splitting.
 ByteRange := {}.{
-    ByteRange : {
+    State : {
         start : U64,
         end : U64,
     }
 
     ## Create a half-open byte range `[start, end)` where `start <= end`.
-    init : U64, U64 -> Try(ByteRange, [InvalidRange])
+    init : U64, U64 -> Try(State, [InvalidRange])
     init = |start, end| {
         if start > end {
             Err(InvalidRange)
@@ -20,14 +20,14 @@ ByteRange := {}.{
     }
 
     ## Create a half-open byte range starting at `start` with `len` bytes.
-    from_length : U64, U64 -> ByteRange
+    from_length : U64, U64 -> State
     from_length = |start, len| {
         start: start,
         end: start + len,
     }
 
     ## Number of bytes spanned by `range`.
-    length : ByteRange -> U64
+    length : State -> U64
     length = |range| {
         if range.end >= range.start {
             range.end - range.start
@@ -37,15 +37,15 @@ ByteRange := {}.{
     }
 
     ## True when `range` spans zero bytes.
-    is_empty : ByteRange -> Bool
+    is_empty : State -> Bool
     is_empty = |range| range.start >= range.end
 
     ## True when `offset` lies within `[range.start, range.end)`.
-    contains_offset : ByteRange, U64 -> Bool
+    contains_offset : State, U64 -> Bool
     contains_offset = |range, offset| offset >= range.start and offset < range.end
 
     ## True when two non-empty byte ranges share at least one byte offset.
-    overlaps : ByteRange, ByteRange -> Bool
+    overlaps : State, State -> Bool
     overlaps = |a, b| {
         if is_empty(a) or is_empty(b) {
             Bool.False
@@ -55,7 +55,7 @@ ByteRange := {}.{
     }
 
     ## Return the overlapping half-open range of `a` and `b`, or `Err(Disjoint)` when they do not overlap.
-    intersect : ByteRange, ByteRange -> Try(ByteRange, [Disjoint])
+    intersect : State, State -> Try(State, [Disjoint])
     intersect = |a, b| {
         s = if a.start > b.start { a.start } else { b.start }
         e = if a.end < b.end { a.end } else { b.end }
@@ -67,7 +67,7 @@ ByteRange := {}.{
     }
 
     ## Clamp `range` into `[0, total_bytes)`, collapsing to an empty range at `total_bytes` when past the end.
-    clamp_to_total : ByteRange, U64 -> ByteRange
+    clamp_to_total : State, U64 -> State
     clamp_to_total = |range, total_bytes| {
         s = if range.start > total_bytes { total_bytes } else { range.start }
         e = if range.end > total_bytes { total_bytes } else { range.end }
@@ -79,7 +79,7 @@ ByteRange := {}.{
     }
 
     ## Split `range` at `offset` (`range.start <= offset <= range.end`) into `{ left, right }`.
-    split_at : ByteRange, U64 -> Try({ left : ByteRange, right : ByteRange }, [OutOfBounds])
+    split_at : State, U64 -> Try({ left : State, right : State }, [OutOfBounds])
     split_at = |range, offset| {
         if offset < range.start or offset > range.end {
             Err(OutOfBounds)
