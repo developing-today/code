@@ -38,9 +38,9 @@ The connection names are verified in
   config key `[dispatch-test] turso_url`. The database's name is the
   `/db/<database>` path segment, backed by D1 `fleet-dispatch-jobs`
   (`0beba01a-cb88-45eb-b0f6-7d69e961d04f`) in `pkgs/d1-gateway/worker/wrangler.jsonc`.
-- The Turso token is resolved **by name only** through fleet-secrets:
-  the default name is `turso.fleet-dispatch-jobs-token` — config key
-  `[dispatch-test] turso_token_name`. The GitHub token for the same
+- The `d1-gateway` Hrana bearer token is resolved **by name only** through
+  fleet-secrets: the default legacy secret name is
+  `turso.fleet-dispatch-jobs-token` — config key `[dispatch-test] turso_token_name`. The GitHub token for the same
   domain defaults to the name `github.ghcr-classic-pat`.
 - Token values enter exactly one `Authorization` header per request
   and are never printed, logged or stored. Requests are
@@ -128,8 +128,9 @@ the threshold (default 40).
 
 The domain's exit codes are 0 ok, 2 usage, 3 transport (credentials
 unresolved, store unreachable, no eligible scope) and 4 for an HTTP
-status from GitHub or Turso, including the unknown-job-id 404. The
-Turso-specific shapes: a non-2xx response is exit 4 with the first
+status from GitHub or the D1-backed jobs store (`d1-gateway` / Hrana),
+including the unknown-job-id 404. The Hrana pipeline failure shapes:
+a non-2xx response is exit 4 with the first
 300 body characters; a top-level `{"error": …}` or a per-request
 `results[i].type != "ok"` is a transport error, never an empty
 result; a non-JSON body is a transport error. `--threshold 0` is a
