@@ -69,13 +69,13 @@ proptest! {
         rt.block_on(async move {
             let core = WorldCore::new("ro-carrier-prop", WorldLimits::default()).unwrap();
             let handle = WorldHandle::spawn(core);
-            let (_participant, token) = handle.issue("reader", WorldScopes::PLAYER).await.unwrap();
+            let (_participant, token) = handle.issue("reader", WorldScopes::JOIN.union(WorldScopes::INPUT)).await.unwrap();
             let hub = WorldHub::single(WorldService::new(handle, None));
 
             let mut io = MockSessionIo::from_frames(vec![
                 json!({
                     "type": "join",
-                    "capability": token.as_str(),
+                    "capability": token.expose(),
                 }),
                 json!({
                     "type": mutating_type,
@@ -160,12 +160,12 @@ proptest! {
         rt.block_on(async move {
             let core = WorldCore::new("resume-fallback-prop", WorldLimits::default()).unwrap();
             let handle = WorldHandle::spawn(core);
-            let (_participant, token) = handle.issue("resumer", WorldScopes::PLAYER).await.unwrap();
+            let (_participant, token) = handle.issue("resumer", WorldScopes::JOIN.union(WorldScopes::INPUT)).await.unwrap();
             let hub = WorldHub::single(WorldService::new(handle, None));
 
             let mut io = MockSessionIo::from_frames(vec![json!({
                 "type": "join",
-                "capability": token.as_str(),
+                "capability": token.expose(),
                 "resume_token": resume_token,
             })]);
 

@@ -135,7 +135,7 @@ proptest! {
             assert!(handle.program_healthy().await.unwrap());
 
             let (_participant, token) = handle
-                .issue("tester", WorldScopes::PLAYER)
+                .issue("tester", WorldScopes::JOIN.union(WorldScopes::INPUT))
                 .await
                 .unwrap();
             let _ = handle.input(token, payload).await.unwrap();

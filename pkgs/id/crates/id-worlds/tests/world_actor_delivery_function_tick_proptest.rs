@@ -75,7 +75,7 @@ proptest! {
                 }),
             );
             let (_participant, token) = handle
-                .issue("driver", WorldScopes::PLAYER)
+                .issue("driver", WorldScopes::JOIN.union(WorldScopes::INPUT))
                 .await
                 .unwrap();
 

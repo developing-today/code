@@ -284,7 +284,7 @@ proptest! {
             prop_assert!(!sent.get());
             prop_assert!(dispatch_res.is_err());
         } else {
-            prop_assert_eq!(decision, SpillDecision::Allow);
+            prop_assert_eq!(decision.clone(), SpillDecision::Allow);
             prop_assert!(decision.denial_reasons().is_empty());
             prop_assert!(dispatch_res.is_ok());
             prop_assert!(sent.get());
@@ -338,12 +338,12 @@ proptest! {
         let hops = [
             Hop {
                 plane: Plane::Processing,
-                resource: "spill-eu",
+                resource: ResourceId("spill-eu".to_string()),
                 evidence: Some(&expired_ev),
             },
             Hop {
                 plane: Plane::Storage,
-                resource: "journal-eu",
+                resource: ResourceId("journal-eu".to_string()),
                 evidence: Some(&storage_ev),
             },
         ];
