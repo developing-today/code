@@ -129,7 +129,7 @@ proptest! {
             let invite = service
                 .invite(Some(&secret), "Reader".to_owned(), Some(60), None)
                 .await
-                .map_err(|err| TestCaseError::fail(format!("invite failed: {err}")))?;
+                .map_err(|err| TestCaseError::fail(format!("invite failed: {err:?}")))?;
             let hub = WorldHub::single(service);
 
             let mut io = ScriptedIo::new(vec![
