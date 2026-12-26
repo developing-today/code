@@ -328,7 +328,9 @@ proptest! {
             detected: LicenseDetection::Expression(utf8_expr.as_str()),
         };
         prop_assert_eq!(utf8_ev.status(), LicenseEvidenceStatus::Agree);
-        prop_assert!(!format!("{utf8_ev:?}").is_empty());
-        prop_assert!(!format!("{:?}", CorrectionError::DetectionNotRun).is_empty());
+        let utf8_ev_debug = format!("{utf8_ev:?}");
+        prop_assert!(!utf8_ev_debug.is_empty());
+        let dn_debug = format!("{:?}", CorrectionError::DetectionNotRun);
+        prop_assert!(!dn_debug.is_empty());
     }
 }
