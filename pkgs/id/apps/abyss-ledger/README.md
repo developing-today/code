@@ -60,11 +60,12 @@ The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
 - **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns an empty subscription/request document).
-- **Targets & inline checks:**
-  - `program/main.roc` (`roc-world`)
-  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
-  - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
-  - `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
+- **Targets, builds & checks:**
+  - `program/main.roc` + `program/build.sh` (`roc-world`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`, uses `Game.stdio_program`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `node pkgs/id/apps/abyss-ledger/test-web.mjs` (verifies web WASM panel round-trip, movement, ledger view, and snapshot/restore against `web/abyss-ledger-web.wasm`)
+  - `roc test pkgs/id/apps/abyss-ledger/game/main.roc` runs the `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger

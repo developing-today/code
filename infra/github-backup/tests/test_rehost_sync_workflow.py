@@ -49,7 +49,13 @@ class RehostSyncWorkflowTests(unittest.TestCase):
     def test_dispatch_only_no_pr_or_schedule_trigger(self):
         # Oracle: workflow_dispatch is the sole trigger; no PR/merge_group/cron triggers.
         self.assertRegex(self.text, r"(?m)^on:\n  workflow_dispatch:\n")
-        for forbidden in ("pull_request:", "pull_request_target:", "merge_group:", "schedule:", "cron:"):
+        for forbidden in (
+            "pull_request:",
+            "pull_request_target:",
+            "merge_group:",
+            "schedule:",
+            "cron:",
+        ):
             self.assertNotRegex(self.text, rf"(?m)^\s*{re.escape(forbidden)}")
 
     def test_permissions_and_coalescing_concurrency(self):
@@ -70,7 +76,11 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         # canonical pins already approved in sibling github-backup workflows.
         uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", self.text)
         self.assertGreaterEqual(len(uses), 2)
-        sibling_text = PUBLISHER.read_text(encoding="utf-8") + "\n" + TESTS_WF.read_text(encoding="utf-8")
+        sibling_text = (
+            PUBLISHER.read_text(encoding="utf-8")
+            + "\n"
+            + TESTS_WF.read_text(encoding="utf-8")
+        )
         sibling_pins = {}
         for ref in re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", sibling_text):
             action, sha = ref.split("@", 1)
@@ -101,7 +111,9 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         self.assertIn("Remove ephemeral backup root", self.text)
 
         # Ensure ${{ inputs.* }} never appears inside run: script bodies.
-        for match in re.finditer(r"(?m)^        run: \|\n((?:          .*\n|\s*\n)*)", self.text):
+        for match in re.finditer(
+            r"(?m)^        run: \|\n((?:          .*\n|\s*\n)*)", self.text
+        ):
             self.assertNotIn("${{ inputs.", match.group(1))
 
     def test_invokes_expected_drivers_in_order(self):
@@ -197,7 +209,7 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         for allowed in (
             '<https://api.github.com/repos/org/repo/pulls?page=2>; rel="next"',
             '<https://api.github.com/repos/org/repo/pulls?page=2>; REL="next"',
-            '<https://api.github.com/repos/org/repo/pulls?page=2>; rel=next',
+            "<https://api.github.com/repos/org/repo/pulls?page=2>; rel=next",
             '<https://api.github.com/repos/org/repo/pulls>; rel=next; title="p2"',
         ):
             with self.subTest(allowed=allowed):

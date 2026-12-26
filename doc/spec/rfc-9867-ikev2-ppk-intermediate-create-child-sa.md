@@ -12,7 +12,7 @@
 RFC 9867 extends IKEv2 (RFC 7296) to mix Post-quantum Preshared Keys (PPKs)
 into two exchanges that RFC 8784 did not cover:
 
-1. **`IKE_INTERMEDIATE` (RFC 9242):** Protects the *initial* IKEv2 SA before
+1. **`IKE_INTERMEDIATE` (RFC 9242):** Protects the _initial_ IKEv2 SA before
    `IKE_AUTH`, safeguarding peer identities in `IKE_AUTH` and protecting
    G-IKEv2 `GSA_AUTH` and `GSA_REGISTRATION` exchanges (RFC 9838) against
    harvest-now, decrypt-later quantum adversaries.
@@ -24,9 +24,9 @@ into two exchanges that RFC 8784 did not cover:
 
 RFC 9867 allocates two new IKEv2 Notify Message Status Types:
 
-| Value | Name | Payload Format | Exchange |
-| --- | --- | --- | --- |
-| `16445` | `USE_PPK_INT` | Empty Notification Data | `IKE_SA_INIT` |
+| Value   | Name               | Payload Format                                 | Exchange                              |
+| ------- | ------------------ | ---------------------------------------------- | ------------------------------------- |
+| `16445` | `USE_PPK_INT`      | Empty Notification Data                        | `IKE_SA_INIT`                         |
 | `16446` | `PPK_IDENTITY_KEY` | Variable `PPK_ID` + 8-octet `PPK Confirmation` | `IKE_INTERMEDIATE`, `CREATE_CHILD_SA` |
 
 ## 3. Negotiation in IKE_SA_INIT (Section 3.1)
@@ -51,6 +51,7 @@ RFC 9867 allocates two new IKEv2 Notify Message Status Types:
   `PPK Confirmation = first 8 octets of prf(PPK, Ni | Nr | SPIi | SPIr)`
 
   where `Ni`, `Nr`, `SPIi`, and `SPIr` are from `IKE_SA_INIT`.
+
 - The responder locates a matching `(PPK_ID, PPK)` whose computed confirmation
   matches the 8-octet tag and replies with an RFC 8784 `PPK_IDENTITY` notify
   containing the selected `PPK_ID`.
@@ -113,14 +114,14 @@ as RFC 9370 Section 2.2.4 (additional key exchanges during `CREATE_CHILD_SA`).
 ## 7. Implementation Checklist
 
 - [ ] Allocate and handle Notify Status Types `16445` (`USE_PPK_INT`) and
-  `16446` (`PPK_IDENTITY_KEY`).
+      `16446` (`PPK_IDENTITY_KEY`).
 - [ ] Enforce mutual exclusion of `USE_PPK_INT` and `USE_PPK` in `IKE_SA_INIT`
-  responses.
+      responses.
 - [ ] Compute `PPK Confirmation` as `first 8 octets of prf(PPK, Ni | Nr | SPIi | SPIr)`
-  in the final `IKE_INTERMEDIATE` and `first 8 octets of prf(PPK, Ni | SPIi | SPIr)`
-  in `CREATE_CHILD_SA`.
+      in the final `IKE_INTERMEDIATE` and `first 8 octets of prf(PPK, Ni | SPIi | SPIr)`
+      in `CREATE_CHILD_SA`.
 - [ ] Apply `SKEYSEED' = prf+(PPK, SK_d)` last in `IKE_INTERMEDIATE` (after
-  RFC 9370 key updates) and `SK_d' = prf+(PPK, SK_d)` in `CREATE_CHILD_SA`.
+      RFC 9370 key updates) and `SK_d' = prf+(PPK, SK_d)` in `CREATE_CHILD_SA`.
 - [ ] Return `AUTHENTICATION_FAILED` (in `IKE_INTERMEDIATE`) or
-  `NO_PROPOSAL_CHOSEN` (in `IKE_SA_INIT` / `CREATE_CHILD_SA`) on mandatory PPK
-  mismatch.
+      `NO_PROPOSAL_CHOSEN` (in `IKE_SA_INIT` / `CREATE_CHILD_SA`) on mandatory PPK
+      mismatch.

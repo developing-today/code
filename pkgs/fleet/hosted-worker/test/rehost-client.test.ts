@@ -75,7 +75,11 @@ test("IC-1 oracle: staleness boundary flips to stale=true when age exceeds stale
 });
 
 test("IC-1 oracle: unreachable, 503, 404, timeout, and corrupt JSON degrade gracefully without throwing", async () => {
-  const cases: { name: string; fetchFn: (url: string, init?: RequestInit) => Promise<Response>; expectedErr: string }[] = [
+  const cases: {
+    name: string;
+    fetchFn: (url: string, init?: RequestInit) => Promise<Response>;
+    expectedErr: string;
+  }[] = [
     {
       name: "network error",
       fetchFn: async () => {

@@ -23,14 +23,14 @@ Choosing a transport overlay for **`id`** and **`Fleet`** requires separating tw
 
 ## 2. Latency, Anonymity & Operational Comparison Matrix
 
-| Dimension | Arti `2.9+` (Onion Services v3 + CGO + Conflux) | Veilid (`0.5`–`0.6` Private Routes) | Iroh (`1.x` Direct QUIC + Relay) |
-| :--- | :--- | :--- | :--- |
-| **Anonymity Set & Model** | Strongest: 6-hop mutual-anonymity rendezvous across Tor's 4M+-user network | Moderate: DHT-routed private routes; smaller active node set than Tor | None (endpoint IPs visible to direct peers & relay operators) |
-| **Cryptographic Tamper Resistance** | **CGO** closes `tor1` AES-CTR tagging attacks + adds forward secrecy | End-to-end encrypted private-route envelopes + `VLD1` roadmap | TLS 1.3 (RFC 7250 Raw Public Keys) over QUIC |
-| **Typical RTT & Throughput** | High RTT (hundreds of ms to ~1–2 s circuit setup); Conflux improves bulk throughput | Moderate-to-high RTT (multi-hop UDP/TCP); suited for control/small payloads | Lowest RTT (direct LAN/WAN); line-rate `iroh-blobs` BLAKE3 streaming |
-| **Maturity / Security Caveat** | Client audited (7aSecurity, Dec 2025); **Onion Services explicitly marked experimental** vs. C-Tor (`arti-client` docs) | Rapidly evolving P2P network; smaller operational footprint | `Iroh 1.0+` frozen wire protocol & SemVer Rust API |
-| **Firewall / NAT Traversal** | Works behind strict NATs with zero port forwarding; TCP `:443`/bridges | UDP/TCP/WS hole-punching + relay nodes | UDP hole-punching + HTTPS `:443` relay fallback |
-| **Best Role in `id` / `Fleet`** | Homelab out-of-band `.onion` SSH rescue & high-sensitivity metadata-private bootstrap | Optional decentralized DHT rendezvous where Tor is blocked or unwanted | Primary bulk data plane (`iroh-blobs`, `iroh-gossip`, `irpc`) |
+| Dimension                           | Arti `2.9+` (Onion Services v3 + CGO + Conflux)                                                                         | Veilid (`0.5`–`0.6` Private Routes)                                         | Iroh (`1.x` Direct QUIC + Relay)                                     |
+| :---------------------------------- | :---------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| **Anonymity Set & Model**           | Strongest: 6-hop mutual-anonymity rendezvous across Tor's 4M+-user network                                              | Moderate: DHT-routed private routes; smaller active node set than Tor       | None (endpoint IPs visible to direct peers & relay operators)        |
+| **Cryptographic Tamper Resistance** | **CGO** closes `tor1` AES-CTR tagging attacks + adds forward secrecy                                                    | End-to-end encrypted private-route envelopes + `VLD1` roadmap               | TLS 1.3 (RFC 7250 Raw Public Keys) over QUIC                         |
+| **Typical RTT & Throughput**        | High RTT (hundreds of ms to ~1–2 s circuit setup); Conflux improves bulk throughput                                     | Moderate-to-high RTT (multi-hop UDP/TCP); suited for control/small payloads | Lowest RTT (direct LAN/WAN); line-rate `iroh-blobs` BLAKE3 streaming |
+| **Maturity / Security Caveat**      | Client audited (7aSecurity, Dec 2025); **Onion Services explicitly marked experimental** vs. C-Tor (`arti-client` docs) | Rapidly evolving P2P network; smaller operational footprint                 | `Iroh 1.0+` frozen wire protocol & SemVer Rust API                   |
+| **Firewall / NAT Traversal**        | Works behind strict NATs with zero port forwarding; TCP `:443`/bridges                                                  | UDP/TCP/WS hole-punching + relay nodes                                      | UDP hole-punching + HTTPS `:443` relay fallback                      |
+| **Best Role in `id` / `Fleet`**     | Homelab out-of-band `.onion` SSH rescue & high-sensitivity metadata-private bootstrap                                   | Optional decentralized DHT rendezvous where Tor is blocked or unwanted      | Primary bulk data plane (`iroh-blobs`, `iroh-gossip`, `irpc`)        |
 
 ## 3. Hybrid Transport Routing Policy for `id`
 
