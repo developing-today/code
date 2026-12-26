@@ -237,7 +237,13 @@ export function validateGitRef(ref: string): void {
     throw new FailClosed(400, "invalid_workflow_input", "workflow ref must be a non-empty trimmed string");
   }
   if (SHA_HEX_RE.test(ref)) return;
-  if (!SAFE_BRANCH_REF_RE.test(ref) || ref.includes("..") || ref.startsWith("/") || ref.endsWith("/") || ref.includes("//")) {
+  if (
+    !SAFE_BRANCH_REF_RE.test(ref) ||
+    ref.includes("..") ||
+    ref.startsWith("/") ||
+    ref.endsWith("/") ||
+    ref.includes("//")
+  ) {
     throw new FailClosed(400, "invalid_workflow_input", `unsafe workflow ref: ${ref}`);
   }
 }
@@ -579,7 +585,11 @@ export interface GitHubMcpSurface {
   listIssues(repo: string, opts?: GitHubListIssuesOpts): Promise<GitHubPaginatedResult<GitHubItem>>;
   getRateLimit(): Promise<GitHubRateLimit>;
   createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail>;
-  updatePullRequest(repo: string, number: number, input: GitHubUpdatePullRequestInput): Promise<GitHubPullRequestDetail>;
+  updatePullRequest(
+    repo: string,
+    number: number,
+    input: GitHubUpdatePullRequestInput,
+  ): Promise<GitHubPullRequestDetail>;
   postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }>;
   mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
   dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
@@ -1067,11 +1077,7 @@ export class FixtureGitHubWriter
     return { url: res.url, id: this.commentCounter };
   }
 
-  async mergePullRequest(
-    repo: string,
-    number: number,
-    input: GitHubMergePullRequestInput,
-  ): Promise<GitHubMergeResult> {
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
     validateRepoName(repo);
     const pr = this.pullRequests.get(`${repo}#${number}`);
     if (!pr) throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
@@ -1109,7 +1115,10 @@ export class FixtureGitHubWriter
   async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
     validateRepoName(repo);
     validateWorkflowDispatch(input);
-    this.dispatchedWorkflows.push({ repo, input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) } });
+    this.dispatchedWorkflows.push({
+      repo,
+      input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) },
+    });
     this.workflowRunCounter += 1;
     const runId = this.workflowRunCounter;
     const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
@@ -2431,11 +2440,7 @@ export class AppRotationGitHubWriter
     };
   }
 
-  async mergePullRequest(
-    repo: string,
-    number: number,
-    input: GitHubMergePullRequestInput,
-  ): Promise<GitHubMergeResult> {
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
     validateRepoName(repo);
     const fresh = await this.getPullRequest(repo, number, { bypassCache: true });
     if (!fresh.data) {
@@ -2482,7 +2487,10 @@ export class AppRotationGitHubWriter
         [404, 405, 409],
       );
     } catch (err) {
-      if (err instanceof FailClosed && (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)) {
+      if (
+        err instanceof FailClosed &&
+        (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)
+      ) {
         throw err;
       }
       ambiguous = true;
@@ -2636,7 +2644,11 @@ export class AppRotationGitHubWriter
       for (const rawStep of steps) {
         if (typeof rawStep !== "object" || rawStep === null) continue;
         const step = rawStep as Record<string, unknown>;
-        if (step["conclusion"] === "failure" || step["conclusion"] === "cancelled" || step["conclusion"] === "timed_out") {
+        if (
+          step["conclusion"] === "failure" ||
+          step["conclusion"] === "cancelled" ||
+          step["conclusion"] === "timed_out"
+        ) {
           const sName = typeof step["name"] === "string" ? step["name"] : "unnamed-step";
           lines.push(`  [step-failed] ${sName}: ${String(step["conclusion"])}`);
         }

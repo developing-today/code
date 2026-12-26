@@ -24,6 +24,9 @@ import foundation.AspectRatio
 import foundation.BitMask
 import foundation.GridCoord
 import foundation.ByteRange
+import foundation.ChunkPlan
+import foundation.FixedPoint
+import foundation.SpanWindow
 
 Consumer := {}.{}
 
@@ -205,3 +208,8 @@ expect GridCoord.init(0, 4) == Err(InvalidGrid)
 
 ## ByteRange: one public behaviour each, through the package.
 expect ByteRange.init(10, 5) == Err(InvalidRange)
+
+## ChunkPlan, FixedPoint, SpanWindow: one public behaviour each, through the package.
+expect ChunkPlan.init(100, 0) == Err(InvalidChunkSize)
+expect FixedPoint.init(100, 0) == Err(InvalidScale)
+expect SpanWindow.init(10, 5) == Err(InvertedSpan)

@@ -71,7 +71,9 @@ fn device_manifest_from_json_rejects_bad_versions_missing_or_non_object_sections
     ] {
         assert_eq!(
             DeviceManifest::from_json(&bad_version),
-            Err(CapError::bad_args_with("device manifest carries no version")),
+            Err(CapError::bad_args_with(
+                "device manifest carries no version"
+            )),
             "expected missing-version refusal for {bad_version}"
         );
     }
@@ -103,7 +105,13 @@ fn device_manifest_from_json_rejects_bad_versions_missing_or_non_object_sections
             "expected missing-section refusal for {section}"
         );
 
-        for non_obj in [Value::Null, json!([]), json!("text"), json!(42), json!(true)] {
+        for non_obj in [
+            Value::Null,
+            json!([]),
+            json!("text"),
+            json!(42),
+            json!(true),
+        ] {
             let mut bad_sec = base.clone();
             bad_sec[section] = non_obj.clone();
             assert_eq!(
@@ -164,11 +172,7 @@ fn device_manifest_requested_version_defaults_to_v1_and_refuses_invalid_v() {
 
 #[test]
 fn location_reading_validate_enforces_finite_and_inclusive_coordinate_bounds() {
-    let valid_bounds = [
-        (-90.0, -180.0, 0.0),
-        (90.0, 180.0, 0.0),
-        (0.0, 0.0, 15.5),
-    ];
+    let valid_bounds = [(-90.0, -180.0, 0.0), (90.0, 180.0, 0.0), (0.0, 0.0, 15.5)];
     for (lat, lon, accuracy_m) in valid_bounds {
         let reading = LocationReading {
             lat,

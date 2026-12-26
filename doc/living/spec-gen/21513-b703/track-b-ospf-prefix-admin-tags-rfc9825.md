@@ -2,18 +2,18 @@
 
 - **Batch**: `21513-b703` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9825](https://www.rfc-editor.org/info/rfc9825/) -- *Extensions to OSPF for Advertising Prefix Administrative Tags* (Proposed Standard, July 2025, IETF LSR WG; A. Lindem, Ed., P. Psenak, Y. Qu; DOI `10.17487/RFC9825`)
+- **Primary Source**: [RFC 9825](https://www.rfc-editor.org/info/rfc9825/) -- _Extensions to OSPF for Advertising Prefix Administrative Tags_ (Proposed Standard, July 2025, IETF LSR WG; A. Lindem, Ed., P. Psenak, Y. Qu; DOI `10.17487/RFC9825`)
 
 ## 1. Sub-TLV Encodings and Code Points (B931)
 
 RFC 9825 extends OSPFv2 and OSPFv3 to advertise one or more 32-bit unsigned Administrative Tags for all prefix types (intra-area, inter-area, AS-External, NSSA, and SRv6 locators). 64-bit tags were explicitly discarded.
 
-| Protocol / Parent TLV | Sub-TLV Type | RFC Reference | Notes |
-| --- | --- | --- | --- |
-| OSPFv2 Extended Prefix TLV | `13` | RFC 7684 | Carries `N >= 1` 32-bit tags |
-| OSPFv3 E-LSA Prefix TLVs (Intra/Inter/External) | `39` | RFC 8362 | `L2BM = X` (not applicable to L2 Bundle) |
-| OSPFv3 SRv6 Locator LSA | `6` | RFC 9513 | Tags SRv6 locator prefixes |
-| BGP-LS Export | TLV `1153` | RFC 9552 | IGP Route Tag TLV for controller telemetry |
+| Protocol / Parent TLV                           | Sub-TLV Type | RFC Reference | Notes                                      |
+| ----------------------------------------------- | ------------ | ------------- | ------------------------------------------ |
+| OSPFv2 Extended Prefix TLV                      | `13`         | RFC 7684      | Carries `N >= 1` 32-bit tags               |
+| OSPFv3 E-LSA Prefix TLVs (Intra/Inter/External) | `39`         | RFC 8362      | `L2BM = X` (not applicable to L2 Bundle)   |
+| OSPFv3 SRv6 Locator LSA                         | `6`          | RFC 9513      | Tags SRv6 locator prefixes                 |
+| BGP-LS Export                                   | TLV `1153`   | RFC 9552      | IGP Route Tag TLV for controller telemetry |
 
 ### Wire Validation Rules
 

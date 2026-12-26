@@ -24,11 +24,11 @@ RFC 9863 defines PCEP extensions to carry color for any TE path under a stateful
 
 Carried optionally inside the `LSP` object of `PCRpt`, `PCUpd`, and `PCInitiate` messages:
 
-| Field | Size / Value | Semantics |
-| --- | --- | --- |
-| `Type` | 16 bits (`67`) | IANA PCEP TLV Type Indicator for `Color` |
-| `Length` | 16 bits (`4`) | Fixed 4-octet value length |
-| `Color` | 32 bits (unsigned integer) | Actual color value; `0` is syntactically allowed |
+| Field    | Size / Value               | Semantics                                        |
+| -------- | -------------------------- | ------------------------------------------------ |
+| `Type`   | 16 bits (`67`)             | IANA PCEP TLV Type Indicator for `Color`         |
+| `Length` | 16 bits (`4`)              | Fixed 4-octet value length                       |
+| `Color`  | 32 bits (unsigned integer) | Actual color value; `0` is syntactically allowed |
 
 ## 3. Normative Protocol Operation and Error Handling (Section 2)
 
@@ -40,13 +40,13 @@ Carried optionally inside the `LSP` object of `PCRpt`, `PCUpd`, and `PCInitiate`
 
 ## 4. IANA Considerations (Section 6)
 
-| PCEP Registry | Code Point / Bit | Name / Meaning | Status |
-| --- | --- | --- | --- |
-| `PCEP TLV Type Indicators` | `67` | `Color` | Assigned |
-| `STATEFUL-PCE-CAPABILITY TLV Flag Field` | Bit `20` | `COLOR-CAPABILITY` | Assigned |
-| `PCEP-ERROR Object` (Error-Type `19`) | Error-value `31` | `Invalid Color` | Assigned |
-| `PCEP-ERROR Object` (Error-Type `19`) | Error-value `32` | `Inconsistent Color` | Assigned |
-| `LSP-ERROR-CODE TLV Error Code Field` | Value `9` | `Deprecated (Unsupported Color)` | Deprecated (early draft allocation) |
+| PCEP Registry                            | Code Point / Bit | Name / Meaning                   | Status                              |
+| ---------------------------------------- | ---------------- | -------------------------------- | ----------------------------------- |
+| `PCEP TLV Type Indicators`               | `67`             | `Color`                          | Assigned                            |
+| `STATEFUL-PCE-CAPABILITY TLV Flag Field` | Bit `20`         | `COLOR-CAPABILITY`               | Assigned                            |
+| `PCEP-ERROR Object` (Error-Type `19`)    | Error-value `31` | `Invalid Color`                  | Assigned                            |
+| `PCEP-ERROR Object` (Error-Type `19`)    | Error-value `32` | `Inconsistent Color`             | Assigned                            |
+| `LSP-ERROR-CODE TLV Error Code Field`    | Value `9`        | `Deprecated (Unsupported Color)` | Deprecated (early draft allocation) |
 
 ## 5. Security and Manageability Considerations (Sections 4-5)
 

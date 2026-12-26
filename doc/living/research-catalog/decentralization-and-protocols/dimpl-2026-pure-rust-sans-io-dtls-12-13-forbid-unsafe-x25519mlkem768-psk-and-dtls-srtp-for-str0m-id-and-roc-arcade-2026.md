@@ -22,14 +22,14 @@ For `developing-today/code`, `dimpl` fills a specific transport-security gap alo
 
 ## 2. Architecture, Scope & Explicit Non-Goals
 
-| Dimension | `dimpl` Design Choice | Engineering Consequence |
-| --- | --- | --- |
-| **Execution Model** | Synchronous **Sans-I/O** state machine | Event-loop agnostic (`tokio`, `smol`, raw `UdpSocket`, embedded game tick loops, or deterministic unit tests with simulated clocks). |
-| **Memory Safety** | `#![forbid(unsafe_code)]` crate-wide | Zero unsafe FFI or pointer casts inside the DTLS state machine; auditable pure-Rust record/handshake parsing. |
-| **MSRV & Licensing** | Rust `1.89.0`; dual-licensed `MIT OR Apache-2.0` | Permissive licensing compatible with `developing-today/code`; requires modern Rust toolchain (`>= 1.89.0`). |
-| **Certificate Verification** | Signature verification only; **zero PKI validation** | Emits `Output::PeerCert(&[u8])` (leaf DER bytes). Caller must enforce WebRTC SDP fingerprint matching, key pinning, or custom chain validation. |
-| **Error Semantics** | **Fatal-only `Err`**; silent drop for transport noise | Malformed datagrams and replayed/out-of-window records are logged at `debug!` and dropped internally; any `Err` requires dropping the `Dtls` instance and starting fresh. |
-| **Explicit Non-Goals** | No DTLS 1.0, no async, no `no_std` (requires allocation), no RSA, no DHE, no session resumption, no renegotiation | Dramatically shrinks attack surface and state-machine complexity; aligns with WebRTC (which performs a full handshake on ICE restart) but rules out legacy non-EMS / RSA-only DTLS peers. |
+| Dimension                    | `dimpl` Design Choice                                                                                             | Engineering Consequence                                                                                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Execution Model**          | Synchronous **Sans-I/O** state machine                                                                            | Event-loop agnostic (`tokio`, `smol`, raw `UdpSocket`, embedded game tick loops, or deterministic unit tests with simulated clocks).                                                      |
+| **Memory Safety**            | `#![forbid(unsafe_code)]` crate-wide                                                                              | Zero unsafe FFI or pointer casts inside the DTLS state machine; auditable pure-Rust record/handshake parsing.                                                                             |
+| **MSRV & Licensing**         | Rust `1.89.0`; dual-licensed `MIT OR Apache-2.0`                                                                  | Permissive licensing compatible with `developing-today/code`; requires modern Rust toolchain (`>= 1.89.0`).                                                                               |
+| **Certificate Verification** | Signature verification only; **zero PKI validation**                                                              | Emits `Output::PeerCert(&[u8])` (leaf DER bytes). Caller must enforce WebRTC SDP fingerprint matching, key pinning, or custom chain validation.                                           |
+| **Error Semantics**          | **Fatal-only `Err`**; silent drop for transport noise                                                             | Malformed datagrams and replayed/out-of-window records are logged at `debug!` and dropped internally; any `Err` requires dropping the `Dtls` instance and starting fresh.                 |
+| **Explicit Non-Goals**       | No DTLS 1.0, no async, no `no_std` (requires allocation), no RSA, no DHE, no session resumption, no renegotiation | Dramatically shrinks attack surface and state-machine complexity; aligns with WebRTC (which performs a full handshake on ICE restart) but rules out legacy non-EMS / RSA-only DTLS peers. |
 
 ## 3. Version Selection & Cryptographic Surface
 
@@ -44,13 +44,13 @@ For `developing-today/code`, `dimpl` fills a specific transport-security gap alo
 
 ### 3.2 Cipher Suites, Key Exchange & SRTP Profiles
 
-| Protocol / Mode | Supported Suites / Profiles | Notes |
-| --- | --- | --- |
-| **DTLS 1.2 (Cert)** | `ECDHE_ECDSA_AES256_GCM_SHA384`, `ECDHE_ECDSA_AES128_GCM_SHA256`, `ECDHE_ECDSA_CHACHA20_POLY1305_SHA256` | AEAD only (zero CBC/EtM); Extended Master Secret (RFC 7627) negotiated and **enforced**. |
-| **DTLS 1.2 (PSK)** | `PSK_AES128_CCM_8`, `ECDHE_PSK_CHACHA20_POLY1305_SHA256` | No X.509 certificates required; resolved via `PskResolver`. |
-| **DTLS 1.3** | `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256` | AEAD only; supports classical and hybrid PQ key exchange. |
-| **Key Exchange** | ECDHE (`P-256`, `P-384`), `X25519`, hybrid PQ **`X25519MLKEM768`** (DTLS 1.3) | Certificate signatures remain classical ECDSA (`P-256/SHA-256`, `P-384/SHA-384`). |
-| **DTLS-SRTP** | `SRTP_AEAD_AES_256_GCM`, `SRTP_AEAD_AES_128_GCM`, `SRTP_AES128_CM_SHA1_80` | RFC 5764 & RFC 7714 keying material exported via `Output::KeyingMaterial(KeyingMaterial, SrtpProfile)`. |
+| Protocol / Mode     | Supported Suites / Profiles                                                                              | Notes                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| **DTLS 1.2 (Cert)** | `ECDHE_ECDSA_AES256_GCM_SHA384`, `ECDHE_ECDSA_AES128_GCM_SHA256`, `ECDHE_ECDSA_CHACHA20_POLY1305_SHA256` | AEAD only (zero CBC/EtM); Extended Master Secret (RFC 7627) negotiated and **enforced**.                |
+| **DTLS 1.2 (PSK)**  | `PSK_AES128_CCM_8`, `ECDHE_PSK_CHACHA20_POLY1305_SHA256`                                                 | No X.509 certificates required; resolved via `PskResolver`.                                             |
+| **DTLS 1.3**        | `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`                       | AEAD only; supports classical and hybrid PQ key exchange.                                               |
+| **Key Exchange**    | ECDHE (`P-256`, `P-384`), `X25519`, hybrid PQ **`X25519MLKEM768`** (DTLS 1.3)                            | Certificate signatures remain classical ECDSA (`P-256/SHA-256`, `P-384/SHA-384`).                       |
+| **DTLS-SRTP**       | `SRTP_AEAD_AES_256_GCM`, `SRTP_AEAD_AES_128_GCM`, `SRTP_AES128_CM_SHA1_80`                               | RFC 5764 & RFC 7714 keying material exported via `Output::KeyingMaterial(KeyingMaterial, SrtpProfile)`. |
 
 ### 3.3 Post-Quantum `X25519MLKEM768` Negotiation & Fragmentation Rules
 
@@ -90,13 +90,13 @@ In September 2026, [FCast's `webrtcbin2`](https://gitlab.futo.org/fcast/webrtcbi
 
 ## 6. Comparative Protocol Positioning in `developing-today/code`
 
-| Protocol / Crate | Transport Role | Post-Quantum Status (2026) | Unsafe / C Toolchain | Best Fit in `developing-today/code` |
-| --- | --- | --- | --- | --- |
-| **`dimpl`** (`algesten/dimpl`) | Sans-I/O DTLS 1.2 / 1.3 + DTLS-SRTP + PSK | `X25519MLKEM768` in DTLS 1.3 (HRR + fragmentation) | `#![forbid(unsafe_code)]`; pure RustCrypto option (zero C/`cmake`) | WebRTC (`str0m` / `webrtcbin2`) for `id` & ROC Arcade browser bridges; lightweight UDP PSK sessions (`new_12_psk`). |
-| **Iroh / `noq` / `quinn-proto`** | QUIC streams + datagrams + NAT traversal | `X25519MLKEM768` (Iroh `v0.95`–`v0.97`) | Rustls / `aws-lc-rs` or RustCrypto | Primary native-to-native P2P transport for `id`, `fleet`, and `super`. |
-| **Noise (`snow` / PQNoise)** | Lightweight 1-RTT / 0-RTT encrypted channels | PQNoise / ML-KEM variants | Pure Rust (`snow`) | Custom non-WebRTC binary protocols where X.509/DTLS framing is unnecessary. |
-| **WebTransport (`wtransport`)** | Browser-to-Rust HTTP/3 streams & datagrams | Inherits QUIC/TLS 1.3 provider | Rust + `quinn` | Browser clients that support WebTransport directly without WebRTC ICE/SDP/SRTP. |
-| **Rosenpass** (`rosenpass-tool`) | Out-of-band PQ key exchange for WireGuard PSKs | Classic McEliece + Kyber (2-minute PSK rotation) | Rust wrapping C `libsodium` + `liboqs` | Homelab/mesh WireGuard overlay PQ hardening (queued for dedicated Lane 2 follow-up). |
+| Protocol / Crate                 | Transport Role                                 | Post-Quantum Status (2026)                         | Unsafe / C Toolchain                                               | Best Fit in `developing-today/code`                                                                                 |
+| -------------------------------- | ---------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| **`dimpl`** (`algesten/dimpl`)   | Sans-I/O DTLS 1.2 / 1.3 + DTLS-SRTP + PSK      | `X25519MLKEM768` in DTLS 1.3 (HRR + fragmentation) | `#![forbid(unsafe_code)]`; pure RustCrypto option (zero C/`cmake`) | WebRTC (`str0m` / `webrtcbin2`) for `id` & ROC Arcade browser bridges; lightweight UDP PSK sessions (`new_12_psk`). |
+| **Iroh / `noq` / `quinn-proto`** | QUIC streams + datagrams + NAT traversal       | `X25519MLKEM768` (Iroh `v0.95`–`v0.97`)            | Rustls / `aws-lc-rs` or RustCrypto                                 | Primary native-to-native P2P transport for `id`, `fleet`, and `super`.                                              |
+| **Noise (`snow` / PQNoise)**     | Lightweight 1-RTT / 0-RTT encrypted channels   | PQNoise / ML-KEM variants                          | Pure Rust (`snow`)                                                 | Custom non-WebRTC binary protocols where X.509/DTLS framing is unnecessary.                                         |
+| **WebTransport (`wtransport`)**  | Browser-to-Rust HTTP/3 streams & datagrams     | Inherits QUIC/TLS 1.3 provider                     | Rust + `quinn`                                                     | Browser clients that support WebTransport directly without WebRTC ICE/SDP/SRTP.                                     |
+| **Rosenpass** (`rosenpass-tool`) | Out-of-band PQ key exchange for WireGuard PSKs | Classic McEliece + Kyber (2-minute PSK rotation)   | Rust wrapping C `libsodium` + `liboqs`                             | Homelab/mesh WireGuard overlay PQ hardening (queued for dedicated Lane 2 follow-up).                                |
 
 ## 7. Actionable Architecture Ideas for `developing-today/code`
 

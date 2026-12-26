@@ -17,3 +17,10 @@ The view shows a button row: `[Challenge] [Hint] [Next] [Undo] [Reset] [Help]`. 
 - `pin a` / `pin b` / `compare`
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
+
+## Builds & Checks
+
+- **World (`program/build.sh`):** compiles `program/main.roc` to `program/drive-time.wasm` (optimized with `wasm-opt -Os --all-features`, stripped, and validated with `wasm-tools`).
+- **Web (`web/build.sh`):** compiles `web/main.roc` to `web/drive-time-web.wasm` and enforces the budget in `pkgs/id/examples/wasm-size-budget.sh`.
+- **Stdio (`stdio/build.sh`):** compiles `stdio/main.roc` to the native `x64musl` binary `stdio/drive-time-stdio`.
+- **Tests:** `roc test pkgs/id/apps/drive-time/core/main.roc` runs the 44 inline `expect` checks in `core/App.roc`.
