@@ -11,7 +11,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_core::hash_profile::{HashProfile, ProfileDispatch};
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_sync::artifact::{ProfileError, RecordProfile, SignedArtifact};
 use id_sync::old_bytes::{MAX_RECORD_BYTES, OldBytesError, verify_record};
@@ -70,7 +71,8 @@ proptest! {
 
         let record = verify_record(&bytes, &dispatch).unwrap();
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let bytes_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), bytes_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         // Derivation preserves source provenance and leaves original bytes untouched.
@@ -155,7 +157,8 @@ proptest! {
 
         let record = verify_record(&bytes, &dispatch).unwrap();
         prop_assert_eq!(record.profile(), RecordProfile::SignedEnvelopeCbor);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let bytes_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), bytes_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let view = record

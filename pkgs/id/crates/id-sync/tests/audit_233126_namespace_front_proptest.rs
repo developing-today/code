@@ -149,9 +149,9 @@ proptest! {
         // Upstream unavailable before expiry => Offline(WithinLease) and is_current == true.
         let done_in_lease = front.complete(&key, Fetched::Unavailable, due);
         prop_assert_eq!(
-            done_in_lease.answer,
-            Answer::Offline(OfflineAnswer {
-                value,
+            &done_in_lease.answer,
+            &Answer::Offline(OfflineAnswer {
+                value: value.clone(),
                 staleness: Staleness::WithinLease {
                     age_ms: due.saturating_sub(verified_at),
                 },
@@ -163,8 +163,8 @@ proptest! {
         prop_assert_eq!(front.lookup(&key, expiry), Lookup::Fetch { serve: None });
         let done_stale = front.complete(&key, Fetched::Unavailable, expiry);
         prop_assert_eq!(
-            done_stale.answer,
-            Answer::Offline(OfflineAnswer {
+            &done_stale.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::Stale {
                     age_ms: expiry.saturating_sub(verified_at),
@@ -213,11 +213,11 @@ proptest! {
         prop_assert!(is_current(&Answer::Offline(OfflineAnswer {
             value: val,
             staleness: Staleness::WithinLease { age_ms },
-        })));
+        })), "within-lease offline answer is current");
         prop_assert!(!is_current(&Answer::Offline(OfflineAnswer {
             value: val,
             staleness: Staleness::Stale { age_ms },
-        })));
+        })), "stale offline answer is not current");
         prop_assert!(!is_current::<u32>(&Answer::Unknown));
     }
 }
