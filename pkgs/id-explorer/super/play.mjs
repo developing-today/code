@@ -413,7 +413,7 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
 const CATEGORY_PRIMARY_GENRE = Object.freeze({
   game: 'arcade',
   tool: 'productivity',
@@ -421,6 +421,22 @@ const CATEGORY_PRIMARY_GENRE = Object.freeze({
   social: 'social',
   simulation: 'simulation',
   platform: 'platform',
+  'arcade-action': 'arcade',
+  'puzzle-logic': 'puzzle',
+  'tabletop-cards': 'tabletop',
+  simulations: 'simulation',
+  'strategy-roguelikes': 'strategy',
+  finance: 'calculator',
+  'home-everyday': 'everyday-tool',
+  'dev-electronics': 'dev-tool',
+  'notes-productivity': 'productivity',
+  'reference-tools': 'utility',
+  'viewers-media': 'utility',
+  platforms: 'platform',
+  'cartridge-machines': 'programming',
+  'examples-fixtures': 'simulation',
+  tools: 'productivity',
+  community: 'social',
 })
 const FALLBACK_GENRES = Object.freeze({
   rally: ['arcade', 'racing'],

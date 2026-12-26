@@ -166,7 +166,11 @@ export function deriveDataDrivenCategory(x) {
   const isRacing = recommendable && (
     SEED_RACE_TITLES.has(x.id) ||
     (DATA_RACING_GAME_CATEGORIES.has(x.category) &&
-      [primaryGenre, ...(x.genres ?? []), ...(x.tags ?? [])].some(g => g === "racing" || g === "sailing"))
+      [
+        primaryGenre,
+        ...(Array.isArray(x.genres) ? x.genres : []),
+        ...(Array.isArray(x.tags) ? x.tags : []),
+      ].some(g => g === "racing" || g === "sailing"))
   );
   const isLegacyGameFallback =
     x.category == null &&

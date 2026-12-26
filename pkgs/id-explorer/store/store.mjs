@@ -1380,7 +1380,11 @@ function recommendable(x) {
 function racing(x) {
   return recommendable(x) && (RACE_TITLES.includes(x.id) ||
     (["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"].includes(x.category) &&
-      [x.primaryGenre,...(x.genres ?? []),...(x.tags ?? [])].some(g=>g==="racing"||g==="sailing")));
+      [
+        x.primaryGenre,
+        ...(Array.isArray(x.genres) ? x.genres : []),
+        ...(Array.isArray(x.tags) ? x.tags : []),
+      ].some(g=>g==="racing"||g==="sailing")));
 }
 function featuredListing(x) {
   return !x.hidden && (x.featured === true || (recommendable(x) &&
