@@ -750,7 +750,7 @@ mod serde_tests {
 
     #[test]
     fn hop_status_and_completeness_reject_unknown_variants() {
-        assert!(serde_json::from_str::<HopStatus>(""delegated_bypass"").is_err());
-        assert!(serde_json::from_str::<Completeness>(""verified_by_relay"").is_err());
+        assert!(serde_json::from_str::<HopStatus>("\"delegated_bypass\"").is_err());
+        assert!(serde_json::from_str::<Completeness>("\"verified_by_relay\"").is_err());
     }
 }

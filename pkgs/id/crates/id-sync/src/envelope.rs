@@ -394,11 +394,11 @@ mod serde_tests {
     #[test]
     fn envelope_kind_rejects_unknown_variant() {
         let encoded = serde_json::to_string(&EnvelopeKind::FriendAccept).unwrap();
-        assert_eq!(encoded, ""friend_accept"");
+        assert_eq!(encoded, "\"friend_accept\"");
         let decoded: EnvelopeKind = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, EnvelopeKind::FriendAccept);
 
-        let err = serde_json::from_str::<EnvelopeKind>(""friend_escalate"").unwrap_err();
+        let err = serde_json::from_str::<EnvelopeKind>("\"friend_escalate\"").unwrap_err();
         assert!(err.to_string().contains("unknown variant"));
     }
 }
