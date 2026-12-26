@@ -158,7 +158,13 @@ proptest! {
         let summary = reg.summary_at(rev_from);
         prop_assert_eq!(summary.active_revocations, reg.active_revocations_at(rev_from));
         prop_assert_eq!(summary.quarantined_records, reg.quarantined_count());
-        prop_assert_eq!(summary.releasable_records, reg.releasable_count());
+        // `RevocationSummary` has no `releasable_records` field on current
+        // main: releasable = every status except `Quarantined`, i.e.
+        // Accepted + Flagged + Revalidated.
+        prop_assert_eq!(
+            summary.accepted_records + summary.flagged_records + summary.revalidated_records,
+            reg.releasable_count()
+        );
     }
 
     #[test]
