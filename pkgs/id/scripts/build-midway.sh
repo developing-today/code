@@ -58,11 +58,11 @@ stdio)
   if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
     bash "$id_root/examples/roc-stdio/build-host.sh"
   fi
-  # The four large games stall or crash LLVM here too (#32247): use the
+  # Three large games stall or crash LLVM here too (#32247): use the
   # dev backend, as their web and world modules do.
   stdio_compiler=()
   case "$id" in
-  abyss-ledger | bloodline-ascent | guildhall-frontier | star-sector-bbs) stdio_compiler=(--opt=dev) ;;
+  abyss-ledger | bloodline-ascent | star-sector-bbs) stdio_compiler=(--opt=dev) ;;
   esac
   exec "$ROC" build --no-cache main.roc --target=x64musl "${stdio_compiler[@]}" --output="$id-stdio"
   ;;
@@ -82,9 +82,9 @@ if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
 # Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
-# Their world programs, and Guildhall Frontier's, stall LLVM too (#32247).
+# Their world programs stall LLVM too (#32247).
 case "$target/$id" in
-web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze | program/abyss-ledger | program/bloodline-ascent | program/guildhall-frontier | program/star-sector-bbs)
+web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze | program/abyss-ledger | program/bloodline-ascent | program/star-sector-bbs)
   compiler=(--opt=dev)
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
