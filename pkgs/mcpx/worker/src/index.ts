@@ -69,6 +69,7 @@ import {
   isForbiddenFleetTool,
   isNotification,
   messageTargetsFleet,
+  normalizeToolName,
   parseJsonRpcPayload,
   scrubSecrets,
   type FleetHostedEnv,
@@ -134,14 +135,14 @@ function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[
   // Authorized fleet.* schemas take precedence over any identically named bridge entry.
   for (const tool of fleetTools) {
     if (typeof tool?.name !== "string") continue;
-    const normalized = tool.name.trim().toLowerCase();
+    const normalized = normalizeToolName(tool.name);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(tool);
   }
   for (const tool of bridgeTools) {
     if (typeof tool?.name !== "string") continue;
-    const normalized = tool.name.trim().toLowerCase();
+    const normalized = normalizeToolName(tool.name);
     if (!normalized || normalized.startsWith("fleet.")) continue;
     if (!seen.has(normalized)) {
       seen.add(normalized);
@@ -293,7 +294,7 @@ export default {
     // even when targeting `fleet.*` tools.
     const hasFleet = hasAnyFleetScope(auth.token);
     const hasBridge = hasBridgeScope(auth.token);
-    const hasNsParam = url.searchParams.has("ns");
+    const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {

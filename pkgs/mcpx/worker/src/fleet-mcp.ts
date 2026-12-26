@@ -141,14 +141,20 @@ function isExactRepo(value: string): boolean {
   return true;
 }
 
+const INVISIBLE_FORMAT_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+
+export function normalizeToolName(toolName: string): string {
+  return toolName.replace(INVISIBLE_FORMAT_RE, "").trim().toLowerCase();
+}
+
 export function isForbiddenFleetTool(toolName: string): boolean {
-  const trimmed = toolName.trim();
-  if (!trimmed) return true;
-  return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(trimmed));
+  const normalized = normalizeToolName(toolName);
+  if (!normalized) return true;
+  return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
 export function isFleetToolName(toolName: unknown): toolName is string {
-  return typeof toolName === "string" && toolName.trim().toLowerCase().startsWith("fleet.");
+  return typeof toolName === "string" && normalizeToolName(toolName).startsWith("fleet.");
 }
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
@@ -220,11 +226,26 @@ export function isFleetToolPermitted(token: TokenRecord, toolName: string): bool
   return caps.some((cap) => capabilityCovers(cap, toolName));
 }
 
-function collectPacketRepos(node: unknown, out: string[], depth = 0): string | null {
-  if (!isRecord(node)) return null;
+function collectPacketRepos(
+  node: unknown,
+  out: string[],
+  depth = 0,
+  seen: WeakSet<object> = new WeakSet(),
+): string | null {
+  if (node === null || typeof node !== "object") return null;
   if (depth > 16) return "packet nesting depth exceeds limit";
+  if (seen.has(node)) return null;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const err = collectPacketRepos(item, out, depth + 1, seen);
+      if (err) return err;
+    }
+    return null;
+  }
+  const record = node as Record<string, unknown>;
   for (const key of ["repo", "implementation_repo"] as const) {
-    const raw = node[key];
+    const raw = record[key];
     if (raw === undefined || raw === null) continue;
     if (typeof raw !== "string") {
       return `packet ${key} must be a repository string`;
@@ -232,13 +253,11 @@ function collectPacketRepos(node: unknown, out: string[], depth = 0): string | n
     const trimmed = raw.trim();
     if (trimmed) out.push(trimmed);
   }
-  if (isRecord(node["payload"])) {
-    const err = collectPacketRepos(node["payload"], out, depth + 1);
-    if (err) return err;
-  }
-  if (isRecord(node["packet"])) {
-    const err = collectPacketRepos(node["packet"], out, depth + 1);
-    if (err) return err;
+  for (const value of Object.values(record)) {
+    if (value !== null && typeof value === "object") {
+      const err = collectPacketRepos(value, out, depth + 1, seen);
+      if (err) return err;
+    }
   }
   return null;
 }
