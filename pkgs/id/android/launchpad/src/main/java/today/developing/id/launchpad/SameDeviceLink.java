@@ -137,6 +137,9 @@ final class SameDeviceLink {
     static String sanitizeDisplay(String raw, int maxLen, String fallback) {
         if (raw == null) return fallback;
         String value = Normalizer.normalize(raw, Normalizer.Form.NFC);
+        // Whitespace first: tab and newline are also control characters, and
+        // stripping them before collapsing would run "Alice\nSmith" together.
+        value = WHITESPACE.matcher(value).replaceAll(" ");
         value = UNSAFE_TEXT.matcher(value).replaceAll("");
         value = WHITESPACE.matcher(value).replaceAll(" ").trim();
         if (value.isEmpty()) return fallback;
