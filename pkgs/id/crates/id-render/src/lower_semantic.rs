@@ -790,10 +790,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .or_else(|| attr(attrs, "href"))
                     .and_then(sanitize_url)
                     .unwrap_or_else(|| "#".to_owned());
-                // #22028: a link with no text and no children has no
-                // accessible name (WCAG 2.4.4/4.1.2); name it from its
-                // title/label attr, else from the destination itself.
-                let named = text.as_deref().is_some_and(has_visible_text) || !children.is_empty();
+                // Blank text children cannot name a link (#22028). Preserve
+                // names supplied by element children, such as an image's alt.
+                let named = text.as_deref().is_some_and(has_visible_text)
+                    || children.iter().any(|child| match child {
+                        SemanticDocNode::Text(s) => has_visible_text(s),
+                        SemanticDocNode::Element { .. } => true,
+                    });
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {
@@ -2492,6 +2495,47 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_link_names_distinguish_blank_and_readable_text_children() {
+        let link = |to: &str, label: Option<&str>, child: &str| {
+            let mut attrs = BTreeMap::from([("to".into(), to.into())]);
+            if let Some(label) = label {
+                attrs.insert("label".into(), label.into());
+            }
+            SemanticDocNode::Element {
+                kind: "link".into(),
+                attrs,
+                text: None,
+                children: vec![SemanticDocNode::Text(child.into())],
+            }
+        };
+        let doc = SemanticDoc {
+            title: "Links".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    link("/settings", Some("Settings"), " \t "),
+                    link("/inbox", None, " "),
+                    link("/help", Some("Override"), "Help"),
+                ],
+            },
+            actions: vec![],
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains(r#"<a href="/settings" aria-label="Settings">"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<a href="/inbox" aria-label="/inbox">"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a href="/help">Help</a>"#), "{html}");
     }
 
     #[test]

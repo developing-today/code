@@ -1,7 +1,7 @@
 # RFC 9764: Bidirectional Forwarding Detection (BFD) Encapsulated in Large Packets (Track H, H910-H912)
 
 - **Batch:** `21513-b689` (Track H: `H910`, `H911`, `H912`)
-- **Primary Source:** RFC 9764, *Bidirectional Forwarding Detection (BFD) Encapsulated in Large Packets* (J. Haas, A. Fu, IETF BFD WG, April 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9764/
+- **Primary Source:** RFC 9764, _Bidirectional Forwarding Detection (BFD) Encapsulated in Large Packets_ (J. Haas, A. Fu, IETF BFD WG, April 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9764/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Protocol Mechanism and `bfd.PaddedPduSize` (H910)
@@ -21,13 +21,13 @@ RFC 9764 enables Asynchronous-mode BFD (RFC 5880) -- including multihop BFD (RFC
 
 ### 2.1 Interoperability and State Transitions (Sections 4.1-4.4)
 
-| Scenario | Expected BFD Session Behavior |
-| :--- | :--- |
-| Peer cannot accept or improperly rejects padded BFD Control packets | Equivalent to packet loss; if enabled on an `Up` session, session transitions to `Down`. |
+| Scenario                                                                          | Expected BFD Session Behavior                                                                                                                             |
+| :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Peer cannot accept or improperly rejects padded BFD Control packets               | Equivalent to packet loss; if enabled on an `Up` session, session transitions to `Down`.                                                                  |
 | Multiple BFD clients request different `bfd.PaddedPduSize` for the same endpoints | Implementation SHOULD select the **largest** `bfd.PaddedPduSize` among configured sessions so every dependent application's MTU requirement is satisfied. |
-| Bidirectional Path MTU verification | `bfd.PaddedPduSize` must be configured on **both** endpoints; asymmetric link MTUs are supported by setting distinct values per side. |
-| Path MTU drops below configured `bfd.PaddedPduSize` | Padded packets are dropped and the `Up` BFD session transitions to `Down`. |
-| Path MTU increases above configured `bfd.PaddedPduSize` | Session stays `Up` unaffected (mechanism checks minimum acceptable MTU only). |
+| Bidirectional Path MTU verification                                               | `bfd.PaddedPduSize` must be configured on **both** endpoints; asymmetric link MTUs are supported by setting distinct values per side.                     |
+| Path MTU drops below configured `bfd.PaddedPduSize`                               | Padded packets are dropped and the `Up` BFD session transitions to `Down`.                                                                                |
+| Path MTU increases above configured `bfd.PaddedPduSize`                           | Session stays `Up` unaffected (mechanism checks minimum acceptable MTU only).                                                                             |
 
 ### 2.2 ECMP and LAG Limitations (Section 4.5)
 

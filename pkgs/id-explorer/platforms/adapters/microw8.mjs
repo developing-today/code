@@ -12,7 +12,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const MW8_WIDTH = 320;
 export const MW8_HEIGHT = 240;
@@ -38,6 +43,15 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "microw8-v1",
   displayName: "MicroW8",
   runtimeId: "microw8",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "MicroW8",
+    tier: "cartridge-runtime",
+    guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
+    scope:
+      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
   status: "active",
@@ -458,11 +472,7 @@ export function validateMicrow8Binary(
 }
 
 export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid MicroW8 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "microw8", "MicroW8");
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -1049,4 +1059,14 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       });
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "microw8",
+    "MicroW8",
+    MICROW8_SYSTEM_DESCRIPTOR,
+  );
+  return createMicrow8Adapter(descriptor);
 }

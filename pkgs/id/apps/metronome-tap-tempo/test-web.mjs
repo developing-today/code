@@ -141,8 +141,10 @@ for (const sig of ["4/4", "3/4", "6/8", "5/4", "7/8", "2/2", "12/16"]) {
   }
 }
 
-// Typed errors keep the previous result.
+// Typed errors keep the previous result. Reset keeps the chosen setup,
+// so the signature goes back to 4/4 first and "accent 9" is out of range.
 app.update(1, "reset");
+app.update(1, "sig 4/4");
 app.update(1, "bpm 90");
 const before = app.records().lines;
 for (const bad of [

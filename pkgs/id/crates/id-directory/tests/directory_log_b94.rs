@@ -1,3 +1,9 @@
+//! ABI boundary note: pure Rust unit tests for `id_directory::directory_log`
+//! merge commutativity, JSONL round-tripping, and signature verification.
+//! Exports no FFI symbols or Roc host shims; host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;

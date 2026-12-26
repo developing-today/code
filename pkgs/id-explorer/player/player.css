@@ -3592,3 +3592,53 @@ body[data-cabinet="play"] .virtual-stick-knob {
   width: 40px;
   height: 40px;
 }
+#vm-diagnostics,
+#third-party-notices {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+#vm-diagnostics > summary,
+#third-party-notices > summary {
+  min-height: 44px;
+}
+#vm-diagnostics-mount,
+#third-party-notices-mount {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+#vm-diagnostics-mount dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.25rem 0.65rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+}
+#vm-diagnostics-mount dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#third-party-notices-mount .notices-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+#third-party-notices-mount .notice-item {
+  padding: 0.5rem;
+  border: 1px solid var(--border, #334155);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+#third-party-notices-mount .notice-license-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow-y: auto;
+  font-size: 0.78rem;
+}

@@ -95,7 +95,7 @@ fn parse_markdown_catalog_table(section: &str) -> Result<Vec<DocCatalogRow<'_>>,
 fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
     let runtime_section = section_slice(
         WANTS_PROTOCOL_MD,
-        "### 4.1 Runtime providers (62)",
+        "### 4.1 Runtime providers (77)",
         Some("### 4.2 Platform modules (13)"),
     );
     assert!(
@@ -131,8 +131,8 @@ fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
 
     assert_eq!(
         runtime_rows.len(),
-        62,
-        "Section 4.1 must list 62 runtime providers"
+        77,
+        "Section 4.1 must list 77 runtime providers"
     );
     assert_eq!(
         platform_rows.len(),

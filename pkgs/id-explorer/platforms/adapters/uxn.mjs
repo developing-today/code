@@ -13,7 +13,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
 export const UXN_LOAD_ADDR = 0x0100;
@@ -31,6 +36,15 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "uxn-varvara-v1",
   displayName: "Uxn / Varvara",
   runtimeId: "uxn",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Uxn / Varvara",
+    tier: "clean-room-subset",
+    guestFormat: "Uxn bytecode ROM (.rom)",
+    scope:
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
   status: "active",
@@ -228,11 +242,7 @@ function createInitialState() {
 }
 
 export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Uxn system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "uxn", "Uxn");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(UXN_WIDTH * UXN_HEIGHT * 4);
 
@@ -1335,4 +1345,14 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       };
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "uxn",
+    "Uxn",
+    UXN_SYSTEM_DESCRIPTOR,
+  );
+  return createUxnAdapter(descriptor);
 }

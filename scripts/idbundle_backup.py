@@ -78,7 +78,11 @@ def admit_restore(manifest: dict, chunks: list[bytes], current_generation: int) 
     generation = manifest.get("generation")
     if type(current_generation) is not int or current_generation < 0:
         reasons.append("current-generation")
-    elif type(generation) is not int or generation < 1 or generation <= current_generation:
+    elif (
+        type(generation) is not int
+        or generation < 1
+        or generation <= current_generation
+    ):
         reasons.append("generation-not-newer")
     return {"admit": not reasons, "refusals": reasons}
 
