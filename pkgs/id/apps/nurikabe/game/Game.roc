@@ -982,7 +982,7 @@ toggle_commands = |n| if n == 0 { [] } else { List.concat(["sea a1", "clear a1"]
 
 ## Sea marks on hidden land (never numbered), for strike-loss checks.
 wrong_sea_commands : Model, U64 -> List(Str)
-wrong_sea_commands = |model, count| List.map(List.take(List.keep_if(all_cells, |c| owner_of(model.owner, c) != sea_owner and clue_at(model, c) == 0), count), |c| "sea ${cell_name(c)}")
+wrong_sea_commands = |model, count| List.map(List.take_first(List.keep_if(all_cells, |c| owner_of(model.owner, c) != sea_owner and clue_at(model, c) == 0), count), |c| "sea ${cell_name(c)}")
 
 ## List.set reports an index out of range; every index here is in range.
 
