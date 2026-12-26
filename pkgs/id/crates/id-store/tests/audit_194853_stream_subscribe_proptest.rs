@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(page.has_heartbeat());
         prop_assert!(!page.is_terminal());
         prop_assert_eq!(page.chunk_count(), 0);
-        prop_assert!(matches!(sub.resolve_target(true).unwrap(), ResolutionView::Live { state: StreamState::Open, .. }));
+        prop_assert!(matches!(sub.resolve_target(true).unwrap(), ResolutionView::Live { state: StreamState::Open, .. }), "expected Live Open");
 
         // Cancellation yields one Cancelled terminal page, then AlreadyTerminal.
         sub.cancel();
