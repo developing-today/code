@@ -2072,3 +2072,34 @@ expect {
     fv = update(f10, 1, "Right Fire")
     fv.phase == "wave-clear" and fv.score == 500 and fv.tick == 42
 }
+
+expect List.any(w5e.enemies, |e| e.id == "d" and e.x == 2)
+expect List.any(w5e.enemies, |e| e.id == "d" and e.x == 3)
+expect List.any(w5e.enemies, |e| e.id == "d" and e.y == 0)
+expect List.any(w5e.enemies, |e| e.id == "d" and e.y == 1)
+expect List.any(w5e.enemies, |e| e.id == "d" and e.y == 2)
+expect List.any(w5g.enemies, |e| e.id == "d" and e.x == 2)
+expect List.any(w5g.enemies, |e| e.id == "d" and e.x == 3)
+expect List.any(w5g.enemies, |e| e.id == "d" and e.y == 1)
+expect List.any(w5g.enemies, |e| e.id == "d" and e.y == 2)
+expect List.any(w5h.enemies, |e| e.id == "d" and e.x == 2)
+expect List.any(w5h.enemies, |e| e.id == "d" and e.y == 2)
+expect List.any(w5i.enemies, |e| e.id == "d" and e.x == 2)
+expect List.any(w5i.enemies, |e| e.id == "d" and e.x == 3)
+expect List.any(w5i.enemies, |e| e.id == "d" and e.y == 1)
+expect List.any(w5i.enemies, |e| e.id == "d" and e.y == 2)
+
+expect {
+    a1 = update(w5_start, 1, "Fire")
+    a2 = update(a1, 1, "Step")
+    a3 = update(a2, 1, "Left")
+    a4 = update(a3, 1, "Left")
+    a5 = update(a4, 1, "Fire")
+    a6 = update(a5, 1, "Right")
+    a7 = update(a6, 1, "Fire")
+    a8 = update(a7, 1, "Step")
+    a9 = update(a8, 1, "Right Fire")
+    a10 = update(a9, 1, "Left Fire")
+    av = update(a10, 1, "Left Fire")
+    av.phase == "wave-clear" and av.score == 500 and av.tick == 42
+}
