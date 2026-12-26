@@ -140,7 +140,8 @@ for (const line of [
 }
 assert.match(game.records().lines.filter(isAnswer).join("\n"), /YOU WIN! All 5 rooms cleared\. Score: 700 Grade: S/);
 assert.match(game.view(), /Buttons: \[next\] \[example\] \[help\] \[reset\]/);
-assert.equal(game.snapshot(), "ch1 1 5 700 0 3 1 1 0 5 15 0 0");
+// The snapshot's first line is the run; a #status line after it keeps the message.
+assert.equal(game.snapshot().split("\n")[0], "ch1 1 5 700 0 3 1 1 0 5 15 0 0");
 
 // Button-only lose: submitting guess 1 three times spends all 3 lives.
 // A legacy 10-field snapshot still restores into the same room.

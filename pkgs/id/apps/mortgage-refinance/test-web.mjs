@@ -54,7 +54,8 @@ function check(command, expected) {
   const result = app.records();
   assert.equal(result.ok, true, command);
   assert.deepEqual(result.lines.filter(isAnswer), expected, command);
-  assert.equal(snapshotBody(app.snapshot()), command);
+  // The snapshot is a v2 tape of commands; the latest one is this check's.
+  assert.ok(snapshotBody(app.snapshot()).endsWith(command), `${command}: ${app.snapshot()}`);
   app.update(1, "reset");
   app.restore(command);
   assert.deepEqual(app.records().lines.filter(isAnswer), expected, command);
