@@ -2772,3 +2772,35 @@ expect {
         has_substr(records(won), "\"beam_dir\":\"east\"") and
         view_is_clean(low) and view_is_clean(view(won))
 }
+expect {
+    lost = play({ ..init(0), oil: 2 }, ["hint", "take lantern", "east"])
+    outcome_of(lost) == "lost" and lost.losses == 1 and lost.debt == 5 and grade_of(lost) == "F"
+}
+expect {
+    lost = play({ ..init(0), oil: 2 }, ["hint", "take lantern", "east"])
+    retry = update(lost, 1, "reset")
+    retry.seed == 1 and retry.ease == 4 and retry.oil == 38
+}
+expect {
+    lost = play({ ..init(0), oil: 2 }, ["hint", "take lantern", "east"])
+    retry = update(lost, 1, "reset")
+    retry.debt == 5 and retry.hints == 1 and retry.losses == 1 and beam_dir(retry.seed) == "west"
+}
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    outcome_of(rich_lost) == "lost"
+}
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    score_of(rich_lost) == 255 and grade_of(rich_lost) == "D"
+}
