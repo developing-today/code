@@ -45,7 +45,9 @@ fn unconfigured_namespace_fails_closed_without_implicit_slot_zero() {
     let server = srv("srv-alpha");
     let array_def = definition("notes", CoreKind::Array);
 
-    let policy_err = config.policy_for(&server, &array_def.namespace).unwrap_err();
+    let policy_err = config
+        .policy_for(&server, &array_def.namespace)
+        .unwrap_err();
     assert_eq!(
         policy_err,
         ShorthandError::MissingShorthandPolicy {

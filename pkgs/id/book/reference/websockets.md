@@ -106,7 +106,7 @@ Toy data: a file named `report.txt` in the `global` namespace.
 
 Socket: `/ws/world` by default. The path is the app's `[interfaces.web]` `socket` value; see [Configuration and environment](configuration.md). The adapter is `crates/id-web/src/world_ws.rs`. The protocol itself is owned by `id_worlds::world_session` and is shared with the Iroh transport, so the same frames travel over both.
 
-`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE). It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`.
+`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE) with monotonic `id` sequence numbers for `Last-Event-ID` resume. It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`; if a reconnecting client's `Last-Event-ID` has already been evicted from the held session's ring buffer, the stream first emits a named `event: resnapshot` message with JSON payload `{"type":"gap_reset","after":<seq>,"oldest_retained":<oldest>}` before streaming the retained tail.
 
 Rules that apply to every frame:
 

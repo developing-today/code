@@ -42,3 +42,11 @@ down incident.
 
 No probe mutates state. No state-changing remediation ships in this
 component.
+
+## Scheduled CI coverage
+
+Nightly regression testing for `pm-stack/health-hooks` runs via `.github/workflows/pm-stack-tests.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/pm-stack-tests.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It executes `python3 -I pm-stack/health-hooks/test_run.py`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.

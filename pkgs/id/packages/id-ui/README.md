@@ -28,6 +28,7 @@ Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed 
   - `with_fallback : Spec, Str -> Spec` — Returns a copy of `spec` with its `fallback` field updated.
   - `with_cap : Spec, Str -> Spec` — Idempotently adds a non-empty capability string to `spec.caps`.
   - `without_cap : Spec, Str -> Spec` — Removes any matching capability string from `spec.caps`.
+  - `is_valid : Spec -> Bool` — Returns `Bool.True` when `spec.app_id` and `spec.slot` are non-empty, and `spec.src` is also non-empty for `Kind.Wasm`.
 
 ## Verification
 

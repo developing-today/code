@@ -12,7 +12,8 @@ While a round is running the calculator is paused and its previous result is hid
 
 ## Manifest & Capabilities (`app.toml`)
 
-- **App ID / Version:** `body-metrics-calc` (`0.1.0`)
+- **App ID / Version:** `body-metrics-calc` (`name = "Body Metrics Calculator"`, `version = "0.1.0"`)
+- **Genres:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/body-metrics-calc"`
 - **WASM bundle:** `web/body-metrics-calc-web.wasm`
