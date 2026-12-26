@@ -105,7 +105,13 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 }
 
 function bridgeCredsMissing(env: Env): boolean {
-  return !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET;
+  return !env.BRIDGE_BASE || !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET;
+}
+
+const BRIDGE_CONTROL_TIMEOUT_MS = 4_000;
+
+function bridgeTemporarilyUnavailable(response: Response): boolean {
+  return response.status === 502 || response.status === 503 || response.status === 504;
 }
 
 function clonePostRequestWithBody(original: Request, bodyText: string): Request {
@@ -127,7 +133,9 @@ async function fetchBridgeToolsList(
 ): Promise<McpToolSchema[] | null> {
   if (bridgeCredsMissing(env)) return null;
   const subReq = clonePostRequestWithBody(request, JSON.stringify(message));
-  const res = await proxyMcp(subReq, env, selector, JSON.stringify(message));
+  const res = await proxyMcp(
+    subReq, env, selector, JSON.stringify(message), AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+  );
   if (!res.ok) return null;
   const contentType = res.headers.get("content-type") ?? "";
   const text = await res.text();
@@ -386,24 +394,42 @@ export default {
     }> => {
       if (isNotification(msg)) {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!(hasFleet || hasLaunchpad) || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return { status: 202, message: null };
       }
 
       if (msg.method === "initialize") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!(hasFleet || hasLaunchpad) || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return handleFleetInitialize(msg);
       }
 
       if (msg.method === "ping") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!(hasFleet || hasLaunchpad) || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return handleFleetPing(msg);
       }
@@ -456,12 +482,13 @@ export default {
         const merged = mergeToolLists(bridgeTools ?? [], fleetRes && fleetRes.ok ? fleetRes.tools : []);
         if (hasLaunchpad) merged.push(LAUNCHPAD_CATALOG_SCHEMA);
         const resultPayload: Record<string, unknown> = { tools: merged };
+        const upstreamStatus: Record<string, string | number> = {};
+        if (bridgeTools === null) upstreamStatus.bridge_tools_error = "bridge_tools_unavailable";
         if (fleetRes && !fleetRes.ok) {
-          resultPayload["_meta"] = {
-            fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
-            fleet_tools_status: fleetRes.status,
-          };
+          upstreamStatus.fleet_tools_error = scrubSecrets(fleetRes.error, secrets);
+          upstreamStatus.fleet_tools_status = fleetRes.status;
         }
+        if (Object.keys(upstreamStatus).length > 0) resultPayload["_meta"] = upstreamStatus;
         return {
           status: 200,
           extraHeaders: { "cache-control": "no-store" },
@@ -613,6 +640,7 @@ export async function proxyMcp(
   env: Env,
   selector: FilterSelector,
   preReadBody?: string,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const url = new URL(request.url);
   const upstreamParams = new URLSearchParams(url.search);
@@ -668,12 +696,19 @@ export async function proxyMcp(
     method: request.method,
     headers,
     redirect: "manual",
+    signal,
   };
   if (bodyText !== undefined) {
     init.body = bodyText;
   }
 
-  const upstream = await fetch(target, init);
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, init);
+  } catch {
+    // Do not retry a tool call against a different upstream.
+    return json({ error: "bridge_unreachable" }, 502, { "cache-control": "no-store" });
+  }
   const response = new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
