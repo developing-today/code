@@ -28,16 +28,16 @@ Four applications the stack did not write provide its boards, tables, planning s
 
 ## Edge Workers and the platform registry
 
-`pm-stack/platform/` is not a service. It is the registry: `workers.json` lists 24 Workers, and `workers.test.ts` holds that list to the repository's wrangler files. The platform README now states the same registry figures (twenty-four listed, nineteen in service; its earlier count of eighteen was stale, D6, corrected 2026-11-30). The console's Platform screen is drawn from this file. Four of the 24 belong to this stack's own operation:
+`pm-stack/platform/` is not a service. It is the registry: `workers.json` lists 34 Workers (32 in service — 28 deployed through GitHub Actions, 4 deployed by hand — and 2 undeployed; up from the earlier 24-worker survey, D6), and `workers.test.ts` holds that list to the repository's wrangler files. The console's Platform screen is drawn from this file. Four of the 34 belong to this stack's own operation:
 
 | Worker                     | State in `workers.json`           | Job                                                                                                                                                                                             |
 | -------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pm-console-edge`          | Deployed from Actions             | Serves the console when the laptop is away; holds actions and answers for replay                                                                                                                |
-| `decision-events`          | In service, deployed from Actions | Decision-set activity events to Turso, to its own D1, and to a per-set Durable Object that fans out live to WebSocket subscribers                                                               |
-| `voice-line`               | In service                        | Push-to-talk over a WebSocket in a Durable Object; Workers AI speech-to-text and text-to-speech; answers are template-built from intent and a Turso queue snapshot, with no LLM                 |
-| `pm-notify` (notify relay) | In service, deployed by hand      | The dead-man's switch design: heartbeat in, one silence push out. The event-mirror and edge answer-intake routes are routed in code (D5 resolved); what remains is the laptop-side relay wiring |
+| `decision-events`          | In service, deployed from Actions | Decision-set activity events to `fleet-platform` via `d1-gateway` by default (with Turso rollback override), to its own D1, and to a per-set Durable Object that fans out live to WebSocket subscribers |
+| `voice-line`               | In service                        | Push-to-talk over a WebSocket in a Durable Object; Workers AI speech-to-text and text-to-speech; records calls in D1 `voice-line-ledger` via `VoiceLineGateway` (former Turso retired under #16852) and template-builds answers from intent and a queue snapshot, with no LLM |
+| `pm-notify` (notify relay) | In service, deployed from Actions | The dead-man's switch design: heartbeat in, one silence push out (deployed via `pm-notify-deploy.yml`, #14950; originally deployed by hand 2026-11-26). The event-mirror and edge answer-intake routes are routed in code (D5 resolved); what remains is the laptop-side relay wiring |
 
-The other 19 Workers in the registry belong to the wider estate and are covered by their own books; the registry is the shared list, not a claim that this stack operates them.
+The other 30 Workers in the registry belong to the wider estate and are covered by their own books; the registry is the shared list, not a claim that this stack operates them.
 
 ## Execution
 
@@ -68,8 +68,8 @@ The quota page is fed by a family of gatherers and exporters: the aggregator's o
 ## Ledgers, sync, and shared contracts
 
 - **External comms** (`pm-stack/external-comms/`) is the ledger and pusher for sends outside the estate's own repositories: a record CLI, SQL migrations, and a systemd pusher that delivers rate-limited GitHub writes from the outbox.
-- **Shared schema** (`pm-stack/shared-schema/`) is the shared-store contract layer: the orchestration writer, migrations, and guards for the Turso stores more than one component writes. See [The shared schema](shared-schema.md).
-- **Decision events** flow from the aggregator's sync script to Turso, to the decision-events Worker's D1, and to its Durable Objects.
+- **Shared schema** (`pm-stack/shared-schema/`) is the shared-store contract layer: the orchestration writer, migrations, and guards for the Cloudflare D1 `fleet-platform` store accessed via `d1-gateway` over Hrana/libSQL (formerly Turso) that more than one component writes. See [The shared schema](shared-schema.md).
+- **Decision events** flow from the aggregator's sync script to `fleet-platform` (via `d1-gateway` by default, with Turso rollback override), to the decision-events Worker's D1, and to its Durable Objects.
 - **Private laptop bridge** (`pm-stack/private-laptop-bridge/`) is Cloudflare-side bridge smoke tooling — bootstrap and upload smoke tests. What production surface it serves beyond smoke tests is UNVERIFIED.
 - **Docs and operator scripts.** `pm-stack/docs/` was not enumerated in detail by the survey — its content beyond a last commit of 2026-11-18 is UNVERIFIED — and the design corpus lives at the repository root's `doc/` and as loose documents at the `pm-stack/` root, including the README that defines deployment, the port registry, the store-migration plan, the shared-schema map, and the design register, tracking manifest, and lineage manifest of 2026-11-11 and 2026-11-12.
 

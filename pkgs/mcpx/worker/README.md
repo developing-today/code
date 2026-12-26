@@ -61,6 +61,24 @@ Standard MCP authorization shape, so Claude and ChatGPT can connect:
   under their SHA-256 (`code:<hash>`, `at:<hash>`, `rt:<hash>`),
   never in the clear. Revoke a client by deleting its `at:`/`rt:`
   entries (and its `client:` record) from the namespace.
+- `POST /revoke` — RFC 7009 token revocation accepting JSON or
+  `application/x-www-form-urlencoded` `token` (and optional
+  `token_type_hint`); passing `token` in URL query parameters is
+  rejected with `invalid_request`.
+- `POST /logout` — revokes a specific `agent_id` token family when
+  authenticated with an owner Cloudflare Access JWT, or revokes the
+  caller's own token family when authenticated with an OAuth Bearer
+  token (static machine bearers cannot be revoked via `/logout` and
+  return `invalid_request`).
+- `POST /oauth/bootstrap/mint` — requires an owner Cloudflare Access
+  assertion (`403 access_denied` otherwise) and mints a single-use
+  `mcpx_boot_*` bootstrap token for noninteractive CLI enrollment with
+  validated `seat`, `resource`, `scope`, `repos`, `installations`,
+  `capabilities`, and optional `agent_id`.
+- `POST /oauth/bootstrap/exchange` — exchanges a single-use
+  `mcpx_boot_*` `bootstrap_token` in a JSON body (URL query parameters
+  are rejected with `invalid_request`), with KV replay protection under
+  `boot:<hash>` / `used_boot:<hash>`.
 - `/mcp` (and `/`) without a valid Bearer returns 401 with
   `WWW-Authenticate: Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"`,
   which is what sends hosted clients into the OAuth flow.
