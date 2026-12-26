@@ -33,13 +33,13 @@ proptest! {
         let id_a = ProgramIdentity {
             author: author.clone(),
             name: name_a.clone(),
-            version,
+            version: version.into(),
             content_hash: content_hash.clone(),
         };
         let id_b = ProgramIdentity {
             author,
             name: name_b.clone(),
-            version,
+            version: version.into(),
             content_hash,
         };
         let key_a = record_key(&id_a);
@@ -64,7 +64,7 @@ proptest! {
         let id = ProgramIdentity {
             author,
             name,
-            version,
+            version: version.into(),
             content_hash,
         };
         let mut records = Records::new();
@@ -112,7 +112,7 @@ proptest! {
             b"\0asm\x01\0\0\0proptest-module".to_vec(),
             ProgramSpec {
                 name: &name,
-                version,
+                version: version.into(),
                 licence: None,
                 description: None,
                 categories: &[],

@@ -21,38 +21,45 @@ use id_worlds::world_terminal::{
 use proptest::prelude::*;
 
 fn arb_terminal_profile() -> impl Strategy<Value = TerminalProfile> {
+    // Nested tuples: proptest implements Strategy for tuples of up to 12
+    // elements, and this profile has 14 fields.
     (
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        proptest::option::of((1u16..=64, 1u16..=64)),
+        (
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+        ),
+        (
+            any::<bool>(),
+            proptest::option::of((1u16..=64, 1u16..=64)),
+        ),
     )
         .prop_map(
             |(
-                cursor_position_report,
-                indexed_color,
-                kitty_graphics,
-                sixel_graphics,
-                synchronized_output,
-                kitty_keyboard,
-                kitty_png,
-                kitty_rgba,
-                kitty_rgba_zlib,
-                kitty_unicode_placeholders,
-                mouse_sgr,
-                mouse_any_event,
-                mouse_pixels,
-                cell_pixels,
+                (
+                    cursor_position_report,
+                    indexed_color,
+                    kitty_graphics,
+                    sixel_graphics,
+                    synchronized_output,
+                    kitty_keyboard,
+                    kitty_png,
+                    kitty_rgba,
+                    kitty_rgba_zlib,
+                    kitty_unicode_placeholders,
+                    mouse_sgr,
+                    mouse_any_event,
+                ),
+                (mouse_pixels, cell_pixels),
             )| TerminalProfile {
                 cursor_position_report,
                 indexed_color,
