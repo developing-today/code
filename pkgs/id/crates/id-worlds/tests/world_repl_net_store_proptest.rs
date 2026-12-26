@@ -45,7 +45,7 @@ proptest! {
 
         let req: ReplicationRequest = serde_json::from_value(payload)
             .map_err(|err| TestCaseError::fail(format!("deserialize ReplicationRequest: {err}")))?;
-        prop_assert_eq!(req.world, world);
+        prop_assert_eq!(req.world.clone(), world);
         prop_assert_eq!(&req.admin_token, &admin_token);
         prop_assert_eq!(req.session_nonce, session_nonce);
 
