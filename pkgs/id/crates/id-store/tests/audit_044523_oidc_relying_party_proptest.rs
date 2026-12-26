@@ -182,8 +182,10 @@ proptest! {
         prop_assert_ne!(&state1, &state2);
         prop_assert!(url1.contains("code_challenge="));
         prop_assert!(!url1.contains("code_verifier"));
-        prop_assert!(url1.contains(&format!("state={}", state1)));
-        prop_assert!(url2.contains(&format!("state={}", state2)));
+        let state1_q = format!("state={}", state1);
+        prop_assert!(url1.contains(&state1_q));
+        let state2_q = format!("state={}", state2);
+        prop_assert!(url2.contains(&state2_q));
 
         // Guessed state must be refused before any network call to OidcProvider.
         let bad_state = format!("guessed-{guessed_state}");

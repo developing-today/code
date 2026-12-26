@@ -189,7 +189,8 @@ proptest! {
         // Malformed epoch strings must be rejected.
         prop_assert!(EpochKey::parse("").is_err());
         prop_assert!(EpochKey::parse("bad-epoch").is_err());
-        prop_assert!(EpochKey::parse(&format!("{}-extra", txt1)).is_err());
+        let extra_key = format!("{}-extra", txt1);
+        prop_assert!(EpochKey::parse(&extra_key).is_err());
 
         // path_segment must never emit raw slashes and must be deterministic.
         let ns_seg = path_segment(&ns);
@@ -526,7 +527,8 @@ proptest! {
         prop_assert_eq!(prefix_successor("\u{10FFFF}"), None);
         prop_assert_eq!(prefix_successor("\u{10FFFF}\u{10FFFF}"), None);
         prop_assert_eq!(prefix_successor("\u{D7FF}"), Some("\u{E000}".to_owned()));
-        prop_assert!(in_prefix_range(&format!("{}{}", prefix, suffix), &prefix));
+        let joined_key = format!("{}{}", prefix, suffix);
+        prop_assert!(in_prefix_range(&joined_key, &prefix));
         prop_assert!(in_prefix_range("anything", ""));
 
         let target_path = format!("{prefix}{suffix}");
