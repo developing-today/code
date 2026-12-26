@@ -1835,3 +1835,109 @@ expect {
 }
 expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").debt == 0 and !restore("{\"v\":1,\"stage\":1,\"lives\":3}").prism_banked
 expect restore(snapshot(play(init(0), "ddwdaad"))).bank == 25 and restore(snapshot(play(init(0), "ddwdaad"))).prism_banked
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Combo lost")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "caught")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "fell")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "pit")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Sentry")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "zapped")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "PARRY")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Prism")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Spark")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Recovered")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Exit locked")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Pulse")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "EMP")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Fresh")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Tower")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "charged")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "FORFEIT")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "help")
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    Str.contains(out.notice, "Wait")
+}
+
+expect update(init(0), 1, "wait").notice == ""
+
+
+expect play(init(0), "d").notice == ""
+
+
+expect {
+    one = update(play(init(0), "d"), 1, "wait")
+    one.notice == ""
+}
