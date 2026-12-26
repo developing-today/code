@@ -64,7 +64,7 @@ Each integrated app keeps its own directory, with its own compose file, seed, an
 | `pm-stack/cloudflare-export/` | `cloudflare-quota-export.mjs` with service and timer units                                                                                 |
 | `pm-stack/meta-exporter/`     | `meta-quota-export.mjs` with service and timer units                                                                                       |
 | `pm-stack/provider-usage/`    | `check-usage.py` and `reconcile.py`: the provider and fleet snapshot a failover job consults                                               |
-| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of the `fleet-platform` and `fleet-mirror` stores                       |
+| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of `fleet-platform` (via `d1-gateway`, Cloudflare D1) and `fleet-mirror` (Turso) |
 | `pm-stack/scheduled-history/` | `collect.py` and `watchdog.py`: the reconciler for OpenChamber scheduled-task runs                                                         |
 
 ### Contracts, ledgers, and shared state
