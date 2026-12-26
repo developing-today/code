@@ -164,11 +164,11 @@ proptest! {
             matches!(mode, DisplayMode::Auto | DisplayMode::Alternate)
         );
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        // `ProbeOutcome::conflicted` is crate-private, so build the
+        // default (non-conflicted) outcome and set the public fields.
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
+        outcome.replay = Vec::new();
         let resolved = mode.tier(&outcome);
         match mode {
             DisplayMode::Auto => prop_assert_eq!(resolved, outcome.tier()),
