@@ -1667,3 +1667,33 @@ expect {
         and restore(snapshot(low_win)) == low_win
         and restore(snapshot(high_loss)) == high_loss
 }
+
+expect {
+    based = enter(init(0), ["subnet 10.6.0.0/24", "peer a"])
+    refused = update(based, 1, "subnet 10.6.0.2/30")
+    !refused.ok and refused.peers == based.peers and refused.subnet == based.subnet
+        and Str.contains(refused.message, "not a peer address in 10.6.0.2/30")
+}
+
+expect {
+    based = enter(init(0), ["subnet 10.6.0.0/24", "peer a"])
+    restore(snapshot(based)) == based
+}
+
+expect {
+    won = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 51820", "answer 65534"])
+    junked = update(won, 1, "subnet x")
+    !junked.ok and junked.game_status == 2 and junked.game_score == 1930 and junked.game_seed == 0 and junked.game_cycle == 0
+}
+
+expect {
+    won = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 51820", "answer 65534"])
+    malformed = update(won, 1, "config now")
+    !malformed.ok and malformed.game_status == 2 and Str.contains(malformed.message, "NOTICE:")
+}
+
+expect {
+    won = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 51820", "answer 65534"])
+    planned = update(won, 1, "subnet 10.6.0.0/24")
+    planned.game_status == 0 and planned.game_seed == 1 and planned.game_cycle == 1
+}

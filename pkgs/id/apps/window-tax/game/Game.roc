@@ -777,3 +777,38 @@ expect {
     legacy_finish = play(restore("WT1002xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
     legacy_hints.phase == "won" and legacy_hints.marks == 24 and legacy_hints.hints == 8 and snapshot(legacy_hints) == "WT1002hhhhhhhh" and legacy_finish.phase == "won" and legacy_finish.marks == 38 and points(legacy_finish) == 0 and grade(legacy_finish) == "F" and update(legacy_finish, 1, "next").banked == 0 and update(legacy_finish, 1, "next").difficulty == 2
 }
+
+expect init(0).truth != init(1).truth
+expect init(0).tenants != init(1).tenants
+expect restore("WT1002bbbb") == init(0)
+expect restore("WT1002nnnn") == play(init(0), "nnnn")
+
+expect {
+    legacy_hints = restore("WT1002hhhhhhhh")
+    legacy_hints.phase == "won"
+}
+
+expect {
+    legacy_hints = restore("WT1002hhhhhhhh")
+    legacy_hints.marks == 24 and legacy_hints.hints == 8
+}
+
+expect {
+    legacy_hints = restore("WT1002hhhhhhhh")
+    snapshot(legacy_hints) == "WT1002hhhhhhhh"
+}
+
+expect {
+    legacy_finish = play(restore("WT1002xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
+    legacy_finish.phase == "won" and legacy_finish.marks == 38
+}
+
+expect {
+    legacy_finish = play(restore("WT1002xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
+    points(legacy_finish) == 0 and grade(legacy_finish) == "F"
+}
+
+expect {
+    legacy_finish = play(restore("WT1002xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
+    update(legacy_finish, 1, "next").banked == 0 and update(legacy_finish, 1, "next").difficulty == 2
+}
