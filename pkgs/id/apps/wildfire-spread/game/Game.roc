@@ -391,7 +391,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## Live score while it burns: 10 a saved square, less 5 a burnt one. The
 ## fire out with the target met adds 1000 and 25 an unspent break, so a

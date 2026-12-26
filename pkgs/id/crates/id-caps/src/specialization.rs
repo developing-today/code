@@ -432,6 +432,7 @@ impl std::error::Error for SpecializationError {}
 
 /// A specialization that activates on the evaluating client's platform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActiveSpecialization {
     /// Entry id.
     pub id: String,
@@ -448,6 +449,7 @@ pub struct ActiveSpecialization {
 /// A specialization targeting a *different* platform, disclosed to the client
 /// for parity transparency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OtherPlatformSpecialization {
     /// Entry id.
     pub id: String,
@@ -466,6 +468,7 @@ pub struct OtherPlatformSpecialization {
 /// Deterministic pre-flight parity evaluation of a [`SpecializationManifest`]
 /// for a specific client platform and offered capability set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpecializationPreflight {
     /// Platform name evaluated.
     pub client_platform: String,
@@ -768,6 +771,7 @@ pub fn evaluate_specializations(
 /// Recorded specialization parity snapshot for one platform at one
 /// [`PlatformDeclaration`] epoch (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlatformParitySnapshot {
     /// Platform identifier evaluated.
     pub platform: String,
@@ -820,7 +824,7 @@ pub enum ParityDriftSeverity {
 /// Individual parity-drift finding between two [`PlatformParitySnapshot`]s
 /// (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParityDriftFinding {
     /// Snapshots belong to different platforms (fail-closed blocking).
     PlatformMismatch {
@@ -974,6 +978,7 @@ impl ParityDriftFinding {
 
 /// Deterministic parity-drift report comparing two platform snapshots (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ParityDriftReport {
     /// Platform name evaluated.
     pub platform: String,
@@ -1924,5 +1929,119 @@ requires_capabilities = ["fs.sandbox.write"]
             Some(DivergenceSeverity::RulesDivergent)
         );
         assert!(manifest.has_blocking_divergence());
+    }
+
+    #[test]
+    fn specialization_preflight_and_drift_types_reject_unknown_fields() {
+        let active = ActiveSpecialization {
+            id: "spec-1".to_owned(),
+            kind: SpecializationKind::RawCss,
+            divergence: DivergenceSeverity::CosmeticOnly,
+            summary: "ok".to_owned(),
+            missing_capabilities: BTreeSet::new(),
+        };
+        let mut active_val = serde_json::to_value(&active).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ActiveSpecialization>(active_val.clone()).unwrap(),
+            active
+        );
+        active_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ActiveSpecialization>(active_val).is_err());
+
+        let other = OtherPlatformSpecialization {
+            id: "spec-2".to_owned(),
+            platform: "roc-web-wasm".to_owned(),
+            kind: SpecializationKind::RawCss,
+            divergence: DivergenceSeverity::CosmeticOnly,
+            other_platform_behavior: "fallback".to_owned(),
+            affects_other_platforms: false,
+        };
+        let mut other_val = serde_json::to_value(&other).unwrap();
+        assert_eq!(
+            serde_json::from_value::<OtherPlatformSpecialization>(other_val.clone()).unwrap(),
+            other
+        );
+        other_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<OtherPlatformSpecialization>(other_val).is_err());
+
+        let preflight = SpecializationPreflight {
+            client_platform: "roc-world".to_owned(),
+            highest_divergence: DivergenceSeverity::CosmeticOnly,
+            identical_core_rules: true,
+            requires_blocking_interstitial: false,
+            active_here: vec![active],
+            other_platforms: vec![other],
+            missing_capabilities: BTreeSet::new(),
+            manifest_digest: [7; 32],
+        };
+        let mut pf_val = serde_json::to_value(&preflight).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SpecializationPreflight>(pf_val.clone()).unwrap(),
+            preflight
+        );
+        pf_val
+            .as_object_mut()
+            .unwrap()
+            .insert("waive_interstitial".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SpecializationPreflight>(pf_val).is_err());
+
+        let snap = PlatformParitySnapshot {
+            platform: "roc-world".to_owned(),
+            declaration_epoch: 1,
+            declaration_digest: "aa".repeat(32),
+            manifest_digest: [7; 32],
+            preflight,
+        };
+        let mut snap_val = serde_json::to_value(&snap).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PlatformParitySnapshot>(snap_val.clone()).unwrap(),
+            snap
+        );
+        snap_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<PlatformParitySnapshot>(snap_val).is_err());
+
+        let finding = ParityDriftFinding::EpochRegression {
+            baseline_epoch: 2,
+            candidate_epoch: 1,
+        };
+        let mut finding_val = serde_json::to_value(&finding).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ParityDriftFinding>(finding_val.clone()).unwrap(),
+            finding
+        );
+        finding_val
+            .as_object_mut()
+            .unwrap()
+            .insert("suppressed".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ParityDriftFinding>(finding_val).is_err());
+
+        let report = ParityDriftReport {
+            platform: "roc-world".to_owned(),
+            baseline_epoch: 2,
+            candidate_epoch: 1,
+            baseline_manifest_digest: [7; 32],
+            candidate_manifest_digest: [7; 32],
+            highest_severity: ParityDriftSeverity::Blocking,
+            findings: vec![finding],
+        };
+        let mut report_val = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ParityDriftReport>(report_val.clone()).unwrap(),
+            report
+        );
+        report_val
+            .as_object_mut()
+            .unwrap()
+            .insert("override_gate".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ParityDriftReport>(report_val).is_err());
     }
 }

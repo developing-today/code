@@ -112,7 +112,7 @@ init : U64 -> Model
 init = |seed| { expr: "", win: default_window, steps: 0, game: "", seed, last_msg: "READY calc-graph" }
 
 help_text : Str
-help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset (window only) | clear | challenge | check | hint | next | restart | help. Buttons, text box and Quake terminal send the same commands; case and aliases (submit, clue, retry) do not matter."
+help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset (window only) | clear | challenge | check | hint | next | restart | help. Hint debt and losses survive a retry. Buttons, text box and Quake terminal send the same commands; case and aliases (submit, clue, retry) do not matter."
 
 with_msg : Model, Str -> Model
 with_msg = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, game: model.game, seed: model.seed, last_msg: msg }
@@ -826,7 +826,7 @@ window_text = |w| "x ${fmt_dec(w.xmin)}..${fmt_dec(w.xmax)}, y ${fmt_dec(w.ymin)
 ## Summary lines shared by the stdio view and the semantic view.
 analysis_lines : Model -> List(Str)
 analysis_lines = |model| match compile(model.expr) {
-    Err(_) => ["No function. Try: plot x^2 - 2"]
+    Err(_) => ["No function. Try: plot x^2 + 1"]
     Ok(toks) => {
         ss = samples(toks, model.win)
         found = roots(toks, ss)
@@ -859,18 +859,32 @@ table_lines = |model| match compile(model.expr) {
 with_game : Model, Str, Str -> Model
 with_game = |model, game, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, game, seed: model.seed, last_msg: msg }
 
-## ---- challenge mode (lane TR, hardened lane XD) -------------------------
-## `game` encodes "round:score:lives:state:hints" (state 0 playing, 1 won,
-## 2 lost; empty = calculator only; legacy 4-field games read hints as 0).
-## Use the calculator freely, then `check` submits the current plot for
-## judging in a FIXED window (panning/zooming cannot hide or invent roots):
-## a wrong check costs a life, each of at most 2 hints is a 25-point debt
-## taken from the win payout (never free at score 0), `next` escalates
-## after a win (fewer lives from round 6, one life from round 11) and
+## ---- challenge mode (lane TR, hardened lanes XD, YX) -------------------
+## `game` encodes "round:score:lives:state:hints[:losses]" (state 0
+## playing, 1 won, 2 lost; empty = calculator only; legacy 4-field games
+## read hints as 0, and the losses field is omitted while it is 0 so a
+## first attempt encodes byte-identically to before). Use the calculator
+## freely, then `check` submits the current plot for judging in a FIXED
+## window (panning/zooming cannot hide or invent roots): a wrong check
+## costs a life, each of at most 2 hints is a 25-point debt taken from
+## the win payout (never free at score 0), and hint debt plus a 25-point
+## loss penalty survive `restart`/`next` after a loss, so taking the
+## exact-answer hint and deliberately losing cannot refund it or farm an
+## S grade. `next` escalates after a win (fewer lives from round 6, one
+## life from round 11, harder root targets each 5-round cycle) and
 ## `restart` retries after a loss. `challenge` never wipes an open or
-## finished round. The seed picks the starting round (seed 0 = round 1).
-buttons_line : Str
-buttons_line = "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]"
+## finished round. The seed picks the starting round and target variant
+## (seed 0 = round 1, variant 0, the legacy targets).
+buttons_for : Model -> Str
+buttons_for = |model| if model.game == "" {
+    "Buttons: [challenge] [help]"
+} else if game_state(model) == 1 {
+    "Buttons: [next] [help]"
+} else if game_state(model) == 2 {
+    "Buttons: [restart] [next] [help]"
+} else {
+    "Buttons: [check] [hint] [help]"
+}
 
 wide_window : Window
 wide_window = { xmin: 0.0 - 100.0, xmax: 100.0, ymin: 0.0 - 100.0, ymax: 100.0 }
@@ -893,8 +907,20 @@ game_state = |model| game_num(model.game, 3)
 game_hints : Model -> U64
 game_hints = |model| game_num(model.game, 4)
 
-make_game : U64, U64, U64, U64, U64 -> Str
-make_game = |round, score, lives, state, hints| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${hints.to_str()}"
+game_losses : Model -> U64
+game_losses = |model| game_num(model.game, 5)
+
+make_game : U64, U64, U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state, hints, losses| if losses == 0 {
+    "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${hints.to_str()}"
+} else {
+    "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${hints.to_str()}:${losses.to_str()}"
+}
+
+## Target variant: each 5-round cycle shifts the roots, and the seed's
+## high part rotates the variant too (seed 0 keeps the legacy targets).
+variant_for : U64, U64 -> U64
+variant_for = |round, seed| ((round - 1) / 5 + seed / 5) % 6
 
 lives_for_round : U64 -> U64
 lives_for_round = |round| if round <= 5 { 3 } else if round <= 10 { 2 } else { 1 }
@@ -906,11 +932,13 @@ grade_for = |model| if model.game == "" {
     "F"
 } else if game_state(model) != 1 {
     "pending"
-} else if game_hints(model) == 0 and game_lives(model) >= 3 {
+} else if game_losses(model) > 0 {
+    "C"
+} else if game_hints(model) == 0 and game_lives(model) == lives_for_round(game_round(model)) {
     "S"
-} else if game_hints(model) <= 1 and game_lives(model) >= 2 {
+} else if game_hints(model) <= 1 and (game_lives(model) >= 2 or lives_for_round(game_round(model)) == 1) {
     "A"
-} else if game_lives(model) >= 2 {
+} else if game_lives(model) >= 2 or lives_for_round(game_round(model)) == 1 {
     "B"
 } else {
     "C"
@@ -918,69 +946,71 @@ grade_for = |model| if model.game == "" {
 
 challenge_line : Model -> Str
 challenge_line = |model| if model.game == "" {
-    "GOAL: press [Challenge] for a scored target round (seed picks the first round)."
+    "GOAL: press [challenge] for a scored target round (seed picks the first round and target variant)."
 } else if game_state(model) == 1 {
-    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} grade ${grade_for(model)} - [Next] for a harder round."
+    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} grade ${grade_for(model)} - [next] for a harder round."
 } else if game_state(model) == 2 {
-    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} grade F - [Restart] to retry this round, score kept."
+    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} grade F - [restart] to retry this round, score kept, hint debt and loss penalty kept."
 } else {
-    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()} hint-debt ${(25 * game_hints(model)).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }}"
+    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model), model.seed)} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()} hint-debt ${(25 * game_hints(model) + 25 * game_losses(model)).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }}"
 }
 
-start_round : Model, U64, U64 -> Model
-start_round = |model, round, score| with_game(model, make_game(round, score, lives_for_round(round), 0, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Lives ${lives_for_round(round).to_str()}. Plot, then check.")
+start_round : Model, U64, U64, U64, U64 -> Model
+start_round = |model, round, score, hints, losses| with_game(model, make_game(round, score, lives_for_round(round), 0, hints, losses), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round, model.seed)} Lives ${lives_for_round(round).to_str()}${if hints + losses > 0 { " Debt ${(25 * hints + 25 * losses).to_str()} carried from earlier attempts." } else { "" }} Plot, then check.")
 
 challenge_cmd : Model, Str -> Model
 challenge_cmd = |model, cmd| match cmd {
     "challenge" => if model.game == "" {
-        start_round(model, 1 + model.seed % 5, 0)
+        start_round(model, 1 + model.seed % 5, 0, 0, 0)
     } else if game_state(model) == 0 {
-        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit - challenge does not reset lives or score.")
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model), model.seed)} Use check to submit - challenge does not reset lives or score.")
     } else if game_state(model) == 1 {
         with_game(model, model.game, "CHALLENGE already WON grade ${grade_for(model)} - use next for a harder round.")
     } else {
         with_game(model, model.game, "CHALLENGE LOST grade F - use restart to retry round ${game_round(model).to_str()}, score kept.")
     }
     "next" => if model.game == "" {
-        start_round(model, 1 + model.seed % 5, 0)
+        start_round(model, 1 + model.seed % 5, 0, 0, 0)
     } else if game_state(model) == 1 {
-        start_round(model, game_round(model) + 1, game_score(model))
+        start_round(model, game_round(model) + 1, game_score(model), 0, 0)
     } else if game_state(model) == 2 {
-        start_round(model, game_round(model), game_score(model))
+        start_round(model, game_round(model), game_score(model), game_hints(model), game_losses(model) + 1)
     } else {
-        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit.")
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model), model.seed)} Use check to submit.")
     }
     "restart" => if model.game != "" and game_state(model) == 2 {
-        start_round(model, game_round(model), game_score(model))
+        start_round(model, game_round(model), game_score(model), game_hints(model), game_losses(model) + 1)
     } else if model.game != "" and game_state(model) == 0 {
         with_game(model, model.game, "RESTART refused while round ${game_round(model).to_str()} is open (lives ${game_lives(model).to_str()}) - check to finish it; restart cannot refund lives.")
     } else if model.game != "" {
         with_game(model, model.game, "RESTART: round already WON grade ${grade_for(model)} - use next to escalate.")
     } else {
-        start_round(model, 1 + model.seed % 5, 0)
+        start_round(model, 1 + model.seed % 5, 0, 0, 0)
     }
     "hint" => if model.game == "" or game_state(model) != 0 {
         with_game(model, model.game, "HINT: start with challenge first.")
     } else if game_hints(model) >= 2 {
-        with_game(model, model.game, "HINT refused: both hints used (debt 50) - plot and check.")
+        with_game(model, model.game, "HINT refused: both hints used (debt carried across retries) - plot and check.")
     } else {
         hints = game_hints(model) + 1
-        with_game(model, make_game(game_round(model), game_score(model), game_lives(model), 0, hints), "HINT ${hints.to_str()}/2 (-25 from the win payout): ${challenge_hint(game_round(model), hints)}")
+        with_game(model, make_game(game_round(model), game_score(model), game_lives(model), 0, hints, game_losses(model)), "HINT ${hints.to_str()}/2 (-25 from the win payout): ${challenge_hint(game_round(model), model.seed, hints)}")
     }
     _ => if model.game == "" or game_state(model) != 0 {
         with_game(model, model.game, "CHECK: no open challenge - start with challenge, next or restart.")
     } else if model.expr == "" {
-        with_game(model, model.game, "CHECK refused: no function plotted yet, no life lost. ${challenge_prompt(game_round(model))}")
+        with_game(model, model.game, "CHECK refused: no function plotted yet, no life lost. ${challenge_prompt(game_round(model), model.seed)}")
     } else if challenge_met(model) {
-        payout = 100 + 25 * game_lives(model) - 25 * game_hints(model)
+        raw_payout = 100 + 25 * game_lives(model) + 25 * variant_for(game_round(model), model.seed)
+        debt = 25 * game_hints(model) + 25 * game_losses(model)
+        payout = if raw_payout > debt + 25 { raw_payout - debt } else { 25 }
         score = game_score(model) + payout
-        won = with_game(model, make_game(game_round(model), score, game_lives(model), 1, game_hints(model)), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
+        won = with_game(model, make_game(game_round(model), score, game_lives(model), 1, game_hints(model), game_losses(model)), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
         { expr: won.expr, win: won.win, steps: won.steps, game: won.game, seed: won.seed, last_msg: "CHALLENGE WON round ${game_round(model).to_str()} +${payout.to_str()} score ${score.to_str()} grade ${grade_for(won)} - next for a harder round." }
     } else if game_lives(model) <= 1 {
-        with_game(model, make_game(game_round(model), game_score(model), 0, 2, game_hints(model)), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} grade F - restart to retry. Your roots: ${roots_text(model)}.")
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2, game_hints(model), game_losses(model)), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} grade F - restart to retry (hint debt and a 25-point loss penalty carry over). Your roots: ${roots_text(model)}.")
     } else {
         lives = game_lives(model) - 1
-        with_game(model, make_game(game_round(model), game_score(model), lives, 0, game_hints(model)), "CHECK wrong - ${lives.to_str()} lives left${if lives == 1 { " DANGER last life" } else { "" }}. Your roots: ${roots_text(model)}. Goal: ${challenge_prompt(game_round(model))}")
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0, game_hints(model), game_losses(model)), "CHECK wrong - ${lives.to_str()} lives left${if lives == 1 { " DANGER last life" } else { "" }}. Your roots: ${roots_text(model)}. Goal: ${challenge_prompt(game_round(model), model.seed)}")
     }
 }
 
@@ -990,54 +1020,77 @@ roots_text = |model| {
     if List.is_empty(found) { "none" } else { Str.join_with(found, ", ") }
 }
 
-challenge_prompt : U64 -> Str
-challenge_prompt = |round| match (round - 1) % 5 {
-    0 => "plot a quadratic (use x^2) whose roots are exactly -2 and 2."
-    1 => "plot a quadratic (use x^2) whose roots are exactly -3 and 1."
-    2 => "plot a reciprocal (use /) with no roots."
-    3 => "plot a cubic (use x^3) whose only root is 0."
-    _ => "plot a quadratic (use x^2) whose roots are -1.414214 and 1.414214."
+sqrt_root_text : U64 -> Str
+sqrt_root_text = |variant| match variant {
+    0 => "1.414214"
+    1 => "1.732051"
+    2 => "2"
+    3 => "2.236068"
+    4 => "2.449490"
+    _ => "2.645751"
 }
 
-challenge_hint : U64, U64 -> Str
-challenge_hint = |round, tier| if tier <= 1 {
+challenge_prompt : U64, U64 -> Str
+challenge_prompt = |round, seed| {
+    v = variant_for(round, seed)
     match (round - 1) % 5 {
-        0 => "use the factor form (x - a)(x + a) with a from the goal roots."
-        1 => "use the factor form (x - a)(x - b) with a and b from the goal roots."
-        2 => "a numerator that is never zero over a denominator that can be zero has no roots."
-        3 => "an odd power of x crosses zero only at x = 0."
-        _ => "roots at plus/minus a means x^2 minus a^2; a^2 here is a whole number."
+        0 => "plot a quadratic (use x^2) whose roots are exactly -${(2 + v).to_str()} and ${(2 + v).to_str()}."
+        1 => "plot a quadratic (use x^2) whose roots are exactly -${(3 + v).to_str()} and ${(1 + v).to_str()}."
+        2 => "plot a reciprocal (use /) with no roots."
+        3 => "plot a cubic (use x^3) whose only root is ${v.to_str()}."
+        _ => "plot a quadratic (use x^2) whose roots are -${sqrt_root_text(v)} and ${sqrt_root_text(v)}."
     }
-} else {
-    match (round - 1) % 5 {
-        0 => "plot x^2 - 4."
-        1 => "plot x^2 + 2x - 3."
-        2 => "plot 1/x."
-        3 => "plot x^3."
-        _ => "plot x^2 - 2."
+}
+
+challenge_hint : U64, U64, U64 -> Str
+challenge_hint = |round, seed, tier| {
+    v = variant_for(round, seed)
+    if tier <= 1 {
+        match (round - 1) % 5 {
+            0 => "use the factor form (x - a)(x + a) with a from the goal roots."
+            1 => "use the factor form (x - a)(x - b) with a and b from the goal roots."
+            2 => "a numerator that is never zero over a denominator containing x has no roots."
+            3 => if v == 0 { "an odd power of x crosses zero only at x = 0." } else { "shift an odd power so it crosses zero only at the goal root." }
+            _ => "roots at plus/minus a means x^2 minus a^2; a^2 here is a whole number."
+        }
+    } else {
+        match (round - 1) % 5 {
+            0 => "plot x^2 - ${((2 + v) * (2 + v)).to_str()}."
+            1 => "plot x^2 + 2x - ${((3 + v) * (1 + v)).to_str()}."
+            2 => "plot 1/x."
+            3 => if v == 0 { "plot x^3." } else { "plot (x - ${v.to_str()})^3." }
+            _ => "plot x^2 - ${(2 + v).to_str()}."
+        }
     }
 }
 
 ## Form is judged on a space-free lowercase copy, so X ^ 2, x*x and
 ## (x-2)(x+2) all count; roots must match in the default window AND the
 ## wide window, so extra roots parked outside the view do not pass.
+## A lone "(x" is not a cubic and "x/x" is not a reciprocal: factored
+## forms need as many x-factors as the degree, and a reciprocal needs
+## x in the denominator.
 normalized_expr : Str -> Str
 normalized_expr = |expr| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(expr)), |b| b != 32))
+
+occurrences : Str, Str -> U64
+occurrences = |text, needle| List.len(Str.split_on(text, needle)) - 1
 
 challenge_met : Model -> Bool
 challenge_met = |model| {
     form = normalized_expr(model.expr)
     found = roots_of(model.expr, default_window)
     wide = roots_of(model.expr, wide_window)
-    quadratic = Str.contains(form, "x^2") or Str.contains(form, "x*x") or Str.contains(form, "(x")
-    cubic = Str.contains(form, "x^3") or Str.contains(form, "x*x*x") or Str.contains(form, "(x")
-    reciprocal = Str.contains(form, "/") or Str.contains(form, "x^-1") or Str.contains(form, "x^(-1)")
+    v = variant_for(game_round(model), model.seed)
+    quadratic = Str.contains(form, "x^2") or Str.contains(form, "x*x") or occurrences(form, "(x") >= 2
+    cubic = Str.contains(form, "x^3") or Str.contains(form, "x*x*x") or Str.contains(form, ")^3") or occurrences(form, "(x") >= 3
+    reciprocal = (Str.contains(form, "/x") or Str.contains(form, "/(x") or Str.contains(form, "x^-1") or Str.contains(form, "x^(-1)")) and !Str.contains(form, "x/x") and !Str.contains(form, "(x)/") and !Str.contains(form, "x/(")
     match (game_round(model) - 1) % 5 {
-        0 => quadratic and found == ["-2", "2"] and wide == ["-2", "2"]
-        1 => quadratic and found == ["-3", "1"] and wide == ["-3", "1"]
+        0 => quadratic and found == ["-${(2 + v).to_str()}", "${(2 + v).to_str()}"] and wide == ["-${(2 + v).to_str()}", "${(2 + v).to_str()}"]
+        1 => quadratic and found == ["-${(3 + v).to_str()}", "${(1 + v).to_str()}"] and wide == ["-${(3 + v).to_str()}", "${(1 + v).to_str()}"]
         2 => reciprocal and found == [] and wide == []
-        3 => cubic and found == ["0"] and wide == ["0"]
-        _ => quadratic and found == ["-1.414214", "1.414214"] and wide == ["-1.414214", "1.414214"]
+        3 => cubic and found == ["${v.to_str()}"] and wide == ["${v.to_str()}"]
+        _ => quadratic and found == ["-${sqrt_root_text(v)}", "${sqrt_root_text(v)}"] and wide == ["-${sqrt_root_text(v)}", "${sqrt_root_text(v)}"]
     }
 }
 
@@ -1059,14 +1112,14 @@ layout = |model, _w, _h| {
             Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
             Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
             Ui.text(challenge_line(model)),
-            Ui.text(buttons_line),
+            Ui.text(buttons_for(model)),
             Ui.text("Status: ${model.last_msg}"),
             Ui.text(help_text),
         ]),
     ])
     Ui.render_json(
         Ui.doc("Function plotter", root, [
-            Ui.action("plot", "plot x^2 - 2", "Plot a function of x"),
+            Ui.action("plot", "plot x^2 + 1", "Plot a function of x"),
             Ui.action("zoom-in", "zoom in", "Zoom in"),
             Ui.action("zoom-out", "zoom out", "Zoom out"),
             Ui.action("pan-left", "pan left", "Pan left"),
@@ -1087,7 +1140,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     header = "GRAPH ${window_text(model.win)}"
     lines = List.concat(List.concat(List.concat([header], plot_lines(model)), analysis_lines(model)), table_lines(model))
-    Line.format_lines(List.concat(lines, [challenge_line(model), buttons_line, model.last_msg]))
+    Line.format_lines(List.concat(lines, [challenge_line(model), buttons_for(model), model.last_msg]))
 }
 
 records : Model -> Str
@@ -1106,6 +1159,7 @@ records = |model| {
             { key: "challenge_score", value: RocJson.Number(game_score(model).to_str()) },
             { key: "challenge_lives", value: RocJson.Number(game_lives(model).to_str()) },
             { key: "challenge_hints", value: RocJson.Number(game_hints(model).to_str()) },
+            { key: "challenge_losses", value: RocJson.Number(game_losses(model).to_str()) },
             { key: "challenge_grade", value: RocJson.String(grade_for(model)) },
             { key: "challenge_seed", value: RocJson.Number(model.seed.to_str()) },
         ]),
@@ -1158,13 +1212,14 @@ restore = |text| match RocJson.decode(text) {
             }
             Err(_) => default_window
         }
+        seed = RocJson.get_number_u64_or(doc, "seed", 0)
         raw_game = str_field(doc, "game")
         check_ok = match RocJson.get(doc, "game_check") {
             Ok(_) => RocJson.get_number_u64_or(doc, "game_check", 0) == game_checksum(raw_game, raw_expr)
             Err(_) => Bool.True
         }
-        game = if check_ok and valid_game(raw_game) { raw_game } else { "" }
-        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), game, seed: RocJson.get_number_u64_or(doc, "seed", 0), last_msg: "RESTORED" }
+        game = if check_ok and valid_game(raw_game, seed) { raw_game } else { "" }
+        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), game, seed, last_msg: "RESTORED" }
     }
 }
 
@@ -1191,12 +1246,24 @@ encode_or_empty = |value| match RocJson.encode(value) {
 ## Tamper-evidence for new snapshots (legacy snapshots without game_check
 ## or seed still restore, calculator-only or with a capped valid game).
 ## This is not a secret: it stops casual edits and softlock states, and
-## valid_game caps round/score/lives/state/hints to reachable ranges.
+## valid_game caps round/score/lives/state/hints/losses to reachable ranges.
 game_checksum : Str, Str -> U64
 game_checksum = |game, expr| List.fold(Str.to_utf8("${game}|${expr}"), 7, |acc, b| (acc * 31 + b.to_u64()) % 1000003)
 
-valid_game : Str -> Bool
-valid_game = |g| if g == "" {
+canonical_num : Str -> Bool
+canonical_num = |text| {
+    bytes = Str.to_utf8(text)
+    !(List.is_empty(bytes))
+    and List.all(bytes, |b| b >= 48 and b <= 57)
+    and (List.len(bytes) == 1 or (List.first(bytes) ?? 48) != 48)
+}
+
+## Reachable states only: canonical fields, lives no more than the round
+## starts with, score a multiple of 25 no larger than the wins that can
+## have happened since the seed's starting round (at most 300 a win),
+## and a won round has banked at least the 25-point payout floor.
+valid_game : Str, U64 -> Bool
+valid_game = |g, seed| if g == "" {
     Bool.True
 } else {
     parts = Str.split_on(g, ":")
@@ -1205,10 +1272,15 @@ valid_game = |g| if g == "" {
     lives = game_num(g, 2)
     state = game_num(g, 3)
     hints = game_num(g, 4)
-    (List.len(parts) == 4 or List.len(parts) == 5)
-    and round >= 1 and round <= 1000
-    and score <= 1000000
-    and lives <= 3 and state <= 2 and hints <= 2
+    losses = game_num(g, 5)
+    start = 1 + seed % 5
+    wins = if round < start { 0 } else if state == 1 { round - start + 1 } else { round - start }
+    (List.len(parts) == 4 or List.len(parts) == 5 or List.len(parts) == 6)
+    and List.all(parts, canonical_num)
+    and round >= start and round <= 1000
+    and score % 25 == 0 and score <= 300 * wins
+    and (state != 1 or score >= 25)
+    and lives <= lives_for_round(round) and state <= 2 and hints <= 2 and losses <= 1000
     and (if state == 2 { lives == 0 } else { lives >= 1 })
 }
 
@@ -1327,7 +1399,7 @@ expect {
     r = restore(snapshot(m))
     r.game == m.game and r.expr == m.expr
 }
-expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(view(init(0)), "Buttons: [challenge] [help]")
 expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")
 
 # Lane XD: win all five rounds to completion, then escalation bites.
@@ -1343,7 +1415,7 @@ expect {
     won = run(["challenge", "plot x - 2", "check", "check", "check", "restart", "plot x^2 - 4", "check"])
     game_state(lost) == 2 and grade_for(lost) == "F" and Str.contains(lost.last_msg, "CHALLENGE LOST")
     and game_state(retried) == 0 and game_lives(retried) == 3 and game_round(retried) == 1
-    and game_state(won) == 1 and game_score(won) == 175
+    and game_state(won) == 1 and game_score(won) == 150
 }
 # Lane XD: hints are debt, never free at score 0; third hint refused.
 expect {
@@ -1381,8 +1453,8 @@ expect {
 expect {
     m = run_seed(1, ["challenge", "plot x^2 + 2x - 3", "check"])
     game_round(m) == 2 and game_state(m) == 1
-    and Str.contains(view(init(0)), "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
-    and Str.contains(stdio_view(init(0)), "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
+    and Str.contains(view(init(0)), "Buttons: [challenge] [help]")
+    and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [help]")
     and Str.contains(records(m), "\"challenge_grade\":\"S\"")
 }
 # Lane XD: legacy snapshots restore; forged/softlock games are dropped.
@@ -1394,6 +1466,66 @@ expect {
     legacy.expr == "x^2" and legacy.game == "" and legacy.seed == 0
     and legacy_game.game == "1:0:2:0" and game_hints(legacy_game) == 0
     and forged.game == "" and tampered.game == ""
+}
+
+# Lane YX: state-aware verbatim buttons per phase (labels are commands).
+expect {
+    playing = run(["challenge"])
+    won = run(["challenge", "plot x^2 - 4", "check"])
+    lost = run(["challenge", "plot x - 2", "check", "check", "check"])
+    Str.contains(stdio_view(playing), "Buttons: [check] [hint] [help]")
+    and Str.contains(stdio_view(won), "Buttons: [next] [help]")
+    and Str.contains(stdio_view(lost), "Buttons: [restart] [next] [help]")
+    and Str.contains(view(playing), "Buttons: [check] [hint] [help]")
+    and game_state(update(playing, 1, "check")) == 0
+}
+# Lane YX: hint debt and loss penalty survive losing on purpose and
+# restarting; no S-grade or payout farming (100 + 75 - 50 - 25 = 100).
+expect {
+    lost = run(["challenge", "hint", "hint", "plot x - 2", "check", "check", "check"])
+    retried = update(lost, 1, "restart")
+    won = run(["challenge", "hint", "hint", "plot x - 2", "check", "check", "check", "restart", "plot x^2 - 4", "check"])
+    game_hints(retried) == 2 and game_losses(retried) == 1 and game_lives(retried) == 3
+    and Str.contains(update(retried, 1, "hint").last_msg, "HINT refused")
+    and game_state(won) == 1 and game_score(won) == 100 and grade_for(won) == "C"
+    and Str.contains(records(won), "\"challenge_losses\":1")
+}
+# Lane YX: degenerate forms do not win: (x) is not a cubic, x/x is not
+# a reciprocal; the real forms still win their rounds.
+expect {
+    cubic_cheat = run_seed(3, ["challenge", "plot (x)", "check"])
+    recip_cheat = run_seed(2, ["challenge", "plot x/x", "check"])
+    cubic_real = run_seed(3, ["challenge", "plot (x)(x)(x)", "check"])
+    game_state(cubic_cheat) == 0 and game_lives(cubic_cheat) == 2
+    and game_state(recip_cheat) == 0 and game_lives(recip_cheat) == 2
+    and game_state(cubic_real) == 1
+}
+# Lane YX: cycle 2 escalates targets (round 6 roots -3 and 3, 2 lives,
+# variant bonus), and seed 5 rotates to variant 1 at round 1.
+expect {
+    m = run(["challenge", "plot x^2 - 4", "check", "next", "plot x^2 + 2x - 3", "check", "next", "plot 1/x", "check", "next", "plot x^3", "check", "next", "plot x^2 - 2", "check", "next", "plot x^2 - 9", "check"])
+    seeded = run_seed(5, ["challenge", "plot x^2 - 9", "check"])
+    game_round(m) == 6 and game_state(m) == 1 and game_score(m) == 1050 and grade_for(m) == "S"
+    and game_round(seeded) == 1 and game_state(seeded) == 1 and game_score(seeded) == 200
+    and Str.contains(run_seed(5, ["challenge"]).last_msg, "roots are exactly -3 and 3")
+}
+# Lane YX: forged reachable-range snapshots are dropped; a first-attempt
+# game still encodes in the legacy 5-field form and round-trips.
+expect {
+    rich = restore("{\"steps\":0,\"expr\":\"x\",\"game\":\"1:175:3:0:0\"}")
+    padded = restore("{\"steps\":0,\"expr\":\"x\",\"game\":\"01:0:3:0:0\"}")
+    many_lives = restore("{\"steps\":0,\"expr\":\"x\",\"game\":\"11:0:3:0:0\"}")
+    m = run(["challenge", "plot x - 2", "check"])
+    rich.game == "" and padded.game == "" and many_lives.game == ""
+    and m.game == "1:0:2:0:0" and restore(snapshot(m)).game == m.game
+}
+# Lane YX: no example in the empty view leaks a round answer, and junk
+# commands change nothing but the message.
+expect {
+    m = run(["challenge", "plot x^2 - 4"])
+    junk = update(m, 1, "check now")
+    !Str.contains(stdio_view(init(0)), "plot x^2 - 2")
+    and junk.game == m.game and junk.expr == m.expr and Str.contains(junk.last_msg, "ERROR")
 }
 
 ## UX conformance oracle (sibling, unioned): help/usage preserve expr/win.

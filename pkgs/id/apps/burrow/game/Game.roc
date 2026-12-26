@@ -16,9 +16,12 @@ import sim.SimSnapshot
 # Arcade rules: every dig/walk/pump/wait spends one turn of air; running out of
 # air costs a life and restarts the level (game over at zero lives). Deeper
 # levels demand more soil, field more foes and boulders, and allow less air.
-# Escape a level, then `next` descends keeping seed, lives, and score; `reset`
-# retries the same level from its starting lives/score; after game over `next`
-# starts a fresh run on the same seed. `hint` and `help` are free.
+# Escape a level, then `next` descends keeping seed, lives, and score (bonus
+# grows with depth); `reset` retries the same level from its starting
+# lives/score, at most twice per level so it cannot farm lives; after game
+# over `next` starts a fresh run on the same seed. `help` is free; `hint`
+# is capped at 3 per level and costs 25 points (unpaid cost becomes hint
+# debt, repaid from the next points earned, so a 0-score hint is not free).
 
 Pos : { x : U64, y : U64 }
 
@@ -67,6 +70,13 @@ Model : {
     message : Str,
     level_start_score : U64,
     level_start_lives : U64,
+    # Appended later still: hint debt/cap, per-level reset cap, and whether
+    # this state arrived via a checksum-matching snapshot (leaderboard
+    # eligibility); legacy snapshots restore playable but unverified.
+    hint_debt : U64,
+    hints_used : U64,
+    resets_used : U64,
+    verified : Bool,
 }
 
 Game := {}.{
@@ -133,6 +143,10 @@ stage1_initial = |seed| {
     message: "Dig 3 soil to unlock the exit, then escape east.",
     level_start_score: 0,
     level_start_lives: 3,
+    hint_debt: 0,
+    hints_used: 0,
+    resets_used: 0,
+    verified: Bool.True,
 }
 
 initial : Model
@@ -159,11 +173,11 @@ build_deep_level = |seed, level, lives, score, action_count, action_log| {
 
     # Escalation keeps rising past the old caps: more boulders and foes,
     # more required soil, and (via air_allowance) less air per level.
-    boulder_count = clamp(2 + level, 3, 8)
+    boulder_count = clamp(2 + level, 3, 10)
     b_res = place_boulders(r_step3.rng, boulder_count, boulder_count * 8, rocks, exit_pos, [])
     boulders = b_res.boulders
 
-    enemy_count = clamp(1 + level, 2, 7)
+    enemy_count = clamp(1 + level, 2, 10)
     e_res = place_enemies(b_res.rng, enemy_count, enemy_count * 8, 1, rocks, boulders, exit_pos, [])
     enemies = e_res.enemies
 
@@ -172,7 +186,7 @@ build_deep_level = |seed, level, lives, score, action_count, action_log| {
     gems = g_res.gems
 
     soil = build_cavern_soil(rocks, boulders, enemies, exit_pos)
-    req = clamp(6 + level * 2, 6, 24)
+    req = clamp(6 + level * 2, 6, 30)
 
     {
         seed: seed,
@@ -200,6 +214,10 @@ build_deep_level = |seed, level, lives, score, action_count, action_log| {
         message: "Level ${level.to_str()}: dig ${req.to_str()} soil or grab all gems.",
         level_start_score: score,
         level_start_lives: lives,
+        hint_debt: 0,
+        hints_used: 0,
+        resets_used: 0,
+        verified: Bool.True,
     }
 }
 
@@ -342,7 +360,7 @@ air_left = |model| {
 exit_unlocked : Model -> Bool
 exit_unlocked = |model|
     model.cleared >= model.required_clears
-    or (model.level >= 2 and List.len(model.gems) == 0)
+    or (model.level >= 2 and List.len(model.gems) == 0 and model.gems_collected > 0)
 
 out_of_air : Model -> Model
 out_of_air = |model|
@@ -376,12 +394,16 @@ reset_level = |model, lives|
             level_start_score: model.level_start_score,
             action_count: model.action_count,
             action_log: model.action_log,
+            hint_debt: model.hint_debt,
+            hints_used: model.hints_used,
+            resets_used: model.resets_used,
+            verified: model.verified,
             outcome: "reset",
-            message: "Level 1 restarted. Dig 3 soil, then escape.",
+            message: "Level 1 restarted. Dig 3 soil.",
         }
     } else {
         built = build_deep_level(
-            if model.seed >= 2 { model.seed } else { 2 },
+            if model.seed >= 2 { model.seed } else { model.seed + 2 },
             model.level,
             lives,
             model.level_start_score,
@@ -390,66 +412,88 @@ reset_level = |model, lives|
         )
         {
             ..built,
+            hint_debt: model.hint_debt,
+            hints_used: model.hints_used,
+            resets_used: model.resets_used,
+            verified: model.verified,
             outcome: "reset",
-            message: "Level ${model.level.to_str()} restarted from its starting score.",
+            message: "Level ${model.level.to_str()} restarted.",
         }
     }
 
 reset_cmd : Model -> Model
-reset_cmd = |model| {
-    retry = reset_level(model, model.level_start_lives)
-    {
-        ..retry,
-        action_count: model.action_count + 1,
-        action_log: push_action(model.action_log, "reset"),
+reset_cmd = |model|
+    if model.resets_used >= 2 {
+        refuse(model, "NOTICE: reset cap reached (2 per level). Play it out or Next after escape.")
+    } else {
+        retry = reset_level(model, model.level_start_lives)
+        {
+            ..retry,
+            resets_used: model.resets_used + 1,
+            action_count: model.action_count + 1,
+            action_log: push_action(model.action_log, "reset"),
+            message: "${retry.message} Resets left: ${(1 - model.resets_used).to_str()}.",
+        }
     }
-}
 
 new_run : Model -> Model
 new_run = |model|
     if model.level <= 1 {
         { ..stage1_initial(model.seed), outcome: "new-run", message: "New run. Dig 3 soil to unlock the exit." }
     } else {
-        built = build_deep_level(if model.seed >= 2 { model.seed } else { 2 }, 2, 3, 0, 0, "")
+        built = build_deep_level(if model.seed >= 2 { model.seed } else { model.seed + 2 }, 2, 3, 0, 0, "")
         { ..built, outcome: "new-run", message: "New run, same seed. Level 2: dig ${built.required_clears.to_str()} soil." }
     }
 
 start_deep : Model, U64 -> Model
-start_deep = |model, seed| {
-    use_seed = if seed >= 2 { seed } else if model.seed >= 2 { model.seed } else { 2 }
-    built = build_deep_level(use_seed, 2, 3, 0, 0, "")
-    { ..built, outcome: "deep-run" }
-}
+start_deep = |model, seed|
+    # Deep is an entry point, not a mid-run escape hatch: it cannot be used
+    # to dodge death, refill lives, or discard a deep run in progress.
+    if model.phase == "escaped" {
+        refuse(model, "NOTICE: you escaped - Next descends keeping score and lives.")
+    } else if model.level >= 2 and model.phase == "digging" {
+        refuse(model, "NOTICE: already in the deep caverns. Reset retries this level.")
+    } else {
+        use_seed = if seed >= 2 { seed } else if model.seed >= 2 { model.seed } else { model.seed + 2 }
+        built = build_deep_level(use_seed, 2, 3, 0, 0, "")
+        { ..built, outcome: "deep-run" }
+    }
 
 next_level : Model -> Model
 next_level = |model|
     if model.phase == "lost" {
         new_run(model)
     } else if model.phase != "escaped" {
-        refuse(model, "Not yet: unlock and reach the exit, then Next.")
+        refuse(model, "NOTICE: not yet - unlock and reach the exit, then Next.")
     } else {
-        use_seed = if model.seed >= 2 { model.seed } else { 2 }
+        use_seed = if model.seed >= 2 { model.seed } else { model.seed + 2 }
         next_lvl = model.level + 1
+        # Descent bonus grows with depth instead of staying flat, and any
+        # hint debt is repaid out of it before it reaches the score.
+        bonus = 100 + model.level * 50
+        paid = pay_debt(model.score, model.hint_debt, bonus)
         built = build_deep_level(
             use_seed,
             next_lvl,
             model.lives,
-            model.score + 200,
+            paid.score,
             model.action_count + 1,
             push_action(model.action_log, "next"),
         )
         {
             ..built,
-            message: "Escaped! +200 bonus. Level ${next_lvl.to_str()}: dig ${built.required_clears.to_str()} soil.",
+            hint_debt: paid.debt,
+            verified: model.verified,
+            message: "Escaped! +${bonus.to_str()} descent bonus. Level ${next_lvl.to_str()}: dig ${built.required_clears.to_str()} soil.",
         }
     }
 
 wait_turn : Model -> Model
 wait_turn = |model|
     if model.phase == "escaped" {
-        refuse(model, "You escaped! Press Next to descend deeper.")
+        refuse(model, "NOTICE: you escaped! Press Next to descend deeper.")
     } else if model.phase == "lost" {
-        refuse(model, "Game over. Next=new run, Reset=retry level.")
+        refuse(model, "NOTICE: game over. Next=new run, Reset=retry level.")
     } else {
         {
             ..model,
@@ -465,14 +509,61 @@ help_cmd : Model -> Model
 help_cmd = |model| {
     ..model,
     outcome: "help",
-    message: "A you, s soil, # rock, $ gem, P/F foe, x/X exit.",
+    message: "Legend: A you, s soil, # rock, $ gem, P/F foe, x/X exit.",
 }
 
+hint_cost : U64
+hint_cost = 25
+
+hint_cap : U64
+hint_cap = 3
+
+# Points earned repay hint debt first, so hints bought at score 0 still
+# cost exactly as much as hints bought with points in hand.
+pay_debt : U64, U64, U64 -> { score : U64, debt : U64 }
+pay_debt = |score, debt, points|
+    if points <= debt {
+        { score: score, debt: debt - points }
+    } else {
+        { score: score + points - debt, debt: 0 }
+    }
+
 hint_cmd : Model -> Model
-hint_cmd = |model| { ..model, outcome: "hint", message: hint_text(model) }
+hint_cmd = |model|
+    if model.phase != "digging" {
+        { ..model, outcome: "hint", message: "${hint_text(model)} (free: run decided)" }
+    } else if model.hints_used >= hint_cap {
+        refuse(model, "NOTICE: hint cap reached (3 this level). Help is free; trust the board.")
+    } else {
+        from_score = if model.score >= hint_cost { hint_cost } else { model.score }
+        new_debt = model.hint_debt + (hint_cost - from_score)
+        {
+            ..model,
+            score: model.score - from_score,
+            hint_debt: new_debt,
+            hints_used: model.hints_used + 1,
+            outcome: "hint",
+            message: "${hint_text(model)} (-25, debt ${new_debt.to_str()}, ${(hint_cap - model.hints_used - 1).to_str()} left)",
+        }
+    }
 
 refuse : Model, Str -> Model
 refuse = |model, msg| { ..model, outcome: "refused", message: msg }
+
+# Arcade grade from score pace for the depth reached.
+grade_for : Model -> Str
+grade_for = |model|
+    if model.score >= 350 * model.level {
+        "S"
+    } else if model.score >= 250 * model.level {
+        "A"
+    } else if model.score >= 150 * model.level {
+        "B"
+    } else if model.score >= 75 * model.level {
+        "C"
+    } else {
+        "D"
+    }
 
 # --- Command decoding: JSON kinds and text/keys, case-insensitive ---------
 
@@ -482,6 +573,15 @@ lower_ascii = |text| {
     match Str.from_utf8(bytes) {
         Ok(lowered) => lowered
         Err(_) => text
+    }
+}
+
+canonical_kind : Str -> Str
+canonical_kind = |text| {
+    bytes = List.keep_if(Str.to_utf8(lower_ascii(text)), |b| b >= 97 and b <= 122)
+    match Str.from_utf8(bytes) {
+        Ok(cleaned) => cleaned
+        Err(_) => ""
     }
 }
 
@@ -535,24 +635,24 @@ dir_name = |dir|
 
 handle_json_cmd : Model, RocJson -> Model
 handle_json_cmd = |model, cmd| {
-    kind = lower_ascii(RocJson.get_string_or(cmd, "kind", ""))
+    kind = canonical_kind(RocJson.get_string_or(cmd, "kind", ""))
     raw_direction = RocJson.get_string_or(cmd, "direction", "")
     dir = dir_of_word(lower_ascii(raw_direction))
     if kind == "dig" {
         if dir == "" and raw_direction != "" {
-            refuse(model, "Dig where? Direction must be N, S, E, or W.")
+            refuse(model, "NOTICE: dig where? Direction must be N, S, E, or W.")
         } else {
             dig(model, if dir == "" { model.facing } else { dir })
         }
     } else if kind == "walk" or kind == "move" or kind == "go" {
         if dir == "" and raw_direction != "" {
-            refuse(model, "Walk where? Direction must be N, S, E, or W.")
+            refuse(model, "NOTICE: walk where? Direction must be N, S, E, or W.")
         } else {
             walk(model, if dir == "" { model.facing } else { dir })
         }
     } else if kind == "pump" or kind == "fire" {
         if dir == "" and raw_direction != "" {
-            refuse(model, "Pump where? Direction must be N, S, E, or W.")
+            refuse(model, "NOTICE: pump where? Direction must be N, S, E, or W.")
         } else {
             pump(model, if dir == "" { model.facing } else { dir })
         }
@@ -566,10 +666,10 @@ handle_json_cmd = |model, cmd| {
         help_cmd(model)
     } else if kind == "hint" {
         hint_cmd(model)
-    } else if kind == "wait" {
+    } else if kind == "wait" or kind == "z" {
         wait_turn(model)
     } else {
-        refuse(model, "Unknown kind. Use Dig, Walk, Pump, Next, Reset.")
+        refuse(model, "NOTICE: unknown kind. Use Dig, Walk, Pump, Next, Reset.")
     }
 }
 
@@ -597,7 +697,7 @@ handle_text_cmd = |model, raw|
             Ok(found) => found
             Err(_) => ""
         }
-        if verb == "up" or verb == "north" or verb == "k" or verb == "w" {
+        if verb == "up" or verb == "north" or verb == "n" or verb == "k" or verb == "w" {
             move_or_dig(model, "N")
         } else if verb == "down" or verb == "south" or verb == "j" or verb == "s" {
             move_or_dig(model, "S")
@@ -610,7 +710,7 @@ handle_text_cmd = |model, raw|
             if arg == "" {
                 dig(model, model.facing)
             } else if dir == "" {
-                refuse(model, "Dig where? Try: dig east, dig e, dig right.")
+                refuse(model, "NOTICE: dig where? Try: dig east, dig e, dig right.")
             } else {
                 dig(model, dir)
             }
@@ -619,7 +719,7 @@ handle_text_cmd = |model, raw|
             if arg == "" {
                 walk(model, model.facing)
             } else if dir == "" {
-                refuse(model, "Walk where? Try: walk east, walk e, walk right.")
+                refuse(model, "NOTICE: walk where? Try: walk east, walk e, walk right.")
             } else {
                 walk(model, dir)
             }
@@ -628,13 +728,13 @@ handle_text_cmd = |model, raw|
             if arg == "" {
                 pump(model, model.facing)
             } else if dir == "" {
-                refuse(model, "Pump where? Try: pump east, pump e, pump right.")
+                refuse(model, "NOTICE: pump where? Try: pump east, pump e, pump right.")
             } else {
                 pump(model, dir)
             }
-        } else if verb == "next" or verb == "n" or verb == "continue" {
+        } else if verb == "next" or verb == "nextlevel" or verb == "next-level" or verb == "continue" {
             next_level(model)
-        } else if verb == "deep" {
+        } else if verb == "deep" or verb == "deeprun" or verb == "deep-run" {
             start_deep(model, 0)
         } else if verb == "reset" or verb == "r" or verb == "restart" or verb == "retry" {
             reset_cmd(model)
@@ -645,16 +745,16 @@ handle_text_cmd = |model, raw|
         } else if verb == "wait" or verb == "z" or verb == "." {
             wait_turn(model)
         } else if verb == "" {
-            refuse(model, "Type a command: Up, Dig, Pump, Hint, Help.")
+            refuse(model, "NOTICE: type a command: Up, Dig, Pump, Hint, Help.")
         } else {
-            refuse(model, "Unknown '${echo_cmd(cmd)}'. Type help for commands.")
+            refuse(model, "NOTICE: unknown '${echo_cmd(cmd)}'. Type help for commands.")
         }
     }
 
 move_or_dig : Model, Str -> Model
 move_or_dig = |model, dir|
     match target_of(model, model.digger, dir) {
-        Outside => refuse(model, "Edge of the cavern: no way ${dir_name(dir)}.")
+        Outside => refuse(model, "NOTICE: edge of the cavern: no way ${dir_name(dir)}.")
         Inside(target) =>
             if has_pos(model.soil, target) {
                 dig(model, dir)
@@ -673,7 +773,7 @@ hint_text = |model|
         "Hint: Next starts a new run; Reset retries level ${model.level.to_str()}."
     } else {
         match pump_hint_dir(model) {
-            FoundDir(dir) => "Hint: pump ${dir_name(dir)} - a foe is in range!"
+            FoundDir(dir) => "Hint: pump ${dir_name(dir)}, foe in range!"
             NoDir => move_hint_text(model)
         }
     }
@@ -718,9 +818,9 @@ move_hint_text = |model| {
         if exit_unlocked(model) {
             " The exit is open!"
         } else if model.level >= 2 {
-            " Or grab every gem."
+            " Or all gems."
         } else {
-            " Then reach the exit."
+            " Then exit."
         }
     "Hint: ${verb} ${dir_name(best.dir)}.${tail}"
 }
@@ -763,9 +863,9 @@ nearest_gem_or = |model, fallback|
 blocked_phase_msg : Model -> Str
 blocked_phase_msg = |model|
     if model.phase == "escaped" {
-        "You escaped! Press Next to descend deeper."
+        "NOTICE: you escaped! Press Next to descend deeper."
     } else if model.phase == "lost" {
-        "Game over. Next=new run, Reset=retry level."
+        "NOTICE: game over. Next=new run, Reset=retry level."
     } else {
         ""
     }
@@ -775,21 +875,22 @@ dig = |model, direction|
     if model.phase == "escaped" or model.phase == "lost" {
         refuse(model, blocked_phase_msg(model))
     } else if !is_direction(direction) {
-        refuse(model, "Dig where? Direction must be N, S, E, or W.")
+        refuse(model, "NOTICE: dig where? Direction must be N, S, E, or W.")
     } else {
         match target_of(model, model.digger, direction) {
-            Outside => refuse(model, "Edge of the cavern: no way ${dir_name(direction)}.")
+            Outside => refuse(model, "NOTICE: edge of the cavern: no way ${dir_name(direction)}.")
             Inside(target) =>
                 if has_pos(model.rocks, target) or has_boulder(model.boulders, target) {
-                    { ..model, facing: direction, outcome: "blocked-rock", message: "Rock blocks ${dir_name(direction)}. Dig around it." }
+                    { ..model, facing: direction, outcome: "blocked-rock", message: "NOTICE: rock blocks ${dir_name(direction)}. Dig around it." }
                 } else if foe_at(model, target) {
-                    { ..model, facing: direction, outcome: "blocked-foe", message: "A foe blocks that cell - pump it, do not touch it!" }
+                    { ..model, facing: direction, outcome: "blocked-foe", message: "NOTICE: a foe blocks that cell - pump it, do not touch it!" }
                 } else if target == model.exit {
                     enter_exit(model, target, direction, "D:${direction}")
                 } else if has_pos(model.soil, target) {
                     gem_hit = has_pos(model.gems, target)
                     next_gems = if gem_hit { List.keep_if(model.gems, |g| g != target) } else { model.gems }
                     gem_bonus = if gem_hit { 100 } else { 0 }
+                    paid = pay_debt(model.score, model.hint_debt, 10 + gem_bonus)
                     new_cleared = model.cleared + 1
                     msg =
                         if gem_hit and List.len(next_gems) == 0 and model.level >= 2 {
@@ -809,7 +910,8 @@ dig = |model, direction|
                         gems: next_gems,
                         gems_collected: model.gems_collected + (if gem_hit { 1 } else { 0 }),
                         cleared: new_cleared,
-                        score: model.score + 10 + gem_bonus,
+                        score: paid.score,
+                        hint_debt: paid.debt,
                         turn: model.turn + 1,
                         action_count: model.action_count + 1,
                         action_log: push_action(model.action_log, "D:${direction}"),
@@ -829,30 +931,32 @@ walk = |model, direction|
     if model.phase == "escaped" or model.phase == "lost" {
         refuse(model, blocked_phase_msg(model))
     } else if !is_direction(direction) {
-        refuse(model, "Walk where? Direction must be N, S, E, or W.")
+        refuse(model, "NOTICE: walk where? Direction must be N, S, E, or W.")
     } else {
         match target_of(model, model.digger, direction) {
-            Outside => refuse(model, "Edge of the cavern: no way ${dir_name(direction)}.")
+            Outside => refuse(model, "NOTICE: edge of the cavern: no way ${dir_name(direction)}.")
             Inside(target) =>
                 if has_pos(model.rocks, target) or has_boulder(model.boulders, target) {
-                    { ..model, facing: direction, outcome: "blocked-rock", message: "Rock blocks ${dir_name(direction)}. Dig around it." }
+                    { ..model, facing: direction, outcome: "blocked-rock", message: "NOTICE: rock blocks ${dir_name(direction)}. Dig around it." }
                 } else if foe_at(model, target) {
-                    { ..model, facing: direction, outcome: "blocked-foe", message: "A foe blocks that cell - pump it, do not touch it!" }
+                    { ..model, facing: direction, outcome: "blocked-foe", message: "NOTICE: a foe blocks that cell - pump it, do not touch it!" }
                 } else if target == model.exit {
                     enter_exit(model, target, direction, "W:${direction}")
                 } else if has_pos(model.soil, target) {
-                    { ..model, facing: direction, outcome: "blocked-soil", message: "Soil blocks walking. Dig it to pass." }
+                    { ..model, facing: direction, outcome: "blocked-soil", message: "NOTICE: soil blocks walking. Dig it to pass." }
                 } else {
                     gem_hit = has_pos(model.gems, target)
                     next_gems = if gem_hit { List.keep_if(model.gems, |g| g != target) } else { model.gems }
                     gem_bonus = if gem_hit { 100 } else { 0 }
+                    paid = pay_debt(model.score, model.hint_debt, gem_bonus)
                     {
                         ..model,
                         digger: target,
                         facing: direction,
                         gems: next_gems,
                         gems_collected: model.gems_collected + (if gem_hit { 1 } else { 0 }),
-                        score: model.score + gem_bonus,
+                        score: paid.score,
+                        hint_debt: paid.debt,
                         turn: model.turn + 1,
                         action_count: model.action_count + 1,
                         action_log: push_action(model.action_log, "W:${direction}"),
@@ -875,7 +979,7 @@ pump = |model, direction|
     if model.phase == "escaped" or model.phase == "lost" {
         refuse(model, blocked_phase_msg(model))
     } else if !is_direction(direction) {
-        refuse(model, "Pump where? Direction must be N, S, E, or W.")
+        refuse(model, "NOTICE: pump where? Direction must be N, S, E, or W.")
     } else {
         p1 = target_of(model, model.digger, direction)
         hit_target = find_pump_target(model, p1, direction)
@@ -894,12 +998,14 @@ pump = |model, direction|
                 },
             }
             Hit(eid) => {
-                res = apply_pump_to_enemy(model.enemies, eid)
+                res = apply_pump_to_enemy(model.enemies, eid, pump_hits_needed(model.level))
+                paid = pay_debt(model.score, model.hint_debt, res.points)
                 {
                     ..model,
                     facing: direction,
                     enemies: res.enemies,
-                    score: model.score + res.points,
+                    score: paid.score,
+                    hint_debt: paid.debt,
                     turn: model.turn + 1,
                     action_count: model.action_count + 1,
                     action_log: push_action(model.action_log, "P:${direction}"),
@@ -907,7 +1013,7 @@ pump = |model, direction|
                     message: if res.popped {
                         "Popped a foe! +${res.points.to_str()} points."
                     } else {
-                        "Pumped! Keep pumping: 3 hits pop a foe."
+                        "Pumped! Keep pumping: ${pump_hits_needed(model.level).to_str()} hits pop a foe here."
                     },
                 }
             }
@@ -937,14 +1043,24 @@ find_pump_target = |model, step1, direction|
             }
     }
 
-apply_pump_to_enemy : List(Enemy), U64 -> { enemies : List(Enemy), popped : Bool, points : U64 }
-apply_pump_to_enemy = |enemies, eid|
+pump_hits_needed : U64 -> U64
+pump_hits_needed = |level|
+    if level >= 15 {
+        5
+    } else if level >= 9 {
+        4
+    } else {
+        3
+    }
+
+apply_pump_to_enemy : List(Enemy), U64, U64 -> { enemies : List(Enemy), popped : Bool, points : U64 }
+apply_pump_to_enemy = |enemies, eid, hits_needed|
     List.fold(enemies, { enemies: [], popped: Bool.False, points: 0 }, |acc, e|
         if e.id != eid {
             { ..acc, enemies: List.append(acc.enemies, e) }
         } else {
             next_hp = e.hp_pump + 1
-            if next_hp >= 3 {
+            if next_hp >= hits_needed {
                 pts = if e.kind == "fygar" { 250 } else { 150 }
                 { enemies: acc.enemies, popped: Bool.True, points: acc.points + pts }
             } else {
@@ -958,11 +1074,13 @@ enter_exit = |model, target, direction, log_entry| {
     if exit_unlocked(model) {
         # Escape bonus rewards leftover air, so fast clean runs score more.
         bonus = (if model.level >= 2 { 250 } else { 100 }) + air_left(model) * (if model.level >= 2 { 2 } else { 5 })
+        paid = pay_debt(model.score, model.hint_debt, bonus)
         {
             ..model,
             digger: target,
             facing: direction,
-            score: model.score + bonus,
+            score: paid.score,
+            hint_debt: paid.debt,
             turn: model.turn + 1,
             action_count: model.action_count + 1,
             action_log: push_action(model.action_log, log_entry),
@@ -974,7 +1092,7 @@ enter_exit = |model, target, direction, log_entry| {
         remaining = model.required_clears - model.cleared
         msg =
             if model.level >= 2 {
-                "Exit locked: dig ${remaining.to_str()} more soil or grab all gems."
+                "NOTICE: exit locked: dig ${remaining.to_str()} more soil or grab all gems."
             } else {
                 "Exit locked: dig ${remaining.to_str()} more soil first."
             }
@@ -1033,19 +1151,21 @@ step_boulders = |model| {
             }
         }
     })
+    paid = pay_debt(model.score, model.hint_debt, res.score - model.score)
     if res.digger_hit {
-        damage_digger({ ..model, boulders: res.boulders, enemies: res.enemies, score: res.score }, "crushed")
+        damage_digger({ ..model, boulders: res.boulders, enemies: res.enemies, score: paid.score, hint_debt: paid.debt }, "crushed")
     } else if res.crushed_any {
         {
             ..model,
             boulders: res.boulders,
             enemies: res.enemies,
-            score: res.score,
+            score: paid.score,
+            hint_debt: paid.debt,
             outcome: "boulder-crush",
             message: "A boulder crushed a foe! +${(res.score - model.score).to_str()} points.",
         }
     } else {
-        { ..model, boulders: res.boulders, enemies: res.enemies, score: res.score }
+        { ..model, boulders: res.boulders, enemies: res.enemies, score: paid.score, hint_debt: paid.debt }
     }
 }
 
@@ -1268,9 +1388,9 @@ view = |model| {
         { y: base, text: status_line(model) },
         { y: base + 1, text: model.message },
         { y: base + 2, text: warning_line(model) },
-        { y: base + 3, text: "[Up] [Down] [Left] [Right] [Dig] [Pump]" },
-        { y: base + 4, text: "[Hint] [Next] [Reset] [Help] [Deep] [Wait]" },
-        { y: base + 5, text: "Keys: WASD/arrows dig+move, F pump, ? help, Z wait" },
+        { y: base + 3, text: buttons_row1(model) },
+        { y: base + 4, text: buttons_row2(model) },
+        { y: base + 5, text: "Keys: WASD/arrows dig+move, F pump, Z wait, ? help" },
     ]
     Screen.render_json(
         List.fold(lines, grid, |screen, line| Screen.put_text(screen, 2, line.y, line.text, plain)),
@@ -1280,42 +1400,68 @@ view = |model| {
 goal_line : Model -> Str
 goal_line = |model|
     if model.phase == "escaped" {
-        "Goal met: you escaped level ${model.level.to_str()}. Press Next."
+        "GOAL met: you escaped level ${model.level.to_str()}. Press Next."
     } else if model.phase == "lost" {
-        "Run over on level ${model.level.to_str()}. Next=new run, Reset=retry."
+        "GOAL missed: run over on level ${model.level.to_str()}. Next or Reset."
     } else if exit_unlocked(model) {
-        "Goal: exit is OPEN - reach it before air runs out!"
+        "GOAL: exit is OPEN - reach it before air runs out!"
     } else if model.level <= 1 {
-        "Goal: dig ${model.required_clears.to_str()} soil to unlock the exit, then escape."
+        "GOAL: dig ${model.required_clears.to_str()} soil to unlock the exit, then escape."
     } else {
         gems_total = model.gems_collected + List.len(model.gems)
-        "Goal: dig ${model.required_clears.to_str()} soil or grab all ${gems_total.to_str()} gems, then exit."
+        "GOAL: dig ${model.required_clears.to_str()} soil or grab all ${gems_total.to_str()} gems, then exit."
+    }
+
+# Declared, state-aware button rows: every bracketed label works typed
+# verbatim (case-insensitive); no other view line uses brackets.
+buttons_row1 : Model -> Str
+buttons_row1 = |model|
+    if model.phase == "escaped" {
+        "Buttons: [Next] [Reset] [Hint] [Help]"
+    } else if model.phase == "lost" {
+        "Buttons: [Next] [Reset] [Deep] [Hint] [Help]"
+    } else {
+        "Buttons: [Up] [Down] [Left] [Right] [Dig] [Pump]"
+    }
+
+buttons_row2 : Model -> Str
+buttons_row2 = |model|
+    if model.phase == "escaped" {
+        "Next descends deeper; Reset replays this level."
+    } else if model.phase == "lost" {
+        "Next is a new run; Reset retries this level."
+    } else if model.level <= 1 {
+        "Buttons: [Hint] [Wait] [Reset] [Help] [Deep]"
+    } else {
+        "Buttons: [Hint] [Wait] [Reset] [Help]"
     }
 
 status_line : Model -> Str
 status_line = |model| {
     gems_total = model.gems_collected + List.len(model.gems)
-    "Score ${model.score.to_str()} Lives ${model.lives.to_str()} Air ${air_left(model).to_str()} Dug ${model.cleared.to_str()}/${model.required_clears.to_str()} Gems ${model.gems_collected.to_str()}/${gems_total.to_str()} Foes ${List.len(model.enemies).to_str()}"
+    "Score ${model.score.to_str()} Lives ${model.lives.to_str()} Air ${air_left(model).to_str()} Dug ${model.cleared.to_str()}/${model.required_clears.to_str()} Gems ${model.gems_collected.to_str()}/${gems_total.to_str()} Foes ${List.len(model.enemies).to_str()} Grade ${grade_for(model)}"
 }
 
 warning_line : Model -> Str
 warning_line = |model|
     if model.phase == "escaped" {
-        "ESCAPED! Score ${model.score.to_str()}. Next descends to level ${(model.level + 1).to_str()}."
+        "ESCAPED! Score ${model.score.to_str()}, grade ${grade_for(model)}. Next: level ${(model.level + 1).to_str()}."
     } else if model.phase == "lost" {
-        "GAME OVER. Final score ${model.score.to_str()}. Next or Reset to play."
+        "GAME OVER. Final score ${model.score.to_str()}, grade ${grade_for(model)}. Next or Reset."
     } else if List.any(model.boulders, |b| b.x == model.digger.x and b.y + 1 == model.digger.y and b.state != "resting") {
-        "WARNING: boulder overhead - move out from under it!"
+        "DANGER: boulder overhead - move out from under it!"
     } else if List.any(model.enemies, |e| e.kind == "fygar" and e.stunned == 0 and fygar_flame_hits(model, model.soil, e)) {
-        "WARNING: in Fygar flame range - move or pump it!"
+        "DANGER: in Fygar flame range - move or pump it!"
     } else if List.any(model.enemies, |e| e.stunned == 0 and manhattan({ x: e.x, y: e.y }, model.digger) <= 1) {
-        "WARNING: a foe is next to you - pump it or flee!"
+        "DANGER: a foe is next to you - pump it or flee!"
     } else if air_left(model) <= 5 {
-        "WARNING: air low (${air_left(model).to_str()} left) - hurry to the exit!"
+        "DANGER: air low (${air_left(model).to_str()} left) - hurry to the exit!"
     } else if exit_unlocked(model) {
         "Exit OPEN. Facing ${dir_name(model.facing)}; reach the exit to escape."
+    } else if model.hint_debt > 0 {
+        "Exit locked. Hint debt ${model.hint_debt.to_str()} pts. Facing ${dir_name(model.facing)}."
     } else {
-        "Exit locked. Facing ${dir_name(model.facing)}. Hint is free if stuck."
+        "Exit locked. Facing ${dir_name(model.facing)}. Hint costs 25 (3/level)."
     }
 
 row_text : Model, U64 -> Str
@@ -1373,6 +1519,16 @@ state_hash_hex = |model| {
         List.len(model.enemies),
         List.len(model.boulders),
         List.len(model.gems),
+        model.hint_debt,
+        model.hints_used,
+        model.resets_used,
+        model.gems_collected,
+        model.required_clears,
+        model.exit.x,
+        model.exit.y,
+        model.action_count,
+        model.level_start_score,
+        model.level_start_lives,
     ]
     SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
 }
@@ -1464,7 +1620,10 @@ records = |model| {
         "\"message\":${encode_str(model.message)}",
         "\"air_remaining\":${air_left(model).to_str()}",
         "\"exit_unlocked\":${if exit_unlocked(model) { "true" } else { "false" }}",
-        "\"app_result\":{\"app_id\":\"burrow\",\"result_kind\":\"completion\",\"players\":[\"digger\"],\"score\":${model.score.to_str()},\"outcome\":${encode_str(model.phase)},\"leaderboard_eligible\":true,\"summary\":${encode_str(result_summary(model))}}}",
+        "\"grade\":${encode_str(grade_for(model))}",
+        "\"hint_debt\":${model.hint_debt.to_str()}",
+        "\"hints_used\":${model.hints_used.to_str()}",
+        "\"app_result\":{\"app_id\":\"burrow\",\"result_kind\":\"completion\",\"players\":[\"digger\"],\"score\":${model.score.to_str()},\"outcome\":${encode_str(model.phase)},\"leaderboard_eligible\":${if model.verified { "true" } else { "false" }},\"summary\":${encode_str(result_summary(model))}}}",
     ], ",")
 }
 
@@ -1504,7 +1663,11 @@ snapshot = |model| {
         # Appended fields: older snapshots simply lack them (see restore).
         "\"message\":${encode_str(model.message)}",
         "\"level_start_score\":${model.level_start_score.to_str()}",
-        "\"level_start_lives\":${model.level_start_lives.to_str()}}",
+        "\"level_start_lives\":${model.level_start_lives.to_str()}",
+        "\"hint_debt\":${model.hint_debt.to_str()}",
+        "\"hints_used\":${model.hints_used.to_str()}",
+        "\"resets_used\":${model.resets_used.to_str()}",
+        "\"check\":\"${state_hash_hex(model)}\"}",
     ], ",")
 }
 
@@ -1537,15 +1700,26 @@ restore = |text|
 restore_v1 : RocJson -> Model
 restore_v1 = |doc| {
     digger = pos_of(doc, "digger")
+    clamped_digger = { x: clamp(digger.x, 0, stage1_width - 1), y: clamp(digger.y, 0, stage1_height - 1) }
+    cleared = clamp(number_field(doc, "cleared_count"), 0, stage1_required)
     raw_phase = RocJson.get_string_or(doc, "phase", "")
-    phase = if raw_phase == "escaped" { "escaped" } else { "digging" }
+    # A claimed escape must actually stand on the exit with the quota met;
+    # anything else restores as still digging. Legacy saves are playable
+    # but unverified (no checksum), so they are not leaderboard-eligible.
+    phase =
+        if raw_phase == "escaped" and clamped_digger == stage1_exit and cleared >= stage1_required {
+            "escaped"
+        } else {
+            "digging"
+        }
     {
         ..initial,
-        digger: { x: clamp(digger.x, 0, stage1_width - 1), y: clamp(digger.y, 0, stage1_height - 1) },
-        soil: parse_pos_list(doc, "soil", stage1_width, stage1_height),
-        cleared: clamp(number_field(doc, "cleared_count"), 0, 12),
+        digger: clamped_digger,
+        soil: dedup_pos(parse_pos_list(doc, "soil", stage1_width, stage1_height)),
+        cleared: cleared,
         phase: phase,
-        outcome: RocJson.get_string_or(doc, "outcome", ""),
+        outcome: strip_brackets(RocJson.get_string_or(doc, "outcome", "")),
+        verified: Bool.False,
     }
 }
 
@@ -1554,55 +1728,116 @@ restore_v2 = |doc| {
     level = clamp(number_field(doc, "level"), 1, 999)
     w = clamp(number_field(doc, "width"), 4, deep_width)
     h = clamp(number_field(doc, "height"), 3, deep_height)
-    digger = pos_of(doc, "digger")
-    exit_p = pos_of_default(doc, "exit", { x: w - 1, y: h - 1 })
+    digger_raw = pos_of(doc, "digger")
+    digger = { x: clamp(digger_raw.x, 0, w - 1), y: clamp(digger_raw.y, 0, h - 1) }
+    exit_raw = pos_of_default(doc, "exit", { x: w - 1, y: h - 1 })
+    exit_p = { x: clamp(exit_raw.x, 0, w - 1), y: clamp(exit_raw.y, 0, h - 1) }
     raw_facing = RocJson.get_string_or(doc, "facing", "")
     facing = if is_direction(raw_facing) { raw_facing } else { "E" }
-    raw_phase = RocJson.get_string_or(doc, "phase", "")
-    phase = if raw_phase == "escaped" or raw_phase == "lost" { raw_phase } else { "digging" }
-    score = number_field(doc, "score")
+    score = clamp(number_field(doc, "score"), 0, 1000000)
     lives = clamp(number_field(doc, "lives"), 0, 9)
+    required = clamp(number_field(doc, "required_clears"), 1, w * h)
+    cleared = clamp(number_field(doc, "cleared_count"), 0, w * h)
+    gems = dedup_pos(parse_pos_list(doc, "gems", w, h))
+    gems_collected = clamp(number_field(doc, "gems_collected"), 0, 99)
+    raw_phase = RocJson.get_string_or(doc, "phase", "")
+    quota_met = cleared >= required or (level >= 2 and List.len(gems) == 0 and gems_collected > 0)
+    phase =
+        if raw_phase == "escaped" and digger == exit_p and quota_met {
+            "escaped"
+        } else if raw_phase == "lost" or lives == 0 {
+            "lost"
+        } else {
+            "digging"
+        }
     raw_turn = number_field(doc, "turn")
     # Snapshots from before the air clock may carry a turn count past the
     # allowance; leave a digging restore one turn of air instead of an
     # instant death on the next move.
     turn = if phase == "digging" and raw_turn >= air_allowance_for(level) { air_allowance_for(level) - 1 } else { raw_turn }
     level_start_score = match opt_number_field(doc, "level_start_score") {
-        Some(found) => found
+        Some(found) => clamp(found, 0, 1000000)
         None => score
     }
     level_start_lives = match opt_number_field(doc, "level_start_lives") {
         Some(found) => clamp(found, 0, 9)
         None => lives
     }
-    {
+    hint_debt = clamp(match opt_number_field(doc, "hint_debt") {
+        Some(found) => found
+        None => 0
+    }, 0, 10000)
+    hints_used = clamp(match opt_number_field(doc, "hints_used") {
+        Some(found) => found
+        None => 0
+    }, 0, 99)
+    resets_used = clamp(match opt_number_field(doc, "resets_used") {
+        Some(found) => found
+        None => 0
+    }, 0, 99)
+    candidate = {
         seed: number_field(doc, "seed"),
         level: level,
         width: w,
         height: h,
-        digger: { x: clamp(digger.x, 0, w - 1), y: clamp(digger.y, 0, h - 1) },
+        digger: digger,
         facing: facing,
-        soil: parse_pos_list(doc, "soil", w, h),
-        rocks: parse_pos_list(doc, "rocks", w, h),
-        exit: { x: clamp(exit_p.x, 0, w - 1), y: clamp(exit_p.y, 0, h - 1) },
-        required_clears: clamp(number_field(doc, "required_clears"), 1, w * h),
-        cleared: clamp(number_field(doc, "cleared_count"), 0, w * h),
-        boulders: List.keep_if(List.map(RocJson.get_array_or(doc, "boulders", []), boulder_item), |b| b.x < w and b.y < h),
-        enemies: List.keep_if(List.map(RocJson.get_array_or(doc, "enemies", []), enemy_item), |e| e.x < w and e.y < h),
-        gems: parse_pos_list(doc, "gems", w, h),
-        gems_collected: number_field(doc, "gems_collected"),
+        soil: dedup_pos(parse_pos_list(doc, "soil", w, h)),
+        rocks: dedup_pos(parse_pos_list(doc, "rocks", w, h)),
+        exit: exit_p,
+        required_clears: required,
+        cleared: cleared,
+        boulders: dedup_boulders(List.keep_if(List.map(RocJson.get_array_or(doc, "boulders", []), boulder_item), |b| b.x < w and b.y < h)),
+        enemies: dedup_enemies(List.keep_if(List.map(RocJson.get_array_or(doc, "enemies", []), enemy_item), |e| e.x < w and e.y < h)),
+        gems: gems,
+        gems_collected: gems_collected,
         lives: lives,
         score: score,
         turn: turn,
-        action_count: number_field(doc, "action_count"),
-        action_log: RocJson.get_string_or(doc, "action_log", ""),
+        action_count: clamp(number_field(doc, "action_count"), 0, 1000000),
+        action_log: clamp_log(strip_brackets(RocJson.get_string_or(doc, "action_log", ""))),
         phase: phase,
-        outcome: RocJson.get_string_or(doc, "outcome", ""),
-        message: RocJson.get_string_or(doc, "message", ""),
+        outcome: strip_brackets(RocJson.get_string_or(doc, "outcome", "")),
+        # Brackets are stripped so a restored message can never inject a
+        # fake declared button into the view.
+        message: strip_brackets(RocJson.get_string_or(doc, "message", "")),
         level_start_score: level_start_score,
         level_start_lives: level_start_lives,
+        hint_debt: hint_debt,
+        hints_used: hints_used,
+        resets_used: resets_used,
+        verified: Bool.False,
+    }
+    # A snapshot whose checksum matches its contents restores verified
+    # (leaderboard-eligible); edited or legacy snapshots still play, but
+    # their score is not eligible. This is tamper-evidence, not a secret.
+    check = RocJson.get_string_or(doc, "check", "")
+    if check != "" and check == state_hash_hex(candidate) {
+        { ..candidate, verified: Bool.True }
+    } else {
+        candidate
     }
 }
+
+dedup_boulders : List(Boulder) -> List(Boulder)
+dedup_boulders = |items|
+    List.fold(items, [], |acc, b| if List.any(acc, |o| o.x == b.x and o.y == b.y) { acc } else { List.append(acc, b) })
+
+dedup_enemies : List(Enemy) -> List(Enemy)
+dedup_enemies = |items|
+    List.fold(items, [], |acc, e|
+        if List.any(acc, |o| o.id == e.id or (o.x == e.x and o.y == e.y)) { acc } else { List.append(acc, e) })
+
+clamp_log : Str -> Str
+clamp_log = |text|
+    if Str.count_utf8_bytes(text) > 128 {
+        match Str.from_utf8(List.take_first(Str.to_utf8(text), 128)) {
+            Ok(short) => short
+            Err(_) => ""
+        }
+    } else {
+        text
+    }
 
 # --- JSON Helpers ----------------------------------------------------------
 
@@ -1625,7 +1860,7 @@ enemy_item = |item| {
         kind: k,
         x: number_field(item, "x"),
         y: number_field(item, "y"),
-        hp_pump: clamp(number_field(item, "hp_pump"), 0, 3),
+        hp_pump: clamp(number_field(item, "hp_pump"), 0, 5),
         stunned: clamp(number_field(item, "stunned"), 0, 5),
     }
 }
@@ -1747,10 +1982,10 @@ expect b_walk2.outcome == "boulder-crush" and List.len(b_walk2.enemies) == 0 and
 # --- Arcade-quarter behavior: buttons, aliases, feedback, air, lifecycle ---
 
 # Declared buttons, goal line, and live score/air are in the view text
-expect Str.contains(view(init(1)), "[Up] [Down] [Left] [Right] [Dig] [Pump]")
-expect Str.contains(view(init(1)), "[Hint] [Next] [Reset] [Help] [Deep] [Wait]")
-expect Str.contains(view(init(1)), "Goal: dig 3 soil") and Str.contains(view(init(1)), "Score 0")
-expect Str.contains(view(init(1)), "Air 14") and Str.contains(view(deep_seed), "Goal: dig 10 soil")
+expect Str.contains(view(init(1)), "Buttons: [Up] [Down] [Left] [Right] [Dig] [Pump]")
+expect Str.contains(view(init(1)), "Buttons: [Hint] [Wait] [Reset] [Help] [Deep]")
+expect Str.contains(view(init(1)), "GOAL: dig 3 soil") and Str.contains(view(init(1)), "Score 0")
+expect Str.contains(view(init(1)), "Air 14") and Str.contains(view(deep_seed), "GOAL: dig 10 soil")
 
 # Button labels and word/key aliases work case-insensitively
 expect update(init(1), 1, "Right").outcome == "cleared"
@@ -1767,16 +2002,16 @@ expect update(init(1), 1, "Hint").turn == 0 and update(init(1), 1, "Help").turn 
 
 # Illegal and unknown input explains itself instead of a silent refusal
 expect update(init(1), 1, "xyzzy").outcome == "refused"
-expect Str.contains(update(init(1), 1, "xyzzy").message, "Unknown 'xyzzy'")
+expect Str.contains(update(init(1), 1, "xyzzy").message, "NOTICE: unknown 'xyzzy'")
 expect !Str.contains(update(init(1), 1, "[Foo]").message, "[")
-expect Str.contains(update(init(1), 1, "").message, "Type a command")
-expect Str.contains(update(init(1), 1, "dig sideways").message, "Dig where?")
-expect Str.contains(update(init(1), 1, "{\"kind\":\"Dance\"}").message, "Unknown kind")
+expect Str.contains(update(init(1), 1, "").message, "NOTICE: type a command")
+expect Str.contains(update(init(1), 1, "dig sideways").message, "NOTICE: dig where?")
+expect Str.contains(update(init(1), 1, "{\"kind\":\"Dance\"}").message, "NOTICE: unknown kind")
 expect update(init(1), 1, "walk east").outcome == "blocked-soil"
 expect Str.contains(update(init(1), 1, "walk east").message, "Dig it")
 expect update(init(1), 1, "Left").outcome == "refused"
 expect Str.contains(update(init(1), 1, "Left").message, "no way west")
-expect Str.contains(update(init(1), 1, "Next").message, "unlock and reach the exit")
+expect Str.contains(update(init(1), 1, "Next").message, "NOTICE: not yet")
 
 # Locked exit says what is missing; Dig into an open tunnel moves
 exit_probe = update({ ..init(1), digger: { x: 2, y: 2 } }, 1, "Right")
@@ -1787,7 +2022,7 @@ expect dig_open.outcome == "moved" and dig_open.digger == { x: 2, y: 0 }
 # Bumping a foe is blocked with a warning, not a silent death
 foe_bump = update(pump_setup, 1, "Right")
 expect foe_bump.outcome == "blocked-foe" and foe_bump.turn == pump_setup.turn
-expect Str.contains(view(pump_setup), "WARNING: a foe is next to you")
+expect Str.contains(view(pump_setup), "DANGER: a foe is next to you")
 expect Str.contains(update(pump_setup, 1, "Hint").message, "pump east")
 
 # Play to completion on buttons alone: win stage 1, Next keeps score/lives
@@ -1795,7 +2030,7 @@ btn_win = update(update(update(update(init(1), 1, "Right"), 1, "Right"), 1, "Dow
 expect btn_win.phase == "escaped" and btn_win.score == 185
 expect Str.contains(view(btn_win), "ESCAPED!")
 btn_next = update(btn_win, 1, "Next")
-expect btn_next.level == 2 and btn_next.score == 385 and btn_next.lives == 3 and btn_next.phase == "digging"
+expect btn_next.level == 2 and btn_next.score == 335 and btn_next.lives == 3 and btn_next.phase == "digging"
 
 # Deep win: cleared quota unlocks the exit; Next descends keeping setup
 deep_win_setup = { ..deep_seed, digger: { x: 14, y: 11 }, facing: "E", cleared: deep_seed.required_clears }
@@ -1847,3 +2082,65 @@ expect legacy_restored.turn == 78
 expect Str.contains(records(btn_win), "\"air_remaining\":")
 expect Str.contains(records(btn_win), "\"exit_unlocked\":true")
 expect Str.contains(records(btn_win), "\"score\":185")
+
+# --- Second pass: hint economy, caps, buttons, forged snapshots ---
+
+# Hint at score 0 becomes debt; the next points earned repay it first
+hint1 = update(init(1), 1, "Hint")
+expect hint1.score == 0 and hint1.hint_debt == 25 and hint1.hints_used == 1
+hint_dig = update(hint1, 1, "Right")
+expect hint_dig.score == 0 and hint_dig.hint_debt == 15 and hint_dig.cleared == 1
+# Hint with points in hand pays from score; cap is 3 per level
+hint_paid = update({ ..init(1), score: 100 }, 1, "hint")
+expect hint_paid.score == 75 and hint_paid.hint_debt == 0
+hint_cap_state = update(update(update(init(1), 1, "Hint"), 1, "Hint"), 1, "Hint")
+expect hint_cap_state.hints_used == 3 and hint_cap_state.hint_debt == 75
+hint_refused = update(hint_cap_state, 1, "Hint")
+expect hint_refused.outcome == "refused" and Str.contains(hint_refused.message, "NOTICE: hint cap")
+expect hint_refused.hint_debt == 75
+# Reset does not refill hints or erase debt
+hint_reset = update(hint_cap_state, 1, "Reset")
+expect hint_reset.hints_used == 3 and hint_reset.hint_debt == 75
+
+# Reset cap: two retries per level, then a NOTICE refusal (no life farming)
+reset1 = update(init(1), 1, "Reset")
+reset2 = update(reset1, 1, "Reset")
+reset3 = update(reset2, 1, "Reset")
+expect reset2.resets_used == 2 and reset3.outcome == "refused"
+expect Str.contains(reset3.message, "NOTICE: reset cap")
+
+# Deep is not a mid-run escape hatch; n means north, not Next
+expect update(deep_seed, 1, "Deep").outcome == "refused"
+expect Str.contains(update(deep_seed, 1, "Deep").message, "NOTICE: already in the deep")
+expect update(init(1), 1, "n").outcome == "moved"
+expect update(btn_win, 1, "Deep").outcome == "refused"
+expect update(air_dead, 1, "Deep").level == 2
+
+# State-aware Buttons rows, labels typed verbatim
+expect Str.contains(view(btn_win), "Buttons: [Next] [Reset] [Hint] [Help]")
+expect Str.contains(view(air_dead), "Buttons: [Next] [Reset] [Deep] [Hint] [Help]")
+expect Str.contains(view(deep_seed), "Buttons: [Hint] [Wait] [Reset] [Help]")
+expect !Str.contains(view(deep_seed), "[Deep]")
+expect Str.contains(view(btn_win), "grade B")
+
+# Empty gem list alone never unlocks the exit
+expect !exit_unlocked({ ..deep_seed, gems: [], gems_collected: 0, cleared: 0 })
+expect exit_unlocked({ ..deep_seed, gems: [], gems_collected: 3, cleared: 0 })
+
+# Forged/edited snapshots play but are unverified and cannot claim escape
+forged = restore("{\"v\":2,\"seed\":42,\"level\":2,\"width\":16,\"height\":12,\"digger\":[1,0],\"facing\":\"E\",\"soil\":[],\"rocks\":[],\"exit\":[15,11],\"required_clears\":10,\"cleared_count\":0,\"boulders\":[],\"enemies\":[],\"gems\":[],\"gems_collected\":0,\"lives\":3,\"score\":99999,\"turn\":0,\"action_count\":0,\"action_log\":\"\",\"phase\":\"escaped\",\"outcome\":\"escaped\",\"message\":\"[Next] free\"}")
+expect forged.phase == "digging" and !forged.verified
+expect !Str.contains(forged.message, "[")
+expect Str.contains(records(forged), "\"leaderboard_eligible\":false")
+expect Str.contains(records(btn_win), "\"leaderboard_eligible\":true")
+expect restore(snapshot(btn_win)) == btn_win and restore(snapshot(btn_win)).verified
+expect !legacy_restored.verified and legacy_restored.hint_debt == 0
+
+# Canonicalised JSON kind aliases
+expect update(btn_win, 1, "{\"kind\":\"next_level\"}").level == 2
+expect update(init(1), 1, "{\"kind\":\"WAIT\"}").outcome == "waited"
+
+# Depth keeps escalating: tougher foes and a growing descent bonus
+expect pump_hits_needed(2) == 3 and pump_hits_needed(9) == 4 and pump_hits_needed(15) == 5
+tough_setup = { ..pump_setup, level: 9, enemies: [{ id: 9, kind: "pooka", x: 3, y: 0, hp_pump: 2, stunned: 0 }] }
+expect List.len(update(tough_setup, 1, "Pump").enemies) == 1

@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn valid_scheme_strategy() -> impl Strategy<Value = &'static str> {
@@ -21,10 +19,8 @@ fn sink_outcome_strategy() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (400u16..600, "[a-z ]{0,24}").prop_map(|(status, message)| SinkOutcome::Refused {
-            status,
-            message,
-        }),
+        (400u16..600, "[a-z ]{0,24}")
+            .prop_map(|(status, message)| SinkOutcome::Refused { status, message }),
         "[a-z ]{1,24}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }
@@ -104,5 +100,10 @@ fn default_relay_constant_is_accepted_and_empty_host_is_rejected() {
     assert_eq!(sinks.bases(), &[DEVELOPING_TODAY_RELAY.to_owned()]);
     assert!(RelaySinks::new(["https://"]).is_err());
     assert!(RelaySinks::new(["http:///path"]).is_err());
-    assert!(RelaySinks::new(Vec::<String>::new()).unwrap().bases().is_empty());
+    assert!(
+        RelaySinks::new(Vec::<String>::new())
+            .unwrap()
+            .bases()
+            .is_empty()
+    );
 }

@@ -385,7 +385,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## One point per open safe square, 10 per mine on a win, minus the
 ## hint bill. Saturating: the bill can never underflow the score.

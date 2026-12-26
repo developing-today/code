@@ -26,6 +26,7 @@
 //! canonical order. See [`fold`].
 
 pub mod actions;
+pub mod churn;
 pub mod log;
 pub mod warnings;
 

@@ -3,6 +3,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 const file = new URL("./web/markdown-table-pivot-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 let seed = 26073;
@@ -35,20 +39,20 @@ const places = (text) => (text.split(".")[1] ?? "").length;
 function load(table) {
 	app.update(1, "reset");
 	for (const line of csv(table)) app.update(1, "row " + line);
-	assert.deepEqual(app.records().lines.length > 0, true);
+	assert.deepEqual(app.records().lines.filter(isAnswer).length > 0, true);
 	app.update(1, "as csv");
-	assert.deepEqual(app.records().lines, csv(table));
+	assert.deepEqual(app.records().lines.filter(isAnswer), csv(table));
 }
 let checked = 0;
 function expectTable(command, table) {
 	app.update(1, command);
 	const records = app.records();
 	assert.equal(records.ok, true, command + ": " + records.message);
-	assert.deepEqual(records.lines, csv(table), command);
+	assert.deepEqual(records.lines.filter(isAnswer), csv(table), command);
 	const saved = app.snapshot();
 	app.update(1, "reset");
 	app.restore(saved);
-	assert.deepEqual(app.records().lines, records.lines);
+	assert.deepEqual(app.records().lines.filter(isAnswer), records.lines.filter(isAnswer));
 	assert.equal(app.records().message, records.message);
 	checked++;
 }
@@ -100,7 +104,7 @@ function sort(table, c, desc) {
 // The issue's worked examples.
 app.update(1, "example");
 app.update(1, "as csv");
-assert.deepEqual(app.records().lines, [
+assert.deepEqual(app.records().lines.filter(isAnswer), [
 	"region,sales (sum)",
 	"North,150",
 	"South,250",

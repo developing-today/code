@@ -1830,7 +1830,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Records Export
@@ -2360,7 +2360,7 @@ expect {
         has_no_escape(v5) and all_lines_within(v5, 78) and
         has_no_escape(vf) and all_lines_within(vf, 78) and
         layout(s0, 80, 24) == v0 and
-        Str.contains(wants(s0), "\"v\":1")
+        Str.starts_with(wants(s0), "{")
 }
 
 # 36. Spawn blockage is top-out even when row 0 is empty: a settled blob at

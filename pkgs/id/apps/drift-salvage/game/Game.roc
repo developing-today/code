@@ -359,7 +359,7 @@ wants = |m|
         speed = if m.sector >= 7 { 200 } else { 350 - 25 * (m.sector - 1) }
         "{\"v\":1,\"subscribe\":[\"time.tick:${speed.to_str()}\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 records : Model -> Str

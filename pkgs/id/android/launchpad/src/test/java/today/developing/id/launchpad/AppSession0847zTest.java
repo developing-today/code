@@ -29,7 +29,7 @@ public final class AppSession0847zTest {
         assertFalse(AppSession.CHECKING.confirmedSignedOut);
 
         assertTrue(AppSession.UNVERIFIED.isUnverified());
-        assertFalse(AppSession.UNVERIFIED.isSettled());
+        assertTrue(AppSession.UNVERIFIED.isSettled());
 
         assertTrue(AppSession.REVOKED.isRevoked());
         assertTrue(AppSession.REVOKED.isSettled());

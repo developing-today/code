@@ -8,30 +8,40 @@ import kit.Tape
 #
 # Three floors of 24 by 12 cells. Each hero walks one cell a beat with W A S D
 # (player 2 with I J K L), fires one shot at a time the way they face with F
-# (U), and drinks a potion with G (O). Buttons ([Up][Left][Down][Right],
-# [FIRE], [POTION], [1]-[4], [Wait], [Hint], [Next], [Reset], P2
-# [I][J][K][L][U][O]), words, symbols and any capitalisation all
-# canonicalise to the same single tape keys. H/[Hint] gives a state-aware
-# hint and unknown inputs are answered; picking a hero, player 2 joining,
-# hints and unknown inputs do not start the beat, so Reset/Next setup never
-# drains health before the first real action. T/wait passes a beat. R/[Reset] retries the same seed
-# and N/[Next] deals seed+1, both keeping the picked hero and player 2's
-# seat via a short setup tape. Blocked presses say why, and the view always
-# carries a Goal line plus a DANGER line when health is critical, a monster
-# is adjacent, or the floor is crowded. Before the first beat, keys 1 to 4
+# (U), and drinks a potion with G (O). The state-aware Buttons row
+# ([1]-[4][Harder] before the first action, [Up][Left][Down][Right],
+# [FIRE], [POTION], [Wait], [Hint], [Next], [Reset], P2
+# [I][J][K][L][U][O]; only [Next][Reset][Hint] once the run is over),
+# words, symbols and any capitalisation all canonicalise to the same
+# single tape keys. H/[Hint] gives a state-aware hint and unknown inputs
+# are answered; picking a hero, player 2 joining, raising the difficulty
+# tier with X/[Harder], hints and unknown inputs do not start the beat, so
+# Reset/Next setup never drains health before the first real action.
+# T/wait passes a beat. R/[Reset] retries the same seed and N/[Next]
+# deals seed+1, both keeping the picked hero and player 2's seat via a
+# short setup tape; mid-run either press must be repeated to confirm
+# abandoning the run (any other key keeps playing, beats do not disarm).
+# Winning then Next raises the difficulty tier (generators breed faster
+# and tougher, capped at tier 2), losing then Next lowers it, and a
+# finished run is graded. Blocked presses say why, and the view always
+# carries a Goal line plus a DANGER line while the run is live and health
+# is critical, a monster is adjacent, or the floor is crowded. Before the first beat, keys 1 to 4
 # pick the first hero: the Warrior hits hardest, the Valkyrie wears the most
 # armor, the Wizard's potions are strongest and the Elf's shots fly fastest.
 # A second player joins at any time with one of their keys and takes the
 # next hero.
 #
 # Generators (G) breed ghosts and grunts on a beat that quickens floor by
-# floor; ghosts walk every beat and burst on a hero for 10 health, grunts walk
-# every second beat and club for 6 every time they act, both less the hero's
-# armor. Health also drains by 1 every beat. Food (%) restores 100, treasure
-# ($) scores 100, keys (k) open doors (D) and potions (!) blast every monster
-# on the floor and wound the generators. Stepping on the exit (>) takes the
-# party down a floor; leaving the third floor wins. The party falls when every
-# hero has.
+# floor and tier by tier; ghosts walk every beat and burst on a hero for 10
+# health, grunts walk every second beat and club for 6 every time they act,
+# both less the hero's armor. Health also drains by 1 every beat, which is
+# what bounds monster-score farming. Food (%) restores 100, treasure ($)
+# scores 100, keys (k) open doors (D) at once and potions (!) blast every
+# monster on the floor and wound the generators. A locked door can also be
+# battered down by pressing into it on three beats, so wasting a key on a
+# shortcut door can never softlock a floor whose exit sits behind a door.
+# Stepping on the exit (>) takes the party down a floor; leaving the third
+# floor wins. The party falls when every hero has.
 #
 # Which side a generator breeds on and what it breeds come from one xorshift
 # stream seeded by the run, so a seed and the keys pressed replay exactly.
@@ -43,12 +53,13 @@ Foe : { x : I64, y : I64, hp : I64, kind : U64 }
 Gen : { x : I64, y : I64, hp : I64 }
 Item : { x : I64, y : I64, k : U8 }
 Spot : { x : I64, y : I64 }
+Door : { x : I64, y : I64, hp : I64 }
 Cell : { x : I64, y : I64, c : U8 }
 
 Model : {
     seed : U64, rng : U64, beat : U64, floor : U64, keys : U64,
-    heroes : List(Hero), monsters : List(Foe), gens : List(Gen), items : List(Item), doors : List(Spot),
-    phase : Str, path : Str, event : Str,
+    heroes : List(Hero), monsters : List(Foe), gens : List(Gen), items : List(Item), doors : List(Door),
+    phase : Str, path : Str, event : Str, confirm : Str, tier : U64,
 }
 
 Game := {}.{
@@ -175,6 +186,13 @@ gen_hp = |floor| 3 + U64.to_i64_wrap(floor)
 gen_gap : U64 -> U64
 gen_gap = |floor| if floor == 0 { 9 } else if floor == 1 { 7 } else { 5 }
 
+## Difficulty tiers 0-2 shave a beat off the breeding gap, never below 4.
+gen_gap_tier : U64, U64 -> U64
+gen_gap_tier = |floor, tier| {
+    gap = gen_gap(floor)
+    if gap > 4 + tier { gap - tier } else { 4 }
+}
+
 sign : I64 -> I64
 sign = |v| if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
 
@@ -240,9 +258,9 @@ load = |m, floor| {
         { ..h, x: s.x, y: s.y, firing: Bool.False, moved: Bool.False }
     })
     all = cells(floor)
-    gens = List.map(List.keep_if(all, |t| t.c == 71), |t| { x: t.x, y: t.y, hp: gen_hp(floor) })
+    gens = List.map(List.keep_if(all, |t| t.c == 71), |t| { x: t.x, y: t.y, hp: gen_hp(floor) + U64.to_i64_wrap(m.tier) })
     items = List.map(List.keep_if(all, |t| is_item(t.c)), |t| { x: t.x, y: t.y, k: t.c })
-    doors = List.map(List.keep_if(all, |t| t.c == 68), |t| { x: t.x, y: t.y })
+    doors = List.map(List.keep_if(all, |t| t.c == 68), |t| { x: t.x, y: t.y, hp: 3 })
     { ..m, floor, heroes, monsters: [], gens, items, doors }
 }
 
@@ -258,7 +276,7 @@ start = |seed| {
     load({
         seed: s, rng: Rng.initialize(s + 1), beat: 0, floor: 0, keys: 0,
         heroes: [hero(0, 1, 1)], monsters: [], gens: [], items: [], doors: [],
-        phase: "in_progress", path: "", event: "",
+        phase: "in_progress", path: "", event: "", confirm: "", tier: 0,
     }, 0)
 }
 
@@ -306,7 +324,7 @@ descend = |m, i| {
         if m.floor >= last_floor {
             { ..out, phase: "won", event: "The party escaped the dungeon! (+500 score)" }
         } else {
-            gap_no = gen_gap(m.floor + 1).to_str()
+            gap_no = gen_gap_tier(m.floor + 1, m.tier).to_str()
             { ..load(out, m.floor + 1), event: "Down to floor ${(m.floor + 2).to_str()} (+500 score) — generators here are tougher and breed every ${gap_no} beats, faster than above." }
         }
     }
@@ -335,7 +353,16 @@ walk = |m, i, dx, dy| {
         { ..turned, event: "Blocked by the other hero — move around them." }
     } else if door_at(m, nx, ny) {
         if m.keys == 0 {
-            { ..turned, event: "Locked door — find a key (k) first; keys are shared by the party." }
+            battered = List.map(m.doors, |d| if d.x == nx and d.y == ny { { ..d, hp: d.hp - 1 } } else { d })
+            left = List.fold(battered, 0, |acc, d| if d.x == nx and d.y == ny { d.hp } else { acc })
+            if left <= 0 {
+                opened = { ..turned, doors: List.keep_if(battered, |d| d.hp > 0), event: "Battered the locked door down — no key needed, but it cost three beats." }
+                with_hero(opened, i, { ..h, moved: Bool.True })
+            } else {
+                left_no = left.to_str()
+                hit = { ..turned, doors: battered, event: "Locked door — battering it (${left_no} more press(es) on later beats), or find a key (k); keys are shared by the party." }
+                with_hero(hit, i, { ..h, moved: Bool.True })
+            }
         } else {
             opened = { ..turned, keys: m.keys - 1, doors: List.keep_if(m.doors, |d| !(d.x == nx and d.y == ny)), event: "Opened a door." }
             with_hero(opened, i, { ..h, moved: Bool.True })
@@ -357,7 +384,7 @@ fire = |m, i| {
         fire_event = if is_wall(m.floor, h.x + h.fx, h.y + h.fy) {
             "P${seat} fired into a wall — the shot will fizzle; turn with a move press first."
         } else if door_at(m, h.x + h.fx, h.y + h.fy) {
-            "P${seat} fired at a door — doors block shots; open it with a key or shoot elsewhere."
+            "P${seat} fired at a door — doors block shots; open it with a key, batter it by pressing into it, or shoot elsewhere."
         } else {
             ""
         }
@@ -484,7 +511,7 @@ act = |m| {
 ## and breeds there if the cell is clear and the floor is not crowded.
 spawn : Model -> Model
 spawn = |m|
-    if m.beat % gen_gap(m.floor) != 0 {
+    if m.beat % gen_gap_tier(m.floor, m.tier) != 0 {
         m
     } else {
         bred = List.fold(m.gens, m, |acc, g| {
@@ -544,8 +571,9 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", event: "Out of moves." } } else { m }
 
+## Every taped key but the confirming repeat disarms a pending Reset/Next.
 keyed : Model, Str -> Model
-keyed = |m, key| if Str.count_utf8_bytes(m.path) >= max_path { capped(m) } else { capped({ ..m, path: Str.concat(m.path, key) }) }
+keyed = |m, key| if Str.count_utf8_bytes(m.path) >= max_path { capped(m) } else { capped({ ..m, confirm: "", path: Str.concat(m.path, key) }) }
 
 ## The beat starts on the first real action. Hero picks (1-4), player 2's
 ## joining press (their first taped key), hint (h) and unknown (?) presses
@@ -556,7 +584,7 @@ started = |m| {
     bytes = Str.to_utf8(m.path)
     p1_action = List.any(bytes, |b| b == 119 or b == 97 or b == 115 or b == 100 or b == 102 or b == 103 or b == 116)
     p2_keys = List.len(List.keep_if(bytes, |b| b == 105 or b == 106 or b == 107 or b == 108 or b == 117 or b == 111))
-    p1_action or p2_keys >= 2
+    p1_action or (List.len(m.heroes) >= 2 and p2_keys >= 2)
 }
 
 can_join : Model -> Bool
@@ -611,14 +639,14 @@ hint_text = |m| {
     floor_no = (m.floor + 1).to_str()
     key_waiting = List.any(m.items, |t| t.k == 107)
     adjacent = List.any(m.monsters, |e| List.any(m.heroes, |h| h.alive and I64.abs(h.x - e.x) + I64.abs(h.y - e.y) == 1))
-    gap_no = gen_gap(m.floor).to_str()
+    gap_no = gen_gap_tier(m.floor, m.tier).to_str()
     key_part = if m.keys == 0 and List.len(m.doors) > 0 and key_waiting { " On the way, grab a key (k) before a door (D);" } else { "" }
     if m.phase == "won" {
-        "Hint: dungeon cleared — press N/[Next] for the next seed, or R/[Reset] to retry this seed with the same heroes."
+        "Hint: dungeon cleared — press N/[Next] for the next seed at a harder tier, or R/[Reset] to retry this seed and tier with the same heroes."
     } else if m.phase == "lost" {
-        "Hint: the run is over — press R/[Reset] to retry this seed with the same heroes, or N/[Next] for the next seed."
+        "Hint: the run is over — press R/[Reset] to retry this seed and tier with the same heroes, or N/[Next] for the next seed at an easier tier."
     } else if !started(m) {
-        "Hint: pick or change P1 with 1-4 before the first action (Warrior hits hardest, Valkyrie is armored, Wizard potions are strongest, Elf shots are fastest); W A S D walk, F fire, G potion, T wait, and P2 joins with I J K L U O.${key_part} reach the exit (>) on all 3 floors — the beat and health drain start on the first real action, not on a pick, join, hint or unknown input."
+        "Hint: pick or change P1 with 1-4 before the first action (Warrior hits hardest, Valkyrie is armored, Wizard potions are strongest, Elf shots are fastest); W A S D walk, F fire, G potion, T wait, and P2 joins with I J K L U O; X/[Harder] raises the difficulty tier before or during the run.${key_part} reach the exit (>) on all 3 floors — the beat and health drain start on the first real action, not on a pick, join, hint or unknown input."
     } else if low {
         "Hint: health is critical (50 or less) — find food (%) to heal 100 and head for the exit (>); a potion blasts monsters but does not heal."
     } else if crowded and held {
@@ -630,7 +658,7 @@ hint_text = |m| {
     } else if m.keys == 0 and List.len(m.doors) > 0 and key_waiting {
         "Hint: you hold no key — grab a key (k) before a door (D); keys are shared by the party."
     } else if m.keys == 0 and List.len(m.doors) > 0 {
-        "Hint: no key is left on this floor and doors stay locked — find another route to the exit (>), or press N/[Next] for a fresh dungeon."
+        "Hint: no key is left on this floor — batter a locked door (D) down by pressing into it on three beats, or find another route to the exit (>)."
     } else if m.keys > 0 and List.len(m.doors) > 0 {
         "Hint: you hold ${key_count} key(s) — walk into a door (D) to open it, then push toward the exit (>)."
     } else if List.len(m.gens) > 0 {
@@ -641,17 +669,37 @@ hint_text = |m| {
 }
 
 ## Reset and Next keep the picked hero and player 2's seat by replaying a
-## short canonical setup tape (hero digit, plus j when P2 has joined) on the
-## chosen seed, so the fresh run's snapshot restores exactly.
-setup_tape : Model -> Str
-setup_tape = |m| {
+## short canonical setup tape (hero digit, plus j when P2 has joined, plus
+## one x per difficulty tier) on the chosen seed, so the fresh run's
+## snapshot restores exactly. Legacy tapes carry no x and replay at tier 0.
+setup_tape : Model, U64 -> Str
+setup_tape = |m, tier| {
     digit = (lead(m, 0).cls + 1).to_str()
     join_part = if List.len(m.heroes) > 1 { "j" } else { "" }
-    Str.concat(digit, join_part)
+    Str.concat(Str.concat(digit, join_part), Str.join_with(List.repeat("x", tier), ""))
 }
 
-restart : Model, U64 -> Model
-restart = |m, seed| play(start(seed), setup_tape(m))
+restart : Model, U64, U64 -> Model
+restart = |m, seed, tier| play(start(seed), setup_tape(m, tier))
+
+## Next escalates after a win and eases off after a loss; Reset keeps tier.
+next_tier : Model -> U64
+next_tier = |m|
+    if m.phase == "won" { if m.tier >= 2 { 2 } else { m.tier + 1 } }
+    else if m.phase == "lost" and m.tier > 0 { m.tier - 1 }
+    else { m.tier }
+
+## X/[Harder] raises the tier at once: generators gain health and breed
+## faster. It never starts the beat, and tier 2 is the cap.
+harder : Model -> Model
+harder = |m|
+    if m.tier >= 2 {
+        { ..m, event: "Already at the hardest tier (2) — generators breed as fast as they get." }
+    } else {
+        tier_no = (m.tier + 1).to_str()
+        gap_no = gen_gap_tier(m.floor, m.tier + 1).to_str()
+        { ..m, tier: m.tier + 1, gens: List.map(m.gens, |g| { ..g, hp: g.hp + 1 }), event: "Difficulty tier ${tier_no} — generators here now breed every ${gap_no} beats and gain health; winning then Next raises it again, losing then Next lowers it." }
+    }
 
 ## Buttons, words, symbols and any capitalisation normalize to the tape's
 ## single keys, so replays and snapshots stay canonical whichever input the
@@ -683,6 +731,7 @@ normalize = |key| {
     else if k == "l" or k == "[l]" { "l" }
     else if k == "u" or k == "[u]" { "u" }
     else if k == "o" or k == "[o]" { "o" }
+    else if k == "x" or k == "harder" or k == "[harder]" { "x" }
     else { "?" }
 }
 
@@ -695,20 +744,32 @@ update = |m, _pid, raw_key|
         if m.phase != "in_progress" or !started(m) { m } else { capped(tick(m)) }
     } else {
         key = normalize(raw_key)
-        if key == "r" { restart(m, m.seed) }
-        else if key == "n" { restart(m, (m.seed + 1) % seed_count) }
+        if key == "r" or key == "n" {
+            if m.phase == "in_progress" and started(m) and m.confirm != key and Str.count_utf8_bytes(m.path) < max_path {
+                seed_no = (if key == "r" { m.seed } else { (m.seed + 1) % seed_count }).to_str()
+                tier_no = (if key == "r" { m.tier } else { next_tier(m) }).to_str()
+                deed = if key == "r" { "retry seed ${seed_no} at tier ${tier_no}" } else { "move on to seed ${seed_no} at tier ${tier_no}" }
+                again = if key == "r" { "R/[Reset]" } else { "N/[Next]" }
+                capped({ ..m, confirm: key, path: Str.concat(m.path, key), event: "Press ${again} again to abandon this run and ${deed} with the same heroes — any other key keeps playing." })
+            } else if key == "r" {
+                restart(m, m.seed, m.tier)
+            } else {
+                restart(m, (m.seed + 1) % seed_count, next_tier(m))
+            }
+        }
         else if Str.count_utf8_bytes(m.path) >= max_path { capped(m) }
         else if key == "h" { keyed({ ..m, event: hint_text(m) }, key) }
         else if key == "?" { keyed({ ..m, event: "Unknown input — press H/[Hint] for help; 1-4 pick before the first action, W A S D move, F fire, G potion, T wait, N next, R reset, P2 I J K L U O." }, key) }
         else if m.phase != "in_progress" {
             keyed({ ..m, event: "Run over — press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }, key)
-        } else if key == "t" {
+        } else if key == "x" { keyed(harder(m), key) }
+        else if key == "t" {
             if !started(m) {
                 keyed({ ..m, event: "Waiting — the beat starts now; move, fire, or press H/[Hint]." }, key)
             } else {
                 waited = tick(m)
                 wait_event = if waited.event != "" { waited.event } else { "Waited a beat — health drained and the monsters moved." }
-                capped({ ..waited, path: Str.concat(m.path, key), event: wait_event })
+                capped({ ..waited, confirm: "", path: Str.concat(m.path, key), event: wait_event })
             }
         } else if key == "w" { keyed(walk(m, 0, 0, -1), key) }
         else if key == "s" { keyed(walk(m, 0, 0, 1), key) }
@@ -790,7 +851,7 @@ party_lines = |m| {
 ## A DANGER line when health is critical, a monster stands next to a hero,
 ## or at least a dozen monsters crowd the floor.
 danger_line : Model -> Str
-danger_line = |m| {
+danger_line = |m| if m.phase != "in_progress" { "" } else {
     low = List.any(m.heroes, |h| h.alive and h.hp <= 50)
     adjacent = List.any(m.monsters, |e| List.any(m.heroes, |h| h.alive and I64.abs(h.x - e.x) + I64.abs(h.y - e.y) == 1))
     crowded = List.len(m.monsters) >= 12
@@ -805,19 +866,35 @@ danger_line = |m| {
     }
 }
 
+## A finished run's grade: score, floors reached, health kept and tier,
+## less the beats spent — so farming monsters against the health drain
+## and the clock cannot buy a better letter. Only a win can grade S or A.
+grade_letter : Model -> Str
+grade_letter = |m| {
+    alive_hp = List.fold(m.heroes, 0, |acc, h| if h.alive { acc + U64.to_i64_wrap(h.hp) } else { acc })
+    value = U64.to_i64_wrap(points(m)) + U64.to_i64_wrap(m.floor) * 400 + alive_hp + U64.to_i64_wrap(m.tier) * 300 - U64.to_i64_wrap(m.beat)
+    letter = if value >= 4800 { "S" } else if value >= 4000 { "A" } else if value >= 3000 { "B" } else if value >= 1800 { "C" } else { "D" }
+    if m.phase == "in_progress" { "-" } else if m.phase != "won" and (letter == "S" or letter == "A") { "B" } else { letter }
+}
+
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m| {
+    grade = grade_letter(m)
     base = if m.phase != "in_progress" and (Str.contains(m.event, "Hint:") or Str.contains(m.event, "Run over") or Str.contains(m.event, "Unknown input")) { m.event }
-    else if m.phase == "won" { "The party escaped the dungeon! (+500 score) Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
-    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
-    else if m.phase == "lost" { "The dungeon claimed the party. Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
+    else if m.phase == "won" { "The party escaped the dungeon! (+500 score) Grade ${grade}. Press N/[Next] for the next dungeon at a harder tier, or R/[Reset] to retry this seed and tier with the same heroes." }
+    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Grade ${grade}. Press N/[Next] for the next dungeon at an easier tier, or R/[Reset] to retry this seed and tier with the same heroes." }
+    else if m.phase == "lost" { "The dungeon claimed the party. Grade ${grade}. Press N/[Next] for the next dungeon at an easier tier, or R/[Reset] to retry this seed and tier with the same heroes." }
     else if !started(m) and m.event == "" { "1-4 pick a hero, W A S D walk, F fires, G drinks a potion, H hint, P2 joins with I J K L U O. The beat starts on the first real action; pick, join, hint and unknown inputs do not start it." }
     else if m.event != "" { m.event }
     else { "Shoot the generators and find food before your health runs out." }
-    if Str.count_utf8_bytes(m.path) >= max_path {
+    used = Str.count_utf8_bytes(m.path)
+    if used >= max_path {
         suffix = if m.phase == "in_progress" { " (Input tape full — the next input ends the run; N/[Next] and R/[Reset] still work.)" } else { " (Input tape full — N/[Next] and R/[Reset] still work.)" }
         Str.concat(base, suffix)
+    } else if used >= max_path - 400 {
+        left_no = (max_path - used).to_str()
+        Str.concat(base, " (Input tape nearly full — ${left_no} inputs left; N/[Next] and R/[Reset] still work.)")
     } else {
         base
     }
@@ -833,17 +910,28 @@ view = |m| {
     key_no = m.keys.to_str()
     monster_no = List.len(m.monsters).to_str()
     gen_no = List.len(m.gens).to_str()
-    gap_no = gen_gap(m.floor).to_str()
+    gap_no = gen_gap_tier(m.floor, m.tier).to_str()
     score_no = points(m).to_str()
     seed_no = m.seed.to_str()
-    head = "GAUNTLET CRAWL  Floor ${floor_no} of 3  Beat ${beat_no}  Keys ${key_no}  Monsters ${monster_no}  Generators ${gen_no}  Score ${score_no}"
-    goal = "Goal: reach the exit (>) on each of 3 floors and escape — shoot generators (G, breeding every ${gap_no} beats here), grab keys (k), food (%) and potions (!); treasure ($) scores 100, each exit 500; health drains 1 per beat. Seed ${seed_no}."
+    tier_no = m.tier.to_str()
+    head = "GAUNTLET CRAWL  Floor ${floor_no} of 3  Beat ${beat_no}  Keys ${key_no}  Monsters ${monster_no}  Generators ${gen_no}  Score ${score_no}  Tier ${tier_no}"
+    goal = "Goal: reach the exit (>) on each of 3 floors and escape — shoot generators (G, breeding every ${gap_no} beats here; g ghost, r grunt, * shot), grab keys (k) or batter a locked door (D) down in 3 beats, food (%) and potions (!); treasure ($) scores 100, each exit 500; health drains 1 per beat. Seed ${seed_no}, tier ${tier_no}."
     danger = danger_line(m)
     danger_part = if danger == "" { "" } else { Str.concat(danger, "\n") }
     board = Str.join_with(board_rows(m), "\n")
     party = party_lines(m)
     message = notice(m)
-    buttons = "[Up][Left][Down][Right] [FIRE][POTION] [1][2][3][4] [Wait][Hint][Next][Reset]  W A S D walk  F fire  G potion  T wait  H hint  N next  R reset  P2 [I][J][K][L] walk  [U] fire  [O] potion"
+    buttons = if m.confirm == "r" {
+        "Buttons: [Reset] again to confirm abandoning this run — [Hint] or any other key keeps playing"
+    } else if m.confirm == "n" {
+        "Buttons: [Next] again to confirm abandoning this run — [Hint] or any other key keeps playing"
+    } else if m.phase != "in_progress" {
+        "Buttons: [Next][Reset][Hint]  N next  R reset  H hint"
+    } else if !started(m) {
+        "Buttons: [1][2][3][4][Harder] [Up][Left][Down][Right] [FIRE][POTION] [Wait][Hint][Next][Reset]  W A S D walk  F fire  G potion  T wait  H hint  X harder  N next  R reset  P2 [I][J][K][L] walk  [U] fire  [O] potion"
+    } else {
+        "Buttons: [Up][Left][Down][Right] [FIRE][POTION] [Wait][Hint][Next][Reset]  W A S D walk  F fire  G potion  T wait  H hint  X harder  N next  R reset (press twice mid-run to abandon it)  P2 [I][J][K][L] walk  [U] fire  [O] potion"
+    }
     "${head}\n${goal}\n${danger_part}${board}\n${party}\n${message}\n${buttons}"
 }
 
@@ -881,7 +969,7 @@ records = |m| {
     result = "{\"app_id\":\"gauntlet-crawl\",\"result_kind\":\"completion\",\"players\":[${seats}],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Gauntlet Crawl ${m.phase} on floor ${floor_no} at beat ${beat_no}\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
     party = Str.join_with(List.map(m.heroes, hero_json), ",")
-    "{\"seat\":1,\"humans\":${humans},\"cpu\":false,\"score\":${pts},${each},\"seed\":${seed_no},\"floor\":${floor_no},\"beat\":${beat_no},\"keys\":${key_no},\"monsters\":${monster_no},\"generators\":${gen_no},\"party\":[${party}],\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":${humans},\"cpu\":false,\"score\":${pts},${each},\"seed\":${seed_no},\"tier\":${m.tier.to_str()},\"grade\":\"${grade_letter(m)}\",\"floor\":${floor_no},\"beat\":${beat_no},\"keys\":${key_no},\"monsters\":${monster_no},\"generators\":${gen_no},\"party\":[${party}],\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -895,9 +983,11 @@ step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input as a single
-# canonical key (h hint, ? unknown, t wait included), so restore rebuilds
-# the whole run. The GC1 format is unchanged; only tapes that ticked after
-# a pick/join but before any real action replay without those setup beats.
+# canonical key (h hint, ? unknown, t wait, x harder, and an armed r/n
+# confirm included), so restore rebuilds the whole run. The GC1 format is
+# unchanged and legacy tapes (no x, no armed r/n) replay exactly; only
+# tapes that ticked after a pick/join but before any real action replay
+# without those setup beats.
 snapshot : Model -> Str
 snapshot = |m| Tape.write_seed("GC1", m.seed, m.path)
 
@@ -1027,7 +1117,8 @@ expect {
 }
 
 # The won route offers Next and Reset: Reset retries seed 5 keeping the
-# Valkyrie, Next deals seed 6 with her, and beats no longer move the party.
+# Valkyrie at tier 0, Next deals seed 6 with her at tier 1 (setup tape
+# "2x"), and beats no longer move the party.
 expect {
     out = play(init(5), route_five)
     retried = update(out, 1, "[Reset]")
@@ -1035,7 +1126,7 @@ expect {
     blocked = update(out, 1, "d")
     update(out, 1, "tick") == out and Str.contains(blocked.event, "Run over") and blocked.path == Str.concat(out.path, "d")
     and retried.seed == 5 and retried.path == "2" and retried.heroes == [hero(1, 1, 1)] and retried.phase == "in_progress" and restore(snapshot(retried)) == retried
-    and nexted.seed == 6 and nexted.path == "2" and nexted.heroes == [hero(1, 1, 1)] and restore(snapshot(nexted)) == nexted
+    and nexted.seed == 6 and nexted.path == "2x" and nexted.tier == 1 and nexted.heroes == [hero(1, 1, 1)] and restore(snapshot(nexted)) == nexted
     and Str.contains(view(out), "[Next]") and Str.contains(view(out), "[Reset]")
 }
 expect restore(snapshot(play(init(7), "dd.s..f.jk."))) == play(init(7), "dd.s..f.jk.")
@@ -1160,17 +1251,23 @@ expect {
 }
 
 # Reset retries the same seed and Next deals seed+1 (wrapping at 90), both
-# keeping the picked hero and player 2's seat on a short setup tape.
+# keeping the picked hero and player 2's seat on a short setup tape. (Was
+# one press mid-run: the first press now only arms a confirm, so the run
+# survives an accidental Reset/Next; before the first action, and after
+# the run ends, one press still deals at once.)
 expect {
     run = play(init(5), "2jd.s")
-    retried = update(run, 1, "[Reset]")
-    nexted = update(run, 1, "N")
+    armed = update(run, 1, "[Reset]")
+    retried = update(armed, 1, "[Reset]")
+    nexted = update(update(run, 1, "N"), 1, "N")
     wrapped = update(init(89), 1, "[Next]")
-    retried.seed == 5 and retried.path == "2j" and retried.beat == 0 and retried.phase == "in_progress"
+    armed.confirm == "r" and armed.heroes == run.heroes and armed.beat == run.beat and restore(snapshot(armed)) == armed
+    and Str.contains(armed.event, "again to abandon this run")
+    and retried.seed == 5 and retried.path == "2j" and retried.beat == 0 and retried.phase == "in_progress" and retried.confirm == ""
     and retried.heroes == [hero(1, 1, 1), hero(2, 1, 2)] and restore(snapshot(retried)) == retried
-    and update(run, 1, "R") == retried and update(run, 1, "retry") == retried and update(run, 1, "restart") == retried
-    and nexted.seed == 6 and nexted.path == "2j" and nexted.heroes == retried.heroes and restore(snapshot(nexted)) == nexted
-    and update(run, 1, "next") == nexted and update(retried, 1, "n") == nexted
+    and update(run, 1, "R") == armed and update(run, 1, "retry") == armed and update(run, 1, "restart") == armed
+    and nexted.seed == 6 and nexted.path == "2j" and nexted.tier == 0 and nexted.heroes == retried.heroes and restore(snapshot(nexted)) == nexted
+    and update(update(run, 1, "next"), 1, "next") == nexted and update(retried, 1, "n") == nexted
     and wrapped.seed == 0 and wrapped.path == "1" and wrapped.heroes == [hero(0, 1, 1)]
 }
 
@@ -1193,7 +1290,7 @@ expect {
     changed = play(init(0), "32")
     joined = play(init(0), "j")
     joined_i = update(init(0), 1, "I")
-    retried = update(play(init(5), "2jd.s"), 1, "[Reset]")
+    retried = update(update(play(init(5), "2jd.s"), 1, "[Reset]"), 1, "[Reset]")
     !started(picked) and update(picked, 1, "tick") == picked and !Str.contains(wants(picked), "time.tick")
     and lead(changed, 0).cls == 1 and changed.path == "32" and !started(changed)
     and !started(joined) and update(joined, 1, "tick") == joined and !Str.contains(wants(joined), "time.tick")
@@ -1290,6 +1387,91 @@ expect {
     full = { ..init(0), phase: "won", path: dots(4000) }
     Str.contains(view(full), "Input tape full") and Str.contains(view(full), "[Next]")
     and update(full, 1, "h") == full and update(full, 1, "q") == full and update(full, 1, "d") == full
-    and update(full, 1, "[Next]").seed == 1 and update(full, 1, "[Next]").path == "1"
+    and update(full, 1, "[Next]").seed == 1 and update(full, 1, "[Next]").path == "1x" and update(full, 1, "[Next]").tier == 1
     and update(full, 1, "[Reset]").seed == 0 and update(full, 1, "[Reset]").path == "1"
+}
+
+# A locked door can be battered down over three beats, so wasting the only
+# key on a shortcut door cannot softlock a floor whose exit is behind a
+# door; a key still opens a door at once (above), and the no-key hint
+# says to batter.
+expect {
+    shut = update(alone(hero(0, 6, 3)), 1, "d")
+    twice = update(update(shut, 1, "tick"), 1, "d")
+    down = update(update(twice, 1, "tick"), 1, "d")
+    no_key_hint = update({ ..init(0), path: "d", items: List.keep_if(init(0).items, |t| t.k != 107) }, 1, "h")
+    Str.contains(shut.event, "Locked door") and Str.contains(shut.event, "battering it (2 more")
+    and List.len(shut.doors) == 3 and lead(shut, 0).moved and hero_spots(shut) == [{ x: 6, y: 3 }]
+    and Str.contains(twice.event, "battering it (1 more") and List.len(twice.doors) == 3
+    and Str.contains(down.event, "Battered the locked door down") and List.len(down.doors) == 2 and down.keys == 0
+    and Str.contains(no_key_hint.event, "batter a locked door")
+}
+
+# Mid-run Reset/Next arm a confirm instead of wiping the run: beats do
+# not disarm it, any other key does, the repeat press deals, and the
+# armed state itself snapshots and restores exactly.
+expect {
+    run = play(init(0), "d")
+    armed = update(run, 1, "R")
+    ticked = update(armed, 1, "tick")
+    disarmed = update(armed, 1, "h")
+    dealt = update(armed, 1, "[Reset]")
+    armed_n = update(run, 1, "n")
+    dealt_n = update(armed_n, 1, "N")
+    armed.confirm == "r" and armed.path == "dr" and hero_spots(armed) == [{ x: 2, y: 1 }]
+    and restore(snapshot(armed)) == armed and Str.contains(view(armed), "Buttons: [Reset] again")
+    and ticked.confirm == "r" and ticked.beat == 1 and disarmed.confirm == "" and disarmed.phase == "in_progress"
+    and dealt.seed == 0 and dealt.path == "1" and dealt.heroes == [hero(0, 1, 1)] and restore(snapshot(dealt)) == dealt
+    and armed_n.confirm == "n" and Str.contains(view(armed_n), "Buttons: [Next] again")
+    and dealt_n.seed == 1 and dealt_n.path == "1" and dealt_n.tier == 0 and restore(snapshot(dealt_n)) == dealt_n
+    and update(init(0), 1, "R").path == "1"
+}
+
+# X/[Harder] raises the tier without starting the beat: generators gain
+# health and breed sooner (tier 2 floor 1 on beat 7, not 9), tier 2 caps,
+# Reset preserves the tier, and losing then Next lowers it.
+expect {
+    hard = update(init(0), 1, "[Harder]")
+    hardest = update(hard, 1, "x")
+    capped_hard = update(hardest, 1, "harder")
+    bred_hard = play(hardest, "s.......")
+    retried = update(update(play(hard, "d"), 1, "R"), 1, "R")
+    eased = update({ ..init(0), tier: 2, phase: "lost" }, 1, "[Next]")
+    hard.tier == 1 and hard.path == "x" and !started(hard) and List.map(hard.gens, |g| g.hp) == [4, 4, 4, 4]
+    and Str.contains(hard.event, "Difficulty tier 1") and restore(snapshot(hard)) == hard
+    and hardest.tier == 2 and List.map(hardest.gens, |g| g.hp) == [5, 5, 5, 5]
+    and capped_hard.tier == 2 and Str.contains(capped_hard.event, "hardest tier")
+    and List.len(bred_hard.monsters) == 3 and play(init(0), "s.......").monsters == []
+    and retried.tier == 1 and retried.path == "1x" and List.map(retried.gens, |g| g.hp) == [4, 4, 4, 4]
+    and restore(snapshot(retried)) == retried
+    and eased.seed == 1 and eased.tier == 1 and eased.path == "1x" and restore(snapshot(eased)) == eased
+    and update({ ..init(0), phase: "won" }, 1, "x").tier == 0
+}
+
+# Finished runs are graded (the seed-5 route grades S, standing still to
+# death grades D), records carry tier and grade, the Buttons row is
+# state-aware, DANGER stays off a finished run, and a nearly full tape
+# warns before it ends the run.
+expect {
+    out = play(init(5), route_five)
+    idle = play(init(0), "s${dots(200)}")
+    fresh_view = view(init(0))
+    started_view = view(play(init(0), "d"))
+    Str.contains(view(out), "Grade S") and Str.contains(view(idle), "Grade D")
+    and Str.contains(records(out), "\"grade\":\"S\"") and Str.contains(records(out), "\"tier\":0")
+    and Str.contains(fresh_view, "Buttons: [1][2][3][4][Harder]") and Str.contains(fresh_view, "Tier 0")
+    and Str.contains(started_view, "Buttons: [Up][Left][Down][Right]") and !Str.contains(started_view, "[1]")
+    and Str.contains(view(out), "Buttons: [Next][Reset][Hint]") and !Str.contains(view(out), "[Up]")
+    and !Str.contains(view({ ..alone({ ..hero(0, 1, 1), hp: 40 }), phase: "won" }), "DANGER:")
+    and Str.contains(view({ ..init(0), path: dots(3700) }), "nearly full")
+    and Str.contains(view({ ..init(0), path: dots(3700) }), "300 inputs left")
+}
+
+# Blocked player-2 join presses alone never start the beat or the drain.
+expect {
+    blocked = update(alone(hero(0, 1, 2)), 1, "j")
+    blocked_twice = update(blocked, 1, "j")
+    List.len(blocked_twice.heroes) == 1 and !started(blocked_twice)
+    and update(blocked_twice, 1, "tick") == blocked_twice
+    and !Str.contains(wants(blocked_twice), "time.tick")
 }

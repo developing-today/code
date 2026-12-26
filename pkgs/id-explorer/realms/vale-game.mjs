@@ -546,7 +546,7 @@ export function enterVale({root,world,mode,party,exit}) {
       on(b,"pointerdown",e=>{
         if(e.button!==0||!v||v.player.battle)return;
         e.preventDefault();
-        b.setPointerCapture(e.pointerId);
+        try{b.setPointerCapture?.(e.pointerId);}catch{}
         walk.walk(b.dataset.step);
       });
       for(const type of ["pointerup","pointercancel","lostpointercapture"])on(b,type,()=>walk.stop());

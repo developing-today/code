@@ -34,6 +34,9 @@ pub enum SessionDropped {
     Closed,
     /// Sending a client frame failed.
     Send,
+    /// A screen patch did not apply to the screen the session holds
+    /// (#31584); a rejoin without the resume token gets a full screen.
+    Patch,
 }
 
 impl fmt::Display for SessionDropped {
@@ -42,6 +45,7 @@ impl fmt::Display for SessionDropped {
             Self::Receive => "receive world-session frame",
             Self::Closed => "world host closed before sending an update",
             Self::Send => "send pointer frame to world host",
+            Self::Patch => "screen patch did not apply to the held screen",
         })
     }
 }

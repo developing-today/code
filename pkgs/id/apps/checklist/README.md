@@ -121,7 +121,23 @@ accessibility and on-device verification under #22596.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/checklist/app.toml` (`id = "checklist"`, `version = "0.1.0"`, `route = "/checklist"`)
+- **Manifest:** `pkgs/id/apps/checklist/app.toml` (`id = "checklist"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/checklist"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/checklist-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`core/App.roc` `wants = |_model| "{}"`, while `records` emits `"graph_records"` triples for live items in the open list)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (31 `expect` checks via `roc test pkgs/id/apps/checklist/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (31 inline `expect` checks via `roc test pkgs/id/apps/checklist/core/main.roc`)
+
+## Hosts and Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/checklist/`:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
+
+- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/checklist.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/checklist-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `stdio/build.sh` builds `stdio/checklist-stdio` (`--target=x64musl`).
+- Additional acceptance harnesses under `tests/`: `tests/export-vtodo.mjs` (`node tests/export-vtodo.mjs <OUTPUT_DIRECTORY>`, comparing `stdio` and `web/checklist-web.wasm` `export_vtodo` outputs), `tests/read-vtodo.py` (`python tests/read-vtodo.py <FIRST.ics> <SECOND.ics>`, validating byte-identical `VTODO` exports with `icalendar` and `vobject`), plus browser fixtures `tests/web-locale.html` and `tests/web-resume.html`.

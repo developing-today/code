@@ -93,9 +93,16 @@ jobs:
             pm-stack/console/android/app/build/outputs/apk/release/version
           if-no-files-found: error
       - name: Release
+        id: release
         if: steps.build.outputs.signed == 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.build.outputs.version_name }}
           VERSION_CODE: ${{ steps.build.outputs.version_code }}
         run: bash pm-stack/console/android/release.sh pm-stack/console/android/app/build/outputs/apk/release/pm-console.apk
+      - name: Keep the signed artifact for the host release fallback
+        if: steps.release.outcome == 'failure'
+        run: |
+          echo "::warning::GitHub could not publish the signed APK; the host release timer will retry publication from the retained pm-console-apk artifact."
+          echo "GitHub could not publish the signed APK. The signed pm-console-apk artifact was retained for the host release timer to retry." >>"$GITHUB_STEP_SUMMARY"

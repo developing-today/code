@@ -19,6 +19,22 @@ app.update(1, 'json {"a":[1,2]}');
 app.update(1, "to toml");
 assert.deepEqual(app.records().lines, ["a = [1, 2]"]);
 
+// Arcade challenge smoke (seed-agnostic): document commands pause, hint
+// is available on credit, and quit restores the exact pre-challenge view.
+app.update(1, "Challenge");
+assert.match(app.records().message, /DANGER/);
+assert.equal(app.records().challenge.state, 1);
+app.update(1, "format");
+assert.match(app.records().message, /DANGER/);
+app.update(1, "Hint");
+assert.equal(app.records().ok, true);
+assert.equal(app.records().challenge.debt, 30);
+app.update(1, "Status");
+assert.equal(app.records().ok, true);
+app.update(1, "Quit");
+assert.equal(app.records().challenge.state, 0);
+assert.deepEqual(app.records().lines, ["a = [1, 2]"]);
+
 let seed = 20261216;
 const rand = n => {
   seed = (seed * 1103515245 + 12345) % 2147483648;

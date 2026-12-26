@@ -80,7 +80,7 @@ public final class IrohRemoteBridge0440zTest {
 
     @Test
     public void resolveOriginAndValidateFallbackUriEnforceBoundaries() {
-        assertEquals(Catalog.ORIGIN, IrohRemoteBridge.resolveOrigin(Catalog.ORIGIN + "/try"));
+        assertEquals(Catalog.ORIGIN, IrohRemoteBridge.resolveOrigin(Catalog.ORIGIN + "/try/"));
         assertNull(IrohRemoteBridge.resolveOrigin(null));
         assertNull(IrohRemoteBridge.resolveOrigin("https://evil.example/try"));
 

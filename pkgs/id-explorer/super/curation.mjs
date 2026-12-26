@@ -115,18 +115,29 @@ export function rotateArcade(sql,key,before,next) {
   return {rev:next.rev,value}
 }
 
+const normToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
+const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+
 function cabinetGame(item) {
   if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
   if(item.degraded===true||item.playable===false||item.qualityTier==='utility') return null
+  if(
+    NON_GAME_KINDS.has(normToken(item.kind))||
+    NON_GAME_KINDS.has(normToken(item.runtimeKind))||
+    NON_GAME_KINDS.has(normToken(item.programKind))||
+    NON_GAME_KINDS.has(normToken(item.leaderboardSupport?.reason))||
+    NON_GAME_KINDS.has(normToken(item.category))||
+    (item.rocAppPlatform===false&&typeof item.launch==='string'&&item.launch.trim().startsWith('/try/system/'))
+  ) return null
   if(item.category==null ? !knownGames.has(item.id) : item.category!=='game') return null
   if(!hasArcadeControls(item)) return null
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
   if(item.id==='rally') return {id:'rally',title:'Rally'}
   if(typeof item.launch!=='string'||item.launch.length>2048||
-     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(item.launch)||
+     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(item.launch)||
      /[\\\x00-\x1f\x7f]/.test(item.launch)) return null
   const route=new URL(item.launch,'https://hotel.invalid')
-  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(route.pathname)) return null
+  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(route.pathname)) return null
   // All four races share a single page. Missing, duplicate or mismatched
   // game selectors would silently load the default course instead.
   if(raceIds.includes(item.id)||route.pathname.startsWith('/try/live/races/')) {

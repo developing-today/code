@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -2208,4 +2208,9 @@ challenge_apply_state = |m, text| {
             { ..base, game_level: challenge_clamp(level, 1, 8), game_lives: 0, game_tries: 0, game_streak: 0, game_tier: challenge_clamp(tier, 1, 4) }
         }
     }
+}
+
+expect {
+    played = challenge_play(init(0), ["play", "guess 0", "guess 999999999"])
+    snapshot(restore(snapshot(played))) == snapshot(played)
 }

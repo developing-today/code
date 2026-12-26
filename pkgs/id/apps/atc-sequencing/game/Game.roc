@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.RocText
 
@@ -401,15 +402,12 @@ buttons = |m| {
 first_key : List(Str) -> Str
 first_key = |keys| List.fold(keys, "", |found, k| if found != "" { found } else { k })
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
 danger_line : Model -> Str
 danger_line = |m|
     if m.outcome != "in_progress" { "" }
     else {
         doomed = first_key(List.map_with_index(m.planes, |plane, i| {
-            earliest = max_u64(max_u64(m.ticks, plane.arrival), m.runway_free)
+            earliest = RocNum.max_u64(RocNum.max_u64(m.ticks, plane.arrival), m.runway_free)
             if !plane.landed and m.ticks < plane.fuel and earliest >= plane.fuel { key(i) } else { "" }
         }))
         urgent = first_key(List.map_with_index(m.planes, |plane, i|
@@ -483,7 +481,7 @@ wants = |m| {
     # 50 ms faster per endless shift down to a 300 ms floor.
     speed = if m.wave == 1 { "1000" } else if m.wave == 2 { "800" } else if m.wave >= 9 { "300" } else { (600 - 50 * (m.wave - 3)).to_str() }
     if m.outcome == "in_progress" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${speed}\"],\"requests\":[]}" }
-    else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+    else { "{}" }
 }
 
 records : Model -> Str

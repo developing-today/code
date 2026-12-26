@@ -1,0 +1,213 @@
+// The host side of an app's `graph.get` request. An app has no imports, so
+// asking the host is its only way to reach the graph. The host finds the
+// object, checks its bytes against its hash and answers once. The player
+// records that answer in the run, so a replay never asks again.
+//
+//   { cap: "graph.get", args: { ref: "content/raw-blake3-256.<hash>" } }
+//   { cap: "graph.get", args: { name: "u-<id>/art/hero", version: "1.2" } }
+//
+// Both answer { ref, size, encoding, data }. A graph object ID works too, but
+// the answer's `ref` is always the hash of the bytes themselves. A named
+// request also returns { name, version, via }, where `via` is "newest",
+// "version", or "kept" when offline and the last known meaning was used.
+const REF = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
+// Host events are capped at 64 KiB. This leaves room for base64 and labels.
+export const MAX_ANSWER = 44 * 1024;
+const MAX_TEXT = 61_000;
+const MAX_OPEN = 16;
+const API = "/try/graph/api";
+
+const refusal = (error, reason) => Object.assign(new Error(reason), { code: error });
+
+export function validGraphRequest(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+  const keys = Object.keys(args);
+  if (Object.hasOwn(args, "ref")) return keys.length === 1 && typeof args.ref === "string" && REF.test(args.ref);
+  return keys.every(key => key === "name" || key === "version") && typeof args.name === "string" &&
+    args.name.length > 0 && args.name.length <= 512 &&
+    (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
+}
+
+/** Verified objects kept in this browser, shared by every app. Bytes are keyed by their own hash. */
+export function browserObjects(idb = globalThis.indexedDB) {
+  let opening;
+  const open = () => opening ??= new Promise((resolve, reject) => {
+    const request = idb.open("id-graph-objects-v1", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("objects");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Local graph store is busy"));
+  }).catch(error => { opening = undefined; throw error; });
+  const run = async (mode, act) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("objects", mode), request = act(tx.objectStore("objects"));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  };
+  return {
+    get: ref => run("readonly", store => store.get(ref)),
+    set: (ref, bytes) => run("readwrite", store => store.put(bytes, ref)),
+    delete: ref => run("readwrite", store => store.delete(ref)),
+  };
+}
+
+/** Read from an ID graph server. Another host can supply any object with the same three methods. */
+export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
+  const ask = async query => {
+    let response;
+    try {
+      response = await send(base + "?" + new URLSearchParams(query), {
+        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      });
+    } catch { throw refusal("unavailable", "The graph cannot be reached."); }
+    if (response.status === 404) return null;
+    if (!response.ok) throw refusal("unavailable", "The graph could not answer.");
+    return response;
+  };
+  return {
+    async object(ref, limit) {
+      const response = await ask({ blob: ref });
+      if (!response) return null;
+      if (Number(response.headers.get("content-length")) > limit) {
+        await response.body?.cancel();
+        throw refusal("result_too_large", "This object is too large for one answer.");
+      }
+      const parts = [], reader = response.body.getReader();
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > limit) {
+          await reader.cancel();
+          throw refusal("result_too_large", "This object is too large for one answer.");
+        }
+        parts.push(value);
+      }
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+      return bytes;
+    },
+    async describe(id) {
+      const response = await ask({ id });
+      return response && (await response.json()).object;
+    },
+    async name(name, version) {
+      const response = await ask({ name, ...(version === undefined ? {} : { version }) });
+      return response && response.json();
+    },
+  };
+}
+
+function encode(bytes) {
+  try {
+    const data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (new TextEncoder().encode(JSON.stringify(data)).length <= MAX_TEXT) return { encoding: "utf8", data };
+  } catch { /* Not text. */ }
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return { encoding: "base64", data: btoa(binary) };
+}
+
+/**
+ * @param {object} options
+ * @param {(bytes: Uint8Array) => string} options.digest content hash of some bytes
+ * @param {(object: object) => string} options.descriptor graph ID of an object's description
+ * @param {{get:Function,set:Function,delete:Function}} [options.objects] local store
+ * @param {{object:Function,describe:Function,name:Function}[]} options.upstreams asked in order
+ */
+export function createGraphReader({ digest, descriptor, objects, upstreams }) {
+  const open = new Map();
+
+  const describes = (file, ref) => {
+    try { return file?.kind === "file" && REF.test(file.hash) && descriptor(file) === ref; }
+    catch { return false; }
+  };
+  // A blocked or full local store must not stop an online app.
+  const kept = async ref => Promise.resolve(objects?.get(ref)).catch(() => undefined);
+  const keep = async (ref, value) => { await Promise.resolve(objects?.set(ref, value)).catch(() => {}); };
+
+  async function local(ref) {
+    const found = await kept(ref);
+    if (found === undefined) return null;
+    if (found instanceof Uint8Array && digest(found) === ref) return { ref, bytes: found };
+    if (describes(found?.file, ref)) {
+      const bytes = await kept(found.file.hash);
+      if (bytes instanceof Uint8Array && digest(bytes) === found.file.hash) return { ref: found.file.hash, bytes };
+      return null;
+    }
+    await Promise.resolve(objects.delete(ref)).catch(() => {});
+    return null;
+  }
+
+  async function find(ref) {
+    const here = await local(ref);
+    if (here) return here;
+    let problem = null;
+    for (const upstream of upstreams) {
+      try {
+        const bytes = await upstream.object(ref, MAX_ANSWER);
+        if (!bytes) continue;
+        if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+        const hash = digest(bytes);
+        if (hash !== ref) {
+          // An object ID covers the file's description, which names the bytes' hash.
+          const file = await upstream.describe(ref);
+          if (!describes(file, ref) || file.hash !== hash)
+            throw refusal("bad_content", "The bytes do not match the requested hash.");
+          await keep(ref, { file });
+        }
+        await keep(hash, bytes);
+        return { ref: hash, bytes };
+      } catch (error) {
+        problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
+      }
+    }
+    throw problem ?? refusal("not_found", "No known graph holds this object.");
+  }
+
+  function load(ref) {
+    if (!open.has(ref)) {
+      if (open.size >= MAX_OPEN) throw refusal("failed", "Too many graph reads at once.");
+      open.set(ref, find(ref).finally(() => open.delete(ref)));
+    }
+    return open.get(ref);
+  }
+
+  async function resolve(name, version) {
+    const key = "name:" + name + "@" + (version ?? "");
+    let problem = null, away = upstreams.length === 0;
+    for (const upstream of upstreams) {
+      try {
+        const found = await upstream.name(name, version);
+        if (!found) continue;
+        if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
+        const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
+        await keep(key, { binding });
+        return binding;
+      } catch (error) {
+        if (error.code === "unavailable") away = true;
+        problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
+      }
+    }
+    // Without a connection, keep using what this name last meant here. The
+    // answer says so, because the name may have moved since.
+    const last = away ? (await kept(key))?.binding : null;
+    if (last && REF.test(last.target)) return { ...last, via: "kept" };
+    throw problem ?? refusal("not_found", "No known graph has this name.");
+  }
+
+  /** Answer one validated request. Rejects with a stable `code`. */
+  return async function read(args) {
+    if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
+    const label = args.ref ? null : await resolve(args.name, args.version);
+    const { ref, bytes } = await load(args.ref ?? label.target);
+    return {
+      ref, size: bytes.length, ...encode(bytes),
+      ...(label ? { name: args.name, version: label.version, via: label.via } : {}),
+    };
+  };
+}

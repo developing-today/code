@@ -15,11 +15,15 @@ Commands are for the seat whose turn it is.
 - `meld 7H 7S 7C / 2C KH KD` lays down groups separated by slashes. A rank on
   its own, as in `meld 7 2C`, adds the cards to the team's meld of that rank.
 - `discard 9C` ends the turn. Discarding or melding the last card goes out.
+- `hint` suggests a phase-appropriate move (`Hint: ...`) and is recorded in
+  `history` for snapshot replay.
 - `next` deals the next hand once a hand is over.
 - `as p1` to `as p4` shows that seat's hand and lets only that seat act;
   `as turn` follows the seat to move, and `as spectator` hides every hand.
 - `new` starts the next game; `reset` returns to the seed's first game.
 
+The view footer includes `[Draw] [Hint] [Next] [New] [Reset]` action buttons,
+and illegal moves report `That move is not legal now. Type hint for a suggestion.`
 Cards are a rank then a suit: `AC`, `7D`, `10H` or `TH`, `KS`, and `JK` for a
 joker. Commands are not case sensitive. `stdio/main.roc` exposes
 `Game.stdio_program` directly.
@@ -44,8 +48,7 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 
 ## State, Wants, Records, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host
-  clock or capability requests).
+- **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"canasta"`), `seed`, `game`
   (string), `hand`, `dealer`, `turn`, `phase` (`"draw"`, `"play"`, `"over"`,
   `"done"`), `viewer`, `scores`, `red_threes`, `melds`, `hand_sizes`, `stock`,
@@ -66,11 +69,13 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `canasta` (`version = "0.1.0"`, `[program] kind = "roc-world"`,
-  `source = "program/"`, web adapter route `/canasta`,
+- **App ID / Route**: `canasta` (`name = "Canasta"`, `version = "0.1.0"`,
+  `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+  `[program] kind = "roc-world"`, `source = "program/"`,
+  `[interfaces.web] mode = "adapter"`, `route = "/canasta"`,
   `wasm_bundle = "web/canasta-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
-  (`default_surface = "text"`, `line_mode = true`).
+  (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 From the repository root (remote CI is the supported verification path):
@@ -83,11 +88,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/program/build.sh
 node pkgs/id/apps/canasta/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/canasta/game/main.roc` runs the 13 inline `expect`
-  tests in `game/Game.roc`.
+- `roc test pkgs/id/apps/canasta/game/main.roc` runs the 14 inline `expect`
+  tests in `game/Game.roc` (including `hint`, action buttons, and snapshot replay).
 - `program/build.sh` produces `program/canasta.wasm` and `web/build.sh`
   produces `web/canasta-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
-  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`;
+  `web/build.sh` also runs `wasm_size_budget`).
 - `stdio/build.sh` produces `stdio/canasta-stdio` (`--target=x64musl`).
 - `test-web.mjs` plays whole games to 5000 on five seeds with a simple test-only
   player, mixing in viewer switches and illegal input, and compares the browser

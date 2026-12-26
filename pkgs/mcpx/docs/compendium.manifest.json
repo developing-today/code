@@ -84,6 +84,12 @@
       "order": 12,
       "title": "MCPX research and implementation plan",
       "source": "docs/program/"
+    },
+    {
+      "id": "oauth-enrollment",
+      "order": 13,
+      "title": "Fleet MCP OAuth enrollment and onboarding",
+      "source": "docs/OAUTH-ONBOARDING.md"
     }
   ],
   "entries": [
@@ -1297,6 +1303,13 @@
       "role": "not-compendium",
       "lines": 171,
       "note": "operational readme for the Worker package in pkgs/mcpx/worker; its book chapter is docs/worker.md, which carries the same surface in book form"
+    },
+    {
+      "path": "docs/OAUTH-ONBOARDING.md",
+      "chapter": "oauth-enrollment",
+      "role": "chapter-source",
+      "lines": 409,
+      "note": "Fleet MCP OAuth enrollment and onboarding guide (#32235); operator workflow and diagnostics for external agent seats."
     }
   ]
 }

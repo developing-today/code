@@ -31,6 +31,11 @@ ZERO_DEPENDENCY_KIT = frozenset({
     "id-rpg-core", "id-economy", "id-social", "id-roguelike", "id-replay-overlay", "id-utility-kit",
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
+# A kit member may import the kit's own zero-dependency base, id-foundation,
+# instead of copying its primitives (#32030). The base itself stays strictly
+# zero-dependency, so a kit member's whole closure still has no external import.
+KIT_BASE = ("id-foundation", "../id-foundation/package.roc")
+KIT_BASE_ALIAS = re.compile(r'\b([a-zA-Z_]\w*)\s*:\s*"\.\./id-foundation/package\.roc"')
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
@@ -85,8 +90,12 @@ def inspect_packages(root):
         aliases = ALIAS.findall(header.group(2))
         if header.group(2).strip() and not aliases:
             aliases = ["<unparsed package dependency>"]
+        kit_base = set()
+        if folder.name in ZERO_DEPENDENCY_KIT and folder.name != KIT_BASE[0]:
+            kit_base = set(KIT_BASE_ALIAS.findall(source[header.start(2):header.end(2)]))
         for alias in aliases:
-            dependencies.append(f"{manifest.name}: package alias {alias}")
+            if alias not in kit_base:
+                dependencies.append(f"{manifest.name}: package alias {alias}")
         for path in sorted(folder.rglob("*.roc")):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
@@ -98,6 +107,8 @@ def inspect_packages(root):
                 continue
             for match in IMPORT.finditer(code):
                 name = match.group(1)
+                if name.split(".")[0] in kit_base:
+                    continue
                 if re.fullmatch(r"[A-Z]\w*", name) and (
                     name in exposed
                     or (path.parent / (name + ".roc")).is_file()

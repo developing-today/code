@@ -167,7 +167,8 @@ const history = { v: 1, day: 3, reviews: [referenceReview] };
 defaultReference.update(1, "restore " + JSON.stringify(history));
 const referenceBefore = defaultReference.records();
 check(referenceBefore.box === 2 && referenceBefore.due_day === 3, "reference fixture has a due grade");
-const stale = JSON.parse(defaultReference.snapshot());
+// The snapshot is the JSON state, then a #status line that keeps the message.
+const stale = JSON.parse(defaultReference.snapshot().split("\n#status ")[0]);
 stale.revealed = true;
 const resumed = await WebWasmApp.instantiate(wasm, 0n);
 resumed.restore(JSON.stringify(stale));
