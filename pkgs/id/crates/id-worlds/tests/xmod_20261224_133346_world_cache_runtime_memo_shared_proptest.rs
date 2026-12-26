@@ -150,7 +150,7 @@ proptest! {
         prop_assert!(matches!(
             cache.lookup(&input, "alice")
                 .map_err(|err| TestCaseError::fail(format!("lookup alice failed: {}", err)))?,
-            Lookup::Hit(_)
+            Lookup::Hit { .. }
         ), "assertion failed");
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
@@ -170,13 +170,13 @@ proptest! {
         ), "assertion failed");
 
         cache
-            .record_determinism_proof(&compiler_hex, &platform_hex)
+            .record_determinism_proof(&compiler_hex, &platform_hex, "h", "h")
             .map_err(|err| TestCaseError::fail(format!("record_determinism_proof failed: {err}")))?;
         prop_assert!(cache.has_determinism_proof(&compiler_hex, &platform_hex));
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
                 .map_err(|err| TestCaseError::fail(format!("proven lookup failed: {}", err)))?,
-            Lookup::Hit(_)
+            Lookup::Hit { .. }
         ), "assertion failed");
 
         let removed = cache.invalidate_compiler(&compiler_hex);
@@ -199,28 +199,28 @@ proptest! {
 
         prop_assert_eq!(
             RuntimeMemoKey::derive(input, ""),
-            Err(RuntimeMemoError::EmptyEntrypoint)
+            Err(RuntimeMemoError::InvalidEntrypoint)
         );
         let key_a = RuntimeMemoKey::derive(input, &entrypoint)
-            .map_err(|err| TestCaseError::fail(format!("derive failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("derive failed: {err:?}")))?;
         let key_b = RuntimeMemoKey::derive(input, &entrypoint)
-            .map_err(|err| TestCaseError::fail(format!("derive repeat failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("derive repeat failed: {err:?}")))?;
         prop_assert_eq!(key_a, key_b);
 
         let rec = RuntimeMemoRecord::from_execution(key_a, fuel_spent, &result_bytes);
         prop_assert_eq!(rec.call(), key_a);
         prop_assert_eq!(rec.fuel_spent(), fuel_spent);
-        prop_assert_eq!(rec.verify(key_a, &result_bytes), Ok(()));
+        prop_assert_eq!(rec.verify(key_a, fuel_spent, &result_bytes), Ok(()));
 
         let mut tampered = result_bytes.clone();
         tampered[0] ^= 0xFF;
-        prop_assert!(rec.verify(key_a, &tampered).is_err());
+        prop_assert!(rec.verify(key_a, fuel_spent, &tampered).is_err());
 
         // Slot enforces scope and byte cap.
         let mut wrong_slot = RuntimeMemoSlot::new(other_scope, 1024);
         prop_assert_eq!(
             wrong_slot.store_execution(input, &entrypoint, fuel_spent, &result_bytes),
-            Err(RuntimeMemoSlotError::ScopeMismatch)
+            Err(RuntimeMemoSlotError::WrongScope)
         );
         let mut slot = RuntimeMemoSlot::new(input.visibility_scope, 1024);
         prop_assert!(slot.is_empty());
@@ -229,7 +229,7 @@ proptest! {
         );
         prop_assert_eq!(slot.retained_bytes(), result_bytes.len());
         prop_assert_eq!(
-            slot.lookup(input, &entrypoint).map(|(_, bytes)| bytes),
+            slot.lookup(input, &entrypoint, fuel_spent),
             Ok(Some(result_bytes.as_slice()))
         );
 
@@ -243,14 +243,14 @@ proptest! {
         prop_assert_eq!(set.len() + set.remaining_entries(), max_entries);
         prop_assert_eq!(set.retained_bytes() + set.remaining_bytes(), max_bytes);
         prop_assert_eq!(
-            set.lookup(input, &entrypoint).map(|(_, bytes)| bytes),
+            set.lookup(input, &entrypoint, fuel_spent),
             Ok(Some(result_bytes.as_slice()))
         );
 
         let too_big = vec![0u8; max_bytes + 1];
         prop_assert!(matches!(
             set.store_execution(input, &entrypoint, fuel_spent, &too_big),
-            Err(RuntimeMemoSetError::ResultTooLarge { .. })
+            Err(RuntimeMemoSetError::ByteLimit)
         ), "assertion failed");
     }
 
@@ -291,9 +291,10 @@ proptest! {
         let mut ledger = TrustLedger::new();
 
         // Bad key refuses cleanly.
+        let eligible = MemoEligibility::new(true, std::iter::empty::<String>());
         prop_assert_eq!(
             admit_offer(
-                &MemoEligibility::Eligible,
+                &eligible,
                 &posture,
                 &ledger,
                 &audit_seed,
@@ -305,7 +306,7 @@ proptest! {
 
         // Trusted builder receipt is served.
         let served = admit_offer(
-            &MemoEligibility::Eligible,
+            &eligible,
             &posture,
             &ledger,
             &audit_seed,
