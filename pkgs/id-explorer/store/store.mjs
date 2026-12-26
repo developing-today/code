@@ -113,7 +113,7 @@ let accounts = false, hasCommunity = false;
 async function api(command, signal) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
-    keepalive:command.op === "leave",
+    keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
   signal?.throwIfAborted();
   if (!command && !signal) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
@@ -130,7 +130,7 @@ const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "")
 let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
 let memoryOnly = false;
 const rooms = new Map();
-let directoryState, publisher = "", activeGenre = "";
+let directoryState, publisher = "", activeGenre = "", activeTopic = "", activeTag = "", activeMechanic = "";
 function libraryState() {
   pins = new Map((data.library || []).map(row=>[row.id,row]));
   if (!memoryOnly) {
@@ -364,10 +364,9 @@ function artwork(item, small = false) {
   return art;
 }
 
-// The directory always starts from the complete visible catalog. Filters in
-// Only non-packaged hosted titles remain under "Games" here; packaged games
-// derive directly from item.category === "game" (with LEGACY_GAME_GENRES as a
-// fallback solely when an older cached entry omits category).
+// BEGIN_CATEGORY_TREE_HELPERS
+// Data-driven category tree derived from listing taxonomy (namespace, kind,
+// category, primaryGenre/genres, topics) with minimal non-packaged hosted/fixture sets.
 const LEGACY_GAME_GENRES = new Set([
   "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
   "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
@@ -379,32 +378,220 @@ const LEGACY_GAME_GENRES = new Set([
   "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
   "tower-defense", "trivia", "word",
 ]);
-const sections = new Map([
-  ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "driftline garden signal-loom"],
-  ["Examples & Fixtures", "burrow colony cells orbit"],
-  ["Notes & work", "atlas-notes bookmarks cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
-  ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
-].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
-function category(x) {
-  if (x.namespace !== "id") return "Community";
-  if (x.kind === "platform") return "Platforms";
-  if (x.kind === "cartridge-machine") return "Cartridge machines";
-  if (x.kind === "fixture-subset") return "Examples & Fixtures";
-  if (racing(x)) return "Games";
-  const mapped = sections.get(x.id);
-  if (mapped) return mapped;
-  if (x.category === "game" || x.category === "simulation") return "Games";
-  if (x.category === "social") return "Social";
-  if (
-    x.category == null &&
-    x.qualityTier !== "utility" &&
-    x.playStyle !== "tool" &&
-    LEGACY_GAME_GENRES.has(x.primaryGenre)
-  ) return "Games";
-  return typeof x.id === "string" && x.id.endsWith("-viewer") ? "Viewers" : "Tools";
+const FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
+const HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
+
+const ARCADE_ACTION_GENRES = new Set([
+  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "casual", "fighting", "maze", "pinball", "platformer",
+  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "sports", "survivors-like",
+]);
+const PUZZLE_LOGIC_GENRES = new Set([
+  "deduction", "interactive-fiction", "language", "logic", "match-3",
+  "mystery", "puzzle", "stealth-puzzle", "trivia", "word",
+]);
+const TABLETOP_CARD_GENRES = new Set([
+  "board", "card", "casino", "dice", "party", "push-your-luck", "tabletop",
+]);
+const SIMULATION_GENRES = new Set([
+  "automation", "falling-sand", "sandbox", "simulation",
+]);
+const HOME_EVERYDAY_TOPICS = new Set(["home-diy", "cooking", "garden", "crafts", "health", "travel"]);
+const DEV_TECH_TOPICS = new Set(["dev", "electronics", "networking", "security", "science"]);
+const NOTES_WORK_TOPICS = new Set(["productivity", "time", "education", "text"]);
+const MEDIA_REF_TOPICS = new Set(["media", "reference"]);
+
+function listingTopics(x) {
+  return Array.isArray(x?.topics) ? x.topics : [];
 }
-const isGame = x => !x.hidden && category(x)==="Games";
+function listingPrimaryGenre(x) {
+  if (typeof x?.primaryGenre === "string" && x.primaryGenre) return x.primaryGenre;
+  if (Array.isArray(x?.genres) && typeof x.genres[0] === "string") return x.genres[0];
+  return "";
+}
+function hasAnyTopic(x, set) {
+  return listingTopics(x).some(t => set.has(t));
+}
+function isLegacyGameFallback(x) {
+  return (
+    x?.category == null &&
+    x?.qualityTier !== "utility" &&
+    x?.playStyle !== "tool" &&
+    LEGACY_GAME_GENRES.has(listingPrimaryGenre(x))
+  );
+}
+function isRawGameListing(x, isRacing) {
+  if (!x || typeof x !== "object") return false;
+  if (x.namespace !== "id") return false;
+  if (x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset") return false;
+  if (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)) return false;
+  if (isRacing) return true;
+  if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id)) return true;
+  if (x.category === "game" || x.category === "simulation") return true;
+  return isLegacyGameFallback(x);
+}
+
+const CATEGORY_TREE = Object.freeze([
+  Object.freeze({
+    id: "community",
+    label: "Community",
+    group: "Community",
+    isGameGroup: false,
+    match: x => !x || x.namespace !== "id",
+  }),
+  Object.freeze({
+    id: "platforms",
+    label: "Platforms",
+    group: "Platforms",
+    isGameGroup: false,
+    match: x => x.kind === "platform",
+  }),
+  Object.freeze({
+    id: "cartridge-machines",
+    label: "Cartridge machines",
+    group: "Cartridge machines",
+    isGameGroup: false,
+    match: x => x.kind === "cartridge-machine",
+  }),
+  Object.freeze({
+    id: "examples-fixtures",
+    label: "Examples & Fixtures",
+    group: "Examples & Fixtures",
+    isGameGroup: false,
+    match: x => x.kind === "fixture-subset" || (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)),
+  }),
+  Object.freeze({
+    id: "arcade-action",
+    label: "Arcade & Action",
+    group: "Games",
+    isGameGroup: true,
+    match: (x, isRacing) => isRawGameListing(x, isRacing) && (isRacing || ARCADE_ACTION_GENRES.has(listingPrimaryGenre(x))),
+  }),
+  Object.freeze({
+    id: "puzzle-logic",
+    label: "Puzzle & Logic",
+    group: "Games",
+    isGameGroup: true,
+    match: (x, isRacing) => isRawGameListing(x, isRacing) && PUZZLE_LOGIC_GENRES.has(listingPrimaryGenre(x)),
+  }),
+  Object.freeze({
+    id: "tabletop-cards",
+    label: "Tabletop & Cards",
+    group: "Games",
+    isGameGroup: true,
+    match: (x, isRacing) => isRawGameListing(x, isRacing) && TABLETOP_CARD_GENRES.has(listingPrimaryGenre(x)),
+  }),
+  Object.freeze({
+    id: "simulations",
+    label: "Simulations & Sandboxes",
+    group: "Games",
+    isGameGroup: true,
+    match: (x, isRacing) => isRawGameListing(x, isRacing) && (
+      x.category === "simulation" ||
+      SIMULATION_GENRES.has(listingPrimaryGenre(x)) ||
+      (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
+    ),
+  }),
+  Object.freeze({
+    id: "strategy-roguelikes",
+    label: "Strategy & Roguelikes",
+    group: "Games",
+    isGameGroup: true,
+    match: (x, isRacing) => isRawGameListing(x, isRacing),
+  }),
+  Object.freeze({
+    id: "social",
+    label: "Social",
+    group: "Social",
+    isGameGroup: false,
+    match: x => x.category === "social" || (listingPrimaryGenre(x) === "social" && x.category !== "utility" && x.category !== "tool"),
+  }),
+  Object.freeze({
+    id: "viewers-media",
+    label: "Viewers & Media",
+    group: "Viewers",
+    isGameGroup: false,
+    match: x => (typeof x.id === "string" && x.id.endsWith("-viewer")) || listingTopics(x)[0] === "media",
+  }),
+  Object.freeze({
+    id: "finance",
+    label: "Finance & Money",
+    group: "Tools",
+    isGameGroup: false,
+    match: x => listingTopics(x)[0] === "finance",
+  }),
+  Object.freeze({
+    id: "home-everyday",
+    label: "Home, Cooking & Travel",
+    group: "Tools",
+    isGameGroup: false,
+    match: x => HOME_EVERYDAY_TOPICS.has(listingTopics(x)[0]),
+  }),
+  Object.freeze({
+    id: "dev-electronics",
+    label: "Dev & Electronics",
+    group: "Tools",
+    isGameGroup: false,
+    match: x => DEV_TECH_TOPICS.has(listingTopics(x)[0]) || listingPrimaryGenre(x) === "dev-tool",
+  }),
+  Object.freeze({
+    id: "notes-productivity",
+    label: "Notes & Productivity",
+    group: "Tools",
+    isGameGroup: false,
+    match: x => NOTES_WORK_TOPICS.has(listingTopics(x)[0]) || listingPrimaryGenre(x) === "productivity",
+  }),
+  Object.freeze({
+    id: "reference-tools",
+    label: "Reference & Utilities",
+    group: "Tools",
+    isGameGroup: false,
+    match: x => MEDIA_REF_TOPICS.has(listingTopics(x)[0]) || hasAnyTopic(x, HOME_EVERYDAY_TOPICS) || hasAnyTopic(x, DEV_TECH_TOPICS) || hasAnyTopic(x, NOTES_WORK_TOPICS),
+  }),
+  Object.freeze({
+    id: "tools",
+    label: "Tools",
+    group: "Tools",
+    isGameGroup: false,
+    match: () => true,
+  }),
+]);
+
+function categoryNode(x, isRacing = false) {
+  for (const node of CATEGORY_TREE) {
+    if (node.match(x, isRacing)) return node;
+  }
+  return CATEGORY_TREE[CATEGORY_TREE.length - 1];
+}
+
+const LEGACY_CATEGORY_SLUG_ALIASES = Object.freeze({
+  viewers: "Viewers & Media",
+  tools: "Tools",
+});
+
+function resolveDirectoryCategorySlug(rawSlug, availableOptions) {
+  const slug = typeof rawSlug === "string" ? rawSlug.trim().toLowerCase() : "";
+  if (!slug || !Array.isArray(availableOptions)) return "";
+  const direct = availableOptions.find(label => label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug);
+  if (direct) return direct;
+  if (Object.hasOwn(LEGACY_CATEGORY_SLUG_ALIASES, slug)) {
+    const aliased = LEGACY_CATEGORY_SLUG_ALIASES[slug];
+    if (availableOptions.includes(aliased)) return aliased;
+  }
+  return "";
+}
+// END_CATEGORY_TREE_HELPERS
+function category(x) {
+  return categoryNode(x, racing(x)).label;
+}
+function categoryGroup(x) {
+  return categoryNode(x, racing(x)).group;
+}
+function isGameCategory(x) {
+  return categoryNode(x, racing(x)).isGameGroup;
+}
+const isGame = x => !x.hidden && isGameCategory(x);
 const keywords = new Map([
   ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
@@ -638,6 +825,26 @@ function clearIncompatibleAppFilters(item) {
     if ($("#directory-genre")) $("#directory-genre").value = "";
     syncGenreUrl("");
   }
+  let taxonomyCleared = false;
+  if (typeof activeTopic === "string" && activeTopic && typeof matchesTopicFilter === "function" && !matchesTopicFilter(item, activeTopic)) {
+    activeTopic = "";
+    if ($("#directory-topic")) $("#directory-topic").value = "";
+    if ($("#list-topic")) $("#list-topic").value = "";
+    taxonomyCleared = true;
+  }
+  if (typeof activeTag === "string" && activeTag && typeof matchesTagFilter === "function" && !matchesTagFilter(item, activeTag)) {
+    activeTag = "";
+    if ($("#directory-tag")) $("#directory-tag").value = "";
+    if ($("#list-tag")) $("#list-tag").value = "";
+    taxonomyCleared = true;
+  }
+  if (typeof activeMechanic === "string" && activeMechanic && typeof matchesMechanicFilter === "function" && !matchesMechanicFilter(item, activeMechanic)) {
+    activeMechanic = "";
+    taxonomyCleared = true;
+  }
+  if (taxonomyCleared && typeof syncTaxonomyUrl === "function") {
+    syncTaxonomyUrl();
+  }
   if (activeMood && !matchesMood(item, activeMood)) {
     activeMood = "";
   }
@@ -770,7 +977,60 @@ function applyComboboxFilter(filter, inDirectory) {
     }
     return;
   }
-  // Tag or topic: integrate cleanly with M1 filter controls if present, otherwise filter via search box.
+  // Topic, tag, or mechanic: integrate directly with M1 filter controls when available.
+  if (filter.kind === "topic" && typeof parseTopicParam === "function") {
+    const clean = parseTopicParam("?topic=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeTopic = clean;
+      if ($("#directory-topic")) $("#directory-topic").value = activeTopic;
+      if ($("#list-topic")) $("#list-topic").value = activeTopic;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  if (filter.kind === "tag" && typeof parseTagParam === "function") {
+    const clean = parseTagParam("?tag=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeTag = clean;
+      if ($("#directory-tag")) $("#directory-tag").value = activeTag;
+      if ($("#list-tag")) $("#list-tag").value = activeTag;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  if (filter.kind === "mechanic" && typeof parseMechanicParam === "function") {
+    const clean = parseMechanicParam("?mechanic=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeMechanic = clean;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  // Fallback for other filter kinds or non-slug values: click matching DOM chip if present, else search box.
   let domChip = null;
   if (/^[a-z]+$/.test(filter.kind)) {
     const escaped =
@@ -828,20 +1088,31 @@ const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 let addressTimer;
 function directoryAddress() {
   const url = new URL(location.href);
-  for (const key of ["apps","category","q","mode","genre"]) url.searchParams.delete(key);
+  for (const key of ["apps","category","q","mode","genre","topic","tag","mechanic"]) url.searchParams.delete(key);
   if (directory.open) {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
     const rawGenre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
     const genre = parseGenreParam("?genre=" + encodeURIComponent(rawGenre || ""));
+    const rawTopic = $("#directory-topic") ? $("#directory-topic").value : activeTopic;
+    const topic = parseTopicParam("?topic=" + encodeURIComponent(rawTopic || ""));
+    const rawTag = $("#directory-tag") ? $("#directory-tag").value : activeTag;
+    const tag = parseTagParam("?tag=" + encodeURIComponent(rawTag || ""));
+    const mechanic = parseMechanicParam("?mechanic=" + encodeURIComponent(activeMechanic || ""));
     url.searchParams.set("apps","1");
     if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
     const mode = $("#directory-mode").value;
     if (mode) url.searchParams.set("mode",mode.slice(1));
     if (genre) url.searchParams.set("genre",genre);
-  } else if (activeGenre) {
-    url.searchParams.set("genre",activeGenre);
+    if (topic) url.searchParams.set("topic",topic);
+    if (tag) url.searchParams.set("tag",tag);
+    if (mechanic) url.searchParams.set("mechanic",mechanic);
+  } else {
+    if (activeGenre) url.searchParams.set("genre",activeGenre);
+    if (activeTopic) url.searchParams.set("topic",activeTopic);
+    if (activeTag) url.searchParams.set("tag",activeTag);
+    if (activeMechanic) url.searchParams.set("mechanic",activeMechanic);
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
 }
@@ -1320,18 +1591,188 @@ function genreDisplayLabel(slug) {
 // END_GENRE_FILTER_HELPERS
 
 export {
+  CATEGORY_TREE,
+  LEGACY_CATEGORY_SLUG_ALIASES,
+  categoryNode,
   collectGenreCounts,
   genreDisplayLabel,
   matchesGenreFilter,
   parseGenreParam,
+  resolveDirectoryCategorySlug,
 };
 
-function syncGenreUrl(slug) {
+// BEGIN_TAXONOMY_FILTER_HELPERS
+const TAXONOMY_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const TAXONOMY_PROTO_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+]);
+const TAXONOMY_DISPLAY_OVERRIDES = Object.freeze({
+  "ab-compare": "A/B compare",
+  "bbs-door": "BBS door",
+  "beat-em-up": "Beat 'em up",
+  "cidr": "CIDR",
+  "dev": "Developer",
+  "dev-tool": "Dev tool",
+  "home-diy": "Home & DIY",
+  "id-graph": "ID Graph",
+  "ipv4": "IPv4",
+  "ipv6": "IPv6",
+  "mmo": "MMO",
+  "mmorpg": "MMORPG",
+  "pvp": "PvP",
+  "rpg": "RPG",
+  "sha256-wall-commit": "SHA-256 wall commit",
+  "xp-gems": "XP gems",
+});
+
+function isValidTaxonomySlug(slug) {
+  return (
+    typeof slug === "string" &&
+    slug.length >= 1 &&
+    slug.length <= 32 &&
+    TAXONOMY_SLUG_RE.test(slug) &&
+    !TAXONOMY_PROTO_KEYS.has(slug)
+  );
+}
+
+function parseTaxonomyParam(search, paramName) {
+  if (typeof search !== "string" || !search) return "";
+  let params;
+  try {
+    params = new URLSearchParams(search.startsWith("?") ? search : "?" + search);
+  } catch {
+    return "";
+  }
+  const raw = params.get(paramName);
+  if (typeof raw !== "string") return "";
+  const slug = raw.trim().toLowerCase();
+  return isValidTaxonomySlug(slug) ? slug : "";
+}
+
+function parseTopicParam(search) {
+  return parseTaxonomyParam(search, "topic");
+}
+
+function parseTagParam(search) {
+  return parseTaxonomyParam(search, "tag");
+}
+
+function parseMechanicParam(search) {
+  return parseTaxonomyParam(search, "mechanic");
+}
+
+function collectListFacetCounts(items, field) {
+  if (!Array.isArray(items)) return [];
+  const counts = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== "object" || item.hidden) continue;
+    const rawList = item[field];
+    if (!Array.isArray(rawList)) continue;
+    const seen = new Set();
+    for (const raw of rawList) {
+      if (typeof raw !== "string") continue;
+      const slug = raw.trim();
+      if (!isValidTaxonomySlug(slug) || seen.has(slug)) continue;
+      seen.add(slug);
+      counts.set(slug, (counts.get(slug) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([slug, count]) => ({ slug, count }));
+}
+
+function collectTopicCounts(items) {
+  return collectListFacetCounts(items, "topics");
+}
+
+function collectTagCounts(items) {
+  return collectListFacetCounts(items, "tags");
+}
+
+function collectMechanicCounts(items) {
+  return collectListFacetCounts(items, "mechanics");
+}
+
+function matchesListFacetFilter(item, field, slug) {
+  if (slug === "" || slug === null || slug === undefined) return true;
+  if (typeof slug !== "string" || !isValidTaxonomySlug(slug)) return false;
+  if (!item || typeof item !== "object") return false;
+  const list = item[field];
+  return Array.isArray(list) && list.includes(slug);
+}
+
+function matchesTopicFilter(item, topicSlug) {
+  return matchesListFacetFilter(item, "topics", topicSlug);
+}
+
+function matchesTagFilter(item, tagSlug) {
+  return matchesListFacetFilter(item, "tags", tagSlug);
+}
+
+function matchesMechanicFilter(item, mechanicSlug) {
+  return matchesListFacetFilter(item, "mechanics", mechanicSlug);
+}
+
+function taxonomyDisplayLabel(slug) {
+  if (typeof slug !== "string") return "";
+  const clean = slug.trim().toLowerCase();
+  if (!isValidTaxonomySlug(clean)) return "";
+  if (Object.hasOwn(TAXONOMY_DISPLAY_OVERRIDES, clean)) return TAXONOMY_DISPLAY_OVERRIDES[clean];
+  return clean.charAt(0).toUpperCase() + clean.slice(1).replaceAll("-", " ");
+}
+// END_TAXONOMY_FILTER_HELPERS
+
+export {
+  collectMechanicCounts,
+  collectTagCounts,
+  collectTopicCounts,
+  isValidTaxonomySlug,
+  matchesMechanicFilter,
+  matchesTagFilter,
+  matchesTopicFilter,
+  parseMechanicParam,
+  parseTagParam,
+  parseTopicParam,
+  taxonomyDisplayLabel,
+};
+
+function syncTaxonomyUrl() {
   const url = new URL(location.href);
-  const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
-  if (clean) url.searchParams.set("genre", clean);
+  const cleanGenre = parseGenreParam("?genre=" + encodeURIComponent(activeGenre ?? ""));
+  const cleanTopic = parseTopicParam("?topic=" + encodeURIComponent(activeTopic ?? ""));
+  const cleanTag = parseTagParam("?tag=" + encodeURIComponent(activeTag ?? ""));
+  const cleanMechanic = parseMechanicParam("?mechanic=" + encodeURIComponent(activeMechanic ?? ""));
+  if (cleanGenre) url.searchParams.set("genre", cleanGenre);
   else url.searchParams.delete("genre");
+  if (cleanTopic) url.searchParams.set("topic", cleanTopic);
+  else url.searchParams.delete("topic");
+  if (cleanTag) url.searchParams.set("tag", cleanTag);
+  else url.searchParams.delete("tag");
+  if (cleanMechanic) url.searchParams.set("mechanic", cleanMechanic);
+  else url.searchParams.delete("mechanic");
   if (url.href !== location.href) history.replaceState(null, "", url);
+}
+
+function syncGenreUrl(slug) {
+  activeGenre = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
+  syncTaxonomyUrl();
+}
+
+function populateFacetSelect(select, allLabel, counts, selectedSlug, labelFn) {
+  if (!select) return;
+  const options = counts.map(({ slug, count }) => new Option(`${labelFn(slug)} (${count})`, slug));
+  if (selectedSlug && !counts.some(entry => entry.slug === selectedSlug)) {
+    options.push(new Option(`${labelFn(selectedSlug)} (0)`, selectedSlug));
+    options.sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  }
+  select.replaceChildren(new Option(allLabel, ""), ...options);
+  select.value = selectedSlug;
 }
 
 function populateDirectoryGenres(selectedGenre = activeGenre) {
@@ -1339,13 +1780,23 @@ function populateDirectoryGenres(selectedGenre = activeGenre) {
   if (!genreSelect) return;
   const cleanSelected = parseGenreParam("?genre=" + encodeURIComponent(selectedGenre || ""));
   const counts = collectGenreCounts(entries());
-  const options = counts.map(({ slug, count }) => new Option(`${genreDisplayLabel(slug)} (${count})`, slug));
-  if (cleanSelected && !counts.some(entry => entry.slug === cleanSelected)) {
-    options.push(new Option(`${genreDisplayLabel(cleanSelected)} (0)`, cleanSelected));
-    options.sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
-  }
-  genreSelect.replaceChildren(new Option("All genres", ""), ...options);
-  genreSelect.value = cleanSelected;
+  populateFacetSelect(genreSelect, "All genres", counts, cleanSelected, genreDisplayLabel);
+}
+
+function populateDirectoryTopics(selectedTopic = activeTopic) {
+  const topicSelect = $("#directory-topic");
+  const cleanSelected = parseTopicParam("?topic=" + encodeURIComponent(selectedTopic || ""));
+  const counts = collectTopicCounts(entries());
+  populateFacetSelect(topicSelect, "All topics", counts, cleanSelected, taxonomyDisplayLabel);
+  populateFacetSelect($("#list-topic"), "All topics", counts, cleanSelected, taxonomyDisplayLabel);
+}
+
+function populateDirectoryTags(selectedTag = activeTag) {
+  const tagSelect = $("#directory-tag");
+  const cleanSelected = parseTagParam("?tag=" + encodeURIComponent(selectedTag || ""));
+  const counts = collectTagCounts(entries());
+  populateFacetSelect(tagSelect, "All tags", counts, cleanSelected, taxonomyDisplayLabel);
+  populateFacetSelect($("#list-tag"), "All tags", counts, cleanSelected, taxonomyDisplayLabel);
 }
 
 function filterByGenre(slug) {
@@ -1354,6 +1805,30 @@ function filterByGenre(slug) {
   syncGenreUrl(clean);
   browse();
   openDirectory("", "", undefined, "", clean);
+}
+
+function filterByTopic(slug) {
+  const clean = parseTopicParam("?topic=" + encodeURIComponent(slug ?? ""));
+  activeTopic = activeTopic === clean ? "" : clean;
+  syncTaxonomyUrl();
+  browse();
+  if (activeTopic) openDirectory("", "", undefined, "", undefined, activeTopic);
+}
+
+function filterByTag(slug) {
+  const clean = parseTagParam("?tag=" + encodeURIComponent(slug ?? ""));
+  activeTag = activeTag === clean ? "" : clean;
+  syncTaxonomyUrl();
+  browse();
+  if (activeTag) openDirectory("", "", undefined, "", undefined, undefined, activeTag);
+}
+
+function filterByMechanic(slug) {
+  const clean = parseMechanicParam("?mechanic=" + encodeURIComponent(slug ?? ""));
+  activeMechanic = activeMechanic === clean ? "" : clean;
+  syncTaxonomyUrl();
+  browse();
+  if (activeMechanic) openDirectory("", "", undefined, "", undefined, undefined, undefined, activeMechanic);
 }
 
 function appendCardBadges(container, x, { includeVerified = false } = {}) {
@@ -1393,11 +1868,16 @@ function filteredDirectoryRows() {
   const query = $("#directory-search").value.trim();
   const group = $("#directory-category").value;
   const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
+  const topic = $("#directory-topic") ? $("#directory-topic").value : activeTopic;
+  const tag = $("#directory-tag") ? $("#directory-tag").value : activeTag;
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   const filtered = entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
-    matchesGenreFilter(x, genre));
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
+    matchesGenreFilter(x, genre) &&
+    matchesTopicFilter(x, topic) &&
+    matchesTagFilter(x, tag) &&
+    matchesMechanicFilter(x, activeMechanic));
   return rankCatalogQuery(
     filtered,
     query,
@@ -1405,14 +1885,48 @@ function filteredDirectoryRows() {
     listingOrder($("#catalog-sort")?.value, discoveryPicks().items),
   );
 }
+function renderDirectoryActiveFilters() {
+  let bar = $("#directory-active-filters");
+  if (!bar) {
+    const anchor = $("#directory .directory-filters");
+    if (!anchor) return;
+    bar = el("div", null, "active-filter-pills directory-active-filters");
+    bar.id = "directory-active-filters";
+    bar.setAttribute("aria-label", "Active directory filters");
+    bar.hidden = true;
+    anchor.after(bar);
+  }
+  const cleanMechanic = parseMechanicParam("?mechanic=" + encodeURIComponent(activeMechanic || ""));
+  if (!cleanMechanic) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  const label = taxonomyDisplayLabel(cleanMechanic);
+  const pill = button(`Mechanic: ${label} ×`, () => {
+    activeMechanic = "";
+    syncTaxonomyUrl();
+    renderDirectory();
+    browse();
+    directoryAddress();
+  }, "directory-clear-mechanic", "active-filter-pill");
+  pill.dataset.mechanic = cleanMechanic;
+  pill.setAttribute("aria-label", `Clear mechanic filter: ${label}`);
+  bar.hidden = false;
+  bar.replaceChildren(pill);
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
   const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
-  $("#game-gallery").hidden=group!=="Games";
+  const topic = $("#directory-topic") ? $("#directory-topic").value : activeTopic;
+  const tag = $("#directory-tag") ? $("#directory-tag").value : activeTag;
+  const isGamesGroup = group === "Games" || CATEGORY_TREE.some(n => n.isGameGroup && n.label === group);
+  $("#game-gallery").hidden=!isGamesGroup;
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   const mode = $("#directory-mode").value;
-  $("#directory-reset").disabled = !group && !genre && !query && !mode;
+  renderDirectoryActiveFilters();
+  $("#directory-reset").disabled = !group && !genre && !topic && !tag && !activeMechanic && !query && !mode;
   const rows = filteredDirectoryRows();
   if ($("#directory-random")) $("#directory-random").disabled = rows.length === 0;
   const list = $("#directory-list");
@@ -1425,7 +1939,7 @@ function renderDirectory() {
     const row = button("",async ()=>{
       if (direct) directoryState = {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        genre:activeGenre, scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, topic:activeTopic, tag:activeTag, mechanic:activeMechanic, scroll:list.scrollTop, selected:x.id
       };
       directory.close();
       publisher = "";
@@ -1446,7 +1960,7 @@ function renderDirectory() {
     label.append(info);
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
-    if (direct && ((isGame(x) && group === "Games") || mode)) {
+    if (direct && ((isGame(x) && isGamesGroup) || mode)) {
       const info = el("a","Preview","directory-preview");
       info.setAttribute("aria-label","Preview "+x.title);
       info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
@@ -1473,7 +1987,7 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "", state, mode = "", genre = undefined) {
+function openDirectory(slug = "", query = "", state, mode = "", genre = undefined, topic = undefined, tag = undefined, mechanic = undefined) {
   if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
@@ -1482,7 +1996,14 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   select.replaceChildren(new Option("All modes",""),...modeFilters
     .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
   if ([...select.options].some(option=>option.value===before)) select.value = before;
-  const options = [...new Set(entries().map(category))].sort();
+  const populated = new Set(entries().map(category));
+  const options = CATEGORY_TREE.map(n => n.label).filter(label => populated.has(label));
+  if (!options.includes("Tools") && entries().some(x => categoryGroup(x) === "Tools")) {
+    const firstToolIdx = options.findIndex(label => CATEGORY_TREE.some(n => n.label === label && n.group === "Tools"));
+    if (firstToolIdx >= 0) options.splice(firstToolIdx, 0, "Tools");
+    else options.push("Tools");
+  }
+  if (entries().some(isGameCategory)) options.unshift("Games");
   if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
@@ -1490,11 +2011,22 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   $("#directory-category").replaceChildren(new Option("All categories",""),
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
-  $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  $("#directory-category").value = state && count && slug === "copies" ? "copies" : resolveDirectoryCategorySlug(slug, options);
   activeGenre = state
     ? parseGenreParam("?genre=" + encodeURIComponent(state.genre ?? activeGenre ?? ""))
     : (genre !== undefined ? parseGenreParam("?genre=" + encodeURIComponent(genre || "")) : activeGenre);
+  activeTopic = state
+    ? parseTopicParam("?topic=" + encodeURIComponent(state.topic ?? activeTopic ?? ""))
+    : (topic !== undefined ? parseTopicParam("?topic=" + encodeURIComponent(topic || "")) : activeTopic);
+  activeTag = state
+    ? parseTagParam("?tag=" + encodeURIComponent(state.tag ?? activeTag ?? ""))
+    : (tag !== undefined ? parseTagParam("?tag=" + encodeURIComponent(tag || "")) : activeTag);
+  activeMechanic = state
+    ? parseMechanicParam("?mechanic=" + encodeURIComponent(state.mechanic ?? activeMechanic ?? ""))
+    : (mechanic !== undefined ? parseMechanicParam("?mechanic=" + encodeURIComponent(mechanic || "")) : activeMechanic);
   populateDirectoryGenres(activeGenre);
+  populateDirectoryTopics(activeTopic);
+  populateDirectoryTags(activeTag);
   renderDirectory();
   if (!directory.open) directory.showModal();
   if (state) {
@@ -1535,7 +2067,13 @@ $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
   activeGenre = "";
+  activeTopic = "";
+  activeTag = "";
+  activeMechanic = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
+  if ($("#directory-topic")) $("#directory-topic").value = "";
+  if ($("#directory-tag")) $("#directory-tag").value = "";
+  syncTaxonomyUrl();
   renderDirectory();
   browse();
   $("#directory-search").focus();
@@ -1590,15 +2128,36 @@ if ($("#directory-genre")) {
     browse();
   };
 }
+if ($("#directory-topic")) {
+  $("#directory-topic").onchange = () => {
+    activeTopic = parseTopicParam("?topic=" + encodeURIComponent($("#directory-topic").value));
+    syncTaxonomyUrl();
+    renderDirectory();
+    browse();
+  };
+}
+if ($("#directory-tag")) {
+  $("#directory-tag").onchange = () => {
+    activeTag = parseTagParam("?tag=" + encodeURIComponent($("#directory-tag").value));
+    syncTaxonomyUrl();
+    renderDirectory();
+    browse();
+  };
+}
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
   activeGenre = "";
+  activeTopic = "";
+  activeTag = "";
+  activeMechanic = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
+  if ($("#directory-topic")) $("#directory-topic").value = "";
+  if ($("#directory-tag")) $("#directory-tag").value = "";
   $("#search").value = $("#platform").value = "";
-  syncGenreUrl("");
+  syncTaxonomyUrl();
   browse();
   const target = $(publisher ? "#clear-publisher" : "#search");
   target.focus({preventScroll:true});
@@ -1768,10 +2327,27 @@ function setupHome() {
   const summary=el("summary","Filters");
   filters.append(summary,sort,$("#platform"));
   tools.append(filters);
-  filters.addEventListener("toggle",()=>summary.textContent=filters.open?"Done":"Filters"+($("#platform").value || activeMood || sort.value!=="recommended"?" •":""));
+  filters.addEventListener("toggle",updateStoreFiltersSummary);
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
+}
+
+function updateStoreFiltersSummary() {
+  const filters = $(".store-filters");
+  const summary = filters?.querySelector("summary");
+  if (!filters || !summary) return;
+  const sortVal = $("#catalog-sort")?.value;
+  const hasFilter = Boolean(
+    $("#platform")?.value ||
+    activeMood ||
+    activeGenre ||
+    activeTopic ||
+    activeTag ||
+    activeMechanic ||
+    (sortVal && sortVal !== "recommended")
+  );
+  summary.textContent = filters.open ? "Done" : "Filters" + (hasFilter ? " •" : "");
 }
 
 function jumpToListing(id) {
@@ -1780,9 +2356,14 @@ function jumpToListing(id) {
   tab = "all";
   activeMood = "";
   activeGenre = "";
+  activeTopic = "";
+  activeTag = "";
+  activeMechanic = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
+  if ($("#directory-topic")) $("#directory-topic").value = "";
+  if ($("#directory-tag")) $("#directory-tag").value = "";
   $("#search").value = $("#platform").value = "";
-  syncGenreUrl("");
+  syncTaxonomyUrl();
   browse(id);
   $("#detail").scrollIntoView({block:"start"});
 }
@@ -1808,6 +2389,40 @@ function ensureDiscoveryChrome() {
     installFilterArrowNav(strip, "button[data-mood]");
     const filters=$(".store-filters");
     if(filters)filters.append(strip);else tools.after(strip);
+  }
+  const moodStrip = $("#mood-chips");
+  if (moodStrip && !$("#taxonomy-bar")) {
+    const bar = el("div", null, "taxonomy-bar");
+    bar.id = "taxonomy-bar";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", "Filter catalog by topic or tag");
+    const topicSelect = el("select");
+    topicSelect.id = "list-topic";
+    topicSelect.setAttribute("aria-label", "Filter list by topic");
+    topicSelect.onchange = () => {
+      activeTopic = parseTopicParam("?topic=" + encodeURIComponent(topicSelect.value));
+      if ($("#directory-topic")) $("#directory-topic").value = activeTopic;
+      syncTaxonomyUrl();
+      browse();
+    };
+    const tagSelect = el("select");
+    tagSelect.id = "list-tag";
+    tagSelect.setAttribute("aria-label", "Filter list by tag");
+    tagSelect.onchange = () => {
+      activeTag = parseTagParam("?tag=" + encodeURIComponent(tagSelect.value));
+      if ($("#directory-tag")) $("#directory-tag").value = activeTag;
+      syncTaxonomyUrl();
+      browse();
+    };
+    const pills = el("div", null, "active-filter-pills");
+    pills.id = "active-taxonomy-pills";
+    pills.hidden = true;
+    bar.append(topicSelect, tagSelect);
+    moodStrip.after(bar);
+    // Keep active taxonomy pills outside collapsed <details class="store-filters">
+    // in public-store mode so visitors always see and can clear active filters.
+    if ($(".store-filters")) tools.after(pills);
+    else bar.append(pills);
   }
   const layout = $(".layout");
   if (layout && !$("#daily-challenge")) {
@@ -1856,15 +2471,38 @@ async function playPick(item) {
   if (!openConversation(item)) jumpToListing(item.id);
 }
 
+function renderActiveTaxonomyPills() {
+  const pills = $("#active-taxonomy-pills");
+  if (!pills) return;
+  const active = [];
+  if (activeGenre) active.push(["Genre", genreDisplayLabel(activeGenre), () => { activeGenre = ""; if ($("#directory-genre")) $("#directory-genre").value = ""; syncTaxonomyUrl(); browse(); }]);
+  if (activeTopic) active.push(["Topic", taxonomyDisplayLabel(activeTopic), () => { activeTopic = ""; if ($("#directory-topic")) $("#directory-topic").value = ""; syncTaxonomyUrl(); browse(); }]);
+  if (activeTag) active.push(["Tag", taxonomyDisplayLabel(activeTag), () => { activeTag = ""; if ($("#directory-tag")) $("#directory-tag").value = ""; syncTaxonomyUrl(); browse(); }]);
+  if (activeMechanic) active.push(["Mechanic", taxonomyDisplayLabel(activeMechanic), () => { activeMechanic = ""; syncTaxonomyUrl(); browse(); }]);
+  pills.hidden = active.length === 0;
+  pills.replaceChildren(
+    ...active.map(([kind, label, clear]) => {
+      const pill = button(`${kind}: ${label} ×`, clear, "", "active-filter-pill");
+      pill.setAttribute("aria-label", `Clear ${kind.toLowerCase()} filter: ${label}`);
+      return pill;
+    }),
+  );
+}
+
 function renderDiscoveryChrome(picks) {
   ensureDiscoveryChrome();
+  populateDirectoryTopics(activeTopic);
+  populateDirectoryTags(activeTag);
+  renderActiveTaxonomyPills();
+  updateStoreFiltersSummary();
   syncPressedStates(
     document.querySelectorAll("#mood-chips button[data-mood]"),
     b => activeMood === b.dataset.mood,
   );
   const dailyEl = $("#daily-challenge");
+  const hasActiveFilter = Boolean(publisher || activeMood || activeGenre || activeTopic || activeTag || activeMechanic || $("#platform").value || $("#search").value.trim());
   if (dailyEl) {
-    const challenge = tab==="all" && !publisher && !activeMood && !activeGenre && !$("#platform").value && !$("#search").value.trim()
+    const challenge = tab==="all" && !hasActiveFilter
       ? dailyFeaturedChallenge(data.listings.filter(touchGame)) : null;
     if (!challenge) {
       dailyEl.hidden = true;
@@ -1890,7 +2528,7 @@ function renderDiscoveryChrome(picks) {
       dailyEl.replaceChildren(meta, links);
     }
   }
-  const discover = tab==="all" && !publisher && !activeMood && !activeGenre && !$("#platform").value && !$("#search").value.trim();
+  const discover = tab==="all" && !hasActiveFilter;
   const shelfEl=$("#because-shelf"), races=$("#racing-shelf");
   if (shelfEl) fillShelf(shelfEl,picks.source ? "For you · After "+picks.source.title : "Recommended for you",discover?picks.items:[]);
   if (races) {
@@ -2185,7 +2823,10 @@ function browse(prefer = app.snapshot()) {
        (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matchesMood(x, activeMood) &&
-    matchesGenreFilter(x, activeGenre)
+    matchesGenreFilter(x, activeGenre) &&
+    matchesTopicFilter(x, activeTopic) &&
+    matchesTagFilter(x, activeTag) &&
+    matchesMechanicFilter(x, activeMechanic)
   );
   visible = rankCatalogQuery(candidates, query, "header", listingOrder(sort, picks.items));
   send("clear");
@@ -2203,7 +2844,7 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) b.classList.add("featured-card");
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
-    const label = el("span");
+    const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       x.kind === "platform" ? "Browser platform" :
       x.kind === "cartridge-machine" ? "Cartridge machine" :
@@ -2214,6 +2855,8 @@ function browse(prefer = app.snapshot()) {
     label.append(titleRow);
     appendCardBadges(label, x, { includeVerified: true });
     label.append(subtitle);
+    const statSummary = cardStatsSummary(x);
+    if (statSummary) label.append(el("small", statSummary, "card-stats"));
     b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -2265,7 +2908,72 @@ function facts(rows,cls="facts") {
   }
   return dl;
 }
-const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x.active],["Peak active",x.peak],["Peak in one shard",x.shardPeak]];
+// BEGIN_STATS_HELPERS
+const STATS_FOOTNOTE = "Unique users count signed-in accounts. Total opens include guests. Hours played are server-timed from active sessions (90-second lease window). Public replays count consented finished runs.";
+function cleanStatCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n);
+}
+function cleanPlayHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 10) / 10;
+}
+function formatStatCount(value) {
+  return cleanStatCount(value).toLocaleString("en-US");
+}
+function formatPlayHours(hours) {
+  const rounded = cleanPlayHours(hours);
+  return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
+}
+const statRows = x => [
+  ["Unique users", formatStatCount(x?.users)],
+  ["Total opens", formatStatCount(x?.opens)],
+  ["Hours played", formatPlayHours(x?.playHours)],
+  ["Public replays", formatStatCount(x?.replays)],
+  ["Active now", formatStatCount(x?.active)],
+  ["Peak active", formatStatCount(x?.peak)],
+  ["Peak in one shard", formatStatCount(x?.shardPeak)],
+  ["Downloads", formatStatCount(x?.downloads)],
+];
+function cardStatsSummary(x) {
+  if (!x) return "";
+  const parts = [];
+  const active = cleanStatCount(x.active);
+  const opens = cleanStatCount(x.opens);
+  const users = cleanStatCount(x.users);
+  const playHours = cleanPlayHours(x.playHours);
+  const replays = cleanStatCount(x.replays);
+  if (active > 0) parts.push(formatStatCount(active) + " live");
+  if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
+  else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
+  if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
+  if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
+  return parts.slice(0, 3).join(" · ");
+}
+function syncCardStats(cardBtn, x, createEl) {
+  if (!cardBtn) return;
+  const summary = cardStatsSummary(x);
+  let statNode = cardBtn.querySelector(".card-stats");
+  if (summary) {
+    if (!statNode) {
+      const make = createEl ?? el;
+      statNode = make("small", summary, "card-stats");
+      const label =
+        cardBtn.querySelector(".card-label") ??
+        [...(cardBtn.children ?? [])].find(
+          node => node.tagName === "SPAN" && !node.classList?.contains("star"),
+        );
+      label?.append(statNode);
+    } else {
+      statNode.textContent = summary;
+    }
+  } else {
+    statNode?.remove();
+  }
+}
+// END_STATS_HELPERS
 const otherHosts = {
   "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
@@ -2386,13 +3094,18 @@ function show() {
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
-    if ($("#search").value || $("#platform").value || activeMood || activeGenre) {
+    if ($("#search").value || $("#platform").value || activeMood || activeGenre || activeTopic || activeTag || activeMechanic) {
       root.append(button("Clear filters",()=>{
         activeMood = "";
         activeGenre = "";
+        activeTopic = "";
+        activeTag = "";
+        activeMechanic = "";
         if ($("#directory-genre")) $("#directory-genre").value = "";
+        if ($("#directory-topic")) $("#directory-topic").value = "";
+        if ($("#directory-tag")) $("#directory-tag").value = "";
         $("#search").value = $("#platform").value = "";
-        syncGenreUrl("");
+        syncTaxonomyUrl();
         browse();
         $("#search").focus();
       },"clear-filters"));
@@ -2403,6 +3116,9 @@ function show() {
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
   if (activeGenre) url.searchParams.set("genre",activeGenre);
+  if (activeTopic) url.searchParams.set("topic",activeTopic);
+  if (activeTag) url.searchParams.set("tag",activeTag);
+  if (activeMechanic) url.searchParams.set("mechanic",activeMechanic);
   if (community) url.searchParams.set("community","1");
   if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
@@ -2434,7 +3150,10 @@ function show() {
   }
   body.append(el("p",x.description,"desc"));
   const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
-  if (displayGenres.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+  const displayTopics = [...new Set((x.topics ?? []).filter(t => isValidTaxonomySlug(t)))];
+  const displayTags = [...new Set((x.tags ?? []).filter(t => isValidTaxonomySlug(t)))];
+  const displayMechanics = [...new Set((x.mechanics ?? []).filter(m => isValidTaxonomySlug(m)))];
+  if (displayGenres.length || displayTopics.length || displayTags.length || displayMechanics.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
     if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
     if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
@@ -2449,7 +3168,27 @@ function show() {
       chip.setAttribute("aria-pressed", String(activeGenre === g));
       chips.append(chip);
     }
-    for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
+    for (const t of displayTopics) {
+      const chip = button(taxonomyDisplayLabel(t), () => filterByTopic(t), "", "meta-chip topic-chip");
+      chip.dataset.topic = t;
+      chip.setAttribute("aria-label", "Filter by topic: " + taxonomyDisplayLabel(t));
+      chip.setAttribute("aria-pressed", String(activeTopic === t));
+      chips.append(chip);
+    }
+    for (const m of displayMechanics) {
+      const chip = button(taxonomyDisplayLabel(m), () => filterByMechanic(m), "", "meta-chip mechanic-chip");
+      chip.dataset.mechanic = m;
+      chip.setAttribute("aria-label", "Filter by mechanic: " + taxonomyDisplayLabel(m));
+      chip.setAttribute("aria-pressed", String(activeMechanic === m));
+      chips.append(chip);
+    }
+    for (const t of displayTags) {
+      const chip = button("#" + t, () => filterByTag(t), "", "meta-chip tag-chip");
+      chip.dataset.tag = t;
+      chip.setAttribute("aria-label", "Filter by tag: " + taxonomyDisplayLabel(t));
+      chip.setAttribute("aria-pressed", String(activeTag === t));
+      chips.append(chip);
+    }
     body.append(chips);
   }
   const specs = el("details",null,"specs");
@@ -2518,6 +3257,10 @@ function show() {
     }
   }
   body.append(actions);
+  const usageStrip = el("section", null, "usage-stats");
+  usageStrip.setAttribute("aria-label", "Usage statistics");
+  usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
+  body.append(usageStrip);
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -2607,7 +3350,7 @@ function show() {
   }
   if (!x.hidden && !named) body.append(launchGuide(x));
   body.append(social);
-  info.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  info.append(names);
   info.append(el("h2","Compatibility"));
   const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
   if (declared.length) {
@@ -2682,7 +3425,11 @@ async function refresh(id = app.snapshot()) {
   data = latest;
   libraryState();
   platformOptions();
-  if (directory.open) populateDirectoryGenres(activeGenre);
+  if (directory.open) {
+    populateDirectoryGenres(activeGenre);
+    populateDirectoryTopics(activeTopic);
+    populateDirectoryTags(activeTag);
+  }
   browse(id);
 }
 async function curate(command) {
@@ -2817,6 +3564,7 @@ async function launch(x,shard) {
   $("#player").showModal();
   if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
+  else api({op:"open",id:x.id}).catch(()=>{});
 }
 function leave(hidden = false) {
   if (!playerActive) return;
@@ -2830,6 +3578,9 @@ function leave(hidden = false) {
     tab = previous.tab;
     publisher = previous.publisher;
     activeGenre = previous.genre || "";
+    activeTopic = previous.topic || "";
+    activeTag = previous.tag || "";
+    activeMechanic = previous.mechanic || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -2867,7 +3618,13 @@ async function start() {
   const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   const initialGenre = parseGenreParam(location.search);
+  const initialTopic = parseTopicParam(location.search);
+  const initialTag = parseTagParam(location.search);
+  const initialMechanic = parseMechanicParam(location.search);
   activeGenre = initialGenre;
+  activeTopic = initialTopic;
+  activeTag = initialTag;
+  activeMechanic = initialMechanic;
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   if (accounts && data.actor.guest && !hasOverride(params)) {
     const provider=await import("./device-id.mjs");
@@ -3116,8 +3873,8 @@ async function start() {
     if (data.actor.guest) accountDialog();
     else if (document.body.hasAttribute("data-people")) inspectPerson(data.actor.id,data.actor.id);
     else manageIDs(data.actor.id);
-  } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
-    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
+  } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre || initialTopic || initialTag || initialMechanic))) {
+    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre,initialTopic,initialTag,initialMechanic);
   }
   if (incomingID.startsWith("#collection=")) {
     try {
@@ -3161,8 +3918,10 @@ async function start() {
       if (!x) return;
       const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
-        for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
+        const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
+        syncCardStats(cardBtn, x);
       }
     },
     onError(error) {

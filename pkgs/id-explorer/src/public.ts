@@ -712,7 +712,11 @@ export class PublicLaunchpad {
     } else {
       actor = await this.accounts.actor(request);
     }
-    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
+      graph: this.env.GRAPH,
+      waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
+      admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
+    });
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
   }
@@ -1194,6 +1198,17 @@ export default {
             );
           }
           headers.set("authorization", auth);
+        }
+        if (url.pathname === "/try/store/api" && request.method === "POST") {
+          const minute = Math.floor(Date.now() / 60000);
+          const key = new TextEncoder().encode(
+            minute + ":store:" + (request.headers.get("cf-connecting-ip") || "anonymous"),
+          );
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+          headers.set(
+            "x-catalog-bucket",
+            Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
+          );
         }
         if (url.pathname === savePath) {
           const command = request.headers.get("x-id-save");
