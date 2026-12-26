@@ -10,6 +10,7 @@
 RFC 9732 defines how overlay VPNs (L2VPN RFC 4664, EVPN RFC 7432, L3VPN RFC 4364, pseudowires RFC 3985) integrate with underlay **Network Resource Partitions (NRPs)** (defined in RFC 9543) to deliver **Enhanced VPNs** with explicit Service Level Objectives (SLOs: guaranteed max packet loss, max latency, bounded jitter) and Service Level Expectations (SLEs: traffic isolation and controlled-load limited interaction per RFC 2211).
 
 ### Layered Model and Scalable Aggregation (Sections 3-4)
+
 1. **Physical Network Infrastructure**: Partitions link and node buffer/queuing/scheduling resources into virtual links and virtual nodes.
 2. **NRP Layer**: Associates a subset of partitioned underlay resources with a dedicated or shared logical topology.
 3. **Enhanced VPN Overlay Layer**: Maps one or **many** enhanced VPN services onto a shared NRP. Aggregating services with matching SLA profiles onto common NRPs prevents 1:1 per-service state explosion in the network core.
@@ -17,13 +18,13 @@ RFC 9732 defines how overlay VPNs (L2VPN RFC 4664, EVPN RFC 7432, L3VPN RFC 4364
 
 ## 2. I902: Candidate Data, Control, and Management Plane Technologies
 
-| Plane / Layer | Candidate Technologies & Trade-Offs (Section 5) |
-| :--- | :--- |
-| **L2 Resource Partitioning** | **FlexE** (fixed-bandwidth hard link channels, no cross-channel sharing), **Dedicated Queues** (overcomes Diffserv's 8-class MPLS TC limit), and **IEEE TSN** (time-slot scheduling; carried over L3 via DetNet). |
+| Plane / Layer                     | Candidate Technologies & Trade-Offs (Section 5)                                                                                                                                                                                                                   |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **L2 Resource Partitioning**      | **FlexE** (fixed-bandwidth hard link channels, no cross-channel sharing), **Dedicated Queues** (overcomes Diffserv's 8-class MPLS TC limit), and **IEEE TSN** (time-slot scheduling; carried over L3 via DetNet).                                                 |
 | **L3 Encapsulation & Forwarding** | **DetNet** (RFC 8655 / RFC 8939 / RFC 8964 for bounded latency and packet replication/elimination), **MPLS-TE** (RFC 3209, high core state), **Segment Routing** (SR-MPLS RFC 8660 / SRv6 RFC 8986 with resource-aware SIDs), or dedicated IPv6 NRP Resource IDs. |
-| **Non-Packet Underlay** | Optical transport provides native physical isolation and deterministic jitter, best amortized across grouped enhanced VPNs sharing an NRP. |
-| **Control Plane** | Hybrid model: IGP/BGP-LS (RFC 9552) for topology/resource collection, PCE (RFC 4655) for path computation, and SR Policy (RFC 9256) or RSVP-TE for path binding. |
-| **Management & Service Models** | Customer-facing L3SM (RFC 8299), L2SM (RFC 8466), ACTN VN (RFC 9731); operator-facing L3NM (RFC 9182), L2NM (RFC 9291), SAPs (RFC 9408), PM (RFC 9375), plus RFC 9543 Network Slice and NRP YANG models. |
+| **Non-Packet Underlay**           | Optical transport provides native physical isolation and deterministic jitter, best amortized across grouped enhanced VPNs sharing an NRP.                                                                                                                        |
+| **Control Plane**                 | Hybrid model: IGP/BGP-LS (RFC 9552) for topology/resource collection, PCE (RFC 4655) for path computation, and SR Policy (RFC 9256) or RSVP-TE for path binding.                                                                                                  |
+| **Management & Service Models**   | Customer-facing L3SM (RFC 8299), L2SM (RFC 8466), ACTN VN (RFC 9731); operator-facing L3NM (RFC 9182), L2NM (RFC 9291), SAPs (RFC 9408), PM (RFC 9375), plus RFC 9543 Network Slice and NRP YANG models.                                                          |
 
 ## 3. I903: Network Slice Realization, Scalability, Resiliency, and Security
 

@@ -14,7 +14,7 @@ Declared in `app.toml` (`id = "lemming-rescue"`, `name = "Lemming Rescue"`, `ver
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lemming-rescue-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
-- **Inline tests:** `game/Game.roc` includes 21 inline `expect` tests.
+- **Inline tests:** `game/Game.roc` includes 36 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 ```sh

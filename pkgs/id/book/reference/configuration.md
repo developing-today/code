@@ -14,9 +14,9 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 ## Environment variables: the complete table
 
-122 named variables are read across the tree: **53 production/build**, **46 bench**, **23 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. Hosted-Worker bindings, one dynamic credential scheme, and six variables the process _writes_ follow the tables; none of those are counted in the 122.
+124 named variables are read across the tree: **55 production/build**, **46 bench**, **23 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. Hosted-Worker bindings, one dynamic credential scheme, and eight variables the process _writes_ follow the tables; none of those are counted in the 124.
 
-### Production and build variables (53)
+### Production and build variables (55)
 
 | #   | Name                                  | Read site                                                                                                          | Default behaviour when unset                                                                                                                                                                                                                                                                                      |
 | --- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,6 +73,8 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 | 51  | `ID_TELNET_ALLOW_ENCRYPTED_OVERLAY`   | clap env for `--telnet-allow-encrypted-overlay`, `crates/id-cli/src/cli/mod.rs`                                    | `false`. Opts in to non-loopback plaintext Telnet binds/peers when running inside an encrypted overlay tunnel (`#13929 Q4`).                                                                                                                                                                                      |
 | 52  | `ID_TELNET_LINE_MODE`                 | clap env for `--telnet-line-mode`, `crates/id-cli/src/cli/mod.rs`                                                  | `false`. Runs the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes).                                                                                                                                                                                                                    |
 | 53  | `ID_TELNET_APP`                       | clap env for `--telnet-app`, `crates/id-cli/src/cli/mod.rs`                                                        | Unset: no fixed initial `roc-telnet` app ID selected for newly connected Telnet sessions.                                                                                                                                                                                                                         |
+| 54  | `ID_ATLAS_URL`                        | clap env for `id atlas --url`, `crates/id-cli/src/cli/atlas.rs`                                                    | Defaults to `https://atlas-search.developing-today.workers.dev` (`DEFAULT_ATLAS_URL`, #31062); `http://` is accepted only on localhost or 127.0.0.1.                                                                                                                                                             |
+| 55  | `ID_ATLAS_TOKEN`                      | clap env for `id atlas --token`, `crates/id-cli/src/cli/atlas.rs`                                                  | Unset: no bearer gate token supplied unless `--token` is passed (`atlas.search-worker-gate-token`, #31062).                                                                                                                                                                                                       |
 
 Notes on the logging set: an unrecognised `ID_LOG_FORMAT` or `ID_LOG_TZ` value, or a log file that cannot be opened, warns on stderr and logging continues without that piece. Blank flag and environment values count as unset in log-level resolution.
 
@@ -130,7 +132,7 @@ One reader names no fixed variable. The `EnvCredentialResolver` in `src/foreign_
 
 ### Variables the process writes
 
-Six variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
+Eight variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
 
 | Name              | Content                                      |
 | ----------------- | -------------------------------------------- |
@@ -148,7 +150,14 @@ A granted app run (the `/v1/runs` surface in [The web UI: pages and HTTP API](we
 | `ID_RUN_CAPABILITIES` | The capabilities granted to the run, comma-separated in manifest order (required first, then the optional ones the client requested). |
 | `ID_RUN_CLIENT_KIND`  | The announced client kind of the run.                                                                                                 |
 
-These two constructions — the mail child's environment and the run spawner's — are the production env-write paths in the tree.
+The `id-atlas-notes` launcher (`crates/id-core/src/bin/id-atlas-notes.rs`) sets two more when spawning the Atlas Notes app:
+
+| Name                      | Content                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `ID_ATLAS_NOTES_CONTRACT` | Path to the running `id-atlas-notes` executable (`std::env::current_exe()`).                |
+| `ID_ATLAS_NOTES_ACCESS`   | Path to the sibling `id-atlas-notes-access` helper executable, when present beside it.      |
+
+These three constructions — the mail child's environment, the run spawner's, and the `id-atlas-notes` launcher's — are the production env-write paths in the tree.
 
 ## The `id-config` v1 document
 

@@ -1,14 +1,17 @@
-# Uxn / Varvara platform declaration (Epic #31813, issue #31697).
+# Uxn / Varvara cartridge machine declaration (Epic #31813, issue #31697;
+# classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room runtime implementing the public Uxn CPU (32 opcodes with
 # short/return/keep modes) and a bounded, default-deny subset of Varvara
 # devices: System (no expansion port), Screen, muted Audio0..3 metadata,
 # Controller, and Mouse. Console, File0/1, Datetime, and reserved device
-# pages (including networking) are default-denied.
+# pages (including networking) are default-denied. Not an ID/Roc app
+# execution platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "uxn"
 display_name = "Uxn / Varvara virtual computer"
 version = 1
@@ -16,6 +19,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "Uxn / Varvara"
+tier = "clean-room-subset"
+guest_format = "Uxn bytecode ROM (.rom)"
+scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "stack-vm"

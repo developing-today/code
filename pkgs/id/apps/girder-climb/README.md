@@ -68,6 +68,14 @@ hammer active (the `DANGER:` line warns when it is close).
 - **Records**: Emits `stage`, `loop`, `lives`, `score`, `best_score`, `bonus`, `rivets_left`, `hammer_ticks`, `paused`, `phase`, `grade`, `audio_cues` (per-transition SFX events: `jump`, `pickup`, `powerup`, `hit`, `explosion`, `boss`, `levelup`, `hurt`, `combo`, `score`), `mml`, `music` (`{ theme: "arcade", boss, intensity, mml }`), compact `scene` JSON summary, and `app_result`.
 - **Determinism & Persistence**: All coordinates use exact signed 64-bit integers (`I64`, zero floats) with `id-rng` xorshift64 transitions and strictly validated JSON `snapshot`/`restore`. Restore rejects states the game never deals: more than 3 lives, bonus above the loop cap, invented/duplicate pickup points, off-stage hammers, and hazards the stage never spawns (springs only Stage 3, tubs only Stage 2, barrels Stages 1/4, sparks Stages 1/2/4). Legacy snapshots (which only contain dealt items) still restore unchanged; `grade` is computed, never stored.
 
+## Manifest & Wants Contract (`app.toml`)
+
+- **App:** `id = "girder-climb"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/girder-climb"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/girder-climb-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `time.tick:<ms>` starting at `260` ms and stepping down by `(loop - 1) * 30 + (stage - 1) * 10` to a `120` ms floor; otherwise it emits `{}`.
+
 ## Verification
 
 ```bash

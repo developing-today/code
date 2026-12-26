@@ -3567,9 +3567,15 @@ const GENRE_KEYWORDS = [
   [/sim|sandbox|factory|colony|ant|fish|wildfire|epidemic|traffic|boid|pipe|elevator|bridge|domino/i, "sim-sandbox"],
 ];
 
+function safeString(v) {
+  if (typeof v === "string") return v;
+  if (v == null || typeof v === "symbol") return "";
+  try { return String(v); } catch { return ""; }
+}
+
 function flattenRows(rows) {
   if (!Array.isArray(rows) || !rows.length) return "";
-  return rows.map(r => (Array.isArray(r) ? r.join("") : String(r ?? ""))).join("\n");
+  return rows.map(r => (Array.isArray(r) ? r.map(safeString).join("") : safeString(r))).join("\n");
 }
 
 /**
@@ -3593,7 +3599,7 @@ export function resolveCliGameType(id, rows, meta) {
   if (meta && typeof meta === "object") {
     const genreTokens = [
       typeof meta.primaryGenre === "string" ? meta.primaryGenre : "",
-      ...(Array.isArray(meta.genres) ? meta.genres : []),
+      ...(Array.isArray(meta.genres) ? meta.genres.filter(g => typeof g === "string") : []),
       typeof meta.family === "string" ? meta.family : "",
     ].join(" ");
     if (genreTokens.trim()) {
@@ -3695,7 +3701,7 @@ function applyThemeToPalette(palette, theme) {
  * Returns `null` for blank space, preserved puzzle digits, or unmapped tokens.
  */
 export function resolveCliSprite(gameType, token, options = {}) {
-  if (token == null) return null;
+  if (typeof token !== "string" && typeof token !== "number") return null;
   const raw = String(token);
   if (!raw || raw === " " || raw === "·") return null;
   const key = raw.length === 1 ? raw : raw.trim();
@@ -3705,12 +3711,13 @@ export function resolveCliSprite(gameType, token, options = {}) {
     return null;
   }
 
+  const normId = typeof options?.id === "string" ? options.id.trim().toLowerCase() : "";
+
   // Open floor dots stay clean unless a game gives '.' explicit sprite meaning.
   const dotHasSprite = gameType === "sokoban" || gameType === "submarine-sonar" ||
-    gameType === "lander" || options?.id === "epidemic-grid";
+    gameType === "lander" || normId === "epidemic-grid";
   if (key === "." && !dotHasSprite) return null;
 
-  const normId = typeof options?.id === "string" ? options.id.trim().toLowerCase() : "";
   let spriteName = null;
 
   if (normId && Object.hasOwn(GAME_ID_OVERRIDES, normId) && Object.hasOwn(GAME_ID_OVERRIDES[normId], key)) {
@@ -3761,6 +3768,9 @@ export function drawPixelSprite(ctx, sprite, x, y, w, h, options = {}) {
     return false;
   }
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return false;
+  }
+  if (!Number.isFinite(x + w) || !Number.isFinite(y + h)) {
     return false;
   }
 

@@ -1,37 +1,71 @@
 # Roc Reversi world
 
-A two-player Reversi world program for `id`, sharing the platform in
-`../../examples/roc-world`. The board is eight rows of eight, opening with two
-X and two O pieces crossed in the centre, and X moves first. Players send a
-cell as two digits, row then column (`23` is row 2, column 3), or click it: a
-click-classified primary pointer `release` on cell (`x`, `y`) of the board
-(rows 0-7 of the view) plays that cell. A move must close at least one line of
-the opponent's pieces, which all flip; a cell that flips nothing is ignored.
-A player with no legal move is passed over, and when neither side can move the
-game ends and whoever holds more pieces wins, or it is a draw.
+A two-player (or solo vs CPU) Reversi world program for `id`, sharing the
+platform in `../../examples/roc-world`. The board is eight rows of eight,
+opening with two X and two O pieces crossed in the centre, and X moves first.
+Players send a cell as two digits, row then column (`23` is row 2, column 3),
+or click it: a click-classified primary pointer `release` on cell (`x`, `y`) of
+the board (rows 0-7 of the view) plays that cell. A move must close at least
+one line of the opponent's pieces, which all flip; a cell that flips nothing is
+ignored. A player with no legal move is passed over, and when neither side can
+move the game ends and whoever holds more pieces wins, or it is a draw.
 
 It is the starter library's Reversi witness for turn-taking over shared state
 (#21553): one move can change pieces anywhere along eight lines, and the turn
 is not simply the move count's parity, because a player with no move is
 skipped. Every peer has to apply the same flip and pass rules to agree.
 
-Records are published as JSON: `{"board": "...", "turn": "O", "plays": 8,
-"winner": ""}` with an `app_result` block, so `id world records` and
-`id world mirror` show the board and can replicate it peer-to-peer. A snapshot
-is the side to move (`X`, `O`, or `-` once the game is over) followed by the
-64-cell board. One that play could not leave (an empty centre cell, a side to
-move with no legal move, or a finished game that still has moves) restores a
-new game.
+## Controls & CPU Mode
+
+Legal moves render as `*` on the board, and the view displays a `hint=<rc>`
+suggestion (the `hint` command is a no-op). Commands accepted by `update`
+(`game/Game.roc`):
+
+- `<row><col>` (two digits `00`–`77`) or pointer click on rows 0–7: play cell.
+- `solo` / `cpu`: enable CPU mode (`O` played by CPU; if it is already `O`'s
+  turn, CPU replies immediately). Round 1 uses a greedy corner/mobility
+  heuristic (`best_move`); round 2+ uses minimax search (`search_value`) at
+  depth `min(round, 3)`.
+- `versus` / `2p`: switch back to two-player hotseat mode.
+- `next`: after a game finishes, start a fresh board keeping mode and win
+  totals while advancing `round`.
+- `reset` / `RESET`: restart the board keeping mode and win totals (also
+  advances `round` if the game has already finished).
+
+## Records, Wants & Snapshots
+
+`wants` returns `"{}"` (no host capabilities requested, matching `purity = "pure"`
+and `permissions = []` in `app.toml`).
+
+Records are published as JSON with keys `choices` (array of legal cell indices
+for touch hosts), `board`, `turn`, `plays`, `winner`, `cpu`, `round`, `score`
+(`X` piece count), and an `app_result` block (`app_id: "reversi"`,
+`result_kind: "match"`, `players: ["X", "O"]`, `outcome`, `summary`), so
+`id world records` and `id world mirror` show the board and can replicate it
+peer-to-peer.
+
+`snapshot` emits a 69-character string: the side to move (`X`, `O`, or `-` once
+the game is over), the 64-cell board, `c`/`h` for CPU vs two-player mode, and
+three single-digit fields (`round % 10`, `wins_x % 10`, `wins_o % 10`).
+`restore` accepts 69-character snapshots (with `round` digit `1`–`9` and
+`wins_x`/`wins_o` digits `0`–`9`), as well as backward-compatible 66-character
+(`turn` + board + `c`/`h`) and legacy 65-character (`turn` + board) snapshots.
+Any snapshot that play could not leave (unknown cells, an empty centre cell, a
+side to move with no legal move, a finished game that still has moves, or an
+invalid suffix) restores a new game (`init(0)`).
 
 ## Platforms, build, and test
 
 `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/reversi-web.wasm"`,
-`route = "/reversi"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 47 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (53 total).
+`route = "/reversi"`, `purity = "pure"`, `permissions = []`). `game/Game.roc`
+contains 47 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (53
+total).
 
 ```sh
-# Unit tests (game/Game.roc via game/main.roc)
+# Unit tests (47 expects in game/Game.roc + 6 expects in stdio/main.roc)
 roc test game/main.roc
+roc test stdio/main.roc
 
 # roc-world module (program/reversi.wasm)
 bash program/build.sh
@@ -53,5 +87,3 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/rever
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 3233  (plays row 2, column 3)
 ```
-
-Lane RQ: legal moves show as `*` with a `hint=` suggestion; `solo`/`cpu` makes the computer play O (corner/mobility-aware), `versus` returns to two players, `next` after a result starts again keeping the mode. Snapshots append `c`/`h` for the mode; old 65-char snapshots still restore.

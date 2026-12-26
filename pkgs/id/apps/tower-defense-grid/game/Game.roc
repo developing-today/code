@@ -29,6 +29,7 @@ Model : {
     spawned : U64, foes : List(Foe), beat : U64, kills : U64, running : Bool,
     dist : List(U64), phase : Str, notice : Str, path : Str,
     paused : Bool, show_help : Bool, hints : U64, hint_cell : U64,
+    debt : U64, penalty : U64,
 }
 
 Game := {}.{
@@ -73,6 +74,24 @@ start_gold = 30
 
 tower_cost : U64
 tower_cost = 10
+
+## Hint and mid-run-reset debt: each paid hint and each abandonment of a
+## started run adds 5 debt. Debt is subtracted from the score and, up to
+## `penalty_cap`, from the starting gold of the next attempt, and it
+## survives reset, quit, next, level changes, and snapshot restore, so
+## hint-then-reset is not a free oracle. The caps keep a fresh attempt
+## playable (at least 10 starting gold) and bound forged snapshots.
+debt_cap : U64
+debt_cap = 90
+
+penalty_cap : U64
+penalty_cap = 20
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, amount| if debt + amount > debt_cap { debt_cap } else { debt + amount }
+
+penalty_for : U64 -> U64
+penalty_for = |debt| if debt > penalty_cap { penalty_cap } else { debt }
 
 far : U64
 far = 999
@@ -173,6 +192,7 @@ start_at = |seed, difficulty, campaign| {
         dist: field(rocks), phase: "in_progress",
         notice: "Build towers (X) beside the route (:), then F sends wave 1.${rematch}", path: "",
         paused: Bool.False, show_help: Bool.False, hints: 0, hint_cell: far,
+        debt: 0, penalty: 0,
     }
 }
 
@@ -225,7 +245,8 @@ tower_slot = |m, c| List.fold(RocList.indices(List.len(m.towers)), missing, |fou
 points : Model -> U64
 points = |m| {
     bonus = if m.phase == "won" { 20 * m.lives + m.gold } else { 0 }
-    10 * m.kills + bonus
+    earned = 10 * m.kills + bonus
+    if m.debt >= earned { 0 } else { earned - m.debt }
 }
 
 ## Walkers in the current wave, rematch campaign included.
@@ -325,7 +346,7 @@ tick = |m| {
     volley = List.fold(m.towers, { foes: entered, gold: m.gold, kills: m.kills }, |acc, t| shoot(acc, t, beat, m.dist))
     moved = { ..m, beat, foes: volley.foes, gold: volley.gold, kills: volley.kills, spawned, lives, path: "${m.path}." }
     if lives == 0 {
-        { ..moved, phase: "lost", notice: "LOSE: the walkers broke through on wave ${m.wave.to_str()}. Grade F (${points(moved).to_str()} pts). Next rematches harder; Reset retries this field." }
+        { ..moved, phase: "lost", notice: "LOSE: the walkers broke through on wave ${m.wave.to_str()}. Grade F (${points(moved).to_str()} pts). Next eases the pressure; Reset retries this field." }
     } else if spawned == foes_in_wave(m) and List.is_empty(volley.foes) {
         pay = 5 + m.wave
         cleared = { ..moved, gold: moved.gold + pay, running: Bool.False }
@@ -429,7 +450,7 @@ best_upgrade = |m|
 place_name : U64 -> Str
 place_name = |c| "column ${(c % columns + 1).to_str()}, row ${(c / columns + 1).to_str()}"
 
-## A paid hint (5 gold, on the tape as `h` so replays charge the same)
+## A paid hint (5 gold and 5 debt, on the tape as `h` so replays charge the same)
 ## moves the cursor to the suggested square. Re-asking about the square
 ## already shown is free and adds nothing to the tape; a hint with no
 ## affordable build or upgrade to point at is also free.
@@ -444,15 +465,15 @@ hint = |m| {
         if m.hint_cell == upgrade_pick and m.cursor == upgrade_pick {
             { ..m, notice: "Hint already showing: raise this level ${t.level.to_str()} tower for ${upgrade_cost(t.level).to_str()} gold. No charge." }
         } else {
-            { ..m, cursor: upgrade_pick, hint_cell: upgrade_pick, hints: m.hints + 1, gold: m.gold - hint_cost, path: "${m.path}h",
-                notice: "Hint (-5 gold): raise the level ${t.level.to_str()} tower at ${place_name(upgrade_pick)} for ${upgrade_cost(t.level).to_str()} gold (X)." }
+            { ..m, cursor: upgrade_pick, hint_cell: upgrade_pick, hints: m.hints + 1, debt: add_debt(m.debt, hint_cost), gold: m.gold - hint_cost, path: "${m.path}h",
+                notice: "Hint (-5 gold, +5 debt): raise the level ${t.level.to_str()} tower at ${place_name(upgrade_pick)} for ${upgrade_cost(t.level).to_str()} gold (X)." }
         }
     } else if can_build {
         if m.hint_cell == build_pick.cell and m.cursor == build_pick.cell {
             { ..m, notice: "Hint already showing: build here, covering ${build_pick.cover.to_str()} route square(s). No charge." }
         } else {
-            { ..m, cursor: build_pick.cell, hint_cell: build_pick.cell, hints: m.hints + 1, gold: m.gold - hint_cost, path: "${m.path}h",
-                notice: "Hint (-5 gold): build at ${place_name(build_pick.cell)}, covering ${build_pick.cover.to_str()} route square(s) no tower covers yet (X)." }
+            { ..m, cursor: build_pick.cell, hint_cell: build_pick.cell, hints: m.hints + 1, debt: add_debt(m.debt, hint_cost), gold: m.gold - hint_cost, path: "${m.path}h",
+                notice: "Hint (-5 gold, +5 debt): build at ${place_name(build_pick.cell)}, covering ${build_pick.cover.to_str()} route square(s) no tower covers yet (X)." }
         }
     } else if m.gold < hint_cost + tower_cost {
         { ..m, notice: "A hint costs 5 gold plus 10 to build (or an upgrade on top); you have ${m.gold.to_str()} gold. No charge." }
@@ -461,24 +482,71 @@ hint = |m| {
     }
 }
 
-## Next after a finished run: a new field, same chosen difficulty, one
-## rematch campaign harder; at the campaign cap the difficulty rises,
-## and at the very cap the field is simply redealt at maximum pressure.
+## Carry debt into a fresh attempt: the score debt stays whole and the
+## starting gold is docked by the capped penalty. With no debt this is
+## the identity, so fresh and legacy attempts are unchanged.
+carry_debt : Model, U64 -> Model
+carry_debt = |fresh, debt| {
+    penalty = penalty_for(debt)
+    if debt == 0 {
+        fresh
+    } else {
+        # The notice stays the fresh attempt's own (the view's DEBT
+        # line carries the explanation), so a snapshot of the new
+        # attempt restores to exactly this model.
+        { ..fresh, debt, penalty, gold: start_gold - penalty }
+    }
+}
+
+## Reset retries the same field, but abandoning a started run adds 5
+## debt (a fresh or finished field resets free beyond existing debt),
+## so replaying a memorised field after hints or a failed defence is
+## priced instead of free.
+restart : Model -> Model
+restart = |m| {
+    charge = if m.phase == "in_progress" and m.path != "" { 5 } else { 0 }
+    carry_debt(start_at(m.seed, m.difficulty, m.campaign), add_debt(m.debt, charge))
+}
+
+## Quit is a forfeit: the run is lost at grade F, debt included. The
+## `q` goes on the tape so a snapshot of the forfeit replays as one.
+forfeit : Model -> Model
+forfeit = |m| {
+    lost = { ..m, phase: "lost", running: Bool.False, paused: Bool.False, path: "${m.path}q" }
+    { ..lost, notice: "LOSE: forfeited on wave ${m.wave.to_str()}. Grade F (${points(lost).to_str()} pts). Next eases the pressure; Reset retries this field." }
+}
+
+## Next after a finished run deals a new field: a win escalates one
+## rematch campaign harder (at the campaign cap the difficulty rises,
+## and at the very cap the field is redealt at maximum pressure),
+## while a loss eases one step (campaign down first, then difficulty,
+## floored at Easy campaign 0). Debt carries either way.
 next_game : Model -> Model
 next_game = |m|
-    if m.campaign < 2 {
-        start_at(m.seed + 1, m.difficulty, m.campaign + 1)
-    } else if m.difficulty < 3 {
-        { ..start_at(m.seed + 1, m.difficulty + 1, m.campaign),
-            notice: "Rematch at maximum campaign: difficulty rises to ${level_name(start_at(m.seed + 1, m.difficulty + 1, m.campaign))}. Build towers (X), then F sends wave 1." }
+    if m.phase == "won" {
+        if m.campaign < 2 {
+            carry_debt(start_at(m.seed + 1, m.difficulty, m.campaign + 1), m.debt)
+        } else if m.difficulty < 3 {
+            carry_debt({ ..start_at(m.seed + 1, m.difficulty + 1, m.campaign),
+                notice: "Rematch at maximum campaign: difficulty rises to ${level_name(start_at(m.seed + 1, m.difficulty + 1, m.campaign))}. Build towers (X), then F sends wave 1." }, m.debt)
+        } else {
+            carry_debt({ ..start_at(m.seed + 1, m.difficulty, m.campaign),
+                notice: "Maximum pressure already: a fresh Hard rematch field. Build towers (X), then F sends wave 1." }, m.debt)
+        }
+    } else if m.campaign > 0 {
+        carry_debt({ ..start_at(m.seed + 1, m.difficulty, m.campaign - 1),
+            notice: "Loss eases the pressure: rematch campaign drops to ${(m.campaign - 1).to_str()} on a new field. Build towers (X), then F sends wave 1." }, m.debt)
+    } else if m.difficulty > 1 {
+        carry_debt({ ..start_at(m.seed + 1, m.difficulty - 1, m.campaign),
+            notice: "Loss eases the pressure: difficulty drops to ${level_name(start_at(m.seed + 1, m.difficulty - 1, m.campaign))} on a new field. Build towers (X), then F sends wave 1." }, m.debt)
     } else {
-        { ..start_at(m.seed + 1, m.difficulty, m.campaign),
-            notice: "Maximum pressure already: a fresh Hard rematch field. Build towers (X), then F sends wave 1." }
+        carry_debt({ ..start_at(m.seed + 1, m.difficulty, m.campaign),
+            notice: "Already at the easiest pressure: a fresh Easy field. Build towers (X), then F sends wave 1." }, m.debt)
     }
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "LOSE: out of moves. Grade F (${points(m).to_str()} pts). Next rematches harder; Reset retries this field." } } else { m }
+capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "LOSE: out of moves. Grade F (${points(m).to_str()} pts). Next eases the pressure; Reset retries this field." } } else { m }
 
 ## Typed, tapped, and bracketed commands are the same command: trim,
 ## lowercase, and strip one pair of brackets, so `Build`, `[Build]`, and
@@ -498,9 +566,25 @@ normalize = |raw| {
     }
 }
 
-## Invalid input explains itself in the notice and consumes no beat,
-## gold, or tape slot; the notice is transient, so a snapshot taken
-## after a typo restores the same field with the previous notice.
+known_command : Str -> Bool
+known_command = |key|
+    RocCap.is_beat(key)
+        or key == "reset" or key == "restart" or key == "retry"
+        or key == "help" or key == "?"
+        or key == "next" or key == "rematch"
+        or key == "quit" or key == "forfeit" or key == "q"
+        or key == "pause" or key == "resume" or key == "p"
+        or key == "v" or key == "level" or key == "difficulty"
+        or key == "w" or key == "up" or key == "a" or key == "left"
+        or key == "s" or key == "down" or key == "d" or key == "right"
+        or key == "x" or key == "build" or key == "upgrade"
+        or key == "z" or key == "sell"
+        or key == "f" or key == "wave" or key == "send" or key == "launch"
+        or key == "h" or key == "hint"
+
+## Junk input is a loud ERROR and changes nothing but the transient
+## notice: no beat, gold, debt, or tape slot is consumed, so the
+## snapshot after a typo is byte-identical to the one before it.
 ## Stale capability beats (JSON) are the one silent case: the host only
 ## sends them while a wave runs, so one arriving paused or finished is
 ## protocol noise, not a typed command.
@@ -510,14 +594,23 @@ update = |m, _pid, raw|
         if m.running and m.phase == "in_progress" and !m.paused { capped(tick(m)) } else { m }
     } else {
         key = normalize(raw)
-        if key == "reset" or key == "restart" or key == "retry" { start_at(m.seed, m.difficulty, m.campaign) }
+        if !known_command(key) {
+            if key == "" { { ..m, notice: "ERROR: no command given. Try Build, Wave, Hint, or Help." } }
+            else if Str.count_utf8_bytes(key) > 24 { { ..m, notice: "ERROR: unknown command. Try Build, Wave, Hint, or Help." } }
+            else { { ..m, notice: "ERROR: unknown command '${key}'. Try Build, Wave, Hint, or Help." } }
+        }
+        else if key == "reset" or key == "restart" or key == "retry" { restart(m) }
         else if key == "help" or key == "?" { { ..m, show_help: !m.show_help } }
+        else if key == "quit" or key == "forfeit" or key == "q" {
+            if m.phase == "in_progress" { forfeit(m) }
+            else { { ..m, notice: "This run is over (${m.phase}). Next deals a new field (harder after a win, easier after a loss); Reset retries this field." } }
+        }
         else if key == "next" or key == "rematch" {
             if m.phase != "in_progress" { next_game(m) }
             else { { ..m, notice: "Next unlocks when this run ends; Reset restarts this field now." } }
         }
         else if m.phase != "in_progress" {
-            { ..m, notice: "This run is over (${m.phase}). Next rematches harder; Reset retries this field." }
+            { ..m, notice: "This run is over (${m.phase}). Next deals a new field (harder after a win, easier after a loss); Reset retries this field." }
         }
         else if key == "pause" {
             if m.paused { { ..m, notice: "Already paused. Resume to keep playing." } } else { { ..m, paused: Bool.True } }
@@ -534,7 +627,7 @@ update = |m, _pid, raw|
             else { { ..m, notice: "No wave is running; Wave (F) sends the next one." } }
         }
         else if key == "v" or key == "level" or key == "difficulty" {
-            if m.path == "" { start_at(m.seed, 1 + m.difficulty % 3, m.campaign) }
+            if m.path == "" { carry_debt(start_at(m.seed, 1 + m.difficulty % 3, m.campaign), m.debt) }
             else { { ..m, notice: "Level can only change before play begins; Reset, then Level." } }
         }
         else if key == "w" or key == "up" { capped(steer({ ..m, show_help: Bool.False }, "w")) }
@@ -545,9 +638,9 @@ update = |m, _pid, raw|
         else if key == "z" or key == "sell" { capped(sell({ ..m, show_help: Bool.False, path: "${m.path}z" })) }
         else if key == "f" or key == "wave" or key == "send" or key == "launch" { capped(launch({ ..m, show_help: Bool.False })) }
         else if key == "h" or key == "hint" { capped(hint({ ..m, show_help: Bool.False })) }
-        else if key == "" { { ..m, notice: "No command given. Try Build, Wave, Hint, or Help." } }
-        else if Str.count_utf8_bytes(key) > 24 { { ..m, notice: "Unknown command. Try Build, Wave, Hint, or Help." } }
-        else { { ..m, notice: "Unknown command '${key}'. Try Build, Wave, Hint, or Help." } }
+        else if key == "" { { ..m, notice: "ERROR: no command given. Try Build, Wave, Hint, or Help." } }
+        else if Str.count_utf8_bytes(key) > 24 { { ..m, notice: "ERROR: unknown command. Try Build, Wave, Hint, or Help." } }
+        else { { ..m, notice: "ERROR: unknown command '${key}'. Try Build, Wave, Hint, or Help." } }
     }
 
 wants : Model -> Str
@@ -587,23 +680,66 @@ under_cursor = |m| {
     else { "open ground, X builds for 10 gold" }
 }
 
+## Would X actually build or raise here right now? The Buttons row
+## only offers Build when it would, mirroring `build`'s refusals.
+build_available : Model -> Bool
+build_available = |m| {
+    slot = tower_slot(m, m.cursor)
+    if slot != missing {
+        t = List.get(m.towers, slot) ?? { cell: m.cursor, level: 3 }
+        t.level < 3 and m.gold >= upgrade_cost(t.level)
+    } else if m.cursor == entry_cell or m.cursor == exit_cell or List.any(m.rocks, |r| r == m.cursor)
+        or m.gold < tower_cost or List.any(m.foes, |f| f.cell == m.cursor) {
+        Bool.False
+    } else {
+        dist = field(List.append(blockers(m), m.cursor))
+        distance(dist, entry_cell) != far and !List.any(m.foes, |f| distance(dist, f.cell) == far)
+    }
+}
+
+## Would H charge for a fresh suggestion right now? Mirrors `hint`:
+## an unaffordable, useless, or already-showing hint is not offered.
+hint_available : Model -> Bool
+hint_available = |m| {
+    build_pick = best_build(m)
+    upgrade_pick = best_upgrade(m)
+    can_build = build_pick.cell != far and m.gold >= hint_cost + tower_cost
+    suggest_upgrade = upgrade_pick != far and (!can_build or m.gold >= 25)
+    if suggest_upgrade {
+        if m.hint_cell == upgrade_pick and m.cursor == upgrade_pick { Bool.False } else { Bool.True }
+    } else if can_build {
+        if m.hint_cell == build_pick.cell and m.cursor == build_pick.cell { Bool.False } else { Bool.True }
+    } else {
+        Bool.False
+    }
+}
+
 view : Model -> Str
 view = |m| {
     paused_note = if m.paused { "  PAUSED" } else { "" }
     campaign_note = if m.campaign == 0 { "" } else { "  Rematch ${m.campaign.to_str()}" }
     head = "TOWER DEFENSE  ${level_name(m)}${campaign_note}  ${points(m).to_str()} pts${paused_note}\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
     goal = "GOAL: hold all 6 waves (each wave is larger and tougher); a walker through the right gate costs a life, and 0 lives loses."
-    status = if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { m.notice }
+    debt_note = if m.debt == 0 { "" } else { "  DEBT: ${m.debt.to_str()} pts carried into the next attempt" }
+    score_line = "SCORE: ${points(m).to_str()} pts  GRADE: ${grade(m)}${debt_note}"
+    status = if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Quit] quit  [Help] ?" } else { m.notice }
     near_exit = List.any(m.foes, |f| distance(m.dist, f.cell) <= 2)
     danger_reason = if m.lives <= 2 { "only ${m.lives.to_str()} lives left" } else { "a walker is about to break through" }
     danger = if m.phase == "in_progress" and (m.lives <= 2 or near_exit) { "\nDANGER: ${danger_reason}!" } else { "" }
-    help_line = if m.show_help { "\nHelp: WASD/arrows move cursor, X build/upgrade, Z sell, F send wave, H hint (5 gold), V level before play, P pause, ? help, reset restarts, next rematches harder after the run. Commands are case-insensitive; [Build] works too." } else { "" }
+    help_line = if m.show_help { "\nHelp: WASD/arrows move cursor, X build/upgrade, Z sell, F send wave, H hint (5 gold + 5 debt), V level before play, P pause, Q quit (forfeit), ? help, reset retries this field (+5 debt mid-run), next deals a new field after the run (harder after a win, easier after a loss). Commands are case-insensitive; [Build] works too." } else { "" }
+    up_b = if m.cursor >= columns { "[Up] " } else { "" }
+    left_b = if m.cursor % columns > 0 { "[Left] " } else { "" }
+    down_b = if m.cursor < cells - columns { "[Down] " } else { "" }
+    right_b = if m.cursor % columns < columns - 1 { "[Right] " } else { "" }
+    build_b = if build_available(m) { "[Build] " } else { "" }
+    sell_b = if tower_slot(m, m.cursor) != missing { "[Sell] " } else { "" }
+    wave_b = if m.running { "[Tick] " } else { "[Wave] " }
+    level_b = if m.path == "" and !m.running { "[Level] " } else { "" }
+    hint_b = if hint_available(m) { "[Hint] " } else { "" }
     buttons = if m.phase != "in_progress" { "Buttons: [Next] [Reset] [Help]" }
-        else if m.paused { "Buttons: [Resume] [Reset] [Help]" }
-        else if m.running { "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Tick] [Hint] [Pause] [Help] [Reset]" }
-        else if m.path == "" { "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Wave] [Level] [Hint] [Pause] [Help] [Reset]" }
-        else { "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Wave] [Hint] [Pause] [Help] [Reset]" }
-    "${head}\n${goal}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${status}${danger}${help_line}\n${buttons}"
+        else if m.paused { "Buttons: [Resume] [Reset] [Quit] [Help]" }
+        else { "Buttons: ${up_b}${left_b}${down_b}${right_b}${build_b}${sell_b}${wave_b}${level_b}${hint_b}[Pause] [Quit] [Help] [Reset]" }
+    "${head}\n${goal}\n${score_line}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${status}${danger}${help_line}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -612,7 +748,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "tower-defense-grid", title: "Tower Defense", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "wave", value: m.wave }, { name: "lives", value: m.lives }, { name: "kills", value: m.kills }, { name: "gold", value: m.gold }, { name: "towers", value: List.len(m.towers) }, { name: "beats", value: m.beat }, { name: "campaign", value: m.campaign }, { name: "hints", value: m.hints }],
+    fields: [{ name: "wave", value: m.wave }, { name: "lives", value: m.lives }, { name: "kills", value: m.kills }, { name: "gold", value: m.gold }, { name: "towers", value: List.len(m.towers) }, { name: "beats", value: m.beat }, { name: "campaign", value: m.campaign }, { name: "hints", value: m.hints }, { name: "debt", value: m.debt }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -627,20 +763,81 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rocks, towers, walkers and score.
-# TD2 preserves paused state without altering path.
+# TD2 preserves paused state without altering path. Debt rides in an
+# additive `~<debt>.<penalty>` suffix, present only when either is
+# nonzero, so fresh snapshots and legacy TD1/TD2 saves are unchanged.
 snapshot : Model -> Str
-snapshot = |m| Tape.write(if m.paused { "TD2" } else { "TD1" }, m.seed, level_code(m), m.path)
+snapshot = |m| {
+    base = Tape.write(if m.paused { "TD2" } else { "TD1" }, m.seed, level_code(m), m.path)
+    if m.debt == 0 and m.penalty == 0 { base } else { "${base}~${m.debt.to_str()}.${m.penalty.to_str()}" }
+}
 
-restore : Str -> Model
-restore = |text|
+restore_base : Str -> Model
+restore_base = |text|
     if Str.starts_with(text, "TD2") {
         match Tape.replay(text, "TD2", { seeds: seed_count, levels: 9, budget: max_path }, start, tape_key, |m| Tape.write("TD2", m.seed, level_code(m), m.path)) {
             Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
             Err(_) => init(0)
         }
     } else {
-        Tape.replay(text, "TD1", { seeds: seed_count, levels: 9, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+        Tape.replay(text, "TD1", { seeds: seed_count, levels: 9, budget: max_path }, start, tape_key, |m| Tape.write("TD1", m.seed, level_code(m), m.path)) ?? init(0)
     }
+
+DebtSuffix : { debt : U64, penalty : U64, ok : Bool }
+
+## Parse `<debt>.<penalty>` digits, clamping debt to `debt_cap` and
+## penalty to `penalty_cap`; anything else is not ok. Accumulation
+## stops past three digits so a forged suffix cannot overflow.
+parse_debt_suffix : Str -> DebtSuffix
+parse_debt_suffix = |text| {
+    parsed : { debt : U64, penalty : U64, dot : Bool, digits : U64, penalty_digits : U64, ok : Bool }
+    parsed = List.fold(Str.to_utf8(text), { debt: 0, penalty: 0, dot: Bool.False, digits: 0, penalty_digits: 0, ok: Bool.True }, |acc, b|
+        if b == 46 {
+            if acc.dot or acc.digits == 0 { { ..acc, ok: Bool.False } } else { { ..acc, dot: Bool.True } }
+        } else if b >= 48 and b <= 57 {
+            if acc.dot {
+                if acc.penalty > 100 { { ..acc, ok: Bool.False } } else { { ..acc, penalty: acc.penalty * 10 + (b - 48).to_u64(), penalty_digits: acc.penalty_digits + 1 } }
+            } else if acc.debt > 100 {
+                { ..acc, ok: Bool.False }
+            } else {
+                { ..acc, debt: acc.debt * 10 + (b - 48).to_u64(), digits: acc.digits + 1 }
+            }
+        } else {
+            { ..acc, ok: Bool.False }
+        })
+    {
+        debt: if parsed.debt > debt_cap { debt_cap } else { parsed.debt },
+        penalty: penalty_for(parsed.penalty),
+        ok: parsed.ok and parsed.dot and parsed.digits > 0 and parsed.penalty_digits > 0,
+    }
+}
+
+## A suffixed snapshot restores its base tape first (tampered bases
+## fall back to `init(0)`), then applies the clamped debt: the debt
+## can never drop below what the tape's own hints accrued, and the
+## penalty only ever docks gold, so forging the suffix cannot gain
+## gold, score, or a cleaner record than the tape itself earns.
+restore : Str -> Model
+restore = |text| {
+    bytes = Str.to_utf8(text)
+    tilde = List.fold(RocList.indices(List.len(bytes)), missing, |found, i| if found == missing and (List.get(bytes, i) ?? 0) == 126 { i } else { found })
+    if tilde == missing {
+        restore_base(text)
+    } else {
+        base = Str.from_utf8(List.sublist(bytes, { start: 0, len: tilde })) ?? ""
+        suffix = Str.from_utf8(List.sublist(bytes, { start: tilde + 1, len: List.len(bytes) - tilde - 1 })) ?? ""
+        parsed = parse_debt_suffix(suffix)
+        m = restore_base(base)
+        base_snapshot = Tape.write(if m.paused { "TD2" } else { "TD1" }, m.seed, level_code(m), m.path)
+        if !parsed.ok or base_snapshot != base {
+            init(0)
+        } else {
+            debt = if parsed.debt > m.debt { parsed.debt } else { m.debt }
+            gold = if parsed.penalty >= m.gold { 0 } else { m.gold - parsed.penalty }
+            { ..m, debt, penalty: parsed.penalty, gold }
+        }
+    }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -685,7 +882,7 @@ expect {
     harder.difficulty == 3 and harder.lives == 5 and health(3, 2) == 6 and health(1, 2) == 3 and pace(1) == 3 and play(harder, "xv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
 expect update(play(init(0), route_zero), 1, "reset") == init(0) and Str.contains(update(play(init(0), route_zero), 1, "x").notice, "run is over") and update(play(init(0), route_zero), 1, "x").path == route_zero
-expect restore(snapshot(play(init(5), "v"))) == play(init(5), "v") and restore("${snapshot(play(init(0), "x"))}q") == init(0)
+expect restore(snapshot(play(init(5), "v"))) == play(init(5), "v") and restore("${snapshot(play(init(0), "x"))}!") == init(0)
 expect restore("TD1102") == init(0) and snapshot(init(0)) == "TD1102" and restore("TD1102x") == play(init(0), "x") and restore("TD1002") == init(0) and restore("TD1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and wants(init(0)) == RocCap.beat_subscription(Bool.False, 500)
 
@@ -734,14 +931,14 @@ expect {
         and restore(snapshot(paused)) == paused
         and restore(forged_won) == init(0)
         and restore("TD2102q") == init(0)
-        and update(paused, 1, "reset") == init(0)
+        and update(paused, 1, "reset").debt == 5 and update(paused, 1, "reset").gold == 25
         and Str.contains(update(out, 1, "pause").notice, "run is over") and update(out, 1, "pause").phase == "won"
 }
 
 # Arcade-quarter fixes: GOAL + declared Buttons row, grade, DANGER.
 expect Str.contains(view(init(0)), "GOAL: hold all 6 waves")
-    and Str.contains(view(init(0)), "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Wave] [Level] [Hint] [Pause] [Help] [Reset]")
-    and Str.contains(view(play(init(0), "f")), "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Tick] [Hint] [Pause] [Help] [Reset]")
+    and Str.contains(view(init(0)), "Buttons: [Up] [Left] [Down] [Right] [Build] [Wave] [Level] [Hint] [Pause] [Quit] [Help] [Reset]")
+    and Str.contains(view(play(init(0), "f")), "Buttons: [Up] [Left] [Down] [Right] [Build] [Tick] [Hint] [Pause] [Quit] [Help] [Reset]")
     and Str.contains(view(play(init(0), route_zero)), "Buttons: [Next] [Reset] [Help]")
     and grade(play(init(0), route_zero)) == "A"
     and Str.contains(play(init(0), route_zero).notice, "Grade A (635 pts)")
@@ -776,7 +973,7 @@ expect update(init(0), 1, "BUILD") == update(init(0), 1, "x")
     and update(init(0), 1, "[Pause]").paused
     and !update(update(init(0), 1, "pause"), 1, "[Resume]").paused
     and update(init(0), 1, "[Help]").show_help
-    and update(play(init(0), "x"), 1, "[Reset]") == init(0)
+    and update(play(init(0), "x"), 1, "[Reset]").debt == 5 and update(play(init(0), "x"), 1, "[Reset]").gold == 25
     and update(play(init(0), "f"), 1, "[Tick]").beat == 1
     and update(play(init(0), route_zero), 1, "[Next]").campaign == 1
     and update(init(0), 1, "build").path == "x"
@@ -790,11 +987,11 @@ expect {
     bumped = update(edge, 1, "a")
     running = play(init(0), "f")
     relaunched = update(running, 1, "wave")
-    Str.contains(bogus.notice, "Unknown command 'frobnicate'")
+    Str.contains(bogus.notice, "ERROR: unknown command 'frobnicate'")
         and bogus.path == "" and bogus.gold == 30 and bogus.beat == 0 and bogus.cursor == start_cursor
         and restore(snapshot(bogus)) == init(0)
-        and Str.contains(two_words.notice, "Unknown command")
-        and Str.contains(update(init(0), 1, "").notice, "No command")
+        and Str.contains(two_words.notice, "ERROR: unknown command")
+        and Str.contains(update(init(0), 1, "").notice, "ERROR: no command")
         and Str.contains(bumped.notice, "already at that edge") and bumped.path == edge.path and bumped.cursor == edge.cursor
         and Str.contains(relaunched.notice, "already running") and relaunched.path == running.path
         and Str.contains(update(init(0), 1, "tick").notice, "No wave is running")
@@ -837,13 +1034,83 @@ expect {
     rematch.campaign == 1 and rematch.difficulty == 2 and rematch.seed == 1
         and snapshot(rematch) == "TD1115" and restore(snapshot(rematch)) == rematch
         and update(rematch, 1, "reset") == rematch
-        and update(play(rematch, "x"), 1, "RESET") == rematch
+        and update(play(rematch, "x"), 1, "RESET").debt == 5 and update(play(rematch, "x"), 1, "RESET").gold == 25 and update(play(rematch, "x"), 1, "RESET").campaign == 1
         and Str.contains(play(rematch, "f").notice, "5 walkers")
         and spawned.foes == [{ cell: entry_cell, hp: 5 }]
         and capped_campaign.difficulty == 3 and capped_campaign.campaign == 2
-        and maxed.difficulty == 3 and maxed.campaign == 2 and maxed.seed == 1
-        and Str.contains(maxed.notice, "Maximum pressure")
+        and maxed.difficulty == 3 and maxed.campaign == 1 and maxed.seed == 1
+        and Str.contains(maxed.notice, "Loss eases")
         and start(0, 4).difficulty == 1 and start(0, 4).campaign == 1
         and snapshot(start(0, 4)) == "TD1104" and restore("TD1104") == start(0, 4)
         and restore(snapshot(update(rematch, 1, "pause"))) == update(rematch, 1, "pause")
+}
+
+# Debt survives hint-then-reset (hint 5 + abandoning a started run 5),
+# level changes, and snapshot restore via the additive suffix; legacy
+# hint tapes accrue the same debt on replay, and forged suffixes are
+# clamped and cannot erase tape-earned debt.
+expect {
+    hinted = update(init(0), 1, "hint")
+    reset = update(hinted, 1, "reset")
+    levelled = update(reset, 1, "level")
+    forged = restore("TD1102~999.999")
+    hinted.debt == 5
+        and reset.debt == 10 and reset.penalty == 10 and reset.gold == 20 and reset.path == ""
+        and snapshot(reset) == "TD1102~10.10" and restore(snapshot(reset)) == reset
+        and levelled.difficulty == 3 and levelled.debt == 10 and levelled.gold == 20
+        and restore("TD1102h").debt == 5 and restore("TD1102h").gold == 25
+        and restore("TD1102h~0.0").debt == 5 and restore("TD1102h~0.0").gold == 25
+        and forged.debt == 90 and forged.penalty == 20 and forged.gold == 10
+        and restore("TD1102~5") == init(0) and restore("TD1102~x.5") == init(0)
+        and snapshot(init(0)) == "TD1102"
+}
+
+# Quit forfeits at grade F on the tape (snapshot round-trips), and the
+# next field after a loss eases instead of escalating, floored at Easy.
+expect {
+    quit = update(play(init(0), "xf"), 1, "[Quit]")
+    eased = update(quit, 1, "next")
+    floored = update({ ..start_at(0, 1, 0), phase: "lost" }, 1, "next")
+    quit.phase == "lost" and grade(quit) == "F" and quit.path == "xfq"
+        and Str.contains(quit.notice, "LOSE: forfeited")
+        and restore(snapshot(quit)) == quit
+        and eased.difficulty == 1 and eased.campaign == 0 and eased.seed == 1
+        and Str.contains(eased.notice, "Loss eases")
+        and floored.difficulty == 1 and floored.campaign == 0 and floored.seed == 1
+        and Str.contains(update(quit, 1, "quit").notice, "run is over")
+        and update(quit, 1, "quit").path == "xfq"
+        and Str.contains(view(quit), "GRADE: F")
+}
+
+# Junk is a loud ERROR with zero state change (snapshot byte-identical)
+# in play, paused, and after the run; Buttons only offer actions that
+# would actually work in the current state.
+expect {
+    built = play(init(0), "x")
+    bogus = update(built, 1, "frobnicate!!")
+    paused = update(init(0), 1, "pause")
+    Str.contains(bogus.notice, "ERROR: unknown command")
+        and snapshot(bogus) == snapshot(built) and bogus.path == "x"
+        and bogus.gold == 20 and bogus.debt == 0 and List.len(bogus.towers) == 1
+        and Str.contains(update(paused, 1, "zzz").notice, "ERROR:")
+        and update(paused, 1, "zzz").paused
+        and Str.contains(update(play(init(0), route_zero), 1, "zzz").notice, "ERROR:")
+        and update(play(init(0), route_zero), 1, "zzz").path == route_zero
+        and Str.contains(view(built), "Buttons: [Up] [Left] [Down] [Right] [Build] [Sell] [Wave] [Hint] [Pause] [Quit] [Help] [Reset]")
+        and Str.contains(view(play(init(0), "xdxdx")), "Buttons: [Up] [Left] [Down] [Right] [Sell] [Wave] [Pause] [Quit] [Help] [Reset]")
+        and Str.contains(view(play(init(0), "aaaaa")), "Buttons: [Up] [Down] [Right] [Wave] [Hint] [Pause] [Quit] [Help] [Reset]")
+        and Str.contains(view(paused), "Buttons: [Resume] [Reset] [Quit] [Help]")
+        and Str.contains(view(init(0)), "SCORE: 0 pts  GRADE: -")
+        and Str.contains(view(play(init(0), route_zero)), "SCORE: 635 pts  GRADE: A")
+}
+
+# Debt caps at 90, docks the score (and so the grade), and a finished
+# run resets without the abandonment charge but keeps its debt.
+expect {
+    capped_debt = update({ ..init(0), debt: 88 }, 1, "hint")
+    indebted_win = { ..play(init(0), route_zero), debt: 300 }
+    finished_reset = update({ ..play(init(0), route_zero), debt: 10 }, 1, "reset")
+    capped_debt.debt == 90 and capped_debt.gold == 25
+        and points(indebted_win) == 335 and grade(indebted_win) == "D"
+        and finished_reset.debt == 10 and finished_reset.penalty == 10 and finished_reset.gold == 20
 }

@@ -10,7 +10,13 @@
   },
   "shared": {
     "toolchain.rust": {
-      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**", ".cargo/config.toml"],
+      "globs": [
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "pkgs/fleet/rust-toolchain.toml",
+        "pkgs/rust-toolchain/**",
+        ".cargo/config.toml"
+      ],
       "explain": "Rust toolchain pins and Cargo configuration affect Rust binaries and crates.",
       "affects": "users"
     },

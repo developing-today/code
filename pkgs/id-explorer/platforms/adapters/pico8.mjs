@@ -15,7 +15,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WIDTH = 128;
 const HEIGHT = 128;
@@ -153,6 +158,15 @@ export const PICO8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "pico8-v1",
   displayName: "PICO-8-compatible",
   runtimeId: "pico8-lua-subset",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "PICO-8",
+    tier: "clean-room-subset",
+    guestFormat: "PICO-8 text cartridge (.p8)",
+    scope:
+      "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
   status: "active",
@@ -2230,11 +2244,7 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
 // ---------- Adapter ----------
 
 export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
-  const validDesc = validateSystemDescriptor(systemDescriptor);
-  if (!validDesc.ok) {
-    throw new Error(`Invalid PICO-8 system descriptor: ${validDesc.errors.join("; ")}`);
-  }
-  const descriptor = validDesc.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "pico8", "PICO-8");
 
   const rgbaOut = new Uint8Array(FB_PIXELS * 4);
   let loaded = false;
@@ -3468,4 +3478,14 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     getAudioEvents: () => Object.freeze(state ? state.audioEvents.map((e) => Object.freeze({ ...e })) : []),
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "pico8",
+    "PICO-8",
+    PICO8_SYSTEM_DESCRIPTOR,
+  );
+  return createPico8Adapter(descriptor);
 }

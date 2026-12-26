@@ -22,14 +22,14 @@ Choosing between **[Diplomat](https://github.com/rust-diplomat/diplomat)** (`dip
 
 ## 2. Architecture, ABI Mechanics & Head-to-Head Comparison
 
-| Dimension | Diplomat (`0.15`–`0.17`) | Mozilla UniFFI | Raw `jni` (`pkgs/id` current) |
-| --- | --- | --- | --- |
-| **ABI Wire Model** | Direct `extern "C"` + `#[repr(C)]` opaque pointers, slices, writeables (zero serialization) | `RustBuffer` serialize/deserialize + `Arc` handle tables over C ABI | Direct JVM `JNIEnv` calls (`GetStringUTFChars`, direct `ByteBuffer`) |
-| **Borrowed Lifetimes** | First-class in HIR (C++ views; GC edge retention in JS/Kotlin/Dart) | Not supported (owned values / `Arc` handles) | Manual lifetime pinning via JNI local/global refs |
-| **Async & Foreign Traits** | Synchronous-first; limited callback ergonomics | First-class `async fn` + foreign trait callbacks | Manual callback bridge into JVM threads |
-| **Target Languages** | C, C++, JS/TS (Wasm), Dart, .NET (C#), Kotlin (JNA), Python (`nanobind`) | Swift, Kotlin (JNA), Python, Ruby (+ community Go/C#) | JVM / Android Kotlin & Java only |
-| **Zig & Roc Interop** | Native C99 headers (`diplomat-tool c`) directly consumable by Zig `@cImport` / Roc hosts | Awkward (C scaffolding assumes UniFFI `RustBuffer` codec) | Not reusable outside JVM |
-| **Wasm (`wasm32-unknown-unknown`)** | Built-in JS/TS backend (`-Zwasm-c-abi=spec` on nightly, or legacy Wasm ABI config) | Not a primary target (requires separate `wasm-bindgen`) | Not applicable |
+| Dimension                           | Diplomat (`0.15`–`0.17`)                                                                    | Mozilla UniFFI                                                      | Raw `jni` (`pkgs/id` current)                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| **ABI Wire Model**                  | Direct `extern "C"` + `#[repr(C)]` opaque pointers, slices, writeables (zero serialization) | `RustBuffer` serialize/deserialize + `Arc` handle tables over C ABI | Direct JVM `JNIEnv` calls (`GetStringUTFChars`, direct `ByteBuffer`) |
+| **Borrowed Lifetimes**              | First-class in HIR (C++ views; GC edge retention in JS/Kotlin/Dart)                         | Not supported (owned values / `Arc` handles)                        | Manual lifetime pinning via JNI local/global refs                    |
+| **Async & Foreign Traits**          | Synchronous-first; limited callback ergonomics                                              | First-class `async fn` + foreign trait callbacks                    | Manual callback bridge into JVM threads                              |
+| **Target Languages**                | C, C++, JS/TS (Wasm), Dart, .NET (C#), Kotlin (JNA), Python (`nanobind`)                    | Swift, Kotlin (JNA), Python, Ruby (+ community Go/C#)               | JVM / Android Kotlin & Java only                                     |
+| **Zig & Roc Interop**               | Native C99 headers (`diplomat-tool c`) directly consumable by Zig `@cImport` / Roc hosts    | Awkward (C scaffolding assumes UniFFI `RustBuffer` codec)           | Not reusable outside JVM                                             |
+| **Wasm (`wasm32-unknown-unknown`)** | Built-in JS/TS backend (`-Zwasm-c-abi=spec` on nightly, or legacy Wasm ABI config)          | Not a primary target (requires separate `wasm-bindgen`)             | Not applicable                                                       |
 
 ### Answering the Three Open `r2` Questions
 

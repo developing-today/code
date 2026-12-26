@@ -7,7 +7,8 @@ const bytes = await readFile(new URL("./web/bloodline-ascent-web.wasm", import.m
 const game = await WebWasmApp.instantiate(bytes, 314n);
 assert.equal(game.snapshot(), "BA1:314:0:");
 game.update(1, "n");
-assert.equal(game.snapshot(), "BA1:314:1:n");
+// Moves tape under their canonical name.
+assert.equal(game.snapshot(), "BA1:314:1:north");
 const copy = await WebWasmApp.instantiate(bytes, 0n);
 copy.restore(game.snapshot());
 assert.equal(copy.snapshot(), game.snapshot());

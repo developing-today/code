@@ -21,10 +21,22 @@ for (const placement of initial.placements) {
   assert.equal(placement.cells.map(cell => initial.board[cell]).join(""), placement.word);
 }
 
-for (const bad of ["select -1 2", "select 0 100", "select 0 99", "nonsense"]) {
+for (const bad of ["select -1 2", "select 0 100", "nonsense"]) {
   const before = game.snapshot();
   game.update(1, bad);
   assert.equal(game.snapshot(), before, `illegal command changed state: ${bad}`);
+}
+// A straight path that matches no word is a real attempt: it costs one
+// mistake and changes nothing else.
+{
+  const saved = game.snapshot();
+  const before = JSON.parse(saved);
+  game.update(1, "select 0 99");
+  const after = JSON.parse(game.snapshot());
+  assert.equal(after.mistakes, before.mistakes + 1, "a missed attempt costs a mistake");
+  assert.deepEqual({ ...after, mistakes: before.mistakes }, before, "a missed attempt changed more than mistakes");
+  game.restore(saved);
+  assert.equal(game.snapshot(), saved);
 }
 const click = cell => JSON.stringify({
   type: "pointer", event: "release", button: "primary", is_click: true,

@@ -28,12 +28,13 @@ This design specifies a two-layer CI verification gate (`llvm-readelf -l` + `zip
 
 A complete 16 KB CI gate must validate **two independent layers** on the final assembled APK/AAB (never just intermediate build directories):
 
-| Layer | What Breaks If Misaligned | Authoritative CI Check | Pass Criterion |
-| :--- | :--- | :--- | :--- |
-| **1. ELF `PT_LOAD` Segment Alignment** | Dynamic linker (`dlopen`) fails to `mmap` overlapping `LOAD` segments on 16 KB kernels (`UnsatisfiedLinkError`) | `llvm-readelf -lW <lib.so>` (or Android's `check_elf_alignment.sh`) on **every** `lib/<abi>/*.so` extracted from the APK/AAB | Every `LOAD` program header reports `Align >= 0x4000` (`16384` or `0x10000`) for `arm64-v8a` and `x86_64` |
-| **2. APK / AAB Uncompressed ZIP Alignment** | Android cannot `mmap` uncompressed `.so` files directly from the APK on 16 KB pages | `zipalign -c -v -P 16 4 <app-release.apk>` (Build Tools `>= 35.0.0`, `36.0.0` default in AGP 9.4) | Exit code `0` (`Verification succesful`) confirming 16 KB page alignment for `.so` entries and 4-byte alignment for other entries |
+| Layer                                       | What Breaks If Misaligned                                                                                       | Authoritative CI Check                                                                                                       | Pass Criterion                                                                                                                    |
+| :------------------------------------------ | :-------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **1. ELF `PT_LOAD` Segment Alignment**      | Dynamic linker (`dlopen`) fails to `mmap` overlapping `LOAD` segments on 16 KB kernels (`UnsatisfiedLinkError`) | `llvm-readelf -lW <lib.so>` (or Android's `check_elf_alignment.sh`) on **every** `lib/<abi>/*.so` extracted from the APK/AAB | Every `LOAD` program header reports `Align >= 0x4000` (`16384` or `0x10000`) for `arm64-v8a` and `x86_64`                         |
+| **2. APK / AAB Uncompressed ZIP Alignment** | Android cannot `mmap` uncompressed `.so` files directly from the APK on 16 KB pages                             | `zipalign -c -v -P 16 4 <app-release.apk>` (Build Tools `>= 35.0.0`, `36.0.0` default in AGP 9.4)                            | Exit code `0` (`Verification succesful`) confirming 16 KB page alignment for `.so` entries and 4-byte alignment for other entries |
 
 ### Reference Headless CI Gate Script Logic
+
 1. Unzip all `lib/arm64-v8a/*.so` and `lib/x86_64/*.so` from the built APK/AAB into a temporary directory (failing immediately if zero `.so` files are found in an expected native build).
 2. Iterate over every extracted `.so` (covering Rust `cdylib`, `libSDL3.so`, `libc++_shared.so`, and all transitive `.aar` native libs) and parse `llvm-readelf -lW "$so"` for `LOAD` rows; fail the job with the offending `.so` filename and `Align` value if any `LOAD` alignment is `< 16384` (`0x4000`).
 3. Run `zipalign -c -v -P 16 4 "$APK"` (for APKs) and fail on non-zero exit.
@@ -42,6 +43,7 @@ A complete 16 KB CI gate must validate **two independent layers** on the final a
 ## 3. Toolchain Configuration: Rust `cdylib` (`cargo-ndk`) & `SDL3`
 
 ### 3.1 Rust `cdylib` (`cargo-ndk`) Alignment & the `RUSTFLAGS` Override Trap
+
 - **NDK Default vs. Explicit Flag**: Android NDK `r28+` (`28.2.13676358` default in AGP `9.4.0`, or `r30`) aligns ELF segments to 16 KB by default, whereas NDK `r27` and earlier default to 4 KB ([AGP 9.4.0 Release Notes](https://developer.android.com/build/releases/agp-9-4-0-release-notes), [xn-ptts/android/build.sh](https://github.com/gradium-ai/xn-ptts/blob/main/android/build.sh)). Always pass `-Wl,-z,max-page-size=16384` explicitly so alignment never regresses if a developer or CI image uses an older NDK.
 - **Canonical `.cargo/config.toml`**:
   ```toml
@@ -54,18 +56,19 @@ A complete 16 KB CI gate must validate **two independent layers** on the final a
 - **Stale `jniLibs` Cache Trap**: `cargo-ndk` can skip copying when an older artifact already exists with a newer mtime, leaving stale 4 KB `.so` files in `jniLibs/` across flag changes. Clean the output directory (`rm -rf build/rustJniLibs`) before release builds ([xn-ptts/android/build.sh](https://github.com/gradium-ai/xn-ptts/blob/main/android/build.sh)).
 
 ### 3.2 `SDL3` CMake & Transitive Native Dependencies
+
 - **`SDL3` CMake Builds**: Pin Android NDK `>= r28` (`r29`/`r30`) in Gradle (`android.ndkVersion`) and pass `-DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"` in `externalNativeBuild.cmake.arguments` so `libSDL3.so` and any bundled C/C++ shims emit `0x4000`-aligned `PT_LOAD` segments uniformly.
 - **Transitive `.aar` / Prebuilt `.so` Audit**: As documented in PyJNIus `1.8.0` and `react-native-skia#3392`, aligning only your own crate or `libSDL3.so` is insufficient—prebuilt `.so` files pulled in via Gradle `.aar` dependencies (audio, crypto, image codecs, graphics) must also be inspected at the final APK/AAB boundary ([PyJNIus 1.8.0 Docs](https://pyjnius.readthedocs.io/en/latest/android-wheel.html)).
 
 ## 4. Failure Modes, Trade-Offs & Performance
 
-| Failure Mode | Why It Slips Past Standard CI | Gate Coverage & Mitigation |
-| :--- | :--- | :--- |
-| **`RUSTFLAGS` Env Var Silently Drops `max-page-size=16384`** | CI sets `RUSTFLAGS="-D warnings"` or strip flags, overriding `.cargo/config.toml` | `llvm-readelf -lW` fails immediately on `Align 0x1000`; standardize on `CARGO_TARGET_*_RUSTFLAGS` |
-| **Transitive Prebuilt `.aar` Ships 4 KB `.so`** | App's own Rust + SDL3 libs are 16 KB aligned, but a third-party SDK isn't | Gate inspects **every** `.so` extracted from the final APK/AAB, not just first-party build outputs |
-| **Unaligned APK ZIP Entry Offset** | ELF `PT_LOAD` is `0x4000`, but `zipalign` ran with legacy 4 KB alignment or pre-35 Build Tools | `zipalign -c -v -P 16 4` catches non-16 KB ZIP offsets; pin Build Tools `>= 36.0.0` |
-| **Runtime Hardcoded `4096` Page-Size Assumption** | Passes ELF + ZIP static gates, crashes or corrupts memory on 16 KB hardware | Pair static gate with `sysconf(_SC_PAGESIZE)` code audit and 16 KB emulator smoke test |
-| **Minor Binary Size Growth** | Raising `PT_LOAD` alignment from `4 KB` to `16 KB` adds up to `~12 KB` padding per `LOAD` segment | Negligible overhead vs. mandatory Google Play compliance; offset via R8 full mode + symbol stripping |
+| Failure Mode                                                 | Why It Slips Past Standard CI                                                                     | Gate Coverage & Mitigation                                                                           |
+| :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------- |
+| **`RUSTFLAGS` Env Var Silently Drops `max-page-size=16384`** | CI sets `RUSTFLAGS="-D warnings"` or strip flags, overriding `.cargo/config.toml`                 | `llvm-readelf -lW` fails immediately on `Align 0x1000`; standardize on `CARGO_TARGET_*_RUSTFLAGS`    |
+| **Transitive Prebuilt `.aar` Ships 4 KB `.so`**              | App's own Rust + SDL3 libs are 16 KB aligned, but a third-party SDK isn't                         | Gate inspects **every** `.so` extracted from the final APK/AAB, not just first-party build outputs   |
+| **Unaligned APK ZIP Entry Offset**                           | ELF `PT_LOAD` is `0x4000`, but `zipalign` ran with legacy 4 KB alignment or pre-35 Build Tools    | `zipalign -c -v -P 16 4` catches non-16 KB ZIP offsets; pin Build Tools `>= 36.0.0`                  |
+| **Runtime Hardcoded `4096` Page-Size Assumption**            | Passes ELF + ZIP static gates, crashes or corrupts memory on 16 KB hardware                       | Pair static gate with `sysconf(_SC_PAGESIZE)` code audit and 16 KB emulator smoke test               |
+| **Minor Binary Size Growth**                                 | Raising `PT_LOAD` alignment from `4 KB` to `16 KB` adds up to `~12 KB` padding per `LOAD` segment | Negligible overhead vs. mandatory Google Play compliance; offset via R8 full mode + symbol stripping |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
@@ -76,15 +79,18 @@ A complete 16 KB CI gate must validate **two independent layers** on the final a
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Android 15/16 16 KB page-size devices require 16 KB-aligned ELF `PT_LOAD` segments (`0x4000` / `16384`) and 16 KB ZIP alignment (`zipalign -c -v -P 16 4`); Android Developers documents `check_elf_alignment.sh` and `zipalign` verification ([Android Developers — 16 KB Page Sizes](https://developer.android.com/guide/practices/page-sizes)).
-- Misaligned `.so` binaries pass on 4 KB devices/emulators but fail with `UnsatisfiedLinkError: dlopen failed` on 16 KB devices and emulators booted with *Boot with 16KB page size* ([Shopify/react-native-skia#3392](https://github.com/Shopify/react-native-skia/issues/3392), [PyJNIus 1.8.0 Docs](https://pyjnius.readthedocs.io/en/latest/android-wheel.html)).
+- Misaligned `.so` binaries pass on 4 KB devices/emulators but fail with `UnsatisfiedLinkError: dlopen failed` on 16 KB devices and emulators booted with _Boot with 16KB page size_ ([Shopify/react-native-skia#3392](https://github.com/Shopify/react-native-skia/issues/3392), [PyJNIus 1.8.0 Docs](https://pyjnius.readthedocs.io/en/latest/android-wheel.html)).
 - Setting `RUSTFLAGS` in the environment replaces `.cargo/config.toml` `rustflags` rather than merging them, requiring either target-specific `CARGO_TARGET_*_RUSTFLAGS` or unsetting `RUSTFLAGS` ([Azul Mobile Deployment Guide](https://azul.rs/ui/guide/deploying/mobile)).
 - AGP `9.4.0` defaults to Build Tools `36.0.0` and NDK `28.2.13676358` ([AGP 9.4.0 Release Notes](https://developer.android.com/build/releases/agp-9-4-0-release-notes)).
 
 ### Vendor / Community Claims
+
 - Community `cargo-ndk` integration guides report that cleaning `jniLibs/` before release builds avoids stale cached `.so` files when linker flags change ([xn-ptts/android/build.sh](https://github.com/gradium-ai/xn-ptts/blob/main/android/build.sh), [Medium — Rust in Android with cargo-ndk](https://medium.com/@ali.alacan/rust-in-android-part-2-one-click-builds-with-cargo-ndk-and-gradle-83a27042cf79)).
 
 ### Speculation & Open Prototype Questions
+
 - Exact APK size delta across `id-android` and ROC Arcade `SDL3` APKs after enforcing `0x4000` alignment on all transitive `.so` libraries has not yet been measured in our CI pipeline.
 
 ## 7. Relevance to `developing-today/code`

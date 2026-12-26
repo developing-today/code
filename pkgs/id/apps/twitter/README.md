@@ -72,3 +72,15 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `core/App.roc`:
+
+| Target | Entrypoint | Platform | Program Export |
+| --- | --- | --- | --- |
+| `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `App.program` |
+| `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `App.program` |
+| `roc-stdio` | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `App.stdio_program` |
+
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
+- **Runtime capability declaration (`wants`):** `core/App.roc` (`wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"`) subscribes to `"feed"` and emits no `"requests"` entries (the `"stream.post"` permission in `app.toml` is not currently requested by `wants`).

@@ -326,13 +326,34 @@ impl Plan {
 
 fn resolve_trace(events: &mut [Observation], partitions: &[Partition]) {
     events.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+    if events.is_empty() || partitions.is_empty() {
+        return;
+    }
+
+    // Index only this observation. Keep the raw plan's exact outages
+    // so deleting one overlapping or duplicate span still works.
+    let mut sorted = partitions.to_vec();
+    sorted.sort_unstable_by_key(|span| (span.direction.from, span.direction.to, span.start));
+    let mut spans: Vec<Partition> = Vec::with_capacity(sorted.len());
+    for span in sorted {
+        if let Some(tail) = spans
+            .last_mut()
+            .filter(|tail| tail.direction == span.direction && span.start <= tail.end)
+        {
+            tail.end = tail.end.max(span.end);
+        } else {
+            spans.push(span);
+        }
+    }
     for event in events {
-        if partitions.iter().any(|window| {
-            window.direction == event.direction
-                && window.start <= event.arrival
-                && event.arrival < window.end
-        }) {
-            event.outcome = Outcome::Partitioned;
+        let key = (event.direction.from, event.direction.to, event.arrival);
+        let first_later = spans
+            .partition_point(|span| (span.direction.from, span.direction.to, span.start) <= key);
+        if first_later > 0 {
+            let span = &spans[first_later - 1];
+            if span.direction == event.direction && event.arrival < span.end {
+                event.outcome = Outcome::Partitioned;
+            }
         }
     }
 }
@@ -343,6 +364,45 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn indexed_outages_match_a_linear_scan_at_half_open_boundaries() {
+        let mut plan = Plan::new(23, 0, 0).unwrap();
+        let other = Direction { from: 1, to: 3 };
+        for (direction, start, end) in [
+            (A_TO_B, 9, 14),
+            (B_TO_A, 6, 8),
+            (A_TO_B, 3, 7),
+            (A_TO_B, 7, 9),
+            (A_TO_B, 3, 7),
+            (A_TO_B, 4, 5),
+            (A_TO_B, 16, 17),
+            (other, 0, 1),
+            (other, u64::MAX - 2, u64::MAX),
+        ] {
+            plan.partition(direction, start, end).unwrap();
+        }
+        for tick in (0..20).rev().chain((u64::MAX - 3)..=u64::MAX) {
+            for direction in [A_TO_B, B_TO_A, other] {
+                plan.send(tick, direction, tick).unwrap();
+            }
+        }
+        assert!(plan.remove_partition(A_TO_B, 3, 7));
+
+        let mut reference = plan.pending.clone();
+        reference.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+        for event in &mut reference {
+            if plan.partitions.iter().any(|span| {
+                span.direction == event.direction
+                    && span.start <= event.arrival
+                    && event.arrival < span.end
+            }) {
+                event.outcome = Outcome::Partitioned;
+            }
+        }
+        assert_eq!(plan.observe_between(0, u64::MAX).unwrap(), reference);
+        assert_eq!(plan.trace(), reference);
+    }
 
     #[test]
     fn remaining_event_slots_tracks_capacity_without_mutating_forks() {

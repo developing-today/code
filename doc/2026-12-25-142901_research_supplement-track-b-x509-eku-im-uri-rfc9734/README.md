@@ -12,19 +12,24 @@ RFC 9734 defines a dedicated X.509 v3 Extended Key Usage (EKU) `KeyPurposeId`, `
 ## 2. Normative OID & ASN.1 Specification (B904)
 
 ### 2.1 KeyPurposeId Definition (Section 3)
+
 RFC 9734 assigns `id-kp-imUri` under the standard PKIX Extended Key Purpose arc (`id-kp`, `1.3.6.1.5.5.7.3`):
+
 - `id-kp-imUri OBJECT IDENTIFIER ::= { id-kp 40 }` (`1.3.6.1.5.5.7.3.40`).
 - Certificates carrying `id-kp-imUri` typically bind an IM URI (RFC 3860) or XMPP URI (RFC 6121) in `subjectAltName`.
 - Certificate issuers MAY mark the EKU extension either critical or non-critical depending on deployment policy.
 
 ### 2.2 IANA Registrations & ASN.1 Module (Section 5 & Appendix A)
+
 IANA recorded two permanent assignments for RFC 9734:
+
 - **SMI Security for PKIX Extended Key Purpose (`1.3.6.1.5.5.7.3`)**: Decimal `40` -> `id-kp-imUri` (RFC 9734).
 - **SMI Security for PKIX Module Identifier (`1.3.6.1.5.5.7.0`)**: Decimal `113` -> `id-mod-im-eku` (RFC 9734), defining the `IM-EKU` ASN.1 module with `IMPLICIT TAGS` conforming to ITU-T X.680 (2021) and X.690 (2021).
 
 ## 3. Cross-Protocol Isolation & Security Guidance (B905)
 
 Section 4 highlights the core operational invariant of RFC 9734:
+
 - **No EKU Mixing**: Issuers SHOULD NOT combine `id-kp-imUri` with `id-kp-clientAuth` or `id-kp-serverAuth` in the same certificate. Combining them defeats the cross-protocol isolation guarantee, allowing a compromised messaging client key to authenticate against unrelated TLS servers or impersonate web endpoints.
 - **Risk Reduction**: Rather than introducing new attack surface, strict EKU scoping lets CAs issue short-lived or per-device MLS identity certificates with clear relying-party validation rules under RFC 5280.
 

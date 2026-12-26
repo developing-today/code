@@ -12,18 +12,24 @@ RFC 9733 generalizes the enrollment phase of Bootstrapping Remote Secure Key Inf
 ## 2. Normative Architecture & Protocol Mechanics (A904)
 
 ### 2.1 Authenticated Self-Contained Objects
+
 RFC 9733 Section 3 requires every certification request to establish two independent cryptographic properties:
+
 1. **Proof of Possession (PoP)**: Demonstrates control of the private key matching the requested LDevID public key via PKCS #10 (RFC 2986) self-signature or CRMF (RFC 4211), where CRMF also accommodates indirect PoP challenges for non-signing key pairs (such as KEM keys).
 2. **Proof of Identity (Proof of Origin)**: Binds the CSR to the pledge's manufacturer-installed IDevID credential via an attached digital signature (for example, `PKIProtection` in CMP `PKIMessage`, or CMS wrapping in CMC/SCEP), surviving transport termination at intermediate registrars or proxies.
 
 ### 2.2 Generalized Well-Known Endpoint Addressing
+
 Section 4.3 generalizes the BRSKI/EST URI pattern from `/.well-known/est/<request>` to:
+
 - `/.well-known/<enrollment-protocol>/<request>`
 - Standard BRSKI voucher/status endpoints remain unchanged (`/.well-known/brski/voucherrequest`, `/.well-known/brski/voucher_status`, `/.well-known/brski/enrollstatus`).
 - For CMP instantiated per LCMPP (RFC 9483), normative endpoints include `/.well-known/cmp/getcacerts`, `/.well-known/cmp/getcertreqtemplate`, `/.well-known/cmp/initialization`, and `/.well-known/cmp/pkcs10`.
 
 ### 2.3 BRSKI-CMP (LCMPP) Instantiation & Registrar Consent
+
 Section 5.1 mandates adherence to the Lightweight CMP Profile (RFC 9483):
+
 - Server responses MUST validate against the `pinned-domain-cert` trust anchor established during the BRSKI voucher exchange.
 - Only Certification Request (5) and Certification Response (6) are mandatory; CA Certs Request (1-2), Attribute Request (3-4), and Certificate Confirm (7-8) are optional and independent of mandatory BRSKI enrollment status telemetry (RFC 8995 Section 5.9.4).
 - When a registrar delegates RA validation to a backend PKI, Section 5.1 recommends wrapping the pledge's original signed request inside a nested CMP message signed with the registrar's own credentials (RFC 9483 Section 5.2.2.1) so the backend RA can verify both pledge origin and explicit registrar consent.
