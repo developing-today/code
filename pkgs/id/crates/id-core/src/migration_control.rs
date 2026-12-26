@@ -1304,7 +1304,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<Lease>(lease_val)
             .expect_err("Lease must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let last_tx = LastTransition {
             id: TransitionId("tx-1".to_owned()),
@@ -1324,7 +1327,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<LastTransition>(tx_val)
             .expect_err("LastTransition must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let record = MigrationRecord::begin(
             MigrationId("mig-serde".to_owned()),
@@ -1348,6 +1354,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<MigrationRecord>(rec_val)
             .expect_err("MigrationRecord must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

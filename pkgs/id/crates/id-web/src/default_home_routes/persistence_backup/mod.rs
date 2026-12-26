@@ -234,7 +234,10 @@ mod serde_deny_unknown_fields_tests {
             "injected_authority": "admin"
         }"#;
         let err = serde_json::from_str::<StoredBackupRecord>(with_extra).unwrap_err();
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -244,7 +247,10 @@ mod serde_deny_unknown_fields_tests {
 
         let unknown_top = br#"{"backups":{},"extra_flag":true}"#;
         let err_top = PersistenceBackupState::from_persisted_bytes(unknown_top).unwrap_err();
-        assert!(err_top.to_string().contains("unknown field"), "unexpected error: {err_top}");
+        assert!(
+            err_top.to_string().contains("unknown field"),
+            "unexpected error: {err_top}"
+        );
 
         let unknown_nested = br#"{
             "backups": {
