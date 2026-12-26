@@ -8,7 +8,7 @@ use id_caps::session_synth::platforms::{
     BuiltinSurface, all_builtin_surface_declarations, default_surface_identity,
     platform_aliases_match, verify_all_builtin_surfaces_conformance,
 };
-use id_caps::world_caps::purity::{PurityLevel, min_purity_level_for_known_provider};
+use id_caps::world_caps::{PurityLevel, min_purity_level_for_known_provider};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -51,9 +51,10 @@ proptest! {
         let decl = surface.declaration(ident, epoch, now_secs);
         prop_assert!(!decl.digest().is_empty());
 
-        let all_decls = all_builtin_surface_declarations(epoch, now_secs);
+        let all_decls = all_builtin_surface_declarations(ident, epoch, now_secs);
         prop_assert_eq!(all_decls.len(), BuiltinSurface::ALL.len());
-        prop_assert!(verify_all_builtin_surfaces_conformance(epoch, now_secs).is_ok());
+        let reports = verify_all_builtin_surfaces_conformance(ident, epoch, now_secs, &PROVIDER_REGISTRY);
+        prop_assert!(reports.iter().all(|r| r.all_passed()));
     }
 
     #[test]
