@@ -465,12 +465,12 @@ proptest! {
         prop_assert!(matches!(
             ledger.authorize(&cap, &bad_req, expires_at),
             Err(CreationDenial::Expired { .. })
-        ));
+        ), "expected CreationDenial::Expired");
         // 2. WrongNamespace next.
         prop_assert!(matches!(
             ledger.authorize(&cap, &bad_req, expires_at - 1),
             Err(CreationDenial::WrongNamespace { .. })
-        ));
+        ), "expected CreationDenial::WrongNamespace");
         // 3. KindNotGranted next.
         let req_bad_kind = CreationRequest {
             namespace: ns_held.clone(),

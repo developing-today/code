@@ -72,10 +72,10 @@ proptest! {
         );
 
         // Reject URLs, wildcards, whitespace, and invalid ports.
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:99999")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {host}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}:99999")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!(" {host}")).is_err(), "condition must hold");
 
         // Bare entry admits default ports (80/443) only, never non-default ports or other hosts.
         let https_default = format!("https://{host}/path");
@@ -128,7 +128,7 @@ proptest! {
         prop_assert_eq!(ws_entry_admits(bare, &wss_def), http_fetch_entry_admits(bare, &https_def));
         prop_assert_eq!(ws_entry_admits(bare, &wss_port), http_fetch_entry_admits(bare, &https_port));
         prop_assert_eq!(ws_entry_admits(&explicit, &wss_port), http_fetch_entry_admits(&explicit, &https_port));
-        prop_assert!(!ws_entry_admits(bare, &format!("{wss_def}#frag")));
+        prop_assert!(!ws_entry_admits(bare, &format!("{wss_def}#frag")), "condition must hold");
     }
 
     /// 3. validate_ws_connect enforces protocol, message-cap, and idle-timeout bounds plus negotiation.
@@ -169,30 +169,30 @@ proptest! {
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "protocols": [proto_a, proto_a],
-        })).is_err());
+        })).is_err(), "condition must hold");
         let too_many: Vec<String> = (0..=MAX_WS_CONNECT_PROTOCOLS)
             .map(|i| format!("p{i}"))
             .collect();
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "protocols": too_many,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "max_message_bytes": 0,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "max_message_bytes": MAX_WS_CLIENT_MESSAGE_BYTES + 1,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "idle_timeout_ms": MIN_WS_IDLE_TIMEOUT_MS - 1,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": url,
             "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + 1,
-        })).is_err());
+        })).is_err(), "condition must hold");
     }
 
     /// 4. validate_net_connect & net_entry_admits require explicit ports and canonicalize IPv6.
@@ -216,19 +216,19 @@ proptest! {
 
         // Bare host never admits a raw socket; explicit host:port does.
         prop_assert!(!net_entry_admits(&host, &target));
-        prop_assert!(net_entry_admits(&format!("{}:{port}", host.to_ascii_uppercase()), &target));
+        prop_assert!(net_entry_admits(&format!("{}:{port}", host.to_ascii_uppercase()), &target), "condition must hold");
 
         // Port 0, port > 65535, and unknown protocol are refused.
-        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 0 })).is_err());
-        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 70000 })).is_err());
-        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": port, "protocol": "udp" })).is_err());
+        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 0 })).is_err(), "condition must hold");
+        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 70000 })).is_err(), "condition must hold");
+        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": port, "protocol": "udp" })).is_err(), "condition must hold");
 
         // IPv6 bare and bracketed both canonicalize to [::1]:port.
         let v6_bare = validate_net_connect(&serde_json::json!({ "host": "::1", "port": port })).expect("v6 bare");
         let v6_brack = validate_net_connect(&serde_json::json!({ "host": "[::1]", "port": port })).expect("v6 bracketed");
         prop_assert_eq!(&v6_bare, &v6_brack);
         prop_assert_eq!(v6_bare.entry, format!("[::1]:{port}"));
-        prop_assert!(net_entry_admits(&format!("[::1]:{port}"), &v6_bare));
+        prop_assert!(net_entry_admits(&format!("[::1]:{port}"), &v6_bare), "condition must hold");
     }
 
     /// 5. ws.send, net.send, ws.close, and net.close enforce payload exclusivity and size caps.
@@ -247,8 +247,8 @@ proptest! {
         prop_assert_eq!(ws_bin.payload, WsPayload::Base64("AAAA".to_owned()));
 
         // Both present or neither present -> error.
-        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket })).is_err());
-        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket, "text": "a", "data": "AAAA" })).is_err());
+        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket })).is_err(), "condition must hold");
+        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket, "text": "a", "data": "AAAA" })).is_err(), "condition must hold");
 
         // net.send accepts bounded payload and rejects oversized base64.
         let (ns_sock, ns_data) = validate_net_send(&serde_json::json!({ "socket": socket, "data": "AAAA" }))
@@ -257,7 +257,7 @@ proptest! {
         prop_assert_eq!(ns_data, "AAAA");
 
         let oversized = "A".repeat(((MAX_NET_SEND_BYTES / 3) + 4) * 4);
-        prop_assert!(validate_net_send(&serde_json::json!({ "socket": socket, "data": oversized })).is_err());
+        prop_assert!(validate_net_send(&serde_json::json!({ "socket": socket, "data": oversized })).is_err(), "condition must hold");
 
         // ws.close & net.close round-trip socket IDs.
         prop_assert_eq!(validate_ws_close(&serde_json::json!({ "socket": socket })).expect("ws.close"), socket);
@@ -314,7 +314,7 @@ proptest! {
             "url": url,
             "method": "GET",
             "body": body,
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // Oversized body fails with body_too_large.
         let huge_body = "x".repeat(MAX_HTTP_REQUEST_BODY_BYTES + 1);
@@ -322,17 +322,17 @@ proptest! {
             "url": url,
             "method": "POST",
             "body": huge_body,
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // Credential headers (Authorization, Cookie) are always rejected.
         prop_assert!(validate_http_request(&serde_json::json!({
             "url": url,
             "headers": { "Authorization": "Bearer secret" },
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_http_request(&serde_json::json!({
             "url": url,
             "headers": { "Cookie": "sid=1" },
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // Case-folded duplicate safe header fails.
         prop_assert!(validate_http_request(&serde_json::json!({
@@ -341,13 +341,13 @@ proptest! {
                 safe_hdr: val,
                 safe_hdr.to_ascii_uppercase(): val,
             },
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // CRLF injection in header value fails.
         prop_assert!(validate_http_request(&serde_json::json!({
             "url": url,
             "headers": { safe_hdr: format!("{val}\r\nX-Injected: 1") },
-        })).is_err());
+        })).is_err(), "condition must hold");
     }
 
     /// 8. HostHeaderBinding isolates secrets from safe/unbindable headers and redirect hops.
@@ -372,29 +372,29 @@ proptest! {
 
         // Matches target host default port; drops on redirect to other host or non-default port.
         prop_assert_eq!(bindings_for(&checked, &format!("https://{host}/v1")).len(), 1);
-        prop_assert!(bindings_for(&checked, &format!("https://{other_host}/v1")).is_empty());
-        prop_assert!(bindings_for(&checked, &format!("https://{host}:{port}/v1")).is_empty());
+        prop_assert!(bindings_for(&checked, &format!("https://{other_host}/v1")).is_empty(), "condition must hold");
+        prop_assert!(bindings_for(&checked, &format!("https://{host}:{port}/v1")).is_empty(), "condition must hold");
 
         // Unbindable header ("host"), safe program header ("accept"), path-traversal secret (".."), and duplicates all fail.
         prop_assert!(validate_host_header_bindings(&[HostHeaderBinding {
             entry: host.clone(),
             header: "Host".to_owned(),
             secret: secret.clone(),
-        }]).is_err());
+        }]).is_err(), "condition must hold");
         prop_assert!(validate_host_header_bindings(&[HostHeaderBinding {
             entry: host.clone(),
             header: "Accept".to_owned(),
             secret: secret.clone(),
-        }]).is_err());
+        }]).is_err(), "condition must hold");
         prop_assert!(validate_host_header_bindings(&[HostHeaderBinding {
             entry: host.clone(),
             header: "x-api-key".to_owned(),
             secret: "..".to_owned(),
-        }]).is_err());
+        }]).is_err(), "condition must hold");
         prop_assert!(validate_host_header_bindings(&[
             HostHeaderBinding { entry: host.clone(), header: "x-api-key".to_owned(), secret: secret.clone() },
             HostHeaderBinding { entry: host, header: "X-API-KEY".to_owned(), secret },
-        ]).is_err());
+        ]).is_err(), "condition must hold");
     }
 
     /// 9. filter_response_headers keeps only safe headers, joins repeats, and drops oversized/unsafe ones.

@@ -172,11 +172,11 @@ proptest! {
         prop_assert!(!net_entry_admits(&host, &conn));
 
         // Port 0 and unknown transport protocol are rejected.
-        prop_assert!(validate_net_connect(&json!({"host": host, "port": 0})).is_err());
+        prop_assert!(validate_net_connect(&json!({"host": host, "port": 0})).is_err(), "condition must hold");
         prop_assert!(
             validate_net_connect(&json!({"host": host, "port": u32::from(port), "protocol": "udp"}))
                 .is_err()
-        );
+        , "condition must hold");
 
         // ws.send / net.send / ws.close / net.close contracts.
         let ws_text = validate_ws_send(&json!({"socket": socket_id, "text": proto_token})).unwrap();
@@ -186,8 +186,8 @@ proptest! {
         // Providing both text and data or neither is rejected.
         prop_assert!(
             validate_ws_send(&json!({"socket": socket_id, "text": "a", "data": "YQ=="})).is_err()
-        );
-        prop_assert!(validate_ws_send(&json!({"socket": socket_id})).is_err());
+        , "condition must hold");
+        prop_assert!(validate_ws_send(&json!({"socket": socket_id})).is_err(), "condition must hold");
 
         let (sock, data) = validate_net_send(&json!({"socket": socket_id, "data": "aGVsbG8="})).unwrap();
         prop_assert_eq!(sock, socket_id);
@@ -195,7 +195,7 @@ proptest! {
 
         // Oversized net.send payload is rejected.
         let oversized = "A".repeat((MAX_NET_SEND_BYTES / 3 + 2) * 4);
-        prop_assert!(validate_net_send(&json!({"socket": socket_id, "data": oversized})).is_err());
+        prop_assert!(validate_net_send(&json!({"socket": socket_id, "data": oversized})).is_err(), "condition must hold");
 
         prop_assert_eq!(validate_ws_close(&json!({"socket": socket_id})).unwrap(), socket_id);
         prop_assert_eq!(validate_net_close(&json!({"socket": socket_id})).unwrap(), socket_id);

@@ -151,7 +151,7 @@ proptest! {
             &mut store,
             t0,
         );
-        prop_assert!(matches!(wrong_world, Err(JoinRefusal::WrongWorld { .. })));
+        prop_assert!(matches!(wrong_world, Err(JoinRefusal::WrongWorld { .. })), "expected JoinRefusal::WrongWorld");
 
         let Ok(bridge_outside) = BridgeSession::start(&v1_tool_definitions()) else {
             prop_assert!(false, "v1 bridge session must start");

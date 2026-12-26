@@ -112,7 +112,7 @@ proptest! {
             prop_assert!(matches!(
                 validate_world_facts(&facts, &platform, Some(epoch)),
                 Err(WorldFactsRefusal::NonAdvancingEpoch { .. })
-            ));
+            ), "expected WorldFactsRefusal::NonAdvancingEpoch");
         }
     }
 

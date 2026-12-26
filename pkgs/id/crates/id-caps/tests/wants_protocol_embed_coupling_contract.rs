@@ -288,7 +288,7 @@ proptest! {
         if dir.is_some() {
             prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
             prop_assert_eq!(eval.host_reducer_level, eval.envelope_level);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected EmbedDisclosure::Union");
         }
 
         let json = serde_json::to_string(&eval)

@@ -420,7 +420,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&zero_doc),
             Err(StorageNeedsError::InvalidValue { field: "max_bytes", .. })
-        ));
+        ), "expected StorageNeedsError::InvalidValue");
 
         // Zero retention count rejected.
         let zero_ret_doc = format!(
@@ -429,7 +429,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&zero_ret_doc),
             Err(StorageNeedsError::InvalidValue { field: "retention", .. })
-        ));
+        ), "expected StorageNeedsError::InvalidValue");
     }
 
     /// Property 7: Valid `WorldManifest` values survive TOML round-trip identically,
@@ -518,7 +518,7 @@ proptest! {
             ..WorldState::default()
         };
         let steps = plan(&omitted_manifest, &current);
-        prop_assert!(steps.iter().all(|s| !matches!(s, ApplyStep::SetCeiling { .. })));
+        prop_assert!(steps.iter().all(|s| !matches!(s, ApplyStep::SetCeiling { .. })), "no plan step must be SetCeiling");
     }
 
     /// Property 9: `apply` is atomic on failing later steps (leaving `WorldState`

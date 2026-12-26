@@ -176,6 +176,6 @@ proptest! {
         // Oversized lock doc is rejected.
         let huge = "a".repeat(MAX_LOCK_DOC_BYTES + 1);
         let parse_res = parse_lock_doc(&huge);
-        prop_assert!(matches!(parse_res, Err(LockError::DocTooLarge { .. })));
+        prop_assert!(matches!(parse_res, Err(LockError::DocTooLarge { .. })), "expected LockError::DocTooLarge");
     }
 }

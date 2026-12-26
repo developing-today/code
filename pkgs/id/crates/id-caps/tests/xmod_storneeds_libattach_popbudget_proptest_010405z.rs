@@ -45,7 +45,7 @@ proptest! {
             "[storage.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\n{forbidden} = \"/tmp/nope\"\n"
         );
         let err = storage_needs_from_app_toml(&bad_toml);
-        prop_assert!(matches!(err, Err(StorageNeedsError::LocationField { .. })));
+        prop_assert!(matches!(err, Err(StorageNeedsError::LocationField { .. })), "expected StorageNeedsError::LocationField");
     }
 
     #[test]
@@ -97,7 +97,7 @@ proptest! {
         prop_assert!(matches!(
             reg.attach("actor_denied", &entity_id, offer.clone()),
             Err(AttachRefusal::NotAuthorized { .. })
-        ));
+        ), "expected AttachRefusal::NotAuthorized");
         // Authorized actor stages attachment; becomes active on begin_tick.
         prop_assert_eq!(reg.attach("actor_allowed", &entity_id, offer), Ok(()));
         let snap = reg.begin_tick();
@@ -149,7 +149,7 @@ proptest! {
             prop_assert!(matches!(
                 pop.admit(&policy, "worker", &overflow_key),
                 Err(PopulationRefusal::CapReached { .. })
-            ));
+            ), "expected PopulationRefusal::CapReached");
         }
         prop_assert!(pop.release("worker", "m_0"));
         prop_assert_eq!(pop.remaining_capacity(&policy, "worker"), Some(1));

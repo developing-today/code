@@ -230,7 +230,7 @@ proptest! {
             prop_assert!(snap2.list_changed);
             prop_assert!(snap2.get(&target).is_none());
         } else {
-            prop_assert!(matches!(detach_res, Err(McpDetachRefusal::OriginNotRemovable { .. })));
+            prop_assert!(matches!(detach_res, Err(McpDetachRefusal::OriginNotRemovable { .. })), "expected McpDetachRefusal::OriginNotRemovable");
         }
     }
 
@@ -269,7 +269,7 @@ proptest! {
         let rec = resolve_import(&reg, &req, None);
         if inject_cycle {
             prop_assert!(!rec.is_resolved());
-            prop_assert!(matches!(rec.refusal(), Some(ResolutionRefusal::Cycle { .. })));
+            prop_assert!(matches!(rec.refusal(), Some(ResolutionRefusal::Cycle { .. })), "expected ResolutionRefusal::Cycle");
         } else {
             prop_assert!(rec.is_resolved());
             prop_assert_eq!(rec.closure_len(), depth);

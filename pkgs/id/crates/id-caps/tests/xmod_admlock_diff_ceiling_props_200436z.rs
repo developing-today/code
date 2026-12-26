@@ -208,7 +208,7 @@ proptest! {
                     derived: PurityLevel::UnscopedImpure,
                     ..
                 }
-            ));
+            ), "expected CeilingAuditFinding::PurityLevelExceedsDeclaration");
         }
     }
 

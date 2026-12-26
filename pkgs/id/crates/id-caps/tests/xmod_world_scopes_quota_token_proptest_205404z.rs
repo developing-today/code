@@ -89,7 +89,7 @@ proptest! {
         prop_assert!(!is_valid_subscope(&root, &collided));
         prop_assert!(!is_valid_subscope("", &root));
         prop_assert!(!is_valid_subscope(&root, ""));
-        prop_assert!(!is_valid_subscope(&root, &format!("{root}{sep}")));
+        prop_assert!(!is_valid_subscope(&root, &format!("{root}{sep}")), "expected trailing-separator subscope to be invalid");
     }
 
     #[test]
