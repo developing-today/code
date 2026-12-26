@@ -76,9 +76,7 @@ fn world_lock_add_tag_accepts_surrounding_whitespace_while_validate_lock_rejects
 
         // Drift pinned: `WorldCore::check_tag` does not reject leading/trailing whitespace,
         // so `add_tag` succeeds even though no newly authored `{ tag = " muted " }` lock can match it.
-        let added = handle
-            .add_tag(Authority::Admin, alice, padded_tag)
-            .await?;
+        let added = handle.add_tag(Authority::Admin, alice, padded_tag).await?;
         anyhow::ensure!(added, "add_tag currently accepts surrounding whitespace");
 
         let err = match handle

@@ -54,7 +54,7 @@ The cover screen is intended for trusted local games.
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "summit-bluff"`, `name = "Summit Bluff"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
 
 - Route: `/summit-bluff` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
