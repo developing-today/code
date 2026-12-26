@@ -121,12 +121,12 @@ proptest! {
 
         prop_assert_eq!(gate.log().len(), 3);
         prop_assert_eq!(gate.log().verify_chain(), Ok(()));
-        prop_assert_eq!(*exported.lock().unwrap(), vec![0u64, 1u64]);
+        prop_assert_eq!(&*exported.lock().unwrap(), &vec![0u64, 1u64]);
 
         // Verify local-only visibility, key status, and policy digest on every event.
         let events = gate.log().events();
-        prop_assert_eq!(events[0].key_status, KeyStatus::BoundTo("alice".to_owned()));
-        prop_assert_eq!(events[1].key_status, KeyStatus::Unbound);
+        prop_assert_eq!(&events[0].key_status, &KeyStatus::BoundTo("alice".to_owned()));
+        prop_assert_eq!(&events[1].key_status, &KeyStatus::Unbound);
         for ev in events {
             prop_assert_eq!(ev.visibility, Visibility::LocalOnly);
             prop_assert_eq!(ev.policy_digest, gate.policy_digest());
