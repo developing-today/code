@@ -49,9 +49,9 @@ fn constitution_all_powers_have_valid_authority_partition() {
         let outcome = ratify(&charter, &proposal, unanimous, now).unwrap();
         match power.authority() {
             Authority::Invariant => assert_eq!(outcome, Outcome::Forbidden),
-            Authority::Host => assert_eq!(outcome, Outcome::HostOnly),
-            Authority::Reserved => assert_eq!(outcome, Outcome::AwaitsAdmin),
-            Authority::World => assert!(matches!(outcome, Outcome::Effective { .. })),
+            Authority::HostOperator => assert_eq!(outcome, Outcome::HostOnly),
+            Authority::WorldAdmin => assert_eq!(outcome, Outcome::AwaitsAdmin),
+            Authority::Community => assert!(matches!(outcome, Outcome::Effective { .. })),
         }
     }
 }
