@@ -66,7 +66,7 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert_eq!(&err, &NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -80,7 +80,7 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!dec_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+                prop_assert_eq!(&err, &NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -102,7 +102,8 @@ proptest! {
         let at_limit = NumericValue::integer(BigInt::from_be_magnitude(negative, &vec![0x7f; budget]));
         let admitted = reg.admit(at_limit.clone());
         prop_assert!(admitted.is_ok(), "magnitude equal to budget must be admitted");
-        prop_assert_eq!(admitted.unwrap().value(), &at_limit);
+        let admitted_value = admitted.unwrap();
+        prop_assert_eq!(admitted_value.value(), &at_limit);
 
         let over_limit =
             NumericValue::integer(BigInt::from_be_magnitude(negative, &vec![0x7f; budget + 1]));
