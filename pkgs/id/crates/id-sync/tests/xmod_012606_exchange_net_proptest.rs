@@ -84,14 +84,15 @@ proptest! {
         bad_len in (0usize..=128).prop_filter("not 64", |&n| n != 64),
     ) {
         let bad_sig: Vec<u8> = vec![0xAB; bad_len];
+        let zeros: Vec<u8> = vec![0u8; 32];
         let raw = serde_json::json!({
             "signer": "alice",
-            "verifying_key": [0u8; 32],
+            "verifying_key": zeros,
             "signature": bad_sig,
             "scope": "default",
             "payload": [],
-            "payload_digest": [0u8; 32],
-            "event_id": [0u8; 32],
+            "payload_digest": zeros,
+            "event_id": zeros,
             "issued_at": 1u64
         });
         let res: Result<WireEnvelope, _> = serde_json::from_value(raw);
