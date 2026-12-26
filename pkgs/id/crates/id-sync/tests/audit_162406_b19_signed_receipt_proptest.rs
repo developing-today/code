@@ -141,12 +141,12 @@ proptest! {
         let verified = verify(&reg, &receipt, valid_from).expect("valid within window");
         prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
         prop_assert!(!Holding::Receipt(Box::new(verified.clone())).admits_content());
-        prop_assert!(!Holding::StoredUnverified(InventoryObservation {
+        let unverified = Holding::StoredUnverified(InventoryObservation {
             payload_digest: receipt.body.payload_digest,
             observed_at: valid_from,
             location: "disk".to_owned(),
-        })
-        .admits_content());
+        });
+        prop_assert!(!unverified.admits_content());
 
         let mut bad_sig = receipt;
         bad_sig.signature[0] ^= 0x01;

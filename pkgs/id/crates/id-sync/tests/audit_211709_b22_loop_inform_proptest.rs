@@ -20,7 +20,7 @@ fn signing_key(seed_byte: u8, salt: u8) -> SigningKey {
 fn make_query(origin: &SigningKey, nonce_byte: u8, issued_at: u64, expires_at: u64) -> OriginQuery {
     OriginQuery::sign(
         origin,
-        [nonce_byte; 16],
+        [nonce_byte; 32],
         QueryBinding {
             query_digest: [0x33; 32],
             scope: b"scope-loop".to_vec(),
@@ -61,7 +61,7 @@ proptest! {
 
         // First valid direct arrival runs.
         let first = informer.arrive(&query, &[], true, issued_at);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
