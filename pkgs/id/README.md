@@ -588,3 +588,14 @@ ID, in the shape of the fleet package's DOC-01 (#10728):
 ## License
 
 MIT OR Apache-2.0
+## Scheduled CI Verification
+
+Recurring CI checks for `pkgs/id` run on UTC cron schedules (plus
+`workflow_dispatch`) and are catalogued in `doc/fleet-schedule-registry.md`:
+
+- `.github/workflows/id-check.yml` (`id`): daily `41 8 * * *` (08:41 UTC).
+- `.github/workflows/id-install-oracle.yml` (`id install oracle`): daily `41 8 * * *` (08:41 UTC).
+- `.github/workflows/id-launchpad-android-tests.yml` (`id launchpad android tests`): daily `29 7 * * *` (07:29 UTC).
+- `.github/workflows/id-browser-tests.yml` and `.github/workflows/id-e2e-nightly.yml` (`id e2e nightly`): daily `23 7 * * *` (07:23 UTC).
+- `.github/workflows/id-bench.yml` (`id bench`), `.github/workflows/id-docs.yml` (`id docs`), `.github/workflows/id-hosted-worker-tests.yml` (`id hosted-worker tests`), `.github/workflows/id-mail-worker-tests.yml` (`id-mail worker tests`), and `.github/workflows/id-roc-game.yml` (`id roc game`): daily `17 7 * * *` (07:17 UTC).
+- `.github/workflows/id-pg-postgrest-contract.yml` (`id-pg PostgREST contract`): daily `19 6 * * *` (06:19 UTC).
