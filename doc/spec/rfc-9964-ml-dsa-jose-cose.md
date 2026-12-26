@@ -32,11 +32,11 @@ Unlike RFC 9881 (which permits seed, expanded key, or both), RFC 9964 mandates a
 
 ## 4. Parameter Sets, Sizes, and Invocation Rules (Section 5, Section 7.2)
 
-| Algorithm | COSE `alg` | JOSE `alg` | Seed (bytes) | Expanded Private (bytes) | Public Key `pub` (bytes) | Signature (bytes) |
-| :--- | :---: | :--- | :---: | :---: | :---: | :---: |
-| `ML-DSA-44` | `-48` | `ML-DSA-44` | `32` | `2560` | `1312` | `2420` |
-| `ML-DSA-65` | `-49` | `ML-DSA-65` | `32` | `4032` | `1952` | `3309` |
-| `ML-DSA-87` | `-50` | `ML-DSA-87` | `32` | `4896` | `2592` | `4627` |
+| Algorithm   | COSE `alg` | JOSE `alg`  | Seed (bytes) | Expanded Private (bytes) | Public Key `pub` (bytes) | Signature (bytes) |
+| :---------- | :--------: | :---------- | :----------: | :----------------------: | :----------------------: | :---------------: |
+| `ML-DSA-44` |   `-48`    | `ML-DSA-44` |     `32`     |          `2560`          |          `1312`          |      `2420`       |
+| `ML-DSA-65` |   `-49`    | `ML-DSA-65` |     `32`     |          `4032`          |          `1952`          |      `3309`       |
+| `ML-DSA-87` |   `-50`    | `ML-DSA-87` |     `32`     |          `4896`          |          `2592`          |      `4627`       |
 
 Normative constraints:
 

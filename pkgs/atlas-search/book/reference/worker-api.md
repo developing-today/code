@@ -237,11 +237,11 @@ with HTTP status taken from the error when it carries one, else 500. The two err
 
 **Internal — not reachable from the public internet.** These two routes exist only on synthetic `https://do/…` URLs, invoked by the Worker through the `WATERMARK` binding on a single named instance (`idFromName("global")`) that holds the monotonic corpus watermark across cache objects. No gate token is checked inside the object.
 
-| Method and path | Caller | Behaviour | Response |
-| --- | --- | --- | --- |
-| `GET /current` | The search execution path | Reads the stored monotonic corpus watermark (`null` before any observation). | 200 with `{ "corpus_watermark": &lt;number|null&gt; }`. |
-| `POST /observe` | The search execution path | Body `{ "corpus_watermark": &lt;value&gt; }`. Monotonically advances the stored watermark; lower values are ignored (`ignored-lower`) and non-JSON bodies fail with 400 (`{ "error": { "code": "bad_request", "message": "body must be JSON" } }`). | 200 with `{ "corpus_watermark": &lt;number|null&gt;, "outcome": &lt;string&gt; }`. |
-| anything else | — | — | 404 with `{ "error": { "code": "not_found", "message": "no route" } }` |
+| Method and path | Caller                    | Behaviour                                                                                                                                                                                                                                           | Response                                                               |
+| --------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `GET /current`  | The search execution path | Reads the stored monotonic corpus watermark (`null` before any observation).                                                                                                                                                                        | 200 with `{ "corpus_watermark": &lt;number                             | null&gt; }`.                            |
+| `POST /observe` | The search execution path | Body `{ "corpus_watermark": &lt;value&gt; }`. Monotonically advances the stored watermark; lower values are ignored (`ignored-lower`) and non-JSON bodies fail with 400 (`{ "error": { "code": "bad_request", "message": "body must be JSON" } }`). | 200 with `{ "corpus_watermark": &lt;number                             | null&gt;, "outcome": &lt;string&gt; }`. |
+| anything else   | —                         | —                                                                                                                                                                                                                                                   | 404 with `{ "error": { "code": "not_found", "message": "no route" } }` |
 
 ## Worked example
 

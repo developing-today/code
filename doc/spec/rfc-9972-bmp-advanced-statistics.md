@@ -26,10 +26,10 @@ RFC 7854 (`Stat Type` 2 bytes, `Stat Len` 2 bytes, `Stat Data` variable). Every
 newly defined statistics type uses a **64-bit unsigned integer Gauge** rather
 than a 32-bit counter.
 
-| Scope | `Stat Len` | `Stat Data` Layout | Uniqueness & Inclusion Rules |
-| --- | --- | --- | --- |
-| Global Statistics | `8` | 8-byte unsigned Gauge | Each global `Stat Type` MUST appear at most once per Statistics Report. |
-| Per-AFI/SAFI Statistics (RFC 4760) | `11` | 2-byte AFI + 1-byte SAFI + 8-byte unsigned Gauge | No duplicate `(AFI, SAFI)` pairs per `Stat Type`; MUST NOT be included when no data exists for that `(AFI, SAFI)`. |
+| Scope                              | `Stat Len` | `Stat Data` Layout                               | Uniqueness & Inclusion Rules                                                                                       |
+| ---------------------------------- | ---------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Global Statistics                  | `8`        | 8-byte unsigned Gauge                            | Each global `Stat Type` MUST appear at most once per Statistics Report.                                            |
+| Per-AFI/SAFI Statistics (RFC 4760) | `11`       | 2-byte AFI + 1-byte SAFI + 8-byte unsigned Gauge | No duplicate `(AFI, SAFI)` pairs per `Stat Type`; MUST NOT be included when no data exists for that `(AFI, SAFI)`. |
 
 Additional framing constraints:
 
@@ -46,37 +46,37 @@ and `25` are not assigned by RFC 9972.
 
 ### 3.1 Adj-RIB-In and Loc-RIB Statistics Types (18 Types)
 
-| Stat Type | Scope (`Stat Len`) | RIB Applicability | Semantic Definition |
-| --- | --- | --- | --- |
-| `18` | Global (`8`) | Adj-RIB-In (pre-policy) | Number of routes in Adj-RIB-In pre-policy; mirrors Type `7` with explicit pre-policy scope. |
-| `19` | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy) | Number of routes in Adj-RIB-In pre-policy per AFI/SAFI; mirrors Type `9` with explicit pre-policy scope. |
-| `20` | Global (`8`) | Adj-RIB-In (post-policy) | Number of routes in Adj-RIB-In post-policy. |
-| `21` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes in Adj-RIB-In post-policy per AFI/SAFI. |
-| `22` | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy) | Number of routes rejected by inbound policy per AFI/SAFI (64-bit Gauge, unlike Type `0` 32-bit counter). |
-| `23` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes accepted by inbound policy per AFI/SAFI. |
-| `26` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes suppressed by Route Flap Damping (RFC 2439). |
-| `27` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes marked stale via Graceful Restart (RFC 4724). |
-| `28` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes marked stale via Long-Lived Graceful Restart (RFC 9494). |
-| `29` | Global (`8`) | Adj-RIB-In (post-policy) | Number of routes remaining before reaching the configured received-route threshold (RFC 4271 Section 6.7). |
-| `30` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes remaining per AFI/SAFI before reaching the received-route threshold (RFC 4271 Section 6.7). |
-| `31` | Global (`8`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes remaining before reaching a license-customized route threshold; MUST NOT be reported if no hard license limit exists. |
-| `32` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes remaining per AFI/SAFI before reaching a license-customized threshold; MUST NOT be reported if no hard license limit exists. |
-| `33` | Global (`8`) | Adj-RIB-In (pre-policy) | Number of routes rejected due to exceeding maximum `AS_PATH` length. |
-| `34` | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy) | Number of routes rejected per AFI/SAFI due to exceeding maximum `AS_PATH` length. |
-| `35` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes with RPKI ROV state `Invalid` (RFC 6811). |
-| `36` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes with RPKI ROV state `Valid` (RFC 6811). |
-| `37` | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) | Number of routes with RPKI ROV state `NotFound` (RFC 6811). |
+| Stat Type | Scope (`Stat Len`)  | RIB Applicability                   | Semantic Definition                                                                                                                           |
+| --------- | ------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `18`      | Global (`8`)        | Adj-RIB-In (pre-policy)             | Number of routes in Adj-RIB-In pre-policy; mirrors Type `7` with explicit pre-policy scope.                                                   |
+| `19`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy)             | Number of routes in Adj-RIB-In pre-policy per AFI/SAFI; mirrors Type `9` with explicit pre-policy scope.                                      |
+| `20`      | Global (`8`)        | Adj-RIB-In (post-policy)            | Number of routes in Adj-RIB-In post-policy.                                                                                                   |
+| `21`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes in Adj-RIB-In post-policy per AFI/SAFI.                                                                                      |
+| `22`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy)             | Number of routes rejected by inbound policy per AFI/SAFI (64-bit Gauge, unlike Type `0` 32-bit counter).                                      |
+| `23`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes accepted by inbound policy per AFI/SAFI.                                                                                     |
+| `26`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes suppressed by Route Flap Damping (RFC 2439).                                                                                 |
+| `27`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes marked stale via Graceful Restart (RFC 4724).                                                                                |
+| `28`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes marked stale via Long-Lived Graceful Restart (RFC 9494).                                                                     |
+| `29`      | Global (`8`)        | Adj-RIB-In (post-policy)            | Number of routes remaining before reaching the configured received-route threshold (RFC 4271 Section 6.7).                                    |
+| `30`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes remaining per AFI/SAFI before reaching the received-route threshold (RFC 4271 Section 6.7).                                  |
+| `31`      | Global (`8`)        | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes remaining before reaching a license-customized route threshold; MUST NOT be reported if no hard license limit exists.        |
+| `32`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy) or Loc-RIB | Number of routes remaining per AFI/SAFI before reaching a license-customized threshold; MUST NOT be reported if no hard license limit exists. |
+| `33`      | Global (`8`)        | Adj-RIB-In (pre-policy)             | Number of routes rejected due to exceeding maximum `AS_PATH` length.                                                                          |
+| `34`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (pre-policy)             | Number of routes rejected per AFI/SAFI due to exceeding maximum `AS_PATH` length.                                                             |
+| `35`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes with RPKI ROV state `Invalid` (RFC 6811).                                                                                    |
+| `36`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes with RPKI ROV state `Valid` (RFC 6811).                                                                                      |
+| `37`      | Per-AFI/SAFI (`11`) | Adj-RIB-In (post-policy)            | Number of routes with RPKI ROV state `NotFound` (RFC 6811).                                                                                   |
 
 ### 3.2 Adj-RIB-Out Statistics Types (6 Types)
 
-| Stat Type | Scope (`Stat Len`) | RIB Applicability | Semantic Definition |
-| --- | --- | --- | --- |
-| `38` | Per-AFI/SAFI (`11`) | Adj-RIB-Out (pre-policy) | Number of routes rejected by outbound policy per AFI/SAFI. |
-| `39` | Global (`8`) | Adj-RIB-Out (pre-policy) | Number of routes filtered due to exceeding maximum `AS_PATH` length. |
-| `40` | Per-AFI/SAFI (`11`) | Adj-RIB-Out (pre-policy) | Number of routes filtered per AFI/SAFI due to exceeding maximum `AS_PATH` length. |
-| `41` | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `Invalid` (RFC 6811). |
-| `42` | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `Valid` (RFC 6811). |
-| `43` | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `NotFound` (RFC 6811). |
+| Stat Type | Scope (`Stat Len`)  | RIB Applicability         | Semantic Definition                                                               |
+| --------- | ------------------- | ------------------------- | --------------------------------------------------------------------------------- |
+| `38`      | Per-AFI/SAFI (`11`) | Adj-RIB-Out (pre-policy)  | Number of routes rejected by outbound policy per AFI/SAFI.                        |
+| `39`      | Global (`8`)        | Adj-RIB-Out (pre-policy)  | Number of routes filtered due to exceeding maximum `AS_PATH` length.              |
+| `40`      | Per-AFI/SAFI (`11`) | Adj-RIB-Out (pre-policy)  | Number of routes filtered per AFI/SAFI due to exceeding maximum `AS_PATH` length. |
+| `41`      | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `Invalid` (RFC 6811).                        |
+| `42`      | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `Valid` (RFC 6811).                          |
+| `43`      | Per-AFI/SAFI (`11`) | Adj-RIB-Out (post-policy) | Number of routes with RPKI ROV state `NotFound` (RFC 6811).                       |
 
 ## 4. Implementation, Operational, and Security Requirements (Sections 5-7)
 

@@ -48,14 +48,14 @@ RFC 9983 defines the YANG 1.1 module `ietf-ospf-anycast-flag@2026-05-19.yang`:
 
 ## 5. Summary Table
 
-| Aspect | Specification |
-| --- | --- |
-| TLV & Registry | OSPFv2 Extended Prefix TLV Flags (RFC 7684 Section 2.1) |
-| Flag Bit | `0x10` (`AC-Flag`) |
-| Conflict Rule | `AC-Flag` + `N-flag` both set -> ignore `N-flag`, rate-limited log |
-| Area Propagation | MUST preserve `AC-Flag` across inter-area re-advertisement |
-| BGP-LS Mapping | Automatic via Prefix Attribute Flags TLV (RFC 9085) |
-| YANG Module | `ietf-ospf-anycast-flag@2026-05-19.yang` (`ospf-anycast-flag`) |
+| Aspect           | Specification                                                      |
+| ---------------- | ------------------------------------------------------------------ |
+| TLV & Registry   | OSPFv2 Extended Prefix TLV Flags (RFC 7684 Section 2.1)            |
+| Flag Bit         | `0x10` (`AC-Flag`)                                                 |
+| Conflict Rule    | `AC-Flag` + `N-flag` both set -> ignore `N-flag`, rate-limited log |
+| Area Propagation | MUST preserve `AC-Flag` across inter-area re-advertisement         |
+| BGP-LS Mapping   | Automatic via Prefix Attribute Flags TLV (RFC 9085)                |
+| YANG Module      | `ietf-ospf-anycast-flag@2026-05-19.yang` (`ospf-anycast-flag`)     |
 
 ## 6. IANA Considerations (Section 5)
 

@@ -28,12 +28,12 @@ Published in **April 2024** as **ISO/IEC 39075:2024** alongside its relational s
 
 ## Late-2026 Conformance & Wire-Protocol Matrix
 
-| Engine (Late 2026) | ISO GQL / SQL/PGQ Surface | Conformance Posture (Dec 2026) | Wire Protocol & Parameterization | Licensing / Deployment |
-| :--- | :--- | :--- | :--- | :--- |
-| **Google Cloud Spanner Graph** | Native ISO GQL + `SQL/PGQ` | **Zero silent divergences** (`D=0`) in Dec 2026 study; explicitly rejects unsupported restrictor–selector combos (`R=24`) | gRPC / GoogleSQL parameterized bindings | Managed cloud (Enterprise / Enterprise Plus) |
-| **SurrealDB `3.3.0`–`3.3.4`** | Default ISO GQL + SurrealQL | Default-on across HTTP `/gql`, RPC, MCP, and `pgwire`; rapid patch cadence (`3.3.1`–`3.3.4`) | HTTP, WebSocket RPC, **PostgreSQL `pgwire`**, stateless MCP (`2026-07-28`) | BSL (embedded Rust, self-hosted, SurrealDB Earth) |
-| **Neo4j `2026.04` / Infinigraph** | Hybrid Cypher / GQL (`CYPHER` + GQL alignment) | Deepest ecosystem; working toward full GQL conformance from Cypher heritage | Bolt binary protocol (typed nodes/edges/paths + strict `$param` bindings) | GPLv3 Community; commercial Enterprise / Infinigraph |
-| **`DuckPGQ` (DuckDB `1.4.1`)** | `SQL/PGQ` (`ISO/IEC 9075-16`) | Analytical SQL-embedded GPML over columnar tables | In-process C/Rust API / Arrow / DuckDB parameterized queries | MIT (embedded / Wasm) |
+| Engine (Late 2026)                | ISO GQL / SQL/PGQ Surface                      | Conformance Posture (Dec 2026)                                                                                            | Wire Protocol & Parameterization                                           | Licensing / Deployment                               |
+| :-------------------------------- | :--------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------- | :--------------------------------------------------- |
+| **Google Cloud Spanner Graph**    | Native ISO GQL + `SQL/PGQ`                     | **Zero silent divergences** (`D=0`) in Dec 2026 study; explicitly rejects unsupported restrictor–selector combos (`R=24`) | gRPC / GoogleSQL parameterized bindings                                    | Managed cloud (Enterprise / Enterprise Plus)         |
+| **SurrealDB `3.3.0`–`3.3.4`**     | Default ISO GQL + SurrealQL                    | Default-on across HTTP `/gql`, RPC, MCP, and `pgwire`; rapid patch cadence (`3.3.1`–`3.3.4`)                              | HTTP, WebSocket RPC, **PostgreSQL `pgwire`**, stateless MCP (`2026-07-28`) | BSL (embedded Rust, self-hosted, SurrealDB Earth)    |
+| **Neo4j `2026.04` / Infinigraph** | Hybrid Cypher / GQL (`CYPHER` + GQL alignment) | Deepest ecosystem; working toward full GQL conformance from Cypher heritage                                               | Bolt binary protocol (typed nodes/edges/paths + strict `$param` bindings)  | GPLv3 Community; commercial Enterprise / Infinigraph |
+| **`DuckPGQ` (DuckDB `1.4.1`)**    | `SQL/PGQ` (`ISO/IEC 9075-16`)                  | Analytical SQL-embedded GPML over columnar tables                                                                         | In-process C/Rust API / Arrow / DuckDB parameterized queries               | MIT (embedded / Wasm)                                |
 
 ### Wire Protocol & Parameterization Trade-offs (`pgwire` vs. Bolt vs. gRPC)
 
@@ -56,20 +56,23 @@ Published in **April 2024** as **ISO/IEC 39075:2024** alongside its relational s
 ## Epistemic Separation
 
 ### Verified Facts
+
 - `ISO/IEC 39075:2024` (GQL, published April 2024) and `ISO/IEC 9075-16:2023` (`SQL/PGQ`, 2023) share the Graph Pattern Matching Language (GPML); ISO/IEC 39075 Section 5 requires unbounded quantifiers to be scoped by a non-walk restrictor or finite selector ([Spanner Graph ISO Standards](https://docs.cloud.google.com/spanner/docs/graph/iso-standards), [arXiv:2609.23032v2](https://arxiv.org/html/2609.23032v2)).
 - Google Cloud Spanner Graph implements GQL + `SQL/PGQ` with `CREATE PROPERTY GRAPH` (`GG02`-aligned) and achieved zero silent divergences (`D=0`, explicitly rejecting 24 unsupported combinations) in the Dec 2026 empirical evaluation ([Spanner Graph ISO Standards](https://docs.cloud.google.com/spanner/docs/graph/iso-standards), [arXiv:2609.23032v2](https://arxiv.org/html/2609.23032v2)).
 - SurrealDB `3.3.0` (Sep 24, 2026) through `3.3.4` (Oct 2026) enabled ISO GQL by default across HTTP, RPC, MCP, and its PostgreSQL wire-protocol listener ([SurrealDB Changelog](https://surrealdb.com/changelog/surrealdb), [SurrealDB 3.3 Release Notes](https://surrealdb.com/releases/3.3)).
 
 ### Vendor / Analyst Claims
+
 - Vendors pitch GQL + GraphRAG as drop-in portability across cloud and embedded graph engines; market analysts note that vendor speed multiples rarely transfer across different graph shapes and recommend LDBC Social Network Benchmark testing ([Galaxy Graph DB 2026 Review](https://www.getgalaxy.io/articles/best-graph-databases-2026)).
 
 ### Speculation & Open Questions
+
 - Whether `id-graph-v1` should implement a tiny in-house Rust GPML-to-SQLite recursive CTE compiler or embed `DuckPGQ` depends on binary-size budgets for Android/Wasm builds and needs a prototype benchmark.
 
 ## Primary Citations
 
 - [Google Cloud Docs — Spanner Graph and ISO Standards (`ISO/IEC 39075:2024` & `SQL/PGQ`)](https://docs.cloud.google.com/spanner/docs/graph/iso-standards)
-- [arXiv:2609.23032v2 — *Same Pattern, Different Answer*: Empirical ISO GQL & SQL/PGQ Conformance Study (Dec 17, 2026)](https://arxiv.org/html/2609.23032v2)
+- [arXiv:2609.23032v2 — _Same Pattern, Different Answer_: Empirical ISO GQL & SQL/PGQ Conformance Study (Dec 17, 2026)](https://arxiv.org/html/2609.23032v2)
 - [SurrealDB — `3.3` Release Notes (Default ISO GQL & `pgwire`)](https://surrealdb.com/releases/3.3)
 - [SurrealDB — Official Database Changelog (`3.2.0`–`3.3.4`)](https://surrealdb.com/changelog/surrealdb)
 - [Galaxy — Best Graph Databases 2026 Compared by Job and Price (Dec 6, 2026)](https://www.getgalaxy.io/articles/best-graph-databases-2026)

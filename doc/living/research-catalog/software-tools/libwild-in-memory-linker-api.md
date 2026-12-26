@@ -41,12 +41,12 @@ Embedding `libwild` collapses the boundary:
 
 ## 4. Trade-Offs, Failure Modes & Benchmarks
 
-| Linker / Mode | Primary Language & Model | Wasm (`wasm32`) | In-Memory Library API | LTO Support | Notable Caveats (Late 2026) |
-| --- | --- | --- | --- | --- | --- |
-| **`libwild` (`0.11.0`)** | Rust, embeddable crate | Default enabled (no debug info yet) | Yes (in-memory inputs & outputs since `0.10.0`) | Linker plugin + experimental `llvm-lto` | Incremental linking not yet implemented; Mach-O not default; `COMDAT` added minor overhead |
-| **`wild` CLI (`0.11.0`)** | Rust, standalone binary | Default enabled | N/A (subprocess) | Same as `libwild` | Default threads capped at 32 for Linux inode mutex; avoids `mmap` on `btrfs`/`vfat` |
-| **`rust-lld` (`Rust 1.90+`)** | C++ (LLVM), bundled default on `x86_64-linux-gnu` | Mature (`wasm-ld`) | No stable Rust library API | Full ThinLTO / FatLTO | Zero-config baseline on Linux; heavier C++/LLVM dependency if embedded |
-| **`mold`** | C++ (moving toward Rust in v3 discussions) | Limited / ELF-focused | No embeddable Rust crate | Linker plugin | Very fast cold ELF link; external subprocess only |
+| Linker / Mode                 | Primary Language & Model                          | Wasm (`wasm32`)                     | In-Memory Library API                           | LTO Support                             | Notable Caveats (Late 2026)                                                                |
+| ----------------------------- | ------------------------------------------------- | ----------------------------------- | ----------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **`libwild` (`0.11.0`)**      | Rust, embeddable crate                            | Default enabled (no debug info yet) | Yes (in-memory inputs & outputs since `0.10.0`) | Linker plugin + experimental `llvm-lto` | Incremental linking not yet implemented; Mach-O not default; `COMDAT` added minor overhead |
+| **`wild` CLI (`0.11.0`)**     | Rust, standalone binary                           | Default enabled                     | N/A (subprocess)                                | Same as `libwild`                       | Default threads capped at 32 for Linux inode mutex; avoids `mmap` on `btrfs`/`vfat`        |
+| **`rust-lld` (`Rust 1.90+`)** | C++ (LLVM), bundled default on `x86_64-linux-gnu` | Mature (`wasm-ld`)                  | No stable Rust library API                      | Full ThinLTO / FatLTO                   | Zero-config baseline on Linux; heavier C++/LLVM dependency if embedded                     |
+| **`mold`**                    | C++ (moving toward Rust in v3 discussions)        | Limited / ELF-focused               | No embeddable Rust crate                        | Linker plugin                           | Very fast cold ELF link; external subprocess only                                          |
 
 ### Key Failure Modes & Gotchas
 

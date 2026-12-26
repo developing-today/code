@@ -29,15 +29,15 @@ Digital game preservation splits into two primary engineering paradigms: **cycle
 
 ## Input Latency, Display Sync & Head-to-Head Comparison
 
-| Dimension | `ares` (Cycle-Accurate Software) | MiSTer FPGA (`DE10-Nano` + `jtcores`) | Notes / Trade-off |
-| :--- | :--- | :--- | :--- |
-| **Concurrency Model** | Serialized `libco` coroutines on host CPU | True parallel RTL gates/flip-flops | Software hits single-thread CPU ceilings on 5th-gen+ systems |
-| **Analog 15 kHz CRT Output** | Requires custom GPU timings (`CRT Emudriver`) | Native zero-buffer analog RGB/VGA via IO board | MiSTer matches original console scanout timing directly |
-| **HDMI / Modern Display Latency** | OS swapchain + compositor (~1–3 frames); mitigated by 120 Hz+ VRR & run-ahead | `vsync_adjust=2` (~4 scanlines) on compatible 60/120 Hz VRR displays | High-polling USB (`1000 Hz` = 0.5 ms avg vs `125 Hz` = 4 ms avg) matters on both |
-| **Save States & Rewind** | Mature across most cores | Rare / core-dependent (hard to snapshot live RTL RAM/registers) | Software dominates for debugging, speedrun practice, and accessibility |
-| **Shaders & Scaling** | `librashader 0.10.1` + `slang-shaders` + integer scaling | Hardware scanline/shadow-mask filters on HDMI scaler | Software shaders offer richer CRT phosphor/halation fidelity on 4K OLEDs |
-| **Netplay & Rollback** | None built into `ares` (FBNeo/Fightcade leads via GGPO) | Limited / experimental (`SNAC` is local-only) | Software is required for deterministic rollback netplay |
-| **Preservation Longevity** | Pure ISO C++ compiles on future CPUs indefinitely | RTL is portable, but synthesis relies on vendor EDA (Quartus/Vivado) & aging `DE10-Nano` silicon | Open-source C++ + open Verilog RTL together form the strongest archive |
+| Dimension                         | `ares` (Cycle-Accurate Software)                                              | MiSTer FPGA (`DE10-Nano` + `jtcores`)                                                            | Notes / Trade-off                                                                |
+| :-------------------------------- | :---------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| **Concurrency Model**             | Serialized `libco` coroutines on host CPU                                     | True parallel RTL gates/flip-flops                                                               | Software hits single-thread CPU ceilings on 5th-gen+ systems                     |
+| **Analog 15 kHz CRT Output**      | Requires custom GPU timings (`CRT Emudriver`)                                 | Native zero-buffer analog RGB/VGA via IO board                                                   | MiSTer matches original console scanout timing directly                          |
+| **HDMI / Modern Display Latency** | OS swapchain + compositor (~1–3 frames); mitigated by 120 Hz+ VRR & run-ahead | `vsync_adjust=2` (~4 scanlines) on compatible 60/120 Hz VRR displays                             | High-polling USB (`1000 Hz` = 0.5 ms avg vs `125 Hz` = 4 ms avg) matters on both |
+| **Save States & Rewind**          | Mature across most cores                                                      | Rare / core-dependent (hard to snapshot live RTL RAM/registers)                                  | Software dominates for debugging, speedrun practice, and accessibility           |
+| **Shaders & Scaling**             | `librashader 0.10.1` + `slang-shaders` + integer scaling                      | Hardware scanline/shadow-mask filters on HDMI scaler                                             | Software shaders offer richer CRT phosphor/halation fidelity on 4K OLEDs         |
+| **Netplay & Rollback**            | None built into `ares` (FBNeo/Fightcade leads via GGPO)                       | Limited / experimental (`SNAC` is local-only)                                                    | Software is required for deterministic rollback netplay                          |
+| **Preservation Longevity**        | Pure ISO C++ compiles on future CPUs indefinitely                             | RTL is portable, but synthesis relies on vendor EDA (Quartus/Vivado) & aging `DE10-Nano` silicon | Open-source C++ + open Verilog RTL together form the strongest archive           |
 
 ### Run-Ahead & 120 Hz VRR: Closing the Software Latency Gap
 
@@ -62,6 +62,7 @@ Digital game preservation splits into two primary engineering paradigms: **cycle
 ## Epistemic Separation
 
 ### Verified Facts
+
 - `ares v148` (May 30, 2026) ships 300 commits including N64 CPU/RSP JIT rewrites, a `libco`-threaded PS1 core, macOS Metal default (removing OpenGL on macOS), `SDL 3.4.4`, `librashader 0.10.1` + `slang-shaders`, `MoltenVK 1.4.1`, `libchdr 0.3.0`, `--kiosk`, and manual integer scaling ([ares Releases](https://github.com/ares-emulator/ares/releases)).
 - MiSTer FPGA runs on the Terasic `DE10-Nano` (plus clones) with an optional SDRAM add-on required by NES, SNES, PlayStation, and Game Boy cores ([MiSTer Requirements](https://mister-devel.github.io/MkDocs_MiSTer/setup/requirements/)).
 - MiSTer's analog output introduces zero frame buffering; over HDMI, `vsync_adjust=2` introduces ~4 scanlines of scaler latency vs. up to ~2 frames for `0`/`1`, and `1000 Hz` USB polling cuts average polling lag from `4 ms` (`125 Hz`) to `0.5 ms` ([MiSTer Lag Explained](https://mister-devel.github.io/MkDocs_MiSTer/advanced/lag/)).
@@ -69,9 +70,11 @@ Digital game preservation splits into two primary engineering paradigms: **cycle
 - Libretro's Run-Ahead uses fast save-state roll-forward to eliminate emulator and internal game input latency ([Libretro Run-Ahead Docs](https://docs.libretro.com/guides/runahead/)).
 
 ### Vendor / Community Claims
+
 - Enthusiast guides and community reports frequently describe MiSTer HDMI (`vsync_adjust=2` on 120 Hz VRR OLEDs) as indistinguishable in feel from original console hardware, while critics note that individual FPGA cores still contain timing inconsistencies depending on developer rigor.
 
 ### Speculation & Open Questions
+
 - Controlled photodiode glass-to-glass latency measurements comparing `ares v148` (Metal/Vulkan on 120 Hz–240 Hz VRR) directly against MiSTer `vsync_adjust=2` on identical test ROMs remain an open empirical benchmark to run if `ROC Arcade` builds a hardware latency rig.
 
 ## Primary Citations

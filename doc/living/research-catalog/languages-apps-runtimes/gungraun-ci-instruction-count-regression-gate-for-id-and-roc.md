@@ -33,18 +33,18 @@
 
 ### Recommended `Soft` vs. `Hard` Thresholds & `v7` JSON Integration
 
-| Benchmark Tier | Tool Backend | Metric | `Soft` Limit (Warn) | `Hard` Limit (Fail PR) | Primary Catch |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Shared CI PR Gate | `Callgrind` | `Ir` (Instructions) | `+2.0%` | `+5.0%` | Algorithmic / loop / serialization regressions |
-| Shared CI PR Gate | `DHAT` | `TotalBytes` / `TotalBlocks` | `+1.0%` | `+5.0%` | Hidden heap allocations, `String`/`Vec` churn |
-| Dedicated HW Gate | Linux `perf` | `cycles` / `branch-misses` | `+3.0%` | `+8.0%` | SIMD, cache-line false sharing, lock contention |
+| Benchmark Tier    | Tool Backend | Metric                       | `Soft` Limit (Warn) | `Hard` Limit (Fail PR) | Primary Catch                                   |
+| :---------------- | :----------- | :--------------------------- | :------------------ | :--------------------- | :---------------------------------------------- |
+| Shared CI PR Gate | `Callgrind`  | `Ir` (Instructions)          | `+2.0%`             | `+5.0%`                | Algorithmic / loop / serialization regressions  |
+| Shared CI PR Gate | `DHAT`       | `TotalBytes` / `TotalBlocks` | `+1.0%`             | `+5.0%`                | Hidden heap allocations, `String`/`Vec` churn   |
+| Dedicated HW Gate | Linux `perf` | `cycles` / `branch-misses`   | `+3.0%`             | `+8.0%`                | SIMD, cache-line false sharing, lock contention |
 
 - **Why `Soft` vs. `Hard` Matters Across `rustc` Upgrades**: Minor LLVM codegen shifts during a `rustc` or Nix flake bump commonly move `Ir` by `0.5%–1.8%`. Setting `Soft` at `+2.0%` (annotation/comment only) and `Hard` at `+5.0%` prevents false-positive build breaks while still blocking accidental $O(N^2)$ loops or extra serialization passes. When bumping `rustc`, regenerate baselines in the toolchain-bump PR itself.
 - **`v7` JSON & CI Reporting**: `gungraun 0.19`'s `v7` JSON (`output_dir` + flat `metrics.Ir` + `{"new": ..., "old": ...}`) can be parsed directly with a 15-line `jq` script to post a concise Markdown diff table on GitHub PRs or ingested into `bencher` for longitudinal trend tracking across `main`.
 
 ## Trade-offs, Failure Modes & Limitations
 
-- **Simulated Cycles $\neq$ Real Silicon Wall-Clock**: Callgrind's cache model ignores out-of-order execution width, hardware prefetchers, AVX-512/NEON vector port pressure, and multi-threaded lock contention. A branchless SIMD optimization can *increase* `Ir` slightly while cutting real wall-clock latency by 3x. Always exempt SIMD/allocator micro-kernels from strict `Ir`-only hard gates and verify them on the Linux `perf` tier (see [Linux Rust Profiling: samply, perf, BOLT, and PGO](../software-tools/linux-rust-profiling-samply-perf-bolt-pgo.md)).
+- **Simulated Cycles $\neq$ Real Silicon Wall-Clock**: Callgrind's cache model ignores out-of-order execution width, hardware prefetchers, AVX-512/NEON vector port pressure, and multi-threaded lock contention. A branchless SIMD optimization can _increase_ `Ir` slightly while cutting real wall-clock latency by 3x. Always exempt SIMD/allocator micro-kernels from strict `Ir`-only hard gates and verify them on the Linux `perf` tier (see [Linux Rust Profiling: samply, perf, BOLT, and PGO](../software-tools/linux-rust-profiling-samply-perf-bolt-pgo.md)).
 - **10x–50x Valgrind Slowdown**: Dynamic binary instrumentation slows execution roughly 10x–50x (and up to ~100x under `DHAT`). Benchmark inputs must stay small (microseconds to low milliseconds native) to keep CI budgets under 2–3 minutes; use `--parallel` to amortize multi-benchmark suites.
 - **Strict Crate / Runner Version Lockstep**: `gungraun` requires `gungraun-runner` to match the crate version exactly. Drift between `Cargo.lock` and CI runner images causes immediate harness failures. Pin both in the repository's Nix `flake.nix` (`devShell` + CI derivation) rather than relying on unpinned global installs.
 - **Cross-Platform, Wasm & Android Constraints**: Valgrind and Linux `perf` are natively Linux-only. macOS (Apple Silicon) and Windows developers cannot run `Callgrind` natively; they must invoke Linux containers via `--valgrind-runner` (or Nix remote builders). Neither `Callgrind` nor `perf` instruments `wasm32-unknown-unknown` directly—for Wasm targets (`Roc` browser shell / `ROC Arcade`), gate native host-compiled core logic with Gungraun and pair it with Wasm binary-size and headless-browser frame-time checks. Android ARM64 targets require native Linux `aarch64` runners or on-device `simpleperf`.
@@ -59,14 +59,17 @@
 ## Epistemic Separation
 
 ### Verified Facts
+
 - Gungraun is the renamed successor to `iai-callgrind` (Apache-2.0/MIT) supporting `library_benchmark!` and `binary_benchmark!` on stable Rust ([Gungraun repository](https://github.com/gungraun/gungraun)).
 - Gungraun `0.18` added `--parallel` / `GUNGRAUN_PARALLEL` + `max_parallel` (`#565`), `const` generics (`#575`), `--valgrind-runner` (`#583`), and `gungraun::prelude` (`#585`); `taiki-e/install-action` distributes `gungraun-runner@0.18.2` ([taiki-e/install-action CHANGELOG](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)).
 - Gungraun `0.19` (`0.19.4`, July 10, 2026) promoted Linux `perf` to a first-class `gungraun::Tool` backend, migrated JSON summaries from `v6` to `v7` (flat `metrics.Ir`, `{"new": ..., "old": ...}` diffs, `Soft`/`Hard` `ToolRegression`), and fixed default regression limits (`#684`) ([Gungraun Releases](https://github.com/gungraun/gungraun/releases)).
 
 ### Vendor / Project Claims
+
 - Gungraun documentation characterizes Valgrind `Callgrind` runs as deterministic single-shot measurements suitable for noisy CI runners where wall-clock benchmarks fluctuate.
 
 ### Speculation & Open Questions
+
 - Exact `Soft`/`Hard` threshold tuning (`+2%`/`+5%` proposed above) should be calibrated empirically across 30+ real `id` and `Roc` PRs—including at least one `rustc` minor upgrade—before enforcing blocking merge checks.
 - Wrapping `--valgrind-runner` around a Nix `bubblewrap` sandbox on macOS via OrbStack/Lima requires a dedicated smoke test to confirm zero path-remapping issues in `v7` JSON `output_dir` emission.
 

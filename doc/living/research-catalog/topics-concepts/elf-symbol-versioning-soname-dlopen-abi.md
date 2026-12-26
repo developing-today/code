@@ -18,16 +18,16 @@ Shipping dynamically linked native Linux binaries, FFI shared libraries, or `dlo
 
 ### 1. Link-Map Order & Global Lookup Scope (GLS)
 
-When `ld-linux` loads an ELF executable, it builds a breadth-first **link-map** (global lookup scope) starting with the main executable, followed by its `DT_NEEDED` dependencies and any libraries opened with `RTLD_GLOBAL` ([man7 Symbol Interposition Slides](https://man7.org/training/download/shlib_symbol_interposition_slides-mkerrisk-man7.org.pdf), [Pernosco ELF Interposition](https://pernos.co/blog/interposition-rtld-local/)). Crucially, ELF objects declare *which* undefined symbols they need (`.dynsym` `UND`) and *which* libraries they depend on (`DT_NEEDED`), but **not** which symbol comes from which library. The dynamic linker resolves every undefined symbol against the **first** matching definition in the lookup scope.
+When `ld-linux` loads an ELF executable, it builds a breadth-first **link-map** (global lookup scope) starting with the main executable, followed by its `DT_NEEDED` dependencies and any libraries opened with `RTLD_GLOBAL` ([man7 Symbol Interposition Slides](https://man7.org/training/download/shlib_symbol_interposition_slides-mkerrisk-man7.org.pdf), [Pernosco ELF Interposition](https://pernos.co/blog/interposition-rtld-local/)). Crucially, ELF objects declare _which_ undefined symbols they need (`.dynsym` `UND`) and _which_ libraries they depend on (`DT_NEEDED`), but **not** which symbol comes from which library. The dynamic linker resolves every undefined symbol against the **first** matching definition in the lookup scope.
 
 - **Symbol Interposition Hazard (Conflicting `libz`, `libssl`, or `OpenBLAS`)**: If a host daemon links `libssl.so.3` globally (or Plugin A loads with `RTLD_GLOBAL`), and Plugin B statically bundles or links a different `libssl`/`libz`/`OpenBLAS` with unhidden global symbols, calls inside Plugin B can silently resolve to the host's (or Plugin A's) incompatible struct layouts—producing immediate `SIGSEGV` or silent memory corruption.
 - **Debugging Interposition Live**: Run with `LD_DEBUG="libs symbols bindings versions"` to trace exact symbol lookup paths and final bindings across every loaded DSO ([man7 Symbol Interposition Slides](https://man7.org/training/download/shlib_symbol_interposition_slides-mkerrisk-man7.org.pdf)).
 
 ### 2. Isolation Flags: `RTLD_LOCAL`, `RTLD_NOW`, `RTLD_DEEPBIND`, & `-Bsymbolic`
 
-- **`RTLD_LOCAL` (Default) + `RTLD_NOW`**: Keeps a plugin's exported symbols out of the global lookup scope so Plugin A cannot pollute Plugin B, while `RTLD_NOW` forces eager resolution at `dlopen()` time so missing symbols fail cleanly on load rather than crashing mid-execution ([`dlopen(3)`](https://linux.die.net/man/3/dlopen)). Note that `RTLD_LOCAL` still lets the host's global symbols interpose calls *made by* the plugin unless the plugin hides internal symbols or uses `-Bsymbolic`/`RTLD_DEEPBIND`.
-- **`RTLD_DEEPBIND` (glibc >= 2.3.4, non-POSIX)**: Places the plugin's own symbol scope *ahead* of the global scope so a self-contained plugin resolves its own symbols first ([`dlopen(3)`](https://linux.die.net/man/3/dlopen)). **Hazard**: `RTLD_DEEPBIND` can break `LD_PRELOAD` allocators/profilers (`heaptrack`, `ASan`, TotalView HIA) and duplicate C++ RTTI/singleton state across host and plugin boundaries ([TotalView `RTLD_DEEPBIND` Docs](https://help.totalview.io/previous_releases/2024.4/HTML/TotalView/totalviewlhug-memory-debugging-requirements.34.15.html)).
-- **Best Defense — Linker Version Scripts + `-fvisibility=hidden`**: Compile plugin internals with `-fvisibility=hidden` and pass a GNU linker version script (`--version-script=exports.map`) exposing *only* the narrow `extern "C"` plugin entrypoints (`global: plugin_init; plugin_step; local: *;`). This prevents accidental interposition without needing `RTLD_DEEPBIND`.
+- **`RTLD_LOCAL` (Default) + `RTLD_NOW`**: Keeps a plugin's exported symbols out of the global lookup scope so Plugin A cannot pollute Plugin B, while `RTLD_NOW` forces eager resolution at `dlopen()` time so missing symbols fail cleanly on load rather than crashing mid-execution ([`dlopen(3)`](https://linux.die.net/man/3/dlopen)). Note that `RTLD_LOCAL` still lets the host's global symbols interpose calls _made by_ the plugin unless the plugin hides internal symbols or uses `-Bsymbolic`/`RTLD_DEEPBIND`.
+- **`RTLD_DEEPBIND` (glibc >= 2.3.4, non-POSIX)**: Places the plugin's own symbol scope _ahead_ of the global scope so a self-contained plugin resolves its own symbols first ([`dlopen(3)`](https://linux.die.net/man/3/dlopen)). **Hazard**: `RTLD_DEEPBIND` can break `LD_PRELOAD` allocators/profilers (`heaptrack`, `ASan`, TotalView HIA) and duplicate C++ RTTI/singleton state across host and plugin boundaries ([TotalView `RTLD_DEEPBIND` Docs](https://help.totalview.io/previous_releases/2024.4/HTML/TotalView/totalviewlhug-memory-debugging-requirements.34.15.html)).
+- **Best Defense — Linker Version Scripts + `-fvisibility=hidden`**: Compile plugin internals with `-fvisibility=hidden` and pass a GNU linker version script (`--version-script=exports.map`) exposing _only_ the narrow `extern "C"` plugin entrypoints (`global: plugin_init; plugin_step; local: *;`). This prevents accidental interposition without needing `RTLD_DEEPBIND`.
 
 ### 3. `DT_SONAME`, `glibc` Version Caps & Automated ABI Gates
 
@@ -36,13 +36,13 @@ When `ld-linux` loads an ELF executable, it builds a breadth-first **link-map** 
 
 ## Native ELF `dlopen` vs. WASI Component Model (WIT)
 
-| Dimension | Native ELF `.so` (`dlopen`) | WASI `0.2` / `0.3` Component Model (WIT) |
-| :--- | :--- | :--- |
-| **Memory & Fault Isolation** | Shared address space; plugin UB crashes or compromises host | Strict linear-memory sandbox + explicit capability virtualization + fuel metering |
-| **Symbol / Dependency Collisions** | High risk without version scripts, `-fvisibility=hidden`, and `RTLD_LOCAL` | Zero symbol collisions (shared-nothing WIT Canonical ABI) |
-| **Call Overhead** | Direct function pointer call (~1–5 ns, zero-copy pointers) | Boundary lifting/lowering copies strings/lists across linear memories |
-| **Cross-Platform / Portability** | OS/arch/libc-specific (`glibc` version caps, `16 KB` Android ELF alignment) | Single `.wasm` artifact runs on Linux, macOS, Windows, Android, and browsers |
-| **Best Role in Our Stack** | Trusted high-throughput native libraries (`OpenBLAS`, GPU/audio drivers, Android NDK `.so`) | Untrusted/third-party plugins, deterministic `ROC Arcade` validators, cross-platform extensions |
+| Dimension                          | Native ELF `.so` (`dlopen`)                                                                 | WASI `0.2` / `0.3` Component Model (WIT)                                                        |
+| :--------------------------------- | :------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------- |
+| **Memory & Fault Isolation**       | Shared address space; plugin UB crashes or compromises host                                 | Strict linear-memory sandbox + explicit capability virtualization + fuel metering               |
+| **Symbol / Dependency Collisions** | High risk without version scripts, `-fvisibility=hidden`, and `RTLD_LOCAL`                  | Zero symbol collisions (shared-nothing WIT Canonical ABI)                                       |
+| **Call Overhead**                  | Direct function pointer call (~1–5 ns, zero-copy pointers)                                  | Boundary lifting/lowering copies strings/lists across linear memories                           |
+| **Cross-Platform / Portability**   | OS/arch/libc-specific (`glibc` version caps, `16 KB` Android ELF alignment)                 | Single `.wasm` artifact runs on Linux, macOS, Windows, Android, and browsers                    |
+| **Best Role in Our Stack**         | Trusted high-throughput native libraries (`OpenBLAS`, GPU/audio drivers, Android NDK `.so`) | Untrusted/third-party plugins, deterministic `ROC Arcade` validators, cross-platform extensions |
 
 ## Failure Modes & Cross-Platform / Wasm / Android Implications
 
@@ -59,14 +59,17 @@ When `ld-linux` loads an ELF executable, it builds a breadth-first **link-map** 
 ## Epistemic Separation
 
 ### Verified Facts
+
 - Linux ELF dynamic linking searches the breadth-first link-map / global lookup scope; `RTLD_LOCAL` is default, `RTLD_NOW` resolves eagerly, `RTLD_DEEPBIND` (glibc >= 2.3.4) searches local scope before global scope, and `RTLD_GLOBAL` inside a `dlmopen` non-initial namespace crashes with `SIGSEGV` ([`dlopen(3)` man7](https://man7.org/linux/man-pages/man3/dlopen.3.html), [`dlopen(3)` linux.die](https://linux.die.net/man/3/dlopen), [man7 Symbol Interposition Slides](https://man7.org/training/download/shlib_symbol_interposition_slides-mkerrisk-man7.org.pdf)).
 - `cargo-zigbuild` targets specific `glibc` floors via `--target <triple>.<glibc_ver>` and verifies the resulting floor via `readelf -W --version-info --dyn-syms`; Zig `0.15+` requires `clang 18+` for `bindgen` ([rust-cross/cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild)).
 - `libabigail` (`abidiff`) analyzes DWARF debuginfo and XML ABI corpora to detect ELF binary compatibility regressions ([Red Hat `libabigail` Guide](https://developers.redhat.com/articles/2024/05/20/application-binary-interface-compatibility-testing-libabigail)).
 
 ### Vendor / Tooling Claims
+
 - `libabigail` maintainers emphasize that static DWARF-based ABI diffing catches layout and signature breaks systematically where runtime smoke tests miss unexercised code paths ([Red Hat `libabigail` Guide](https://developers.redhat.com/articles/2024/05/20/application-binary-interface-compatibility-testing-libabigail)).
 
 ### Speculation & Open Questions
+
 - Whether `developing-today/code` should standardize all Linux release binaries on fully static `musl` (with `mimalloc` to avoid `musl`'s slow default allocator) vs. `cargo-zigbuild` `glibc 2.28` depends on NSS/DNS and `dlopen` GPU/audio needs per binary (`id` desktop needs `glibc`; headless `Fleet` agents fit `musl`).
 
 ## Primary Citations
