@@ -118,7 +118,7 @@ proptest! {
         // JSON round-trip preserves report and all_passed.
         let json = serde_json::to_string(&report).unwrap();
         let decoded: ConformanceReport = serde_json::from_str(&json).unwrap();
-        prop_assert_eq!(decoded, report);
+        prop_assert_eq!(&decoded, &report);
         prop_assert!(decoded.all_passed());
 
         // Tampering with any row flips all_passed to false.
