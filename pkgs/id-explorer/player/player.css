@@ -2310,32 +2310,46 @@ body:has(#game-dialog[open]) {
 }
 
 .session-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
   gap: 6px;
   margin-bottom: 8px;
 }
 
+@media (max-width: 540px) {
+  .session-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .session-tabs button {
-  flex: 1 1 auto;
   min-height: 44px;
   font-size: 0.9rem;
 }
 
-.session-tabs button[aria-selected="true"] {
-  border-color: var(--accent, #6de2c6);
-  background: rgba(110, 226, 198, 0.14);
+.session-tabs button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #09271e;
 }
 
-[data-session-tab="play"]
-  #controls
-  :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
+/* Focus always shows the pad. Restore the selected filter on exit. */
+[data-focus] #session-tabs {
   display: none;
 }
 
-[data-session-tab="saves"] #controls :is(#keys, #seats, #line, #scorebook, #deal, #pair-box) {
+[data-session-tab="play"] #controls > :is(#progress, #pair-box, details:not(#scorebook)) {
   display: none;
 }
 
-[data-session-tab="share"] #controls :is(#keys, #line, #manage-slots, #progress, #recovery, #copies) {
+body:not([data-focus]):is([data-session-tab="saves"], [data-session-tab="share"])
+  #controls > :is(#keys, #line, #hint, .pad-mode-bar, .ld-manual) {
+  /* Override game-specific grid and flex layouts, including virtual decks. */
+  display: none !important;
+}
+
+body:not([data-focus])[data-session-tab="saves"] #controls :is(#seats, #scorebook, #deal, #pair-box),
+body:not([data-focus])[data-session-tab="share"] #controls :is(#manage-slots, #progress, #recovery, #copies) {
   display: none;
 }
 

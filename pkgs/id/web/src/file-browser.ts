@@ -51,9 +51,12 @@ export function fileListUrl(pager = window.location.search): string {
 export function bindFileListKeyboard(): () => void {
   const list = document.querySelector<HTMLElement>("#file-list-content ul");
   if (!list) return () => {};
-  const rows = Array.from(list.querySelectorAll<HTMLElement>(".file-item")).filter(
-    (row) => row.style.display !== "none",
-  );
+  const rows = Array.from(list.querySelectorAll<HTMLElement>(".file-item")).filter((row) => {
+    if (!row.hidden && row.style.display !== "none") return true;
+    row.tabIndex = -1;
+    row.setAttribute("aria-selected", "false");
+    return false;
+  });
   if (rows.length === 0) return () => {};
 
   list.setAttribute("role", "listbox");
@@ -144,13 +147,58 @@ export function bindFileListKeyboard(): () => void {
     if (index >= 0 && index !== active) applyActive(index, false);
   };
 
-  applyActive(0, false);
+  // Keep the current row when revealing extra files before it. If the
+  // selected row was hidden, the first visible option becomes the Tab stop.
+  applyActive(rows.findIndex((row) => row.getAttribute("aria-selected") === "true"), false);
   list.addEventListener("keydown", onKeydown);
   list.addEventListener("focusin", onFocusIn);
   return () => {
     clearTimeout(typeTimer);
     list.removeEventListener("keydown", onKeydown);
     list.removeEventListener("focusin", onFocusIn);
+  };
+}
+
+/**
+ * Keep filtering and the keyboard model in sync for the lifetime of one
+ * files page. The checkbox survives partial swaps, but the list does not.
+ */
+export function bindFileRows() {
+  const content = document.getElementById("file-list-content");
+  if (!content) return;
+  const showAuto = document.querySelector<HTMLInputElement>("#show-auto");
+  let unbind: (() => void) | undefined;
+  const refresh = () => {
+    unbind?.();
+    const items = content.querySelectorAll<HTMLElement>(".file-item");
+    let hiddenCount = 0;
+    for (const item of items) {
+      if (showAuto && (item.dataset.kind === "auto" || item.dataset.kind === "archive")) {
+        item.style.display = showAuto.checked ? "" : "none";
+        if (!showAuto.checked) hiddenCount++;
+      }
+    }
+    // A page of only automatic files otherwise appears blank, even though
+    // the pager counts them. Keep the pager usable and explain the filter.
+    content.querySelector("[data-files-filtered]")?.remove();
+    if (hiddenCount > 0 && hiddenCount === items.length) {
+      const notice = document.createElement("p");
+      notice.dataset.filesFiltered = "";
+      notice.setAttribute("role", "status");
+      notice.textContent = "All files on this page are hidden. Turn on “show auto/archive” to see them.";
+      content.prepend(notice);
+      content.querySelector("#file-list-live")?.remove();
+    }
+    unbind = bindFileListKeyboard();
+  };
+  showAuto?.addEventListener("change", refresh);
+  refresh();
+  return {
+    refresh,
+    dispose() {
+      showAuto?.removeEventListener("change", refresh);
+      unbind?.();
+    },
   };
 }
 

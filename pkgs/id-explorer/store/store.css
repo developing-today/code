@@ -132,6 +132,20 @@ button:disabled {
 .tools {
   margin: 25px 0;
 }
+#active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -6px 0 14px;
+}
+#active-filters button {
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 24px;
+  background: var(--id-raised, #173431);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .tools input {
   flex: 1;
   max-width: 360px;
@@ -1075,6 +1089,47 @@ dialog::backdrop {
   border-left: 1px solid var(--border);
   text-decoration: none;
   color: var(--id-warm, #ffde93);
+}
+/* Keep the game title legible beside Preview in a narrow column. */
+#directory-list li {
+  container-type: inline-size;
+}
+@container (max-width: 365px) {
+  #directory-list .game-entry button {
+    grid-template-columns: 36px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  #directory-list .game-entry .art {
+    width: 36px;
+    height: 36px;
+    align-self: start;
+    grid-row: span 2;
+  }
+  #directory-list .game-entry .directory-action {
+    grid-column: 2;
+    font-weight: 750;
+  }
+}
+/* With a landscape keyboard or a short viewport, scroll the whole
+   sheet rather than shrinking the results list to zero height. */
+@media (max-height: 520px) {
+  #directory[open] {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-y: auto;
+  }
+  #directory > * {
+    flex-shrink: 0;
+  }
+  #directory-list {
+    overflow: visible;
+  }
+  .directory-heading {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+  }
 }
 .game-reel {
   background: radial-gradient(ellipse at 50% 100%, #203756, transparent 90%), #09121f;

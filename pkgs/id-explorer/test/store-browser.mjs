@@ -227,6 +227,24 @@ async function exercise(browser, width) {
     await all.focus();
     await page.keyboard.press("Enter");
     assert.equal(await all.getAttribute("aria-pressed"), "true");
+    // Oracle: the directory spans the catalog, even when the underlying
+    // listing rail is narrowed to a mood that excludes the chosen game.
+    await moodPuzzle.click();
+    assert.equal(await page.locator('#cards [data-id="chess"]').count(),0);
+    await page.getByRole("button",{name:"Remove mood filter Puzzle",exact:true}).click();
+    assert.equal(await moodPuzzle.getAttribute("aria-pressed"),"false");
+    assert.equal(await page.locator("#search:focus").count(),1);
+    await moodPuzzle.click();
+    await page.click("#games");
+    await page.fill("#directory-search","chess");
+    await page.getByRole("link",{name:"Preview Chess",exact:true}).click();
+    assert.equal(await page.innerText("#title"),"Chess");
+    assert.equal(await page.locator("#title:focus").count(),1);
+    assert.equal(await moodPuzzle.getAttribute("aria-pressed"),"false");
+    await page.click('#detail [data-genre="board"]');
+    await page.click("#directory-close");
+    await page.getByRole("button",{name:"Remove genre filter Board",exact:true}).click();
+    assert.equal(new URL(page.url()).searchParams.has("genre"),false);
     console.log("STORE_KEYBOARD_FILTERS_OK", width);
     const releases = (await read()).listings;
     const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
@@ -286,10 +304,14 @@ async function exercise(browser, width) {
       return;
     }
     await page.click('[data-tab="saved"]');
+    await moodPuzzle.click();
     await page.click("#all-apps");
     const rows = page.locator("#directory-list button");
     const catalog = (await read()).listings.filter(x=>!x.hidden);
-    assert.equal(await rows.count(),catalog.length);
+    // Oracle: the complete set of release IDs and displayed titles must
+    // agree with the API. Counts alone cannot detect a duplicate row.
+    const displayed = await rows.evaluateAll(nodes=>nodes.map(row=>[row.dataset.id,row.querySelector("strong").textContent]));
+    assert.deepEqual(displayed.sort(),catalog.map(x=>[x.id,x.title]).sort());
     assert.ok(await page.locator("#directory").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await checkView("directory");
     await page.selectOption("#directory-category","Social");
@@ -308,6 +330,8 @@ async function exercise(browser, width) {
     await room.locator("#copy-load:enabled").waitFor();
     await command("leave","#stop");
     await page.locator("#directory").waitFor();
+    // Closing a direct launch restores the user's library and mood.
+    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "true");
     assert.equal(await page.inputValue("#directory-search"),"messaging");
     assert.equal(await page.inputValue("#directory-category"),"Social");
     assert.equal(await page.locator('[data-tab=saved]').getAttribute("aria-pressed"),"true");
@@ -321,6 +345,7 @@ async function exercise(browser, width) {
     // Escape in a focused search input clears the query first. Exercise
     // the touch close action, then keyboard dismissal from the dialog.
     await page.click("#directory-close");
+    await moodPuzzle.click();
     await page.click("#all-apps");
     await page.selectOption("#directory-category","copies");
     assert.equal(await rows.count(),1);
@@ -372,6 +397,19 @@ async function exercise(browser, width) {
     assert.ok(games.includes("aurora-reach"));
     assert.equal(await page.locator(".directory-preview").count(),games.length);
     await checkView("games");
+    // Oracle: phone rotation leaves every game row reachable. The short
+    // viewport scrolls the sheet as one unit, including its last result.
+    for (const [w,h] of [[320,568],[740,320]]) {
+      await page.setViewportSize({width:w,height:h});
+      await rows.last().scrollIntoViewIfNeeded();
+      assert.ok(await page.locator("#directory-list").evaluate(list=>
+        list.clientHeight > 0 && list.scrollWidth <= list.clientWidth + 1));
+      assert.ok(await rows.last().evaluate(row=>{
+        const rect=row.getBoundingClientRect();
+        return rect.bottom > 0 && rect.top < innerHeight;
+      }));
+    }
+    await page.setViewportSize({width,height:860});
     // Oracle: Preview opens the listing and its sample, never a live
     // session or a guest module. Each position comes from a separate
     // render. The game rules and the display can be used independently.

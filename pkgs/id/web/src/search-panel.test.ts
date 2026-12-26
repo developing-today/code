@@ -387,6 +387,42 @@ describe("match count refresh on document edits", () => {
 // ── Keyboard operability (#26284) ──────────────────────────────────
 
 describe("search panel keyboard operability", () => {
+  // Oracle: the visible field, plugin query and count agree after reopening.
+  it("restores the query and recounts edits made while search was closed", () => {
+    const { view, container } = createViewWithDoc("foo foo");
+    activeView = view;
+    activeContainer = container;
+    openAndSearch(view, container, "foo");
+    container.querySelector<HTMLButtonElement>("#search-close")!.click();
+    expect(getSearchState(view.state)?.query.search).toBe("");
+    view.dispatch(view.state.tr.delete(5, 9));
+
+    triggerSearchKey(view, "f");
+    expect(container.querySelector<HTMLInputElement>("#search-input")!.value).toBe("foo");
+    expect(getSearchState(view.state)?.query.search).toBe("foo");
+    expect(matchCountText(container)).toBe("1 match");
+  });
+
+  // Oracle: IME candidate keys have no editor side effects and retain their browser defaults.
+  it("leaves composing keys to the input method in both fields", () => {
+    const { view, container } = createViewWithDoc("foo foo");
+    activeView = view;
+    activeContainer = container;
+    openAndSearch(view, container, "foo");
+    triggerSearchKey(view, "h");
+    const before = view.state;
+    for (const selector of ["#search-input", "#replace-input"]) {
+      const field = container.querySelector<HTMLInputElement>(selector)!;
+      for (const key of ["Enter", "ArrowDown", "Escape"]) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true });
+        field.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(view.state).toBe(before);
+      }
+    }
+    expect(container.querySelector<HTMLElement>(".search-panel")!.style.display).not.toBe("none");
+  });
+
   it("match count is announced through an aria-live region", () => {
     const { view, container } = createViewWithDoc("foo foo");
     activeView = view;

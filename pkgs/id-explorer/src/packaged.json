@@ -1733,7 +1733,7 @@
     "version": "0.1.0",
     "description": "Fantasy-console fixed-tick endless runner with 4-color palette HUD, jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking, and replay hash verification.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",

@@ -1163,6 +1163,26 @@ img.ProseMirror-separator {
   opacity: 1;
 }
 
+/* Leave room for the query on phones and at browser zoom. A zero flex
+   basis lets the count and toolbar squeeze the field to its padding. */
+@media (max-width: 600px), (pointer: coarse) {
+  .search-field {
+    flex: 1 1 12rem;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .search-panel :is(.search-btn, .search-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .search-panel :is(.search-toggle, .search-match-count) {
+    opacity: 1;
+  }
+}
+
 /* prosemirror-search match highlighting */
 .ProseMirror .ProseMirror-search-match {
   background-color: oklch(from var(--color-warning) l c h / 0.3);

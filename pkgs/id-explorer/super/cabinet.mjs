@@ -641,10 +641,22 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const nativeScores=!frame && (activeGame?.id==='rally' ? dialog.querySelector('.rally [data-ranks]') :
     activeGame?.id==='lanterns' ? dialog.querySelector('.lantern-game [data-board]') : null)
   const watchURL=nativeScores ? null : replayOverlayURL(activeGame)
-  let replaySheet=null
+  function frameEscape(e){
+    if(disposed||e.key!=='Escape'||e.defaultPrevented||e.isComposing||document.fullscreenElement)return
+    e.preventDefault()
+    if(e.repeat)return
+    if(api.handleBack)api.handleBack()
+    else api.close()
+  }
+  let replaySheet=null,replayOpener=null
   function closeReplaySheet(){
     replaySheet?.remove()
     replaySheet=null
+    if(!disposed&&replayOpener){
+      const target=replayOpener.isConnected?replayOpener:scoresBtn
+      target.focus?.({preventScroll:true})
+    }
+    replayOpener=null
   }
   function openReplaySheet(url,label='Replay'){
     if(!url)return
@@ -657,6 +669,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       safeHref=parsed.href
     }catch{return}
     closeReplaySheet()
+    replayOpener=document.activeElement
     const sheet=document.createElement('div')
     sheet.className='cabinet-replay-sheet'
     sheet.setAttribute('role','region')
@@ -674,6 +687,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     bar.append(heading,closeBtn)
     const view=document.createElement('iframe')
     view.title=label
+    view.onload=()=>{
+      try{view.contentWindow?.addEventListener('keydown',frameEscape)}catch{}
+    }
     view.src=safeHref
     view.setAttribute('allow','fullscreen')
     sheet.append(bar,view)
@@ -731,6 +747,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   function renderDrawer(){
     if(!drawer)return
+    const keepTabFocus=drawer.querySelector?.('.cabinet-score-tabs button:focus')
     drawer.replaceChildren?.()
     const tabs=document.createElement('div')
     tabs.className='cabinet-score-tabs'
@@ -754,6 +771,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       tabs.append(allRuns)
     }
     drawer.append(tabs)
+    if(keepTabFocus)tabs.querySelector('[aria-pressed="true"]').focus({preventScroll:true})
     const status=document.createElement('p')
     status.setAttribute('role','status')
     if(!loaded){
@@ -977,6 +995,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       drawer.remove()
       drawer=null
       scoresBtn.setAttribute('aria-expanded','false')
+      scoresBtn.focus?.({preventScroll:true})
       return
     }
     // Wake Rush owns its difficulty, lap, private scores and replay viewer.
@@ -996,6 +1015,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     dialog.append(drawer)
     scoresBtn.setAttribute('aria-expanded','true')
     refresh()
+    drawer.querySelector?.('[aria-pressed="true"]')?.focus({preventScroll:true})
   }
   expand.onclick=()=>{
     if(fullscreen())document.exitFullscreen().catch(()=>{})
@@ -1028,17 +1048,12 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           awaitingRank=false
           refresh()
         }
-        const onKeydown=e=>{
-          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
-            e.preventDefault();api.close()
-          }
-        }
         if(!hideScores){
           win.addEventListener('id-sync-state',synced)
           win.addEventListener('id-cabinet-finished',finished)
           win.addEventListener('id-cabinet-ready',refresh)
         }
-        win.addEventListener('keydown',onKeydown)
+        win.addEventListener('keydown',frameEscape)
         detachFrame=()=>{
           try{
             if(!hideScores){
@@ -1046,7 +1061,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
               win.removeEventListener('id-cabinet-finished',finished)
               win.removeEventListener('id-cabinet-ready',refresh)
             }
-            win.removeEventListener('keydown',onKeydown)
+            win.removeEventListener('keydown',frameEscape)
           }catch{}
         }
         if(document.activeElement===exit||document.activeElement===dialog||document.activeElement===document.body)win.focus()
