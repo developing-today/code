@@ -117,12 +117,16 @@ proptest! {
         prop_assert!(RelaySinks::new(with_dup).is_err());
 
         // Invalid schemes, empty hosts, queries, fragments, and whitespace are rejected.
-        prop_assert!(RelaySinks::new([format!("ftp://{}/pkarr", unique_hosts[0])]).is_err());
+        let bad_sink_1 = format!("ftp://{}/pkarr", unique_hosts[0]);
+        prop_assert!(RelaySinks::new([bad_sink_1]).is_err());
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["https:///path"]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}?k=1", expected[0])]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}#frag", expected[0])]).is_err());
-        prop_assert!(RelaySinks::new([format!("{} extra", expected[0])]).is_err());
+        let bad_sink_2 = format!("{}?k=1", expected[0]);
+        prop_assert!(RelaySinks::new([bad_sink_2]).is_err());
+        let bad_sink_3 = format!("{}#frag", expected[0]);
+        prop_assert!(RelaySinks::new([bad_sink_3]).is_err());
+        let bad_sink_4 = format!("{} extra", expected[0]);
+        prop_assert!(RelaySinks::new([bad_sink_4]).is_err());
     }
 
     /// `PublishReport::succeeded()` and `contested()` match exact `SinkOutcome` classifications
@@ -167,10 +171,10 @@ proptest! {
         for ((base, outcome), expected_status) in report.outcomes.iter().zip(statuses.iter()) {
             prop_assert!(bases.contains(base));
             match expected_status {
-                None => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. })),
+                None => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. }), "expected Unreachable"),
                 Some(c) if (200..300).contains(c) => prop_assert_eq!(outcome, &SinkOutcome::Accepted),
                 Some(409) => prop_assert_eq!(outcome, &SinkOutcome::Stale),
-                Some(c) => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if status == c)),
+                Some(c) => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if status == c), "expected Refused with the status"),
             }
         }
     }
