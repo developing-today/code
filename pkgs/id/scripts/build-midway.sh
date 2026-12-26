@@ -45,6 +45,12 @@ export ROC="${ROC:-roc}"
 # cached build: Sonar Hunt's stdio binary builds once and then crashes the
 # compiler on every rebuild (#29667). Every build here starts cold.
 source "$id_root/examples/roc-toolchain.sh"
+# id-sprites' Gallery module is generated, not checked in. An app that
+# imports the package (from any of its entry points or shared modules)
+# needs it before any of its targets builds.
+if grep -qs 'packages/id-sprites/package.roc' ../*/main.roc; then
+  bash "$id_root/packages/id-sprites/ensure-gallery.sh"
+fi
 case "$target" in
 web)
   platform=roc-web-wasm

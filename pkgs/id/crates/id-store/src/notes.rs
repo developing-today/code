@@ -79,6 +79,7 @@ pub enum NotePrincipal {
 
 /// One access grant on a note: a principal and what it may do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NoteGrant {
     /// Who the grant names.
     pub principal: NotePrincipal,
@@ -360,6 +361,7 @@ pub fn check_note_op(kind: &str, op: &NoteOp) -> Result<(), NoteError> {
 /// policy snapshot and rebuild the log from them after a restart
 /// (#3819): the events are the durable form of the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppliedNote {
     /// The event's ID. For a `note.create`, this is also the note's stable ID.
     pub id: Hash,
@@ -1456,5 +1458,40 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn note_grant_and_applied_note_reject_unknown_fields() {
+        let grant = NoteGrant {
+            principal: NotePrincipal::User(author(1)),
+            role: NoteRole::Write,
+        };
+        let mut grant_val = serde_json::to_value(&grant).expect("serialize NoteGrant");
+        assert_eq!(
+            serde_json::from_value::<NoteGrant>(grant_val.clone()).expect("roundtrip NoteGrant"),
+            grant
+        );
+        grant_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<NoteGrant>(grant_val)
+            .expect_err("NoteGrant must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let applied = create(10, b"first");
+        let mut applied_val = serde_json::to_value(&applied).expect("serialize AppliedNote");
+        assert_eq!(
+            serde_json::from_value::<AppliedNote>(applied_val.clone())
+                .expect("roundtrip AppliedNote"),
+            applied
+        );
+        applied_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<AppliedNote>(applied_val)
+            .expect_err("AppliedNote must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
     }
 }

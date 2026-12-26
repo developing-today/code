@@ -1,7 +1,7 @@
 ## Pure deterministic sliding sequence delivery window for ordered replication frames across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Classifies incoming sequence numbers relative to the next expected sequence and bounded lookahead window.
 DeliveryWindow := {}.{
-    DeliveryWindow : {
+    State : {
         next_expected : U64,
         window_size : U64,
         delivered_count : U64,
@@ -10,7 +10,7 @@ DeliveryWindow := {}.{
     Disposition : [AlreadyDelivered, InOrder, BufferedFuture, BeyondWindow]
 
     ## Initialize a delivery window starting at `start_seq` with positive `window_size`.
-    init : U64, U64 -> Try(DeliveryWindow, [InvalidWindowSize])
+    init : U64, U64 -> Try(State, [InvalidWindowSize])
     init = |start_seq, window_size| {
         if window_size == 0 {
             Err(InvalidWindowSize)
@@ -24,23 +24,23 @@ DeliveryWindow := {}.{
     }
 
     ## Next contiguous sequence number expected for immediate delivery.
-    next_expected : DeliveryWindow -> U64
+    next_expected : State -> U64
     next_expected = |win| win.next_expected
 
     ## Configured lookahead window width.
-    window_size : DeliveryWindow -> U64
+    window_size : State -> U64
     window_size = |win| win.window_size
 
     ## Total number of frames advanced in-order through this window.
-    delivered_count : DeliveryWindow -> U64
+    delivered_count : State -> U64
     delivered_count = |win| win.delivered_count
 
     ## Exclusive upper sequence bound accepted into the lookahead window.
-    max_acceptable : DeliveryWindow -> U64
+    max_acceptable : State -> U64
     max_acceptable = |win| win.next_expected + win.window_size
 
     ## Classify an incoming sequence number against the current window bounds.
-    classify : DeliveryWindow, U64 -> Disposition
+    classify : State, U64 -> Disposition
     classify = |win, seq| {
         if seq < win.next_expected {
             AlreadyDelivered
@@ -54,7 +54,7 @@ DeliveryWindow := {}.{
     }
 
     ## Advance the window by one frame when `seq == next_expected`.
-    advance_in_order : DeliveryWindow, U64 -> Try(DeliveryWindow, [OutOfOrder])
+    advance_in_order : State, U64 -> Try(State, [OutOfOrder])
     advance_in_order = |win, seq| {
         if seq != win.next_expected {
             Err(OutOfOrder)
