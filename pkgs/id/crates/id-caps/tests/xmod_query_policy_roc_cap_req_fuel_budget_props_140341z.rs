@@ -117,7 +117,7 @@ proptest! {
         probe_tag in 0u8..16u8,
         clearance in arb_sensitivity(),
         origin in arb_origin(),
-        gen in any::<u64>(),
+        generation in any::<u64>(),
     ) {
         let mut classifications = HashMap::new();
         for (tag, sens) in entries {
@@ -125,10 +125,15 @@ proptest! {
         }
         let authority = StubAuthority {
             allowed: allowed_tags.into_iter().map(|t| *graph_id(t).as_bytes()).collect(),
-            generation: gen,
+            generation,
         };
         let ctx = ClassifiedQueryContext::new(&classifications, clearance, origin);
-        let policy = ctx.policy(&authority);
+        let policy = ClassifiedGraphPolicy {
+            authority: &authority,
+            classifications: &classifications,
+            clearance,
+            origin,
+        };
         let probe = graph_id(probe_tag);
 
         let expected_sens = classifications
@@ -160,7 +165,7 @@ proptest! {
         pairs in prop::collection::vec((0u8..32u8, arb_sensitivity()), 1..12),
         clearance in arb_sensitivity(),
         origin in arb_origin(),
-        gen in any::<u64>(),
+        generation in any::<u64>(),
     ) {
         let mut map_fwd = HashMap::new();
         let mut map_rev = HashMap::new();
@@ -175,7 +180,7 @@ proptest! {
 
         let auth = StubAuthority {
             allowed: BTreeSet::new(),
-            generation: gen,
+            generation,
         };
         let p_fwd = ClassifiedGraphPolicy {
             authority: &auth,
@@ -239,7 +244,8 @@ proptest! {
         let out_canonical = generate_cap_req(&doc_canonical, PurityLevel::UnscopedImpure).unwrap();
         prop_assert_eq!(&out_mixed, &out_canonical);
         prop_assert!(out_mixed.contains("CapReq := [\n"));
-        prop_assert!(out_mixed.ends_with("].{}\n"));
+        let mixed_suffix = "].{}\n";
+        prop_assert!(out_mixed.ends_with(mixed_suffix));
 
         let mut seen_req_tags = BTreeSet::new();
         let mut seen_res_tags = BTreeSet::new();
@@ -291,7 +297,8 @@ proptest! {
             &decls.cap_result,
             &generate_cap_result(&doc, PurityLevel::UnscopedImpure).unwrap()
         );
-        prop_assert!(decls.cap_result.contains("Refused({ code : Str }),"));
+        let refused_marker = "Refused({ code : Str }),";
+        prop_assert!(decls.cap_result.contains(refused_marker));
 
         for cap_str in &typed_caps {
             let cap = CapName::parse(cap_str).unwrap();
@@ -644,7 +651,12 @@ proptest! {
             generation: 7,
         };
         let ctx = ClassifiedQueryContext::new(&classifications, clearance, origin);
-        let policy = ctx.policy(&auth);
+        let policy = ClassifiedGraphPolicy {
+            authority: &auth,
+            classifications: &classifications,
+            clearance,
+            origin,
+        };
 
         let doc = make_doc(&["time.now", "random.u64"], &[]);
         let decls = compose_capability_declarations(&doc, PurityLevel::UnscopedImpure)
