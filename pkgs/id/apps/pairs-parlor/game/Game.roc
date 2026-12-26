@@ -727,3 +727,60 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect snapshot(play(init(0), "x")) == "P2AAAxAM"
+expect snapshot(play(init(0), "x")) == "P2AAAxAA"
+expect {
+    r = restore("P2AAMxAM")
+    p = play(init(0), "x")
+    r.pos == p.pos
+}
+expect {
+    r = restore("P2AAMxAM")
+    p = play(init(0), "x")
+    r.choice == p.choice
+}
+expect {
+    r = restore("P2AAMxAM")
+    p = play(init(0), "x")
+    r.journal == p.journal
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.phase == "in_progress"
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.phase == "rose"
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 17
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 12
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 10
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.seed == 0
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.seed == 2
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.attempt == 0
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.attempt == 2
+}
