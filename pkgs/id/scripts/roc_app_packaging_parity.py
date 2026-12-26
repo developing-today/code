@@ -90,17 +90,11 @@ def app_errors(app_dir: Path) -> list[str]:
     return errors
 
 
-# Targets the pinned Roc nightly cannot build yet (#32247): the compiler
-# crashes on bloodline-ascent and has not finished the others in over an
-# hour. Each keeps its entry point; take it off this list with its build.sh.
+# Targets the pinned Roc nightly cannot build yet (#32247): Guildhall
+# Frontier's world program stalls LLVM, and the dev backend emits one
+# function past WebAssembly's size limit. Take it off with its build.sh.
 UNBUILT = {
-    ("abyss-ledger", "program"),
-    ("abyss-ledger", "stdio"),
-    ("bloodline-ascent", "program"),
-    ("bloodline-ascent", "stdio"),
     ("guildhall-frontier", "program"),
-    ("star-sector-bbs", "program"),
-    ("star-sector-bbs", "stdio"),
 }
 
 
