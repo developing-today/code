@@ -763,3 +763,39 @@ expect Str.ends_with(probe_move(0), " 2")
 expect List.len(Str.to_utf8(probe_move(0))) == 9
 expect List.len(Str.to_utf8(probe_move(0))) == 10
 expect List.len(Str.to_utf8(probe_move(0))) == 11
+
+fixed_move : U64 -> Str
+fixed_move = |s| {
+    g = init(s)
+    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
+    "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+}
+
+expect probe_move(0) == "press 1.0 1.0"
+expect probe_move(0) == "press 1.2 2.0"
+expect fixed_move(0) == "press 1 1"
+expect fixed_move(0) == "press 1 2"
+
+expect {
+    g = init(0)
+    spent = play(g, List.repeat(fixed_move(0), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(0)
+    spent = play(g, List.repeat(fixed_move(0), budget(g)))
+    restore(snapshot(spent)) == spent and update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(0)
+    near = play(g, List.repeat(fixed_move(0), budget(g) - 3))
+    presses_left(near) == 3 and Str.contains(view(near), "Danger:")
+}
+
+expect {
+    g = init(0)
+    wasted = play(g, List.concat(List.repeat(fixed_move(0), 4), solving_moves(g)))
+    wasted.won and score(wasted) == 800 and grade(wasted) == "B"
+}
