@@ -378,19 +378,35 @@ directly). The Cloudflare Worker packaging for the webhook receiver is a
 follow-up; the receiver here follows the same HMAC discipline and is a
 drop-in for that edge gateway's `/github/webhook` route.
 
+## Process intervals
+
+While the projector process is alive, `serve()` in `pm-stack/projector/src/server.ts`
+owns one recurring background interval inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6,
+#9850, #17644):
+
+- **Health-snapshot refresh (`HEALTH_REFRESH_MS = 15_000`):** executes an immediate
+  refresh at process start and polls every 15 seconds via an unref'd `setInterval`
+  (`healthTimer`), updating the cached counts served by `GET /health` (snapshots older
+  than `HEALTH_SNAPSHOT_STALE_MS = 120_000` return HTTP `503`).
+
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6) in the same pass whenever
+this cadence or entrypoint changes.
+
 ## Scheduled CI workflows
 
 Two GitHub Actions workflows exercise the projector on a nightly schedule and on
-`workflow_dispatch` (inventoried in `doc/fleet-schedule-registry.md` Surface 4;
+`workflow_dispatch` (inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4;
 neither runs on `push` or `pull_request`):
 
-- **PMO contract conformance (`.github/workflows/pmo-contract-conformance.yml`):**
+- **PMO contract conformance ([`.github/workflows/pmo-contract-conformance.yml`](../../.github/workflows/pmo-contract-conformance.yml)):**
   runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout, verifying
   manifest-driven projector selection (`.github/scripts/test_pmo_projector_selection.py`)
   and running `pmo_contract_conformance` with `PMO_CONFORMANCE_REQUIRE_PROJECTOR=1`.
-- **pm-stack tests (`.github/workflows/pm-stack-tests.yml`):** runs daily at
-  07:17 UTC (`17 7 * * *`) with 5–20 minute per-job timeouts across the
-  `pm-stack` test suites.
+- **pm-stack tests ([`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)):** runs daily at
+  07:17 UTC (`17 7 * * *`) with 5–20 minute per-job timeouts; job `test` runs
+  `bun install --frozen-lockfile` (`Install projector dependencies`) and `bun test`
+  (`Test projector`) in `pm-stack/projector`.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever
 these schedules or entrypoints change.
