@@ -23,7 +23,7 @@ assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Snapshot/restore roundtrip + trailing-data rejection.
 const winSnap = app.snapshot();
-assert.ok(winSnap.startsWith("M1"));
+assert.ok(winSnap.startsWith("M5"));
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(winSnap);
 assert.equal(resumed.snapshot(), winSnap);
@@ -42,7 +42,7 @@ assert.equal(app.records().turns, 7);
 app.reset(0);
 for (const cmd of ["a1", "b1", "a2", "bot"]) app.update(1, cmd);
 assert.equal(app.records().bot_enabled, true);
-assert.ok(app.snapshot().startsWith("M2"));
+assert.ok(app.snapshot().startsWith("M6"));
 assert.equal(app.records().turns, 4);
 assert.ok(app.view().includes(" B "));
 

@@ -15,6 +15,7 @@ import interaction.LongPress
 import interaction.DoubleTap
 import interaction.SwipeGesture
 import interaction.PinchZoom
+import interaction.HoverDelay
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -344,3 +345,6 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+## HoverDelay: one public behaviour each, through the package.
+expect HoverDelay.init(60001, 100) == Err(InvalidDelay)

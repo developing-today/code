@@ -58,6 +58,14 @@ The remaining provider families in the design:
 
 Discovery and negotiation between a consumer and a provider are designed in `2026-11-08T09-10-14Z_design_id5899_provider_discovery_negotiation` (2026-11-08), surveyed into the sync chapter because negotiation is a wire concern; see [Design: sync, replication and FileOps](sync-fileops.md). Routing across providers is supplemented by `2026-11-13T09-26-00Z_design_pool_effort_system` (2026-11-13): per-capability routing, failover, and pools treated as models.
 
+### Discovery, terms, and permission are separate
+
+The [provider negotiation decision](https://github.com/developing-today/code/pull/7603) defines three separate boundaries. A local registry entry describes a built-in provider; it does not prove a remote device is visible or reachable. The discovery design only exposes a scope-filtered declaration view, with no card outside scope and a minimal card to a member without a grant.
+
+Negotiation is a bounded, pre-grant exchange that can narrow the declared version, encoding, rate, quality and lifetime. Its concluded terms are not permission to invoke the provider. A later grant may be issued against those terms, without widening them. A stale declaration drops out of discovery and invalidates its terms; existing grants are not rewritten, but cannot be used against that stale epoch. Reappearance requires a new declaration epoch and fresh terms.
+
+This is the chosen wire design, not evidence that a live negotiation, failover pool, or provider market is available on any particular surface.
+
 ## Audit, admission and quotas
 
 `2026-11-01T20-45-00Z_feature_admin_audit` (2026-11-01) designs F12.6 slice 1: administrative and provider-use audit (#1063's audit thread). Provider use is auditable by design; the audit record is part of the grant, not a log added later.

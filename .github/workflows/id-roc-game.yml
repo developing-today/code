@@ -569,7 +569,7 @@ jobs:
       - name: Run this shard's per-app web tests
         # Reported, not yet gating: about 40% of these tests drifted from
         # their games while nothing ran them. Remove continue-on-error once
-        # the drift tracked in the umbrella issue is fixed.
+        # the drift tracked in #32261 is fixed.
         continue-on-error: true
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
