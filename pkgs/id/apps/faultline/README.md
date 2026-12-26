@@ -58,7 +58,7 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, zero host clock or capability requests).
+- **`wants`**: Returns `"{}"` (pure, zero host clock or capability requests; `wants = |_m| "{}"` in `game/Game.roc`).
 - **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
 - **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`):
   - `F1<shift:2><path>` (`4..=184` bytes, `shift` `00..=12`): classic Stage 1 replay snapshot (used when `stage == 1` and `cleared == 0`).

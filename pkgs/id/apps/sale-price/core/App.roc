@@ -47,6 +47,7 @@ layout = |model, _w, _h| {
             { id: "hint", action: "hint", label: "Hint" },
             { id: "quit", action: "quit", label: "Quit" },
             { id: "help", action: "help", label: "Help" },
+            { id: "reset", action: "reset", label: "Reset" },
         ]
     } else if model.challenge_phase != 0 {
         [
@@ -65,18 +66,23 @@ layout = |model, _w, _h| {
         ]
     }
     body = Panel.render(panel(model), buttons)
-    footer = if model.challenge_phase == 1 {
-        "Goal: enter the exact total each round before your lives run out; the calculator is locked mid-round.\nButtons: hint | quit | help"
-    } else if model.challenge_phase != 0 {
-        "Goal: clear all 5 challenge rounds by entering each exact total.\nButtons: next | challenge | example | help | reset"
-    } else {
-        "Goal: clear all 5 challenge rounds by entering each exact total. Calculator: sale <price> <discount%> <tax%>.\nButtons: challenge | example | help | reset"
-    }
-    "${body}\n${footer}"
+    "${body}\n${footer(model)}"
+}
+
+## Verbatim state-aware command row, shared by the deck layout and the
+## line-based (stdio/terminal) view so every host lists the exact tokens
+## valid right now, including the argument commands answer and sale.
+footer : Model -> Str
+footer = |model| if model.challenge_phase == 1 {
+    "Goal: enter the exact total each round before your lives run out; the calculator is locked mid-round.\nButtons: answer <total> | hint | quit | help | reset"
+} else if model.challenge_phase != 0 {
+    "Goal: clear all 5 challenge rounds by entering each exact total.\nButtons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset"
+} else {
+    "Goal: clear all 5 challenge rounds by entering each exact total. Calculator: sale <price> <discount%> <tax%>.\nButtons: challenge | sale <price> <discount%> <tax%> | example | help | reset"
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${footer(model)}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
@@ -88,17 +94,24 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| if raw == "reset" or raw == "Reset" or raw == "RESET" {
     reset_model(model)
 } else if Str.starts_with(raw, "reset ") or Str.starts_with(raw, "Reset ") or Str.starts_with(raw, "RESET ") {
-    notice(model, "Enter reset on its own to clear the calculator; your challenge and score are kept.")
+    error_notice(model, "Enter reset on its own to clear the calculator; your challenge and score are kept.")
 } else if Str.starts_with(raw, "example ") or Str.starts_with(raw, "Example ") or Str.starts_with(raw, "EXAMPLE ") {
-    notice(model, "Enter example on its own.")
+    error_notice(model, "Enter example on its own.")
 } else if Str.starts_with(raw, "help ") or Str.starts_with(raw, "Help ") or Str.starts_with(raw, "HELP ") {
-    notice(model, "Enter help on its own. ${help}")
+    error_notice(model, "Enter help on its own. ${help}")
 } else {
     Commands.dispatch(model, raw, 160, "Tax applies after the discount. Use 25 for 25% and 0 for no tax. ${help} ${ws_help}", { reset: init, example, apply: run_words })
 }
 
 notice : Model, Str -> Model
 notice = |model, message| { ..model, ok: Bool.True, workspace_view: Calc, message }
+
+## Junk, mistimed, extra-word, and locked-out input is an ERROR and
+## changes no game state at all: score, lives, hints, debt, calculator,
+## workspace, and even the current workspace view all survive it; only
+## ok/message report the rejection.
+error_notice : Model, Str -> Model
+error_notice = |model, message| { ..model, ok: Bool.False, message: "ERROR: ${message}" }
 
 ## Button labels typed with a capital first letter work even if the host
 ## does not canonicalise case before dispatch.
@@ -137,11 +150,11 @@ run_words = |model, words| {
         if List.len(words) == 1 {
             example(model)
         } else {
-            notice(model, "Enter example on its own.")
+            error_notice(model, "Enter example on its own.")
         }
     } else if verb == "help" {
         if List.len(words) != 1 {
-            notice(model, "Enter help on its own. ${help}")
+            error_notice(model, "Enter help on its own. ${help}")
         } else if model.challenge_phase == 1 {
             notice(model, "${help} ${challenge_prompt(model)}")
         } else {
@@ -151,24 +164,55 @@ run_words = |model, words| {
         if List.len(words) == 1 {
             reset_model(model)
         } else {
-            notice(model, "Enter reset on its own to clear the calculator; your challenge and score are kept.")
+            error_notice(model, "Enter reset on its own to clear the calculator; your challenge and score are kept.")
         }
     } else if model.challenge_phase == 1 {
         ## The calculator and workspace are an oracle for the exact total,
         ## so both are locked mid-round; every such input gets feedback
         ## and never costs a life.
         if verb == "sale" or verb == "preset" or verb == "presets" or verb == "history" or verb == "pin" or verb == "compare" or verb == "undo" or verb == "redo" or verb == "export" {
-            notice(model, "Calculator and workspace locked during a challenge round. ${challenge_prompt(model)}")
+            error_notice(model, "Calculator and workspace locked during a challenge round. ${challenge_prompt(model)}")
         } else {
-            notice(model, "Unknown command. Enter answer <total>, or Buttons: hint | quit | help. ${challenge_prompt(model)}")
+            error_notice(model, "Unknown command. Enter answer <total>, or Buttons: answer <total> | hint | quit | help | reset. ${challenge_prompt(model)}")
         }
     } else if model.challenge_phase != 0 and (verb == "undo" or verb == "redo" or (verb == "preset" and Commands.arg(words, 1) == "load")) {
-        notice(model, "Undo, redo and preset load are locked while a challenge campaign is active, so score, lives and hints cannot be rewound. ${Commands.arg(challenge_lines(model), 0)}")
+        error_notice(model, "Undo, redo and preset load are locked while a challenge campaign is active, so score, lives and hints cannot be rewound. ${Commands.arg(challenge_lines(model), 0)}")
+    } else if is_workspace_verb(verb) and !workspace_cmd_valid(words) {
+        ## Junk workspace shapes (undo extra, export bogus, pin c, ...)
+        ## never execute: ERROR with zero state change, instead of
+        ## whatever the workspace layer might make of extra words.
+        error_notice(model, "Enter a workspace command exactly as shown. ${ws_help}")
     } else {
         match handle_workspace(model, words) {
-            Handled(next) => next
+            Handled(next) => if next.ok or Str.starts_with(next.message, "ERROR:") {
+                next
+            } else {
+                { ..next, message: "ERROR: ${next.message}" }
+            }
             NotWorkspace => apply(model, words)
         }
+    }
+}
+
+is_workspace_verb : Str -> Bool
+is_workspace_verb = |verb| verb == "preset" or verb == "presets" or verb == "history" or verb == "pin" or verb == "compare" or verb == "undo" or verb == "redo" or verb == "export"
+
+workspace_cmd_valid : List(Str) -> Bool
+workspace_cmd_valid = |words| {
+    verb = Commands.arg(words, 0)
+    sub = Commands.arg(words, 1)
+    if verb == "preset" {
+        List.len(words) >= 3 and (sub == "save" or sub == "load" or sub == "del")
+    } else if verb == "presets" or verb == "compare" or verb == "undo" or verb == "redo" {
+        List.len(words) == 1
+    } else if verb == "history" {
+        List.len(words) == 1 or (List.len(words) == 2 and sub == "clear")
+    } else if verb == "pin" {
+        List.len(words) == 2 and (sub == "a" or sub == "b")
+    } else if verb == "export" {
+        List.len(words) == 2 and (sub == "csv" or sub == "md" or sub == "json" or sub == "graph")
+    } else {
+        Bool.False
     }
 }
 
@@ -242,7 +286,7 @@ reset_model = |model| {
 ## mid-round so it can neither leak an answer nor clear the campaign.
 example : Model -> Model
 example = |model| if model.challenge_phase == 1 {
-    notice(model, "Example locked during a challenge round. ${challenge_prompt(model)}")
+    error_notice(model, "Example locked during a challenge round. ${challenge_prompt(model)}")
 } else {
     apply(model, ["sale", "60", "10", "5"])
 }
@@ -253,13 +297,13 @@ parse_calc = |model, words| {
     discount = Portions.amount(Commands.arg(words, 2), 2)
     tax = Portions.amount(Commands.arg(words, 3), 2)
     if canonical_verb(words) != "sale" or List.len(words) != 4 {
-        { ..model, ok: Bool.False, message: help }
+        { ..model, ok: Bool.False, message: "ERROR: ${help}" }
     } else if cents == Portions.invalid {
-        { ..model, ok: Bool.False, message: "Enter an original price from 0 to 999999.99." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter an original price from 0 to 999999.99." }
     } else if discount > 10000 {
-        { ..model, ok: Bool.False, message: "Enter a discount from 0 to 100% with up to two decimals." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a discount from 0 to 100% with up to two decimals." }
     } else if tax > 10000 {
-        { ..model, ok: Bool.False, message: "Enter sales tax from 0 to 100% with up to two decimals." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter sales tax from 0 to 100% with up to two decimals." }
     } else {
         { ..model, cents, discount, tax, ok: Bool.True, message: "The discount applies before sales tax." }
     }
@@ -269,7 +313,7 @@ apply : Model, List(Str) -> Model
 apply = |model, words| if is_challenge_cmd(words) {
     challenge_cmd(model, words)
 } else if model.challenge_phase == 1 {
-    notice(model, "Calculator locked during a challenge round. ${challenge_prompt(model)}")
+    error_notice(model, "Calculator locked during a challenge round. ${challenge_prompt(model)}")
 } else {
     next = parse_calc(model, words)
     if !next.ok {
@@ -366,9 +410,9 @@ lines = |model| {
         ## Never show a pre-existing calculation mid-round: it could be
         ## the current round's exact total set up before starting.
         challenge_lines(model)
-    } else if !model.ok {
-        challenge_lines(model)
     } else {
+        ## An ERROR keeps the workspace view it interrupted; calc_lines
+        ## is already empty when ok is False, so nothing stale leaks.
         match model.workspace_view {
             Lines(extra) => extra
             Calc => List.concat(challenge_lines(model), calc_lines(model))
@@ -422,10 +466,14 @@ challenge_spec = |set_no, round_no, seed| {
         _ => { cents: 7525, discount: 1500, tax: 975 }
     }
     seed_lift = seed % 5
-    discount_raw = base.discount + set_no * 125 + seed_lift * 37
-    tax_raw = base.tax + set_no * 25 + seed_lift * 13
+    ## Seeds under 5 keep the original rounds; higher seeds (reached by
+    ## restarting a finished campaign, which advances the seed) shift
+    ## the board again so a memorised set does not simply replay.
+    seed_cycle = (seed / 5) % 7
+    discount_raw = base.discount + set_no * 125 + seed_lift * 37 + seed_cycle * 29
+    tax_raw = base.tax + set_no * 25 + seed_lift * 13 + seed_cycle * 7
     {
-        cents: base.cents + set_no * 1375 + seed_lift * 317,
+        cents: base.cents + set_no * 1375 + seed_lift * 317 + seed_cycle * 211,
         discount: if discount_raw > 7500 { 7500 } else { discount_raw },
         tax: if tax_raw > 1500 { 1500 } else { tax_raw },
     }
@@ -480,9 +528,11 @@ challenge_grade = |model| {
         if earned >= 300 { "D" } else { "F" }
     } else if earned >= 700 and model.challenge_lives == 3 and model.challenge_debt == 0 {
         "S"
-    } else if earned >= 550 {
+    } else if earned >= 660 {
+        ## Bands match reachable win totals (about 610..700): A is a
+        ## near-clean win, B a hinted or scrappy one, C the floor.
         "A"
-    } else if earned >= 450 {
+    } else if earned >= 630 {
         "B"
     } else {
         "C"
@@ -546,29 +596,33 @@ challenge_cmd = |model, words| {
     verb = canonical_verb(words)
     if verb == "challenge" {
         if List.len(words) != 1 {
-            notice(model, "Enter challenge on its own to start round 1. ${help}")
+            error_notice(model, "Enter challenge on its own to start round 1. ${help}")
         } else if model.challenge_phase == 1 {
-            notice(model, "Challenge already in play; finish this set or quit first, so lives, score and hints cannot be reset mid-round. ${challenge_prompt(model)}")
+            error_notice(model, "Challenge already in play; finish this set or quit first, so lives, score and hints cannot be reset mid-round. ${challenge_prompt(model)}")
+        } else if model.challenge_phase != 0 {
+            ## Restarting a finished campaign advances the seed so the
+            ## memorised board is not replayed verbatim for a fresh S.
+            start_challenge({ ..model, challenge_seed: (model.challenge_seed + 1) % 1000 }, 0, 0, 0)
         } else {
             start_challenge(model, 0, 0, 0)
         }
     } else if verb == "next" {
         if List.len(words) != 1 {
-            notice(model, "Enter next on its own after a win, loss or quit, or challenge to start.")
+            error_notice(model, "Enter next on its own after a win, loss or quit, or challenge to start.")
         } else if model.challenge_phase == 2 {
             start_challenge(model, model.challenge_set + 1, model.challenge_score, model.challenge_debt)
         } else if model.challenge_phase == 3 or model.challenge_phase == 4 {
             start_challenge(model, model.challenge_set, model.challenge_banked, model.challenge_debt)
         } else if model.challenge_phase == 1 {
-            notice(model, "Finish this round first. ${challenge_prompt(model)}")
+            error_notice(model, "Finish this round first. ${challenge_prompt(model)}")
         } else {
-            notice(model, "No set finished yet. Enter challenge to start round 1.")
+            error_notice(model, "No set finished yet. Enter challenge to start round 1.")
         }
     } else if verb == "quit" {
         if List.len(words) != 1 {
-            notice(model, "Enter quit on its own to end this set. ${challenge_prompt(model)}")
+            error_notice(model, "Enter quit on its own to end this set. ${challenge_prompt(model)}")
         } else if model.challenge_phase != 1 {
-            notice(model, "No challenge round to quit. Enter challenge to start, or next after a win, loss or quit.")
+            error_notice(model, "No challenge round to quit. Enter challenge to start, or next after a win, loss or quit.")
         } else {
             next = { ..model, challenge_phase: 4, ok: Bool.True, workspace_view: Calc }
             score = model.challenge_score
@@ -579,11 +633,11 @@ challenge_cmd = |model, words| {
         }
     } else if verb == "hint" {
         if List.len(words) != 1 {
-            notice(model, "Enter hint on its own during a challenge round.")
+            error_notice(model, "Enter hint on its own during a challenge round.")
         } else if model.challenge_phase != 1 {
-            notice(model, "Hints work during a challenge round. Enter challenge to start.")
+            error_notice(model, "Hints work during a challenge round. Enter challenge to start.")
         } else if model.challenge_hints >= 2 {
-            notice(model, "No hints left this set (max 2); no charge. ${challenge_prompt(model)}")
+            error_notice(model, "No hints left this set (max 2); no charge. ${challenge_prompt(model)}")
         } else {
             ## A hint always costs 25: paid from points earned this set
             ## first, the rest becomes debt that future gains repay, so
@@ -612,11 +666,11 @@ challenge_cmd = |model, words| {
         }
     } else if verb == "answer" {
         if model.challenge_phase != 1 {
-            notice(model, "No challenge round in play. Enter challenge to start, or next after a win, loss or quit.")
+            error_notice(model, "No challenge round in play. Enter challenge to start, or next after a win, loss or quit.")
         } else {
             answer = Portions.amount(Commands.arg(words, 1), 2)
             if List.len(words) != 2 or answer == Portions.invalid {
-                notice(model, "Enter answer <total>, e.g. answer 56.70. No life lost. ${challenge_prompt(model)}")
+                error_notice(model, "Enter answer <total>, e.g. answer 56.70. No life lost. ${challenge_prompt(model)}")
             } else {
                 spec = challenge_spec(model.challenge_set, model.challenge_round, model.challenge_seed)
                 expected = challenge_total(spec)
@@ -688,7 +742,7 @@ challenge_cmd = |model, words| {
             }
         }
     } else {
-        notice(model, "Unknown command. ${help}")
+        error_notice(model, "Unknown command. ${help}")
     }
 }
 
@@ -740,12 +794,21 @@ challenge_suffix_valid = |words, offset| {
     } else {
         0
     }
-    score_ok = if legacy {
-        score <= banked + 700
+    ## Bounds before arithmetic: forged fields can be the invalid
+    ## sentinel or near-U64 values, so no addition, subtraction, or
+    ## multiplication touches them until they are inside sane caps.
+    ## Legacy snapshots get the same round-based earned cap (a legacy
+    ## round-1 score of 700 is forged, not an old hint deduction).
+    score_ok = if score > 9999999 or banked > 9999999 {
+        Bool.False
+    } else if legacy {
+        score <= banked + earned_cap
     } else {
         score >= banked and score - banked <= earned_cap
     }
-    banked_ok = if set_no == 0 {
+    banked_ok = if set_no > 99999 {
+        Bool.False
+    } else if set_no == 0 {
         banked == 0
     } else {
         banked <= set_no * 700
@@ -775,6 +838,7 @@ challenge_suffix_valid = |words, offset| {
     and (phase != 3 or lives == 0)
     and (phase == 3 or lives >= 1)
     and (phase != 2 or round_no == 5)
+    and (phase != 2 or streak >= 1)
 }
 
 with_challenge : Model, List(Str), U64 -> Model
@@ -1063,9 +1127,9 @@ expect {
 ## score and round, and no round answer appears in the playing view.
 expect {
     m = update(init(0), 1, "challenge")
-    Str.contains(view(init(0)), "Buttons: challenge | example | help | reset")
+    Str.contains(view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and Str.contains(view(init(0)), "Goal: clear all 5 challenge rounds")
-    and Str.contains(view(m), "Buttons: hint | quit | help")
+    and Str.contains(view(m), "Buttons: answer <total> | hint | quit | help | reset")
     and Str.contains(view(m), "Challenge round 1/5")
     and !Str.contains(view(m), "63.30")
     and Str.contains(records(m), "Score 0")
@@ -1154,7 +1218,7 @@ expect {
     and ended.challenge_phase == 4
     and Str.contains(Commands.arg(lines(ended), 0), "CHALLENGE ENDED")
     and Str.contains(Commands.arg(lines(ended), 0), "Grade F")
-    and Str.contains(view(ended), "Buttons: next | challenge | example | help | reset")
+    and Str.contains(view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and retried.challenge_phase == 1
     and retried.challenge_debt == 25
     and retried.challenge_score == 0
@@ -1329,7 +1393,7 @@ expect {
     and retried.challenge_lives == 3
 }
 
-## Arcade: a hinted win grades A, not S; a late loss grades D with the
+## Arcade: a twice-hinted win grades B, not S; a late loss grades D with the
 ## earned score kept honestly.
 expect {
     m1 = update(init(0), 1, "challenge")
@@ -1349,7 +1413,7 @@ expect {
     lost = update(l6, 1, "answer 1")
     won.challenge_phase == 2
     and won.challenge_score == 650
-    and Str.contains(Commands.arg(lines(won), 0), "Grade A")
+    and Str.contains(Commands.arg(lines(won), 0), "Grade B")
     and lost.challenge_phase == 3
     and lost.challenge_score == 520
     and lost.challenge_round == 5
@@ -1367,4 +1431,112 @@ expect {
     and harder.challenge_banked == 3500
     and Str.contains(Commands.arg(lines(harder), 0), "Challenge round 1/5 (set 6) Score 3500 Lives 3")
     and Str.contains(Commands.arg(lines(harder), 0), "$148.75 at 31.25% off + 6.75% tax")
+}
+
+## Arcade: junk, mistimed, locked, and malformed workspace input is an
+## ERROR with zero game-state change (snapshot byte-identical), and the
+## workspace view it interrupted survives.
+expect {
+    pre = update(init(0), 1, "sale 80 25 5.5")
+    saved = update(pre, 1, "preset save deal")
+    listed = update(saved, 1, "presets")
+    junk_list = update(listed, 1, "frobnicate")
+    undo_extra = update(pre, 1, "undo extra")
+    export_bogus = update(pre, 1, "export bogus")
+    pin_c = update(pre, 1, "pin c")
+    history_bogus = update(pre, 1, "history bogus")
+    preset_bogus = update(pre, 1, "preset bogus x")
+    m1 = update(pre, 1, "challenge")
+    unknown = update(m1, 1, "frobnicate")
+    locked = update(m1, 1, "sale 80 25 5.5")
+    extra = update(m1, 1, "hint now")
+    mistimed = update(init(0), 1, "next")
+    !junk_list.ok
+    and Str.starts_with(junk_list.message, "ERROR:")
+    and lines(junk_list) == lines(listed)
+    and snapshot(junk_list) == snapshot(listed)
+    and !undo_extra.ok and snapshot(undo_extra) == snapshot(pre)
+    and !export_bogus.ok and snapshot(export_bogus) == snapshot(pre)
+    and !pin_c.ok and snapshot(pin_c) == snapshot(pre)
+    and !history_bogus.ok and snapshot(history_bogus) == snapshot(pre)
+    and !preset_bogus.ok and snapshot(preset_bogus) == snapshot(pre)
+    and !unknown.ok and snapshot(unknown) == snapshot(m1)
+    and !locked.ok and snapshot(locked) == snapshot(m1)
+    and !extra.ok and snapshot(extra) == snapshot(m1)
+    and extra.challenge_hints == 0
+    and !mistimed.ok and Str.starts_with(mistimed.message, "ERROR:")
+}
+
+## Arcade: the stdio/terminal view carries the same Goal and verbatim
+## Buttons row as the deck layout, in every state.
+expect {
+    m = update(init(0), 1, "challenge")
+    ended = update(m, 1, "quit")
+    Str.contains(stdio_view(init(0)), "Goal: clear all 5 challenge rounds")
+    and Str.contains(stdio_view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    and Str.contains(stdio_view(m), "Buttons: answer <total> | hint | quit | help | reset")
+    and Str.contains(stdio_view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    and Str.contains(view(ended), "Goal: clear all 5 challenge rounds")
+}
+
+## Arcade: a full loss played to completion, then challenge restart
+## advances the seed so the memorised board does not replay verbatim;
+## higher seeds shift the board again via the seed cycle.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 1")
+    m3 = update(m2, 1, "answer 1")
+    lost = update(m3, 1, "answer 1")
+    restarted = update(lost, 1, "challenge")
+    cycled = update(init(5), 1, "challenge")
+    lost.challenge_phase == 3
+    and lost.challenge_lives == 0
+    and Str.contains(Commands.arg(lines(lost), 0), "Grade F")
+    and restarted.challenge_phase == 1
+    and restarted.challenge_score == 0
+    and restarted.challenge_seed == 1
+    and Str.contains(Commands.arg(lines(restarted), 0), "$83.17 at 25.37% off + 5.63% tax")
+    and Str.contains(Commands.arg(lines(cycled), 0), "$82.11 at 25.29% off + 5.57% tax")
+}
+
+## Arcade: grade bands are reachable -- one hint on a flawless win is
+## A (675), and a scrappy hinted win still completes for C.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    h1 = update(m1, 1, "hint")
+    w1 = update(h1, 1, "answer 63.30")
+    w2 = update(w1, 1, "answer 90.72")
+    w3 = update(w2, 1, "answer 42.49")
+    w4 = update(w3, 1, "answer 128.68")
+    won_a = update(w4, 1, "answer 70.20")
+    c1 = update(m1, 1, "hint")
+    c2 = update(c1, 1, "hint")
+    c3 = update(c2, 1, "answer 63.30")
+    c4 = update(c3, 1, "answer 90.72")
+    c5 = update(c4, 1, "answer 42.49")
+    c6 = update(c5, 1, "answer 128.68")
+    c7 = update(c6, 1, "answer 1")
+    c8 = update(c7, 1, "answer 1")
+    won_c = update(c8, 1, "answer 70.20")
+    won_a.challenge_phase == 2
+    and won_a.challenge_score == 675
+    and Str.contains(Commands.arg(lines(won_a), 0), "Grade A")
+    and won_c.challenge_phase == 2
+    and won_c.challenge_score == 610
+    and won_c.challenge_lives == 1
+    and Str.contains(Commands.arg(lines(won_c), 0), "Grade C")
+}
+
+## Arcade: forged legacy and oversized snapshots are rejected without
+## arithmetic on unbounded values; genuine legacy snapshots still load.
+expect {
+    forged_legacy = restore("challenge 0 1 700 3 1 0 0")
+    forged_huge = restore("challenge 999999999 1 999999999 3 1 0 999999999 0 0 0")
+    forged_won_streak = restore("challenge 0 5 700 3 2 0 0 0 0 0")
+    genuine_legacy = restore("challenge 1 2 675 3 1 1 700")
+    forged_legacy.challenge_phase == 0
+    and forged_huge.challenge_phase == 0
+    and forged_won_streak.challenge_phase == 0
+    and genuine_legacy.challenge_phase == 1
+    and genuine_legacy.challenge_score == 675
 }

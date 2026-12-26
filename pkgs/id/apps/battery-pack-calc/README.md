@@ -26,18 +26,19 @@ Scoring is live out of 100: 45 points for voltage and 45 for capacity (each prop
 
 ## Manifest & Capabilities (`app.toml`)
 
-- **App ID / Version:** `battery-pack-calc` (`0.1.0`)
+- **App ID / Name / Version:** `battery-pack-calc` / `Battery Pack Calculator` (`0.1.0`)
+- **Genres:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/battery-pack-calc"`
 - **WASM bundle:** `web/battery-pack-calc-web.wasm`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime `wants` (`core/App.roc`):** emits `{}`.
+- **Runtime hooks (`core/App.roc`):** `program` is wrapped with `Panel.keep_status`, `layout` renders via `Panel.with_help(panel(model), "Try an example")`, `wants = |_model| "{}"` emits `{}`, and `stdio_program` serves line-oriented hosts.
 
 ## Commands, Records & Snapshots
 
-Inputs are single-line commands capped at `160` UTF-8 bytes (`Commands.read(raw, 160)`). Before dispatch — and therefore before any tape, command-log or snapshot recording — input is canonicalised: ASCII is lowercased, tabs/newlines become spaces, space runs collapse, and the first word is mapped through the alias table (`[Hint]`/`clue`/`tip` → `hint`, `[Next]`/`advance`/`continue` → `next` (no single-letter alias, so a stray keypress cannot advance), `[Status]`/`score`/`goal`/`challenge` → `status`, `[Reset]`/`restart`/`clear` → `reset`, `[Example]`/`demo` → `example`, `[Help]`/`?` → `help`, `build`/`design`/`calc` → `pack`). Over-cap input passes through untouched so the dispatcher's own cap and feedback still apply, and newlines are preserved so pasted multi-line input is refused ("Enter one command at a time") instead of being joined into one command.
+Inputs are single-line commands capped at `160` UTF-8 bytes (`Commands.dispatch(model, input, 160, ...)`). Before dispatch — and therefore before any tape, command-log or snapshot recording — input is canonicalised (`canonical` in `core/App.roc`): ASCII is lowercased, tabs become spaces, space runs collapse, and the first word is mapped through the alias table (`[Hint]`/`clue`/`tip` → `hint`, `[Next]`/`advance`/`continue` → `next` (no single-letter alias, so a stray keypress cannot advance), `[Status]`/`score`/`goal`/`challenge` → `status`, `[Reset]`/`restart`/`clear` → `reset`, `[Example]`/`demo` → `example`, `[Help]`/`?` → `help`, `build`/`design`/`calc` → `pack`). Over-cap input passes through untouched so the dispatcher's own cap and feedback still apply, and newlines are preserved so pasted multi-line input is refused ("Enter one command at a time") instead of being joined into one command.
 
 - `pack <cell_v> <cell_ah> <series> <parallel> [crate]`: compute pack totals (and optional continuous current limit), and score the pack against the current round. A correct-cell miss uses one of 6 attempts; the sixth loses the round.
 - `hint`: escalating hint for the current round (no arguments, three maximum, -15 banked points each).
@@ -64,7 +65,3 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/stdio/build.sh
 ```
-
-## Manifest metadata
-
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/battery-pack-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/battery-pack-calc-web.wasm"`.

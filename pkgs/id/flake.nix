@@ -515,6 +515,17 @@
             // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
               idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
               installPhase = builtins.readFile ./nix/install-runtime.sh;
+              # #29822: a single cargo test held thousands of integration
+              # executables until the end of the build. Limit their lifetime
+              # without changing the release build or the ci-check profile.
+              idCheckFeatures = pkgs.lib.concatStringsSep "," args.buildFeatures;
+              idCheckDefaults = if args.buildNoDefaultFeatures or false then "no" else "yes";
+              idCheckFlags = builtins.toJSON args.checkFlags;
+              checkPhase = ''
+                runHook preCheck
+                ${pkgs.python3}/bin/python3 -I ${./nix/check-runtime.py}
+                runHook postCheck
+              '';
             }
           );
 

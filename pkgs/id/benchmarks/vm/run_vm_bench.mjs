@@ -343,7 +343,9 @@ export async function runBenchmarkSuite(opts) {
     }
 
     const budgetProfile = BUDGET_PROFILES[workload.budgetClass] ?? BUDGET_PROFILES["60hz"];
-    const summary = summarizeIterations(iterations, budgetProfile);
+    const summary = summarizeIterations(iterations, budgetProfile, workload.fuelLimit, {
+      requiresTypedFramebuffer: Boolean(workload.requiresTypedFramebuffer),
+    });
 
     const pinnedDigest = workload.pinnedExpectedDigests?.[opts.frames] ?? null;
     const expectedFinalDigest = pinnedDigest ?? summary.expectedFinalDigest;
@@ -444,7 +446,10 @@ async function main() {
     } else {
       process.stdout.write(json);
     }
-    return 0;
+    const hasFailure = suite.results.some(
+      (r) => r.status !== "ok" && r.status !== "physical-pending",
+    );
+    return hasFailure ? 1 : 0;
   } catch (err) {
     if (err instanceof UsageError) {
       process.stderr.write(`usage error: ${err.message}\n${buildUsageText()}\n`);

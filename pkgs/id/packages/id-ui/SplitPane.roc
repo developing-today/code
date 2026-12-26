@@ -1,19 +1,19 @@
 ## Pure cross-platform adaptive split-pane and master-detail divider geometry for Android, desktop, web, and TUI Roc hosts.
 ## Guarantees non-overlapping primary/secondary extents, divider thickness accounting, and single-pane collapse on narrow viewports.
 SplitPane := {}.{
-    Config := {
+    Config : {
         total_extent : U64,
         divider_extent : U64,
         min_primary : U64,
         min_secondary : U64,
         primary_extent : U64,
         collapsed : Bool,
-    }.{}
+    }
 
     ## Whether the container is wide enough to render both panes side-by-side (`SinglePane` otherwise).
     layout_mode : Config -> [SinglePane, SplitPane]
     layout_mode = |cfg| {
-        if cfg.collapsed || cfg.total_extent < cfg.min_primary + cfg.min_secondary + cfg.divider_extent {
+        if cfg.collapsed or cfg.total_extent < cfg.min_primary + cfg.min_secondary + cfg.divider_extent {
             SinglePane
         } else {
             SplitPane
@@ -106,19 +106,19 @@ SplitPane := {}.{
             min_primary: cfg.min_primary,
             min_secondary: cfg.min_secondary,
             primary_extent: cfg.primary_extent,
-            collapsed: if cfg.collapsed { Bool.false } else { Bool.true },
+            collapsed: if cfg.collapsed { Bool.False } else { Bool.True },
         }
     }
 }
 
-expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }) == SplitPane
-expect SplitPane.layout_mode({ total_extent: 500, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }) == SinglePane
-expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.true }) == SinglePane
-expect SplitPane.primary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 100, collapsed: Bool.false }) == 240
-expect SplitPane.primary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 900, collapsed: Bool.false }) == 636
-expect SplitPane.secondary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }) == 696
-expect SplitPane.secondary_size({ total_extent: 500, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }) == 500
-expect SplitPane.resize({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }, 100, Bool.true).primary_extent == 400
-expect SplitPane.resize({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }, 200, Bool.false).primary_extent == 240
-expect SplitPane.snap_ratio_bps({ total_extent: 1004, divider_extent: 4, min_primary: 200, min_secondary: 200, primary_extent: 300, collapsed: Bool.false }, 5_000).primary_extent == 500
-expect SplitPane.toggle_collapse({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.false }).collapsed == Bool.true
+expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == SplitPane
+expect SplitPane.layout_mode({ total_extent: 500, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == SinglePane
+expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.True }) == SinglePane
+expect SplitPane.primary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 100, collapsed: Bool.False }) == 240
+expect SplitPane.primary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 900, collapsed: Bool.False }) == 636
+expect SplitPane.secondary_size({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == 696
+expect SplitPane.secondary_size({ total_extent: 500, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == 500
+expect SplitPane.resize({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }, 100, Bool.True).primary_extent == 400
+expect SplitPane.resize({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }, 200, Bool.False).primary_extent == 240
+expect SplitPane.snap_ratio_bps({ total_extent: 1004, divider_extent: 4, min_primary: 200, min_secondary: 200, primary_extent: 300, collapsed: Bool.False }, 5_000).primary_extent == 500
+expect SplitPane.toggle_collapse({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }).collapsed == Bool.True

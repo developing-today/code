@@ -11,9 +11,7 @@
 
 use std::collections::VecDeque;
 
-use id_worlds::world::{
-    CapabilityBounds, WorldCore, WorldHandle, WorldLimits, WorldScopes,
-};
+use id_worlds::world::{CapabilityBounds, WorldCore, WorldHandle, WorldLimits, WorldScopes};
 use id_worlds::world_hub::WorldHub;
 use id_worlds::world_session::{
     Inbound, MAX_RECORDS_PAGE_BYTES, SessionIo, WorldService, run_session,

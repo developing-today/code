@@ -404,6 +404,65 @@ CANON = {
 # File, helper: why the copy stays.
 ALLOWED: dict[tuple[str, str], str] = {}
 
+# Primitives that id-foundation provides to sibling packages (#32030). A
+# package whose manifest already depends on id-foundation must import them
+# instead of keeping a private copy; packages without that dependency are
+# not scanned, so a strictly zero-dependency package may still carry one.
+PACKAGE_CANON = {
+    "byte_at": (
+        "byte_at : List(U8), U64 -> U8\nbyte_at = |bytes, idx| List.get(bytes, idx) ?? 0\n",
+        "Ascii.byte_at",
+    ),
+    "is_ws": (
+        "is_ws : U8 -> Bool\nis_ws = |b| b == 32 or b == 9 or b == 10 or b == 13\n",
+        "Ascii.is_whitespace",
+    ),
+    "hex_nibble": (
+        "hex_nibble : U8 -> U8\nhex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }\n",
+        "JsonString.hex_digit",
+    ),
+    "max_u64": ("max_u64 : U64\nmax_u64 = 18446744073709551615\n", "Sat.u64_max"),
+    "sat_add": (
+        "sat_add : U64, U64 -> U64\nsat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }\n",
+        "Sat.add",
+    ),
+    "sat_sub": (
+        "sat_sub : U64, U64 -> U64\nsat_sub = |a, b| if a < b { 0 } else { a - b }\n",
+        "Sat.sub",
+    ),
+    "min_u64": (
+        "min_u64 : U64, U64 -> U64\nmin_u64 = |a, b| if a < b { a } else { b }\n",
+        "Sat.min",
+    ),
+}
+FOUNDATION_DEPENDENCY = '"../id-foundation/package.roc"'
+
+
+def foundation_packages(root):
+    """Package folders whose manifest depends on id-foundation."""
+    found = []
+    for manifest in sorted((root / "packages").glob("*/package.roc")):
+        if manifest.parent.name == "id-foundation":
+            continue
+        if FOUNDATION_DEPENDENCY in manifest.read_text(
+            encoding="utf-8", errors="replace"
+        ):
+            found.append(manifest.parent)
+    return found
+
+
+def package_violations(root):
+    found = []
+    root = root.resolve()
+    for folder in foundation_packages(root):
+        for path in sorted(folder.glob("*.roc")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            rel = str(path.relative_to(root))
+            for name, (body, shared) in PACKAGE_CANON.items():
+                if body in text and (rel, name) not in ALLOWED:
+                    found.append((rel, name, shared))
+    return found
+
 
 def scanned(root, files):
     """Every app .roc file, or only those of ``files`` under ``root/apps``."""
@@ -448,13 +507,17 @@ def main(argv):
     )
     args = parser.parse_args(argv)
     found = violations(args.root, args.files if args.files else None)
+    if not args.files:
+        found += package_violations(args.root)
     for rel, name, shared in found:
         print(f"{rel}: copies `{name}`; call {shared} instead")
     if found:
         print(f"{len(found)} copied helper(s) found", file=sys.stderr)
         return 1
     scope = f" in {len(args.files)} named file(s)" if args.files else ""
-    print(f"no copies of the {len(CANON)} shared helpers found{scope}")
+    print(
+        f"no copies of the {len(CANON) + len(PACKAGE_CANON)} shared helpers found{scope}"
+    )
     return 0
 
 

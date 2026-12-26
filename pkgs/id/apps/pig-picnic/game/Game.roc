@@ -1,6 +1,11 @@
 # Pig Picnic: a multi-round risk-reward dice game with hot-streak bonuses,
 # combo hazards, exact milestones, Golden Acorn shields, and AI rivals.
 # Only packed treats are safe; hazards raid your active basket and streak.
+# ABI boundary note: pure Roc game module exposing `Game.program`
+# (8-callback `init`/`update`/`view`/`layout`/`records`/`wants`/`snapshot`/`restore`
+# contract aligned with `pkgs/id/examples/roc-world/ABI.md` and
+# `pkgs/id/examples/roc-web-wasm/ABI.md`); defines no direct host FFI exports
+# (native stdio host contract lives in `pkgs/id/examples/roc-stdio/platform.roc`).
 import lib.RocText
 import kit.Tape
 

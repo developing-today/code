@@ -605,8 +605,8 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # --- snapshot & hardened overflow-safe restore -------------------------------
 
-snapshot : Model -> Str
-snapshot = |m|
+snapshot_body : Model -> Str
+snapshot_body = |m|
     if m.stage <= 3 and !m.paused and !m.show_help and !m.overload and !m.shield_on and m.shield_ready and !m.circuit_open and m.parries == 0 and m.breaker_hits == 0 and m.best_score == 0 {
         # Compact canonical VV1 replay snapshot for classic runs.
         "VV1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
@@ -722,8 +722,8 @@ restore_json = |text|
             }
     }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "{") {
         restore_json(text)
     } else {
@@ -745,6 +745,25 @@ restore = |text|
             }
         }
     }
+
+## The last frame's audio cues ride along in the snapshot, so a world host
+## that restores the snapshot publishes the same records (#32066). Older
+## snapshots without them restore as before.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "audio_cues", RocJson.from_strings(model.cues))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = match RocJson.decode(text) {
+        Ok(doc) => RocJson.get_strings_or(doc, "audio_cues", model.cues)
+        Err(_) => model.cues
+    }
+    restored = { ..model, cues: kept }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(restored) == text { restored } else { model }
+}
+
 
 # --- core world & AI state machines ------------------------------------------
 

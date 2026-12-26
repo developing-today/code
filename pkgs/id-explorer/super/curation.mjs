@@ -123,10 +123,10 @@ function cabinetGame(item) {
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
   if(item.id==='rally') return {id:'rally',title:'Rally'}
   if(typeof item.launch!=='string'||item.launch.length>2048||
-     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(item.launch)||
+     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(item.launch)||
      /[\\\x00-\x1f\x7f]/.test(item.launch)) return null
   const route=new URL(item.launch,'https://hotel.invalid')
-  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(route.pathname)) return null
+  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal|system)\//.test(route.pathname)) return null
   // All four races share a single page. Missing, duplicate or mismatched
   // game selectors would silently load the default course instead.
   if(raceIds.includes(item.id)||route.pathname.startsWith('/try/live/races/')) {

@@ -1342,3 +1342,71 @@ html[data-id-theme][data-id-theme]
   min-width: 44px;
   padding: 9px;
 }
+
+/* Scoped Third-Party Credits & License Notices inside Super dialog panel. */
+[data-notices-panel] {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+[data-notices-panel] .notices-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+[data-notices-panel] .notice-item {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem;
+  border: 1px solid #72618c;
+  border-radius: 10px;
+  background: #18132c;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+[data-notices-panel] .notice-meta,
+[data-notices-panel] .notice-note {
+  margin: 0.35rem 0 0;
+  color: #c3bcd5;
+}
+[data-notices-panel] .notice-spdx {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: #201933;
+  border: 1px solid #72618c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+}
+[data-notices-panel] .notice-license-details {
+  margin-top: 0.4rem;
+  max-width: 100%;
+}
+[data-notices-panel] .notice-license-details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+[data-notices-panel] .notice-license-text {
+  margin: 0.4rem 0 0;
+  padding: 0.5rem;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  max-height: 180px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #120e22;
+  border: 1px solid #72618c;
+  border-radius: 6px;
+  font-size: 0.78rem;
+}

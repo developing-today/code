@@ -158,6 +158,16 @@ async fn screen_changes_arrive_as_patches_and_rebuild_the_full_screen() {
         .find(|entry| entry["frame"]["type"] == "join")
         .unwrap();
     assert_eq!(join["frame"]["screen_patches"], true);
+    assert_eq!(join["frame"]["screen_msgpack"], true);
+    assert_eq!(join["frame"]["screen_compress"], true);
+    // The host sends each patch as a binary MessagePack frame, since that
+    // is smaller than the full view (#32055); the recording keeps the JSON
+    // view each one stands for.
+    assert!(
+        session.binary_patches() >= 3,
+        "the patches arrive as binary frames: {}",
+        session.binary_patches()
+    );
     let views: Vec<&Value> = recorded
         .iter()
         .filter(|entry| entry["from"] == "server" && entry["frame"]["type"] == "view")

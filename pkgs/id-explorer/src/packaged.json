@@ -551,7 +551,7 @@
   {
     "id": "basalt-borough",
     "title": "Basalt Borough",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Lead an expedition through twelve districts and endless seeded caverns. Mine basalt, build stairs and light beacons on a route to the deep chamber.",
     "service": false,
     "permissions": [],
@@ -12695,7 +12695,7 @@
     "id": "vector-tank",
     "title": "Vector Tank",
     "version": "0.1.0",
-    "description": "A first-person wireframe tank duel: one tank against three in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, and the host clock ticks while you wait.",
+    "description": "A first-person wireframe tank duel: one tank against three enemies at first, more and tougher in later rounds, in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, the host clock ticks while you wait, each round expires after 600 ticks, and kills, hits left, speed and accuracy earn an S-F grade.",
     "service": false,
     "permissions": ["time.tick"],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],

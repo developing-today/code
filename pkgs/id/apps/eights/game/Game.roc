@@ -942,7 +942,8 @@ snapshot = |model| {
         cards_text(model.pile),
     ]
     cpu_text = if model.cpu { "1" } else { "0" }
-    tail = [Str.join_with(model.journal, ";"), model.result, model.msg, cpu_text, model.hints.to_str()]
+    # A "|" inside the status line would split the field, so it travels as "¦" (#32066).
+    tail = [Str.join_with(model.journal, ";"), model.result, Str.join_with(Str.split_on(model.msg, "|"), "¦"), cpu_text, model.hints.to_str()]
     Str.join_with(List.concat(List.concat(fields, List.map(model.hands, cards_text)), tail), "|")
 }
 
@@ -983,7 +984,7 @@ restore = |text| {
     hints = if List.len(fields) == 20 + count { whole(part(fields, 19 + count)) } else { 0 }
     journal_text = part(fields, 15 + count)
     journal = if journal_text == "" { [] } else { Str.split_on(journal_text, ";") }
-    msg = part(fields, 17 + count)
+    msg = Str.join_with(Str.split_on(part(fields, 17 + count), "¦"), "|")
     result = part(fields, 16 + count)
     candidate = {
         seed: seed,

@@ -7,7 +7,7 @@ export function cabinetURL(game,origin){
   try{url=new URL(game.launch,origin)}catch{return null}
   if(url.origin!==origin||url.protocol!==new URL(origin).protocol||url.username||url.password||!url.pathname.startsWith('/try/'))return null
   url.searchParams.set('return','super')
-  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal)\//.test(url.pathname))
+  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
     url.searchParams.set('cabinet','1')
   return url
 }
@@ -24,6 +24,8 @@ const CATEGORY_GENRE_MAP=Object.freeze({
   social:'social',
   simulation:'simulation',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
 })
 
 export const GENRE_SCREEN_MOTIFS=Object.freeze([
@@ -81,6 +83,8 @@ const GENRE_MOTIF_MAP=Object.freeze({
   calculator:'utility',
   'everyday-tool':'utility',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
   default:'arcade',
 })
 

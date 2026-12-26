@@ -36,7 +36,7 @@ Keep the live queue and its backup copy distinct:
 
 The daily D1-to-D1 export from live D1 `fleet-queue` into D1
 `fleet-queue-backup` is declared both in GitHub Actions
-(`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` UTC +
+(`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` and `45 10,16,22 * * *` UTC +
 `workflow_dispatch`, 45-minute timeout, keeping backups running even
 when `amd-6` is offline) and as the laptop user timer
 `fleet-queue-backup-export-d1.timer` (daily at 02:15 plus up to 30

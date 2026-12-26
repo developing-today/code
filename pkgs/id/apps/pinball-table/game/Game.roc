@@ -782,8 +782,8 @@ char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and
 ## Legacy snapshots have no table key and restore as table 1, exactly as
 ## before. (A notice set by invalid input is feedback, not game state, and
 ## is not in the log; every other notice is re-derived by replay.)
-snapshot : Model -> Str
-snapshot = |m| RocJson.encode_or(
+snapshot_body : Model -> Str
+snapshot_body = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
@@ -795,8 +795,8 @@ snapshot = |m| RocJson.encode_or(
     "{}",
 )
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         table = RocJson.get_number_u64_or(doc, "table", 1)
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and table >= 1 and table <= 999
@@ -808,6 +808,21 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 ## Plays a string of action characters from a fresh game; Err if one is not
 ## an action or cannot be taken at that point.

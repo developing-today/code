@@ -67,19 +67,25 @@
       "session": "sessions/android.jsonl",
       "statement": {
         "presents": [
+          "blob_stored",
           "document",
           "documents",
           "event",
           "form_result_status",
+          "invite",
           "module_info",
           "provider_request",
           "records",
           "snapshot",
-          "view"
+          "view",
+          "worlds"
         ],
-        "providers": ["client.notify"],
+        "providers": ["client.file.read", "client.notify"],
         "sends": [
+          "attenuate",
+          "blob_put",
           "chat",
+          "directory",
           "document",
           "documents",
           "form_result",
