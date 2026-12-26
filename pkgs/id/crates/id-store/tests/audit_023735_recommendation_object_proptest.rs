@@ -143,13 +143,16 @@ proptest! {
     fn retention_policy_ttl_matches_configured_class(
         hot_ttl in any::<u64>(),
         comp_ttl in any::<u64>(),
+        hist_ttl in any::<u64>(),
     ) {
         let policy = RetentionPolicy {
             hot_intermediate_ttl: hot_ttl,
             comparison_ttl: comp_ttl,
+            history_ttl: hist_ttl,
         };
         prop_assert_eq!(policy.ttl(RetentionClass::HotIntermediate), hot_ttl);
         prop_assert_eq!(policy.ttl(RetentionClass::Comparison), comp_ttl);
+        prop_assert_eq!(policy.ttl(RetentionClass::History), hist_ttl);
         prop_assert_ne!(
             RetentionClass::HotIntermediate.as_str(),
             RetentionClass::Comparison.as_str()
