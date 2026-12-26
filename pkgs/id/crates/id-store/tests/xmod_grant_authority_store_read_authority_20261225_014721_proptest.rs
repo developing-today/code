@@ -540,7 +540,12 @@ proptest! {
 
         let req = requester_for(reader, &groups, &grants);
         prop_assert_eq!(req.identity, identity_key(reader));
-        prop_assert!(!req.groups.contains(&uppercase));
+        // The uppercase form is a distinct, non-canonical subject only
+        // when the hex actually contains a-f letters: for a hash whose
+        // hex is digits only (e.g. tag 129 -> "8181..."), uppercasing
+        // is the identity and the "uppercase" subject IS the canonical
+        // one, so it is legitimately present when the reader is a member.
+        prop_assert!(uppercase == canonical || !req.groups.contains(&uppercase));
         prop_assert!(!req.groups.contains("deadbeef"));
         prop_assert_eq!(req.groups.contains(&canonical), is_member);
 
