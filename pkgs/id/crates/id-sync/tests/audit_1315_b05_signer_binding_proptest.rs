@@ -179,20 +179,20 @@ proptest! {
         prop_assert_eq!(&bytes1, &bytes2);
 
         let text = std::str::from_utf8(&bytes1).unwrap();
-        let pos_author = text.find(""author":").unwrap();
-        let pos_seq = text.find(""seq":").unwrap();
-        let pos_prev = text.find(""prev":").unwrap();
-        let pos_kind = text.find(""kind":").unwrap();
-        let pos_body = text.find(""body":").unwrap();
+        let pos_author = text.find("\"author\":\").unwrap();
+        let pos_seq = text.find("\"seq\":\").unwrap();
+        let pos_prev = text.find("\"prev\":\").unwrap();
+        let pos_kind = text.find("\"kind\":\").unwrap();
+        let pos_body = text.find("\"body\":\").unwrap();
         prop_assert!(pos_author < pos_seq);
         prop_assert!(pos_seq < pos_prev);
         prop_assert!(pos_prev < pos_kind);
         prop_assert!(pos_kind < pos_body);
 
         if after.is_empty() {
-            prop_assert!(!text.contains(""after":"));
+            prop_assert!(!text.contains("\"after\":\"));
         } else {
-            let pos_after = text.find(""after":").unwrap();
+            let pos_after = text.find("\"after\":\").unwrap();
             prop_assert!(pos_body < pos_after);
         }
     }
