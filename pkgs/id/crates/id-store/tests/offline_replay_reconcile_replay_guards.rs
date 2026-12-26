@@ -111,9 +111,9 @@ fn inspect_fork_rejects_unforked_linear_journal() {
     store.ingest_entry(&e1).unwrap();
 
     let replay = store
-        .open_journal(&genesis.id, None, CheckpointTrustPolicy::VerifyFull)
+        .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
         .unwrap();
-    assert!(matches!(replay.status, JournalStatus::Active));
+    assert!(matches!(replay.status, JournalStatus::Clean { .. }));
     assert!(!maint.is_writer_fenced(&genesis.id, &writer.verifying_key().to_bytes()).unwrap());
     assert!(maint.list_fork_resolutions(&genesis.id).unwrap().is_empty());
     assert!(maint.inspect_fork(&genesis.id).is_err());
@@ -142,9 +142,9 @@ fn equivocating_strict_chain_freezes_and_reconcile_fences_and_archives_losing_br
     store.ingest_entry(&e2_b).unwrap();
 
     let frozen = store
-        .open_journal(&genesis.id, None, CheckpointTrustPolicy::VerifyFull)
+        .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
         .unwrap();
-    assert!(matches!(frozen.status, JournalStatus::Frozen(_)));
+    assert!(matches!(frozen.status, JournalStatus::Forked { .. }));
 
     let insp = maint.inspect_fork(&genesis.id).unwrap();
     assert_eq!(insp.report.common_ancestor_seq, 1);
@@ -224,7 +224,7 @@ fn equivocating_strict_chain_freezes_and_reconcile_fences_and_archives_losing_br
     let _ = outcome;
 
     let unfrozen = store
-        .open_journal(&genesis.id, None, CheckpointTrustPolicy::VerifyFull)
+        .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
         .unwrap();
-    assert!(matches!(unfrozen.status, JournalStatus::Active));
+    assert!(matches!(unfrozen.status, JournalStatus::Clean { .. }));
 }
