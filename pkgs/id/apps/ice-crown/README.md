@@ -29,7 +29,7 @@ The view declares its buttons as a verbatim, state-aware row of lowercase comman
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `ice-crown` (`version = "0.1.0"`, web adapter route `/ice-crown`, `wasm_bundle = "web/ice-crown-web.wasm"`).
+- **App ID / Route**: `ice-crown` (`name = "Ice Crown"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ice-crown"`, `wasm_bundle = "web/ice-crown-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
@@ -39,3 +39,20 @@ Build and verification commands (from `pkgs/id/`):
 - `apps/ice-crown/program/build.sh` — builds the `roc-world` target.
 - `apps/ice-crown/web/build.sh` — builds `web/ice-crown-web.wasm`.
 - `apps/ice-crown/stdio/build.sh` — builds the `roc-stdio` binary.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

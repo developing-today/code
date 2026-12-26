@@ -18,7 +18,7 @@ Do the form in front of you. Do not convert one form into another.
 
 ### Step 1: Read the notification
 
-The push for class `needs-drew` carries the question and its options in the notification data. The service worker in `aggregator/src/sw-source.ts` turns the first two options into notification actions. Options past the first two are not on the notification. Open the answer page for those options; Step 3 covers that page.
+The push for class `needs-user` (formerly `needs-drew`) carries the question and its options in the notification data. The service worker in `aggregator/src/sw-source.ts` turns the first two options into notification actions. Options past the first two are not on the notification. Open the answer page for those options; Step 3 covers that page.
 
 ### Step 2: Tap an option
 

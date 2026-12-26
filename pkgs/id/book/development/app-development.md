@@ -375,7 +375,7 @@ The app lives under `examples/tutorials/`, not `apps/`, on purpose: `apps/` is t
 
 ### Step 1: write the app once, as a pure package
 
-`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes ten modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, and `Viewer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
+`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes 14 modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `RocList`, `RocNum`, `RocApart`, `Term`, `Ui`, `Line`, `Viewer`, and `Pointer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
 
 - `App.program`, the eight entry points every Plaza-style platform requires (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; the table is in [Add a Roc guest app](add-a-guest.md)).
 - `App.stdio_program`, the three entry points `roc-stdio` requires: `init`, a two-argument `update` (no participant id on a single-user terminal), and an escape-free text `view`.

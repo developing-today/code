@@ -50,6 +50,12 @@ Model : {
     round_score : U64,
     total_score : U64,
     undos_used : U64,
+    loss_streak : U64,
+    recent_scores : List(U64),
+    quarter_wins : U64,
+    quarter_losses : U64,
+    quarters_cleared : U64,
+    quarters_failed : U64,
     banked_answers : List(Str),
     archived : Bool,
     timeline : Overlay.Timeline,
@@ -104,6 +110,9 @@ max_line_width = 78
 
 wins_to_clear : U64
 wins_to_clear = 5
+
+losses_to_fail_quarter : U64
+losses_to_fail_quarter = 3
 
 max_undos_per_round : U64
 max_undos_per_round = 1
@@ -270,13 +279,19 @@ init = |seed| {
         round_score: 0,
         total_score: 0,
         undos_used: 0,
+        loss_streak: 0,
+        recent_scores: [],
+        quarter_wins: 0,
+        quarter_losses: 0,
+        quarters_cleared: 0,
+        quarters_failed: 0,
         banked_answers: [],
         archived: Bool.False,
         timeline: Overlay.empty_with_cap(max_overlay_attempts),
         replay_ctrl: Overlay.control_init,
         replay_filter: All,
         command_log: [],
-        notice: "Daily #${day.to_str()} ready! GOAL: win 5 rounds to clear the quarter. Guess a 5-letter word.",
+        notice: "Daily #${day.to_str()} ready! GOAL: 5 wins before 3 losses clears the quarter. Guess a 5-letter word.",
         inspect: "",
     }
 }
@@ -326,12 +341,12 @@ parse_i64_token = |raw| {
             Err(_) => ""
         }
         match RocText.canonical_u64(rest) {
-            Ok(mag) => Ok(0.I64 - U64.to_i64_wrap(mag))
+            Ok(mag) => if mag > 1000000 { Err(Invalid) } else { Ok(0.I64 - U64.to_i64_wrap(mag)) }
             Err(_) => Err(Invalid)
         }
     } else {
         match RocText.canonical_u64(raw) {
-            Ok(mag) => Ok(U64.to_i64_wrap(mag))
+            Ok(mag) => if mag > 1000000 { Err(Invalid) } else { Ok(U64.to_i64_wrap(mag)) }
             Err(_) => Err(Invalid)
         }
     }
@@ -508,12 +523,12 @@ build_overlay_attempt = |m, abandoned| {
     }
     outcome : Overlay.Outcome
     outcome = if abandoned {
-        Failed({ tick: n, x: last_x, y: last_y, cause: "abandoned:${m.answer}" })
+        Failed({ tick: n, x: last_x, y: last_y, cause: "abandoned" })
     } else {
         match m.status {
             Won => Cleared
-            Lost => Failed({ tick: n, x: last_x, y: last_y, cause: "out_of_guesses:${m.answer}" })
-            Playing => Failed({ tick: n, x: last_x, y: last_y, cause: "incomplete:${m.answer}" })
+            Lost => Failed({ tick: n, x: last_x, y: last_y, cause: "out_of_guesses" })
+            Playing => Failed({ tick: n, x: last_x, y: last_y, cause: "incomplete" })
         }
     }
     prefix = match m.mode {
@@ -532,7 +547,7 @@ build_overlay_attempt = |m, abandoned| {
     {
         attempt_id: "r${m.round.to_str()}",
         player_id: "p1",
-        label: "${prefix} ${m.answer} ${tag}",
+        label: "${prefix} ${tag}",
         seed: m.seed,
         frames,
         outcome,
@@ -541,7 +556,7 @@ build_overlay_attempt = |m, abandoned| {
 
 archive_current_if_needed : Model, Bool -> Model
 archive_current_if_needed = |m, abandoned| {
-    if m.archived or List.len(m.rows) == 0 {
+    if m.archived or (List.len(m.rows) == 0 and m.status == Playing and !m.clue_revealed and m.undos_used == 0) {
         m
     } else {
         attempt = build_overlay_attempt(m, abandoned)
@@ -569,6 +584,23 @@ level_bonus = |m| {
     (if steps > 4 { 4 } else { steps }) * 25
 }
 
+# Loss-ease: consecutive scored losses drop the sprint pool one tier each
+# (max two tiers) and, at 2+, grant a mercy second undo. Wins reset it.
+pool_level : Model -> U64
+pool_level = |m| {
+    ease = if m.loss_streak > 2 { 2 } else { m.loss_streak }
+    base = level_of(m)
+    if base > ease { base - ease } else { 1 }
+}
+
+undos_allowed : Model -> U64
+undos_allowed = |m| if m.loss_streak >= 2 { max_undos_per_round + 1 } else { max_undos_per_round }
+
+# A round is started once the player has seen anything they could shop
+# with: a graded guess, the clue, or an undo. Switching then is a forfeit.
+started_round : Model -> Bool
+started_round = |m| List.len(m.rows) > 0 or m.clue_revealed or m.undos_used > 0
+
 calc_round_win_score : U64, Bool, Bool, U64, U64, U64 -> U64
 calc_round_win_score = |guesses, hard_mode, clue_revealed, streak, lvl_bonus, undos| {
     base = if guesses <= max_guesses { (7 - guesses) * 100 } else { 100 }
@@ -595,15 +627,67 @@ bank_answer : Model -> List(Str)
 bank_answer = |m|
     if is_practice(m) { m.banked_answers } else { List.append(m.banked_answers, m.answer) }
 
-# Session grade from average banked points per scored game.
+# Grade from recent form: average of the last 5 scored rounds. A session
+# average would lock S away after one early loss; recent form recovers.
+grade_avg : Model -> U64
+grade_avg = |m| {
+    if List.len(m.recent_scores) == 0 {
+        0
+    } else {
+        List.fold(m.recent_scores, 0.U64, |acc, v| acc + v) / List.len(m.recent_scores)
+    }
+}
+
 grade_of : Model -> Str
 grade_of = |m| {
-    if m.games_played == 0 {
+    if List.len(m.recent_scores) == 0 {
         "-"
     } else {
-        avg = m.total_score / m.games_played
+        avg = grade_avg(m)
         if avg >= 650 { "S" } else if avg >= 500 { "A" } else if avg >= 350 { "B" } else if avg >= 200 { "C" } else if avg >= 100 { "D" } else { "F" }
     }
+}
+
+grade_next : Model -> Str
+grade_next = |m| {
+    if List.len(m.recent_scores) == 0 {
+        "finish a round to grade"
+    } else {
+        avg = grade_avg(m)
+        if avg >= 650 { "top grade" } else if avg >= 500 { "S at avg 650" } else if avg >= 350 { "A at avg 500" } else if avg >= 200 { "B at avg 350" } else if avg >= 100 { "C at avg 200" } else { "D at avg 100" }
+    }
+}
+
+# Bank one scored (non-practice) round: recent-form window, loss streak,
+# and the quarter race (5 wins clears, 3 losses fails, then a fresh
+# quarter). Returns the quarter outcome tag for the notice line.
+bank_scored : Model, U64, Bool -> { model : Model, quarter : Str }
+bank_scored = |m, pts, won| {
+    appended = List.append(m.recent_scores, pts)
+    recent = if List.len(appended) > 5 { List.drop_first(appended, List.len(appended) - 5) } else { appended }
+    qw = if won { m.quarter_wins + 1 } else { m.quarter_wins }
+    ql = if won { m.quarter_losses } else { m.quarter_losses + 1 }
+    cleared = qw >= wins_to_clear
+    failed = ql >= losses_to_fail_quarter
+    {
+        model: {
+            ..m,
+            recent_scores: recent,
+            loss_streak: if won { 0 } else { m.loss_streak + 1 },
+            quarter_wins: if cleared or failed { 0 } else { qw },
+            quarter_losses: if cleared or failed { 0 } else { ql },
+            quarters_cleared: if cleared { m.quarters_cleared + 1 } else { m.quarters_cleared },
+            quarters_failed: if failed { m.quarters_failed + 1 } else { m.quarters_failed },
+        },
+        quarter: if cleared { "cleared" } else if failed { "lost" } else { "" },
+    }
+}
+
+quarter_tag : Str -> Str
+quarter_tag = |q| match q {
+    "cleared" => " QUARTER CLEARED! Fresh quarter: harder sprint words, bigger level bonus."
+    "lost" => " QUARTER LOST (3 losses). Fresh quarter; loss-ease is active."
+    _ => ""
 }
 
 # Live score: points banked if the NEXT guess wins (0 once finished,
@@ -619,7 +703,8 @@ potential_score = |m| {
     }
 }
 
-# Consolation for a lost/forfeited round: best row progress, capped 50.
+# Consolation for a natural out-of-guesses loss only (quitting pays 0,
+# so giveup/forfeit cannot farm it): best row progress, capped 50.
 consolation_score : List(GradedRow) -> U64
 consolation_score = |rows| {
     best = List.fold(rows, 0.U64, |acc, r| {
@@ -687,8 +772,10 @@ canonicalise = |raw| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = canonicalise(raw)
-    if cmd == "" or cmd == "tick" {
+    if cmd == "tick" {
         m
+    } else if cmd == "" {
+        { ..m, notice: "ERROR: empty command. Type a 5-letter word or 'help'. No state changed." }
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Session reset (seed ${m.seed.to_str()}, day ${fresh.day.to_str()})." }
@@ -696,21 +783,28 @@ update = |m, _pid, raw| {
         parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
         arg = List.get(parts, 1) ?? ""
         if List.len(parts) != 2 {
-            { ..m, notice: "Usage: seed <nonnegative integer>" }
+            { ..m, notice: "ERROR: Usage: seed <nonnegative integer>. No state changed." }
         } else {
             match RocText.canonical_u64(arg) {
                 Ok(n) => {
                     fresh = init(n)
                     { ..fresh, notice: "Loaded seed ${fresh.seed.to_str()} (daily #${fresh.day.to_str()})." }
                 }
-                Err(_) => { ..m, notice: "Usage: seed <nonnegative integer> (no leading zeros)." }
+                Err(_) => { ..m, notice: "ERROR: Usage: seed <nonnegative integer> (no leading zeros). No state changed." }
             }
         }
     } else if List.len(m.command_log) >= max_command_log {
-        { ..m, inspect: "", notice: "Tape full (${max_command_log.to_str()} commands): snapshot frozen, no state changed. Type 'reset' or 'seed <n>' to start fresh." }
+        { ..m, notice: "ERROR: Tape full (${max_command_log.to_str()} commands): snapshot frozen, no state changed. Type 'reset' or 'seed <n>' to start fresh." }
     } else {
         next = dispatch(m, cmd)
-        record_cmd(next, cmd)
+        # Junk/invalid input: ERROR feedback, zero state change. The
+        # notice is the only difference; nothing is recorded on the tape,
+        # so snapshot/records/score/inspect are byte-identical.
+        if Str.starts_with(next.notice, "ERROR:") {
+            { ..m, notice: next.notice }
+        } else {
+            record_cmd(next, cmd)
+        }
     }
 }
 
@@ -733,19 +827,19 @@ dispatch = |m, cmd| {
     argc = List.len(parts)
     fixed_one = List.any(["help", "?", "legend", "stats", "dist", "records", "clue", "hint", "undo", "giveup", "next"], |v| v == verb)
     if fixed_one and argc != 1 {
-        { ..m, inspect: "", notice: "Usage: ${verb} (no arguments). No turn used." }
+        { ..m, inspect: "", notice: "ERROR: Usage: ${verb} (no arguments). No turn used, no state changed." }
     } else if verb == "guess" and argc != 2 {
-        { ..m, inspect: "", notice: "Usage: guess <5-letter word>. No turn used." }
+        { ..m, inspect: "", notice: "ERROR: Usage: guess <5-letter word>. No turn used, no state changed." }
     } else if verb == "hard" and argc > 2 {
-        { ..m, inspect: "", notice: "Usage: hard [on|off]. No turn used." }
+        { ..m, inspect: "", notice: "ERROR: Usage: hard [on|off]. No turn used, no state changed." }
     } else {
     match verb {
-        "help" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-        "?" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-        "legend" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
-        "stats" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" } }
-        "dist" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" } }
-        "records" => { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+        "help" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" }, notice: if m.inspect == "help" { "Help closed." } else { "Help shown. Type 'help' to close." } }
+        "?" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" }, notice: if m.inspect == "help" { "Help closed." } else { "Help shown. Type 'help' to close." } }
+        "legend" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" }, notice: if m.inspect == "legend" { "Legend closed." } else { "Legend shown. Type 'legend' to close." } }
+        "stats" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" }, notice: if m.inspect == "stats" { "Stats closed." } else { "Stats shown. Type 'stats' to close." } }
+        "dist" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" }, notice: if m.inspect == "stats" { "Stats closed." } else { "Stats shown. Type 'stats' to close." } }
+        "records" => { ..m, inspect: if m.inspect == "records" { "" } else { "records" }, notice: if m.inspect == "records" { "Records closed." } else { "Records JSON shown. Type 'records' to close." } }
         "clue" => cmd_clue({ ..m, inspect: "" })
         "hint" => cmd_clue({ ..m, inspect: "" })
         "hard" => cmd_hard({ ..m, inspect: "" }, arg1)
@@ -758,12 +852,12 @@ dispatch = |m, cmd| {
         "guess" => cmd_guess({ ..m, inspect: "" }, arg1)
         "undo" => cmd_undo({ ..m, inspect: "" })
         "giveup" => cmd_giveup({ ..m, inspect: "" })
-        "seed" => { ..m, notice: "Usage: seed <nonnegative integer>" }
+        "seed" => { ..m, notice: "ERROR: Usage: seed <nonnegative integer>. No state changed." }
         _ => {
             if List.len(parts) == 1 {
                 cmd_guess({ ..m, inspect: "" }, verb)
             } else {
-                { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type 'help' for commands." }
+                { ..m, inspect: "", notice: "ERROR: Unknown command. Type 'help' for commands. No state changed." }
             }
         }
     }
@@ -774,7 +868,7 @@ cmd_clue : Model -> Model
 cmd_clue = |m| {
     entry = current_entry(m)
     if m.status != Playing {
-        { ..m, notice: "Round finished! Type 'next' for a new word (clue not charged)." }
+        { ..m, notice: "ERROR: Round finished! Type 'next' for a new word (clue not charged)." }
     } else if m.clue_revealed {
         { ..m, notice: "Clue [${entry.category}/${entry.difficulty}]: ${entry.clue}" }
     } else {
@@ -796,10 +890,10 @@ cmd_hard = |m, arg| {
         _ => Err(Invalid)
     }
     match target {
-        Err(_) => { ..m, notice: "Usage: hard [on|off]" }
+        Err(_) => { ..m, notice: "ERROR: Usage: hard [on|off]. No state changed." }
         Ok(on) => {
             if on and !m.hard_mode and List.len(m.rows) > 0 {
-                { ..m, notice: "Hard mode must be ON before your first guess (no late +150). No turn used." }
+                { ..m, notice: "ERROR: Hard mode must be ON before your first guess (no late +150). No turn used." }
             } else {
             state_txt = if on { "ON" } else { "OFF" }
             bonus_txt = if is_practice(m) { " (practice word: 0 pts either way)." } else if on { " (+150 win bonus; must reuse G/Y clues)." } else { " (standard rules)." }
@@ -811,20 +905,25 @@ cmd_hard = |m, arg| {
 
 start_new_round : Model, PuzzleMode, U64, U64, Str, Str -> Model
 start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice| {
-    # Abandoning a started round is a forfeit (streak lost, consolation
-    # banked), not a free skip; switching before any guess is free.
+    # Abandoning a started round (guess, clue seen, or undo spent) is a
+    # forfeit, not a free skip or clue-shop; switching untouched is free.
+    # Quitting pays 0: consolation is only for a natural 6-miss loss.
     practice = is_practice(m)
-    forfeited = if m.status == Playing and List.len(m.rows) > 0 {
-        pts = if practice { 0 } else { consolation_score(m.rows) }
+    is_forfeit = m.status == Playing and started_round(m)
+    forfeit_bank = if is_forfeit and !practice {
+        bank_scored(m, 0, Bool.False)
+    } else {
+        { model: m, quarter: "" }
+    }
+    forfeited = if is_forfeit {
         {
-            ..m,
+            ..forfeit_bank.model,
             status: Lost,
             banked_answers: bank_answer(m),
             games_played: if practice { m.games_played } else { m.games_played + 1 },
             games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
             current_streak: if practice { m.current_streak } else { 0 },
-            round_score: pts,
-            total_score: m.total_score + pts,
+            round_score: 0,
         }
     } else {
         m
@@ -835,8 +934,8 @@ start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice|
     } else {
         ""
     }
-    full_notice = if m.status == Playing and List.len(m.rows) > 0 {
-        "Forfeited '${ascii_upper(m.answer)}' (+${forfeited.round_score.to_str()} consolation${if practice { ", practice" } else { ", streak lost" }}). ${notice}${practice_tag}"
+    full_notice = if is_forfeit {
+        "Forfeited '${ascii_upper(m.answer)}' (+0, quitting pays no consolation${if practice { ", practice" } else { ", streak lost" }}).${quarter_tag(forfeit_bank.quarter)} ${notice}${practice_tag}"
     } else {
         "${notice}${practice_tag}"
     }
@@ -861,21 +960,20 @@ start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice|
 cmd_giveup : Model -> Model
 cmd_giveup = |m| {
     if m.status != Playing {
-        { ..m, notice: "Round already finished! Type 'next' for a new word." }
+        { ..m, notice: "ERROR: Round already finished! Type 'next' for a new word." }
     } else {
         entry = current_entry(m)
         practice = is_practice(m)
-        pts = if practice { 0 } else { consolation_score(m.rows) }
+        bank = if practice { { model: m, quarter: "" } } else { bank_scored(m, 0, Bool.False) }
         finished = {
-            ..m,
+            ..bank.model,
             status: Lost,
             banked_answers: bank_answer(m),
             games_played: if practice { m.games_played } else { m.games_played + 1 },
             games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
             current_streak: if practice { m.current_streak } else { 0 },
-            round_score: pts,
-            total_score: m.total_score + pts,
-            notice: "GAVE UP. Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation${if practice { ", practice" } else { "" }}). Fact: ${entry.fact} Type 'next'.",
+            round_score: 0,
+            notice: "GAVE UP. Word was '${ascii_upper(m.answer)}' (+0, quitting pays no consolation${if practice { ", practice" } else { "" }}).${quarter_tag(bank.quarter)} Fact: ${entry.fact} Type 'next'.",
         }
         archive_current_if_needed(finished, Bool.True)
     }
@@ -884,11 +982,11 @@ cmd_giveup = |m| {
 cmd_undo : Model -> Model
 cmd_undo = |m| {
     if m.status != Playing {
-        { ..m, notice: "Undo unavailable: round finished. Type 'next'." }
+        { ..m, notice: "ERROR: Undo unavailable: round finished. Type 'next'." }
     } else if List.len(m.rows) == 0 {
-        { ..m, notice: "Undo unavailable: no guess to take back." }
-    } else if m.undos_used >= max_undos_per_round {
-        { ..m, notice: "Undo already used this round (1 per round, -${undo_penalty.to_str()} pts)." }
+        { ..m, notice: "ERROR: Undo unavailable: no guess to take back." }
+    } else if m.undos_used >= undos_allowed(m) {
+        { ..m, notice: "ERROR: Undo already used this round (${undos_allowed(m).to_str()} per round, -${undo_penalty.to_str()} pts each)." }
     } else {
         kept = List.take_first(m.rows, List.len(m.rows) - 1)
         next_daily = match m.mode {
@@ -904,7 +1002,7 @@ cmd_undo = |m| {
             rows: kept,
             daily_state: next_daily,
             undos_used: m.undos_used + 1,
-            notice: "Undid last guess (-${undo_penalty.to_str()} pts if you win). ${(max_guesses - List.len(kept)).to_str()} guesses left, no undos left.",
+            notice: "Undid last guess (-${undo_penalty.to_str()} pts each if you win). ${(max_guesses - List.len(kept)).to_str()} guesses left, ${(undos_allowed(m) - m.undos_used - 1).to_str()} undos left.",
         }
     }
 }
@@ -912,10 +1010,10 @@ cmd_undo = |m| {
 cmd_day : Model, Str, U64 -> Model
 cmd_day = |m, arg, argc| {
     if argc != 2 {
-        { ..m, notice: "Usage: day <nonnegative integer>" }
+        { ..m, notice: "ERROR: Usage: day <nonnegative integer>. No state changed." }
     } else {
         match RocText.canonical_u64(arg) {
-            Err(_) => { ..m, notice: "Usage: day <nonnegative integer> (e.g. 'day 7')." }
+            Err(_) => { ..m, notice: "ERROR: Usage: day <nonnegative integer> (e.g. 'day 7'). No state changed." }
             Ok(day) => {
                 ans = Daily.solution(day)
                 start_new_round(
@@ -935,8 +1033,11 @@ cmd_sprint : Model, Str, U64 -> Model
 cmd_sprint = |m, arg, argc| {
     n = List.len(word_bank)
     picked_res = if argc <= 1 or arg == "" {
-        # Escalation: Level 2+ draws med/hard only, Level 3+ hard only.
-        lvl = level_of(m)
+        # Escalation: pool level 2 draws med/hard only, 3+ hard only.
+        # Loss-ease drops the pool level; auto-pick skips banked words
+        # so [Next] never deals an identical practice replay if a fresh
+        # word remains in the pool.
+        lvl = pool_level(m)
         candidates = List.map(
             List.keep_if(List.map_with_index(word_bank, |e, i| { e, i }), |item| {
                 if lvl >= 3 {
@@ -950,7 +1051,15 @@ cmd_sprint = |m, arg, argc| {
             |item| item.i,
         )
         pick = (m.seed + m.round * 37 + m.games_played * 13) % List.len(candidates)
-        Ok(List.get(candidates, pick) ?? 0)
+        rotated = List.concat(List.drop_first(candidates, pick), List.take_first(candidates, pick))
+        fresh = List.fold_until(rotated, List.get(rotated, 0) ?? 0, |acc, idx| {
+            if List.any(m.banked_answers, |w| w == entry_at(idx).word) {
+                Continue(acc)
+            } else {
+                Break(idx)
+            }
+        })
+        Ok(fresh)
     } else if argc == 2 {
         match RocText.canonical_u64(arg) {
             Ok(v) => Ok(v % n)
@@ -960,7 +1069,7 @@ cmd_sprint = |m, arg, argc| {
         Err(Invalid)
     }
     match picked_res {
-        Err(_) => { ..m, notice: "Usage: sprint [index]" }
+        Err(_) => { ..m, notice: "ERROR: Usage: sprint [index]. No state changed." }
         Ok(idx) => {
             entry = entry_at(idx)
             start_new_round(
@@ -969,7 +1078,7 @@ cmd_sprint = |m, arg, argc| {
                 idx % 32,
                 idx,
                 entry.word,
-                "Sprint #${idx.to_str()} (${entry.category}/${entry.difficulty}). Guess or 'clue'!",
+                "Sprint #${idx.to_str()}. Guess a 5-letter word or type 'clue'!",
             )
         }
     }
@@ -979,15 +1088,15 @@ cmd_guess : Model, Str -> Model
 cmd_guess = |m, raw_word| {
     word = RocText.lowercase(Str.trim(raw_word))
     if m.status != Playing {
-        { ..m, notice: "Round finished! Type 'next', 'day <n>', 'sprint', or 'replay'." }
+        { ..m, notice: "ERROR: Round finished! Type 'next', 'day <n>', 'sprint', or 'replay'." }
     } else if !is_five_lower_ascii(word) {
-        { ..m, notice: "Invalid guess '${word}': enter exactly 5 letters (a-z). No turn used." }
+        { ..m, notice: "ERROR: Invalid guess: enter exactly 5 letters (a-z). No turn used." }
     } else if List.any(m.rows, |r| r.guess == word) {
-        { ..m, notice: "Already guessed '${ascii_upper(word)}'. No turn used; try a new word." }
+        { ..m, notice: "ERROR: Already guessed '${ascii_upper(word)}'. No turn used; try a new word." }
     } else {
         hard_res = if m.hard_mode { check_hard_mode(m.rows, word) } else { Ok({}) }
         match hard_res {
-            Err(reason) => { ..m, notice: "${reason} No turn used." }
+            Err(reason) => { ..m, notice: "ERROR: ${reason} No turn used." }
             Ok({}) => apply_valid_guess(m, word)
         }
     }
@@ -1008,9 +1117,9 @@ apply_valid_guess = |m, word| {
             }
     }
     match grade_res {
-        Err(Daily.Failure.Finished) => { ..m, notice: "Round finished! Type 'next', 'day <n>', or 'replay'." }
-        Err(Daily.Failure.BadGuess) => { ..m, notice: "Invalid guess '${word}': 5 letters a-z only. No turn used." }
-        Err(Daily.Failure.BadAnswer) => { ..m, notice: "Internal error: invalid target word." }
+        Err(Daily.Failure.Finished) => { ..m, notice: "ERROR: Round finished! Type 'next', 'day <n>', or 'replay'." }
+        Err(Daily.Failure.BadGuess) => { ..m, notice: "ERROR: Invalid guess: 5 letters a-z only. No turn used." }
+        Err(Daily.Failure.BadAnswer) => { ..m, notice: "ERROR: Internal error: invalid target word." }
         Ok(res) => {
             row : GradedRow
             row = {
@@ -1057,8 +1166,9 @@ apply_valid_guess = |m, word| {
                     streak = m.current_streak + 1
                     best = if streak > m.max_streak { streak } else { m.max_streak }
                     pts = if practice { 0 } else { calc_round_win_score(n, m.hard_mode, m.clue_revealed, streak, level_bonus(m), m.undos_used) }
+                    bank = if practice { { model: base, quarter: "" } } else { bank_scored(base, pts, Bool.True) }
                     finished = {
-                        ..base,
+                        ..bank.model,
                         banked_answers: bank_answer(m),
                         games_played: if practice { m.games_played } else { m.games_played + 1 },
                         games_won: if practice { m.games_won } else { m.games_won + 1 },
@@ -1067,22 +1177,23 @@ apply_valid_guess = |m, word| {
                         dist: if practice { m.dist } else { inc_dist_bucket(m.dist, n) },
                         round_score: pts,
                         total_score: m.total_score + pts,
-                        notice: if practice { "PRACTICE SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+0 pts, already banked; streak/quarter unchanged). Type 'next'. Fact: ${entry.fact}" } else { "SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+${pts.to_str()} pts, streak ${streak.to_str()}, grade ${grade_of({ ..m, games_played: m.games_played + 1, total_score: m.total_score + pts })})!${if (m.games_won + 1) % wins_to_clear == 0 { " QUARTER CLEARED! Next quarter: harder sprint words, bigger level bonus. Type 'next'." } else { " Type 'next'." }} Fact: ${entry.fact}" },
+                        notice: if practice { "PRACTICE SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+0 pts, already banked; streak/quarter unchanged). Type 'next'. Fact: ${entry.fact}" } else { "SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+${pts.to_str()} pts, streak ${streak.to_str()}, grade ${grade_of(bank.model)})!${quarter_tag(bank.quarter)} Type 'next'. Fact: ${entry.fact}" },
                     }
                     archive_current_if_needed(finished, Bool.False)
                 }
                 Lost => {
                     practice = is_practice(m)
                     pts = if practice { 0 } else { consolation_score(next_rows) }
+                    bank = if practice { { model: base, quarter: "" } } else { bank_scored(base, pts, Bool.False) }
                     finished = {
-                        ..base,
+                        ..bank.model,
                         banked_answers: bank_answer(m),
                         games_played: if practice { m.games_played } else { m.games_played + 1 },
                         games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
                         current_streak: if practice { m.current_streak } else { 0 },
                         round_score: pts,
                         total_score: m.total_score + pts,
-                        notice: "OUT OF GUESSES! Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation${if practice { ", practice" } else { "" }}). Fact: ${entry.fact} Type 'next'.",
+                        notice: "OUT OF GUESSES! Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation${if practice { ", practice" } else { "" }}).${quarter_tag(bank.quarter)} Fact: ${entry.fact} Type 'next'.",
                     }
                     archive_current_if_needed(finished, Bool.False)
                 }
@@ -1096,11 +1207,11 @@ cmd_replay = |m, arg1, arg2, argc| {
     filtered = Overlay.filter_attempts(m.timeline, m.replay_filter)
     dur = Overlay.duration_ticks(filtered)
     if argc <= 1 or arg1 == "" {
-        { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+        { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" }, notice: if m.inspect == "replay" { "Replay closed." } else { "Replay overlay shown. Type 'replay' to close." } }
     } else if List.any(["step", "seek", "speed", "loop", "filter"], |v| v == arg1) and argc != 3 {
-        { ..m, inspect: "replay", notice: "Usage: replay ${arg1} <value> (exactly one value)." }
+        { ..m, inspect: "replay", notice: "ERROR: Usage: replay ${arg1} <value> (exactly one value)." }
     } else if List.any(["play", "pause", "toggle", "next", "prev"], |v| v == arg1) and argc != 2 {
-        { ..m, inspect: "replay", notice: "Usage: replay ${arg1} (no arguments)." }
+        { ..m, inspect: "replay", notice: "ERROR: Usage: replay ${arg1} (no arguments)." }
     } else {
         match arg1 {
             "play" => {
@@ -1132,7 +1243,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                         clamped = Overlay.seek_clamped(stepped, dur, Overlay.playhead_tick(stepped))
                         { ..m, inspect: "replay", replay_ctrl: clamped, notice: "Stepped playhead to tick ${Overlay.playhead_tick(clamped).to_str()}/${dur.to_str()}." }
                     }
-                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay step <integer>" }
+                    Err(_) => { ..m, inspect: "replay", notice: "ERROR: Usage: replay step <integer>" }
                 }
             }
             "seek" => {
@@ -1141,16 +1252,20 @@ cmd_replay = |m, arg1, arg2, argc| {
                         ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tick)
                         { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Seeked to tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
                     }
-                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay seek <tick>" }
+                    Err(_) => { ..m, inspect: "replay", notice: "ERROR: Usage: replay seek <tick>" }
                 }
             }
             "speed" => {
                 match RocText.canonical_u64(arg2) {
                     Ok(spd) => {
-                        ctrl = Overlay.set_speed_x100(m.replay_ctrl, spd)
-                        { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}% (x100)." }
+                        if spd < 25 or spd > 1600 {
+                            { ..m, inspect: "replay", notice: "ERROR: Usage: replay speed <25..1600>" }
+                        } else {
+                            ctrl = Overlay.set_speed_x100(m.replay_ctrl, spd)
+                            { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}% (x100)." }
+                        }
                     }
-                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay speed <25..1600>" }
+                    Err(_) => { ..m, inspect: "replay", notice: "ERROR: Usage: replay speed <25..1600>" }
                 }
             }
             "loop" => {
@@ -1159,7 +1274,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                 } else if arg2 == "off" {
                     { ..m, inspect: "replay", replay_ctrl: Overlay.set_loop(m.replay_ctrl, Bool.False), notice: "Replay loop OFF." }
                 } else {
-                    { ..m, inspect: "replay", notice: "Usage: replay loop on|off" }
+                    { ..m, inspect: "replay", notice: "ERROR: Usage: replay loop on|off" }
                 }
             }
             "filter" => {
@@ -1174,15 +1289,15 @@ cmd_replay = |m, arg1, arg2, argc| {
                                 Err(_) => ""
                             }
                             match RocText.canonical_u64(num_s) {
-                                Ok(n) => { ..m, inspect: "replay", replay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()} attempts." }
-                                Err(_) => { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
+                                Ok(n) => if n == 0 or n > max_overlay_attempts { { ..m, inspect: "replay", notice: "ERROR: Usage: replay filter last<1..32>" } } else { { ..m, inspect: "replay", replay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()} attempts." } }
+                                Err(_) => { ..m, inspect: "replay", notice: "ERROR: Usage: replay filter all|wins|fails|last<n>" }
                             }
                         } else {
-                            { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
+                            { ..m, inspect: "replay", notice: "ERROR: Usage: replay filter all|wins|fails|last<n>" }
                         }
                 }
             }
-            _ => { ..m, inspect: "replay", notice: "Replay cmds: play|pause|next|prev|seek <t>|step <d>|speed <n>|loop on|off|filter <f>" }
+            _ => { ..m, inspect: "replay", notice: "ERROR: Replay cmds: play|pause|next|prev|seek <t>|step <d>|speed <n>|loop on|off|filter <f>" }
         }
     }
 }
@@ -1298,30 +1413,33 @@ buttons_row = |m| {
     if m.inspect == "replay" {
         "Buttons: [Replay Play] [Replay Pause] [Replay Next] [Replay Prev] [Replay]"
     } else if m.status != Playing {
-        "Buttons: [Next] [Replay] [Stats] [Help] [Reset]"
+        "Buttons: [Next] [Replay] [Stats] [Legend] [Help] [Reset]"
     } else {
         hint = if m.clue_revealed { "" } else { "[Hint] " }
-        hard = if List.len(m.rows) == 0 { "[Hard] " } else { "" }
-        undo = if List.len(m.rows) > 0 and m.undos_used < max_undos_per_round { "[Undo] " } else { "" }
-        "Buttons: ${hint}${hard}${undo}[Give Up] [Next] [Stats] [Help] [Reset]"
+        hard = if List.len(m.rows) > 0 { "" } else if m.hard_mode { "[Hard Off] " } else { "[Hard On] " }
+        undo = if List.len(m.rows) > 0 and m.undos_used < undos_allowed(m) { "[Undo] " } else { "" }
+        "Buttons: ${hint}${hard}${undo}[Give Up] [Next] [Stats] [Legend] [Help] [Reset]"
     }
 }
 
 danger_line : Model -> Str
 danger_line = |m| {
     rows = List.len(m.rows)
+    quarter_point = m.quarter_losses + 1 >= losses_to_fail_quarter
     if m.status == Playing and is_practice(m) {
         "DANGER: practice word (already banked) - 0 pts, streak/quarter safe."
     } else if m.status == Won {
-        "DANGER: none - round banked, grade ${grade_of(m)}. [Next] deals a new word."
+        "DANGER: none - round banked, grade ${grade_of(m)}. [Next] deals a fresh word."
     } else if m.status == Lost {
         "DANGER: streak reset, grade ${grade_of(m)}. [Next] to start recovering it."
     } else if rows == 5 {
-        "DANGER: LAST guess - a miss loses the round and streak ${m.current_streak.to_str()}."
+        "DANGER: LAST guess - a miss loses round + streak ${m.current_streak.to_str()}${if quarter_point { " + the quarter" } else { "" }}."
     } else if rows == 4 {
-        "DANGER: 2 guesses left - miss both and streak ${m.current_streak.to_str()} is lost."
-    } else if rows > 0 {
-        "DANGER: [Give Up]/[Next]/day/sprint now forfeits round + streak ${m.current_streak.to_str()}."
+        "DANGER: 2 guesses left - miss both and streak ${m.current_streak.to_str()} is lost${if quarter_point { " with the quarter" } else { "" }}."
+    } else if started_round(m) {
+        "DANGER: [Give Up]/[Next]/day/sprint now forfeits round + streak ${m.current_streak.to_str()} (+0)."
+    } else if m.loss_streak >= 2 {
+        "DANGER: mercy active (${undos_allowed(m).to_str()} undos, easier pool); a loss is ${m.quarter_losses.to_str()}/3 to failing the quarter."
     } else {
         "DANGER: 6 misses lose streak ${m.current_streak.to_str()}; clue costs +100 bonus, undo -50."
     }
@@ -1336,12 +1454,12 @@ status_header = |m| {
     hard_tag = if m.hard_mode { "HARD" } else { "STD" }
     win_pct = if m.games_played == 0 { 0 } else { (m.games_won * 100) / m.games_played }
     l1 = "=== DAILY LEXICON ===  ${mode_tag} | ${hard_tag} | Seed ${m.seed.to_str()} | R${m.round.to_str()}"
-    l2 = "Score ${m.total_score.to_str()} | Grade ${grade_of(m)} | Streak ${m.current_streak.to_str()} (Max ${m.max_streak.to_str()}) | W ${m.games_won.to_str()}/${m.games_played.to_str()} (${win_pct.to_str()}%) | Runs ${List.len(m.timeline.attempts).to_str()}"
-    goal_done = m.games_won % wins_to_clear
-    quarters = m.games_won / wins_to_clear
     pot_tag = if m.status == Playing { "Win-next +${potential_score(m).to_str()}" } else { "Round +${m.round_score.to_str()}" }
-    l3 = "GOAL ${wins_to_clear.to_str()} wins/quarter: ${goal_done.to_str()}/${wins_to_clear.to_str()} (cleared ${quarters.to_str()}) | Lv${level_of(m).to_str()} (+${level_bonus(m).to_str()}) | ${pot_tag} | Undo ${(max_undos_per_round - m.undos_used).to_str()}"
-    "${clip_ascii(l1, max_line_width)}\n${clip_ascii(l2, max_line_width)}\n${clip_ascii(l3, max_line_width)}\n${clip_ascii(danger_line(m), max_line_width)}\n${buttons_row(m)}"
+    undos_left = if undos_allowed(m) > m.undos_used { undos_allowed(m) - m.undos_used } else { 0 }
+    l2 = "SCORE: ${m.total_score.to_str()} | ${pot_tag} | Lv${level_of(m).to_str()} (+${level_bonus(m).to_str()}, pool ${pool_level(m).to_str()}) | Undo ${undos_left.to_str()}"
+    l3 = "GRADE: ${grade_of(m)} (recent avg ${grade_avg(m).to_str()}, ${grade_next(m)}) | Streak ${m.current_streak.to_str()} (Max ${m.max_streak.to_str()}) | W ${m.games_won.to_str()}/${m.games_played.to_str()} (${win_pct.to_str()}%)"
+    l4 = "GOAL: quarter ${m.quarter_wins.to_str()}/${wins_to_clear.to_str()} wins, ${m.quarter_losses.to_str()}/${losses_to_fail_quarter.to_str()} losses (cleared ${m.quarters_cleared.to_str()}, failed ${m.quarters_failed.to_str()})"
+    "${clip_ascii(l1, max_line_width)}\n${clip_ascii(l2, max_line_width)}\n${clip_ascii(l3, max_line_width)}\n${clip_ascii(l4, max_line_width)}\n${clip_ascii(danger_line(m), max_line_width)}\n${buttons_row(m)}"
 }
 
 format_board_row : U64, List(GradedRow) -> Str
@@ -1370,7 +1488,7 @@ view_main = |m| {
     clue_lines = if m.clue_revealed {
         wrap_text("Clue [${entry.category}/${entry.difficulty}]: ", entry.clue, max_line_width)
     } else {
-        ["Clue: hidden [${entry.category}/${entry.difficulty}] (type 'clue', -100 no-clue bonus)"]
+        ["Clue: hidden (type 'clue' to reveal category + trivia, -100 no-clue bonus)"]
     }
     keys_lines = [
         clip_ascii("G: ${letters_with_rank(m.rows, Exact)}", max_line_width),
@@ -1406,7 +1524,7 @@ view_stats = |m| {
     })
     summary = "Played ${m.games_played.to_str()} | Won ${m.games_won.to_str()} | Lost ${m.games_lost.to_str()} | Win ${win_pct.to_str()}% | Clues ${m.clues_used.to_str()}"
     streak_l = "Current streak: ${m.current_streak.to_str()} | Best streak: ${m.max_streak.to_str()} | Score: ${m.total_score.to_str()}"
-    goal_l = "Level ${level_of(m).to_str()} | Quarter ${(m.games_won % wins_to_clear).to_str()}/${wins_to_clear.to_str()} wins (cleared ${(m.games_won / wins_to_clear).to_str()}) | Win-next +${potential_score(m).to_str()}"
+    goal_l = "Level ${level_of(m).to_str()} (pool ${pool_level(m).to_str()}) | Quarter ${m.quarter_wins.to_str()}/${wins_to_clear.to_str()}W ${m.quarter_losses.to_str()}/${losses_to_fail_quarter.to_str()}L (clr ${m.quarters_cleared.to_str()} fail ${m.quarters_failed.to_str()}) | Win-next +${potential_score(m).to_str()}"
     lines = List.concat(
         [
             status_header(m),
@@ -1472,13 +1590,19 @@ view_legend = |m| {
         "  No clue     : +100 bonus",
         "  Streak      : +25 per streak step beyond 1 (max +125)",
         "  Level       : +25 per level past 1 (max +100); level up every 2 wins,",
-        "                sprint/next pool narrows to med (L2) then hard (L3+)",
-        "  Undo        : 1 per round, -50 pts from the win; giveup/loss pays",
-        "                consolation = best row 10/G + 5/Y, capped +50",
-        "  Goal        : win 5 rounds to clear a quarter, then chase the next",
-        "Duplicate Example: answer 'AMBER', guess 'ABBEY' => G.GG.",
-        "  (First B is absent because position 3 already claimed the only B.)",
-        "  Grade: S/A/B/C/D/F by avg banked pts per scored game (650/500/350/200/100).",
+        "                sprint/next pool narrows to med (L2) then hard (L3+).",
+        "                Loss-ease: each straight loss drops the pool a tier;",
+        "                2+ straight losses grant a mercy second undo.",
+        "  Undo        : -50 pts each from the win. Quitting pays 0; only a",
+        "                natural 6-miss loss pays consolation (10/G + 5/Y,",
+        "                capped +50), so giveup/forfeit cannot farm points.",
+        "  Goal        : quarter race - 5 wins clears it, 3 losses fails it,",
+        "                then a fresh quarter starts. [Next] skips banked",
+        "                words, so it never re-deals a practice replay.",
+        "Duplicate Example: answer 'MOMMY', guess 'MAMMA' => G.GG.",
+        "  (Each A is absent: no unused A remains in the answer.)",
+        "  Grade: S/A/B/C/D/F by avg of your last 5 scored rounds",
+        "         (650/500/350/200/100), so a bad start never locks S away.",
         "  Practice: a word that already banked points replays for 0 pts,",
         "            streak/quarter/dist unchanged (no day/sprint farming).",
         clip_ascii("> ${m.notice}", max_line_width),
@@ -1493,11 +1617,11 @@ view_help = |m| {
         "--- DAILY LEXICON COMMANDS ---",
         "  <word> / guess <word>   Submit a 5-letter lowercase/uppercase guess",
         "  clue / hint / [Hint]    Reveal trivia clue (forfeits +100 no-clue)",
-        "  undo / back / [Undo]    Take back last guess (1/round, -50 win pts)",
-        "  giveup / give up / quit Forfeit round: reveal word, consolation pts",
-        "  next / skip / [Next]    Next sprint word (started round = forfeit)",
+        "  undo / back / [Undo]    Take back last guess (-50 win pts each)",
+        "  giveup / give up / quit Forfeit round: reveal word, +0 pts (no farm)",
+        "  next / skip / [Next]    Next sprint word (started/clued round = forfeit)",
         "  hard [on|off]           Toggle hard mode (+150 win bonus)",
-        "  day <n>                 Play UTC daily puzzle #n (Daily.solution(n))",
+        "  day <n>                 Play UTC daily puzzle #n",
         "  seed <n>                Re-initialize session deterministically",
         "  sprint [n] / next       Play next puzzle from 96-word curated pool",
         "  replay / overlay        Toggle multi-attempt ghost replay overlay",
@@ -1582,8 +1706,14 @@ records = |m| {
         "\"clues_used\":${m.clues_used.to_str()}",
         "\"round_score\":${m.round_score.to_str()}",
         "\"level\":${level_of(m).to_str()}",
-        "\"goal_progress\":${(m.games_won % wins_to_clear).to_str()}",
-        "\"quarters_cleared\":${(m.games_won / wins_to_clear).to_str()}",
+        "\"pool_level\":${pool_level(m).to_str()}",
+        "\"goal_progress\":${m.quarter_wins.to_str()}",
+        "\"quarter_losses\":${m.quarter_losses.to_str()}",
+        "\"quarters_cleared\":${m.quarters_cleared.to_str()}",
+        "\"quarters_failed\":${m.quarters_failed.to_str()}",
+        "\"loss_streak\":${m.loss_streak.to_str()}",
+        "\"recent_scores\":[${Str.join_with(List.map(m.recent_scores, |v| v.to_str()), ",")}]",
+        "\"grade_avg\":${grade_avg(m).to_str()}",
         "\"potential_score\":${potential_score(m).to_str()}",
         "\"practice\":${if is_practice(m) { "true" } else { "false" }}",
         "\"grade\":${JsonText.quote(grade_of(m))}",
@@ -1624,9 +1754,27 @@ restore = |raw| {
                         if List.len(cmds) != count or List.any(cmds, |c| c == "") {
                             init(0)
                         } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            canonical_tape = Str.join_with(List.map(cmds, canonicalise), ";")
-                            if snapshot(replayed) == raw or snapshot(replayed) == "DL1:${seed_str}:${count_str}:${canonical_tape}" { replayed } else { init(0) }
+                            # Each tape entry must either record its
+                            # canonical form, or be a legacy junk/error
+                            # entry that is now an ERROR zero-change
+                            # no-op. reset/seed/tick were never recorded
+                            # by any build, so a tape holding one is
+                            # forged and rejected whole.
+                            checked = List.fold(cmds, { model: init(seed), ok: Bool.True }, |acc, cmd| {
+                                canon = canonicalise(cmd)
+                                if canon == "" or canon == "tick" or canon == "reset" or canon == "seed" or Str.starts_with(canon, "seed ") {
+                                    { model: acc.model, ok: Bool.False }
+                                } else {
+                                    next = update(acc.model, 1, cmd)
+                                    recorded = List.len(next.command_log) == List.len(acc.model.command_log) + 1 and
+                                        (List.last(next.command_log) ?? "") == canon
+                                    error_noop = List.len(next.command_log) == List.len(acc.model.command_log) and
+                                        Str.starts_with(next.notice, "ERROR:") and
+                                        snapshot(next) == snapshot(acc.model)
+                                    { model: next, ok: acc.ok and (recorded or error_noop) }
+                                }
+                            })
+                            if checked.ok and checked.model.seed == seed { checked.model } else { init(0) }
                         }
                     }
                 }
@@ -1895,7 +2043,7 @@ expect {
         Str.contains(ov_json, "\"schema\":\"id.replay-overlay/v1\"") and
         Str.contains(ov_json, "\"kind\":\"cleared\"") and
         Str.contains(ov_json, "\"kind\":\"failed\"") and
-        Str.contains(ov_json, "out_of_guesses:apart")
+        Str.contains(ov_json, "out_of_guesses") and !Str.contains(ov_json, "apart")
 }
 
 # 27. Replay overlay filtering compares WinnersOnly vs FailuresOnly vs LastN.
@@ -2021,7 +2169,7 @@ expect {
 expect {
     s = play(init(0), ["[Hint]", "[Undo]"])
     g = play(init(0), ["crane", "give up"])
-    snapshot(s) == "DL1:0:2:clue;undo" and s.clue_revealed and
+    snapshot(s) == "DL1:0:1:clue" and s.clue_revealed and Str.starts_with(s.notice, "ERROR:") and
         g.status == Lost and g.games_lost == 1 and Str.contains(snapshot(g), "giveup") and
         Str.contains(g.notice, "AMBER") and
         restore("DL1:0:1:hint").clue_revealed and
@@ -2040,12 +2188,12 @@ expect {
         List.len(after_win.rows) == 1 and after_win.games_won == 1
 }
 
-# 39. Abandoning a started round via next/day/sprint is a forfeit, not a free skip.
+# 39. Abandoning a started round via next/day/sprint is a forfeit (+0), not a free skip.
 expect {
     s = play(init(0), ["amber", "day 1", "crane", "next"])
     bare = update(init(0), 1, "giveup")
     s.games_played == 2 and s.games_lost == 1 and s.current_streak == 0 and
-        s.total_score == 715 and Str.contains(s.notice, "Forfeited 'APART'") and
+        s.total_score == 700 and Str.contains(s.notice, "Forfeited 'APART'") and
         bare.status == Lost and bare.games_lost == 1 and bare.round_score == 0
 }
 
@@ -2065,9 +2213,9 @@ expect {
     mid = update(start, 1, "crane")
     lost = play(init(0), ["slate", "crane", "flint", "quilt", "woven", "tulip"])
     potential_score(start) == 700 and potential_score(mid) == 600 and
-        Str.contains(view(mid), "GOAL 5 wins/quarter: 0/5") and
+        Str.contains(view(mid), "GOAL: quarter 0/5 wins, 0/3 losses") and
         Str.contains(view(mid), "Win-next +600") and
-        Str.contains(view(mid), "[Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]") and
+        Str.contains(view(mid), "[Hint] [Undo] [Give Up] [Next] [Stats] [Legend] [Help] [Reset]") and
         lost.round_score == 15 and lost.total_score == 15
 }
 
@@ -2104,7 +2252,7 @@ expect {
     stats_v = view(update(s, 1, "stats"))
     replay_v = view(update(s, 1, "replay"))
     views = [main_v, help_v, stats_v, replay_v]
-    play_deck = "Buttons: [Hint] [Hard] [Give Up] [Next] [Stats] [Help] [Reset]"
+    play_deck = "Buttons: [Hint] [Hard On] [Give Up] [Next] [Stats] [Legend] [Help] [Reset]"
     level_of(s) == 2 and current_entry(s).difficulty != "easy" and
         List.all([main_v, help_v, stats_v], |v| Str.contains(v, play_deck)) and
         Str.contains(replay_v, "Buttons: [Replay Play] [Replay Pause] [Replay Next] [Replay Prev] [Replay]") and
@@ -2113,7 +2261,7 @@ expect {
 }
 
 # Lane RE: button hint + guesses-left board header.
-expect Str.contains(view(init(1)), "Buttons: [Hint] [Hard]") and Str.contains(view(init(1)), "6 left")
+expect Str.contains(view(init(1)), "Buttons: [Hint] [Hard On]") and Str.contains(view(init(1)), "6 left")
 
 # 45. XZ anti-farm: repeat known word via day selector is practice (win+lose).
 expect {
@@ -2126,7 +2274,7 @@ expect {
         farm_win2.games_won == 1 and farm_win2.total_score == 700 and
         farm_win2.current_streak == 1 and
         farm_lose.games_lost == 1 and farm_lose.round_score == 0 and
-        farm_lose.total_score == 15 and
+        farm_lose.total_score == 0 and
         Str.contains(records(farm_win), "\"practice\":true")
 }
 
@@ -2137,13 +2285,13 @@ expect {
     clued = update(start, 1, "clue")
     won = update(start, 1, "amber")
     replay_v = update(won, 1, "[Replay]")
-    Str.contains(view(start), "Buttons: [Hint] [Hard] [Give Up] [Next] [Stats] [Help] [Reset]") and
+    Str.contains(view(start), "Buttons: [Hint] [Hard On] [Give Up] [Next] [Stats] [Legend] [Help] [Reset]") and
         !Str.contains(view(start), "[Undo]") and
-        Str.contains(view(mid), "Buttons: [Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]") and
+        Str.contains(view(mid), "Buttons: [Hint] [Undo] [Give Up] [Next] [Stats] [Legend] [Help] [Reset]") and
         !Str.contains(view(clued), "[Hint]") and
-        Str.contains(view(won), "Buttons: [Next] [Replay] [Stats] [Help] [Reset]") and
+        Str.contains(view(won), "Buttons: [Next] [Replay] [Stats] [Legend] [Help] [Reset]") and
         Str.contains(view(replay_v), "Buttons: [Replay Play]") and
-        update(start, 1, "[Hard]").hard_mode and
+        update(start, 1, "[Hard On]").hard_mode and Str.contains(view(update(start, 1, "[Hard On]")), "[Hard Off]") and
         Str.contains(update(replay_v, 1, "[Replay Play]").notice, "Replay playing") and
         update(won, 1, "[Next]").status == Playing
 }
@@ -2154,11 +2302,11 @@ expect {
     last = play(start, ["slate", "crane", "flint", "quilt", "woven"])
     won = update(start, 1, "amber")
     lost = update(last, 1, "tulip")
-    Str.contains(view(start), "GOAL 5 wins/quarter: 0/5") and
+    Str.contains(view(start), "GOAL: quarter 0/5 wins, 0/3 losses") and
         Str.contains(view(start), "DANGER: 6 misses") and
         Str.contains(view(last), "DANGER: LAST guess") and
         won.status == Won and grade_of(won) == "S" and
-        Str.contains(view(won), "Grade S") and
+        Str.contains(view(won), "GRADE: S") and Str.contains(view(won), "SCORE: 700") and
         lost.status == Lost and grade_of(lost) == "F" and
         Str.contains(view(lost), "DANGER: streak reset")
 }
@@ -2186,4 +2334,120 @@ expect {
         Str.contains(blocked.notice, "Tape full") and
         snapshot(blocked) == snapshot(full) and
         List.len(update(blocked, 1, "reset").command_log) == 0
+}
+
+# 50. AAJ junk input: ERROR feedback, zero state change (snapshot/records/
+# inspect/score identical), no raw echo (escape bytes / long junk stay safe).
+expect {
+    start = play(init(0), ["crane", "stats"])
+    junk1 = update(start, 1, "frobnicate the widget please")
+    junk2 = update(start, 1, "clue please")
+    junk3 = update(start, 1, "")
+    esc = update(start, 1, "bad\u(001b)[31mcommand here")
+    long = update(start, 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbb")
+    Str.starts_with(junk1.notice, "ERROR:") and
+        snapshot(junk1) == snapshot(start) and records(junk1) == records(start) and
+        junk1.inspect == start.inspect and junk1.total_score == start.total_score and
+        List.len(junk1.rows) == 1 and
+        snapshot(junk2) == snapshot(start) and !junk2.clue_revealed and
+        Str.starts_with(junk3.notice, "ERROR:") and snapshot(junk3) == snapshot(start) and
+        no_escape_bytes(view(esc)) and all_lines_within(view(long), 78)
+}
+
+# 51. AAJ clue-shop / undo-shop closed: switching after seeing the clue or
+# spending an undo forfeits (+0, streak/quarter loss), like a started round.
+expect {
+    clue_shop = play(init(0), ["amber", "day 1", "clue", "next"])
+    undo_shop = play(init(0), ["crane", "undo", "next"])
+    clue_shop.games_played == 2 and clue_shop.games_lost == 1 and
+        clue_shop.current_streak == 0 and clue_shop.quarter_losses == 1 and
+        Str.contains(clue_shop.notice, "Forfeited") and
+        undo_shop.games_lost == 1 and undo_shop.total_score == 0 and
+        Str.contains(undo_shop.notice, "Forfeited")
+}
+
+# 52. AAJ quit pays 0 (no consolation farm); natural 6-miss loss still pays.
+expect {
+    quit = play(init(0), ["abbey", "giveup"])
+    natural = play(init(0), ["slate", "crane", "flint", "quilt", "woven", "tulip"])
+    quit.round_score == 0 and quit.total_score == 0 and
+        Str.contains(quit.notice, "no consolation") and
+        natural.round_score == 15 and natural.total_score == 15
+}
+
+# 53. AAJ quarter lose-to-completion + loss-ease mercy: 3 losses fail the
+# quarter and reset it; 2 straight losses grant a second undo.
+expect {
+    failed = play(init(0), ["giveup", "day 1", "giveup", "day 2", "giveup"])
+    mercy = play(init(0), ["giveup", "day 1", "giveup", "day 2", "crane", "undo", "slate", "undo"])
+    failed.quarters_failed == 1 and failed.quarter_losses == 0 and
+        failed.quarter_wins == 0 and Str.contains(failed.notice, "QUARTER LOST") and
+        mercy.loss_streak == 2 and undos_allowed(mercy) == 2 and
+        mercy.undos_used == 2 and List.len(mercy.rows) == 0
+}
+
+# 54. AAJ escalation win-up / loss-ease pool: level 3 hard pool drops a tier
+# per straight loss; [Next] skips banked words (no identical practice deal).
+expect {
+    wins4 = play(init(0), ["amber", "day 1", "apart", "day 2", "basil", "day 3", "birch"])
+    hard_next = update(wins4, 1, "next")
+    eased = play(wins4, ["day 4", "giveup", "next"])
+    eased2 = play(eased, ["giveup", "next"])
+    fresh = play(init(0), ["amber", "next"])
+    level_of(wins4) == 3 and current_entry(hard_next).difficulty == "hard" and
+        pool_level(eased) == 2 and current_entry(eased).difficulty != "easy" and
+        pool_level(eased2) == 1 and undos_allowed(eased2) == 2 and
+        fresh.answer != "amber" and !is_practice(fresh)
+}
+
+# 55. AAJ grade recovery: recent-form grade reaches S after a losing start
+# (session average would still be far below the S threshold).
+expect {
+    s = play(init(0), [
+        "giveup", "day 1", "giveup", "day 2", "giveup", "day 3", "giveup", "day 4", "giveup",
+        "day 5", "charm", "day 6", "coral", "day 7", "crane", "day 8", "daisy", "day 9", "drape",
+    ])
+    grade_of(s) == "S" and grade_avg(s) >= 650 and
+        s.total_score / s.games_played < 650 and
+        Str.contains(view(s), "GRADE: S")
+}
+
+# 56. AAJ oracle leaks removed: no category/difficulty preview before the
+# clue, legend example is not a pool word, overlay label/cause carry no
+# answer (only the player's own guesses appear in frames).
+expect {
+    start = init(0)
+    won = update(start, 1, "amber")
+    sprinted = update(start, 1, "sprint 40")
+    !Str.contains(view(start), "Nature") and
+        !Str.contains(sprinted.notice, "/") and
+        !Str.contains(view(update(start, 1, "legend")), "AMBER") and
+        !Str.contains(Overlay.encode_json(won.timeline), "\"amber\"") and
+        Str.contains(view(start), "SCORE: 0") and
+        Str.contains(view(start), "GRADE: -") and
+        update(start, 1, "[Legend]").inspect == "legend"
+}
+
+# 57. AAJ legacy snapshots preserved: alias + recorded-junk tapes restore;
+# forged reset/seed tapes (never recorded by any build) are rejected.
+expect {
+    legacy_junk = restore("DL1:0:3:clue please;crane;amber")
+    legacy_alias = restore("DL1:0:2:hint;amber")
+    legacy_junk.status == Won and snapshot(legacy_junk) == "DL1:0:2:crane;amber" and
+        legacy_alias.status == Won and legacy_alias.clue_revealed and
+        same_model(restore("DL1:0:2:amber;reset"), init(0)) and
+        same_model(restore("DL1:0:1:seed 5"), init(0)) and
+        same_model(restore(snapshot(legacy_junk)), legacy_junk)
+}
+
+# 58. AAJ replay junk validated: out-of-range speed/filter are ERROR
+# zero-change; in-range values still apply.
+expect {
+    start = play(init(0), ["amber", "replay"])
+    bad_speed = update(start, 1, "replay speed 99999")
+    bad_filter = update(start, 1, "replay filter last0")
+    good = update(start, 1, "replay speed 200")
+    Str.starts_with(bad_speed.notice, "ERROR:") and snapshot(bad_speed) == snapshot(start) and
+        Str.starts_with(bad_filter.notice, "ERROR:") and snapshot(bad_filter) == snapshot(start) and
+        good.replay_ctrl.speed_x100 == 200
 }

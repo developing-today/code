@@ -13,6 +13,8 @@
 //!   (`#29663`).
 //! - [`form`]: answering presented forms from the Android shell
 //!   (`#29878`).
+//! - [`chat`]: world chatroom panel frames and recent chat log for the
+//!   Android shell (`#30232`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
@@ -44,6 +46,15 @@ pub mod provider;
 /// Small blobs put into a joined world (#32029).
 pub mod blobs;
 
+/// A host's public world directory, read before joining (#32081).
+pub mod directory;
+
+/// Sharing a joined world with a friend (#32141).
+pub mod share;
+
+/// The phone answers `client.file.read` from a folder the user picks (#32203).
+pub mod file_read;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -54,7 +65,7 @@ use anyhow::{Context, Result, bail, ensure};
 use id_core::world_presentation::{ScreenPatch, ScreenSurface, WorldSurface};
 use id_worlds::{
     shell_contract::{Phase, ShellContract},
-    world_net::WorldClient,
+    world_net::{HostFrame, WorldClient},
     world_session::AndroidGestureOutput,
 };
 use iroh::endpoint::presets;
@@ -227,6 +238,8 @@ pub enum RemoteSessionUpdate {
     ProviderRequest(Value),
     /// The host stored a blob the session put (#32029).
     BlobStored(blobs::BlobReceipt),
+    /// The host minted a capability the session shared (#32141).
+    Shared(share::SharedCapability),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -265,6 +278,11 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     if kind == "document" {
         return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
     }
+    if kind == "invite" {
+        return Ok(Some(RemoteSessionUpdate::Shared(share::shared_capability(
+            frame,
+        )?)));
+    }
     if kind == "blob_stored" {
         return Ok(Some(RemoteSessionUpdate::BlobStored(blobs::blob_receipt(
             frame,
@@ -296,6 +314,7 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
 /// - `documents_fetch_failed`, `document_fetch_failed`: one listing or
 ///   read failed (#30953).
 /// - `blob_put_failed`: the world refused one blob (#32029).
+/// - `delegation_failed`: the world refused one share (#32141).
 /// - any error the host marks `retryable` (#30225), such as a saturated
 ///   host's `capacity_overload`: a later retry can succeed.
 fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
@@ -307,6 +326,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         Some("documents_fetch_failed") => "documents",
         Some("document_fetch_failed") => "document",
         Some("blob_put_failed") => "blob_put",
+        Some("delegation_failed") => "share",
         _ if retryable => "request",
         _ => return None,
     };
@@ -317,7 +337,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         .get("message")
         .and_then(Value::as_str)
         .filter(|message| {
-            matches!(event, "documents" | "document" | "blob_put")
+            matches!(event, "documents" | "document" | "blob_put" | "share")
                 && !message.trim().is_empty()
                 && message.chars().count() <= 120
                 && !message.chars().any(char::is_control)
@@ -358,6 +378,9 @@ pub struct RemoteWorldSession {
     /// The last full screen the session applied and its view revision
     /// (#31584): the base the host's next screen patch builds on.
     screen: Option<(u64, ScreenSurface)>,
+    /// How many screen patches arrived as binary MessagePack frames
+    /// (#32055).
+    binary_patches: u64,
 }
 
 /// Where a dropped session left off (#31398): the last applied sequence
@@ -453,6 +476,32 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(kind)
+    }
+
+    /// Share the joined world with a friend (#32141): the `attenuate` built
+    /// by [`share::share_frame`]. The minted capability arrives as
+    /// [`RemoteSessionUpdate::Shared`]; a refusal as an
+    /// [`RemoteSessionUpdate::InputRefused`] for `share`, and the session
+    /// stays up. The recording redacts the minted capability.
+    ///
+    /// # Errors
+    ///
+    /// When the name or lifetime is refused locally, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_share(
+        &mut self,
+        kind: share::ShareKind,
+        name: &str,
+        hours: u64,
+        now_ms: u64,
+    ) -> Result<()> {
+        let frame = share::share_frame(kind, name, hours, now_ms)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
     }
 
     /// Put a small file into the joined world's blob store (#32029): the
@@ -610,7 +659,9 @@ impl RemoteWorldSession {
         if frame.get("capability").is_some()
             && matches!(
                 frame.get("type").and_then(Value::as_str),
-                Some("join" | "info" | "records" | "documents" | "document")
+                // #32141: the host's `invite` reply carries the minted
+                // capability, as secret as the session's own.
+                Some("join" | "info" | "records" | "documents" | "document" | "invite")
             )
         {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
@@ -721,18 +772,54 @@ impl RemoteWorldSession {
     /// updates. Unknown and malformed frames retain contract validation.
     pub async fn next_update(&mut self) -> Result<RemoteSessionUpdate> {
         loop {
-            let frame = self
+            let frame = match self
                 .client
-                .recv_json()
+                .recv_host_frame()
                 .await
                 .context(SessionDropped::Receive)?
-                .context(SessionDropped::Closed)?;
+                .context(SessionDropped::Closed)?
+            {
+                HostFrame::Json(frame) => frame,
+                HostFrame::Binary(bytes) => self.binary_view(&bytes)?,
+            };
             self.record("server", &frame);
             let frame = self.unpatch(frame)?;
             if let Some(update) = parse_session_update(&frame)? {
                 return Ok(update);
             }
         }
+    }
+
+    /// The JSON patch view a binary screen-patch frame stands for
+    /// (#32055): the same sequence, revisions, resume token and patch,
+    /// with empty `data`, as the host would have sent without
+    /// `screen_msgpack`. The recording keeps this frame, so a recorded
+    /// session stays text.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionDropped::Patch`] when the frame does not decode (an
+    /// unknown codec version, a malformed or oversize payload); the resume
+    /// token and the held screen are dropped first, so the rejoin asks for
+    /// a full screen.
+    fn binary_view(&mut self, bytes: &[u8]) -> Result<Value> {
+        let Some(view) = binary_patch_view(bytes) else {
+            self.resume_token = None;
+            self.screen = None;
+            return Err(
+                anyhow::anyhow!("the host sent a screen patch the bridge cannot decode")
+                    .context(SessionDropped::Patch),
+            );
+        };
+        self.binary_patches = self.binary_patches.saturating_add(1);
+        Ok(view)
+    }
+
+    /// How many screen patches the host sent as binary MessagePack frames
+    /// (#32055).
+    #[must_use]
+    pub const fn binary_patches(&self) -> u64 {
+        self.binary_patches
     }
 
     /// Turn a screen-patch view into the full view it stands for, and
@@ -764,6 +851,28 @@ impl RemoteWorldSession {
             }
         }
     }
+}
+
+/// The JSON patch view a binary screen-patch frame's payload stands for
+/// (#32055), or `None` when it does not decode: id-core's
+/// `screen_codec` reads version 1 and the compressed version 2, bounded by
+/// the shared frame limit.
+fn binary_patch_view(bytes: &[u8]) -> Option<Value> {
+    let frame = id_core::screen_codec::decode_view_patch(bytes).ok()?;
+    let mut view = json!({
+        "type": "view",
+        "sequence": frame.sequence,
+        "data": "",
+        "view_revision": frame.view_revision,
+        "patch": serde_json::to_value(&frame.patch).ok()?,
+    });
+    if let Some(base) = frame.base_view_revision {
+        view["base_view_revision"] = json!(base);
+    }
+    if let Some(token) = frame.resume_token {
+        view["resume_token"] = Value::String(token);
+    }
+    Some(view)
 }
 
 /// The full view a screen-patch view stands for (#31584), given the
@@ -865,6 +974,23 @@ pub async fn connect_and_read_view(
     Ok(view)
 }
 
+/// Input affordances of the Android remote-drive shell, sent as the
+/// join's `device_input` (#32177). The phone types with its soft
+/// keyboard, taps and drags with touch, and sends any key byte through
+/// the text box and the key row; it has no rotary encoder. This is
+/// descriptive session metadata, not an authority grant: the host
+/// checks a form presented during this session's input against it
+/// instead of its own device manifest.
+#[must_use]
+pub fn device_input_manifest() -> Value {
+    json!({
+        "keys": 128,
+        "encoder": false,
+        "pointer": true,
+        "text_entry": "keyboard",
+    })
+}
+
 /// Join an existing Iroh world session and return its first view plus the
 /// still-open stream for later views.
 ///
@@ -916,6 +1042,7 @@ pub async fn join_world_session_from(
         // A resumed join's first view can be a catch-up patch on the
         // screen the dropped session held (#31584).
         screen: resume.and_then(|point| point.screen.clone()),
+        binary_patches: 0,
     };
     // The host admits a join only for the module the client names
     // (#19253): it binds a verified release preflight to admission, so
@@ -930,8 +1057,15 @@ pub async fn join_world_session_from(
         "type": "join",
         "capability": capability,
         "after": resume.map(|point| point.after),
-        // #31584: views arrive as cell-run patches when that is smaller.
+        // #31584: views arrive as cell-run patches when that is smaller;
+        // #32055: as binary MessagePack frames, DEFLATE-compressed when
+        // that is smaller still.
         "screen_patches": true,
+        "screen_msgpack": true,
+        "screen_compress": true,
+        // #32177: what this presenter can enter, so a world's form is
+        // gated on the phone's own inputs, not the host's.
+        "device_input": device_input_manifest(),
     });
     if let Some(token) = resume.and_then(|point| point.resume_token.as_deref()) {
         join_frame["resume_token"] = Value::String(token.to_owned());
@@ -1143,6 +1277,59 @@ mod tests {
             super::parse_session_update(&event).expect("contract-valid event"),
             Some(super::RemoteSessionUpdate::Event(event.clone()))
         );
+    }
+
+    #[test]
+    fn a_binary_patch_frame_reads_as_the_json_patch_view_it_stands_for() {
+        use id_core::screen_codec::{
+            ViewPatchFrame, encode_view_patch, encode_view_patch_compressed,
+        };
+        use id_core::world_presentation::{ScreenPatch, ScreenSurface, WorldSurface};
+        let screen = |symbol: &str| -> ScreenSurface {
+            let cells: Vec<Value> = (0..40)
+                .map(|_| json!({"symbol": symbol, "fg": 0, "bg": 0, "bold": false, "columns": 1}))
+                .collect();
+            match serde_json::from_value::<WorldSurface>(json!({
+                "kind": "screen", "version": 1, "width": 40, "height": 1, "cells": cells,
+            }))
+            .unwrap()
+            {
+                WorldSurface::Screen(screen) => screen,
+                _ => unreachable!(),
+            }
+        };
+        let patch = ScreenPatch::diff(&screen("a"), &screen("b")).unwrap();
+        let frame = ViewPatchFrame {
+            sequence: 4,
+            view_revision: 2,
+            base_view_revision: Some(1),
+            resume_token: Some("t".to_owned()),
+            patch: patch.clone(),
+        };
+        for bytes in [
+            encode_view_patch(&frame).unwrap(),
+            encode_view_patch_compressed(&frame).unwrap(),
+        ] {
+            let view = super::binary_patch_view(&bytes).unwrap();
+            assert_eq!(
+                view,
+                json!({
+                    "type": "view", "sequence": 4, "data": "", "view_revision": 2,
+                    "base_view_revision": 1, "resume_token": "t",
+                    "patch": serde_json::to_value(&patch).unwrap(),
+                })
+            );
+            assert!(check_server_frame_ok(&view));
+        }
+        assert_eq!(super::binary_patch_view(b"not msgpack"), None);
+        assert_eq!(super::binary_patch_view(&[]), None);
+    }
+
+    fn check_server_frame_ok(frame: &Value) -> bool {
+        id_worlds::shell_contract::ShellContract::embedded()
+            .unwrap()
+            .check_server_frame(frame)
+            .is_ok()
     }
 
     #[test]

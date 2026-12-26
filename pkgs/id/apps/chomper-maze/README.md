@@ -148,13 +148,15 @@ Manifest (`app.toml`): `id = "chomper-maze"`, `version = "0.1.0"`, `primary_genr
 Supported platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`,
 `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
 
-`game/Game.roc` defines 45 inline `expect` tests (including a full legitimate seed-0 five-stage win, a lose-to-completion run, and WIN/LOSE/junk/button/debt/heat-grace/forgery/grade closures); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/chomper-maze-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 45 inline `expect` tests (including a full legitimate seed-0 five-stage win, a lose-to-completion run, and WIN/LOSE/junk/button/debt/heat-grace/forgery/grade closures); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (`web/build.sh` builds `web/chomper-maze-web.wasm`).
 
 ```bash
 roc test pkgs/id/apps/chomper-maze/game/main.roc
 roc check pkgs/id/apps/chomper-maze/program/main.roc
 roc check pkgs/id/apps/chomper-maze/web/main.roc
 roc check pkgs/id/apps/chomper-maze/stdio/main.roc
+bash pkgs/id/apps/chomper-maze/program/build.sh
 bash pkgs/id/apps/chomper-maze/web/build.sh
+bash pkgs/id/apps/chomper-maze/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chomper-maze
 ```

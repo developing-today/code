@@ -1110,8 +1110,12 @@ restored_msg = |model, msg| {
     } else {
         ""
     }
-    prefixes = ["DEAL ", "VIEWER ", "NEW ", "RESET ", "CPU ", "NEXT ", "BID ", "PLAYED ", "TRICK ", "HAND ", "OVER ", "READY "]
-    if List.len(Str.to_utf8(msg)) > 400 or Str.contains(msg, " reveal ") {
+    prefixes = ["DEAL ", "VIEWER ", "NEW ", "RESET ", "CPU ", "NEXT ", "BID ", "PLAYED ", "TRICK ", "HAND ", "OVER ", "READY ", "ERROR: ", "NOTICE: "]
+    # The help text reveals nothing, so it survives a restore and a world
+    # host's checkpoint probe sees the same records (#32066).
+    if msg == help_text {
+        msg
+    } else if List.len(Str.to_utf8(msg)) > 400 or Str.contains(msg, " reveal ") {
         "READY spades - restored; type help for commands"
     } else if Str.starts_with(msg, "HINT ") {
         if msg == hint_exact or msg == "${hint_exact} (already shown; no extra charge)" {

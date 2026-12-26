@@ -7,5 +7,5 @@ publish = false
 description = "Headless Avian contact replay from a bounded Roc policy trace"
 
 [dependencies]
-avian2d = { version = "=0.7.0", default-features = false, features = ["2d", "parry-f32", "enhanced-determinism"] }
+avian2d = { version = "=0.8.0", default-features = false, features = ["2d", "parry-f32", "enhanced-determinism"] }
 bevy = { version = "=0.19.1", default-features = false, features = ["std"] }

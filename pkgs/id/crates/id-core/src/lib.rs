@@ -46,7 +46,8 @@
 //!   [`array_shorthand`], [`cbor_time`], [`durable_write`], [`frames`],
 //!   [`fresh_host_import`], [`game_persistence`], [`gtfs_schedule`],
 //!   [`migration_control`], [`numeric_order`], [`numeric_value`],
-//!   [`portable_graph`], [`schema_lens`], [`social_object`], [`stream_record`],
+//!   [`partial_replication`], [`portable_graph`], [`schema_lens`],
+//!   [`social_object`], [`stream_record`],
 //!   [`text`], [`time`], [`triples`], [`tuple`], and [`typed_value`].
 //! - **Discovery, networking, and sync**: [`connectivity`], [`discovery`],
 //!   [`discovery_search`], [`interest_plan`], [`intranet`], [`port`],
@@ -78,6 +79,7 @@ pub mod content_id;
 pub mod cose_key_thumbprint;
 pub mod custody;
 pub mod deprecation_notice;
+pub mod diagnostic_envelope;
 pub mod discovery;
 pub mod discovery_search;
 pub mod durable_write;
@@ -93,6 +95,7 @@ pub mod gtfs_schedule;
 pub mod hash_profile;
 pub mod hex;
 pub mod history_read;
+pub mod hlc;
 pub mod holder_bloom;
 pub mod holders;
 pub mod id_namespace;
@@ -115,6 +118,7 @@ pub mod lease;
 pub mod lease_bridge;
 pub mod lease_delegation;
 pub mod lease_map;
+pub mod lease_renewal;
 pub mod lease_signed;
 pub mod localization;
 pub mod localization_bundle;
@@ -140,11 +144,13 @@ pub mod private_holders;
 pub mod reader_policy;
 pub mod recovery_codes;
 pub mod rejection;
+pub mod replication_scope;
 pub mod residency;
 pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
 pub mod schema_lens;
+pub mod schema_lens_graph;
 pub mod schema_version_reader;
 pub mod seed_phrase;
 pub mod setup_ceremony;
@@ -158,6 +164,7 @@ pub mod sync_history;
 pub mod sync_method;
 pub mod text;
 pub mod threat_feed;
+pub mod threat_feed_ops;
 pub mod threat_feed_state;
 pub mod time;
 pub mod transport_advertisement;

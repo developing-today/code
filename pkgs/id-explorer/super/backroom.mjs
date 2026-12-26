@@ -25,6 +25,7 @@ function validBalls(balls) {
 }
 
 export function place(balls,n,x,y) {
+  if (!Array.isArray(balls) || !Number.isInteger(n) || n<0 || n>=balls.length || !Number.isFinite(x) || !Number.isFinite(y)) return balls
   const p = [clamp(x,54,626),clamp(y,54,326)]
   if (holes.some(h=>dist(p,h)<17) || balls.some((b,i)=>b && i!==n && dist(p,b)<24)) return balls
   if (balls[n] && balls[n][0]===p[0] && balls[n][1]===p[1]) return balls
@@ -139,7 +140,8 @@ export function createPoolAnimator({
   reducedMotion=()=>false
 }={}) {
   let frames=[], meta=null, start=null, job=0, running=false, lastIndex=-1
-  const rate=fps/1000
+  const safeFps=Number.isFinite(fps) && fps>0 ? fps : 60
+  const rate=safeFps/1000
   function stop(drawRest=false) {
     if (job) caf(job)
     job=0
@@ -149,6 +151,7 @@ export function createPoolAnimator({
     if (drawRest) onDone?.(meta)
   }
   function step(t) {
+    job=0
     if (!running) return false
     const now=Number.isFinite(t) ? t : null
     if (start===null) start=now ?? 0
@@ -158,7 +161,8 @@ export function createPoolAnimator({
     if (frame) {
       lastIndex=idx
       onFrame?.(frame,idx,meta)
-      job=raf(step)
+      if (!running) return false
+      if (!job) job=raf(step)
       return true
     }
     job=0
@@ -180,7 +184,8 @@ export function createPoolAnimator({
     start=null
     lastIndex=0
     onFrame?.(frames[0],0,meta)
-    job=raf(step)
+    if (!running) return false
+    if (!job) job=raf(step)
     return true
   }
   return {
@@ -344,25 +349,32 @@ function pool(root,api) {
   const nudgeUp=find('[data-nudge="up"]'), nudgeLeft=find('[data-nudge="left"]'), nudgeDown=find('[data-nudge="down"]'), nudgeRight=find('[data-nudge="right"]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, fine=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
-  let repeatDelay=null, repeatTick=null, repeatPointer=null
+  let angle=0, edit=false, fine=false, rolling=false, closed=false, drag=null, activePointer=null, picked=-1, last=null
+  let repeatDelay=null, repeatTick=null, repeatPointer=null, repeatButton=null
+  const resetHoldClicks=[]
   let balls=rack().balls
   const hostWindow=globalThis.window
+  const hostDocument=hostWindow?.document || globalThis.document
   const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
   const onRepeatWindowEnd=e=>{
-    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) {
+      const clearClick=e?.type==='pointercancel' || (repeatButton!==null && !(repeatButton===e?.target || repeatButton.contains?.(e?.target)))
+      stopRepeat(clearClick)
+    }
   }
-  const stopRepeat=()=>{
+  const stopRepeat=(clearClick=false)=>{
     clearTimeout(repeatDelay); clearInterval(repeatTick)
-    repeatDelay=null; repeatTick=null; repeatPointer=null
+    repeatDelay=null; repeatTick=null; repeatPointer=null; repeatButton=null
+    if (clearClick) for (const fn of resetHoldClicks) fn()
     hostWindow?.removeEventListener?.('pointerup',onRepeatWindowEnd)
     hostWindow?.removeEventListener?.('pointercancel',onRepeatWindowEnd)
   }
+  const onBlurStopRepeat=()=>stopRepeat(true)
   const setRollingState=flag=>{
     rolling=flag
     hit.disabled=rackButton.disabled=editButton.disabled=flag
     for (const btn of extraButtons) btn.disabled=flag
-    if (flag) stopRepeat()
+    if (flag) stopRepeat(true)
   }
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
   const animator=createPoolAnimator({
@@ -378,7 +390,7 @@ function pool(root,api) {
   const finishDrag=({keepRepeat=false}={})=>{
     drag=null
     activePointer=null
-    if (!keepRepeat) stopRepeat()
+    if (!keepRepeat) stopRepeat(true)
     hostWindow?.removeEventListener?.('pointerup',onWindowUp)
     hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
@@ -404,15 +416,27 @@ function pool(root,api) {
     else ctx.setTransform(2,0,0,2,0,0)
     draw()
   }
+  const onPageHide=()=>{
+    finishDrag()
+  }
+  const onVisibilityChange=()=>{
+    if (hostDocument?.hidden) finishDrag()
+  }
   portrait.addEventListener('change',orient)
-  hostWindow?.addEventListener?.('blur',stopRepeat)
+  hostWindow?.addEventListener?.('blur',onBlurStopRepeat)
+  hostWindow?.addEventListener?.('pagehide',onPageHide)
+  hostDocument?.addEventListener?.('visibilitychange',onVisibilityChange)
   api.onClose(()=>{
+    closed=true
     portrait.removeEventListener('change',orient)
-    hostWindow?.removeEventListener?.('blur',stopRepeat)
-    stopRepeat()
+    hostWindow?.removeEventListener?.('blur',onBlurStopRepeat)
+    hostWindow?.removeEventListener?.('pagehide',onPageHide)
+    hostDocument?.removeEventListener?.('visibilitychange',onVisibilityChange)
+    finishDrag()
+    animator.stop(false)
   })
   const accept=(s,localFrames,{keepRepeat=false}={})=>{
-    if (!validBalls(s?.balls) || s.id && last===s.id) return
+    if (closed || !validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
     finishDrag({keepRepeat:keepRepeat && !s.racked && !s.shot})
     animator.stop(false)
@@ -433,14 +457,14 @@ function pool(root,api) {
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
-  api.onClose(()=>{finishDrag();animator.stop(false)})
   function save(s,frames,opts) {
+    if (closed) return
     s.id=crypto.randomUUID()
     accept(s,frames,opts)
     if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
   function strike() {
-    if (rolling || edit || !balls[0]) return
+    if (closed || rolling || edit || !balls[0]) return
     api.sound('pool')
     const power=+range.value/100
     const frames=shoot(balls,angle,power)
@@ -452,12 +476,12 @@ function pool(root,api) {
     else draw(next)
   }
   function stepAim(dir) {
-    if (rolling || edit) return
+    if (closed || rolling || edit) return
     angle+=dir*(fine ? .01 : .06)
     draw()
   }
   function nudgeBall(dx,dy) {
-    if (rolling || !edit) return
+    if (closed || rolling || !edit) return
     const [x,y]=balls[+select.value] || tray(+select.value)
     if (portrait.matches) relocate(x+dy*6,y-dx*6,true,{keepRepeat:true})
     else relocate(x+dx*6,y+dy*6,true,{keepRepeat:true})
@@ -465,38 +489,45 @@ function pool(root,api) {
   function bindHoldButton(btn,action,rate=90) {
     if (!btn) return
     let pointerActed=false
+    resetHoldClicks.push(()=>{ pointerActed=false })
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
-      if (rolling || (e.button!==undefined && e.button!==0)) return
-      stopRepeat()
+      if (closed || hostDocument?.hidden || rolling || (e.button!==undefined && e.button!==0)) return
+      stopRepeat(repeatButton!==null && repeatButton!==btn)
       pointerActed=true
       const pid=e.pointerId??0
       repeatPointer=pid
+      repeatButton=btn
       hostWindow?.addEventListener?.('pointerup',onRepeatWindowEnd)
       hostWindow?.addEventListener?.('pointercancel',onRepeatWindowEnd)
       try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
       action()
-      if (repeatPointer!==pid || rolling) {
-        if (repeatPointer===pid) stopRepeat()
+      if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) {
+        if (repeatPointer===pid) stopRepeat(true)
         return
       }
       repeatDelay=setTimeout(()=>{
         repeatDelay=null
-        if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+        if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(true); return }
         repeatTick=setInterval(()=>{
-          if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+          if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(true); return }
           action()
         },rate)
       },240)
     }
-    const endHold=e=>{
+    btn.onpointerup=e=>{
       if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
     }
-    btn.onpointerup=endHold
-    btn.onpointercancel=endHold
-    btn.onlostpointercapture=endHold
+    btn.onpointercancel=e=>{
+      pointerActed=false
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat(true)
+    }
+    btn.onlostpointercapture=e=>{
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat(true)
+    }
     btn.onclick=e=>{
+      if (closed || hostDocument?.hidden) return
       if (pointerActed && e?.detail) { pointerActed=false; return }
       pointerActed=false
       action()
@@ -506,6 +537,7 @@ function pool(root,api) {
   bindHoldButton(aimRight,()=>stepAim(1),75)
   if (fineButton) {
     fineButton.onclick=()=>{
+      if (closed) return
       fine=!fine
       fineButton.setAttribute('aria-pressed',String(fine))
     }
@@ -515,7 +547,8 @@ function pool(root,api) {
   bindHoldButton(nudgeDown,()=>nudgeBall(0,1),110)
   bindHoldButton(nudgeRight,()=>nudgeBall(1,0),110)
   editButton.onclick=()=>{
-    stopRepeat()
+    if (closed || rolling) return
+    finishDrag()
     edit=!edit
     editButton.textContent=edit ? 'Done' : 'Edit'
     editButton.setAttribute('aria-pressed',String(edit))
@@ -525,22 +558,26 @@ function pool(root,api) {
     select.hidden=!edit
     draw()
   }
-  rackButton.onclick=()=>{ if (!rolling) save({...rack(),racked:true}) }
-  range.oninput=select.onchange=()=>{ if (!rolling) draw() }
+  rackButton.onclick=()=>{ if (!closed && !rolling) save({...rack(),racked:true}) }
+  range.oninput=select.onchange=()=>{ if (!closed && !rolling) draw() }
   hit.onclick=strike
   function point(e) {
-    const rect=el.getBoundingClientRect()
-    return tablePoint((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,portrait.matches)
+    const rect=el.getBoundingClientRect?.()
+    if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || !(rect.width>0) || !(rect.height>0)) return null
+    if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top) || !Number.isFinite(e?.clientX) || !Number.isFinite(e?.clientY)) return null
+    const p=tablePoint((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,portrait.matches)
+    return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? p : null
   }
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
-    if (rolling || drag || !e.isPrimary || e.button!==0) return
+    if (closed || hostDocument?.hidden || rolling || drag || !e.isPrimary || e.button!==0) return
+    const p=point(e)
+    if (!p) return
     activePointer=e.pointerId
     hostWindow?.addEventListener?.('pointerup',onWindowUp)
     hostWindow?.addEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.addEventListener?.('blur',onWindowCancel)
     try { el.setPointerCapture(e.pointerId) } catch {}
-    const p=point(e)
     drag=p
     if (edit) {
       picked=pickBall(balls,p)
@@ -552,9 +589,10 @@ function pool(root,api) {
     }
   }
   el.onpointermove=e=>{
-    if (!e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (closed || !e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
     if (e.buttons===0) { finishDrag(); draw(); return }
     const p=point(e)
+    if (!p) return
     if (edit) {
       if (picked===-1 || dist(drag,p)>7) relocate(...p,false)
     }
@@ -565,8 +603,13 @@ function pool(root,api) {
     }
   }
   el.onpointerup=e=>{
-    if (!drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (closed || !drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
     const p=point(e)
+    if (!p) {
+      finishDrag()
+      if (!rolling) draw()
+      return
+    }
     if (edit && p[1]<354 && (picked===-1 || dist(drag,p)>7)) relocate(...p,true)
     else if (!edit && dist(p,drag)>7) {
       angle=Math.atan2(drag[1]-p[1],drag[0]-p[0])
@@ -577,13 +620,14 @@ function pool(root,api) {
     finishDrag()
   }
   el.onpointercancel=e=>{
+    if (closed) return
     if (!e || activePointer===null || e.pointerId===activePointer) {
       finishDrag()
       if (!rolling) draw()
     }
   }
   el.onkeydown=e=>{
-    if (rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
+    if (closed || rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
     e.preventDefault()
     const dx=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft')
     const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')

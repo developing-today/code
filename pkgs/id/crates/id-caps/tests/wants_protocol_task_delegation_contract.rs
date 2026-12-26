@@ -137,9 +137,24 @@ fn constants_starter_board_and_error_codes_match_contract() {
     let board = delegation_board(BOARD);
     assert_eq!(board.states, DELEGATION_STATES);
     assert_eq!(board.closing_states, vec![String::from("done")]);
-    assert!(board.roles.get("reviewer").is_some_and(|p| p.close && p.claim));
-    assert!(board.roles.get("participant").is_some_and(|p| p.create && !p.close));
-    assert!(board.roles.get("observer").is_some_and(|p| p.read && !p.claim));
+    assert!(
+        board
+            .roles
+            .get("reviewer")
+            .is_some_and(|p| p.close && p.claim)
+    );
+    assert!(
+        board
+            .roles
+            .get("participant")
+            .is_some_and(|p| p.create && !p.close)
+    );
+    assert!(
+        board
+            .roles
+            .get("observer")
+            .is_some_and(|p| p.read && !p.claim)
+    );
 
     assert_eq!(DelegationError::UnknownRole.code(), "unknown_role");
     assert_eq!(
@@ -152,10 +167,7 @@ fn constants_starter_board_and_error_codes_match_contract() {
     assert_eq!(DelegationError::LedgerMismatch.code(), "ledger_mismatch");
     assert_eq!(DelegationError::NotOwner.code(), "not_owner");
     assert_eq!(DelegationError::BadReason.code(), "bad_reason");
-    assert_eq!(
-        DelegationError::from(SurfaceError::Closed).code(),
-        "closed"
-    );
+    assert_eq!(DelegationError::from(SurfaceError::Closed).code(), "closed");
 }
 
 #[test]
@@ -340,7 +352,15 @@ fn ledger_ownership_exhaustion_owner_release_and_timeout_expiry() -> TestResult 
 
     // Owner release requires owner actor and non-blank reason <= MAX_REASON_BYTES.
     assert_eq!(
-        tasks.owner_release(&mut surfaces, &registry, &actor(3, "participant"), BOARD, a, "take", T0 + 3),
+        tasks.owner_release(
+            &mut surfaces,
+            &registry,
+            &actor(3, "participant"),
+            BOARD,
+            a,
+            "take",
+            T0 + 3
+        ),
         Err(DelegationError::NotOwner)
     );
     assert_eq!(

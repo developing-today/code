@@ -22,7 +22,11 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WIDTH = 160;
 const HEIGHT = 128;
@@ -188,6 +192,15 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "lowres-nx-basic-v1",
   displayName: "LowRes NX (BASIC Subset)",
   runtimeId: "lowres-nx-basic",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "LowRes NX",
+    tier: "clean-room-subset",
+    guestFormat: "LowRes NX structured BASIC program (.nx)",
+    scope:
+      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
   status: "experimental",
@@ -2012,11 +2025,21 @@ function createLowresNxVm(program, maxFuel) {
  * Create a Contract #3 compliant clean-room LowRes NX adapter.
  */
 export function createLowresNxAdapter(options = {}) {
-  const maxFuelPerFrame =
-    Number.isInteger(options.maxFuelPerFrame) && options.maxFuelPerFrame > 0
+  const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "lowres-nx",
+    "LowRes NX",
+    LOWRES_NX_SYSTEM_DESCRIPTOR,
+  );
+  const rawMaxFuel =
+    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
       ? options.maxFuelPerFrame
-      : DEFAULT_MAX_FUEL;
-  const descRes = validateSystemDescriptor(LOWRES_NX_SYSTEM_DESCRIPTOR);
+      : undefined;
+  const maxFuelPerFrame =
+    Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
+      ? rawMaxFuel
+      : validatedDesc.limits.maxFuelPerFrame || DEFAULT_MAX_FUEL;
+  const descRes = validateSystemDescriptor(validatedDesc);
   if (!descRes.ok) throw new Error(`invalid LowRes NX descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
@@ -2254,4 +2277,8 @@ export function createLowresNxAdapter(options = {}) {
     getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
   });
+}
+
+export function createAdapter(options) {
+  return createLowresNxAdapter(options);
 }

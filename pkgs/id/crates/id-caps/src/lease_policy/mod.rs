@@ -645,6 +645,7 @@ impl std::error::Error for LeasePolicyError {}
 
 /// Per-domain distributed leasing policy parameters (`IDEA-0542`, Track A §4.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DomainLeasePolicy {
     /// Minimum acceptable lease duration in milliseconds (`> 0`).
     pub min_ttl_ms: u64,
@@ -820,6 +821,7 @@ pub struct VerifiedLeaseAttachment {
 
 /// Exhaustive per-[`LeaseDomain`] policy table (`IDEA-0542`, Track A §4.6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeasePolicyTable {
     /// Policy for [`LeaseDomain::Capability`] (`OwnershipScope::DelegatedCapability`).
     pub capability: DomainLeasePolicy,
@@ -1349,3 +1351,39 @@ pub(crate) fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn domain_lease_policy_round_trips_and_rejects_unknown_fields() {
+        let table = LeasePolicyTable::default_policy();
+        let policy = table.capability;
+        let json = serde_json::to_string(&policy).expect("serialize DomainLeasePolicy");
+        let parsed: DomainLeasePolicy =
+            serde_json::from_str(&json).expect("deserialize DomainLeasePolicy");
+        assert_eq!(parsed, policy);
+
+        let mut val = serde_json::to_value(policy).expect("to_value DomainLeasePolicy");
+        val.as_object_mut()
+            .expect("object")
+            .insert("max_ttl_secs".to_string(), serde_json::json!(60));
+        assert!(serde_json::from_value::<DomainLeasePolicy>(val).is_err());
+    }
+
+    #[test]
+    fn lease_policy_table_round_trips_and_rejects_unknown_fields() {
+        let table = LeasePolicyTable::default_policy();
+        let json = serde_json::to_string(&table).expect("serialize LeasePolicyTable");
+        let parsed: LeasePolicyTable =
+            serde_json::from_str(&json).expect("deserialize LeasePolicyTable");
+        assert_eq!(parsed, table);
+
+        let mut val = serde_json::to_value(&table).expect("to_value LeasePolicyTable");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unknown_domain".to_string(), serde_json::json!({}));
+        assert!(serde_json::from_value::<LeasePolicyTable>(val).is_err());
+    }
+}

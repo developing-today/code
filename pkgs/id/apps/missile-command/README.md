@@ -20,7 +20,22 @@ Where each warhead starts, what it aims at, which ones split and where their chi
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/missile-command/app.toml` (`id = "missile-command"`, `version = "0.1.0"`, `route = "/missile-command"`)
+- **Manifest:** `pkgs/id/apps/missile-command/app.toml` (`id = "missile-command"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/missile-command"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/missile-command-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` emits `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)` for `time.tick:200`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `test-web.mjs`, and `game/Game.roc` (31 `expect` checks via `roc test pkgs/id/apps/missile-command/game/main.roc`)
+- **Entrypoints & tests:** `program/` (`Game.program`), `web/` (`Game.program`), `stdio/` (`Inspect.stdio(Game.program)` via `id-midway-kit`), `test-web.mjs`, and `game/Game.roc` (31 inline `expect` checks via `roc test pkgs/id/apps/missile-command/game/main.roc`)
+
+## Hosts and Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/missile-command/`:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`, producing `program/missile-command.wasm` (`roc-world`, `--target=wasm32 --wasm-memory=8454144`), `web/missile-command-web.wasm` (`roc-web-wasm`, `--target=wasm32 --wasm-memory=8454144`), and `stdio/missile-command-stdio` (`roc-stdio`, `--target=x64musl`).
+- `node test-web.mjs` (run after `bash web/build.sh`) instantiates `web/missile-command-web.wasm` via `pkgs/id/examples/roc-web-wasm/web/runtime.mjs` and replays the seed-5 route from `game/Game.roc`, verifying snapshot round-trips, refused-input handling, the state-aware `Buttons:` row, grade line, and `14x25` sky.
