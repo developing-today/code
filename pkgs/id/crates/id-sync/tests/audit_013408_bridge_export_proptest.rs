@@ -336,7 +336,8 @@ proptest! {
                     .unwrap_err();
                 let msg = format!("{err:#}");
                 prop_assert!(msg.contains("kept changing"));
-                prop_assert!(msg.contains(&format!("{} attempts", EXPORT_RESTARTS + 1)));
+                let attempts_msg = format!("{} attempts", EXPORT_RESTARTS + 1);
+                prop_assert!(msg.contains(&attempts_msg));
             }
             Ok(())
         })?;
