@@ -78,7 +78,7 @@ proptest! {
         });
         let decoded: RemovalVisibility =
             serde_json::from_value(payload).expect("deserialize without hide key");
-        prop_assert_eq!(decoded.hide, None);
+        prop_assert_eq!(&decoded.hide, &None);
         prop_assert_eq!(decoded.visibility(), Visibility::Visible);
         prop_assert!(decoded.is_visible());
     }
