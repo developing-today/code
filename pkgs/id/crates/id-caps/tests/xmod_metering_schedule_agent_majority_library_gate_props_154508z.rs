@@ -376,8 +376,11 @@ proptest! {
         );
         prop_assert_eq!(visitors.events().last().map(|e| e.kind.as_str()), Some(EVENT_VISITOR_GRANT));
 
+        // Ceilings as installed by `make_registry`: the starter visitor
+        // role is JOIN|CHAT (agent_majority.rs `starter_visitor_role`;
+        // production test: "The starter visitor observes and chats").
         let (role_name, ceiling) = match role_idx {
-            0 => ("visitor", WorldScopes::JOIN),
+            0 => ("visitor", WorldScopes::JOIN.union(WorldScopes::CHAT)),
             1 => ("chat_visitor", WorldScopes::JOIN.union(WorldScopes::CHAT)),
             _ => ("contributor", WorldScopes::GUEST),
         };
