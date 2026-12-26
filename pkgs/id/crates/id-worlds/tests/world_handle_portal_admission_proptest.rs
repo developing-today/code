@@ -8,7 +8,8 @@
 
 use id_caps::admission_lock::{LockExpr, LockRef, Verb};
 use id_worlds::world::{
-    Authority, PortalGrants, PortalSendError, WorldCore, WorldHandle, WorldLimits,
+    Authority, PortalGrantState, PortalGrants, PortalSendError, WorldCore, WorldHandle,
+    WorldLimits,
 };
 use proptest::prelude::*;
 
@@ -30,9 +31,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// Portal grants start empty, `admin_set_portal_grant(peer, true)` updates
-    /// the grant book consistently with `portal_grants()`, revoking returns the
-    /// book to `PortalGrants::default()`, and revoking an ungranted peer is an
-    /// idempotent no-op.
+    /// the grant book consistently with `portal_grants()`, revoking a live
+    /// grant leaves a `Revoked` tombstone in the book, and revoking an
+    /// ungranted peer is an idempotent no-op.
     #[test]
     fn portal_grant_set_and_revoke_roundtrip(peer in peer_world_strategy()) {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -68,12 +69,19 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("portal_grants after set failed: {err}")))?;
             prop_assert_eq!(observed, granted);
 
-            // Revoking clears the grant cleanly.
+            // Revoking a live grant leaves an auditable `Revoked`
+            // tombstone in the book (a revoked grant refuses differently
+            // from one that never existed); it does not return the book
+            // to the empty default.
             let revoked = handle
-                .admin_set_portal_grant(peer, false)
+                .admin_set_portal_grant(peer.clone(), false)
                 .await
                 .map_err(|err| TestCaseError::fail(format!("revoke failed: {err}")))?;
-            prop_assert_eq!(revoked, PortalGrants::default());
+            let mut expected_revoked = PortalGrants::default();
+            expected_revoked.grant(&peer);
+            prop_assert!(expected_revoked.revoke(&peer));
+            prop_assert_eq!(revoked, expected_revoked);
+            prop_assert_eq!(revoked.state(&peer), Some(PortalGrantState::Revoked));
             Ok(())
         })?;
     }

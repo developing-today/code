@@ -68,8 +68,18 @@ proptest! {
     ) {
         let rt = build_runtime()?;
         let outcome: Result<(), TestCaseError> = rt.block_on(async move {
-            let core = WorldCore::new("admission-locks-world", WorldLimits::default())
+            let mut core = WorldCore::new("admission-locks-world", WorldLimits::default())
                 .map_err(|err| TestCaseError::fail(format!("WorldCore::new failed: {err}")))?;
+            // Lock dry-runs now require a registered account: sign
+            // "alice" up in the directory before spawning the handle.
+            let (credential, _) = core
+                .directory_mut()
+                .sign_up("alice")
+                .map_err(|err| TestCaseError::fail(format!("sign_up alice failed: {err}")))?;
+            let alice = core
+                .directory()
+                .account_for(&credential)
+                .ok_or_else(|| TestCaseError::fail("missing account id for alice"))?;
             let world = WorldHandle::spawn(core);
 
             // Unregistered signed keys are forbidden from all admission-lock operations.
@@ -84,7 +94,7 @@ proptest! {
             prop_assert!(world.world_locks(signed.clone()).await.is_err());
             prop_assert!(
                 world
-                    .test_world_lock(signed, verb, "alice", None)
+                    .test_world_lock(signed, verb, alice.clone(), None)
                     .await
                     .is_err()
             );
@@ -105,7 +115,7 @@ proptest! {
             prop_assert_eq!(locks.len(), 1);
 
             let eval = world
-                .test_world_lock(Authority::Admin, verb, "alice", None)
+                .test_world_lock(Authority::Admin, verb, alice.clone(), None)
                 .await
                 .map_err(|err| TestCaseError::fail(format!("test_world_lock failed: {err}")))?;
             prop_assert!(eval.locked);
@@ -140,8 +150,19 @@ proptest! {
     ) {
         let rt = build_runtime()?;
         let outcome: Result<(), TestCaseError> = rt.block_on(async move {
-            let core = WorldCore::new("admission-tags-world", WorldLimits::default())
+            let mut core = WorldCore::new("admission-tags-world", WorldLimits::default())
                 .map_err(|err| TestCaseError::fail(format!("WorldCore::new failed: {err}")))?;
+            // Tag mutations and lock dry-runs now require a registered
+            // account: sign the subject up in the directory before
+            // spawning the handle and operate on its account id.
+            let (credential, _) = core
+                .directory_mut()
+                .sign_up(&subject)
+                .map_err(|err| TestCaseError::fail(format!("sign_up subject failed: {err}")))?;
+            let subject = core
+                .directory()
+                .account_for(&credential)
+                .ok_or_else(|| TestCaseError::fail("missing account id for subject"))?;
             let world = WorldHandle::spawn(core);
 
             world

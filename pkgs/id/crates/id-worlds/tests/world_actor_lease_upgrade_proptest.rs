@@ -68,13 +68,16 @@ proptest! {
     ) {
         prop_assume!(native_holder != impostor);
         let mut lease = WriteLease::bootstrap();
-        prop_assert!(lease.apply_handoff(DO_WRITE_LEASE_HOLDER, &native_holder, 2, Some(expiry), 10).is_ok());
+        // A handoff advances the epoch by exactly one from the bootstrap
+        // epoch 0, so the native holder takes over at epoch 1.
+        prop_assert!(lease.apply_handoff(DO_WRITE_LEASE_HOLDER, &native_holder, 1, Some(expiry), 10).is_ok());
 
-        prop_assert!(lease.check_writer(&native_holder, 2, expiry.saturating_sub(1)).is_ok());
-        prop_assert!(lease.check_writer(&impostor, 2, expiry.saturating_sub(1)).is_err());
-        prop_assert!(lease.check_writer(&native_holder, 1, expiry.saturating_sub(1)).is_err());
-        prop_assert!(lease.check_writer(&native_holder, 2, expiry).is_err());
-        prop_assert!(lease.check_writer(&native_holder, 2, expiry.saturating_add(1)).is_err());
+        prop_assert!(lease.check_writer(&native_holder, 1, expiry.saturating_sub(1)).is_ok());
+        prop_assert!(lease.check_writer(&impostor, 1, expiry.saturating_sub(1)).is_err());
+        prop_assert!(lease.check_writer(&native_holder, 0, expiry.saturating_sub(1)).is_err());
+        prop_assert!(lease.check_writer(&native_holder, 2, expiry.saturating_sub(1)).is_err());
+        prop_assert!(lease.check_writer(&native_holder, 1, expiry).is_err());
+        prop_assert!(lease.check_writer(&native_holder, 1, expiry.saturating_add(1)).is_err());
     }
 
     #[test]

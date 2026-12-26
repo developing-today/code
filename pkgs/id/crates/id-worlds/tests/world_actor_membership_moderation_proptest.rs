@@ -35,8 +35,15 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("WorldCore::new failed: {err}")))?;
             let handle = WorldHandle::spawn(core);
 
+            // Delegation now requires the DELEGATE scope on the parent
+            // capability (`WorldScopes::attenuate` returns None without it).
             let (parent, parent_cap) = handle
-                .issue(parent_name, WorldScopes::JOIN.union(WorldScopes::CHAT))
+                .issue(
+                    parent_name,
+                    WorldScopes::JOIN
+                        .union(WorldScopes::CHAT)
+                        .union(WorldScopes::DELEGATE),
+                )
                 .await
                 .map_err(|err| TestCaseError::fail(format!("issue failed: {err}")))?;
             let resolved_parent = handle

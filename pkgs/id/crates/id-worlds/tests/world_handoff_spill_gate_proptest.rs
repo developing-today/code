@@ -5,8 +5,9 @@ use std::cell::Cell;
 use id_core::residency::{Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope};
 use id_worlds::world::spill_gate::{SpillDecision, dispatch_spill, evaluate_spill};
 use id_worlds::world::{
-    ClientRoute, Coordinator, ExportReceipt, HandoffOperations, HandoffStage, ImportReceipt,
-    OperationKind, OpsError, RouteDecision, STUCK_THRESHOLD_MS, WriteLease,
+    ClientRoute, Coordinator, DO_WRITE_LEASE_HOLDER, ExportReceipt, HandoffOperations,
+    HandoffStage, ImportReceipt, OperationKind, OpsError, RouteDecision, STUCK_THRESHOLD_MS,
+    WriteLease,
 };
 use proptest::prelude::*;
 
@@ -232,9 +233,18 @@ proptest! {
         let now_s = 1_000_000u64;
         let now_ms = now_s * 1_000;
         let mut lease = WriteLease::bootstrap();
+        // The bootstrap lease is held by the DO at epoch 0, so the spill
+        // host takes the lease by handoff (a grant is legal only while
+        // no holder stands).
         lease
-            .apply_grant("spill-a", 1, Some(now_ms + lease_ttl_ms), grant_pos)
-            .expect("grant epoch 1");
+            .apply_handoff(
+                DO_WRITE_LEASE_HOLDER,
+                "spill-a",
+                1,
+                Some(now_ms + lease_ttl_ms),
+                grant_pos,
+            )
+            .expect("handoff epoch 1");
         lease
             .apply_renew(
                 "spill-a",
@@ -321,9 +331,11 @@ proptest! {
     ) {
         let now_ms = now_s * 1_000;
         let mut lease = WriteLease::bootstrap();
+        // The bootstrap lease is held by the DO at epoch 0; the spill
+        // host takes it by handoff, as in the single-writer test above.
         lease
-            .apply_grant("spill-eu", 1, Some(now_ms + 30_000), 10)
-            .expect("grant epoch 1");
+            .apply_handoff(DO_WRITE_LEASE_HOLDER, "spill-eu", 1, Some(now_ms + 30_000), 10)
+            .expect("handoff epoch 1");
         lease
             .apply_handoff("spill-eu", "spill-eu-2", 2, Some(now_ms + 60_000), 20)
             .expect("handoff to epoch 2");

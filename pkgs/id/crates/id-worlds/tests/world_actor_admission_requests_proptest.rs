@@ -37,7 +37,12 @@ proptest! {
             .build()
             .unwrap();
         rt.block_on(async move {
-            let core = WorldCore::new("admit-lock-prop", WorldLimits::default()).unwrap();
+            let mut core = WorldCore::new("admit-lock-prop", WorldLimits::default()).unwrap();
+            // Lock dry-runs now require a registered account: sign the
+            // subject up in the directory before spawning the handle and
+            // evaluate locks against its account id.
+            let (credential, _) = core.directory_mut().sign_up(&subject).unwrap();
+            let subject = core.directory().account_for(&credential).unwrap();
             let handle = WorldHandle::spawn(core);
             let verb = Verb::ALL[verb_idx];
             let lock = if allow_all {
@@ -98,7 +103,12 @@ proptest! {
             .build()
             .unwrap();
         rt.block_on(async move {
-            let core = WorldCore::new("admit-tag-prop", WorldLimits::default()).unwrap();
+            let mut core = WorldCore::new("admit-tag-prop", WorldLimits::default()).unwrap();
+            // Tag mutations now require a registered account: sign the
+            // subject up in the directory before spawning the handle and
+            // tag its account id.
+            let (credential, _) = core.directory_mut().sign_up(&subject).unwrap();
+            let subject = core.directory().account_for(&credential).unwrap();
             let handle = WorldHandle::spawn(core);
 
             // Admin tag additions and removals are idempotent.
@@ -132,13 +142,16 @@ proptest! {
         rt.block_on(async move {
             let core = WorldCore::new("req-wants-prop", WorldLimits::default()).unwrap();
             let handle = WorldHandle::spawn_with_program(core, Box::new(MalformedWantsProgram));
-            assert!(handle.program_healthy().await.unwrap());
 
+            // The actor now runs an `after_change` pass at open, so the
+            // malformed `wants` is fenced before any input arrives; the
+            // property is that the program ends up marked unhealthy
+            // rather than panicking or silently serving the bad wants.
             let (_participant, token) = handle
                 .issue("tester", WorldScopes::JOIN.union(WorldScopes::INPUT))
                 .await
                 .unwrap();
-            let _ = handle.input(token, payload).await.unwrap();
+            let _ = handle.input(token, payload).await;
 
             assert!(!handle.program_healthy().await.unwrap());
         });

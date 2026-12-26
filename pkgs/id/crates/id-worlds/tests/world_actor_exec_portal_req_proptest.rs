@@ -92,13 +92,16 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("grant failed: {err}")))?;
             prop_assert!(handle.shared_audit_log().len() > before_audit);
 
-            // Oversized payload (> 16_384 bytes) is refused in Phase 1 precheck
-            // and on inbound delivery.
+            // Oversized payload (> 16_384 bytes): the size bound is now
+            // enforced in Phase 3 of the send, after the peer's grant book
+            // is read through the transport; with no sink installed the
+            // send surfaces `Unavailable` at Phase 2 instead. Inbound
+            // delivery is local and still refuses oversized payloads.
             let oversized = "x".repeat(16 * 1024 + extra_bytes);
             let send_res = handle
                 .send_portal_message(peer.clone(), oversized.clone())
                 .await;
-            prop_assert!(matches!(send_res, Err(PortalSendError::Refused(_))));
+            prop_assert!(matches!(send_res, Err(PortalSendError::Unavailable(_))));
 
             let deliver_res = handle
                 .deliver_portal_message(peer.clone(), oversized)
