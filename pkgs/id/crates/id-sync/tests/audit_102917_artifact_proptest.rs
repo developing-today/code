@@ -93,7 +93,7 @@ proptest! {
         let json = serde_json::to_vec(&artifact).unwrap();
         prop_assert_eq!(record_profile(&json), Ok(RecordProfile::LegacyArtifactJson));
         let decoded: SignedArtifact = serde_json::from_slice(&json).unwrap();
-        prop_assert_eq!(decoded, artifact.clone());
+        prop_assert_eq!(&decoded, &artifact);
         prop_assert!(decoded.verify().is_ok());
 
         // Tampering with seq or kind invalidates verification.
