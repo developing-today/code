@@ -92,13 +92,16 @@ fn make_journal(
         next_id += 1;
     }
     for k in 0..returning_keys {
-        let digest = format!("{:064x}", k + 1);
+        // Returning is now keyed on the participant id (the growth fold
+        // intersects per-day participant-id sets), so a returning join
+        // re-issues one of the day-0 participant ids under a fresh digest.
+        let digest = format!("{:064x}", 5_000 + k);
         let _ = writeln!(
             &mut out,
-            "{{\"entry\":\"issued\",\"participant\":{{\"id\":{next_id},\"display_name\":\"secret-return-{k}\"}},\"digest\":\"{digest}\",\"scopes\":1,\"issued_at\":{}}}",
+            "{{\"entry\":\"issued\",\"participant\":{{\"id\":{},\"display_name\":\"secret-return-{k}\"}},\"digest\":\"{digest}\",\"scopes\":1,\"issued_at\":{}}}",
+            k + 1,
             2 * DAY_MS + 1_000
         );
-        next_id += 1;
     }
     for k in 0..fresh_day1_keys {
         let digest = format!("{:064x}", 10_000 + k);
@@ -207,7 +210,11 @@ proptest! {
                 builder.add_world(&world_a, journal_a.as_bytes()),
                 Err(GrowthError::DuplicateWorld(_))
             ));
-            let bad_line = format!("{journal_a}{{not valid json\n");
+            // The header (and its world check) is read before later
+            // lines, so the malformed-line case must use a journal whose
+            // header names the world being added.
+            let journal_b = make_journal(&world_b, 1, 0, 0, 0);
+            let bad_line = format!("{journal_b}{{not valid json\n");
             prop_assert!(matches!(
                 builder.add_world(&world_b, bad_line.as_bytes()),
                 Err(GrowthError::Malformed { .. })

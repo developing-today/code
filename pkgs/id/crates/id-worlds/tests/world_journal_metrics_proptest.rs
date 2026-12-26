@@ -152,17 +152,27 @@ proptest! {
         prop_assert_eq!(mid.queued_bytes, running_bytes);
         prop_assert!(mid.max_queued_bytes >= expected_peak);
 
+        // A ticket now leaves the queue only through an explicit terminal
+        // outcome; production's session layer refuses a ticket whose send
+        // never completes (see `PendingSend`'s Drop in session_sends.rs),
+        // so the non-delivered arm is modelled with `refuse`, not `drop`.
+        let mut delivered = 0u64;
+        let mut refused = 0u64;
         for (ticket, should_deliver) in tickets.into_iter().zip(deliver_mask.into_iter()) {
             if should_deliver {
                 queue.deliver(ticket);
+                delivered += 1;
             } else {
-                drop(ticket);
+                queue.refuse(ticket);
+                refused += 1;
             }
         }
 
         let end = queue.snapshot();
         prop_assert_eq!(end.queued_frames, 0);
         prop_assert_eq!(end.queued_bytes, 0);
+        prop_assert_eq!(end.delivered_frames, delivered);
+        prop_assert_eq!(end.refused_frames, refused);
         prop_assert!(end.max_queued_bytes >= expected_peak);
     }
 }
