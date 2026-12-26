@@ -59,7 +59,8 @@ proptest! {
         let hash = module_hash(&wasm);
         prop_assert_eq!(hash.len(), 64);
         prop_assert!(hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-        prop_assert_eq!(hash.as_str(), module_hash(&wasm).as_str());
+        let recomputed_hash = module_hash(&wasm);
+        prop_assert_eq!(hash.as_str(), recomputed_hash.as_str());
 
         let msg = module_signing_message(&wasm);
         prop_assert_eq!(msg.len(), MODULE_SIGNING_DOMAIN.len() + 32);
