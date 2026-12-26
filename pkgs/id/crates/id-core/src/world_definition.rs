@@ -458,6 +458,10 @@ impl SignedWorldDefinition {
         })
     }
 
+    /// Overwrites the record's signing domain.
+    ///
+    /// Test-only: lets a test present the record under a foreign
+    /// domain so signature verification must reject it.
     #[cfg(test)]
     pub fn set_domain_for_test(&mut self, domain: &str) {
         self.domain = domain.to_owned();
