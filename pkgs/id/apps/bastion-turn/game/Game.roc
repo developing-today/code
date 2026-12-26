@@ -3332,11 +3332,13 @@ expect {
     played = update(init(0), 1, "end")
     bad_seed = update(played, 1, "seed 1000000")
     jumped = update(played, 1, "seed 42")
+    seeded = update(init(0), 1, "seed 5")
     own_tile = update(init(0), 1, "move 1 1")
     then_moved = update(own_tile, 1, "move 1 2")
     Str.contains(bad_seed.notice, "Seed must be 0-999999") and
         bad_seed.seed == 0 and bad_seed.turn == 1 and
         jumped.seed == 42 and List.len(jumped.ledger.attempts) == 1 and
+        seeded.seed == 5 and snapshot(restore(snapshot(seeded))) == snapshot(seeded) and
         Str.contains(own_tile.notice, "already at (1,1)") and
         match find_mech(then_moved.mechs, 1) {
             Ok(u) => u.x == 1 and u.y == 2 and u.moved
