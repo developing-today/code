@@ -53,7 +53,10 @@ struct SimpleLocated {
 impl SimpleLocated {
     fn new(seed: u8, path_suffix: &str, observed_at: u64) -> Self {
         let content = ContentId::of_bytes(PROFILE, &[seed; 16]).unwrap();
-        let locator = format!("local://dev-audit/docs/{path_suffix}");
+        // Locators are `TypedLocator`s in canonical tagged form
+        // (location_ref.rs `parse_tagged`): the only kinds are
+        // `r2`, `laptop`, and `drive` — there is no `local:` scheme.
+        let locator = format!("laptop/dev-audit/docs/{path_suffix}");
         Self {
             content,
             locator,
@@ -63,7 +66,9 @@ impl SimpleLocated {
 
     fn assertion(&self) -> Value {
         let mut entries: Vec<(&str, Value)> = vec![
-            ("access_class", text("local")),
+            // Access classes are exactly `public`, `scope`, and
+            // `stored_unverified` (location_index.rs `AccessClass::from_token`).
+            ("access_class", text("scope")),
             (
                 "content_id",
                 Value::Map(vec![
