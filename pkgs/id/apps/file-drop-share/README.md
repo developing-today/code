@@ -27,3 +27,10 @@ Declared in `app.toml` and `core/App.roc`:
 - **Web WASM bundle:** `web/file-drop-share-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 24 inline `expect` checks in `core/App.roc` and 20 in `core/Blake3.roc`)
 - **Build & test scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `App.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `App.program` (`wasm_bundle = "web/file-drop-share-web.wasm"`, web adapter route `/file-drop-share`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `App.stdio_program` (`default_surface = "semantic"`, `line_mode = true`).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `core/App.roc` (zero runtime ABI drift).
