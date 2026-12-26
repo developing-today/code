@@ -591,6 +591,136 @@ test("oracle (#32083): multi-term search requires conjunctive token coverage so 
   // Multi-word typo + last-token prefix still succeeds when all query tokens match.
   const sampleIdx = buildIndex(SAMPLE_LISTINGS);
   assert.equal(search(sampleIdx, "rivr slal")[0]?.id, "driftline");
-  // Non-last-token short substring ("ro") + exact token ("platform") still preserved via substring-AND safety net.
+  // Non-last-token short substring ("ro") + exact token ("platform") still preserved via substring-AND safety net
+  // AND preserves title exactPin=1 and BM25 score ahead of body/tag-only matches (kills S4a).
   assert.deepEqual(search(idx, "ro platform").map((h) => h.id), ["roc-world"]);
+  const rankingIdx = buildIndex([
+    { id: "a-body", title: "General Utility", description: "Contains ro and platform in body only." },
+    { id: "m-tags", title: "Alpha Helper", description: "Mentions ro here.", tags: ["platform"] },
+    { id: "z-title", title: "Roc Platform", description: "ID/Roc app platform." },
+  ]);
+  const roPlatformHits = search(rankingIdx, "ro platform");
+  assert.equal(roPlatformHits.length, 3);
+  assert.equal(roPlatformHits[0].id, "z-title", "title-matching 'Roc Platform' must rank #1 over body/tag matches");
+  assert.equal(roPlatformHits[0].exactPin, 1, "substring-AND title match must retain exactPin === 1");
+  assert.ok(roPlatformHits[0].score > 1, `expected preserved BM25+title score > 1, got ${roPlatformHits[0].score}`);
+  assert.ok(roPlatformHits[0].score > roPlatformHits[1].score);
+});
+
+test("oracle (DEFECT-1): repeated matching words and 5,000-word distinct punctuation floods stay bounded under <150ms", () => {
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const catalogWithWasm = packaged.map((entry) => ({
+    ...entry,
+    required: Array.isArray(entry.required) && entry.required.length ? entry.required : ["WebAssembly"],
+  }));
+  const idx = buildIndex(catalogWithWasm);
+
+  const distinctPunct = Array.from({ length: 5000 }, (_, i) =>
+    i.toString(2).padStart(13, "0").replace(/0/g, "!").replace(/1/g, "?"),
+  );
+  assert.equal(new Set(distinctPunct).size, 5000);
+
+  const baselineId = search(idx, "id");
+  const baselineWasm = search(idx, "webassembly");
+  assert.ok(baselineId.length > 0);
+  assert.equal(baselineWasm.length, catalogWithWasm.length);
+
+  const stressCases = [
+    ["10KB repeated 'id '", "id ".repeat(3400), baselineId.map((h) => h.id)],
+    ["10KB repeated 'roc '", "roc ".repeat(2550), search(idx, "roc").map((h) => h.id)],
+    ["10KB repeated 'a '", "a ".repeat(5000), search(idx, "a").map((h) => h.id)],
+    ["90KB repeated regex metachars", "((a+)+)$ ".repeat(10000), null],
+    ["webassembly + 5000 distinct punctuation words", "webassembly " + distinctPunct.join(" "), null],
+    ["5000 distinct punctuation words + webassembly", distinctPunct.join(" ") + " webassembly", null],
+  ];
+
+  for (const [label, query, expectedIds] of stressCases) {
+    const t0 = performance.now();
+    const hits = search(idx, query);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 150, `${label}: expected < 150ms, took ${elapsedMs.toFixed(2)}ms`);
+    if (expectedIds) {
+      assert.deepEqual(
+        hits.map((h) => h.id),
+        expectedIds,
+        `${label}: deduplicated query must preserve exact ranking and result set`,
+      );
+    }
+  }
+
+  // Verify punctuation flood preserves matchedField regardless of whether punctuation precedes or follows token.
+  const titleFloodIdx = buildIndex([
+    { id: "wasm-title", title: "WebAssembly Workbench", description: "Build tools." },
+    { id: "wasm-body", title: "General Tool", description: "Runs on webassembly." },
+  ]);
+  const forwardHits = search(titleFloodIdx, "webassembly " + distinctPunct.join(" "));
+  const reverseHits = search(titleFloodIdx, distinctPunct.join(" ") + " webassembly");
+  assert.equal(forwardHits[0]?.id, "wasm-title");
+  assert.equal(forwardHits[0]?.matchedField, "title");
+  assert.equal(reverseHits[0]?.id, "wasm-title");
+  assert.equal(reverseHits[0]?.matchedField, "title");
+});
+
+test("oracle (DEFECT-2): unrelated or hidden last-token prefix matches must not suppress multi-token typo tolerance", () => {
+  const listings = [
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Fixture subset preview written in Roc.",
+      kind: "fixture-subset",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "roc-egui",
+      title: "Roc Egui",
+      description: "Fixture subset preview for egui.",
+      kind: "fixture-subset",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "Fantasy console cartridge machine preview.",
+      kind: "cartridge-machine",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "fixture-preview",
+    },
+    {
+      id: "pinball-table",
+      title: "Pinball Table",
+      description: "Arcade pinball physics with high-precision substeps.",
+      kind: "app",
+    },
+    {
+      id: "hidden-fixture-substeps",
+      title: "Hidden Fixture Substeps",
+      description: "Hidden fixture listing with physics substeps.",
+      kind: "app",
+      hidden: true,
+    },
+  ];
+  const idx = buildIndex(listings);
+
+  // Visible unrelated doc ("pinball-table" with "substeps", without "fixture") must not block "subste" -> "subset".
+  assert.deepEqual(
+    search(idx, "fixture subste", { filter: (x) => !x.hidden }).map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+    "expected visible fixture-subset listings despite unrelated 'substeps' and hidden 'fixture'+'substeps'",
+  );
+
+  // Even without hidden-fixture-substeps present, unrelated visible 'substeps' alone must not drop "fixture subste".
+  const visibleOnlyIdx = buildIndex(listings.filter((x) => !x.hidden));
+  assert.deepEqual(
+    search(visibleOnlyIdx, "fixture subste").map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+  );
+
+  // Multi-token first-word typo + last-word valid prefix continues to match cleanly without leaks.
+  assert.deepEqual(
+    search(idx, "fixtrue sub", { filter: (x) => !x.hidden }).map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+  );
+  assert.deepEqual(search(idx, "cartrdge mach").map((h) => h.id), ["wasm-4"]);
+  assert.deepEqual(search(idx, "cartridge mach").map((h) => h.id), ["wasm-4"]);
+  assert.equal(search(buildIndex(SAMPLE_LISTINGS), "rivr slal")[0]?.id, "driftline");
 });

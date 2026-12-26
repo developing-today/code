@@ -421,13 +421,45 @@ function isLegacyGameFallback(x) {
     LEGACY_GAME_GENRES.has(listingPrimaryGenre(x))
   );
 }
+const normCategoryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+const PLATFORM_LISTING_KINDS = new Set(["platform", "id-roc-platform", "roc-app-platform"]);
+const CARTRIDGE_MACHINE_LISTING_KINDS = new Set(["cartridge-machine"]);
+const FIXTURE_LISTING_KINDS = new Set(["fixture-subset", "fixture"]);
+const NON_APP_LISTING_KINDS = new Set([
+  ...PLATFORM_LISTING_KINDS,
+  ...CARTRIDGE_MACHINE_LISTING_KINDS,
+  ...FIXTURE_LISTING_KINDS,
+]);
+function listingTaxonomyTokens(x) {
+  if (!x || typeof x !== "object") return [];
+  return [
+    normCategoryToken(x.kind),
+    normCategoryToken(x.runtimeKind),
+    normCategoryToken(x.programKind),
+    normCategoryToken(x.leaderboardSupport?.reason),
+  ].filter(Boolean);
+}
+function isPlatformCategoryListing(x) {
+  return listingTaxonomyTokens(x).some(t => PLATFORM_LISTING_KINDS.has(t));
+}
+function isCartridgeMachineCategoryListing(x) {
+  return listingTaxonomyTokens(x).some(t => CARTRIDGE_MACHINE_LISTING_KINDS.has(t));
+}
+function isFixtureCategoryListing(x) {
+  if (!x || typeof x !== "object") return false;
+  if (listingTaxonomyTokens(x).some(t => FIXTURE_LISTING_KINDS.has(t))) return true;
+  return typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id.trim().toLowerCase());
+}
+function isNonAppListing(x) {
+  if (!x || typeof x !== "object") return true;
+  return listingTaxonomyTokens(x).some(t => NON_APP_LISTING_KINDS.has(t));
+}
 function isRawGameListing(x, isRacing) {
   if (!x || typeof x !== "object") return false;
   if (x.namespace !== "id") return false;
-  if (x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset") return false;
-  if (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)) return false;
+  if (isNonAppListing(x) || isFixtureCategoryListing(x)) return false;
   if (isRacing) return true;
-  if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id)) return true;
+  if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id.trim().toLowerCase())) return true;
   if (x.category === "game" || x.category === "simulation") return true;
   return isLegacyGameFallback(x);
 }
@@ -438,28 +470,28 @@ const CATEGORY_TREE = Object.freeze([
     label: "Community",
     group: "Community",
     isGameGroup: false,
-    match: x => !x || x.namespace !== "id",
+    match: x => !x || typeof x !== "object" || x.namespace !== "id",
   }),
   Object.freeze({
     id: "platforms",
     label: "Platforms",
     group: "Platforms",
     isGameGroup: false,
-    match: x => x.kind === "platform",
+    match: x => isPlatformCategoryListing(x),
   }),
   Object.freeze({
     id: "cartridge-machines",
     label: "Cartridge machines",
     group: "Cartridge machines",
     isGameGroup: false,
-    match: x => x.kind === "cartridge-machine",
+    match: x => isCartridgeMachineCategoryListing(x),
   }),
   Object.freeze({
     id: "examples-fixtures",
     label: "Examples & Fixtures",
     group: "Examples & Fixtures",
     isGameGroup: false,
-    match: x => x.kind === "fixture-subset" || (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)),
+    match: x => isFixtureCategoryListing(x),
   }),
   Object.freeze({
     id: "arcade-action",
@@ -703,15 +735,14 @@ const modeFilters = [...modeNames].map(([key,label])=>
 
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
-const isNonAppListing = x => x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset";
 const availability = [
   ["Touch games","@touch",touchGame],
-  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && !isNonAppListing(x)],
+  ["Browser apps","@browser",x=>x?.namespace==="id" && x.launch && !isNonAppListing(x)],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
-  ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
-  ["Cartridge machines","@machine",x=>x.namespace==="id" && x.kind==="cartridge-machine"],
-  ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
-  ["Download only","@download",x=>!x.launch],
+  ["Platform previews","@example",x=>x?.namespace==="id" && isPlatformCategoryListing(x)],
+  ["Cartridge machines","@machine",x=>x?.namespace==="id" && isCartridgeMachineCategoryListing(x)],
+  ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
+  ["Download only","@download",x=>!x?.launch],
 ];
 function platformOptions() {
   const menu = $("#platform"), before = menu.value;
@@ -1203,7 +1234,7 @@ function pickRandomApp(list, currentId = "") {
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim() : "";
-  if (!id || x.namespace !== "id" || isNonAppItem(x) || id === "super") return false;
+  if (!id || x.namespace !== "id" || isNonAppItem(x) || id.toLowerCase() === "super") return false;
   if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
   if (id === "rally" || id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
@@ -1243,16 +1274,20 @@ function utcDateKey(date = new Date()) {
 
 function dailyFeaturedChallenge(listings, utcDateStr) {
   if (!Array.isArray(listings) || !listings.length) return null;
-  const visibleItems = listings.filter(x => x && typeof x === "object" && !x.hidden && typeof x.id === "string" && x.id.trim() && !isNonAppItem(x));
+  const visibleItems = listings.filter(x =>
+    x && typeof x === "object" && !x.hidden &&
+    typeof x.id === "string" && x.id.trim() && x.id.trim().toLowerCase() !== "super" &&
+    !isNonAppItem(x)
+  );
   if (!visibleItems.length) return null;
   const day = typeof utcDateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(utcDateStr.trim())
     ? utcDateStr.trim()
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
-    x.namespace === "id" && !isNonAppItem(x) && x.id !== "super" &&
+    x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super" &&
     (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
   );
-  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !isNonAppItem(x) && x.id !== "super");
+  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
     .slice()
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1273,7 +1308,11 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
   const playedIds = new Set(recentIds.filter(id => typeof id === "string" && id.trim()).map(id => id.trim()));
   if (!playedIds.size) return [];
   const max = Number.isFinite(limit) && limit > 0 ? Math.min(24, Math.floor(limit)) : 6;
-  const byId = new Map(listings.filter(x => x && typeof x.id === "string").map(x => [x.id, x]));
+  const byId = new Map(
+    listings
+      .filter(x => x && typeof x === "object" && typeof x.id === "string" && x.id.trim())
+      .map(x => [x.id.trim(), x])
+  );
   const playedItems = [...playedIds].map(id => byId.get(id)).filter(x => x && !x.hidden);
   if (!playedItems.length) return [];
   const weights = new Map();
@@ -1283,16 +1322,17 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
     weights.set(key, (weights.get(key) || 0) + w);
   };
   for (const item of playedItems) {
-    for (const g of item.genres ?? []) bump("g:" + g, 3);
-    for (const m of item.mechanics ?? []) bump("m:" + m, 2);
-    for (const t of item.tags ?? []) bump("t:" + t, 1);
-    if (item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
-    if (item.category) bump("c:" + item.category, 1);
+    for (const g of item.genres ?? []) if (typeof g === "string") bump("g:" + g, 3);
+    for (const m of item.mechanics ?? []) if (typeof m === "string") bump("m:" + m, 2);
+    for (const t of item.tags ?? []) if (typeof t === "string") bump("t:" + t, 1);
+    if (typeof item.playStyle === "string" && item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
+    if (typeof item.category === "string" && item.category) bump("c:" + item.category, 1);
   }
   if (!weights.size) return [];
   const scored = [];
   for (const cand of listings) {
-    if (!cand || cand.hidden || playedIds.has(cand.id) || isNonAppItem(cand)) continue;
+    const candId = typeof cand?.id === "string" ? cand.id.trim() : "";
+    if (!cand || !candId || cand.hidden || playedIds.has(candId) || playedIds.has(cand.id) || isNonAppItem(cand)) continue;
     let score = 0;
     const seen = new Set();
     const check = token => {
@@ -1301,14 +1341,14 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
       seen.add(key);
       score += weights.get(key) || 0;
     };
-    for (const g of cand.genres ?? []) check("g:" + g);
-    for (const m of cand.mechanics ?? []) check("m:" + m);
-    for (const t of cand.tags ?? []) check("t:" + t);
-    if (cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
-    if (cand.category) check("c:" + cand.category);
-    if (score > 0) scored.push({ item: cand, score, q: Number(cand.qualityScore) || 0 });
+    for (const g of cand.genres ?? []) if (typeof g === "string") check("g:" + g);
+    for (const m of cand.mechanics ?? []) if (typeof m === "string") check("m:" + m);
+    for (const t of cand.tags ?? []) if (typeof t === "string") check("t:" + t);
+    if (typeof cand.playStyle === "string" && cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
+    if (typeof cand.category === "string" && cand.category) check("c:" + cand.category);
+    if (score > 0) scored.push({ item: cand, id: candId, score, q: Number(cand.qualityScore) || 0 });
   }
-  scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0));
+  scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return scored.slice(0, max).map(entry => entry.item);
 }
 
@@ -1366,14 +1406,16 @@ const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
   "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
 function recommendable(x) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
+  if (!id || ["orbit","cells","colony","burrow"].includes(id)) return false;
   const nonApp = new Set(["platform","cartridge-machine","fixture-subset","fixture","id-roc-platform","roc-app-platform"]);
   const norm = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
-  return x?.namespace === "id" && !x.hidden &&
+  return x.namespace === "id" &&
     !nonApp.has(norm(x.kind)) && !nonApp.has(norm(x.runtimeKind)) &&
     !nonApp.has(norm(x.programKind)) && !nonApp.has(norm(x.leaderboardSupport?.reason)) &&
     x.playable !== false &&
-    x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/") &&
-    !["orbit","cells","colony","burrow"].includes(x.id);
+    x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/");
 }
 function racing(x) {
   return recommendable(x) && (RACE_TITLES.includes(x.id) ||
@@ -1384,22 +1426,27 @@ function featuredListing(x) {
     (x.qualityTier === "featured" || EDITOR_PICKS.includes(x.id))));
 }
 function recommendations(listings, recentIds, limit=6) {
-  const available = listings.filter(recommendable);
-  const played = new Set(recentIds);
-  const source = recentIds.map(id=>available.find(x=>x.id===id)).find(Boolean);
+  const safeListings = Array.isArray(listings) ? listings : [];
+  const available = safeListings.filter(recommendable);
+  const cleanRecent = Array.isArray(recentIds)
+    ? recentIds.filter(id => typeof id === "string" && id.trim()).map(id => id.trim())
+    : [];
+  const played = new Set(cleanRecent);
+  const source = cleanRecent.map(id => available.find(x => x.id.trim() === id)).find(Boolean);
   const picks = new Map();
   function add(item) {
-    if (item && !played.has(item.id) && picks.size < limit) picks.set(item.id,item);
+    const id = typeof item?.id === "string" ? item.id.trim() : "";
+    if (item && id && !played.has(id) && picks.size < limit) picks.set(id, item);
   }
   if (source && racing(source)) {
-    for (const id of RACE_TITLES) add(available.find(x=>x.id===id));
+    for (const id of RACE_TITLES) add(available.find(x => x.id.trim() === id));
   }
   if (source) {
     const similar = source.category === "game" || racing(source)
-      ? available.filter(x=>x.category === "game" || racing(x)) : available;
-    for (const item of becauseYouPlayed(similar, recentIds, limit)) add(item);
+      ? available.filter(x => x.category === "game" || racing(x)) : available;
+    for (const item of becauseYouPlayed(similar, cleanRecent, limit)) add(item);
   }
-  for (const id of EDITOR_PICKS) add(available.find(x=>x.id===id));
+  for (const id of EDITOR_PICKS) add(available.find(x => x.id.trim() === id));
   for (const item of available.filter(featuredListing)) add(item);
   return {source,items:[...picks.values()]};
 }

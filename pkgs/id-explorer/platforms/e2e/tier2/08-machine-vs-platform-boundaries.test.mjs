@@ -2215,21 +2215,31 @@ test(
     assert.equal(genreScreenMotif("FIXTURE_SUBSET"), "simulation");
     assert.equal(resolvePrimaryGenre(null), "default");
 
-    // Load store/store.mjs discovery helpers directly from repo root so BOTH super/cabinet.mjs and store/store.mjs are verified live.
+    // Load store/store.mjs discovery & category-tree helpers directly from repo root so BOTH super/cabinet.mjs and store/store.mjs are verified live.
     const storeUiSource = readFileSync(repoPath("pkgs/id-explorer/store/store.mjs"), "utf8");
     const helperStart = storeUiSource.indexOf("// BEGIN_DISCOVERY_HELPERS");
     const helperEnd = storeUiSource.indexOf("// END_DISCOVERY_HELPERS", helperStart);
     assert.ok(helperStart >= 0 && helperEnd > helperStart, "missing discovery helper markers in store/store.mjs");
     const storeDiscoveryCode =
       storeUiSource.slice(helperStart, helperEnd) +
-      "\nexport { dailyFeaturedChallenge, isReplayCapable, isSuperHosted, replayOverlayURL };";
+      "\nexport { becauseYouPlayed, dailyFeaturedChallenge, isReplayCapable, isSuperHosted, recommendable, recommendations, replayOverlayURL };";
     const storeDiscovery = await import(
       "data:text/javascript;base64," + Buffer.from(storeDiscoveryCode).toString("base64")
     );
 
+    const catStart = storeUiSource.indexOf("// BEGIN_CATEGORY_TREE_HELPERS");
+    const catEnd = storeUiSource.indexOf("// END_CATEGORY_TREE_HELPERS", catStart);
+    assert.ok(catStart >= 0 && catEnd > catStart, "missing category tree helper markers in store/store.mjs");
+    const storeCategoryCode =
+      storeUiSource.slice(catStart, catEnd) +
+      "\nexport { CATEGORY_TREE, categoryNode, isNonAppListing, isRawGameListing };";
+    const storeCategories = await import(
+      "data:text/javascript;base64," + Buffer.from(storeCategoryCode).toString("base64")
+    );
+
     // 3. F2 + R2-2: isReplayCapable (in BOTH super/cabinet.mjs and store/store.mjs) refuses cartridge-machine /
-    // fixture-subset / platform / fixture / roc-app-platform entries (including uppercase, whitespace, underscore,
-    // leaderboardSupport.reason variants) AND hostile non-string id payloads without throwing.
+    // fixture-subset / platform / fixture / id-roc-platform / roc-app-platform entries (including uppercase, whitespace,
+    // underscore, leaderboardSupport.reason variants) AND hostile non-string id payloads without throwing.
     const nonReplayCases = [
       {
         label: "discoverApp real chip-8 shape + verified + hasReplayOverlay",
@@ -2267,12 +2277,30 @@ test(
         },
       },
       {
+        label: "discoverApp real fixture shape (M1b) + verified",
+        entry: {
+          id: "custom-fixture",
+          kind: "fixture",
+          verified: true,
+          hasReplayOverlay: true,
+        },
+      },
+      {
         label: "discoverApp real platform shape + verified",
         entry: {
           id: "roc-world",
           kind: "platform",
           verified: true,
           leaderboardSupport: { eligible: false, excluded: false, reason: "platform" },
+        },
+      },
+      {
+        label: "id-roc-platform kind (M1c) + verified",
+        entry: {
+          id: "roc-host",
+          kind: "id-roc-platform",
+          verified: true,
+          hasReplayOverlay: true,
         },
       },
       {
@@ -2367,20 +2395,132 @@ test(
     assert.equal(isReplayCapable(null), false);
     assert.equal(isReplayCapable({ id: "" }), false);
 
-    // R2-2: store/store.mjs isSuperHosted and dailyFeaturedChallenge also reject normalized/runtimeKind non-app entries.
+    // R2-2 + R5: store/store.mjs isSuperHosted, dailyFeaturedChallenge, recommendable, becauseYouPlayed,
+    // recommendations, AND Launchpad M1 CATEGORY_TREE / isRawGameListing / isNonAppListing enforce full parity
+    // across all normalized non-app variants and hostile non-string/whitespace IDs without throwing.
+    const sharedGameAttrs = {
+      namespace: "id",
+      category: "game",
+      primaryGenre: "arcade",
+      genres: ["arcade"],
+      mechanics: ["steering"],
+      tags: ["river"],
+      playStyle: "real-time",
+      featured: true,
+    };
     const hostileStoreEntries = [
-      { id: "c1", namespace: "id", kind: "CARTRIDGE-MACHINE", launch: "/try/player/?app=c1", category: "game", featured: true },
-      { id: "c2", namespace: "id", runtimeKind: " fixture_subset ", launch: "/try/player/?app=c2", category: "game", featured: true },
-      { id: "c3", namespace: "id", programKind: "ROC-APP-PLATFORM", launch: "/try/player/?app=c3", category: "game", featured: true },
-      { id: "c4", namespace: "id", leaderboardSupport: { reason: "CARTRIDGE_MACHINE" }, launch: "/try/player/?app=c4", category: "game", featured: true },
+      { ...sharedGameAttrs, id: "c1", kind: "CARTRIDGE-MACHINE", launch: "/try/player/?app=c1", expectedGroup: "Cartridge machines" },
+      { ...sharedGameAttrs, id: "c2", runtimeKind: " fixture_subset ", launch: "/try/player/?app=c2", expectedGroup: "Examples & Fixtures" },
+      { ...sharedGameAttrs, id: "c3", programKind: "ROC-APP-PLATFORM", launch: "/try/player/?app=c3", expectedGroup: "Platforms" },
+      { ...sharedGameAttrs, id: "c4", leaderboardSupport: { reason: "CARTRIDGE_MACHINE" }, launch: "/try/player/?app=c4", expectedGroup: "Cartridge machines" },
+      { ...sharedGameAttrs, id: "c5", kind: "fixture", launch: "/try/player/?app=c5", expectedGroup: "Examples & Fixtures" },
+      { ...sharedGameAttrs, id: "c6", kind: "id-roc-platform", launch: "/try/player/?app=c6", expectedGroup: "Platforms" },
+      { ...sharedGameAttrs, id: "c7", runtimeKind: "CARTRIDGE_MACHINE", launch: "/try/player/?app=c7", expectedGroup: "Cartridge machines" },
+      { ...sharedGameAttrs, id: "c8", programKind: " id_roc_platform ", launch: "/try/player/?app=c8", expectedGroup: "Platforms" },
+      { ...sharedGameAttrs, id: "c9", leaderboardSupport: { reason: " fixture_subset " }, launch: "/try/player/?app=c9", expectedGroup: "Examples & Fixtures" },
+      { ...sharedGameAttrs, id: "c10", kind: " PLATFORM ", launch: "/try/player/?app=c10", expectedGroup: "Platforms" },
     ];
     for (const entry of hostileStoreEntries) {
       assert.equal(storeDiscovery.isSuperHosted(entry), false, `store isSuperHosted leaked '${entry.id}'`);
+      assert.equal(storeDiscovery.recommendable(entry), false, `store recommendable leaked '${entry.id}'`);
+      assert.equal(storeCategories.isRawGameListing(entry, false), false, `store isRawGameListing(false) leaked '${entry.id}'`);
+      assert.equal(storeCategories.isRawGameListing(entry, true), false, `store isRawGameListing(true) leaked '${entry.id}'`);
+      assert.equal(storeCategories.isNonAppListing(entry), true, `store isNonAppListing failed to flag '${entry.id}'`);
+      const node = storeCategories.categoryNode(entry, false);
+      assert.equal(node.isGameGroup, false, `store CATEGORY_TREE classified '${entry.id}' into game group '${node.label}'`);
+      assert.equal(node.group, entry.expectedGroup, `store CATEGORY_TREE misclassified '${entry.id}' into '${node.group}'`);
     }
+
+    // Null/primitive safety for isNonAppListing (DEFECT-3c) + anti-vacuity on legitimate game.
+    assert.equal(storeCategories.isNonAppListing(null), true, "isNonAppListing(null) must return true without throwing");
+    assert.equal(storeCategories.isNonAppListing(undefined), true, "isNonAppListing(undefined) must return true without throwing");
+    assert.equal(storeCategories.isNonAppListing(123), true, "isNonAppListing(123) must return true without throwing");
+
+    const legitPlayed = {
+      ...sharedGameAttrs,
+      id: "driftline",
+      kind: "app",
+      launch: "/try/player/?app=driftline",
+    };
+    const legitMatch = {
+      ...sharedGameAttrs,
+      id: "summit-circuit",
+      kind: "app",
+      launch: "/try/player/?app=summit-circuit",
+    };
+    assert.equal(storeCategories.isNonAppListing(legitPlayed), false, "legitimate game must not be flagged as non-app");
+    assert.equal(storeCategories.isRawGameListing(legitPlayed, false), true, "legitimate game must pass isRawGameListing");
+    assert.equal(storeCategories.categoryNode(legitPlayed, false).group, "Games");
+    assert.equal(storeDiscovery.recommendable(legitPlayed), true, "legitimate game must be recommendable");
+    assert.equal(storeDiscovery.isSuperHosted(legitPlayed), true, "legitimate game must be super-hosted");
+
+    // Hostile non-string / empty / whitespace-fixture IDs across isSuperHosted (kills M4b), recommendable, becauseYouPlayed (kills M3d), and recommendations.
+    const nullProtoId = Object.assign(Object.create(null), { toString: null, valueOf: null });
+    const jsonNullProtoId = JSON.parse('{"toString":null,"valueOf":null}');
+    const hostileIdEntries = [
+      { ...sharedGameAttrs, id: Symbol("x"), kind: "app", launch: "/try/player/?app=x" },
+      { ...sharedGameAttrs, id: Symbol("y"), kind: "app", launch: "/try/player/?app=y" },
+      { ...sharedGameAttrs, id: nullProtoId, kind: "app", launch: "/try/player/?app=np" },
+      { ...sharedGameAttrs, id: jsonNullProtoId, kind: "app", launch: "/try/player/?app=jnp" },
+      { ...sharedGameAttrs, id: 123, kind: "app", launch: "/try/player/?app=123" },
+      { ...sharedGameAttrs, id: "   ", kind: "app", launch: "/try/player/?app=ws" },
+      { ...sharedGameAttrs, id: undefined, kind: "app", launch: "/try/player/?app=undef" },
+    ];
+    for (const bad of hostileIdEntries) {
+      assert.equal(storeDiscovery.isSuperHosted(bad), false, "isSuperHosted must reject hostile non-string/empty id without throwing");
+      assert.equal(storeDiscovery.recommendable(bad), false, "recommendable must reject hostile non-string/empty id without throwing");
+    }
+    for (const fixtureId of [" orbit ", "ORBIT", " cells ", "COLONY", "BURROW"]) {
+      assert.equal(
+        storeDiscovery.recommendable({ ...sharedGameAttrs, id: fixtureId, kind: "app", launch: "/try/player/?app=orbit" }),
+        false,
+        `recommendable must reject normalized fixture id '${fixtureId}'`,
+      );
+    }
+
+    const bypResults = storeDiscovery.becauseYouPlayed(
+      [...hostileStoreEntries, ...hostileIdEntries, legitPlayed, legitMatch],
+      [legitPlayed.id],
+      10,
+    );
+    assert.deepEqual(
+      bypResults.map((x) => x.id),
+      [legitMatch.id],
+      "becauseYouPlayed must exclude all non-app and malformed-id entries without throwing while keeping valid match",
+    );
+
+    const recResults = storeDiscovery.recommendations(
+      [...hostileStoreEntries, ...hostileIdEntries, legitPlayed, legitMatch],
+      [legitPlayed.id],
+      6,
+    );
+    assert.deepEqual(
+      recResults.items.map((x) => x.id),
+      [legitMatch.id],
+      "recommendations must exclude all non-app and malformed-id entries without throwing",
+    );
+
     assert.equal(
       storeDiscovery.dailyFeaturedChallenge(hostileStoreEntries, "2026-12-26"),
       null,
       "store dailyFeaturedChallenge must return null when only non-app items exist",
+    );
+    const superVariants = [
+      { ...sharedGameAttrs, id: " super ", kind: "app", launch: "/try/player/?app=super" },
+      { ...sharedGameAttrs, id: "SUPER", kind: "app", launch: "/try/player/?app=super" },
+    ];
+    for (const sv of superVariants) {
+      assert.equal(storeDiscovery.isSuperHosted(sv), false, `isSuperHosted must reject '${sv.id}'`);
+    }
+    assert.equal(
+      storeDiscovery.dailyFeaturedChallenge(superVariants, "2026-12-26"),
+      null,
+      "dailyFeaturedChallenge must reject whitespace/uppercase 'super' variants",
+    );
+    assert.equal(
+      storeDiscovery.dailyFeaturedChallenge([...superVariants, legitPlayed], "2026-12-26")?.id,
+      legitPlayed.id,
+      "dailyFeaturedChallenge must select legitimate app instead of ' super '/'SUPER'",
     );
 
     // 4. cabinetURL enforces same-origin /try/ containment while framing valid /try/system/<id>/ launches.
