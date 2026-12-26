@@ -222,7 +222,7 @@ proptest! {
 
         let empty = DomainLocks::new();
         let default_expr = lock_or_pass(&empty, verb);
-        prop_assert_eq!(default_expr, LockExpr::Const(true));
+        prop_assert_eq!(&default_expr, &LockExpr::Const(true));
         prop_assert!(evaluate(&default_expr, &facts, &NoLocks).admitted);
 
         let mut explicit_pass = DomainLocks::new();

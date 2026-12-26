@@ -211,7 +211,7 @@ proptest! {
         let target = validate_net_connect(&args).expect("valid net.connect");
         prop_assert_eq!(target.host, host.clone());
         prop_assert_eq!(target.port, port);
-        prop_assert_eq!(target.entry, format!("{host}:{port}"));
+        prop_assert_eq!(&target.entry, &format!("{host}:{port}"));
         prop_assert_eq!(target.protocol, if use_tcp { NetProtocol::Tcp } else { NetProtocol::Tls });
 
         // Bare host never admits a raw socket; explicit host:port does.
@@ -227,7 +227,7 @@ proptest! {
         let v6_bare = validate_net_connect(&serde_json::json!({ "host": "::1", "port": port })).expect("v6 bare");
         let v6_brack = validate_net_connect(&serde_json::json!({ "host": "[::1]", "port": port })).expect("v6 bracketed");
         prop_assert_eq!(&v6_bare, &v6_brack);
-        prop_assert_eq!(v6_bare.entry, format!("[::1]:{port}"));
+        prop_assert_eq!(&v6_bare.entry, &format!("[::1]:{port}"));
         prop_assert!(net_entry_admits(&format!("[::1]:{port}"), &v6_bare), "condition must hold");
     }
 
@@ -367,8 +367,8 @@ proptest! {
         };
         let checked = validate_host_header_bindings(&[valid_binding]).expect("valid binding");
         prop_assert_eq!(checked.len(), 1);
-        prop_assert_eq!(checked[0].entry, host.clone());
-        prop_assert_eq!(checked[0].header, "authorization");
+        prop_assert_eq!(&checked[0].entry, &host);
+        prop_assert_eq!(checked[0].header.as_str(), "authorization");
 
         // Matches target host default port; drops on redirect to other host or non-default port.
         prop_assert_eq!(bindings_for(&checked, &format!("https://{host}/v1")).len(), 1);
