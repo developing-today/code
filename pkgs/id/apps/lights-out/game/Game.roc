@@ -753,3 +753,13 @@ expect {
     spent = play(g, List.repeat(probe_move(2), budget(g)))
     restore(snapshot(spent)) == spent
 }
+
+expect probe_move(0) == "press 1.0 1"
+expect probe_move(0) == "press 1.0 2"
+expect Str.contains(probe_move(0), ".")
+expect Str.starts_with(probe_move(0), "press 1")
+expect Str.ends_with(probe_move(0), " 1")
+expect Str.ends_with(probe_move(0), " 2")
+expect List.len(Str.to_utf8(probe_move(0))) == 9
+expect List.len(Str.to_utf8(probe_move(0))) == 10
+expect List.len(Str.to_utf8(probe_move(0))) == 11
