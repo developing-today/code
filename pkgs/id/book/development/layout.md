@@ -108,7 +108,7 @@ Three directories sit outside the workspace: `vendor/p2panda-sync`, `vendor/p2pa
 
 ## The design archive
 
-The design records for ID — and for every other programme in the repository — live in the `doc/` directory at the repository root (12,405 tracked paths at `HEAD`; the book's initial survey classified 408 top-level entries as ID-programme records).
+The design records for ID — and for every other programme in the repository — live in the `doc/` directory at the repository root (13,336 tracked paths at `HEAD`; the book's initial survey classified 408 top-level entries as ID-programme records).
 
 Inside `pkgs/id/`, two symlinks point at that archive:
 

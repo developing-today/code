@@ -2,15 +2,15 @@
 
 - **Batch**: `21513-b703` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9826](https://www.rfc-editor.org/info/rfc9826/) -- *A YANG Data Model for the Path Computation Element Communication Protocol (PCEP)* (Proposed Standard, September 2025, IETF PCE WG; D. Dhody, Ed., V. Beeram, J. Hardwick, J. Tantsura; DOI `10.17487/RFC9826`)
+- **Primary Source**: [RFC 9826](https://www.rfc-editor.org/info/rfc9826/) -- _A YANG Data Model for the Path Computation Element Communication Protocol (PCEP)_ (Proposed Standard, September 2025, IETF PCE WG; D. Dhody, Ed., V. Beeram, J. Hardwick, J. Tantsura; DOI `10.17487/RFC9826`)
 
 ## 1. Modules, Namespaces, and Feature Gates (C931)
 
 RFC 9826 defines two NMDA-compliant (RFC 8342) YANG 1.1 modules for configuring and monitoring Path Computation Element Communication Protocol (PCEP, RFC 5440) speakers (PCC, PCE, or dual `pcc-and-pce`). Segment Routing over IPv6 (SRv6) is explicitly out of scope and deferred to a separate PCEP-SRv6 module.
 
-| Module | Revision | Namespace | Prefix | Scope |
-| --- | --- | --- | --- | --- |
-| `ietf-pcep` | `2025-09-12` | `urn:ietf:params:xml:ns:yang:ietf-pcep` | `pcep` | Entity, peers, sessions, LSP-DB, path-keys, notifications, `trigger-resync` RPC |
+| Module            | Revision     | Namespace                                     | Prefix       | Scope                                                                             |
+| ----------------- | ------------ | --------------------------------------------- | ------------ | --------------------------------------------------------------------------------- |
+| `ietf-pcep`       | `2025-09-12` | `urn:ietf:params:xml:ns:yang:ietf-pcep`       | `pcep`       | Entity, peers, sessions, LSP-DB, path-keys, notifications, `trigger-resync` RPC   |
 | `ietf-pcep-stats` | `2025-09-12` | `urn:ietf:params:xml:ns:yang:ietf-pcep-stats` | `pcep-stats` | Peer/session counters, `reset-statistics` action, `reset-pcep-statistics-all` RPC |
 
 ### Optional Feature Gates (`ietf-pcep`)

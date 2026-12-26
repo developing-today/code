@@ -197,13 +197,15 @@ Buttons: [2] [3] [move-north] [move-east] [move-south] [move-west] [wait] [hint]
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (with `web/build.sh` producing `web/bastion-turn-web.wasm`).
 
 ```bash
 roc test pkgs/id/apps/bastion-turn/game/main.roc
 roc check pkgs/id/apps/bastion-turn/program/main.roc
 roc check pkgs/id/apps/bastion-turn/web/main.roc
 roc check pkgs/id/apps/bastion-turn/stdio/main.roc
+bash pkgs/id/apps/bastion-turn/program/build.sh
 bash pkgs/id/apps/bastion-turn/web/build.sh
+bash pkgs/id/apps/bastion-turn/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app bastion-turn
 ```
