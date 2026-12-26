@@ -108,7 +108,7 @@ proptest! {
         prop_assert_eq!(gate.admitted_digest(&event_id), Some(&env.payload_digest));
 
         let replay = gate.admit(path_second, &env, issued_at);
-        prop_assert_eq!(replay, Err(RejectReason::Replay));
+        prop_assert_eq!(&replay, &Err(RejectReason::Replay));
         if let Err(err) = replay {
             prop_assert!(err.is_replay());
             prop_assert!(!err.is_freshness_error());
@@ -185,7 +185,7 @@ proptest! {
         let future_ts = now.saturating_add(max_future_skew).saturating_add(1);
         let future_env = sign_envelope(&sk, "peer-one", "sync:write", &payload, event_id, future_ts);
         let future_res = gate.admit(path, &future_env, now);
-        prop_assert_eq!(future_res, Err(RejectReason::FutureSkew));
+        prop_assert_eq!(&future_res, &Err(RejectReason::FutureSkew));
         if let Err(err) = future_res {
             prop_assert!(err.is_freshness_error());
             prop_assert!(!err.is_replay());
@@ -194,7 +194,7 @@ proptest! {
         let stale_ts = now.saturating_sub(max_age).saturating_sub(1);
         let stale_env = sign_envelope(&sk, "peer-one", "sync:write", &payload, event_id, stale_ts);
         let stale_res = gate.admit(path, &stale_env, now);
-        prop_assert_eq!(stale_res, Err(RejectReason::Stale));
+        prop_assert_eq!(&stale_res, &Err(RejectReason::Stale));
         if let Err(err) = stale_res {
             prop_assert!(err.is_freshness_error());
             prop_assert!(!err.is_replay());
