@@ -93,7 +93,7 @@ proptest! {
             let expected_id = format!("q-{}", idx + 1);
             prop_assert_eq!(q.id.as_str(), expected_id.as_str());
             prop_assert_eq!(
-                q,
+                q.clone(),
                 QotdQuote {
                     id: expected_id,
                     author,
@@ -128,7 +128,7 @@ proptest! {
 
         let snap = store.load_or_seed(empty_seed([0u8; 32])).unwrap();
         prop_assert_eq!(snap.qotd_quotes, expected_quotes);
-        prop_assert_eq!(snap.stream_entries, expected_entries);
+        prop_assert_eq!(snap.stream_entries, expected_entries.clone());
         prop_assert_eq!(snap.next_stream_id, expected_entries.len() as u64 + 1);
         prop_assert_eq!(snap.journal_seq, expected_seq);
     }
@@ -159,7 +159,8 @@ proptest! {
         prop_assert_eq!(rec_b.content.as_str(), content_b.as_str());
 
         let digest_2 = *blake3::hash(content_2.as_bytes()).as_bytes();
-        prop_assert_eq!(hex_2.as_str(), hex::encode(digest_2).as_str());
+        let digest_2_hex = hex::encode(digest_2);
+        prop_assert_eq!(hex_2.as_str(), digest_2_hex.as_str());
         prop_assert_eq!(
             store.get_verified_blob(&digest_2).unwrap(),
             Some(content_2.as_bytes().to_vec())

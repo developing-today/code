@@ -195,7 +195,7 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -207,7 +207,7 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!dec_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+                prop_assert_eq!(err.clone(), NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -254,7 +254,7 @@ proptest! {
             Err(err) => err,
         };
         prop_assert_eq!(
-            kind_err,
+            kind_err.clone(),
             NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER }
         );
         prop_assert_eq!(kind_err.code(), "kind_not_allowed");
