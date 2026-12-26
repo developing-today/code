@@ -835,4 +835,4 @@ expect {
 
 # A legacy version-1 snapshot (written before hints existed) restores to
 # exactly the state its moves produce.
-expect restore("{\"version\":1,\"seed\":2,\"size_pref\":5,\"history\":[\"set 1 2 4\"],\"cells\":[\".4...\",\".....\",\".....\",\".....\",\".....\"],\"won\":false}") == update(deal(2, 5), 0, "set 1 2 4")
+expect restore("{\"version\":1,\"seed\":0,\"size_pref\":5,\"history\":[\"set 1 2 4\"],\"cells\":[\".4...\",\".....\",\".....\",\".....\",\".....\"],\"won\":false}") == update(deal(0, 5), 0, "set 1 2 4")
