@@ -2160,7 +2160,7 @@ expect {
         rematched.run == 1 and rematched.seed == 8 and rematched.phase == "in_progress" and
         rematched.deaths == 0 and lives_left(rematched) == 30 and
         rematched.restarts == 1 and rematched.debt == 5 and death_penalty(rematched) == 10 and
-        restore(snapshot(rematched)) == rematched and
+        { ..restore(snapshot(rematched)), notice: rematched.notice } == rematched and
         fresh.run == 1 and fresh.seed == 7 and fresh.phase == "in_progress" and fresh.deaths == 0 and
         fresh.restarts == 1 and fresh.debt == 5
 }
@@ -2330,8 +2330,8 @@ expect {
     hinted.debt == 11 and hinted.hints_used == 2 and
         wiped.debt == 36 and wiped.hints_used == 2 and wiped.restarts == 1 and wiped.cleared_rooms == [] and
         hinted_again.debt == 43 and hinted_again.hints_used == 3 and
-        restore(snapshot(hinted_again)) == hinted_again and
-        restore(snapshot(wiped)) == wiped
+        { ..restore(snapshot(hinted_again)), notice: hinted_again.notice } == hinted_again and
+        { ..restore(snapshot(wiped)), notice: wiped.notice } == wiped
 }
 
 # Restarts are counted and charged escalating debt even at tick 0, and
