@@ -310,10 +310,10 @@ unreachable.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #17373, #17379):
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (**Surface 4** and **Surface 7**, #17373, #17379):
 
-- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `17 */6 * * *` (every 6 hours at minute 17 UTC) invokes `scheduled` -> `runScheduledCycle` in `src/index.ts`. Neither `wrangler.toml` nor `cloudflare.config.ts` binds `RETAINED` yet (so `scheduled` is a no-op until provisioned), and `cloudflare.config.ts` does not yet declare the cron trigger or the `WATERMARK` Durable Object binding (`WatermarkCoordinator`, `wrangler.toml` migration `v2`).
+- **Worker cron trigger ([`wrangler.toml`](wrangler.toml) `[triggers]`):** `17 */6 * * *` (every 6 hours at minute 17 UTC) invokes `scheduled` -> `runScheduledCycle` in [`src/index.ts`](src/index.ts). Neither [`wrangler.toml`](wrangler.toml) nor [`cloudflare.config.ts`](cloudflare.config.ts) binds `RETAINED` yet (so `scheduled` is a no-op until provisioned), and [`cloudflare.config.ts`](cloudflare.config.ts) does not yet declare the cron trigger or the `WATERMARK` Durable Object binding (`WatermarkCoordinator`, [`wrangler.toml`](wrangler.toml) migration `v2`).
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
-  - `.github/workflows/atlas-search-worker-tests.yml` — runs `npm ci` and `npm test` (vitest) in `pkgs/atlas-search/worker`.
-  - `.github/workflows/atlas-search-pr.yml` — runs the Rust test suites (`atlas-search`, `atlas-core`, `atlas-proto`, `atlas-embed`) plus the GitHub-comments checkpoint and gate-A Python checks.
-- **Push-triggered CI (not scheduled):** `.github/workflows/atlas-search-worker-deploy.yml` (main pushes touching `pkgs/atlas-search/worker/**` and release scripts) and `.github/workflows/atlas-search-python-tests.yml` (main pushes touching `pkgs/atlas-search/**`).
+  - [`.github/workflows/atlas-search-worker-tests.yml`](../../../.github/workflows/atlas-search-worker-tests.yml) (`15 min` timeout) — runs `npm ci` and `npm test` (vitest) in `pkgs/atlas-search/worker`.
+  - [`.github/workflows/atlas-search-pr.yml`](../../../.github/workflows/atlas-search-pr.yml) — runs the Rust test suites (`atlas-search`, `atlas-core`, `atlas-proto`, `atlas-embed`) plus the GitHub-comments checkpoint and gate-A Python checks.
+- **Push-triggered CI (not scheduled):** [`.github/workflows/atlas-search-worker-deploy.yml`](../../../.github/workflows/atlas-search-worker-deploy.yml) (main pushes touching `pkgs/atlas-search/worker/**` and release scripts) and [`.github/workflows/atlas-search-python-tests.yml`](../../../.github/workflows/atlas-search-python-tests.yml) (main pushes touching `pkgs/atlas-search/**`).

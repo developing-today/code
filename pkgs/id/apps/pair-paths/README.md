@@ -70,3 +70,13 @@ bash apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
 bash apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
 node apps/pair-paths/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI contracts documented in
+[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/pair-paths-web.wasm`), and `stdio/main.roc` wires `Game.stdio_program` for `roc-stdio`.
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_model| "{}"` (lines 907–908), requesting no host capabilities and matching the pure manifest declaration.

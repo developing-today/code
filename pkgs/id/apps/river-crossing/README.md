@@ -28,11 +28,11 @@ Each crossing's clock shrinks as bays fill: 40 beats, then 35, then 30, so every
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "river-crossing"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, web route `/river-crossing`):
+Declared in `app.toml` (`id = "river-crossing"`, `name = "River Crossing"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/river-crossing`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/river-crossing-web.wasm`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`
-- **Capabilities & checks:** `game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `{"v":1,"subscribe":[],"requests":[]}` otherwise) and defines 63 `expect` checks
+- **Capabilities & checks:** `game/Game.roc:382` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `{"v":1,"subscribe":[],"requests":[]}` otherwise) and defines 63 `expect` checks
 
 ## Build and test
 
