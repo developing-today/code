@@ -340,7 +340,9 @@ function step(app, ref, cmd, label) {
   app.update(1, cmd);
   const next = apply(ref, cmd);
   if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
-  return next || ref;
+  // A rejected command now explains itself; the reference keeps that
+  // message and nothing else from the app.
+  return next || { ...ref, message: app.records().message };
 }
 
 const NOISE = ["", "fly", "pickup ZZ", "meld /", "discard", "as p5", "draw draw", "next", "meld 2C", "as spectator", "as turn", "as p1", "as p3"];
