@@ -610,21 +610,45 @@ function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
   return localHits.map(hit => hit.listing).filter(Boolean);
 }
 
+function cancelSemanticSearch(surfaceKey) {
+  const keys = surfaceKey ? [surfaceKey] : Object.keys(semanticSurfaceState);
+  for (const key of keys) {
+    const state = semanticSurfaceState[key];
+    if (!state) continue;
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (state.controller) {
+      try { state.controller.abort(); } catch {}
+      state.controller = null;
+    }
+    state.query = "";
+    state.results = null;
+  }
+}
+
+function canSearchAtlas() {
+  return Boolean(data?.actor && !data.actor.guest && !hasOverride(new URL(location.href).searchParams));
+}
+
+function clearIncompatibleAppFilters(item) {
+  if (activeGenre && !matchesGenreFilter(item, activeGenre)) {
+    activeGenre = "";
+    if ($("#directory-genre")) $("#directory-genre").value = "";
+    syncGenreUrl("");
+  }
+  if (activeMood && !matchesMood(item, activeMood)) {
+    activeMood = "";
+  }
+}
+
 function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
   const state = semanticSurfaceState[surfaceKey];
   if (!state) return;
-  if (state.timer !== null) {
-    clearTimeout(state.timer);
-    state.timer = null;
-  }
-  if (state.controller) {
-    try { state.controller.abort(); } catch {}
-    state.controller = null;
-  }
+  cancelSemanticSearch(surfaceKey);
   const trimmed = String(rawQuery ?? "").trim();
   if (!trimmed || trimmed.length < 2 || isIdShortcut(trimmed) || hasOverride(new URL(location.href).searchParams)) {
-    state.query = "";
-    state.results = null;
     return;
   }
   const normKey = trimmed.normalize("NFC").toLowerCase();
@@ -641,9 +665,10 @@ function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
         signal: controller?.signal,
         headers: { accept: "application/json" },
       });
+      if (state.controller !== controller || state.query !== normKey) return;
       if (!res.ok) return;
       const body = await res.json();
-      if (state.query !== normKey) return;
+      if (state.controller !== controller || state.query !== normKey) return;
       if (Array.isArray(body?.results) && body.results.length > 0) {
         state.results = body.results;
         onReady?.();
@@ -701,6 +726,7 @@ function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
 
 function applyComboboxFilter(filter, inDirectory) {
   if (!filter?.kind || !filter?.value) return;
+  cancelSemanticSearch(inDirectory ? "directory" : "header");
   if (filter.kind === "genre") {
     activeGenre = parseGenreParam("?genre=" + encodeURIComponent(filter.value));
     if ($("#directory-genre")) $("#directory-genre").value = activeGenre;
@@ -745,8 +771,18 @@ function applyComboboxFilter(filter, inDirectory) {
     return;
   }
   // Tag or topic: integrate cleanly with M1 filter controls if present, otherwise filter via search box.
-  const domChip =
-    document.querySelector(`button[data-${filter.kind}="${CSS?.escape ? CSS.escape(filter.value) : filter.value}"]`);
+  let domChip = null;
+  if (/^[a-z]+$/.test(filter.kind)) {
+    const escaped =
+      typeof globalThis.CSS?.escape === "function"
+        ? globalThis.CSS.escape(filter.value)
+        : String(filter.value).replace(/["\\]/g, "\\$&");
+    try {
+      domChip = document.querySelector(`button[data-${filter.kind}="${escaped}"]`);
+    } catch {
+      domChip = null;
+    }
+  }
   if (domChip) {
     if (inDirectory) $("#directory-search").value = "";
     else $("#search").value = "";
@@ -764,8 +800,15 @@ function applyComboboxFilter(filter, inDirectory) {
 
 function openAtlasResult(item) {
   const raw = typeof item?.url === "string" ? item.url.trim() : "";
-  if (!raw) return;
-  if (raw.startsWith("/") && !raw.startsWith("//")) {
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return;
+  if (raw.startsWith("/")) {
+    if (raw.startsWith("//") || raw.includes("\\")) return;
+    try {
+      const resolved = new URL(raw, "https://same-origin.invalid");
+      if (resolved.origin !== "https://same-origin.invalid") return;
+    } catch {
+      return;
+    }
     location.assign(raw);
     return;
   }
@@ -1487,6 +1530,7 @@ if ($("#directory-random")) {
   };
 }
 $("#directory-reset").onclick = ()=>{
+  cancelSemanticSearch("directory");
   directoryCombobox?.close();
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
@@ -1497,6 +1541,7 @@ $("#directory-reset").onclick = ()=>{
   $("#directory-search").focus();
 };
 directory.onclose = ()=>{
+  cancelSemanticSearch("directory");
   directoryCombobox?.close();
   clearTimeout(addressTimer);
   directoryAddress();
@@ -1518,9 +1563,12 @@ directoryCombobox = createSearchCombobox({
     });
   },
   onSelectApp: (item) => {
+    cancelSemanticSearch("directory");
+    cancelSemanticSearch("header");
     directory.close();
     publisher = "";
     tab = "all";
+    clearIncompatibleAppFilters(item);
     $("#search").value = $("#platform").value = "";
     browse(item.id);
     $("#detail").scrollIntoView({ block: "start" });
@@ -1531,7 +1579,7 @@ directoryCombobox = createSearchCombobox({
     directory.close();
     openIdShortcut?.(raw);
   },
-  isSignedIn: () => Boolean(data?.actor && !data.actor.guest),
+  isSignedIn: canSearchAtlas,
   fetchAtlas: fetchAtlasSuggestions,
   atlasDebounceMs: ATLAS_DEBOUNCE_MS,
 });
@@ -2961,8 +3009,10 @@ async function start() {
     },
     onSelectApp: (item) => {
       if (!entries().includes(item)) return;
+      cancelSemanticSearch("header");
       tab = "all";
       publisher = "";
+      clearIncompatibleAppFilters(item);
       $("#search").value = $("#platform").value = "";
       browse(item.id);
       ($("#launch") ?? $("#title"))?.focus?.({ preventScroll: true });
@@ -2979,7 +3029,7 @@ async function start() {
         (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
       }
     },
-    isSignedIn: () => Boolean(data?.actor && !data.actor.guest),
+    isSignedIn: canSearchAtlas,
     fetchAtlas: fetchAtlasSuggestions,
     atlasDebounceMs: ATLAS_DEBOUNCE_MS,
   });

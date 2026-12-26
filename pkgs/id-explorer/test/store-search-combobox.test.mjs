@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { buildIndex, createSearchCombobox, suggest } from "../store/search.mjs";
+import { buildIndex, createSearchCombobox, isSafeResultUrl, suggest } from "../store/search.mjs";
 
 const PKG_DIR = resolve(import.meta.dirname, "..");
 const STORE_DIR = resolve(PKG_DIR, "store");
@@ -345,3 +345,360 @@ test("oracle: Atlas dropdown section stays hidden when signed out and loads lazi
 
   combo.destroy();
 });
+
+test("oracle: backslash/control-char Atlas URLs, prototype filter kinds, null listings, close() Atlas abort, and touch pointerdown dedup are handled safely", async () => {
+  // 1. isSafeResultUrl rejects backslash protocol-relative bypass and control characters
+  assert.equal(isSafeResultUrl("/\\evil.com/phish"), false);
+  assert.equal(isSafeResultUrl("/try/store\\evil"), false);
+  assert.equal(isSafeResultUrl("//evil.com/phish"), false);
+  assert.equal(isSafeResultUrl("/try/store\n/evil"), false);
+  assert.equal(isSafeResultUrl("https://example.com/\x00bad"), false);
+  assert.equal(isSafeResultUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeResultUrl("/try/store/?id=obsidian"), true);
+  assert.equal(isSafeResultUrl("https://example.com/docs"), true);
+
+  // 2. Prototype key filter.kind='toString' never leaks Object.prototype.toString
+  const doc = createMockDom();
+  const input = doc.createElement("input");
+  input.id = "search";
+  const listbox = doc.createElement("div");
+  listbox.id = "search-listbox";
+  const status = doc.createElement("span");
+
+  const comboProto = createSearchCombobox({
+    input,
+    listbox,
+    status,
+    idPrefix: "proto-opt",
+    getSuggestions: () => ({
+      apps: [],
+      filters: [{ kind: "toString", value: "x", label: "X", count: 1 }],
+    }),
+  });
+  input.value = "x";
+  input.dispatch("input");
+  const filterText = collectText(listbox);
+  assert.ok(filterText.includes("toString: X"));
+  assert.equal(filterText.includes("native code"), false);
+  assert.equal(filterText.includes("function"), false);
+  comboProto.destroy();
+
+  // 3. Apps with null listing do NOT open dropdown or render an empty Apps group
+  const comboNull = createSearchCombobox({
+    input,
+    listbox,
+    status,
+    idPrefix: "null-opt",
+    getSuggestions: () => ({
+      apps: [{ id: "ghost", score: 0.5, listing: null }],
+      filters: [],
+    }),
+  });
+  input.value = "ghost";
+  input.dispatch("input");
+  assert.equal(comboNull.isOpen(), false);
+  assert.equal(listbox.hidden, true);
+  assert.equal(findAllByRole(listbox, "group").length, 0);
+  comboNull.destroy();
+
+  // 4. Touch selection via pointerdown followed by synthetic mousedown activates ONCE
+  const activated = [];
+  const comboTouch = createSearchCombobox({
+    input,
+    listbox,
+    status,
+    idPrefix: "touch-opt",
+    getSuggestions: () => ({
+      apps: [{ id: "irc", score: 1, listing: CATALOG[0] }],
+      filters: [],
+    }),
+    onSelectApp: (item) => activated.push(item.id),
+  });
+  input.value = "chat";
+  input.dispatch("input");
+  const opt = findAllByRole(listbox, "option")[0];
+  listbox.dispatch("pointerdown", { target: opt });
+  listbox.dispatch("mousedown", { target: opt });
+  assert.deepEqual(activated, ["irc"], "pointerdown + mousedown must not double-activate");
+  comboTouch.destroy();
+
+  // 5. close() cancels pending Atlas debounce/fetch immediately
+  let atlasFetched = 0;
+  let aborted = false;
+  const comboAbort = createSearchCombobox({
+    input,
+    listbox,
+    status,
+    idPrefix: "abort-opt",
+    getSuggestions: () => ({ apps: [{ id: "irc", score: 1, listing: CATALOG[0] }], filters: [] }),
+    isSignedIn: () => true,
+    atlasDebounceMs: 25,
+    fetchAtlas: async (_q, signal) => {
+      atlasFetched++;
+      signal?.addEventListener?.("abort", () => { aborted = true; });
+      await new Promise((r) => setTimeout(r, 80));
+      return { results: [{ title: "Late", url: "/try/store/?id=irc" }] };
+    },
+  });
+  input.value = "chat";
+  input.dispatch("input");
+  comboAbort.close();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(atlasFetched, 0, "close() must cancel pending Atlas debounce timer");
+
+  // Also test aborting an in-flight Atlas request via close()
+  input.value = "chat";
+  input.dispatch("input");
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(atlasFetched, 1);
+  comboAbort.close();
+  assert.equal(aborted, true, "close() must abort in-flight Atlas request");
+  comboAbort.destroy();
+});
+
+test("oracle: store/store.mjs onSelectApp resets incompatible activeGenre/activeMood, guards CSS.escape & openAtlasResult, and CSS + store-browser.mjs prevent overlay regressions", () => {
+  const storeJs = readFileSync(resolve(STORE_DIR, "store.mjs"), "utf8");
+  const storeCss = readFileSync(resolve(STORE_DIR, "store.css"), "utf8");
+  const browserTest = readFileSync(resolve(PKG_DIR, "test/store-browser.mjs"), "utf8");
+
+  // 1. Both headerCombobox and directoryCombobox onSelectApp clear incompatible activeGenre/activeMood & cancel pending semantic fetches
+  assert.ok(storeJs.includes("function clearIncompatibleAppFilters("), "missing clearIncompatibleAppFilters helper");
+  assert.ok(storeJs.includes("if (activeGenre && !matchesGenreFilter(item, activeGenre))"), "must clear incompatible activeGenre");
+  assert.ok(storeJs.includes("if (activeMood && !matchesMood(item, activeMood))"), "must clear incompatible activeMood");
+  const onSelectCount = (storeJs.match(/clearIncompatibleAppFilters\(item\);/g) || []).length;
+  assert.equal(onSelectCount, 2, "both headerCombobox and directoryCombobox onSelectApp must call clearIncompatibleAppFilters");
+  assert.ok(storeJs.includes("cancelSemanticSearch("), "store.mjs must cancel pending semantic searches");
+  assert.ok(
+    storeJs.includes("if (state.controller !== controller || state.query !== normKey) return;"),
+    "scheduleSemanticSearch must verify active controller before applying response",
+  );
+
+  // 2. No bare CSS?.escape reference; uses globalThis.CSS?.escape + /^[a-z]+$/ validation + try/catch
+  assert.equal(/(?<![.\w])CSS\?\./.test(storeJs), false, "bare CSS?.escape throws ReferenceError when CSS is undefined");
+  assert.ok(storeJs.includes("globalThis.CSS?.escape"), "applyComboboxFilter must use globalThis.CSS?.escape");
+  assert.ok(storeJs.includes("/^[a-z]+$/.test(filter.kind)"), "applyComboboxFilter must validate filter.kind");
+
+  // 3. openAtlasResult rejects backslashes, control chars, and verifies same-origin resolution
+  const openAtlasStart = storeJs.indexOf("function openAtlasResult(");
+  const openAtlasBody = storeJs.slice(openAtlasStart, openAtlasStart + 650);
+  assert.ok(openAtlasBody.includes('raw.includes("\\\\")'), "openAtlasResult must reject backslashes");
+  assert.ok(openAtlasBody.includes("https://same-origin.invalid"), "openAtlasResult must verify same-origin URL resolution");
+
+  // 4. Non-overlapping CSS layout for #directory-search-listbox and narrow viewports (<=1120px)
+  assert.match(
+    storeCss,
+    /#directory-search-listbox\s*\{[^}]*position:\s*static;/,
+    "#directory-search-listbox must render in-flow (position: static) so it never covers .directory-filters or #directory-list",
+  );
+  assert.match(
+    storeCss,
+    /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.tools\s+\.search-listbox\s*\{[^}]*position:\s*static;/,
+    "narrow-viewport .tools .search-listbox must render in-flow (position: static) so it never covers #cards",
+  );
+
+  // 5. test/store-browser.mjs routes /try/store/api/semantic and /try/store/api/atlas cleanly
+  assert.ok(
+    browserTest.includes('url.pathname === "/try/store/api/semantic"'),
+    "test/store-browser.mjs must route /try/store/api/semantic",
+  );
+  assert.ok(
+    browserTest.includes('url.pathname === "/try/store/api/atlas"'),
+    "test/store-browser.mjs must route /try/store/api/atlas",
+  );
+});
+
+test("oracle: behavioral runtime check of Atlas fallback URL guard, in-flow click stability, and extracted store.mjs search helpers", async () => {
+  // 1. createSearchCombobox fallback Atlas navigation blocks /\evil.com/phish and allows /try/store/?id=obsidian
+  const doc = createMockDom();
+  const input = doc.createElement("input");
+  input.id = "search";
+  const listbox = doc.createElement("div");
+  listbox.id = "search-listbox";
+  const assignedUrls = [];
+  const origLocation = globalThis.location;
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { assign(u) { assignedUrls.push(u); } },
+  });
+  try {
+    const combo = createSearchCombobox({
+      input,
+      listbox,
+      idPrefix: "nav-opt",
+      getSuggestions: () => ({ apps: [], filters: [] }),
+      isSignedIn: () => true,
+      atlasDebounceMs: 10,
+      fetchAtlas: async () => ({
+        results: [
+          { title: "Evil Redirect", snippet: "bad", url: "/\\evil.com/phish" },
+          { title: "Safe Doc", snippet: "ok", url: "/try/store/?id=obsidian" },
+        ],
+      }),
+    });
+    input.value = "phish";
+    input.dispatch("input");
+    await new Promise((r) => setTimeout(r, 30));
+    const opts = findAllByRole(listbox, "option");
+    assert.equal(opts.length, 2);
+    listbox.dispatch("pointerdown", { target: opts[0] });
+    assert.deepEqual(assignedUrls, [], "backslash protocol-relative URL must NEVER reach location.assign");
+
+    // Re-open and select safe option
+    input.value = "phish";
+    input.dispatch("input");
+    await new Promise((r) => setTimeout(r, 30));
+    const opts2 = findAllByRole(listbox, "option");
+    listbox.dispatch("pointerdown", { target: opts2[1] });
+    assert.deepEqual(assignedUrls, ["/try/store/?id=obsidian"]);
+    combo.destroy();
+  } finally {
+    if (origLocation === undefined) delete globalThis.location;
+    else Object.defineProperty(globalThis, "location", { configurable: true, value: origLocation });
+  }
+
+  // 2. In-flow listbox (position: static) stays open across outside pointerdown + blur until after pointerup
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ position: "static" });
+  try {
+    const docFlow = createMockDom();
+    const docUpListeners = [];
+    const origAdd = docFlow.addEventListener.bind(docFlow);
+    docFlow.addEventListener = (type, fn) => {
+      if (type === "pointerup") docUpListeners.push(fn);
+      origAdd(type, fn);
+    };
+    const inFlowInput = docFlow.createElement("input");
+    inFlowInput.id = "directory-search";
+    const inFlowListbox = docFlow.createElement("div");
+    inFlowListbox.id = "directory-search-listbox";
+    const comboFlow = createSearchCombobox({
+      input: inFlowInput,
+      listbox: inFlowListbox,
+      idPrefix: "flow-opt",
+      getSuggestions: () => ({ apps: [{ id: "irc", score: 1, listing: CATALOG[0] }], filters: [] }),
+    });
+    inFlowInput.value = "chat";
+    inFlowInput.dispatch("input");
+    assert.equal(comboFlow.isOpen(), true);
+
+    // Outside pointerdown + blur must NOT collapse in-flow listbox before pointerup/click
+    docFlow.dispatchPointerdown(docFlow.createElement("button"));
+    inFlowInput.dispatch("blur");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(comboFlow.isOpen(), true, "in-flow listbox must stay open until pointerup so click target does not shift");
+
+    // After pointerup, listbox closes on next tick
+    for (const fn of [...docUpListeners]) fn();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(comboFlow.isOpen(), false, "in-flow listbox must close after pointerup");
+    comboFlow.destroy();
+  } finally {
+    if (origGetComputedStyle === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = origGetComputedStyle;
+  }
+
+  // 3. Execute real extracted helpers from store/store.mjs (clearIncompatibleAppFilters, applyComboboxFilter, openAtlasResult)
+  const storeJs = readFileSync(resolve(STORE_DIR, "store.mjs"), "utf8");
+  const start = storeJs.indexOf("// BEGIN_SEARCH_HELPERS");
+  const end = storeJs.indexOf("// END_SEARCH_HELPERS", start);
+  assert.ok(start >= 0 && end > start);
+  const helpersSrc = storeJs.slice(start, end);
+
+  const syncedGenres = [];
+  const clickedChips = [];
+  const assigned = [];
+  const opened = [];
+  let browseCalls = 0;
+  const mockDirGenre = { value: "racing" };
+  const mockSearchInput = { value: "chat" };
+  const mockDirSearchInput = { value: "" };
+
+  const harness = new Function(
+    "deps",
+    `
+    let { activeGenre, activeMood } = deps;
+    const {
+      $, document, location, window, matchesGenreFilter, matchesMood,
+      syncGenreUrl, parseGenreParam, browse, renderDirectory, openDirectory,
+      categorySlug, hasOverride, isIdShortcut, data,
+    } = deps;
+    ${helpersSrc}
+    return {
+      getState: () => ({ activeGenre, activeMood }),
+      setState: (g, m) => { activeGenre = g; activeMood = m; },
+      clearIncompatibleAppFilters,
+      applyComboboxFilter,
+      openAtlasResult,
+    };
+    `,
+  )({
+    activeGenre: "racing",
+    activeMood: "quick",
+    $: (sel) => {
+      if (sel === "#directory-genre") return mockDirGenre;
+      if (sel === "#search") return mockSearchInput;
+      if (sel === "#directory-search") return mockDirSearchInput;
+      return null;
+    },
+    document: {
+      querySelector(sel) {
+        if (sel.includes('data-tag="co\\"op\\\\1"')) {
+          return { click() { clickedChips.push(sel); } };
+        }
+        return null;
+      },
+    },
+    location: { href: "https://launchpad.test/try/store/", assign(u) { assigned.push(u); } },
+    window: { open(u) { opened.push(u); } },
+    matchesGenreFilter: (item, g) => (item.genres || []).includes(g),
+    matchesMood: (item, m) => (item.moods || []).includes(m),
+    syncGenreUrl: (g) => syncedGenres.push(g),
+    parseGenreParam: (qs) => new URLSearchParams(qs).get("genre") || "",
+    browse: () => { browseCalls++; },
+    renderDirectory: () => {},
+    openDirectory: () => {},
+    categorySlug: (s) => s.toLowerCase(),
+    hasOverride: () => false,
+    isIdShortcut: () => false,
+    data: { listings: CATALOG, actor: { id: "u-1", guest: false } },
+  });
+
+  // Selecting an app incompatible with activeGenre="racing" & activeMood="quick" clears both
+  harness.clearIncompatibleAppFilters({ id: "irc", genres: ["social"], moods: ["cozy"] });
+  assert.deepEqual(harness.getState(), { activeGenre: "", activeMood: "" });
+  assert.equal(mockDirGenre.value, "");
+  assert.deepEqual(syncedGenres, [""]);
+
+  // Selecting an app compatible with activeGenre & activeMood preserves both
+  harness.setState("social", "cozy");
+  mockDirGenre.value = "social";
+  harness.clearIncompatibleAppFilters({ id: "irc", genres: ["social"], moods: ["cozy"] });
+  assert.deepEqual(harness.getState(), { activeGenre: "social", activeMood: "cozy" });
+
+  // applyComboboxFilter handles undefined globalThis.CSS without ReferenceError and escapes quotes/backslashes
+  const origCSS = globalThis.CSS;
+  delete globalThis.CSS;
+  try {
+    harness.applyComboboxFilter({ kind: "tag", value: 'co"op\\1' }, false);
+    assert.equal(clickedChips.length, 1);
+    // Invalid filter.kind falls back safely to search box without throwing
+    harness.applyComboboxFilter({ kind: "bad[kind]", value: "retro" }, false);
+    assert.equal(mockSearchInput.value, "retro");
+    assert.ok(browseCalls >= 1);
+  } finally {
+    if (origCSS !== undefined) globalThis.CSS = origCSS;
+  }
+
+  // openAtlasResult blocks /\evil.com/phish, //evil.com, control chars, javascript:; allows /try/store/?id=irc & https://
+  for (const bad of ["/\\evil.com/phish", "/foo\\bar", "//evil.com/phish", "/try/store\n/bad", "javascript:alert(1)"]) {
+    harness.openAtlasResult({ url: bad });
+  }
+  assert.deepEqual(assigned, []);
+  assert.deepEqual(opened, []);
+  harness.openAtlasResult({ url: "/try/store/?id=irc" });
+  harness.openAtlasResult({ url: "https://example.com/note" });
+  assert.deepEqual(assigned, ["/try/store/?id=irc"]);
+  assert.deepEqual(opened, ["https://example.com/note"]);
+});
+
+

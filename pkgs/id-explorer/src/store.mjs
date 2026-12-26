@@ -1243,9 +1243,9 @@ function filterPublicListings(items) {
       typeof item === "object" &&
       typeof item.id === "string" &&
       item.id.length > 0 &&
-      item.hidden !== true &&
-      item.private !== true &&
-      item.visibility !== "private",
+      !item.hidden &&
+      !item.private &&
+      String(item.visibility ?? "").toLowerCase() !== "private",
   );
 }
 
@@ -1273,7 +1273,16 @@ function sanitizeAtlasUrl(raw) {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return "";
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) return "";
+    try {
+      const resolved = new URL(trimmed, "https://same-origin.invalid");
+      if (resolved.origin !== "https://same-origin.invalid") return "";
+      return trimmed;
+    } catch {
+      return "";
+    }
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
@@ -1302,10 +1311,13 @@ export async function semanticSearchResponse(request, env, options = {}) {
 
   const reqUrl = new URL(request.url);
   const query = String(reqUrl.searchParams.get("q") ?? "").trim().slice(0, 512);
-  const rawLimit = reqUrl.searchParams.get("limit") ?? reqUrl.searchParams.get("k");
+  const rawLimit = reqUrl.searchParams.get("limit") || reqUrl.searchParams.get("k");
   const limit = clampInt(rawLimit, SEMANTIC_DEFAULT_LIMIT, 1, SEMANTIC_MAX_LIMIT);
 
   if (!query) {
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+    }
     return Response.json({ results: [] }, { status: 200, headers: publicHeaders });
   }
 
@@ -1317,6 +1329,9 @@ export async function semanticSearchResponse(request, env, options = {}) {
   const cache = options.vectorCache instanceof Map ? options.vectorCache : semanticVectorCache;
   const publicListings = filterPublicListings(options.listings ?? seeds);
   if (publicListings.length === 0) {
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+    }
     return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
   }
 
@@ -1447,8 +1462,12 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   const reqUrl = new URL(request.url);
   if (request.method === "POST") {
     const originHeader = request.headers.get("origin");
-    if (originHeader !== null && originHeader !== reqUrl.origin) {
-      return Response.json({ results: [], error: "Expected same-origin request" }, { status: 403, headers: privateHeaders });
+    const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (originHeader !== reqUrl.origin || contentType !== "application/json") {
+      return Response.json(
+        { results: [], error: "Expected same-origin JSON" },
+        { status: 403, headers: privateHeaders },
+      );
     }
   }
 
@@ -1475,8 +1494,8 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   let query = "";
   let perSource = 5;
   if (request.method === "GET") {
-    query = String(reqUrl.searchParams.get("q") ?? reqUrl.searchParams.get("query") ?? "").trim().slice(0, 256);
-    perSource = clampInt(reqUrl.searchParams.get("limit") ?? reqUrl.searchParams.get("perSource"), 5, 1, 10);
+    query = String(reqUrl.searchParams.get("q") || reqUrl.searchParams.get("query") || "").trim().slice(0, 256);
+    perSource = clampInt(reqUrl.searchParams.get("limit") || reqUrl.searchParams.get("perSource"), 5, 1, 10);
   } else {
     let rawBody = "";
     try {

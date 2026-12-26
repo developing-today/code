@@ -342,3 +342,158 @@ test("oracle: src/public.ts wires /try/store/api/semantic and /try/store/api/atl
   assert.ok(pubSrc.includes("semanticSearchResponse("), "src/public.ts must invoke semanticSearchResponse");
   assert.ok(pubSrc.includes("atlasSearchResponse("), "src/public.ts must invoke atlasSearchResponse");
 });
+
+test("oracle: HEAD /try/store/api/semantic returns null body on empty q and empty listings, honors k when limit is empty, and blocks numeric/uppercase private flags", async () => {
+  const ai = makeMockAI();
+
+  // HEAD with empty q -> 200 with empty body
+  const headEmptyQ = await semanticSearchResponse(
+    new Request("https://launchpad.test/try/store/api/semantic?q=", { method: "HEAD" }),
+    { AI: ai },
+    { listings: TEST_LISTINGS, vectorCache: new Map() },
+  );
+  assert.equal(headEmptyQ.status, 200);
+  assert.equal(await headEmptyQ.text(), "");
+
+  // HEAD with empty publicListings -> 200 with empty body
+  const headEmptyCorpus = await semanticSearchResponse(
+    new Request("https://launchpad.test/try/store/api/semantic?q=river", { method: "HEAD" }),
+    { AI: ai },
+    { listings: [{ id: "h1", title: "Hidden", hidden: 1 }], vectorCache: new Map() },
+  );
+  assert.equal(headEmptyCorpus.status, 200);
+  assert.equal(await headEmptyCorpus.text(), "");
+
+  // ?limit=&k=1 must honor k=1 (empty limit string does not shadow k)
+  const kFallback = await semanticSearchResponse(
+    new Request("https://launchpad.test/try/store/api/semantic?q=river&limit=&k=1"),
+    { AI: ai },
+    { listings: TEST_LISTINGS, vectorCache: new Map() },
+  );
+  assert.equal(kFallback.status, 200);
+  const kBody = await kFallback.json();
+  assert.equal(kBody.results.length, 1);
+
+  // filterPublicListings blocks truthy SQLite ints (hidden: 1, private: 1) and case-insensitive visibility: "PRIVATE"
+  const mixedListings = [
+    ...TEST_LISTINGS,
+    { id: "sqlite-hidden", title: "River Hidden Int", description: "river raft", hidden: 1 },
+    { id: "sqlite-private", title: "River Private Int", description: "river raft", private: 1 },
+    { id: "upper-private", title: "River Upper Private", description: "river raft", visibility: "PRIVATE" },
+  ];
+  const pubRes = await semanticSearchResponse(
+    new Request("https://launchpad.test/try/store/api/semantic?q=river&limit=20"),
+    { AI: ai },
+    { listings: mixedListings, vectorCache: new Map() },
+  );
+  assert.equal(pubRes.status, 200);
+  const pubIds = (await pubRes.json()).results.map((r) => r.id);
+  assert.equal(pubIds.includes("sqlite-hidden"), false);
+  assert.equal(pubIds.includes("sqlite-private"), false);
+  assert.equal(pubIds.includes("upper-private"), false);
+});
+
+test("oracle: /try/store/api/atlas enforces fail-closed POST CSRF (Origin + application/json) and rejects backslash/control-char URLs", async () => {
+  const validActor = { id: "u-" + "a".repeat(64), guest: false };
+  const doorEnv = {
+    ATLAS_DOOR_URL: "https://pm-search-door.example",
+    ATLAS_DOOR_TOKEN: "lp_secret_token_123",
+  };
+  let upstreamCalls = 0;
+  const countFetch = async () => {
+    upstreamCalls++;
+    return Response.json({
+      query: "phish",
+      launchpadUser: validActor.id,
+      groups: [
+        {
+          source: "atlas-live",
+          status: "ok",
+          results: [
+            { title: "Backslash Redirect", snippet: "evil", url: "/\\evil.com/phish", score: 0.9 },
+            { title: "Inner Backslash", snippet: "evil", url: "/try/store\\evil", score: 0.8 },
+            { title: "Control Char", snippet: "evil", url: "/try/store\n/evil", score: 0.7 },
+            { title: "Protocol Relative", snippet: "evil", url: "//evil.com/phish", score: 0.6 },
+            { title: "Safe Relative", snippet: "ok", url: "/try/store/?id=obsidian", score: 0.5 },
+            { title: "Safe HTTPS", snippet: "ok", url: "https://example.com/docs", score: 0.4 },
+          ],
+        },
+      ],
+    });
+  };
+
+  // 1. Omitted Origin on POST -> 403 (fail-closed)
+  const noOrigin = await atlasSearchResponse(
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "phish" }),
+    }),
+    doorEnv,
+    validActor,
+    { fetch: countFetch },
+  );
+  assert.equal(noOrigin.status, 403);
+
+  // 2. Origin: null on POST -> 403
+  const nullOrigin = await atlasSearchResponse(
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: { origin: "null", "content-type": "application/json" },
+      body: JSON.stringify({ query: "phish" }),
+    }),
+    doorEnv,
+    validActor,
+    { fetch: countFetch },
+  );
+  assert.equal(nullOrigin.status, 403);
+
+  // 3. Non-JSON Content-Type (text/plain) on POST with matching Origin -> 403
+  const textPlain = await atlasSearchResponse(
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: { origin: "https://launchpad.test", "content-type": "text/plain" },
+      body: JSON.stringify({ query: "phish" }),
+    }),
+    doorEnv,
+    validActor,
+    { fetch: countFetch },
+  );
+  assert.equal(textPlain.status, 403);
+
+  // 4. Omitted Content-Type on POST -> 403
+  const noCt = await atlasSearchResponse(
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: { origin: "https://launchpad.test" },
+      body: JSON.stringify({ query: "phish" }),
+    }),
+    doorEnv,
+    validActor,
+    { fetch: countFetch },
+  );
+  assert.equal(noCt.status, 403);
+  assert.equal(upstreamCalls, 0, "rejected CSRF POST requests must never reach upstream");
+
+  // 5. Valid same-origin POST with charset parameter -> 200 and backslash/control URLs stripped
+  const okPost = await atlasSearchResponse(
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: {
+        origin: "https://launchpad.test",
+        "content-type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({ query: "phish", limit: 10 }),
+    }),
+    doorEnv,
+    validActor,
+    { fetch: countFetch },
+  );
+  assert.equal(okPost.status, 200);
+  const body = await okPost.json();
+  assert.deepEqual(
+    body.results.map((r) => r.url),
+    ["", "", "", "", "/try/store/?id=obsidian", "https://example.com/docs"],
+  );
+});
+

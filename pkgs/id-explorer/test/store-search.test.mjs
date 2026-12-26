@@ -424,3 +424,110 @@ test("oracle: offline & starter packaging parity includes store/search.mjs and b
     assert.ok(existsSync(p) && statSync(p).size > 0, `missing or empty asset: ${rel}`);
   }
 });
+
+test("oracle: sortedTerms is strictly lexicographically sorted for numeric + alphanumeric tokens and matches linear prefix filter", () => {
+  const numericListings = [
+    { id: "n2", title: "2 Player Chess", description: "Play with 2 players" },
+    { id: "n8", title: "8 Bit Synth", description: "Classic 8 voice synth" },
+    { id: "n9", title: "9 Lives", description: "Cat platformer with 9 stages" },
+    { id: "n10", title: "10 Seconds", description: "Beat the 10 second timer" },
+    { id: "n100", title: "100 Doors", description: "Open 100 puzzle rooms" },
+    { id: "n10x10", title: "10x10 Grid", description: "Block puzzle on a 10x10 board" },
+    { id: "n2002", title: "2002 Arcade", description: "Retro 2002 high score run" },
+    { id: "n2048", title: "2048 Merge", description: "Slide tiles to reach 2048" },
+  ];
+  const idx = buildIndex(numericListings);
+  for (let i = 1; i < idx.sortedTerms.length; i++) {
+    assert.ok(
+      idx.sortedTerms[i - 1] < idx.sortedTerms[i],
+      `lex inversion at ${i}: ${idx.sortedTerms[i - 1]} >= ${idx.sortedTerms[i]}`,
+    );
+  }
+  for (const prefix of ["1", "2", "10", "20", "100", "200"]) {
+    const expected = idx.sortedTerms.filter((t) => t.startsWith(prefix) && t !== prefix);
+    const actual = findPrefixTerms(idx.sortedTerms, prefix, 100);
+    assert.deepEqual(actual, expected, `findPrefixTerms mismatch for prefix ${JSON.stringify(prefix)}`);
+  }
+  assert.ok(findPrefixTerms(idx.sortedTerms, "10", 20).includes("100"));
+  assert.ok(findPrefixTerms(idx.sortedTerms, "10", 20).includes("10x10"));
+  assert.deepEqual(findPrefixTerms(idx.sortedTerms, "20", 20), ["2002", "2048"]);
+
+  // Also verify zero lex inversions and prefix parity on the real packaged catalog.
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const realIdx = buildIndex(packaged);
+  for (let i = 1; i < realIdx.sortedTerms.length; i++) {
+    assert.ok(
+      realIdx.sortedTerms[i - 1] < realIdx.sortedTerms[i],
+      `real catalog lex inversion at ${i}: ${realIdx.sortedTerms[i - 1]} >= ${realIdx.sortedTerms[i]}`,
+    );
+  }
+  for (const prefix of ["10", "20", "2", "1", "3"]) {
+    const expected = realIdx.sortedTerms.filter((t) => t.startsWith(prefix) && t !== prefix).slice(0, 20);
+    assert.deepEqual(findPrefixTerms(realIdx.sortedTerms, prefix, 20), expected);
+  }
+});
+
+test("oracle: fuse() deduplicates repeated IDs in semanticRanked so each ID contributes at most once", () => {
+  const local = [
+    { id: "a", score: 10, listing: { id: "a", title: "A" } },
+    { id: "b", score: 8, listing: { id: "b", title: "B" } },
+  ];
+  const semanticWithDupes = [
+    { id: "b", score: 0.99 },
+    { id: "b", score: 0.95 },
+    { id: "b", score: 0.90 },
+    { id: "a", score: 0.85 },
+  ];
+  const fused = fuse(local, semanticWithDupes, 60);
+  assert.equal(fused.length, 2);
+  const hitB = fused.find((h) => h.id === "b");
+  const expectedB = 1 / (60 + 2) + 1 / (60 + 1);
+  assert.ok(
+    Math.abs(hitB.score - expectedB) < 1e-12,
+    `duplicate semantic IDs inflated score: expected ${expectedB}, got ${hitB.score}`,
+  );
+  const hitA = fused.find((h) => h.id === "a");
+  const expectedA = 1 / (60 + 1) + 1 / (60 + 4);
+  assert.ok(Math.abs(hitA.score - expectedA) < 1e-12);
+});
+
+test("oracle: 10KB worst-case unmatched query completes quickly without main-thread fuzzy stall", () => {
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const idx = buildIndex(packaged);
+  const tokens = [];
+  for (let i = 0; i < 1200; i++) {
+    tokens.push("axqz" + i.toString(36).padStart(4, "0"));
+  }
+  const hugeQuery = tokens.join(" ");
+  assert.ok(hugeQuery.length >= 10000);
+
+  const start = performance.now();
+  const hits = search(idx, hugeQuery);
+  const elapsedMs = performance.now() - start;
+  assert.ok(Array.isArray(hits));
+  assert.ok(elapsedMs < 150, `expected < 150ms for 10KB query, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test("oracle: suggest() handles non-finite limits symmetrically and buildHaystack() includes id without name", () => {
+  const listings = [
+    { id: "death-ghosts", title: "Spectral Manor", description: "Haunted mansion puzzle", genres: ["puzzle"] },
+    { id: "alpha-1", title: "Visible One", description: "Visible app", genres: ["visible-genre"] },
+    { id: "alpha-2", title: "Visible Two", description: "Visible app", genres: ["visible-genre"] },
+  ];
+  const idx = buildIndex(listings);
+
+  // Mid-word ID substring works even when .name is omitted
+  assert.ok(buildHaystack(listings[0]).includes("death-ghosts"));
+  const midIdHits = search(idx, "eath");
+  assert.equal(midIdHits.length, 1);
+  assert.equal(midIdHits[0].id, "death-ghosts");
+
+  // Non-finite limit (NaN / Infinity) falls back cleanly to default 6 for both apps and filters
+  const nanSuggest = suggest(idx, "visible", { limit: Number.NaN });
+  assert.equal(nanSuggest.apps.length, 2);
+  assert.equal(nanSuggest.filters.length, 1);
+  const infSuggest = suggest(idx, "visible", { limit: Number.POSITIVE_INFINITY });
+  assert.equal(infSuggest.apps.length, 2);
+  assert.equal(infSuggest.filters.length, 1);
+});
+

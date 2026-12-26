@@ -6,10 +6,13 @@ import { createBm25Index, searchBm25, tokenize } from "../services/atlas-notes/b
 const ID_SHORTCUT_RE = /^id:/i;
 const DEFAULT_RRF_K = 60;
 const MAX_PREFIX_EXPANSIONS = 20;
+const MAX_FUZZY_QUERY_TOKENS = 32;
+const MAX_FUZZY_EVALUATED_TOKENS = 16;
 const PREFIX_WEIGHT = 0.7;
 const FUZZY_WEIGHT_D1 = 0.5;
 const FUZZY_WEIGHT_D2 = 0.35;
 const SAFE_ICON_RE = /^\/try\/[A-Za-z0-9._/-]+$/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 function compareLex(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -89,11 +92,19 @@ function isSafeIconPath(path) {
   return typeof path === "string" && SAFE_ICON_RE.test(path) && !path.includes("..");
 }
 
-function isSafeResultUrl(raw) {
+export function isSafeResultUrl(raw) {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) return false;
+    try {
+      const resolved = new URL(trimmed, "https://same-origin.invalid");
+      return resolved.origin === "https://same-origin.invalid";
+    } catch {
+      return false;
+    }
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "https:" || parsed.protocol === "http:";
@@ -267,6 +278,7 @@ function extractListingFields(listing, ctx = {}) {
 
   const haystack = [
     title,
+    id,
     description,
     listing?.namespace ?? "",
     name,
@@ -453,7 +465,7 @@ export function buildIndex(listings, ctx = {}) {
     weights: { title: 4, slug: 3, tags: 2, body: 1 },
   });
 
-  const sortedTerms = Object.keys(bm25.df);
+  const sortedTerms = Object.keys(bm25.df).sort(compareLex);
   const termsByFirstChar = new Map();
   for (const term of sortedTerms) {
     const ch = term[0];
@@ -604,26 +616,31 @@ export function search(index, query, opts = {}) {
   }
 
   // 3. Bounded Damerau-Levenshtein typo tolerance for unmatched tokens (>= 4 chars)
-  for (const token of uniqueTokens) {
-    if (token.length < 4) continue;
-    if (exactHitTokens.has(token)) continue;
-    if (token === lastToken && lastTokenHadPrefixHit) continue;
-    const maxDist = token.length >= 8 ? 2 : 1;
-    const fuzzyTerms = findFuzzyTerms(index, token, maxDist);
-    if (fuzzyTerms.length === 0) continue;
-    const bestFuzzyByDoc = new Map();
-    for (const { term, dist } of fuzzyTerms) {
-      const weight = dist <= 1 ? FUZZY_WEIGHT_D1 : FUZZY_WEIGHT_D2;
-      const termHits = searchBm25(index.bm25, term);
-      for (const hit of termHits) {
-        const weighted = hit.score * weight;
-        if (weighted > (bestFuzzyByDoc.get(hit.id) ?? 0)) {
-          bestFuzzyByDoc.set(hit.id, weighted);
+  if (uniqueTokens.length <= MAX_FUZZY_QUERY_TOKENS) {
+    let fuzzyChecked = 0;
+    for (const token of uniqueTokens) {
+      if (fuzzyChecked >= MAX_FUZZY_EVALUATED_TOKENS) break;
+      if (token.length < 4) continue;
+      if (exactHitTokens.has(token)) continue;
+      if (token === lastToken && lastTokenHadPrefixHit) continue;
+      fuzzyChecked += 1;
+      const maxDist = token.length >= 8 ? 2 : 1;
+      const fuzzyTerms = findFuzzyTerms(index, token, maxDist);
+      if (fuzzyTerms.length === 0) continue;
+      const bestFuzzyByDoc = new Map();
+      for (const { term, dist } of fuzzyTerms) {
+        const weight = dist <= 1 ? FUZZY_WEIGHT_D1 : FUZZY_WEIGHT_D2;
+        const termHits = searchBm25(index.bm25, term);
+        for (const hit of termHits) {
+          const weighted = hit.score * weight;
+          if (weighted > (bestFuzzyByDoc.get(hit.id) ?? 0)) {
+            bestFuzzyByDoc.set(hit.id, weighted);
+          }
         }
       }
-    }
-    for (const [id, best] of bestFuzzyByDoc) {
-      addScore(id, best, token);
+      for (const [id, best] of bestFuzzyByDoc) {
+        addScore(id, best, token);
+      }
     }
   }
 
@@ -715,23 +732,21 @@ export function search(index, query, opts = {}) {
 /**
  * Autocomplete suggestions: returns matching Apps and Filter facets (genre, tag, topic, category, mode) with counts.
  */
+function resolveSuggestLimit(specific, shared, fallback = 6) {
+  const raw = specific !== undefined && specific !== null ? specific : shared;
+  if (raw === undefined || raw === null) return fallback;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.floor(num));
+}
+
 export function suggest(index, prefix, opts = {}) {
   const raw = String(prefix ?? "").trim();
   if (!index || !raw || isIdShortcut(raw)) {
     return { apps: [], filters: [] };
   }
-  const appLimit =
-    opts?.appLimit !== undefined && opts?.appLimit !== null
-      ? Math.max(0, Math.floor(Number(opts.appLimit)))
-      : opts?.limit !== undefined && opts?.limit !== null
-        ? Math.max(0, Math.floor(Number(opts.limit)))
-        : 6;
-  const filterLimit =
-    opts?.filterLimit !== undefined && opts?.filterLimit !== null
-      ? Math.max(0, Math.floor(Number(opts.filterLimit)))
-      : opts?.limit !== undefined && opts?.limit !== null
-        ? Math.max(0, Math.floor(Number(opts.limit)))
-        : 6;
+  const appLimit = resolveSuggestLimit(opts?.appLimit, opts?.limit, 6);
+  const filterLimit = resolveSuggestLimit(opts?.filterLimit, opts?.limit, 6);
 
   const apps = search(index, raw, { limit: appLimit, filter: opts?.filter });
   const normPrefix = normalizeText(raw);
@@ -825,9 +840,11 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     }
   }
 
+  const seenSemantic = new Set();
   for (let j = 0; j < semantic.length; j++) {
     const item = semantic[j];
-    if (!item?.id) continue;
+    if (!item?.id || seenSemantic.has(item.id)) continue;
+    seenSemantic.add(item.id);
     const rank = j + 1;
     const contrib = 1 / (rrfK + rank);
     const prev = merged.get(item.id);
@@ -868,13 +885,13 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
   }));
 }
 
-const FILTER_KIND_LABELS = {
+const FILTER_KIND_LABELS = Object.assign(Object.create(null), {
   genre: "Genre",
   tag: "Tag",
   topic: "Topic",
   category: "Category",
   mode: "Mode",
-};
+});
 
 /**
  * Shared WAI-ARIA 1.2 combobox controller for header #search and directory #directory-search.
@@ -937,9 +954,34 @@ export function createSearchCombobox({
   let atlasTimer = null;
   let atlasController = null;
   let blurTimer = null;
+  let outsidePointerActive = false;
+  let outsideCloseTimer = null;
+  let pendingOutsideUpCleanup = null;
 
   function announce(message) {
     if (status) status.textContent = message;
+  }
+
+  function clearOutsidePointerPending() {
+    outsidePointerActive = false;
+    if (outsideCloseTimer !== null) {
+      clearTimeout(outsideCloseTimer);
+      outsideCloseTimer = null;
+    }
+    if (pendingOutsideUpCleanup) {
+      pendingOutsideUpCleanup();
+      pendingOutsideUpCleanup = null;
+    }
+  }
+
+  function isInFlowListbox() {
+    if (typeof globalThis.getComputedStyle !== "function") return false;
+    try {
+      const pos = globalThis.getComputedStyle(listbox)?.position;
+      return pos === "static" || pos === "relative";
+    } catch {
+      return false;
+    }
   }
 
   function cancelAtlas() {
@@ -971,6 +1013,11 @@ export function createSearchCombobox({
   }
 
   function close() {
+    cancelAtlas();
+    clearOutsidePointerPending();
+    if (atlasStatus === "loading") {
+      atlasStatus = "hidden";
+    }
     isOpen = false;
     setActive(-1);
     listbox.hidden = true;
@@ -979,6 +1026,7 @@ export function createSearchCombobox({
   }
 
   function open() {
+    clearOutsidePointerPending();
     isOpen = true;
     listbox.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -995,14 +1043,20 @@ export function createSearchCombobox({
       return;
     }
 
-    const { apps = [], filters = [] } = getSuggestions ? getSuggestions(trimmed) : {};
+    const rawSuggestions = getSuggestions ? getSuggestions(trimmed) : {};
+    const validApps = Array.isArray(rawSuggestions?.apps)
+      ? rawSuggestions.apps.filter((h) => h?.listing)
+      : [];
+    const filters = Array.isArray(rawSuggestions?.filters)
+      ? rawSuggestions.filters.filter(Boolean)
+      : [];
     const signedIn = Boolean(isSignedIn?.());
     const showAtlas =
       signedIn &&
       atlasQuery === trimmed &&
       (atlasStatus === "loading" || (atlasStatus === "ready" && atlasResults.length > 0));
 
-    if (apps.length === 0 && filters.length === 0 && !showAtlas) {
+    if (validApps.length === 0 && filters.length === 0 && !showAtlas) {
       options = [];
       optionNodes = [];
       listbox.replaceChildren();
@@ -1041,11 +1095,10 @@ export function createSearchCombobox({
     };
 
     // Section 1: Apps
-    if (apps.length > 0) {
+    if (validApps.length > 0) {
       const group = buildGroup("apps", "Apps");
-      for (const hit of apps) {
+      for (const hit of validApps) {
         const listing = hit.listing;
-        if (!listing) continue;
         const opt = makeEl("div", null, "search-option search-option-app");
         if (isSafeIconPath(listing.cabinetIcon)) {
           const icon = makeEl("img", null, "search-option-icon");
@@ -1078,7 +1131,9 @@ export function createSearchCombobox({
       const group = buildGroup("filters", "Filters");
       for (const filter of filters) {
         const opt = makeEl("div", null, "search-option search-option-filter");
-        const kindLabel = FILTER_KIND_LABELS[filter.kind] || filter.kind;
+        const kindLabel = Object.hasOwn(FILTER_KIND_LABELS, filter.kind)
+          ? FILTER_KIND_LABELS[filter.kind]
+          : String(filter.kind ?? "");
         const label = makeEl("span", `${kindLabel}: ${filter.label || filter.value}`, "search-option-filter-label");
         const count = makeEl("span", `(${filter.count})`, "search-option-count");
         opt.append(label, count);
@@ -1178,7 +1233,7 @@ export function createSearchCombobox({
     } else if (item.type === "atlas") {
       if (onSelectAtlas) onSelectAtlas(item.payload);
       else if (isSafeResultUrl(item.payload?.url) && typeof globalThis.location?.assign === "function") {
-        globalThis.location.assign(item.payload.url);
+        globalThis.location.assign(item.payload.url.trim());
       }
     }
   }
@@ -1259,6 +1314,7 @@ export function createSearchCombobox({
   }
 
   function handleFocus() {
+    clearOutsidePointerPending();
     const trimmed = String(input.value ?? "").trim();
     if (trimmed && !isIdShortcut(trimmed) && !isOpen) {
       renderDropdown(trimmed);
@@ -1266,14 +1322,16 @@ export function createSearchCombobox({
   }
 
   function handleBlur() {
+    if (outsidePointerActive) return;
     if (blurTimer !== null) clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
       blurTimer = null;
-      close();
+      if (!outsidePointerActive) close();
     }, 0);
   }
 
-  function handleListboxMousedown(event) {
+  function handleListboxOptionDown(event) {
+    if (!isOpen) return;
     const target = event.target?.closest?.('[role="option"]');
     if (!target) return;
     const rawIdx = target.dataset?.optionIndex ?? target.getAttribute?.("data-option-index");
@@ -1291,6 +1349,31 @@ export function createSearchCombobox({
     if (!isOpen) return;
     const target = event.target;
     if (target === input || listbox.contains?.(target)) return;
+    // If the listbox is rendered in normal document flow (static/relative), closing
+    // immediately on pointerdown shifts targets below it upward before mouseup/click.
+    // Defer closing until after pointerup/click finishes so clicked buttons stay put.
+    if (isInFlowListbox()) {
+      clearOutsidePointerPending();
+      outsidePointerActive = true;
+      const finishOutside = () => {
+        if (pendingOutsideUpCleanup) {
+          pendingOutsideUpCleanup();
+          pendingOutsideUpCleanup = null;
+        }
+        outsideCloseTimer = setTimeout(() => {
+          outsideCloseTimer = null;
+          outsidePointerActive = false;
+          close();
+        }, 0);
+      };
+      doc?.addEventListener?.("pointerup", finishOutside);
+      doc?.addEventListener?.("pointercancel", finishOutside);
+      pendingOutsideUpCleanup = () => {
+        doc?.removeEventListener?.("pointerup", finishOutside);
+        doc?.removeEventListener?.("pointercancel", finishOutside);
+      };
+      return;
+    }
     close();
   }
 
@@ -1298,7 +1381,8 @@ export function createSearchCombobox({
   input.addEventListener("keydown", handleKeydown);
   input.addEventListener("focus", handleFocus);
   input.addEventListener("blur", handleBlur);
-  listbox.addEventListener("mousedown", handleListboxMousedown);
+  listbox.addEventListener("pointerdown", handleListboxOptionDown);
+  listbox.addEventListener("mousedown", handleListboxOptionDown);
   doc?.addEventListener?.("pointerdown", handleDocumentPointerdown);
 
   return {
@@ -1315,12 +1399,14 @@ export function createSearchCombobox({
     getOptions: () => [...options],
     destroy() {
       cancelAtlas();
+      clearOutsidePointerPending();
       if (blurTimer !== null) clearTimeout(blurTimer);
       input.removeEventListener("input", handleInput);
       input.removeEventListener("keydown", handleKeydown);
       input.removeEventListener("focus", handleFocus);
       input.removeEventListener("blur", handleBlur);
-      listbox.removeEventListener("mousedown", handleListboxMousedown);
+      listbox.removeEventListener("pointerdown", handleListboxOptionDown);
+      listbox.removeEventListener("mousedown", handleListboxOptionDown);
       doc?.removeEventListener?.("pointerdown", handleDocumentPointerdown);
       close();
     },
