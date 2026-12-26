@@ -108,10 +108,11 @@ stage_one() {
     ok=1
   elif grep -q "error FileNotFound but did not say why" "$logs/$app.log"; then
     # Under a full parallel catalog the compiler now and then stops with an
-    # unexplained FileNotFound on an app that builds cleanly alone. Retry
-    # once and keep both logs.
-    echo "=== Retrying $app after the compiler's unexplained FileNotFound ===" >>"$logs/$app.log"
-    if build_one "$app" >>"$logs/$app.log" 2>&1; then ok=1; fi
+    # unexplained FileNotFound on an uncached app that builds cleanly alone.
+    # Such an app is built again once the parallel builds are done.
+    echo retry >"$logs/$app.status"
+    echo "=== Deferred $app after the compiler's unexplained FileNotFound ==="
+    return
   fi
   if ((ok)); then
     if [ -f "$wasm_out" ]; then
@@ -126,6 +127,18 @@ stage_one() {
     echo failed >"$logs/$app.status"
   fi
   echo "=== Built $app for roc-web-wasm ($(cat "$logs/$app.status")) ==="
+}
+
+stage_one_again() {
+  local app=$1 wasm_out="../../apps/$1/web/$1-web.wasm"
+  if build_one "$app" >>"$logs/$app.log" 2>&1 && [ -f "$wasm_out" ]; then
+    cp "$wasm_out" "web/apps/${app}-web.wasm"
+    echo ok >"$logs/$app.status"
+  else
+    echo "WARN: failed to build $app" >>"$logs/$app.log"
+    echo failed >"$logs/$app.status"
+  fi
+  echo "=== Built $app for roc-web-wasm on its own ($(cat "$logs/$app.status")) ==="
 }
 
 queued=()
@@ -145,6 +158,13 @@ for app in "${apps[@]}"; do
   running=$((running + 1))
 done
 wait || true
+
+for app in "${queued[@]}"; do
+  if [[ $(cat "$logs/$app.status" 2>/dev/null) == retry ]]; then
+    echo "=== Retrying $app on its own ===" >>"$logs/$app.log"
+    stage_one_again "$app"
+  fi
+done
 
 built=0
 failed=()
