@@ -278,12 +278,7 @@ impl LensCatalog {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unused_async
-)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unused_async)]
 mod tests {
     use std::sync::Mutex;
 
