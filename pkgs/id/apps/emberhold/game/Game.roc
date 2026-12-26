@@ -128,10 +128,12 @@ cap_debt = |debt| if debt > 999 { 999 } else { debt }
 
 # Reset / loss-retry: same valley, hints stay bought, debt carries,
 # and a restart after real progress is charged 5, 10, 15... A
-# pristine valley (no shifts, hints or debt) resets for free.
+# pristine valley (no shifts, hints or debt) resets for free — but
+# only before a verdict: a loss-retry always counts as a restart,
+# even when the fallen valley happens to be otherwise untouched.
 restart : Model -> Model
 restart = |m|
-    if m.day == 0 and m.hints == 0 and m.debt == 0 and m.restarts == 0 {
+    if m.day == 0 and m.hints == 0 and m.debt == 0 and m.restarts == 0 and m.phase == "in_progress" {
         start(m.valley)
     } else {
         count = if m.restarts >= 99 { 99 } else { m.restarts + 1 }
