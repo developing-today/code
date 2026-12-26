@@ -732,7 +732,7 @@ mod serde_tests {
 
         let bad_subject = serde_json::json!({
             "program": {
-                "content_hash": [3_u8; 32],
+                "content_hash": vec![3_u8; 32],
                 "unrecognized_field": true
             }
         });
