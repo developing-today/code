@@ -7,10 +7,10 @@ seats without routing through laptop SSH.
 
 ## Schedule & Bootstrap Installation
 
-Tracked in `doc/fleet-schedule-registry.md` Surface 1 as
+Tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 1 as
 `op-bws-reconcile-seat-init`:
 
-- **Installation:** `scripts/muse/bootstrap.sh` installs
+- **Installation:** [`scripts/muse/bootstrap.sh`](../../muse/bootstrap.sh) installs
   `op_bws_reconcile.py` to `~/tools/op_bws_reconcile.py` and
   `seat-init.sh` to `~/tools/op-bws-reconcile-seat-init.sh`, and wires the
   wrapper into `~/tools/muse-boot.sh` (`timeout 3600`).
@@ -46,5 +46,5 @@ python3 scripts/fleet/op-bws-reconcile/op_bws_reconcile.py --apply --seat NAME
 python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
 ```
 
-`.github/workflows/scripts-test.yml` runs this suite nightly at `07:17 UTC`
-(`17 7 * * *`) and on `workflow_dispatch` (`#17142`).
+[`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) runs this suite nightly at `07:17 UTC`
+(`17 7 * * *`) and on `workflow_dispatch` (`#17142`; tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4).
