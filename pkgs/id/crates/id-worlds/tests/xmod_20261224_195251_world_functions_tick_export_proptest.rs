@@ -193,7 +193,7 @@ proptest! {
         prop_assert!(reg.pending(&user, &name).is_none());
         prop_assert!(reg.rejections(&user, &name).iter().any(|r| {
             matches!(r.reason, RejectionReason::StaleExpectation { expectation: 2, .. })
-        }));
+        }), "assertion failed");
         prop_assert_eq!(
             reg.tick_boundary(&user, &name, |_| RestoreOutcome::Restored),
             BoundaryOutcome::NothingPending

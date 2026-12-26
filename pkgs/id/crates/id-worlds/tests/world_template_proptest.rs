@@ -242,7 +242,7 @@ proptest! {
             fmt_res,
             Err(TemplateImportError::UnsupportedFormat { found, supported })
             if found == bad_format && supported == TEMPLATE_FORMAT_VERSION
-        ));
+        ), "assertion failed");
         if let Err(err) = fmt_res {
             prop_assert_eq!(err.check(), "format");
         }

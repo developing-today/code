@@ -313,7 +313,7 @@ proptest! {
         prop_assert!(fail_outcomes.iter().any(|o| matches!(
             o,
             EvaluationOutcome::DeliveryFailed { id, .. } if id == &id_fire
-        )));
+        )), "assertion failed");
 
         // Second evaluate with AcceptingDelivery retries and delivers the due item.
         let mut ok_deliv = AcceptingDelivery {
@@ -326,7 +326,7 @@ proptest! {
         prop_assert!(ok_outcomes.iter().any(|o| matches!(
             o,
             EvaluationOutcome::Delivered { id, .. } if id == &id_fire
-        )));
+        )), "assertion failed");
 
         // Reload from disk and verify exact state parity.
         let reloaded = AnnouncementLog::load(dir.path())

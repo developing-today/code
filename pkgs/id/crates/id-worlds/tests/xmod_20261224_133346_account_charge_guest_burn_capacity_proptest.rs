@@ -241,7 +241,7 @@ proptest! {
         }
 
         let no_cap_curve = CapacityCurve {
-            dimension: CapacityDimension::Fuel,
+            dimension: CapacityDimension::FanOut,
             cap: 0,
             samples,
         };
@@ -252,7 +252,7 @@ proptest! {
                 reason: UnavailableReason::NoCap,
                 ..
             }
-        ));
+        ), "assertion failed");
 
         let storage_curve = CapacityCurve {
             dimension: CapacityDimension::StorageBytes,
@@ -263,7 +263,7 @@ proptest! {
             }],
         };
         let report = capacity_report(&[curve_a, storage_curve, no_cap_curve], now_unix, &thresholds);
-        prop_assert_eq!(report.schema.as_str(), CAPACITY_REPORT_SCHEMA);
+        prop_assert_eq!(report.schema, CAPACITY_REPORT_SCHEMA);
         prop_assert!(report.has_unavailable());
         prop_assert_eq!(report.most_urgent().and_then(|d| d.level()), report.highest_level());
     }

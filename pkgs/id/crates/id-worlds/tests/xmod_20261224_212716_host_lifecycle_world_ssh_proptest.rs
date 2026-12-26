@@ -89,8 +89,8 @@ proptest! {
         prop_assert_eq!(decoded, change);
 
         for act in [
-            LifecycleAct::Start,
-            LifecycleAct::Stop,
+            LifecycleAct::Wake,
+            LifecycleAct::Pause,
             LifecycleAct::Archive,
             LifecycleAct::Restore,
         ] {
@@ -116,7 +116,9 @@ proptest! {
         prop_assert!(file.snapshot_root(&root).starts_with(&root));
 
         let census = census_of(&root, &file);
-        prop_assert_eq!(census.total, 0);
+        prop_assert_eq!(census.live.worlds, 0);
+        prop_assert_eq!(census.asleep.worlds, 0);
+        prop_assert_eq!(census.archived.worlds, 0);
         prop_assert!(census.worlds.is_empty());
     }
 }

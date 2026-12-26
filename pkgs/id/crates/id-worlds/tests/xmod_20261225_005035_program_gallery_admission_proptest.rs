@@ -345,7 +345,7 @@ proptest! {
         prop_assert!(matches!(
             eq_set.apply(s2, &trusted),
             Err(TombstoneError::Equivocation { seq: 1, .. })
-        ));
+        ), "assertion failed");
         prop_assert_eq!(eq_set, before);
     }
 }
