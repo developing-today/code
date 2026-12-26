@@ -42,7 +42,8 @@ proptest! {
         prop_assert_eq!(policy.opted_in_count(), 0);
         prop_assert!(policy.opted_in().next().is_none());
         prop_assert!(!policy.has_opted_in_world(&probe_world));
-        prop_assert!(!format!("{policy:?}").is_empty());
+        let policy_debug = format!("{policy:?}");
+        prop_assert!(!policy_debug.is_empty());
     }
 
     #[test]
