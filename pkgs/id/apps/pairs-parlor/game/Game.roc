@@ -707,9 +707,9 @@ expect {
 # Natural loss to completion: Rose keeps exposing mates, Teal banks
 # all six pairs. Grade F, and next eases (level floor 1 here).
 expect {
-    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost = play(init(0), "xdxxxsxddxxxwxax")
     next = update(lost, 1, "next")
-    lost.phase == "teal" and lost.rose == 0 and lost.teal == 6 and lost.turn == 11
+    lost.phase == "teal" and lost.rose == 0 and lost.teal == 6 and lost.turn == 9
         and grade_label(lost) == "F" and score_points(lost) == 0
         and restore(snapshot(lost)) == lost
         and next.level == 1 and next.seed == 1 and next.attempt == 1
