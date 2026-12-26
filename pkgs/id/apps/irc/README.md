@@ -19,3 +19,20 @@ Multi-platform Roc IRC / ID Chat app (`roc-world`, `roc-web-wasm`, `roc-stdio`, 
 ## Reference bridge core
 
 The external-network half lives in the `id-bridge-irc` crate (#18845 slice 3). An app's `[bridge]` table declares the channels it reads from and posts to, the creation grant it needs (namespace, the `irc-message` and `irc-reply` kinds, a quota) and how long a capture is kept. The network, the nick that speaks for the app and the nick-to-principal identity mapping are the operator's configuration, never the app's. The core imports each declared-channel message as a citable object with provenance naming the network and message id, links replies to known messages, raises a visible event when the quota is spent, and builds the lines that post ID content back. A host makes the connection and stores the results; this app's `app.toml` declares `[bridge]` (`namespace = "irc/messages"`, `kinds = ["irc-message", "irc-reply"]`, `quota = 512`, `channels = ["#id"]`, `capture_ttl_seconds = 2592000`; see `crates/id-bridge-irc/src/bridge.rs`).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

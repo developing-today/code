@@ -36,6 +36,25 @@ gate rejects new work instead of wrapping tickets.
 | Debounce | Supply monotonic, non-wrapping ticks in a consistent unit. Rearm on every change. Cancel with `Debounce.State.Idle`. A clock sample earlier than the start counts as zero elapsed and cannot fire.                                                                                              |
 | Agenda   | Start with `[]`. Schedule by unique string key and absolute deadline. Drain in insertion order among ready jobs and retain only the pending list. `wake` gives the next deadline. Linear scans suit small UI queues. Treat payloads as data.                                                    |
 | History  | `start(text, capacity)` retains at most that many earlier or later snapshots combined. `can_undo` and `can_redo` report stack availability; `clear` drops both stacks while keeping `current` and `capacity`. `push` clears redo only on a real edit. Empty-stack undo and redo preserve state. |
+| RateLimit | Pure monotonic token-bucket rate limiter portable across CLI, desktop, web, Android, and cloud hosts. |
+| CircuitBreaker | Pure monotonic circuit-breaker state machine portable across CLI, desktop, web, Android, and cloud hosts. |
+| Lease | Pure monotonic fenced lease state machine portable across CLI, desktop, web, Android, and cloud hosts. |
+| RetryBudget | Pure deterministic sliding-window retry budget to prevent retry storms across platforms. |
+| Semaphore | Pure bounded concurrency semaphore permit tracker portable across CLI, desktop, web, Android, and cloud hosts. |
+| TokenBucket | Pure deterministic token-bucket rate shaper (superseded by `id-runtime` `RateLimit`, #32030; new code should import that instead). |
+| SlidingWindow | Pure deterministic two-bucket approximate sliding-window rate limiter. |
+| HealthGate | Pure deterministic readiness and liveness health gate tracking consecutive probe outcomes. |
+| TimeoutBudget | Pure deterministic deadline and nested sub-operation budget tracker. |
+| Cooldown | Pure deterministic action cooldown gate using explicit monotonic millisecond clocks. |
+| HeartbeatWatch | Pure deterministic liveness and heartbeat watchdog. |
+| HedgeTimer | Pure deterministic hedged-request fan-out timer. |
+| ConcurrencyCap | Pure deterministic AIMD adaptive concurrency controller. |
+| DeadLetterCap | Pure deterministic dead-letter retry and quarantine cap controller. |
+| WarmupRamp | Pure deterministic linear warmup ramp calculator. |
+| BatchFlush | Pure deterministic count-and-age batch flusher. |
+| IdleTimeout | Pure deterministic session and connection idle-timeout tracker. |
+| ThrottleGate | Pure deterministic leading-edge throttle gate enforcing minimum spacing. |
+| DrainGate | Pure deterministic graceful-shutdown and drain-gate state machine. |
 
 Use the states returned by the API. Persisting or restoring arbitrary records
 requires application validation. Run `roc test tests/package.roc` from this

@@ -1048,8 +1048,10 @@ area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/landing.md", "pkgs/id/scripts/check-research-book.py"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/landing.md", "pkgs/id/scripts/check-research-book.py", "scripts/reference_research_sync_guard.py", "https://github.com/developing-today/code/pull/30870", "https://github.com/developing-today/code/issues/22125#issuecomment-8039524046"]
+# A focused guard and one deployed reference-to-research link have evidence;
+# automatic same-change enforcement across all public changes remains open.
 depends_on = "book configuration, Pages workflow"
 unblocks = "trustworthy published book"
 issues = [22125]
