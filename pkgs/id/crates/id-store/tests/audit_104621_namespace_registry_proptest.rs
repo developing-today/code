@@ -50,7 +50,7 @@ proptest! {
         let reg_id = RegistryId::server("reg-104621").unwrap();
         let mut state = RegistryState::new(reg_id);
         let auth = AdminScopeAuthorizer::new(ADMIN_SCOPE);
-        let def = make_def(&ns_name, CoreKind::Graph, 1);
+        let def = make_def(&ns_name, CoreKind::Content, 1);
 
         let before = state.clone();
         // Unauthorized caller with a wrong expected_generation must receive
@@ -64,7 +64,7 @@ proptest! {
                 mutation: MutationKind::Create,
                 ..
             }
-        ));
+        ), "expected Unauthorized for a non-admin create");
         prop_assert_eq!(state, before);
     }
 
@@ -84,7 +84,7 @@ proptest! {
 
         // Create at gen 0 -> gen 1.
         let g1 = state
-            .create(&auth, &ctx, 0, make_def(&ns_name, CoreKind::Graph, 1))
+            .create(&auth, &ctx, 0, make_def(&ns_name, CoreKind::Content, 1))
             .unwrap();
         prop_assert_eq!(g1, 1);
 
@@ -92,24 +92,24 @@ proptest! {
         let core_err = state
             .update(&auth, &ctx, g1, make_def(&ns_name, CoreKind::Array, 2))
             .unwrap_err();
-        prop_assert!(matches!(core_err, RegistryStateError::CoreChange { .. }));
+        prop_assert!(matches!(core_err, RegistryStateError::CoreChange { .. }), "expected CoreChange");
         prop_assert_eq!(state.generation(), 1);
 
         // Renew before any lease exists fails with NoLease.
         prop_assert!(matches!(
             state.renew_lease(&auth, &ctx, g1, &ns_id, now, term1),
             Err(RegistryStateError::NoLease { .. })
-        ));
+        ), "expected NoLease");
 
         // Zero-term and overflowing grant_lease fail closed.
         prop_assert!(matches!(
             state.grant_lease(&auth, &ctx, g1, &ns_id, now, 0),
             Err(RegistryStateError::Invalid { field: "lease_term", .. })
-        ));
+        ), "expected Invalid lease_term for a zero term");
         prop_assert!(matches!(
             state.grant_lease(&auth, &ctx, g1, &ns_id, u64::MAX, 1),
             Err(RegistryStateError::Invalid { field: "lease_term", .. })
-        ));
+        ), "expected Invalid lease_term on overflow");
 
         // Grant initial lease -> expires_at == now + term1.
         let g2 = state
@@ -124,13 +124,13 @@ proptest! {
         prop_assert!(matches!(
             state.resolve_live(&ns_id, exp1),
             Err(RegistryStateError::LeaseExpired { .. })
-        ));
+        ), "expected LeaseExpired");
 
         // Second grant while live fails with LeaseLive.
         prop_assert!(matches!(
             state.grant_lease(&auth, &ctx, g2, &ns_id, now, term2),
             Err(RegistryStateError::LeaseLive { .. })
-        ));
+        ), "expected LeaseLive");
 
         // Early renewal extends from exp1 (not from renew_time).
         let renew_time = now + (early_delta % term1);
