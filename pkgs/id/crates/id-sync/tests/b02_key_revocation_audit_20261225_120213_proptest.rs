@@ -191,7 +191,7 @@ proptest! {
         prop_assert_eq!(affected_1, vec!["rec-early", "rec-mid", "rec-late"]);
 
         let early_rec = reg.find_record("rec-early").unwrap();
-        prop_assert_eq!(early_rec.signed_bytes, signed_bytes);
+        prop_assert_eq!(&early_rec.signed_bytes, &signed_bytes);
         prop_assert!(early_rec.status.is_releasable());
         prop_assert_eq!(early_rec.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert!(matches!(
