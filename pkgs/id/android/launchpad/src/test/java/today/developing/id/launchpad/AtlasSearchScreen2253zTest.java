@@ -21,8 +21,11 @@ public class AtlasSearchScreen2253zTest {
     }
 
     @Test public void configuredBuildMapsSessionStatesToInitialScreenState() {
-        assertEquals(AtlasSearchScreen.State.CHECKING,
+        // UNVERIFIED is settled: the sign-in check finished without a session.
+        assertEquals(AtlasSearchScreen.State.SIGNED_OUT,
                 AtlasSearchScreen.initial(true, AppSession.UNVERIFIED));
+        assertEquals(AtlasSearchScreen.State.CHECKING,
+                AtlasSearchScreen.initial(true, AppSession.CHECKING));
         assertEquals(AtlasSearchScreen.State.READY,
                 AtlasSearchScreen.initial(true, signedInSession()));
         assertEquals(AtlasSearchScreen.State.SIGNED_OUT,
