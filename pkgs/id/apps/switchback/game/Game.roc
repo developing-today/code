@@ -623,3 +623,33 @@ expect {
         and Str.contains(view(active), "Buttons: [a]")
         and Str.contains(view(init(0)), "Buttons: [w] [hint] [p] [help] [reset]")
 }
+
+expect restore("S10@") == init(0)
+expect restore("S10A${RocText.text_of(summit.tape)}") == summit
+expect restore("S10AP").paused
+expect restore("S10AP").choice == 65
+
+expect {
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    dressed.level == 2
+}
+
+expect {
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    dressed.hints == 1
+}
+
+expect {
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    dressed.paused
+}
+
+expect {
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    dressed.show_help
+}
+
+expect {
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    restore(snapshot(dressed)) == dressed
+}

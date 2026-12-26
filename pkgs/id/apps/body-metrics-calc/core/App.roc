@@ -1149,3 +1149,11 @@ expect snapshot(restore(snapshot(update(win_run(started), 1, "next")))) == snaps
 expect restore(" |game 6 2200 3 1 0 6 0 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 2 0 3 3 0 1 1 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 6 100 3 3 0 6 2 0 0 3 3 0 0 0 0 0 1") == init(0)
 expect restore(" |game 1 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 9") == init(0) and restore("bogus 1 2 |game 1 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 01 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 1") == init(0)
 expect update(update(update(init(0), 1, "bmi 70 175"), 1, "play"), 1, "reset").words == ["bmi", "70", "175"] and update(update(win_run(started), 1, "next"), 1, "reset").game_banked == 2200 and update(update(win_run(started), 1, "next"), 1, "reset").game_tier == 2 and update(update(win_run(started), 1, "next"), 1, "reset").game_status == 0
+
+expect restore(snapshot(win_run(started))).message == win_run(started).message
+expect restore(snapshot(win_run(started))).ok == win_run(started).ok
+expect restore(snapshot(win_run(started))).words == win_run(started).words
+expect restore(snapshot(win_run(started))) == win_run(started)
+expect restore(snapshot(wrong_run(started))).message == wrong_run(started).message
+expect restore(snapshot(wrong_run(started))).ok == wrong_run(started).ok
+expect restore(snapshot(wrong_run(started))) == wrong_run(started)
