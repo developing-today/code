@@ -26,6 +26,7 @@ pub const FORBIDDEN_TOOL_NAMES: [&str; 5] = [
 
 /// A v1 tool definition exposed to an MCP client.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolDefinition {
     /// Stable MCP tool name.
     pub name: String,
@@ -929,5 +930,18 @@ mod tests {
         }));
         assert!(session.is_subscribed());
         assert_eq!(session.view_revision(), 4);
+    }
+
+    #[test]
+    fn tool_definition_rejects_unknown_fields() {
+        let def = v1_tool_definitions()
+            .into_iter()
+            .next()
+            .expect("at least one v1 tool definition");
+        let mut val = serde_json::to_value(&def).expect("serialize tool definition");
+        val.as_object_mut()
+            .expect("tool definition object")
+            .insert("smuggled".to_owned(), json!(true));
+        assert!(serde_json::from_value::<ToolDefinition>(val).is_err());
     }
 }

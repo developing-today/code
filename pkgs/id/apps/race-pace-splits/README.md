@@ -32,3 +32,10 @@ bash program/build.sh         # builds program/race-pace-splits.wasm
 bash web/build.sh             # builds web/race-pace-splits-web.wasm
 bash stdio/build.sh           # builds stdio/race-pace-splits-stdio
 ```
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `id = "race-pace-splits"` (`name = "Race Pace & Split Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`)
+- **Program & Web:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/race-pace-splits"`)
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & purity:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/race-pace-splits-web.wasm"`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)

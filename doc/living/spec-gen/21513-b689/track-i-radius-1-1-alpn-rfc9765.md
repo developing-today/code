@@ -1,7 +1,7 @@
 # RFC 9765: RADIUS/1.1: Leveraging Application-Layer Protocol Negotiation (ALPN) to Remove MD5 (Track I, I910-I912)
 
 - **Batch:** `21513-b689` (Track I: `I910`, `I911`, `I912`)
-- **Primary Source:** RFC 9765, *RADIUS/1.1: Leveraging Application-Layer Protocol Negotiation (ALPN) to Remove MD5* (A. DeKok, IETF RADEXT WG, April 2025, Experimental; updates RFC 2865, RFC 2866, RFC 5176, RFC 6613, RFC 6614, RFC 7360) - https://www.rfc-editor.org/info/rfc9765/
+- **Primary Source:** RFC 9765, _RADIUS/1.1: Leveraging Application-Layer Protocol Negotiation (ALPN) to Remove MD5_ (A. DeKok, IETF RADEXT WG, April 2025, Experimental; updates RFC 2865, RFC 2866, RFC 5176, RFC 6613, RFC 6614, RFC 7360) - https://www.rfc-editor.org/info/rfc9765/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. ALPN Negotiation, TLS 1.3+, and Session Resumption (I910)
@@ -28,13 +28,13 @@ RFC 9765 defines **RADIUS/1.1**, a transport profile for RADIUS over TLS (`2083/
 
 ### 2.1 20-Octet Header Layout (Section 4.1)
 
-| Offset | Length | Field | RADIUS/1.1 Rules |
-| :--- | :--- | :--- | :--- |
-| `0` | 1 octet | `Code` | Unchanged from RFC 2865. |
-| `1` | 1 octet | `Reserved-1` | Replaces legacy `Identifier`. MUST be `0` on send; MUST be ignored on receive. |
-| `2..3` | 2 octets | `Length` | Unchanged (default 4096-octet max; RFC 7930 larger packets still usable). |
-| `4..7` | 4 octets | `Token` | Replaces `Identifier` + Authenticator correlation across all packet codes. |
-| `8..19` | 12 octets | `Reserved-2` | MUST be `0` on send; MUST be ignored on receive. |
+| Offset  | Length    | Field        | RADIUS/1.1 Rules                                                               |
+| :------ | :-------- | :----------- | :----------------------------------------------------------------------------- |
+| `0`     | 1 octet   | `Code`       | Unchanged from RFC 2865.                                                       |
+| `1`     | 1 octet   | `Reserved-1` | Replaces legacy `Identifier`. MUST be `0` on send; MUST be ignored on receive. |
+| `2..3`  | 2 octets  | `Length`     | Unchanged (default 4096-octet max; RFC 7930 larger packets still usable).      |
+| `4..7`  | 4 octets  | `Token`      | Replaces `Identifier` + Authenticator correlation across all packet codes.     |
+| `8..19` | 12 octets | `Reserved-2` | MUST be `0` on send; MUST be ignored on receive.                               |
 
 ### 2.2 Token Generation and Deduplication (Section 4.2)
 

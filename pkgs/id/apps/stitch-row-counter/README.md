@@ -13,13 +13,15 @@ Declared in `app.toml` (`id = "stitch-row-counter"`, `name = "Stitch & Row Count
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/stitch-row-counter-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`)
-- **Tests & build scripts:** 152 inline `expect` tests in `core/App.roc`; `web/build.sh`, `verify.sh`, `verify-browser.sh`, and `verify.test.mjs` are checked in (`program/main.roc` and `stdio/main.roc` exist, while standalone `program/build.sh` and `stdio/build.sh` scripts are not checked in yet)
+- **Tests & build scripts:** 152 inline `expect` tests in `core/App.roc`; `program/build.sh` and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`), `web/build.sh`, `verify.sh`, `verify-browser.sh`, and `verify.test.mjs` are checked in
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
 roc test core/main.roc
+bash program/build.sh
 bash web/build.sh
+bash stdio/build.sh
 bash verify.sh
 ```
 

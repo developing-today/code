@@ -8,10 +8,21 @@ import runtime.CircuitBreaker
 import runtime.Lease
 import runtime.RetryBudget
 import runtime.Semaphore
-import runtime.TokenBucket
 import runtime.SlidingWindow
 import runtime.HealthGate
 import runtime.TimeoutBudget
+import runtime.Cooldown
+import runtime.HeartbeatWatch
+import runtime.HedgeTimer
+import runtime.ConcurrencyCap
+import runtime.DeadLetterCap
+import runtime.WarmupRamp
+import runtime.BatchFlush
+import runtime.IdleTimeout
+import runtime.DrainGate
+import runtime.BulkheadPool
+import runtime.CircuitWindow
+import runtime.EpochBarrier
 
 Consumer := {}.{}
 
@@ -157,10 +168,9 @@ expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, c
 }
 expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0
 
-## RetryBudget, Semaphore, TokenBucket: one public behaviour each, through the package.
+## RetryBudget, Semaphore: one public behaviour each, through the package.
 expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
 expect Semaphore.init(0) == Err(InvalidCapacity)
-expect TokenBucket.init(0, 2, 1000, 0) == Err(InvalidCapacity)
 
 ## SlidingWindow: one public behaviour each, through the package.
 expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
@@ -168,3 +178,36 @@ expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
 ## HealthGate, TimeoutBudget: one public behaviour each, through the package.
 expect HealthGate.init(0, 2, 5_000, 100) == Err(InvalidThreshold)
 expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
+
+## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
+expect Cooldown.init(0) == Err(InvalidInterval)
+expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
+
+## HeartbeatWatch.health_at replaces id-sync's retired PeerHeartbeat (#32030).
+expect {
+    match HeartbeatWatch.init(1_000, 3_000, 0) {
+        Ok(w) => HeartbeatWatch.health_at(w, 500) == Alive and HeartbeatWatch.health_at(w, 1_500) == Suspect and HeartbeatWatch.health_at(w, 3_000) == Dead
+        Err(_) => Bool.False
+    }
+}
+
+expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
+
+expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
+
+expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
+
+expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
+
+expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
+
+## IdleTimeout: one public behaviour each, through the package.
+expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
+
+## DrainGate: one public behaviour each, through the package.
+expect DrainGate.init(0) == Err(InvalidCapacity)
+
+## BulkheadPool, CircuitWindow, EpochBarrier: one public behaviour each, through the package.
+expect BulkheadPool.init(0, 4) == Err(InvalidCapacity)
+expect CircuitWindow.init(0, 1, 1) == Err(InvalidConfig)
+expect EpochBarrier.init(1, 0) == Err(InvalidQuorum)

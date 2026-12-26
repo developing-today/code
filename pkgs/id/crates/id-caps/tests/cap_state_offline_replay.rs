@@ -120,7 +120,8 @@ fn from_json_rejects_unknown_fields_on_event_and_optional() {
 
 #[test]
 fn from_json_rejects_blank_identifiers_and_inconsistent_granted_optional() {
-    let blank_hash = r#"{"agreement_hash":"   ","granted":{},"kind":"cap_state","optional":{},"version":1}"#;
+    let blank_hash =
+        r#"{"agreement_hash":"   ","granted":{},"kind":"cap_state","optional":{},"version":1}"#;
     assert!(matches!(
         CapStateEvent::from_json(blank_hash),
         Err(CapStateError::Json(_))

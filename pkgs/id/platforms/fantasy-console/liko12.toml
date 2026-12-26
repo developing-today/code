@@ -1,8 +1,9 @@
-# LIKO-12 platform declaration — catalogue entry for Epic #31813 / #31705.
+# LIKO-12 cartridge machine declaration — fixed-capability VM catalogue entry
+# for Epic #31813 / #31705 (classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (IDEA-0524):
 # format version 1, host-attested catalogue filing, forward-only
-# version/epoch.
+# version/epoch. Not an ID/Roc app execution platform (roc_app_platform = false).
 #
 # IMPORTANT HONESTY NOTE: LIKO-12 (upstream LIKO-12/LIKO-12, archived
 # 2024-01-24, MIT) executes Lua/DiskOS virtual disks (.lk12). This
@@ -11,7 +12,8 @@
 # at 60 Hz, which exceeds minimal-profile.toml's 160x160 / 4-color bounds.
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "liko12"
 display_name = "LIKO-12 fantasy computer (DiskOS Lua subset)"
 version = 1
@@ -19,6 +21,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "LIKO-12"
+tier = "clean-room-subset"
+guest_format = "LIKO-12 virtual disk (.lk12)"
+scope = "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

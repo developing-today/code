@@ -15,8 +15,8 @@ use id_store::vector_envelope::{
     envelope_digest, pipeline_context,
 };
 use id_store::vector_job::{
-    ArtifactVerifier, DerivedArtifact, IndexOutcome, JobKey, JobPhase,
-    PipelineIdentity, VectorJobError, VectorJobQueue,
+    ArtifactVerifier, DerivedArtifact, IndexOutcome, JobKey, JobPhase, PipelineIdentity,
+    VectorJobError, VectorJobQueue,
 };
 use proptest::prelude::*;
 

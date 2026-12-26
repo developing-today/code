@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use id_sync::federation::slices::b08_sync_scope::Exclusion;
 use id_sync::federation::slices::b09_anti_entropy::{
-    Exchange, Inventory, ObjectDivergence, Offer, Transfer, divergence, diverged_objects,
+    Exchange, Inventory, ObjectDivergence, Offer, Transfer, diverged_objects, divergence,
     object_digest,
 };
 use proptest::prelude::*;

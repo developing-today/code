@@ -1,9 +1,7 @@
 //! Property-based tests for `id_worlds::compile_credits` pricing, token-bucket
 //! refill/cap bounds, admission scheduling, negative-debt recovery, and admin metering.
 
-use id_worlds::compile_credits::{
-    Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS,
-};
+use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use proptest::prelude::*;
 
 proptest! {

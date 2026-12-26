@@ -2,7 +2,7 @@
 
 Bridge uses a deterministic 52-card deal for four seats. The seed and hand number determine the same shuffled deck on every platform. Before dummy is exposed, a seat sees its own hand and only counts for the others; public records contain no unplayed card faces. Played cards and the public deck commitment are recorded.
 
-Commands: `as n|e|s|w|spectator`, `bid <1C..7NT|pass|double|redouble>`, `play <card>`, `hint`, `cpu`, `next`, `new <seed>`, `help`, and `quit`. The view ends with a button row (`[bid pass] [hint] [cpu] [next] [help]`) whose labels are those command words.
+Commands: `as n|e|s|w|spectator`, `bid <1C..7NT|pass|double|X|redouble|XX>`, `play <card>`, `hint`, `cpu`, `next`, `new <seed>`, `help`, and `quit`. The view ends with a button row (`[bid pass] [hint] [cpu] [next] [help]`) whose labels are those command words.
 
 The acceptance test uses a permutation oracle: all 52 cards occur exactly once, each hand contains 13, and neighboring seat projections do not reveal one another's hand. The auction rotates from the dealer (north on the first hand), rejects out-of-turn and non-increasing bids, enforces opposing-partnership doubles and same-partnership redoubles, and closes after three passes following a contract or four opening passes. Auction calls are public in the view/record and survive snapshot restore.
 
@@ -14,10 +14,14 @@ Duplicate scoring is implemented with cumulative NS/EW totals that only grow. Vu
 
 ## Platforms & Contract
 
+- **Version & genres (`app.toml`):** `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program entrypoint (`app.toml`):** `[program]` `kind = "roc-world"`, `source = "program/"`
 - **Supported platforms (`app.toml`):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web interface:** `mode = "adapter"`, `route = "/bridge"`, `wasm_bundle = "web/bridge-web.wasm"`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` in `core/App.roc`)
+- **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
+- **Snapshot & restore (`core/App.roc`):** `snapshot` emits JSON with `v` (`"BRIDGE2"`), `seed`, `hand_no`, `viewer`, `cpu`, `score_ns`, `score_ew`, `auction_calls`, `play_calls`, and optional `notice` (for allowlisted viewer/help/quit/CPU/hint/error notices). `restore` accepts `"BRIDGE2"`, `"BRIDGE1"`, or a legacy numeric seed (up to 12 digits), validates `seed < 1000000007` and `1 <= hand_no <= 10000`, and falls back to `init(0)` on invalid input or replay failure.
 
 ## Hosts and Checks
 
@@ -29,3 +33,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+- `roc test core/main.roc` runs the `24` inline `expect` tests in `core/App.roc`.
+- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/bridge.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/bridge-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `stdio/build.sh` builds `stdio/bridge-stdio` (`--target=x64musl`).

@@ -46,16 +46,17 @@ Aliases are normalized to one canonical command before they reach history, so sn
 ## Projection, records, and snapshots
 
 - **View/layout:** `view` and `layout` render the header (round, mode, team, phase, short commitment), a live score line (both scores and agent counts, streak, clock, guesses left, match-point/clock warnings), the current clue, a per-role action line (`ACTION: hint for CPU spymaster clue`, `ACTION: clue <word> <count>`, `ACTION: guess <1..25> or end`, `ACTION: reveal`, `READ ONLY: follow the clue and revealed words`, or `WAIT: <team> <phase>`), the button row, the per-viewer board projection, the latest message, and the last two journal entries. Operatives and spectators never receive unrevealed key labels. `stdio_view` renders the same header, score, clue, buttons, board, and message for the text box.
-- **Wants:** `wants` returns `"{}"` (pure app; `app.toml` declares `purity = "pure"`, `permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter route `/codenames`, and `wasm_bundle = "web/codenames-web.wasm"`).
+- **Wants & manifest (`app.toml`):** `wants` returns `"{}"` (pure app; `app.toml` declares `id = "codenames"`, `name = "Codenames"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.cli] commands = ["as", "clue", "guess", "end", "reveal"]`, `[interfaces.web] mode = "adapter"`, `route = "/codenames"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/codenames-web.wasm"`, `purity = "pure"`, and `permissions = []`).
 - **Records:** `records` emits JSON with `app_id`, `phase`, `team`, `commitment`, `opened` (1-based cell numbers), `journal`, `winner`, `steps`, `mode`, `round`, `score_red`, `score_blue`, `streak`, `best_streak`, and `turns_left` — never the unrevealed key.
 - **Snapshots:** `snapshot` emits `{ "version": "CODENAMES2", "seed", "history" }` where `seed` is the origin seed of the run and `history` is the canonical command tape, so rounds dealt by `next` replay exactly. `restore` replays `history` from `init(seed)`; legacy `CODENAMES1` snapshots restore onto their original consecutive-slice board and manual game (no CPU joins a tape that never pressed `hint`), and invalid JSON or a mismatched version falls back to `init(1)`.
 
 ## Build and test
 
-All rules, projections, and 27 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (there is no `program/build.sh`). From `pkgs/id`, in the Roc toolchain environment:
+All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`). From `pkgs/id`, in the Roc toolchain environment:
 
 ```sh
 roc test apps/codenames/core/main.roc
+bash apps/codenames/program/build.sh
 bash apps/codenames/web/build.sh
 bash apps/codenames/stdio/build.sh
 ```

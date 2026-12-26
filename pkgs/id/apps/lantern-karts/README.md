@@ -32,7 +32,7 @@ Additional controls: **C** (`circuit`) switches circuits between races, **V** (`
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "lantern-karts"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/lantern-karts`.
+`app.toml` declares `id = "lantern-karts"`, `name = "Lantern Karts"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` at route `/lantern-karts`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`

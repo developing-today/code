@@ -27,13 +27,15 @@ fn arb_valid_binding() -> impl Strategy<Value = QueryBinding> {
         1u64..100_000u64,
         1u32..64u32,
     )
-        .prop_map(|(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
-            query_digest,
-            scope,
-            issued_at,
-            expires_at: issued_at.saturating_add(ttl),
-            initial_max_hops,
-        })
+        .prop_map(
+            |(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
+                query_digest,
+                scope,
+                issued_at,
+                expires_at: issued_at.saturating_add(ttl),
+                initial_max_hops,
+            },
+        )
 }
 
 fn arb_identity() -> impl Strategy<Value = RequestIdentity> {
@@ -292,7 +294,10 @@ fn dedup_ledger_zero_capacity_reports_ledger_full() {
     let mut ledger = DedupLedger::new(0, 10);
 
     assert_eq!(ledger.observe(&ident, 150), Classification::LedgerFull);
-    assert_eq!(ledger.complete(&ident, outcome), Err(DedupError::UnknownRequest));
+    assert_eq!(
+        ledger.complete(&ident, outcome),
+        Err(DedupError::UnknownRequest)
+    );
     let snap = ledger.snapshot_at(150);
     assert_eq!(snap.capacity, 0);
     assert_eq!(snap.total_entries, 0);

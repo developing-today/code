@@ -48,6 +48,7 @@ try {
       "skip-tiny": { type: "boolean", default: false },
       "skip-media": { type: "boolean", default: false },
       "skip-churn": { type: "boolean", default: false },
+      "skip-save": { type: "boolean", default: false },
     },
     strict: true,
     allowPositionals: false,
@@ -620,7 +621,7 @@ try {
   }
 
   // 4B + 5. save-objects.mjs >= 1 GiB (WebCrypto SHA-256) chunked upload + 206 Range + 65,536 tombstone churn & compaction
-  if (!values["skip-churn"] || !values["skip-media"]) {
+  if (!values["skip-save"] || !values["skip-churn"]) {
     const id = "u-" + "b".repeat(64);
     const storage = catalogDb();
     let marker = null, alarm = null;

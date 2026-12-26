@@ -1,1 +1,1 @@
-package [Decimal, Ratio, Duration, Tokens, Summary, Clamp, ByteSize, Slug, Pagination, Percent, Interval, Ascii, JsonString, Sat, Quota, RangeWindow, RateScale] {}
+package [Decimal, Ratio, Duration, Tokens, Summary, Clamp, ByteSize, Slug, Percent, Interval, Ascii, JsonString, Sat, Quota, RangeWindow, RateScale, WindowStep, RingIndex, Align, HistogramBucket, Stride, AspectRatio, BitMask, GridCoord, ByteRange, ChunkPlan, FixedPoint, SpanWindow] {}
