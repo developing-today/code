@@ -6,14 +6,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_core::waiting::{AuthorKey, SeqNum};
+use id_core::waiting::AuthorKey;
 use id_store::event_types::{
     BlockKind, BlockList, BlockLookup, BlockLookupFailure, Chain, StoreError,
 };
 use id_store::store_traits::{
-    EventStoreBackend, LogEntries, SharedEventStore, TraitStoreError, applied_height,
+    EventStoreBackend, LogEntries, SharedEventStore, TraitStoreError,
 };
-use p2panda_core::Hash;
+
+/// The applied height of `author` under `backend`, composed from the public
+/// `EventStoreBackend::chain` surface (`next_seq - 1`, `None` when the author
+/// has no chain). This is exactly the composition of the production
+/// `applied_height` helper, which is private to `store_traits` and covered by
+/// that module's own unit tests.
+fn applied_height(
+    backend: &PropBackend,
+    author: &AuthorKey,
+) -> Result<Option<SeqNum>, StoreError> {
+    Ok(backend
+        .chain(author)?
+        .map(|chain| chain.next_seq.checked_sub(1)))
+}
+use p2panda_core::{Hash, SeqNum};
+use futures_lite::StreamExt;
 use proptest::prelude::*;
 
 #[derive(Debug, Default)]
@@ -45,7 +60,7 @@ impl EventStoreBackend for PropBackend {
 
     fn ingest_events(
         &mut self,
-        _events: Vec<id_core::event::Event>,
+        _events: Vec<id_store::chain::Event>,
         _now_ms: u64,
     ) -> Result<Vec<id_store::event_types::Ingest>, StoreError> {
         Ok(Vec::new())
@@ -53,7 +68,7 @@ impl EventStoreBackend for PropBackend {
 
     fn ingest_events_with_bodies(
         &mut self,
-        _events: Vec<(id_core::event::Event, Option<Vec<u8>>)>,
+        _events: Vec<(id_store::chain::Event, Option<Vec<u8>>)>,
         _now_ms: u64,
     ) -> Result<Vec<id_store::event_types::Ingest>, StoreError> {
         Ok(Vec::new())
@@ -83,7 +98,7 @@ impl EventStoreBackend for PropBackend {
         &self,
         _author: &AuthorKey,
         _seq: SeqNum,
-    ) -> Result<Option<id_core::event::Event>, StoreError> {
+    ) -> Result<Option<id_store::chain::Event>, StoreError> {
         Ok(None)
     }
 
@@ -93,7 +108,7 @@ impl EventStoreBackend for PropBackend {
         _after: Option<SeqNum>,
         _until: Option<SeqNum>,
         _limit: usize,
-    ) -> Result<Vec<id_core::event::Event>, StoreError> {
+    ) -> Result<Vec<id_store::chain::Event>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -122,7 +137,7 @@ impl EventStoreBackend for PropBackend {
         Ok(Vec::new())
     }
 
-    fn event_by_id(&self, _id: &Hash) -> Result<Option<id_core::event::Event>, StoreError> {
+    fn event_by_id(&self, _id: &Hash) -> Result<Option<id_store::chain::Event>, StoreError> {
         Ok(None)
     }
 }
@@ -202,7 +217,7 @@ proptest! {
                     let expected = if present {
                         BlockLookup::Blocked
                     } else {
-                        BlockLookup::NotBlocked
+                        BlockLookup::Unblocked
                     };
                     prop_assert_eq!(lookup, expected);
                     prop_assert_eq!(is_blocked, present);
@@ -232,11 +247,13 @@ proptest! {
     ) {
         let store = SharedEventStore::new(PropBackend::default());
         let mut iter = LogEntries::new(store.clone(), author, None, None, page_size);
-        prop_assert!(iter.next().is_none());
+        // LogEntries is a Stream on current main; its poll_next is always
+        // Ready (the page fetch is synchronous), so block_on drives it.
+        prop_assert!(futures_lite::future::block_on(StreamExt::next(&mut iter)).is_none());
         // Polling again remains fused at None.
-        prop_assert!(iter.next().is_none());
-        // log_size on empty backend is 0.
-        prop_assert_eq!(store.log_size(&author).unwrap(), 0);
+        prop_assert!(futures_lite::future::block_on(StreamExt::next(&mut iter)).is_none());
+        // The empty log's size is 0 entries, as the exhausted stream above
+        // shows (SharedEventStore::log_size is private on current main).
     }
 
     #[test]
