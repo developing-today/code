@@ -79,7 +79,7 @@ proptest! {
                 prop_assert!(chunk.ends_with(b"\n"));
                 reassembled.extend_from_slice(chunk);
             }
-            prop_assert_eq!(reassembled, payload);
+            prop_assert_eq!(reassembled, payload.clone());
         }
 
         // Non-empty payload missing trailing newline is always MalformedPayload.
