@@ -182,7 +182,7 @@ proptest! {
             return Ok(());
         };
         let graph = LogicalGraphId::new([graph_byte; 32]);
-        let cap = QueryCap::issue(graph, &q, Frontier::default(), expires_at);
+        let cap = QueryCap::issue(graph, &q, Frontier([0u8; 32]), expires_at);
 
         prop_assert_eq!(cap.id(), cap.id());
         prop_assert_eq!(cap.is_expired(now), now >= expires_at);
@@ -219,7 +219,7 @@ proptest! {
     ) {
         let graph = LogicalGraphId::new([graph_byte; 32]);
         prop_assert_eq!(
-            QueryPathCap::issue(graph, &[], Frontier::default(), expires_at),
+            QueryPathCap::issue(graph, &[], Frontier([0u8; 32]), expires_at),
             Err(PathIssueError::EmptyPathSet)
         );
 
@@ -232,7 +232,7 @@ proptest! {
             return Ok(());
         };
 
-        let single_cap = QueryCap::issue(graph, &q1, Frontier::default(), expires_at);
+        let single_cap = QueryCap::issue(graph, &q1, Frontier([0u8; 32]), expires_at);
         let from_single = QueryPathCap::from_cap(&single_cap);
         prop_assert!(from_single.names(&q1));
         prop_assert_eq!(from_single.expires_at, expires_at);
@@ -240,7 +240,7 @@ proptest! {
         let Ok(path_cap) = QueryPathCap::issue(
             graph,
             &[q1.clone(), q2.clone()],
-            Frontier::default(),
+            Frontier([0u8; 32]),
             expires_at,
         ) else {
             prop_assert!(false, "non-empty QueryPathCap must issue");
