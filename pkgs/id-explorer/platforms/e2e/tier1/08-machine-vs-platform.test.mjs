@@ -1,20 +1,46 @@
 // Tier 1 — Area 8: Machine vs ID/Roc App Platform Taxonomy (Issue #32083).
-// Covers Row #28 (all 5 Issue #32083 acceptance criteria) in pure opaque-box Node ESM:
+// Covers Row #28 (all 5 Issue #32083 acceptance criteria) via opaque-box Node ESM
+// checks and live headless Chromium execution of /try/store/ and /try/platforms/:
 //   AC1: Distinct 3-category taxonomy (id-roc-platform / cartridge-machine / fixture-subset)
 //        and #21467 conformance promotion gate; preserved layout, IDs, routes, and saves.
 //   AC2: 18 fantasy-console/*.toml declarations + check_declarations.py positive/negative gate.
 //   AC3: SystemRegistry, all 20 adapters anti-spoofing, Contract #2 cartridge-manifest,
-//        Explorer profiles/listings/src/store/store.mjs/platform.mjs/system.mjs/cabinet.mjs.
+//        Explorer profiles/listings/src/store, live Chromium store/store.mjs & platform.mjs UI,
+//        system.mjs badges, and super/cabinet.mjs helpers.
 //   AC4: Architecture, book, and SDK docs + existing #21467 conformance kit artifacts.
 //   AC5: Preserved id.vm-save/v1 keys, /try/system/<id>/ routes, directory layout, and HTML landmarks.
 
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { importRepoModule, oracleName, repoPath, runCli } from "../helpers/env.mjs";
+import { fileURLToPath } from "node:url";
+import {
+  getRepoRoot,
+  importRepoModule,
+  launchHeadlessChrome,
+  oracleName,
+  repoPath,
+  runCli,
+} from "../helpers/env.mjs";
 import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+
+const HARNESS_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../..");
 
 const EXPECTED_18_TOML_STEMS = Object.freeze([
   "chip8",
@@ -98,372 +124,391 @@ function parseFantasyConsoleTomls() {
   return JSON.parse(res.stdout);
 }
 
-const JS_REGEX_PRECEDING_KEYWORDS = new Set([
-  "return",
-  "case",
-  "throw",
-  "delete",
-  "void",
-  "typeof",
-  "yield",
-  "await",
-  "in",
-  "instanceof",
-  "new",
-  "of",
-  "do",
-  "else",
-  "export",
-  "default",
+const BROWSER_MIME_TYPES = Object.freeze({
+  ".html": "text/html; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+});
+
+// Minimal valid W3C WASM-4 cartridge binary (imports env.memory 1..1 page and exports
+// start() & update()) served for /try/platforms/trail.wasm only when built/try/platforms/trail.wasm
+// has not been pre-staged. Loaded natively by Chromium WebAssembly.instantiate (zero JS shims).
+const MINIMAL_WASM4_TRAIL_CARTRIDGE = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x02, 0x10, 0x01, 0x03, 0x65, 0x6e, 0x76, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x01, 0x01, 0x01,
+  0x03, 0x03, 0x02, 0x00, 0x00,
+  0x07, 0x12, 0x02,
+  0x05, 0x73, 0x74, 0x61, 0x72, 0x74, 0x00, 0x00,
+  0x06, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x00, 0x01,
+  0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b,
 ]);
 
-const JS_PAREN_REGEX_KEYWORDS = new Set(["if", "while", "for", "with"]);
-
-/**
- * Minimal JavaScript lexical scanner that accurately distinguishes comments,
- * single/double-quoted strings, template literals (including nested `${...}`),
- * and regex literals vs division operators.
- */
-function scanJsTokens(src) {
-  const tokens = [];
-  const len = src.length;
-  let i = 0;
-  let canStartRegex = true;
-  let prevWasDot = false;
-  let lastWord = "";
-  const parenStack = [];
-  const braceStack = [];
-
-  const isWs = (ch) =>
-    ch === " " ||
-    ch === "\t" ||
-    ch === "\r" ||
-    ch === "\n" ||
-    ch === "\f" ||
-    ch === "\v" ||
-    ch === "\u2028" ||
-    ch === "\u2029" ||
-    ch === "\ufeff" ||
-    ch === "\u00a0";
-  const isLineTerm = (ch) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
-  const isIdStart = (ch) => /[A-Za-z_$]/.test(ch);
-  const isIdPart = (ch) => /[A-Za-z0-9_$]/.test(ch);
-
-  const scanTemplateChunk = (startIdx) => {
-    const openedWithBacktick = src[startIdx] === "`";
-    let j = startIdx + 1;
-    while (j < len) {
-      const c = src[j];
-      if (c === "\\") {
-        j += 2;
-        continue;
-      }
-      if (c === "`") {
-        j += 1;
-        tokens.push({
-          type: openedWithBacktick ? "template_full" : "template_tail",
-          text: src.slice(startIdx, j),
-          start: startIdx,
-          end: j,
-        });
-        i = j;
-        canStartRegex = false;
-        prevWasDot = false;
-        lastWord = "";
-        return;
-      }
-      if (c === "$" && j + 1 < len && src[j + 1] === "{") {
-        j += 2;
-        tokens.push({
-          type: openedWithBacktick ? "template_head" : "template_mid",
-          text: src.slice(startIdx, j),
-          start: startIdx,
-          end: j,
-        });
-        braceStack.push("template");
-        i = j;
-        canStartRegex = true;
-        prevWasDot = false;
-        lastWord = "";
-        return;
-      }
-      j += 1;
-    }
-    tokens.push({
-      type: openedWithBacktick ? "template_full" : "template_tail",
-      text: src.slice(startIdx, len),
-      start: startIdx,
-      end: len,
-    });
-    i = len;
-  };
-
-  while (i < len) {
-    const ch = src[i];
-    const next = i + 1 < len ? src[i + 1] : "";
-
-    if (isWs(ch)) {
-      let j = i + 1;
-      while (j < len && isWs(src[j])) j += 1;
-      tokens.push({ type: "ws", text: src.slice(i, j), start: i, end: j });
-      i = j;
-      continue;
-    }
-
-    // Line comment: // ...
-    if (ch === "/" && next === "/") {
-      let j = i + 2;
-      while (j < len && !isLineTerm(src[j])) j += 1;
-      tokens.push({ type: "comment", kind: "line", text: src.slice(i, j), start: i, end: j });
-      i = j;
-      continue;
-    }
-
-    // Block comment: /* ... */
-    if (ch === "/" && next === "*") {
-      let j = i + 2;
-      while (j < len) {
-        if (src[j] === "*" && j + 1 < len && src[j + 1] === "/") {
-          j += 2;
-          break;
-        }
-        j += 1;
-      }
-      tokens.push({ type: "comment", kind: "block", text: src.slice(i, j), start: i, end: j });
-      i = j;
-      continue;
-    }
-
-    // Regex literal when `/` appears in expression-start position
-    if (ch === "/" && canStartRegex) {
-      let j = i + 1;
-      let inClass = false;
-      let closed = false;
-      while (j < len) {
-        const c = src[j];
-        if (c === "\\") {
-          j += 2;
-          continue;
-        }
-        if (c === "[") {
-          inClass = true;
-        } else if (c === "]" && inClass) {
-          inClass = false;
-        } else if (c === "/" && !inClass) {
-          j += 1;
-          while (j < len && /[a-zA-Z]/.test(src[j])) j += 1;
-          closed = true;
-          break;
-        } else if (isLineTerm(c)) {
-          break;
-        }
-        j += 1;
-      }
-      if (closed) {
-        tokens.push({ type: "regex", text: src.slice(i, j), start: i, end: j });
-        i = j;
-        canStartRegex = false;
-        prevWasDot = false;
-        lastWord = "";
-        continue;
-      }
-    }
-
-    // Single- or double-quoted string literal
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      let j = i + 1;
-      while (j < len) {
-        const c = src[j];
-        if (c === "\\") {
-          j += 2;
-          continue;
-        }
-        if (c === quote) {
-          j += 1;
-          break;
-        }
-        j += 1;
-      }
-      tokens.push({ type: "string", text: src.slice(i, j), start: i, end: j });
-      i = j;
-      canStartRegex = false;
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    // Template literal
-    if (ch === "`") {
-      scanTemplateChunk(i);
-      continue;
-    }
-
-    // Closing brace: either resumes enclosing template literal or closes a block
-    if (ch === "}") {
-      const top = braceStack.pop();
-      if (top === "template") {
-        scanTemplateChunk(i);
-      } else {
-        tokens.push({ type: "punct", text: "}", start: i, end: i + 1 });
-        i += 1;
-        canStartRegex = true;
-        prevWasDot = false;
-        lastWord = "";
-      }
-      continue;
-    }
-
-    if (ch === "{") {
-      braceStack.push("block");
-      tokens.push({ type: "punct", text: "{", start: i, end: i + 1 });
-      i += 1;
-      canStartRegex = true;
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    if (ch === "(") {
-      parenStack.push(!prevWasDot && JS_PAREN_REGEX_KEYWORDS.has(lastWord));
-      tokens.push({ type: "punct", text: "(", start: i, end: i + 1 });
-      i += 1;
-      canStartRegex = true;
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    if (ch === ")") {
-      tokens.push({ type: "punct", text: ")", start: i, end: i + 1 });
-      i += 1;
-      canStartRegex = Boolean(parenStack.pop());
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    if (isIdStart(ch)) {
-      let j = i + 1;
-      while (j < len && isIdPart(src[j])) j += 1;
-      const word = src.slice(i, j);
-      tokens.push({ type: "ident", text: word, start: i, end: j });
-      i = j;
-      canStartRegex = !prevWasDot && JS_REGEX_PRECEDING_KEYWORDS.has(word);
-      prevWasDot = false;
-      lastWord = word;
-      continue;
-    }
-
-    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(next))) {
-      let j = i + 1;
-      while (j < len && /[0-9A-Za-z_.]/.test(src[j])) {
-        if ((src[j] === "e" || src[j] === "E") && (src[j + 1] === "+" || src[j + 1] === "-")) {
-          j += 2;
-          continue;
-        }
-        j += 1;
-      }
-      tokens.push({ type: "number", text: src.slice(i, j), start: i, end: j });
-      i = j;
-      canStartRegex = false;
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
-      tokens.push({ type: "punct", text: ch + next, start: i, end: i + 2 });
-      i += 2;
-      canStartRegex = false;
-      prevWasDot = false;
-      lastWord = "";
-      continue;
-    }
-
-    if (ch === ".") {
-      if (src.slice(i, i + 3) === "...") {
-        tokens.push({ type: "punct", text: "...", start: i, end: i + 3 });
-        i += 3;
-        canStartRegex = true;
-        prevWasDot = false;
-      } else {
-        tokens.push({ type: "punct", text: ".", start: i, end: i + 1 });
-        i += 1;
-        canStartRegex = false;
-        prevWasDot = true;
-      }
-      lastWord = "";
-      continue;
-    }
-
-    tokens.push({ type: "punct", text: ch, start: i, end: i + 1 });
-    i += 1;
-    canStartRegex = ch !== "]";
-    prevWasDot = false;
-    lastWord = "";
-  }
-
-  return tokens;
-}
-
-/**
- * Strip `//` and `/* ... *\/` comments from JavaScript source while preserving
- * strings, template literals (with `${...}`), and regex literals.
- */
-function stripJsComments(src) {
-  const parts = [];
-  for (const tok of scanJsTokens(src)) {
-    if (tok.type === "comment") {
-      if (tok.kind === "block") {
-        parts.push(/[\r\n\u2028\u2029]/.test(tok.text) ? "\n" : " ");
-      }
-    } else {
-      parts.push(tok.text);
-    }
-  }
-  return parts.join("");
-}
-
-/**
- * Extract the balanced delimiter block (`{...}`, `(...)`, `[...]`) opened at the
- * final character of `headerRe` in active JS code (never matching inside strings,
- * templates, or regex literals).
- */
-function extractBalancedBlock(code, headerRe, openChar, closeChar) {
-  const tokens = scanJsTokens(code);
-  const flags = headerRe.flags.includes("g") ? headerRe.flags : `${headerRe.flags}g`;
-  const re = new RegExp(headerRe.source, flags);
-  for (const match of code.matchAll(re)) {
-    const headTok = tokens.find((t) => match.index >= t.start && match.index < t.end);
-    if (
-      !headTok ||
-      headTok.type === "string" ||
-      headTok.type === "regex" ||
-      headTok.type.startsWith("template_")
-    ) {
-      continue;
-    }
-    const openOffset = match.index + match[0].length - 1;
-    const startIdx = tokens.findIndex(
-      (t) => t.start === openOffset && t.type === "punct" && t.text === openChar,
+function execFileAsync(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...opts },
+      (error, stdout, stderr) => {
+        const status = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+        resolve({ status, stdout: stdout ?? "", stderr: stderr ?? "", error: error ?? null });
+      },
     );
-    if (startIdx === -1) continue;
-    let depth = 0;
-    for (let k = startIdx; k < tokens.length; k += 1) {
-      const t = tokens[k];
-      if (t.type === "punct") {
-        if (t.text === openChar) depth += 1;
-        else if (t.text === closeChar) {
-          depth -= 1;
-          if (depth === 0) {
-            return code.slice(openOffset, t.end);
+  });
+}
+
+/**
+ * Resolve staged roc-web-wasm `launchpad.wasm` under `root`, or compile it genuinely
+ * from `root/pkgs/id/apps/launchpad/web/main.roc` + `host/src/host.zig` in an isolated
+ * ephemeral `/tmp` build directory (always deleted in `finally`, zero worktree mutations,
+ * zero JS shims).
+ */
+async function resolveOrBuildLaunchpadWasm(root) {
+  const stagedCandidates = [
+    "pkgs/id-explorer/built/try/store/launchpad.wasm",
+    "pkgs/id-explorer/built/try/player/apps/launchpad-web.wasm",
+    "pkgs/id/apps/launchpad/web/launchpad-web.wasm",
+  ];
+  for (const rel of stagedCandidates) {
+    const candidate = path.join(root, rel);
+    if (existsSync(candidate)) {
+      return readFileSync(candidate);
+    }
+  }
+
+  const idRoot = path.join(root, "pkgs/id");
+  const tmpBuildDir = mkdtempSync(path.join(os.tmpdir(), "e2e-32083-wasm-"));
+  try {
+    mkdirSync(path.join(tmpBuildDir, "examples/roc-web-wasm/targets/wasm32"), { recursive: true });
+    mkdirSync(path.join(tmpBuildDir, "apps/launchpad/web"), { recursive: true });
+    cpSync(
+      path.join(idRoot, "examples/roc-web-wasm/platform.roc"),
+      path.join(tmpBuildDir, "examples/roc-web-wasm/platform.roc"),
+      { dereference: true },
+    );
+    symlinkSync(path.join(idRoot, "examples/roc-world"), path.join(tmpBuildDir, "examples/roc-world"));
+    symlinkSync(path.join(idRoot, "packages"), path.join(tmpBuildDir, "packages"));
+    symlinkSync(
+      path.join(idRoot, "apps/launchpad/core"),
+      path.join(tmpBuildDir, "apps/launchpad/core"),
+    );
+    const mainRoc = path.join(tmpBuildDir, "apps/launchpad/web/main.roc");
+    cpSync(path.join(idRoot, "apps/launchpad/web/main.roc"), mainRoc, { dereference: true });
+
+    const hostObj = path.join(tmpBuildDir, "examples/roc-web-wasm/targets/wasm32/host.wasm");
+    const zigRes = await execFileAsync(
+      "zig",
+      [
+        "build-obj",
+        path.join(idRoot, "examples/roc-web-wasm/host/src/host.zig"),
+        "-target",
+        "wasm32-freestanding",
+        "-OReleaseSmall",
+        "-fPIC",
+        "-fcompiler-rt",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "--cache-dir",
+        path.join(tmpBuildDir, "zig-cache"),
+        `-femit-bin=${hostObj}`,
+      ],
+      { cwd: tmpBuildDir, timeout: 60000 },
+    );
+    assert.equal(
+      zigRes.status,
+      0,
+      `zig build-obj of roc-web-wasm host.wasm failed (exit ${zigRes.status}): ${zigRes.stderr}`,
+    );
+
+    const outWasm = path.join(tmpBuildDir, "launchpad.wasm");
+    const rocRes = await execFileAsync(
+      "roc",
+      [
+        "build",
+        mainRoc,
+        "--target=wasm32",
+        "--opt=dev",
+        "--jobs=2",
+        "--wasm-memory=8454144",
+        `--output=${outWasm}`,
+      ],
+      { cwd: tmpBuildDir, timeout: 60000 },
+    );
+    assert.equal(
+      rocRes.status,
+      0,
+      `roc build of launchpad.wasm failed (exit ${rocRes.status}):\nstdout: ${rocRes.stdout}\nstderr: ${rocRes.stderr}`,
+    );
+    assert.equal(existsSync(outWasm), true, "roc build did not emit launchpad.wasm");
+    return readFileSync(outWasm);
+  } finally {
+    rmSync(tmpBuildDir, { recursive: true, force: true });
+  }
+}
+
+function isContainedRegularFile(baseDir, candidate, fallbackAllowedRoot = null) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedCand = path.resolve(candidate);
+  if (resolvedCand !== resolvedBase && !resolvedCand.startsWith(resolvedBase + path.sep)) {
+    return false;
+  }
+  try {
+    if (!statSync(resolvedCand).isFile()) return false;
+    const realBase = realpathSync(resolvedBase);
+    const realCand = realpathSync(resolvedCand);
+    if (realCand === realBase || realCand.startsWith(realBase + path.sep)) {
+      return true;
+    }
+    if (fallbackAllowedRoot && existsSync(fallbackAllowedRoot)) {
+      const realFallback = realpathSync(fallbackAllowedRoot);
+      if (realCand === realFallback || realCand.startsWith(realFallback + path.sep)) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Start an ephemeral 127.0.0.1:0 HTTP server strictly rooted in `getRepoRoot()` serving:
+ *   - Live /try/store/api via repo src/store.mjs + :memory: SQLite catalogDb()
+ *   - Real roc-web-wasm web runtime assets (zero JS shims) + real launchpad.wasm
+ *   - Real static assets under pkgs/id-explorer/ and pkgs/id/examples/
+ */
+async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
+  const explorerRoot = path.resolve(root, "pkgs/id-explorer");
+  const webRuntimeRoot = path.resolve(root, "pkgs/id/examples/roc-web-wasm/web");
+  const flockViewRoot = path.resolve(root, "pkgs/id/examples/flock-view");
+
+  const { storeActor, storeResponse } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
+  const { catalogDb } = await importRepoModule("pkgs/id-explorer/test/catalog-db.mjs");
+
+  const db = catalogDb();
+  let server = null;
+  try {
+    const actor = await storeActor(
+      "issuer/subject",
+      "owner@example.org",
+      "owner@example.org",
+      "owner@example.org",
+    );
+
+    const serveFile = (res, filePath, overrideContentType = null) => {
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = overrideContentType || BROWSER_MIME_TYPES[ext] || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-store" });
+      res.end(readFileSync(filePath));
+    };
+
+    const virtualRuntimeFiles = new Map([
+      ["/try/runtime.mjs", "runtime.mjs"],
+      ["/try/store/runtime.mjs", "runtime.mjs"],
+      ["/try/player/runtime.mjs", "runtime.mjs"],
+      ["/try/player/renderer.mjs", "renderer.mjs"],
+      ["/try/player/midway.mjs", "midway.mjs"],
+      ["/try/player/live-session.mjs", "live-session.mjs"],
+      ["/try/player/run-replay.mjs", "run-replay.mjs"],
+      ["/try/platforms/flight/roc-web-wasm/web/runtime.mjs", "runtime.mjs"],
+    ]);
+
+    const counterWasms = new Map([
+      ["/try/platforms/roc-counter.wasm", "pkgs/id/examples/roc-counter/counter.wasm"],
+      ["/try/platforms/rust-counter.wasm", "pkgs/id/examples/rust-counter/counter.wasm"],
+      ["/try/platforms/zig-counter.wasm", "pkgs/id/examples/zig-counter/counter.wasm"],
+    ]);
+
+    const stagedGuestWasms = new Map([
+      [
+        "/try/player/apps/chip8-web.wasm",
+        [
+          "pkgs/id-explorer/built/try/player/apps/chip8-web.wasm",
+          "pkgs/id/examples/roc-web-wasm/web/apps/chip8-web.wasm",
+          "pkgs/id/apps/chip8/web/chip8-web.wasm",
+        ],
+      ],
+      [
+        "/try/player/apps/study-web.wasm",
+        [
+          "pkgs/id-explorer/built/try/player/apps/study-web.wasm",
+          "pkgs/id/examples/roc-web-wasm/web/apps/study-web.wasm",
+          "pkgs/id/apps/study/web/study-web.wasm",
+        ],
+      ],
+    ]);
+
+    server = http.createServer(async (req, res) => {
+      try {
+        const rawUrl = req.url || "/";
+        if (/%2e|%2f|%5c|%00|\0/i.test(rawUrl)) {
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Bad Request");
+          return;
+        }
+        const url = new URL(rawUrl, "http://127.0.0.1");
+        const pathname = decodeURIComponent(url.pathname);
+
+        // Live Store API backed by real src/store.mjs + pure :memory: SQLite catalogDb().
+        if (pathname === "/try/store/api") {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = chunks.length ? Buffer.concat(chunks) : undefined;
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers.set(k, v);
+          }
+          const webReq = new Request(url.href, {
+            method: req.method,
+            headers,
+            body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+          });
+          const apiRes = await storeResponse(webReq, db, actor);
+          const resHeaders = { "Cache-Control": "no-store" };
+          for (const [k, v] of apiRes.headers.entries()) resHeaders[k] = v;
+          res.writeHead(apiRes.status, resHeaders);
+          res.end(Buffer.from(await apiRes.arrayBuffer()));
+          return;
+        }
+
+        // Real roc-web-wasm runtime JS assets served verbatim from pkgs/id/examples/roc-web-wasm/web/.
+        if (virtualRuntimeFiles.has(pathname)) {
+          const target = path.join(webRuntimeRoot, virtualRuntimeFiles.get(pathname));
+          if (isContainedRegularFile(webRuntimeRoot, target, HARNESS_REPO_ROOT)) {
+            serveFile(res, target, "text/javascript; charset=utf-8");
+            return;
           }
         }
+
+        // Real compiled Roc WASM binary for Launchpad Store.
+        if (pathname === "/try/store/launchpad.wasm") {
+          res.writeHead(200, { "Content-Type": "application/wasm", "Cache-Control": "no-store" });
+          res.end(launchpadWasmBytes);
+          return;
+        }
+
+        // Real staged guest WASM binaries when prebuilt on disk.
+        if (stagedGuestWasms.has(pathname)) {
+          for (const rel of stagedGuestWasms.get(pathname)) {
+            const candidate = path.resolve(root, rel);
+            if (isContainedRegularFile(root, candidate, HARNESS_REPO_ROOT)) {
+              serveFile(res, candidate, "application/wasm");
+              return;
+            }
+          }
+        }
+
+        // Real Study deck JSON and real counter WASM modules from pkgs/id/.
+        if (pathname === "/try/platforms/si-prefixes.json") {
+          const deckPath = path.resolve(root, "pkgs/id/apps/study/examples/si-prefixes.json");
+          if (existsSync(deckPath)) {
+            serveFile(res, deckPath, "application/json; charset=utf-8");
+            return;
+          }
+        }
+        if (counterWasms.has(pathname)) {
+          const wasmPath = path.resolve(root, counterWasms.get(pathname));
+          if (existsSync(wasmPath)) {
+            serveFile(res, wasmPath, "application/wasm");
+            return;
+          }
+        }
+
+        // Real staged WASM-4 trail.wasm if present, else minimal valid W3C WASM-4 fixture module.
+        if (pathname === "/try/platforms/trail.wasm") {
+          const stagedTrail = path.resolve(explorerRoot, "built/try/platforms/trail.wasm");
+          if (isContainedRegularFile(explorerRoot, stagedTrail, HARNESS_REPO_ROOT)) {
+            serveFile(res, stagedTrail, "application/wasm");
+          } else {
+            res.writeHead(200, { "Content-Type": "application/wasm", "Cache-Control": "no-store" });
+            res.end(MINIMAL_WASM4_TRAIL_CARTRIDGE);
+          }
+          return;
+        }
+
+        // Real Flock Observatory preview assets when /try/platforms/?id=flock-roc redirects.
+        if (pathname.startsWith("/try/platforms/flight/flock-view/")) {
+          const rel = pathname.slice("/try/platforms/flight/flock-view/".length);
+          if (!rel.includes("\0") && !rel.includes("\\") && !/(?:^|\/)\.\.(?:\/|$)/.test(rel)) {
+            const target = path.resolve(flockViewRoot, rel || "live.html");
+            if (isContainedRegularFile(flockViewRoot, target, HARNESS_REPO_ROOT)) {
+              serveFile(res, target);
+              return;
+            }
+          }
+        }
+
+        // Real static files under pkgs/id-explorer/ for /try/* with strict path containment.
+        if (!pathname.startsWith("/try/")) {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Not found");
+          return;
+        }
+        const rawRel = pathname.slice("/try/".length);
+        if (rawRel.includes("\0") || rawRel.includes("\\") || /(?:^|\/)\.\.(?:\/|$)/.test(rawRel)) {
+          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Forbidden");
+          return;
+        }
+        const collapsedRel = rawRel.replace(/\/+/g, "/").replace(/^\/+/, "");
+        const relWithIndex =
+          collapsedRel === ""
+            ? "index.html"
+            : collapsedRel.endsWith("/")
+              ? `${collapsedRel}index.html`
+              : collapsedRel;
+        const relFile = path.posix.normalize(relWithIndex).replace(/^\/+/, "");
+        if (relFile === ".." || relFile.startsWith("../") || relFile.includes("/../")) {
+          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Forbidden");
+          return;
+        }
+
+        const direct = path.resolve(explorerRoot, relFile);
+        if (isContainedRegularFile(explorerRoot, direct, HARNESS_REPO_ROOT)) {
+          serveFile(res, direct);
+          return;
+        }
+
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end(`Not found: ${pathname}`);
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end(err instanceof Error ? err.message : String(err));
       }
+    });
+
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const addr = server.address();
+    const origin = `http://127.0.0.1:${addr.port}`;
+    return {
+      origin,
+      async close() {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(() => resolve()));
+        db.close();
+      },
+    };
+  } catch (err) {
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(() => resolve())).catch(() => {});
     }
+    db.close();
+    throw err;
   }
-  return null;
 }
 
 // ============================================================================
@@ -1220,8 +1265,9 @@ test(
 test(
   oracleName(
     "ORA-TAX-32083",
-    "Launchpad discoverCatalog, Store/Platform UI labels, system.mjs badges, and super/cabinet.mjs enforce #32083 honesty",
+    "Launchpad discoverCatalog, live Chromium Store/Platform UI labels, system.mjs badges, and super/cabinet.mjs enforce #32083 honesty",
   ),
+  { timeout: 60000 },
   async () => {
     const { discoverCatalog } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
     const { formatRuntimeClassification } = await importRepoModule("pkgs/id-explorer/system/system.mjs");
@@ -1278,265 +1324,516 @@ test(
       assert.notEqual(f.primaryGenre, "platform");
     }
 
-    // 2. DOM-coupled shell files (read via repoPath; not imported directly in bare Node):
-    //    Scan comment-stripped active code with balanced-block, whitespace-tolerant,
-    //    anti-shadowing structural checks so comment spoofing, `||` injection, and
-    //    earlier-branch shadowing fail while benign formatting/comments pass.
-    const storeUiSrc = readFileSync(repoPath("pkgs/id-explorer/store/store.mjs"), "utf8");
-    const storeCode = stripJsComments(storeUiSrc);
+    // 2. Live opaque-box headless Chromium verification of /try/store/ (store/store.mjs)
+    //    and /try/platforms/?id=... (platforms/platform.mjs) served strictly from getRepoRoot()
+    //    with real roc-web-wasm runtime assets and genuine compiled launchpad.wasm.
+    const root = getRepoRoot();
+    let server = null;
+    let browser = null;
+    let context = null;
+    let page = null;
 
-    // 2a. category(x): exact non-shadowed 3-way classification for built-in non-app kinds.
-    const categoryBody = extractBalancedBlock(
-      storeCode,
-      /\bfunction\s+category\s*\(\s*x\s*\)\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(categoryBody, "store/store.mjs must define function category(x)");
-    assert.match(
-      categoryBody,
-      /\bif\s*\(\s*x\.kind\s*===\s*["']platform["']\s*\)\s*(?:\{\s*)?return\s+["']Platforms["']\s*;/,
-      "category(x) must map strictly x.kind === 'platform' to 'Platforms'",
-    );
-    assert.match(
-      categoryBody,
-      /\bif\s*\(\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\)\s*(?:\{\s*)?return\s+["']Cartridge machines["']\s*;/,
-      "category(x) must map x.kind === 'cartridge-machine' to 'Cartridge machines'",
-    );
-    assert.match(
-      categoryBody,
-      /\bif\s*\(\s*x\.kind\s*===\s*["']fixture-subset["']\s*\)\s*(?:\{\s*)?return\s+["']Examples & Fixtures["']\s*;/,
-      "category(x) must map x.kind === 'fixture-subset' to 'Examples & Fixtures'",
-    );
-    assert.equal(
-      (categoryBody.match(/\breturn\s+["']Platforms["']/g) || []).length,
-      1,
-      "category(x) must return 'Platforms' strictly once (only for x.kind === 'platform')",
-    );
+    try {
+      const [wasmSettled, chromeSettled] = await Promise.allSettled([
+        resolveOrBuildLaunchpadWasm(root),
+        launchHeadlessChrome(),
+      ]);
+      if (chromeSettled.status === "fulfilled") {
+        browser = chromeSettled.value.browser;
+      }
+      if (wasmSettled.status === "rejected") {
+        throw wasmSettled.reason;
+      }
+      if (chromeSettled.status === "rejected") {
+        throw chromeSettled.reason;
+      }
 
-    // 2b. Tab routing inside data.listings.filter(...): 'platform' tab strictly matches
-    //     x.kind === 'platform' (no `||` disjunct or second tab === 'platform' arm), and
-    //     'machine' tab matches x.kind === 'cartridge-machine'.
-    const filterCall = extractBalancedBlock(
-      storeCode,
-      /\bvisible\s*=\s*data\.listings\.filter\s*\(/,
-      "(",
-      ")",
-    );
-    assert.ok(filterCall, "store/store.mjs must filter data.listings by active tab");
-    assert.match(
-      filterCall,
-      /\(\s*tab\s*===\s*["']platform["']\s*&&\s*x\.kind\s*===\s*["']platform["']\s*\)/,
-      "store/store.mjs must scope 'platform' tab strictly to x.kind === 'platform'",
-    );
-    assert.match(
-      filterCall,
-      /\(\s*tab\s*===\s*["']machine["']\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\)/,
-      "store/store.mjs must filter cartridge-machine under dedicated 'machine' tab",
-    );
-    assert.equal(
-      (filterCall.match(/\btab\s*===?\s*["']platform["']/g) || []).length,
-      1,
-      "store/store.mjs tab filter must have strictly one tab === 'platform' clause (no duplicate disjuncts)",
-    );
-    assert.equal(
-      (filterCall.match(/["']cartridge-machine["']/g) || []).length,
-      1,
-      "store/store.mjs tab filter must reference 'cartridge-machine' strictly inside the 'machine' tab arm",
-    );
-    assert.equal(
-      (filterCall.match(/["']fixture-subset["']/g) || []).length,
-      0,
-      "store/store.mjs tab filter must not route 'fixture-subset' into 'platform' tab",
-    );
+      server = await startIssue32083ExplorerServer(root, wasmSettled.value);
+      context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      page = await context.newPage();
 
-    // 2c. Availability filter rows: '@example' strictly filters x.kind === 'platform',
-    //     and '@machine' strictly filters x.kind === 'cartridge-machine'.
-    const availabilityBlock = extractBalancedBlock(
-      storeCode,
-      /\bconst\s+availability\s*=\s*\[/,
-      "[",
-      "]",
-    );
-    assert.ok(availabilityBlock, "store/store.mjs must declare const availability = [...]");
-    assert.match(
-      availabilityBlock,
-      /\[\s*["']Platform previews["']\s*,\s*["']@example["']\s*,\s*\(?\s*x\s*\)?\s*=>\s*x\.namespace\s*===\s*["']id["']\s*&&\s*x\.kind\s*===\s*["']platform["']\s*,?\s*\]/,
-      "store/store.mjs '@example' ('Platform previews') filter must strictly require x.namespace === 'id' && x.kind === 'platform'",
-    );
-    assert.match(
-      availabilityBlock,
-      /\[\s*["']Cartridge machines["']\s*,\s*["']@machine["']\s*,\s*\(?\s*x\s*\)?\s*=>\s*x\.namespace\s*===\s*["']id["']\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*,?\s*\]/,
-      "store/store.mjs must expose dedicated '@machine' filter for cartridge-machine entries",
-    );
-    assert.equal(
-      (availabilityBlock.match(/["']Platform previews["']/g) || []).length,
-      1,
-      "availability array must declare 'Platform previews' strictly once",
-    );
-    assert.equal(
-      (availabilityBlock.match(/["']@example["']/g) || []).length,
-      1,
-      "availability array must declare '@example' strictly once",
-    );
-    assert.equal(
-      (availabilityBlock.match(/["']@machine["']/g) || []).length,
-      1,
-      "availability array must declare '@machine' strictly once",
-    );
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(err instanceof Error ? err.message : String(err));
+      });
 
-    // 2d. Card badge ternary inside #cards render: exact contiguous order from namespace check
-    //     through all 3 kinds so shadowing or `||` injection is impossible.
-    const cardsMapBody = extractBalancedBlock(
-      storeCode,
-      /\$\(\s*["']#cards["']\s*\)\s*\.replaceChildren\s*\(\s*\.\.\.\s*visible\.map\s*\(\s*\(?\s*x\s*\)?\s*=>\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(cardsMapBody, "store/store.mjs must render #cards via visible.map");
-    assert.match(
-      cardsMapBody,
-      /\bconst\s+caption\s*=\s*x\.namespace\s*!==\s*["']id["']\s*\?\s*\(?\s*x\.launch\s*\?\s*["']Publisher site["']\s*:\s*["']Download only["']\s*\)?\s*:\s*x\.kind\s*===\s*["']platform["']\s*\?\s*["']Browser platform["']\s*:\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\?\s*["']Cartridge machine["']\s*:\s*x\.kind\s*===\s*["']fixture-subset["']\s*\?\s*["']Fixture preview["']\s*:\s*category\s*\(\s*x\s*\)\s*;/,
-      "store/store.mjs card caption ternary must strictly separate platform / cartridge-machine / fixture-subset badges without shadowing",
-    );
-    assert.equal(
-      (cardsMapBody.match(/Browser platform/gi) || []).length,
-      1,
-      "store/store.mjs card renderer must emit 'Browser platform' strictly once (for x.kind === 'platform')",
-    );
+      const readCardIds = () =>
+        page
+          .locator("#cards button[data-id]")
+          .evaluateAll((nodes) => nodes.map((n) => n.dataset.id).sort());
 
-    // 2e. launchGuide(x): strict bindings, contiguous edition ternary, and #21467 non-platform disclosure.
-    const launchGuideBody = extractBalancedBlock(
-      storeCode,
-      /\bfunction\s+launchGuide\s*\(\s*x\s*\)\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(launchGuideBody, "store/store.mjs must define function launchGuide(x)");
-    assert.match(
-      launchGuideBody,
-      /\bconst\s+builtIn\s*=\s*x\.namespace\s*===\s*["']id["']\s*;/,
-      "launchGuide(x) must scope builtIn to x.namespace === 'id'",
-    );
-    assert.match(
-      launchGuideBody,
-      /\bconst\s+presenter\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']platform["']\s*;/,
-      "launchGuide(x) must scope presenter strictly to builtIn && x.kind === 'platform'",
-    );
-    assert.match(
-      launchGuideBody,
-      /\bconst\s+cartridgeMachine\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*;/,
-      "launchGuide(x) must scope cartridgeMachine strictly to builtIn && x.kind === 'cartridge-machine'",
-    );
-    assert.match(
-      launchGuideBody,
-      /\bconst\s+fixturePreview\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']fixture-subset["']\s*;/,
-      "launchGuide(x) must scope fixturePreview strictly to builtIn && x.kind === 'fixture-subset'",
-    );
-    assert.match(
-      launchGuideBody,
-      /\bconst\s+edition\s*=\s*!builtIn\s*\?\s*\(?\s*x\.launch\s*\?\s*["']Publisher website["']\s*:\s*["']Download only["']\s*\)?\s*:\s*presenter\s*\?\s*["']Browser platform["']\s*:\s*cartridgeMachine\s*\?\s*["']Cartridge machine runtime["']\s*:\s*fixturePreview\s*\?\s*["']Fixture preview["']\s*:\s*["']Runs in this browser["']\s*;/,
-      "launchGuide(x) edition ternary must strictly separate Browser platform, Cartridge machine runtime, and Fixture preview without shadowing",
-    );
-    assert.equal(
-      (launchGuideBody.match(/Browser platform/gi) || []).length,
-      1,
-      "launchGuide(x) must emit 'Browser platform' strictly once (for presenter)",
-    );
-    const nonPlatformGuideBlock = extractBalancedBlock(
-      launchGuideBody,
-      /\bif\s*\(\s*cartridgeMachine\s*\|\|\s*fixturePreview\s*\)\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(
-      nonPlatformGuideBlock,
-      "launchGuide(x) must guard non-platform disclosures under if (cartridgeMachine || fixturePreview)",
-    );
-    assert.match(
-      nonPlatformGuideBlock,
-      /panel\.append\s*\(\s*el\s*\(\s*["']p["']\s*,\s*["']Not an ID\/Roc app platform \(promotion requires #21467 conformance\)\.["']\s*\)\s*\)\s*;/,
-      "launchGuide(x) must emit active #21467 non-platform disclosure for cartridge machines and fixture previews",
-    );
+      const readCompatFacts = async () => {
+        const specs = page.locator("#detail details.specs");
+        const isOpen = await specs.evaluate((el) => el.open);
+        if (!isOpen) {
+          await page.locator("#detail details.specs > summary").click();
+          await page.waitForFunction(
+            () => document.querySelector("#detail details.specs")?.open === true,
+            null,
+            { timeout: 5000 },
+          );
+        }
+        return page.locator("#detail details.specs dl.facts").first().evaluate((dl) => {
+          const rows = {};
+          for (const div of dl.querySelectorAll(":scope > div")) {
+            const dt = div.querySelector("dt")?.textContent?.trim();
+            const dd = div.querySelector("dd")?.textContent?.trim() ?? "";
+            if (dt) rows[dt] = dd;
+          }
+          return rows;
+        });
+      };
 
-    // 2f. Compatibility / detail metadata table for cartridge machines and fixture previews.
-    const compatGuardBlock = extractBalancedBlock(
-      storeCode,
-      /\bif\s*\(\s*x\.namespace\s*===\s*["']id["']\s*&&\s*\(\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\|\|\s*x\.kind\s*===\s*["']fixture-subset["']\s*\)\s*\)\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(
-      compatGuardBlock,
-      "store/store.mjs must populate Compatibility classification rows for cartridge-machine and fixture-subset entries",
-    );
-    assert.match(
-      compatGuardBlock,
-      /compatRows\.unshift\s*\(/,
-      "store/store.mjs must unshift classification rows onto compatRows",
-    );
-    assert.match(
-      compatGuardBlock,
-      /\[\s*["']Classification["']\s*,\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\?\s*["']Cartridge machine runtime["']\s*:\s*["']Fixture \/ SDK preview["']\s*,?\s*\]/,
-      "store/store.mjs Compatibility table must classify cartridge-machine vs fixture-subset honestly",
-    );
-    assert.match(
-      compatGuardBlock,
-      /\[\s*["']ID\/Roc app platform["']\s*,\s*["']No \(requires #21467 conformance\)["']\s*,?\s*\]/,
-      "store/store.mjs Compatibility table must state 'No (requires #21467 conformance)' for ID/Roc app platform",
-    );
-    assert.equal(
-      /Browser platform/i.test(compatGuardBlock),
-      false,
-      "store/store.mjs Compatibility classification block must never label non-platforms as 'Browser platform'",
-    );
+      const selectCardAndWait = async (id) => {
+        const btn = page.locator(`#cards button[data-id="${id}"]`);
+        await btn.waitFor({ state: "visible", timeout: 10000 });
+        await btn.click();
+        await page.waitForSelector(`#cards button[data-id="${id}"][aria-current="true"]`, {
+          timeout: 5000,
+        });
+      };
 
-    // 2g. platforms/platform.mjs: comment-stripped active code checks.
-    const platformUiSrc = readFileSync(repoPath("pkgs/id-explorer/platforms/platform.mjs"), "utf8");
-    const platformCode = stripJsComments(platformUiSrc);
-    assert.equal(
-      /Browser platform/i.test(platformCode),
-      false,
-      "platforms/platform.mjs active code must not emit generic 'Browser platform' labels",
-    );
-    assert.equal(
-      /Platform previews?\b/i.test(platformCode),
-      false,
-      "platforms/platform.mjs active code must not emit generic 'Platform preview(s)' labels",
-    );
-    const platformMainBody = extractBalancedBlock(
-      platformCode,
-      /\basync\s+function\s+main\s*\(\s*\)\s*\{/,
-      "{",
-      "}",
-    );
-    assert.ok(platformMainBody, "platforms/platform.mjs must define async function main()");
-    assert.match(
-      platformMainBody,
-      /\bconst\s+isRocPlatform\s*=\s*profile\.kind\s*===\s*["']platform["']\s*&&\s*profile\.rocAppPlatform\s*===\s*true\s*;/,
-      "platforms/platform.mjs must require profile.kind === 'platform' && profile.rocAppPlatform === true for isRocPlatform",
-    );
-    assert.match(
-      platformMainBody,
-      /\bconst\s+isCartridgeMachine\s*=\s*profile\.kind\s*===\s*["']cartridge-machine["']\s*;/,
-      "platforms/platform.mjs must identify cartridge machines via profile.kind === 'cartridge-machine'",
-    );
-    assert.ok(
-      platformMainBody.includes("Cartridge machine preview"),
-      "platforms/platform.mjs active code must distinguish cartridge machine previews",
-    );
-    assert.ok(
-      platformMainBody.includes("Fixture preview"),
-      "platforms/platform.mjs active code must distinguish fixture previews",
-    );
-    assert.ok(
-      (
-        platformMainBody.match(
-          /Not an ID\/Roc app platform \(promotion requires #21467 conformance\)\./g,
-        ) || []
-      ).length >= 2,
-      "platforms/platform.mjs active code must state the #21467 conformance boundary for both cartridge machines and fixture previews",
-    );
+      const disclosureSentence =
+        "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+      const allNonAppIds = [
+        ...EXPECTED_2_CARTRIDGE_PREVIEWS,
+        ...EXPECTED_5_FIXTURE_SUBSETS,
+      ];
+
+      // 2a. Live /try/store/ behavioral assertions.
+      const storeResp = await page.goto(`${server.origin}/try/store/`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20000,
+      });
+      assert.equal(storeResp.status(), 200, "GET /try/store/ must return HTTP 200");
+      await page.locator("#cards button[data-id]").first().waitFor({
+        state: "visible",
+        timeout: 15000,
+      });
+
+      const platformTab = page.locator('[data-tab="platform"]');
+      const machineTab = page.locator('[data-tab="machine"]');
+
+      // Start on default All tab: verify all 5 fixture-subset card captions & #detail drawers
+      // (roc-egui and flock-roc) without triggering redundant full-catalog re-renders.
+      for (const fixId of EXPECTED_5_FIXTURE_SUBSETS) {
+        const cardText = await page.locator(`#cards button[data-id="${fixId}"]`).innerText();
+        assert.match(cardText, /Fixture preview/i, `${fixId} card must say Fixture preview`);
+        assert.doesNotMatch(
+          cardText,
+          /Browser platform/i,
+          `${fixId} card must not say Browser platform`,
+        );
+        assert.doesNotMatch(
+          cardText,
+          /Platform previews?\b/i,
+          `${fixId} card must not say Platform preview(s)`,
+        );
+      }
+
+      for (const fixId of ["roc-egui", "flock-roc"]) {
+        await selectCardAndWait(fixId);
+        const detailText = await page.locator("#detail").innerText();
+        assert.match(detailText, /Fixture preview/i, `${fixId} #detail must show Fixture preview`);
+        assert.doesNotMatch(
+          detailText,
+          /Browser platform/i,
+          `${fixId} #detail must not claim Browser platform`,
+        );
+        assert.ok(
+          detailText.includes(disclosureSentence),
+          `${fixId} #detail missing #21467 non-platform disclosure`,
+        );
+        assert.equal(
+          (detailText.match(/not an id\/roc app/gi) || []).length,
+          1,
+          `${fixId} #detail must state non-platform disclosure strictly once`,
+        );
+        assert.equal(
+          (await page.locator("#detail .launch-guide .edition").innerText()).trim(),
+          "Fixture preview",
+          `${fixId} launchGuide edition must be Fixture preview`,
+        );
+
+        const compat = await readCompatFacts();
+        assert.equal(
+          compat["Classification"],
+          "Fixture / SDK preview",
+          `${fixId} Compatibility table Classification must be Fixture / SDK preview`,
+        );
+        assert.equal(
+          compat["ID/Roc app platform"],
+          "No (requires #21467 conformance)",
+          `${fixId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
+        );
+      }
+
+      // Category grouping via All apps directory (#directory-category & #directory-list).
+      await page.locator("#all-apps").click();
+      await page.locator("dialog#directory[open]").waitFor({ state: "visible", timeout: 5000 });
+      const categoryOptionValues = await page
+        .locator("#directory-category option")
+        .evaluateAll((opts) => opts.map((o) => o.value));
+      assert.ok(
+        categoryOptionValues.includes("Cartridge machines"),
+        `Directory categories missing 'Cartridge machines': ${JSON.stringify(categoryOptionValues)}`,
+      );
+      assert.ok(
+        categoryOptionValues.includes("Platforms"),
+        `Directory categories missing 'Platforms': ${JSON.stringify(categoryOptionValues)}`,
+      );
+      assert.ok(
+        categoryOptionValues.includes("Examples & Fixtures"),
+        `Directory categories missing 'Examples & Fixtures': ${JSON.stringify(categoryOptionValues)}`,
+      );
+      assert.equal(
+        categoryOptionValues.some((v) => /Browser platform/i.test(v)),
+        false,
+        `Directory categories must never include 'Browser platform': ${JSON.stringify(categoryOptionValues)}`,
+      );
+
+      const readDirectoryIds = () =>
+        page
+          .locator("#directory-list button[data-id]")
+          .evaluateAll((nodes) => nodes.map((n) => n.dataset.id).sort());
+
+      await page.selectOption("#directory-category", "Cartridge machines");
+      assert.deepEqual(
+        await readDirectoryIds(),
+        [...EXPECTED_2_CARTRIDGE_PREVIEWS],
+        "Directory 'Cartridge machines' category must contain strictly chip-8 and wasm-4",
+      );
+
+      await page.selectOption("#directory-category", "Platforms");
+      assert.deepEqual(
+        await readDirectoryIds(),
+        [...EXPECTED_9_STORE_PLATFORMS],
+        "Directory 'Platforms' category must contain strictly the 9 genuine ID/Roc platforms",
+      );
+
+      await page.selectOption("#directory-category", "Examples & Fixtures");
+      const exampleFixtureIds = await readDirectoryIds();
+      for (const fixId of EXPECTED_5_FIXTURE_SUBSETS) {
+        assert.ok(
+          exampleFixtureIds.includes(fixId),
+          `Directory 'Examples & Fixtures' category missing fixture subset '${fixId}'`,
+        );
+      }
+      for (const nonFixtureId of [...EXPECTED_2_CARTRIDGE_PREVIEWS, ...EXPECTED_9_STORE_PLATFORMS]) {
+        assert.equal(
+          exampleFixtureIds.includes(nonFixtureId),
+          false,
+          `Directory 'Examples & Fixtures' category must not include '${nonFixtureId}'`,
+        );
+      }
+
+      await page.locator("#directory-close").click();
+      await page.locator("dialog#directory[open]").waitFor({ state: "hidden", timeout: 5000 });
+
+      // All tab + #platform filters (@browser, @example, @machine).
+      await page.selectOption("#platform", "@browser");
+      const browserAppIds = await readCardIds();
+      assert.ok(browserAppIds.length > 0, "Store @browser filter must return browser apps");
+      for (const excludedId of [...allNonAppIds, ...EXPECTED_9_STORE_PLATFORMS]) {
+        assert.equal(
+          browserAppIds.includes(excludedId),
+          false,
+          `Store @browser ('Browser apps') filter must exclude non-app entry '${excludedId}'`,
+        );
+      }
+
+      await page.selectOption("#platform", "@example");
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_9_STORE_PLATFORMS],
+        "Store @example filter must list strictly the 9 genuine ID/Roc platforms",
+      );
+
+      await page.selectOption("#platform", "@machine");
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_2_CARTRIDGE_PREVIEWS],
+        "Store @machine filter must list strictly chip-8 and wasm-4",
+      );
+
+      // Switch to Platforms tab and clear #platform filter -> lists ONLY the exact 9 genuine ID/Roc platforms.
+      await platformTab.click();
+      await page.selectOption("#platform", "");
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_9_STORE_PLATFORMS],
+        "Store Platforms tab must list strictly the 9 genuine ID/Roc platforms",
+      );
+
+      // Genuine ID/Roc platform sanity check (roc-world).
+      await selectCardAndWait("roc-world");
+      const rocWorldDetail = await page.locator("#detail").innerText();
+      assert.doesNotMatch(
+        rocWorldDetail,
+        /Not an ID\/Roc app platform/i,
+        "roc-world #detail must not claim 'Not an ID/Roc app platform'",
+      );
+      assert.equal(
+        (await page.locator("#detail .launch-guide .edition").innerText()).trim(),
+        "Browser platform",
+        "roc-world launchGuide edition must be Browser platform",
+      );
+      const rocWorldCompat = await readCompatFacts();
+      assert.equal(
+        rocWorldCompat["ID/Roc app platform"],
+        undefined,
+        "roc-world Compatibility table must not mark it as non-platform",
+      );
+
+      // Cartridge machines tab lists ONLY chip-8 and wasm-4 with honest cards & #detail drawers.
+      await machineTab.click();
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_2_CARTRIDGE_PREVIEWS],
+        "Store Cartridge machines tab must list strictly chip-8 and wasm-4",
+      );
+
+      for (const machineId of EXPECTED_2_CARTRIDGE_PREVIEWS) {
+        const cardText = await page.locator(`#cards button[data-id="${machineId}"]`).innerText();
+        assert.match(cardText, /Cartridge machine/i, `${machineId} card must say Cartridge machine`);
+        assert.doesNotMatch(
+          cardText,
+          /Browser platform/i,
+          `${machineId} card must not say Browser platform`,
+        );
+        assert.doesNotMatch(
+          cardText,
+          /Platform previews?\b/i,
+          `${machineId} card must not say Platform preview(s)`,
+        );
+
+        await selectCardAndWait(machineId);
+        const detailText = await page.locator("#detail").innerText();
+        assert.match(
+          detailText,
+          /Cartridge machine runtime/i,
+          `${machineId} #detail must label Cartridge machine runtime`,
+        );
+        assert.doesNotMatch(
+          detailText,
+          /Browser platform/i,
+          `${machineId} #detail must not claim Browser platform`,
+        );
+        assert.ok(
+          detailText.includes(disclosureSentence),
+          `${machineId} #detail missing #21467 non-platform disclosure`,
+        );
+        assert.equal(
+          (detailText.match(/not an id\/roc app/gi) || []).length,
+          1,
+          `${machineId} #detail must state non-platform disclosure strictly once`,
+        );
+        assert.equal(
+          (await page.locator("#detail .launch-guide .edition").innerText()).trim(),
+          "Cartridge machine runtime",
+          `${machineId} launchGuide edition must be Cartridge machine runtime`,
+        );
+
+        const compat = await readCompatFacts();
+        assert.equal(
+          compat["Classification"],
+          "Cartridge machine runtime",
+          `${machineId} Compatibility table Classification must be Cartridge machine runtime`,
+        );
+        assert.equal(
+          compat["ID/Roc app platform"],
+          "No (requires #21467 conformance)",
+          `${machineId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
+        );
+      }
+
+      // 2b. Live /try/platforms/?id=... behavioral assertions across all 8 representative IDs.
+      const previewExpectations = [
+        {
+          id: "chip-8",
+          targetRe: /Cartridge machine preview/i,
+          runtimeKind: "cartridge-machine",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Cartridge machine\b/i,
+          expectReady: false,
+        },
+        {
+          id: "wasm-4",
+          targetRe: /Cartridge machine preview/i,
+          runtimeKind: "cartridge-machine",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Cartridge machine\b/i,
+          expectReady: true,
+          consoleHref: "/try/system/wasm4/",
+        },
+        {
+          id: "rust-world",
+          targetRe: /Guest SDK preview/i,
+          runtimeKind: "fixture-subset",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Plaza ABI v1 guest SDK\b/i,
+          expectReady: true,
+        },
+        {
+          id: "zig-sdk",
+          targetRe: /Guest SDK preview/i,
+          runtimeKind: "fixture-subset",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Plaza ABI v1 guest SDK\b/i,
+          expectReady: true,
+        },
+        {
+          id: "roc-egui",
+          targetRe: /Desktop preview/i,
+          runtimeKind: "fixture-subset",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Single-app desktop preview\b/i,
+          expectReady: false,
+        },
+        {
+          id: "roc-iced",
+          targetRe: /Desktop preview/i,
+          runtimeKind: "fixture-subset",
+          rocAppPlatform: "false",
+          clsMatchRe: /^Single-app desktop preview\b/i,
+          expectReady: false,
+        },
+        {
+          id: "roc-world",
+          targetRe: /Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: true,
+        },
+      ];
+
+      for (const spec of previewExpectations) {
+        const resp = await page.goto(`${server.origin}/try/platforms/?id=${spec.id}`, {
+          waitUntil: "domcontentloaded",
+          timeout: 20000,
+        });
+        assert.equal(resp.status(), 200, `GET /try/platforms/?id=${spec.id} must return HTTP 200`);
+        if (spec.expectReady) {
+          await page.waitForFunction(
+            (expectedId) => document.body.dataset.ready === expectedId,
+            spec.id,
+            { timeout: 15000 },
+          );
+          const errText = (await page.locator("#error").innerText()).trim();
+          assert.equal(errText, "", `${spec.id} preview rendered unexpected #error: ${errText}`);
+        } else {
+          await page.waitForFunction(
+            (expectedId) => {
+              const clsEl = document.querySelector("#classification");
+              const errEl = document.querySelector("#error");
+              const clsReady = Boolean(clsEl && !clsEl.hidden && clsEl.textContent?.trim());
+              const settled =
+                document.body.dataset.ready === expectedId ||
+                Boolean(errEl && errEl.textContent?.trim());
+              return clsReady && settled;
+            },
+            spec.id,
+            { timeout: 15000 },
+          );
+        }
+
+        const targetText = (await page.locator("#target").innerText()).trim();
+        assert.match(targetText, spec.targetRe, `${spec.id} #target mismatch: ${targetText}`);
+        assert.doesNotMatch(
+          targetText,
+          /Browser platform/i,
+          `${spec.id} #target must not claim Browser platform`,
+        );
+        assert.doesNotMatch(
+          targetText,
+          /Platform previews?\b/i,
+          `${spec.id} #target must not claim Platform preview(s)`,
+        );
+
+        const cls = page.locator("#classification");
+        assert.equal(await cls.isVisible(), true, `${spec.id} #classification must be visible`);
+        assert.equal(
+          await cls.getAttribute("data-runtime-kind"),
+          spec.runtimeKind,
+          `${spec.id} data-runtime-kind mismatch`,
+        );
+        assert.equal(
+          await cls.getAttribute("data-roc-app-platform"),
+          spec.rocAppPlatform,
+          `${spec.id} data-roc-app-platform mismatch`,
+        );
+
+        const clsText = (await cls.innerText()).trim();
+        assert.match(clsText, spec.clsMatchRe, `${spec.id} #classification mismatch: ${clsText}`);
+        assert.doesNotMatch(
+          clsText,
+          /Browser platform/i,
+          `${spec.id} #classification must not claim Browser platform`,
+        );
+        assert.doesNotMatch(
+          clsText,
+          /Platform previews?\b/i,
+          `${spec.id} #classification must not claim Platform preview(s)`,
+        );
+
+        if (spec.rocAppPlatform === "false") {
+          assert.doesNotMatch(
+            clsText,
+            /^ID\/Roc app platform/i,
+            `${spec.id} #classification must not start with 'ID/Roc app platform'`,
+          );
+          assert.ok(
+            clsText.includes(disclosureSentence),
+            `${spec.id} #classification missing #21467 disclosure: ${clsText}`,
+          );
+          assert.equal(
+            (clsText.match(/not an id\/roc app/gi) || []).length,
+            1,
+            `${spec.id} #classification must state non-platform disclosure strictly once: ${clsText}`,
+          );
+        } else {
+          assert.doesNotMatch(
+            clsText,
+            /Not an ID\/Roc app platform/i,
+            `${spec.id} #classification must not claim 'Not an ID/Roc app platform'`,
+          );
+        }
+
+        if (spec.consoleHref) {
+          assert.equal(
+            await page.locator(`#actions a[href="${spec.consoleHref}"]`).count(),
+            1,
+            `${spec.id} preview missing console link ${spec.consoleHref}`,
+          );
+        }
+      }
+
+      // 8th representative ID: flock-roc launches dedicated flight/flock-view/live.html redirect.
+      await page.goto(`${server.origin}/try/platforms/?id=flock-roc`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20000,
+      });
+      await page.waitForURL("**/try/platforms/flight/flock-view/live.html", { timeout: 10000 });
+      await page.waitForSelector("#status", { timeout: 10000 });
+      const flockBodyText = await page.locator("body").innerText();
+      assert.doesNotMatch(
+        flockBodyText,
+        /Browser platform|ID\/Roc app platform/i,
+        "flock-roc live preview must not claim Browser platform or ID/Roc app platform",
+      );
+
+      assert.deepEqual(
+        pageErrors,
+        [],
+        `Unexpected browser pageerror(s) during Store/Platforms verification: ${pageErrors.join("; ")}`,
+      );
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (context) await context.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) await server.close();
+    }
 
     // 3. system/system.mjs formatRuntimeClassification across all 20 systems.
     for (const sys of defaultRegistry.list()) {
