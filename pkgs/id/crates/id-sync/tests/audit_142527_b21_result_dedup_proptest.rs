@@ -48,7 +48,7 @@ proptest! {
 
         let mut rev = ResultSet::new();
         prop_assert_eq!(rev.register(r2, body2, p1, proof3), Registration::New);
-        prop_assert_eq!(rev.register(r1, body1, p2, proof2), Registration::Merged);
+        prop_assert_eq!(rev.register(r1, body1, p2, proof2), Registration::New);
         prop_assert_eq!(rev.register(r1, body1, p1, proof1), Registration::Merged);
 
         prop_assert_eq!(fwd.len(), 2);
