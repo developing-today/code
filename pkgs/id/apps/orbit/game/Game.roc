@@ -1712,3 +1712,20 @@ expect List.len(victory.shots) == 1
 expect List.map(w5j.enemies, |e| e.id) == ["a", "c"]
 expect List.map(w5j.enemies, |e| e.id) == ["b", "c"]
 expect List.map(w5j.enemies, |e| e.id) == ["c", "d"]
+
+expect w5a.hits == 1
+expect w5b.hits == 1
+expect w5b.hits == 2
+expect w5e.hits == 2
+expect w5g.hits == 2
+expect w5i.hits == 2
+expect w5j.hits == 2
+expect w5j.hits == 3
+expect victory.hits == 3
+expect victory.hits == 4
+expect w5a.shots_fired == 1
+expect w5e.shots_fired == 2
+expect w5j.shots_fired == 5
+expect w5j.shots_fired == 4
+expect victory.shots_fired == 6
+expect victory.shots_fired == 5
