@@ -196,3 +196,5 @@ expect {
 }
 
 expect BitMask.single(64) == Err(BitOutOfRange)
+
+expect BitMask.has_bit(8, 3) == Ok(Bool.True)
