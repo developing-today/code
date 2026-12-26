@@ -38,7 +38,10 @@ fn make_gate(seed: u8, identity: &str, scopes: &[&str], freshness: FreshnessWind
     let auth = SignerAuthorization {
         identity: identity.to_string(),
         verifying_key: key(seed).verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_string()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<BTreeSet<_>>(),
     };
     IngestGate::new(vec![auth], freshness)
 }
