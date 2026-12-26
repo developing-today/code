@@ -217,6 +217,7 @@ fn bytes_at(entries: &[(Value, Value)], key: i64) -> Result<Vec<u8>, ThumbprintE
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn curve_at(entries: &[(Value, Value)]) -> Result<Curve, ThumbprintError> {
     match find(entries, -1) {
         Some(Value::UInt(n)) => i64::try_from(*n)
@@ -356,6 +357,7 @@ impl CoseKey {
 /// [`ThumbprintError::NotACktUri`], [`ThumbprintError::UnknownHashName`],
 /// [`ThumbprintError::InvalidEncoding`] or
 /// [`ThumbprintError::WrongLength`].
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn parse_ckt_uri(uri: &str) -> Result<(HashName, Vec<u8>), ThumbprintError> {
     let rest = uri
         .strip_prefix(CKT_URI_PREFIX)

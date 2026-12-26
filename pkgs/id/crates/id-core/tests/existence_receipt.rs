@@ -104,6 +104,7 @@ fn model_digest(content: &[u8]) -> [u8; 32] {
 
 /// The model's verdict for a signed ack at `now`, computed with
 /// dalek directly: `Ok(())` or the error class as a string.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), &'static str> {
     if body.valid_from > body.valid_until {
         return Err("invalid_interval");

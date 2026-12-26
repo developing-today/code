@@ -808,6 +808,7 @@ impl Id {
     /// uppercase hex, lowercase percent escapes, redundant escapes,
     /// unknown shape/profile/kind tokens and stray characters all
     /// reject.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn parse_text_with(text: &str, policy: &ParsePolicy) -> Result<Self, IdShapeError> {
         if text.len() > MAX_ENCODED_BYTES {
             return Err(IdShapeError::ResourceLimit {
