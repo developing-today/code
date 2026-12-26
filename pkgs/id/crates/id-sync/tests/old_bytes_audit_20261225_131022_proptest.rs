@@ -44,7 +44,8 @@ proptest! {
         let dispatch = ProfileDispatch::default();
         let record = verify_record(&bytes, &dispatch).unwrap();
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let bytes_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), bytes_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let view = record
