@@ -2,7 +2,7 @@
 // Covers Feature Inventory #7, #8.
 
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -287,33 +287,94 @@ test(
       "crates/id-cli/src/app_manifest.rs",
       "crates/id-caps/src/world_caps/catalog.rs",
     ];
+    const scriptPath = repoPath("pkgs/id/scripts/prod-lines-check.sh");
+    const checkEnv = { ...process.env };
+    delete checkEnv.PROD_LINES_LIMIT;
+
+    const summaryRe = new RegExp(
+      `prod-lines-check: ${guarded.length} production files scanned \\(limit 2500\\), .* 0 test-only skips, 0 grandfathered`,
+    );
+
     const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "e2e-prod-lines-"));
+    let tmpOverflowRoot = null;
     try {
       for (const rel of guarded) {
         const dest = path.join(tmpRoot, rel);
         mkdirSync(path.dirname(dest), { recursive: true });
         copyFileSync(repoPath("pkgs/id", rel), dest);
       }
-      const res = runCli("bash", [repoPath("pkgs/id/scripts/prod-lines-check.sh")], {
-        env: { ...process.env, PROD_LINES_ROOT: tmpRoot },
+      const res = runCli("bash", [scriptPath], {
+        env: { ...checkEnv, PROD_LINES_ROOT: tmpRoot },
       });
       assert.equal(
         res.status,
         0,
         `prod-lines-check.sh failed (exit ${res.status}):\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
       );
+      assert.match(
+        res.stdout,
+        summaryRe,
+        `prod-lines-check.sh must scan all ${guarded.length} guarded files with 0 test-only skips and 0 grandfathered:\n${res.stdout}`,
+      );
+      assert.equal(
+        /^(?:grandfathered|test-only):/m.test(res.stdout),
+        false,
+        `prod-lines-check.sh must not grandfather or test-only-skip any guarded file:\n${res.stdout}`,
+      );
+
+      // Opaque-box negative behavioral verification: a 2,501-production-line copy at every
+      // guarded path MUST fail with exit 1, zero skips/grandfathering, and all 4 paths flagged.
+      tmpOverflowRoot = mkdtempSync(path.join(os.tmpdir(), "e2e-prod-lines-overflow-"));
+      const overflowPayload = "fn l() {}\n".repeat(2501);
+      for (const rel of guarded) {
+        const dest = path.join(tmpOverflowRoot, rel);
+        mkdirSync(path.dirname(dest), { recursive: true });
+        writeFileSync(dest, overflowPayload, "utf8");
+      }
+      const overflowRes = runCli("bash", [scriptPath], {
+        env: { ...checkEnv, PROD_LINES_ROOT: tmpOverflowRoot },
+      });
+      assert.equal(
+        overflowRes.status,
+        1,
+        `prod-lines-check.sh must reject 2501-line copies of all ${guarded.length} guarded files (got exit ${overflowRes.status}):\nstdout: ${overflowRes.stdout}\nstderr: ${overflowRes.stderr}`,
+      );
+      assert.match(
+        overflowRes.stdout,
+        summaryRe,
+        `prod-lines-check.sh overflow run must scan all ${guarded.length} files with 0 skips and 0 grandfathered:\n${overflowRes.stdout}`,
+      );
+      assert.equal(
+        /^(?:grandfathered|test-only):/m.test(overflowRes.stdout),
+        false,
+        `prod-lines-check.sh overflow run must not grandfather or test-only-skip any guarded file:\n${overflowRes.stdout}`,
+      );
+      const overflowCombined = `${overflowRes.stdout}\n${overflowRes.stderr}`;
+      assert.ok(
+        overflowCombined.includes(`${guarded.length} file(s) over the limit`),
+        `prod-lines-check.sh overflow output must report '${guarded.length} file(s) over the limit':\n${overflowCombined}`,
+      );
+      for (const rel of guarded) {
+        assert.ok(
+          overflowCombined.includes(rel),
+          `prod-lines-check.sh overflow output must identify guarded path ${rel}:\n${overflowCombined}`,
+        );
+      }
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
+      if (tmpOverflowRoot) {
+        rmSync(tmpOverflowRoot, { recursive: true, force: true });
+      }
     }
 
-    // Match prod-lines-check.sh's exact #1078 production-line rule: count lines
-    // before the first `#[cfg(test)]` or `#[cfg(all(test, ...))]` gate.
+    // Match prod-lines-check.sh's exact #1078 POSIX (LC_ALL=C) awk production-line rule:
+    // count lines before the first `#[cfg(test)]` or `#[cfg(all(test, ...))]` gate.
     const countProdLines = (src) => {
+      if (src.length === 0) return 0;
       const normalized = src.endsWith("\n") ? src.slice(0, -1) : src;
-      if (normalized.length === 0) return 0;
       let count = 0;
       for (const line of normalized.split("\n")) {
-        if (/^\s*#\[cfg\((?:test\)\]|all\(test[,\)])/.test(line)) break;
+        if (/^[ \t\r\f\v]*#\[cfg\((?:test\)\]|all\(test[,\)])/.test(line)) break;
         count += 1;
       }
       return count;
@@ -329,27 +390,6 @@ test(
         `${rel} production lines must be within (0, 2500] per prod-lines-check.sh (got ${prodLines})`,
       );
     }
-
-    // Confirm neither sandbox.rs nor app_manifest.rs is grandfathered in prod-lines-check.sh.
-    const guardScript = readFileSync(repoPath("pkgs/id/scripts/prod-lines-check.sh"), "utf8");
-    const grandfatherBlockMatch = guardScript.match(
-      /grandfather_allowance\(\)\s*\{[\s\S]*?\n\}/,
-    );
-    assert.ok(
-      grandfatherBlockMatch,
-      "prod-lines-check.sh must declare grandfather_allowance()",
-    );
-    const grandfatherBlock = grandfatherBlockMatch[0];
-    assert.equal(
-      /sandbox\.rs/.test(grandfatherBlock),
-      false,
-      "sandbox.rs must not be grandfathered in prod-lines-check.sh",
-    );
-    assert.equal(
-      /app_manifest\.rs/.test(grandfatherBlock),
-      false,
-      "app_manifest.rs must not be grandfathered in prod-lines-check.sh",
-    );
 
     // Enforce Epic #31813 architectural isolation: VM telemetry stays in sibling
     // vm_observability.rs and is never inlined into sandbox.rs or app_manifest.rs.
@@ -368,9 +408,9 @@ test(
       "sandbox.rs must not inline Epic #31813 VM telemetry types (keep in sibling vm_observability.rs)",
     );
     assert.equal(
-      /\b(?:VmFrameMetrics|vm_observability)\b/.test(manifestSrc),
+      /\b(?:VmFrameMetrics|MetricSlug|RemotePhaseBreakdown|vm_observability)\b/.test(manifestSrc),
       false,
-      "app_manifest.rs must not inline VmFrameMetrics or vm_observability",
+      "app_manifest.rs must not inline VmFrameMetrics, MetricSlug, RemotePhaseBreakdown, or vm_observability",
     );
   },
 );

@@ -98,6 +98,374 @@ function parseFantasyConsoleTomls() {
   return JSON.parse(res.stdout);
 }
 
+const JS_REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "delete",
+  "void",
+  "typeof",
+  "yield",
+  "await",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "do",
+  "else",
+  "export",
+  "default",
+]);
+
+const JS_PAREN_REGEX_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+/**
+ * Minimal JavaScript lexical scanner that accurately distinguishes comments,
+ * single/double-quoted strings, template literals (including nested `${...}`),
+ * and regex literals vs division operators.
+ */
+function scanJsTokens(src) {
+  const tokens = [];
+  const len = src.length;
+  let i = 0;
+  let canStartRegex = true;
+  let prevWasDot = false;
+  let lastWord = "";
+  const parenStack = [];
+  const braceStack = [];
+
+  const isWs = (ch) =>
+    ch === " " ||
+    ch === "\t" ||
+    ch === "\r" ||
+    ch === "\n" ||
+    ch === "\f" ||
+    ch === "\v" ||
+    ch === "\u2028" ||
+    ch === "\u2029" ||
+    ch === "\ufeff" ||
+    ch === "\u00a0";
+  const isLineTerm = (ch) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+  const isIdStart = (ch) => /[A-Za-z_$]/.test(ch);
+  const isIdPart = (ch) => /[A-Za-z0-9_$]/.test(ch);
+
+  const scanTemplateChunk = (startIdx) => {
+    const openedWithBacktick = src[startIdx] === "`";
+    let j = startIdx + 1;
+    while (j < len) {
+      const c = src[j];
+      if (c === "\\") {
+        j += 2;
+        continue;
+      }
+      if (c === "`") {
+        j += 1;
+        tokens.push({
+          type: openedWithBacktick ? "template_full" : "template_tail",
+          text: src.slice(startIdx, j),
+          start: startIdx,
+          end: j,
+        });
+        i = j;
+        canStartRegex = false;
+        prevWasDot = false;
+        lastWord = "";
+        return;
+      }
+      if (c === "$" && j + 1 < len && src[j + 1] === "{") {
+        j += 2;
+        tokens.push({
+          type: openedWithBacktick ? "template_head" : "template_mid",
+          text: src.slice(startIdx, j),
+          start: startIdx,
+          end: j,
+        });
+        braceStack.push("template");
+        i = j;
+        canStartRegex = true;
+        prevWasDot = false;
+        lastWord = "";
+        return;
+      }
+      j += 1;
+    }
+    tokens.push({
+      type: openedWithBacktick ? "template_full" : "template_tail",
+      text: src.slice(startIdx, len),
+      start: startIdx,
+      end: len,
+    });
+    i = len;
+  };
+
+  while (i < len) {
+    const ch = src[i];
+    const next = i + 1 < len ? src[i + 1] : "";
+
+    if (isWs(ch)) {
+      let j = i + 1;
+      while (j < len && isWs(src[j])) j += 1;
+      tokens.push({ type: "ws", text: src.slice(i, j), start: i, end: j });
+      i = j;
+      continue;
+    }
+
+    // Line comment: // ...
+    if (ch === "/" && next === "/") {
+      let j = i + 2;
+      while (j < len && !isLineTerm(src[j])) j += 1;
+      tokens.push({ type: "comment", kind: "line", text: src.slice(i, j), start: i, end: j });
+      i = j;
+      continue;
+    }
+
+    // Block comment: /* ... */
+    if (ch === "/" && next === "*") {
+      let j = i + 2;
+      while (j < len) {
+        if (src[j] === "*" && j + 1 < len && src[j + 1] === "/") {
+          j += 2;
+          break;
+        }
+        j += 1;
+      }
+      tokens.push({ type: "comment", kind: "block", text: src.slice(i, j), start: i, end: j });
+      i = j;
+      continue;
+    }
+
+    // Regex literal when `/` appears in expression-start position
+    if (ch === "/" && canStartRegex) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len) {
+        const c = src[j];
+        if (c === "\\") {
+          j += 2;
+          continue;
+        }
+        if (c === "[") {
+          inClass = true;
+        } else if (c === "]" && inClass) {
+          inClass = false;
+        } else if (c === "/" && !inClass) {
+          j += 1;
+          while (j < len && /[a-zA-Z]/.test(src[j])) j += 1;
+          closed = true;
+          break;
+        } else if (isLineTerm(c)) {
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        tokens.push({ type: "regex", text: src.slice(i, j), start: i, end: j });
+        i = j;
+        canStartRegex = false;
+        prevWasDot = false;
+        lastWord = "";
+        continue;
+      }
+    }
+
+    // Single- or double-quoted string literal
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let j = i + 1;
+      while (j < len) {
+        const c = src[j];
+        if (c === "\\") {
+          j += 2;
+          continue;
+        }
+        if (c === quote) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      tokens.push({ type: "string", text: src.slice(i, j), start: i, end: j });
+      i = j;
+      canStartRegex = false;
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    // Template literal
+    if (ch === "`") {
+      scanTemplateChunk(i);
+      continue;
+    }
+
+    // Closing brace: either resumes enclosing template literal or closes a block
+    if (ch === "}") {
+      const top = braceStack.pop();
+      if (top === "template") {
+        scanTemplateChunk(i);
+      } else {
+        tokens.push({ type: "punct", text: "}", start: i, end: i + 1 });
+        i += 1;
+        canStartRegex = true;
+        prevWasDot = false;
+        lastWord = "";
+      }
+      continue;
+    }
+
+    if (ch === "{") {
+      braceStack.push("block");
+      tokens.push({ type: "punct", text: "{", start: i, end: i + 1 });
+      i += 1;
+      canStartRegex = true;
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (ch === "(") {
+      parenStack.push(!prevWasDot && JS_PAREN_REGEX_KEYWORDS.has(lastWord));
+      tokens.push({ type: "punct", text: "(", start: i, end: i + 1 });
+      i += 1;
+      canStartRegex = true;
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (ch === ")") {
+      tokens.push({ type: "punct", text: ")", start: i, end: i + 1 });
+      i += 1;
+      canStartRegex = Boolean(parenStack.pop());
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (isIdStart(ch)) {
+      let j = i + 1;
+      while (j < len && isIdPart(src[j])) j += 1;
+      const word = src.slice(i, j);
+      tokens.push({ type: "ident", text: word, start: i, end: j });
+      i = j;
+      canStartRegex = !prevWasDot && JS_REGEX_PRECEDING_KEYWORDS.has(word);
+      prevWasDot = false;
+      lastWord = word;
+      continue;
+    }
+
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(next))) {
+      let j = i + 1;
+      while (j < len && /[0-9A-Za-z_.]/.test(src[j])) {
+        if ((src[j] === "e" || src[j] === "E") && (src[j + 1] === "+" || src[j + 1] === "-")) {
+          j += 2;
+          continue;
+        }
+        j += 1;
+      }
+      tokens.push({ type: "number", text: src.slice(i, j), start: i, end: j });
+      i = j;
+      canStartRegex = false;
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      tokens.push({ type: "punct", text: ch + next, start: i, end: i + 2 });
+      i += 2;
+      canStartRegex = false;
+      prevWasDot = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (ch === ".") {
+      if (src.slice(i, i + 3) === "...") {
+        tokens.push({ type: "punct", text: "...", start: i, end: i + 3 });
+        i += 3;
+        canStartRegex = true;
+        prevWasDot = false;
+      } else {
+        tokens.push({ type: "punct", text: ".", start: i, end: i + 1 });
+        i += 1;
+        canStartRegex = false;
+        prevWasDot = true;
+      }
+      lastWord = "";
+      continue;
+    }
+
+    tokens.push({ type: "punct", text: ch, start: i, end: i + 1 });
+    i += 1;
+    canStartRegex = ch !== "]";
+    prevWasDot = false;
+    lastWord = "";
+  }
+
+  return tokens;
+}
+
+/**
+ * Strip `//` and `/* ... *\/` comments from JavaScript source while preserving
+ * strings, template literals (with `${...}`), and regex literals.
+ */
+function stripJsComments(src) {
+  const parts = [];
+  for (const tok of scanJsTokens(src)) {
+    if (tok.type === "comment") {
+      if (tok.kind === "block") {
+        parts.push(/[\r\n\u2028\u2029]/.test(tok.text) ? "\n" : " ");
+      }
+    } else {
+      parts.push(tok.text);
+    }
+  }
+  return parts.join("");
+}
+
+/**
+ * Extract the balanced delimiter block (`{...}`, `(...)`, `[...]`) opened at the
+ * final character of `headerRe` in active JS code (never matching inside strings,
+ * templates, or regex literals).
+ */
+function extractBalancedBlock(code, headerRe, openChar, closeChar) {
+  const tokens = scanJsTokens(code);
+  const flags = headerRe.flags.includes("g") ? headerRe.flags : `${headerRe.flags}g`;
+  const re = new RegExp(headerRe.source, flags);
+  for (const match of code.matchAll(re)) {
+    const headTok = tokens.find((t) => match.index >= t.start && match.index < t.end);
+    if (
+      !headTok ||
+      headTok.type === "string" ||
+      headTok.type === "regex" ||
+      headTok.type.startsWith("template_")
+    ) {
+      continue;
+    }
+    const openOffset = match.index + match[0].length - 1;
+    const startIdx = tokens.findIndex(
+      (t) => t.start === openOffset && t.type === "punct" && t.text === openChar,
+    );
+    if (startIdx === -1) continue;
+    let depth = 0;
+    for (let k = startIdx; k < tokens.length; k += 1) {
+      const t = tokens[k];
+      if (t.type === "punct") {
+        if (t.text === openChar) depth += 1;
+        else if (t.text === closeChar) {
+          depth -= 1;
+          if (depth === 0) {
+            return code.slice(openOffset, t.end);
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 // ============================================================================
 // Test 1: 18 TOML Declarations + check_declarations.py + Negative #21467 Gate
 // ============================================================================
@@ -807,10 +1175,10 @@ test(
       assert.deepEqual(l.platforms, ["Web"]);
       assert.equal(l.machineTarget, expectedTargets[p.id]);
 
-      // Zero generic "Browser platform" or "Platform previews" wording on cartridge machine entries.
+      // Zero generic "Browser platform" or "Platform preview(s)" wording on cartridge machine entries.
       const serialized = JSON.stringify({ profile: p, listing: l });
       assert.equal(/Browser platform/i.test(serialized), false, `${p.id} must not claim 'Browser platform'`);
-      assert.equal(/Platform previews/i.test(serialized), false, `${p.id} must not claim 'Platform previews'`);
+      assert.equal(/Platform previews?\b/i.test(serialized), false, `${p.id} must not claim 'Platform preview(s)'`);
     }
 
     const expectedPreviewRoles = {
@@ -835,6 +1203,11 @@ test(
       assert.equal(l.genres.includes("platform"), false);
       assert.deepEqual(l.platforms, ["Web"]);
       assert.ok(typeof l.machineTarget === "string" && l.machineTarget.length > 0);
+
+      // Zero generic "Browser platform" or "Platform preview(s)" wording on fixture-subset entries.
+      const serialized = JSON.stringify({ profile: p, listing: l });
+      assert.equal(/Browser platform/i.test(serialized), false, `${p.id} must not claim 'Browser platform'`);
+      assert.equal(/Platform previews?\b/i.test(serialized), false, `${p.id} must not claim 'Platform preview(s)'`);
     }
   },
 );
@@ -906,49 +1279,263 @@ test(
     }
 
     // 2. DOM-coupled shell files (read via repoPath; not imported directly in bare Node):
-    //    store/store.mjs separates cartridge-machine into dedicated 'machine' tab & '@machine' filter
-    //    with honest 'Cartridge machine' / 'Cartridge machine runtime' badges (never 'Browser platform'),
-    //    and platforms/platform.mjs never labels previews with 'Browser platform' or 'Platform previews'.
+    //    Scan comment-stripped active code with balanced-block, whitespace-tolerant,
+    //    anti-shadowing structural checks so comment spoofing, `||` injection, and
+    //    earlier-branch shadowing fail while benign formatting/comments pass.
     const storeUiSrc = readFileSync(repoPath("pkgs/id-explorer/store/store.mjs"), "utf8");
-    assert.ok(
-      storeUiSrc.includes('tab === "machine" && x.kind === "cartridge-machine"'),
-      "store/store.mjs must filter cartridge-machine under dedicated 'machine' tab",
+    const storeCode = stripJsComments(storeUiSrc);
+
+    // 2a. category(x): exact non-shadowed 3-way classification for built-in non-app kinds.
+    const categoryBody = extractBalancedBlock(
+      storeCode,
+      /\bfunction\s+category\s*\(\s*x\s*\)\s*\{/,
+      "{",
+      "}",
     );
-    assert.ok(
-      storeUiSrc.includes('tab === "platform" && x.kind === "platform"'),
-      "store/store.mjs must scope 'platform' tab strictly to x.kind === 'platform'",
+    assert.ok(categoryBody, "store/store.mjs must define function category(x)");
+    assert.match(
+      categoryBody,
+      /\bif\s*\(\s*x\.kind\s*===\s*["']platform["']\s*\)\s*(?:\{\s*)?return\s+["']Platforms["']\s*;/,
+      "category(x) must map strictly x.kind === 'platform' to 'Platforms'",
     );
-    assert.ok(
-      storeUiSrc.includes('["Cartridge machines","@machine",x=>x.namespace==="id" && x.kind==="cartridge-machine"]'),
-      "store/store.mjs must expose dedicated '@machine' filter for cartridge-machine entries",
+    assert.match(
+      categoryBody,
+      /\bif\s*\(\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\)\s*(?:\{\s*)?return\s+["']Cartridge machines["']\s*;/,
+      "category(x) must map x.kind === 'cartridge-machine' to 'Cartridge machines'",
     );
-    assert.ok(
-      storeUiSrc.includes('x.kind === "cartridge-machine" ? "Cartridge machine"'),
-      "store/store.mjs must badge cartridge-machine cards as 'Cartridge machine'",
+    assert.match(
+      categoryBody,
+      /\bif\s*\(\s*x\.kind\s*===\s*["']fixture-subset["']\s*\)\s*(?:\{\s*)?return\s+["']Examples & Fixtures["']\s*;/,
+      "category(x) must map x.kind === 'fixture-subset' to 'Examples & Fixtures'",
     );
-    assert.ok(
-      storeUiSrc.includes('cartridgeMachine ? "Cartridge machine runtime"'),
-      "store/store.mjs launchGuide must badge cartridge machines as 'Cartridge machine runtime'",
+    assert.equal(
+      (categoryBody.match(/\breturn\s+["']Platforms["']/g) || []).length,
+      1,
+      "category(x) must return 'Platforms' strictly once (only for x.kind === 'platform')",
     );
 
+    // 2b. Tab routing inside data.listings.filter(...): 'platform' tab strictly matches
+    //     x.kind === 'platform' (no `||` disjunct or second tab === 'platform' arm), and
+    //     'machine' tab matches x.kind === 'cartridge-machine'.
+    const filterCall = extractBalancedBlock(
+      storeCode,
+      /\bvisible\s*=\s*data\.listings\.filter\s*\(/,
+      "(",
+      ")",
+    );
+    assert.ok(filterCall, "store/store.mjs must filter data.listings by active tab");
+    assert.match(
+      filterCall,
+      /\(\s*tab\s*===\s*["']platform["']\s*&&\s*x\.kind\s*===\s*["']platform["']\s*\)/,
+      "store/store.mjs must scope 'platform' tab strictly to x.kind === 'platform'",
+    );
+    assert.match(
+      filterCall,
+      /\(\s*tab\s*===\s*["']machine["']\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\)/,
+      "store/store.mjs must filter cartridge-machine under dedicated 'machine' tab",
+    );
+    assert.equal(
+      (filterCall.match(/\btab\s*===?\s*["']platform["']/g) || []).length,
+      1,
+      "store/store.mjs tab filter must have strictly one tab === 'platform' clause (no duplicate disjuncts)",
+    );
+    assert.equal(
+      (filterCall.match(/["']cartridge-machine["']/g) || []).length,
+      1,
+      "store/store.mjs tab filter must reference 'cartridge-machine' strictly inside the 'machine' tab arm",
+    );
+    assert.equal(
+      (filterCall.match(/["']fixture-subset["']/g) || []).length,
+      0,
+      "store/store.mjs tab filter must not route 'fixture-subset' into 'platform' tab",
+    );
+
+    // 2c. Availability filter rows: '@example' strictly filters x.kind === 'platform',
+    //     and '@machine' strictly filters x.kind === 'cartridge-machine'.
+    const availabilityBlock = extractBalancedBlock(
+      storeCode,
+      /\bconst\s+availability\s*=\s*\[/,
+      "[",
+      "]",
+    );
+    assert.ok(availabilityBlock, "store/store.mjs must declare const availability = [...]");
+    assert.match(
+      availabilityBlock,
+      /\[\s*["']Platform previews["']\s*,\s*["']@example["']\s*,\s*\(?\s*x\s*\)?\s*=>\s*x\.namespace\s*===\s*["']id["']\s*&&\s*x\.kind\s*===\s*["']platform["']\s*,?\s*\]/,
+      "store/store.mjs '@example' ('Platform previews') filter must strictly require x.namespace === 'id' && x.kind === 'platform'",
+    );
+    assert.match(
+      availabilityBlock,
+      /\[\s*["']Cartridge machines["']\s*,\s*["']@machine["']\s*,\s*\(?\s*x\s*\)?\s*=>\s*x\.namespace\s*===\s*["']id["']\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*,?\s*\]/,
+      "store/store.mjs must expose dedicated '@machine' filter for cartridge-machine entries",
+    );
+    assert.equal(
+      (availabilityBlock.match(/["']Platform previews["']/g) || []).length,
+      1,
+      "availability array must declare 'Platform previews' strictly once",
+    );
+    assert.equal(
+      (availabilityBlock.match(/["']@example["']/g) || []).length,
+      1,
+      "availability array must declare '@example' strictly once",
+    );
+    assert.equal(
+      (availabilityBlock.match(/["']@machine["']/g) || []).length,
+      1,
+      "availability array must declare '@machine' strictly once",
+    );
+
+    // 2d. Card badge ternary inside #cards render: exact contiguous order from namespace check
+    //     through all 3 kinds so shadowing or `||` injection is impossible.
+    const cardsMapBody = extractBalancedBlock(
+      storeCode,
+      /\$\(\s*["']#cards["']\s*\)\s*\.replaceChildren\s*\(\s*\.\.\.\s*visible\.map\s*\(\s*\(?\s*x\s*\)?\s*=>\s*\{/,
+      "{",
+      "}",
+    );
+    assert.ok(cardsMapBody, "store/store.mjs must render #cards via visible.map");
+    assert.match(
+      cardsMapBody,
+      /\bconst\s+caption\s*=\s*x\.namespace\s*!==\s*["']id["']\s*\?\s*\(?\s*x\.launch\s*\?\s*["']Publisher site["']\s*:\s*["']Download only["']\s*\)?\s*:\s*x\.kind\s*===\s*["']platform["']\s*\?\s*["']Browser platform["']\s*:\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\?\s*["']Cartridge machine["']\s*:\s*x\.kind\s*===\s*["']fixture-subset["']\s*\?\s*["']Fixture preview["']\s*:\s*category\s*\(\s*x\s*\)\s*;/,
+      "store/store.mjs card caption ternary must strictly separate platform / cartridge-machine / fixture-subset badges without shadowing",
+    );
+    assert.equal(
+      (cardsMapBody.match(/Browser platform/gi) || []).length,
+      1,
+      "store/store.mjs card renderer must emit 'Browser platform' strictly once (for x.kind === 'platform')",
+    );
+
+    // 2e. launchGuide(x): strict bindings, contiguous edition ternary, and #21467 non-platform disclosure.
+    const launchGuideBody = extractBalancedBlock(
+      storeCode,
+      /\bfunction\s+launchGuide\s*\(\s*x\s*\)\s*\{/,
+      "{",
+      "}",
+    );
+    assert.ok(launchGuideBody, "store/store.mjs must define function launchGuide(x)");
+    assert.match(
+      launchGuideBody,
+      /\bconst\s+builtIn\s*=\s*x\.namespace\s*===\s*["']id["']\s*;/,
+      "launchGuide(x) must scope builtIn to x.namespace === 'id'",
+    );
+    assert.match(
+      launchGuideBody,
+      /\bconst\s+presenter\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']platform["']\s*;/,
+      "launchGuide(x) must scope presenter strictly to builtIn && x.kind === 'platform'",
+    );
+    assert.match(
+      launchGuideBody,
+      /\bconst\s+cartridgeMachine\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']cartridge-machine["']\s*;/,
+      "launchGuide(x) must scope cartridgeMachine strictly to builtIn && x.kind === 'cartridge-machine'",
+    );
+    assert.match(
+      launchGuideBody,
+      /\bconst\s+fixturePreview\s*=\s*builtIn\s*&&\s*x\.kind\s*===\s*["']fixture-subset["']\s*;/,
+      "launchGuide(x) must scope fixturePreview strictly to builtIn && x.kind === 'fixture-subset'",
+    );
+    assert.match(
+      launchGuideBody,
+      /\bconst\s+edition\s*=\s*!builtIn\s*\?\s*\(?\s*x\.launch\s*\?\s*["']Publisher website["']\s*:\s*["']Download only["']\s*\)?\s*:\s*presenter\s*\?\s*["']Browser platform["']\s*:\s*cartridgeMachine\s*\?\s*["']Cartridge machine runtime["']\s*:\s*fixturePreview\s*\?\s*["']Fixture preview["']\s*:\s*["']Runs in this browser["']\s*;/,
+      "launchGuide(x) edition ternary must strictly separate Browser platform, Cartridge machine runtime, and Fixture preview without shadowing",
+    );
+    assert.equal(
+      (launchGuideBody.match(/Browser platform/gi) || []).length,
+      1,
+      "launchGuide(x) must emit 'Browser platform' strictly once (for presenter)",
+    );
+    const nonPlatformGuideBlock = extractBalancedBlock(
+      launchGuideBody,
+      /\bif\s*\(\s*cartridgeMachine\s*\|\|\s*fixturePreview\s*\)\s*\{/,
+      "{",
+      "}",
+    );
+    assert.ok(
+      nonPlatformGuideBlock,
+      "launchGuide(x) must guard non-platform disclosures under if (cartridgeMachine || fixturePreview)",
+    );
+    assert.match(
+      nonPlatformGuideBlock,
+      /panel\.append\s*\(\s*el\s*\(\s*["']p["']\s*,\s*["']Not an ID\/Roc app platform \(promotion requires #21467 conformance\)\.["']\s*\)\s*\)\s*;/,
+      "launchGuide(x) must emit active #21467 non-platform disclosure for cartridge machines and fixture previews",
+    );
+
+    // 2f. Compatibility / detail metadata table for cartridge machines and fixture previews.
+    const compatGuardBlock = extractBalancedBlock(
+      storeCode,
+      /\bif\s*\(\s*x\.namespace\s*===\s*["']id["']\s*&&\s*\(\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\|\|\s*x\.kind\s*===\s*["']fixture-subset["']\s*\)\s*\)\s*\{/,
+      "{",
+      "}",
+    );
+    assert.ok(
+      compatGuardBlock,
+      "store/store.mjs must populate Compatibility classification rows for cartridge-machine and fixture-subset entries",
+    );
+    assert.match(
+      compatGuardBlock,
+      /compatRows\.unshift\s*\(/,
+      "store/store.mjs must unshift classification rows onto compatRows",
+    );
+    assert.match(
+      compatGuardBlock,
+      /\[\s*["']Classification["']\s*,\s*x\.kind\s*===\s*["']cartridge-machine["']\s*\?\s*["']Cartridge machine runtime["']\s*:\s*["']Fixture \/ SDK preview["']\s*,?\s*\]/,
+      "store/store.mjs Compatibility table must classify cartridge-machine vs fixture-subset honestly",
+    );
+    assert.match(
+      compatGuardBlock,
+      /\[\s*["']ID\/Roc app platform["']\s*,\s*["']No \(requires #21467 conformance\)["']\s*,?\s*\]/,
+      "store/store.mjs Compatibility table must state 'No (requires #21467 conformance)' for ID/Roc app platform",
+    );
+    assert.equal(
+      /Browser platform/i.test(compatGuardBlock),
+      false,
+      "store/store.mjs Compatibility classification block must never label non-platforms as 'Browser platform'",
+    );
+
+    // 2g. platforms/platform.mjs: comment-stripped active code checks.
     const platformUiSrc = readFileSync(repoPath("pkgs/id-explorer/platforms/platform.mjs"), "utf8");
+    const platformCode = stripJsComments(platformUiSrc);
     assert.equal(
-      /Browser platform/i.test(platformUiSrc),
+      /Browser platform/i.test(platformCode),
       false,
-      "platforms/platform.mjs must not emit generic 'Browser platform' labels",
+      "platforms/platform.mjs active code must not emit generic 'Browser platform' labels",
     );
     assert.equal(
-      /Platform previews/i.test(platformUiSrc),
+      /Platform previews?\b/i.test(platformCode),
       false,
-      "platforms/platform.mjs must not emit generic 'Platform previews' labels",
+      "platforms/platform.mjs active code must not emit generic 'Platform preview(s)' labels",
+    );
+    const platformMainBody = extractBalancedBlock(
+      platformCode,
+      /\basync\s+function\s+main\s*\(\s*\)\s*\{/,
+      "{",
+      "}",
+    );
+    assert.ok(platformMainBody, "platforms/platform.mjs must define async function main()");
+    assert.match(
+      platformMainBody,
+      /\bconst\s+isRocPlatform\s*=\s*profile\.kind\s*===\s*["']platform["']\s*&&\s*profile\.rocAppPlatform\s*===\s*true\s*;/,
+      "platforms/platform.mjs must require profile.kind === 'platform' && profile.rocAppPlatform === true for isRocPlatform",
+    );
+    assert.match(
+      platformMainBody,
+      /\bconst\s+isCartridgeMachine\s*=\s*profile\.kind\s*===\s*["']cartridge-machine["']\s*;/,
+      "platforms/platform.mjs must identify cartridge machines via profile.kind === 'cartridge-machine'",
     );
     assert.ok(
-      platformUiSrc.includes("Cartridge machine preview"),
-      "platforms/platform.mjs must distinguish cartridge machine previews",
+      platformMainBody.includes("Cartridge machine preview"),
+      "platforms/platform.mjs active code must distinguish cartridge machine previews",
     );
     assert.ok(
-      platformUiSrc.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
-      "platforms/platform.mjs must state the #21467 conformance promotion boundary",
+      platformMainBody.includes("Fixture preview"),
+      "platforms/platform.mjs active code must distinguish fixture previews",
+    );
+    assert.ok(
+      (
+        platformMainBody.match(
+          /Not an ID\/Roc app platform \(promotion requires #21467 conformance\)\./g,
+        ) || []
+      ).length >= 2,
+      "platforms/platform.mjs active code must state the #21467 conformance boundary for both cartridge machines and fixture previews",
     );
 
     // 3. system/system.mjs formatRuntimeClassification across all 20 systems.
@@ -1128,6 +1715,8 @@ test(
     for (const docRel of [
       "pkgs/id/book/development/platform-development.md",
       "pkgs/id/book/research/research-platforms.md",
+      "pkgs/id/book/research/research-apps.md",
+      "pkgs/id/book/plans/launchpad-platform.md",
       "pkgs/id/examples/roc-world/ABI.md",
     ]) {
       const content = readFileSync(repoPath(docRel), "utf8");

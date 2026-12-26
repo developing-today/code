@@ -403,4 +403,3 @@ test(
     assert.match(doc, /getDiagnostics\(\)/, "must declare low-cardinality getDiagnostics() contract");
   },
 );
-
