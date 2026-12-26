@@ -83,7 +83,7 @@ proptest! {
             grants.push("time.now".to_owned());
         }
         if include_rand {
-            grants.push("rand.bytes".to_owned());
+            grants.push("random.u64".to_owned());
         }
 
         let grants_toml = grants
