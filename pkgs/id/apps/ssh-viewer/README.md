@@ -55,7 +55,7 @@ bash stdio/build.sh
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/ssh-viewer/app.toml` (`id = "ssh-viewer"`, `version = "0.1.0"`, `route = "/ssh-viewer"`)
+- **Manifest:** `pkgs/id/apps/ssh-viewer/app.toml` (`id = "ssh-viewer"`, `name = "SSH Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/ssh-viewer"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ssh-viewer-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without issuing runtime `net.connect` capability requests)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (17 `expect` checks via `roc test pkgs/id/apps/ssh-viewer/core/main.roc`, including full button-only challenge win/lose paths, S/D/F grades, hint cost/capped debt surviving restart/off/next, state-aware Buttons-row commands verbatim, extra-word rejection, seed-rotated question/option order, forged-snapshot clamping, `next`-after-game-over banking, restart preserving level/banked, failed-connect zero-state-change, mid-challenge and carried-debt snapshot round-trips, and legacy snapshot restore)

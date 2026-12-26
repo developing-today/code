@@ -101,29 +101,29 @@ machines:
       last_seen: '2026-12-24T12:54:22Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-26T02:24:17Z'
+        reported_at: '2026-12-26T03:29:29Z'
         reachable:
           state: failed
           ssh: true
           opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 1.12
+          load15: 2.69
           cpu_cores: 16
-          load15_per_core: 0.07
+          load15_per_core: 0.168
         disk_headroom:
           state: ok
           volume: worktree (home)
           total_gb: 250
-          free_gb: 37
-          free_pct: 15.0
+          free_gb: 38
+          free_pct: 15.1
         sessions:
           state: unknown
           reason: attach API HTTP None
           source: openchamber attach api
         last_queue_job:
           state: ok
-          task_id: '23754'
+          task_id: '29297'
           queue: repo-health-code-pilot
           worker: repo-worker-code
-          completed_at: '2026-12-26T01:47:20Z'
+          completed_at: '2026-12-26T03:00:32Z'
