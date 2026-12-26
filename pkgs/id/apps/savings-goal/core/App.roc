@@ -1490,11 +1490,30 @@ expect {
     planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
     started = update(planned, 1, "challenge")
     refused = update(started, 1, "document")
+    refused.game_level == 1 and !refused.ok
+}
+expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
+    core_restored = restore(snapshot(refused))
+    core_restored.game_level == refused.game_level
+}
+expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
     saved = (App.program.snapshot)(refused)
     restored = (App.program.restore)(saved)
-    refused.game_level == 1 and !refused.ok and
-        restored.game_level == refused.game_level and
-        (App.program.snapshot)(restored) == saved
+    restored.game_level == refused.game_level
+}
+expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
+    saved = (App.program.snapshot)(refused)
+    restored = (App.program.restore)(saved)
+    (App.program.snapshot)(restored) == saved
 }
 expect {
     m1 = update(init(0), 1, "challenge")
