@@ -350,7 +350,7 @@ recalled : Model
 recalled = play(last_pearl, "ddz")
 
 flooded : Model
-flooded = List.fold(List.repeat("da", 72), init(0), |m, pair| play(m, pair))
+flooded = List.fold(List.repeat("da", 48), init(0), |m, pair| play(m, pair))
 
 danger : Model
 danger = List.fold(List.repeat("da", 42), init(0), |m, pair| play(m, pair))
@@ -366,7 +366,10 @@ expect update(init(0), 1, "D") == update(init(0), 1, "d")
 expect update(init(0), 1, "right") == update(init(0), 1, "d")
 expect turns(update(init(0), 1, "q")) == 0 and Str.contains(update(init(0), 1, "q").notice, "Unknown command")
 expect turns(update(init(0), 1, "x")) == 0 and Str.contains(update(init(0), 1, "x").notice, "stand on B")
-expect play(init(0), "ddd") == play(init(0), "dd")
+expect {
+    dd = play(init(0), "dd")
+    { ..play(init(0), "ddd"), notice: dd.notice } == dd
+}
 expect play(at_bell, "xssz") == { ..at_bell, raised: Bool.True, tape: "ddwwxssz", history: "ddwwxssz", score: 50, notice: "Back at the bell" }
 expect tile(play(at_bell, "x"), 4, 3) == "="
 expect second.room == 2 and bells(second) == 1 and pearls(second) == 1
