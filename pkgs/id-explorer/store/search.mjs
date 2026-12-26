@@ -422,13 +422,32 @@ export function buildIndex(listings, ctx = {}) {
     }
   };
 
+  const explicitIds = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const listing = list[i];
+    if (!listing || typeof listing !== "object") continue;
+    const rawId = String(listing.id ?? "").trim();
+    if (rawId) explicitIds.add(rawId);
+  }
+
   for (let i = 0; i < list.length; i++) {
     const listing = list[i];
     if (!listing || typeof listing !== "object") continue;
     const hidden = isHiddenListing(listing);
     if (!includeHidden && hidden) continue;
     const fields = extractListingFields(listing, ctx);
-    const id = fields.id || String(i);
+    const explicitId = fields.id.trim();
+    let id = explicitId;
+    if (explicitId) {
+      if (byId.has(explicitId)) continue;
+    } else {
+      let suffix = i;
+      id = `__anon_${suffix}`;
+      while (explicitIds.has(id) || byId.has(id)) {
+        suffix += 1;
+        id = `__anon_${suffix}`;
+      }
+    }
 
     docs.push({
       id,
@@ -798,7 +817,7 @@ export function search(index, query, opts = {}) {
  * Autocomplete suggestions: returns matching Apps and Filter facets (genre, tag, topic, category, mode) with counts.
  */
 function parseOptionalLimit(raw) {
-  if (raw === undefined || raw === null || typeof raw === "boolean") return null;
+  if (typeof raw !== "number" && typeof raw !== "string") return null;
   if (typeof raw === "string" && raw.trim() === "") return null;
   const num = Number(raw);
   if (!Number.isFinite(num)) return null;

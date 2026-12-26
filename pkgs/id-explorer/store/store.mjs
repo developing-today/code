@@ -33,6 +33,7 @@ import {
   createSearchCombobox,
   fuse as fuseSearchResults,
   isIdShortcut,
+  isSafeResultUrl,
   search as runCatalogSearch,
   suggest as suggestCatalog,
 } from "./search.mjs";
@@ -61,21 +62,39 @@ function button(label, action, id, cls) {
   };
   return b;
 }
+function safeHttpUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !isSafeResultUrl(trimmed) || trimmed.startsWith("/")) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
 function link(label, url) {
   const a = el("a",label);
-  const resolved = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
-  a.href = resolved;
+  const raw = typeof url === "string" ? url : "";
+  const resolved = raw.startsWith("?") ? withTarget(community ? raw+"&community=1" : raw) : raw;
   if (resolved && !resolved.startsWith("#")) {
     try {
       const parsed = new URL(resolved, location.href);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+        return a;
+      }
+      a.href = resolved;
       if (parsed.origin !== location.origin) {
         a.target = "_blank";
         a.rel = "noopener noreferrer";
       }
     } catch {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      return a;
     }
+  } else if (resolved) {
+    a.href = resolved;
   }
   return a;
 }
@@ -303,7 +322,7 @@ function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
   if (item.namespace === "id" && item.id !== "flight") {
-    const tone = Array.from(item.id).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
+    const tone = Array.from(String(item.id ?? "")).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
     art.classList.add("tone"+tone);
   }
   art.setAttribute("aria-hidden","true");
@@ -319,7 +338,7 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
-    const glyph = marks[item.id] || Array.from(item.title)[0]?.toUpperCase();
+    const glyph = marks[item.id] || Array.from(String(item.title ?? ""))[0]?.toUpperCase() || "?";
     return appendArtworkIconChain(art, item, glyph, el, STORE_GENRE_SET);
   }
   // A deterministic landscape with a curved flight path across the sun.
@@ -1041,6 +1060,7 @@ function applyComboboxFilter(filter, inDirectory) {
       renderDirectory();
     } else {
       $("#search").value = "";
+      browse();
       openDirectory(categorySlug(filter.value));
     }
     return;
@@ -1157,7 +1177,7 @@ function openAtlasResult(item) {
   }
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
       window.open(parsed.href, "_blank", "noopener,noreferrer");
     }
   } catch {}
@@ -2307,6 +2327,7 @@ function filterPublisher(namespace) {
   activeTopic = "";
   activeTag = "";
   activeMechanic = "";
+  activeMood = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
   if ($("#directory-topic")) $("#directory-topic").value = "";
   if ($("#directory-tag")) $("#directory-tag").value = "";
@@ -3161,13 +3182,14 @@ function launchGuide(x) {
   const presenter = builtIn && x.kind==="platform";
   const cartridgeMachine = builtIn && x.kind==="cartridge-machine";
   const fixturePreview = builtIn && x.kind==="fixture-subset";
-  const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
+  const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
     fixturePreview ? "Fixture preview" : "Runs in this browser";
   panel.append(el("strong",edition,"edition"));
   if (!builtIn) {
-    panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
+    panel.append(el("p",launchUrl ? "Continue to "+launchUrl.host+" to run this release." :
       "Download and run the package on a compatible device. Checking in only records a session."));
     return panel;
   }
@@ -3358,7 +3380,10 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden && !roomPicker) actions.append(button(
+  const validLaunch = builtIn
+    ? (typeof x.launch === "string" && isSafeResultUrl(x.launch) ? x.launch.trim() : "")
+    : (safeHttpUrl(x.launch)?.href || "");
+  if (validLaunch && !x.hidden && !roomPicker) actions.append(button(
     builtIn ? openLabel(x)+" "+x.title : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
   if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
     const collection = el("a","↓ Offline collection","game-download offline-file");
@@ -3376,10 +3401,10 @@ function show() {
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
-    const downloads = builtIn && x.launch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",x.launch ? "" : "primary"));
+    const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
   }
-  if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
@@ -3426,7 +3451,8 @@ function show() {
     body.append(el("small","Publisher upload · Check the file before running it." +
       (data.actor.guest && !x.launch ? " Sign in to check in." : "")));
   }
-  if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
+  const videoUrl = typeof x.video === "string" && isSafeResultUrl(x.video) ? x.video.trim() : "";
+  if (videoUrl && !x.hidden) body.append(link("Watch video ↗",videoUrl));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
@@ -3552,10 +3578,14 @@ function show() {
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
-  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
+  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard && typeof x.activeByShard === "object" ? x.activeByShard : {}).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
   if (x.sha256) info.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
   body.append(specs);
-  for (const page of asArray(x.pages)) if (typeof page === "string") body.append(markdown(page));
+  for (const page of asArray(x.pages)) {
+    if (page && typeof page === "object" && typeof page.title === "string" && typeof page.markdown === "string") {
+      body.append(markdown(page));
+    }
+  }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
   if (compact) root.append(body);
@@ -3725,14 +3755,17 @@ async function launch(x,shard) {
   frame.hidden = !local;
   external.hidden = local;
   if (local) {
+    const localLaunch = typeof x.launch === "string" && isSafeResultUrl(x.launch) ? x.launch.trim() : "";
+    if (!localLaunch) throw new Error("Invalid launch destination.");
     recordRecentPlay(x.id);
-    frame.src = roomLink(x.launch,x.id);
+    frame.src = roomLink(localLaunch,x.id);
   }
   else {
-    external.replaceChildren(x.launch ? "You are opening a publisher’s site. End this launcher session when you finish." :
+    const launchUrl = safeHttpUrl(x.launch);
+    external.replaceChildren(launchUrl ? "You are opening a publisher’s site. End this launcher session when you finish." :
       "Checked in. Run the downloaded app on your device, then end this session when you finish.");
-    if (x.launch) {
-      const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
+    if (launchUrl) {
+      const destination = link("Continue to "+launchUrl.host+" ↗",launchUrl.href);
       external.append(el("br"),destination);
     }
   }
@@ -3914,8 +3947,10 @@ async function start() {
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
     chooseListing(item) {
       if (!entries().includes(item)) return;
+      cancelSemanticSearch("header");
       tab = "all";
       publisher = "";
+      clearIncompatibleAppFilters(item);
       $("#search").value = $("#platform").value = "";
       browse(item.id);
       if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
@@ -4086,10 +4121,13 @@ async function start() {
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();
         data = snapshot;
+        cancelSemanticSearch();
         libraryState();
         if (resume) platformOptions();
+        directoryCombobox?.refresh();
         resume = false;
         browse(id);
+        headerCombobox?.refresh();
         return;
       }
       if (!x) return;

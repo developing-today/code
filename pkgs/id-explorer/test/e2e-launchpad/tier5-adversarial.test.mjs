@@ -8,11 +8,14 @@ import {
   ORIGIN,
   closeSharedBrowser,
   createActors,
+  createCatalogStorage,
   createDirectCatalog,
+  createMockAssets,
   createR2Mock,
   createStoreHarness,
   launchSharedBrowser,
   loadSearchModule,
+  makeLeave,
   makePing,
   openPage,
   runServiceWorkerInVm,
@@ -20,7 +23,12 @@ import {
   waitForStoreReady,
 } from "./harness.mjs";
 
-import { atlasSearchResponse, semanticSearchResponse, storeResponse } from "../../src/store.mjs";
+import {
+  atlasSearchResponse,
+  authenticateStoreToken,
+  semanticSearchResponse,
+  storeResponse,
+} from "../../src/store.mjs";
 import { catalog as superCatalog } from "../../super/play.mjs";
 import { resolvePrimaryGenre } from "../../super/cabinet.mjs";
 
@@ -100,7 +108,7 @@ function collectText(node) {
   return parts.join(" ");
 }
 
-describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-09 + T5-FE-01..T5-FE-06)", () => {
+describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-12 + T5-FE-01..T5-FE-10)", () => {
   let browser;
 
   before(async () => {
@@ -795,6 +803,330 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-09
     assert.ok(protoEntries.includes('"hasownproperty"'), "RESERVED_PROTO must contain lowercase 'hasownproperty'");
   });
 
+  test("[T5-10] buildIndex() duplicate-ID deduplication, missing-ID collision immunity, hidden-keyword leak prevention & limit parser hardening", async () => {
+    const { buildIndex, search, suggest } = await loadSearchModule();
+
+    // 1. Duplicate explicit IDs: first-seen wins, no facet double-count, no cross-doc conjunctive token merge (#32083)
+    const first = { id: "dup-app", title: "Alpha Reactor", tags: ["t1"] };
+    const second = { id: "dup-app", title: "Beta Garden", tags: ["t1"] };
+    const dupIdx = buildIndex([first, second]);
+    assert.equal(dupIdx.count, 1, "duplicate explicit ID must be deduplicated");
+    assert.equal(dupIdx.entries.length, 1);
+    assert.equal(dupIdx.byId.size, 1);
+    assert.equal(dupIdx.bm25.docCount, 1);
+    assert.deepEqual(search(dupIdx, "alpha beta"), [], "must NOT merge tokens across duplicate-ID docs");
+    const alphaHits = search(dupIdx, "alpha");
+    assert.equal(alphaHits.length, 1);
+    assert.equal(alphaHits[0].id, "dup-app");
+    assert.equal(alphaHits[0].listing, first, "first-seen listing must win");
+    assert.equal(alphaHits[0].listing.title, "Alpha Reactor");
+    const t1Facet = suggest(dupIdx, "t1").filters.find((f) => f.kind === "tag" && f.value === "t1");
+    assert.ok(t1Facet, "t1 tag facet must exist");
+    assert.equal(t1Facet.count, 1, "duplicate-ID listing must NOT double-count facet");
+
+    // 2. Hidden-keyword inference leak prevention when includeHidden: true is indexed and queried with default includeHidden: false
+    const hiddenFirst = { id: "same", title: "Hidden First", description: "Secret alpha", hidden: true };
+    const publicSecond = { id: "same", title: "Public Second", description: "Normal beta" };
+    const hiddenIdx = buildIndex([hiddenFirst, publicSecond], { includeHidden: true });
+    assert.equal(hiddenIdx.count, 1);
+    assert.equal(hiddenIdx.byId.size, 1);
+    assert.equal(hiddenIdx.bm25.docCount, 1);
+    assert.deepEqual(
+      search(hiddenIdx, "secret"),
+      [],
+      "default includeHidden=false search must NOT leak hidden-doc keywords via duplicate ID overwrite",
+    );
+
+    // 3. Missing-ID collision immunity against explicit numeric string IDs ("1") and "__anon_1"
+    const anonIdx = buildIndex([
+      { id: "1", title: "Explicit One", description: "Unique alpha" },
+      { title: "Missing ID At Index One", description: "Unique beta" },
+      { id: "__anon_1", title: "Explicit Anon One", description: "Unique gamma" },
+    ]);
+    assert.equal(anonIdx.count, 3);
+    assert.equal(anonIdx.entries.length, 3);
+    assert.equal(anonIdx.byId.size, 3);
+    assert.equal(anonIdx.bm25.docCount, 3);
+    assert.deepEqual(search(anonIdx, "alpha beta"), [], "missing-ID doc must NOT collide with explicit id '1'");
+    assert.deepEqual(search(anonIdx, "beta gamma"), [], "missing-ID doc must NOT collide with explicit id '__anon_1'");
+    assert.equal(search(anonIdx, "alpha").length, 1);
+    assert.equal(search(anonIdx, "beta").length, 1);
+    assert.equal(search(anonIdx, "gamma").length, 1);
+
+    // 4. Non-number/non-string limits (like [] or {}) must be ignored instead of coercing [] -> 0
+    assert.equal(search(anonIdx, "unique", { limit: [] }).length, 3, "empty array limit must be ignored, not coerced to 0");
+    assert.equal(search(anonIdx, "unique", { limit: {} }).length, 3, "object limit must be ignored");
+    assert.equal(suggest(anonIdx, "unique", { limit: [] }).apps.length, 3, "suggest() must ignore [] limit");
+  });
+
+  test("[T5-11] Atlas proxy POST UTF-8 byte-cap streaming, strict JSON/type validation, apiToken isolation & malformed upstream row filtering", async () => {
+    const actors = createActors();
+    const env = {
+      ATLAS_DOOR_URL: "https://atlas-door.example",
+      ATLAS_DOOR_TOKEN: "valid-atlas-door-token",
+    };
+
+    let upstreamCalls = 0;
+    let lastUpstreamPayload = null;
+    const mockFetch = async (_url, init) => {
+      upstreamCalls += 1;
+      lastUpstreamPayload = JSON.parse(String(init?.body || "{}"));
+      return Response.json({
+        launchpadUser: actors.alice.id,
+        groups: [
+          {
+            source: "atlas-live",
+            status: "ok",
+            results: [
+              null,
+              42,
+              ["not", "an", "object"],
+              { title: { x: 1 }, snippet: { y: 2 }, url: "javascript:alert(1)" },
+              { title: { x: 1 }, snippet: { y: 2 }, url: "https://good.example/ok" },
+              { title: "Valid", snippet: "Note", url: "https://good.example/note", score: 0.9 },
+            ],
+          },
+        ],
+      });
+    };
+
+    // 1. Multi-byte UTF-8 POST body (> 8192 UTF-8 bytes despite < 8192 UTF-16 code units) -> 413, 0 upstream fetches
+    const emojiBody = JSON.stringify({ q: "😀".repeat(3000) });
+    assert.ok(emojiBody.length < 8192, "test fixture must have UTF-16 length < 8192");
+    assert.ok(Buffer.byteLength(emojiBody, "utf8") > 8192, "test fixture must exceed 8192 UTF-8 bytes");
+    const oversizeRes = await atlasSearchResponse(
+      new Request(`${ORIGIN}/try/store/api/atlas`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: emojiBody,
+      }),
+      env,
+      actors.alice,
+      { fetch: mockFetch },
+    );
+    assert.equal(oversizeRes.status, 413, "UTF-8 byte cap must reject >8192 UTF-8 bytes with 413");
+    assert.equal(upstreamCalls, 0);
+
+    // 2. Non-plain-object JSON & non-string q/query -> 400, 0 upstream fetches
+    for (const badBody of ["null", "[1,2]", '"str"', '{"q":{"evil":1}}', '{"q":["a","b"]}', '{"q":123}', '{"query":true}']) {
+      const badRes = await atlasSearchResponse(
+        new Request(`${ORIGIN}/try/store/api/atlas`, {
+          method: "POST",
+          headers: { origin: ORIGIN, "content-type": "application/json" },
+          body: badBody,
+        }),
+        env,
+        actors.alice,
+        { fetch: mockFetch },
+      );
+      assert.equal(badRes.status, 400, `POST body ${badBody} must return 400`);
+    }
+    assert.equal(upstreamCalls, 0, "invalid POST bodies must never trigger upstream Atlas fetches");
+
+    // 3. Publisher CLI API token actor must be rejected (401/403) with 0 upstream fetches
+    const tokenRes = await atlasSearchResponse(
+      new Request(`${ORIGIN}/try/store/api/atlas?q=chess`),
+      env,
+      { id: actors.alice.id, guest: false, apiToken: true, scopes: ["read"] },
+      { fetch: mockFetch },
+    );
+    assert.ok(tokenRes.status === 401 || tokenRes.status === 403, `apiToken actor must be rejected (got ${tokenRes.status})`);
+    assert.equal(upstreamCalls, 0, "apiToken actor must never trigger upstream Atlas fetches");
+
+    // 4. POST {"q":"","query":"chess"} fallback parity with GET + malformed upstream row sanitization
+    const postRes = await atlasSearchResponse(
+      new Request(`${ORIGIN}/try/store/api/atlas`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ q: "", query: "chess", limit: 5 }),
+      }),
+      env,
+      actors.alice,
+      { fetch: mockFetch },
+    );
+    assert.equal(postRes.status, 200);
+    assert.equal(upstreamCalls, 1);
+    assert.equal(lastUpstreamPayload.query, "chess", 'POST {"q":"","query":"chess"} must fall back to query matching GET');
+    assert.equal(lastUpstreamPayload.launchpad_user, actors.alice.id);
+    const postJson = await postRes.json();
+    assert.equal(postJson.results.length, 2, "null/number/array/all-empty rows must be filtered out");
+    assert.deepEqual(
+      postJson.results.map((r) => ({ title: r.title, snippet: r.snippet, url: r.url })),
+      [
+        { title: "", snippet: "", url: "https://good.example/ok" },
+        { title: "Valid", snippet: "Note", url: "https://good.example/note" },
+      ],
+    );
+    for (const r of postJson.results) {
+      assert.equal(r.title.includes("[object Object]"), false);
+      assert.equal(r.snippet.includes("[object Object]"), false);
+    }
+
+    // 5. Upstream response UTF-8 byte cap (> 512 KiB UTF-8 bytes despite < 512 KiB UTF-16 chars) -> 502
+    const hugeEmojiResp = JSON.stringify({
+      launchpadUser: actors.alice.id,
+      groups: [{ source: "atlas-live", status: "ok", results: [{ title: "😀".repeat(140_000) }] }],
+    });
+    assert.ok(hugeEmojiResp.length < 512 * 1024);
+    assert.ok(Buffer.byteLength(hugeEmojiResp, "utf8") > 512 * 1024);
+    const hugeUpstreamRes = await atlasSearchResponse(
+      new Request(`${ORIGIN}/try/store/api/atlas?q=huge`),
+      env,
+      actors.alice,
+      {
+        fetch: async () => new Response(hugeEmojiResp, { status: 200, headers: { "content-type": "application/json" } }),
+      },
+    );
+    assert.equal(hugeUpstreamRes.status, 502, "oversized UTF-8 upstream response must fail closed with 502");
+  });
+
+  test("[T5-12] Store API D1 replay refresh concurrency dedup, transient failure lock release & publisher API token scope isolation", async (t) => {
+    const actors = createActors();
+    const storage = createCatalogStorage(t);
+    const assets = createMockAssets();
+    const now = 1_760_000_000_000;
+
+    // 1. Concurrent GET requests against delayed D1 mock -> exactly 1 D1 query (replayRefreshes dedup)
+    let d1Calls = 0;
+    let resolveD1;
+    const delayedGraph = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          all() {
+            d1Calls += 1;
+            return new Promise((resolve) => {
+              resolveD1 = () => resolve({ results: [{ app_id: "sokoban", replays: 7 }] });
+            });
+          },
+        };
+      },
+    };
+    const pendingTasks = [];
+    const waitUntil = (p) => pendingTasks.push(p);
+
+    const [r1, r2] = await Promise.all([
+      storeResponse(new Request(`${ORIGIN}/try/store/api`), storage, actors.guest, assets, null, {
+        graph: delayedGraph,
+        now: () => now,
+        waitUntil,
+      }),
+      storeResponse(new Request(`${ORIGIN}/try/store/api`), storage, actors.guest, assets, null, {
+        graph: delayedGraph,
+        now: () => now,
+        waitUntil,
+      }),
+    ]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(d1Calls, 1, "concurrent GETs must deduplicate D1 replay refresh via replayRefreshes");
+
+    resolveD1();
+    await Promise.all(pendingTasks);
+    assert.equal(d1Calls, 1);
+
+    // Subsequent GET within TTL reflects updated replays with 0 additional D1 queries
+    const r3 = await storeResponse(new Request(`${ORIGIN}/try/store/api`), storage, actors.guest, assets, null, {
+      graph: delayedGraph,
+      now: () => now + 60_000,
+      waitUntil,
+    });
+    assert.equal(r3.status, 200);
+    assert.equal(d1Calls, 1, "GET within TTL must not re-query D1");
+    const r3Json = await r3.json();
+    assert.equal(r3Json.listings.find((x) => x.id === "sokoban").replays, 7);
+
+    // 2. Transient D1 failure releases replayRefreshes lock cleanly so next GET retries and populates replays
+    const storage2 = createCatalogStorage(t);
+    let flakyCalls = 0;
+    const flakyGraph = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async all() {
+            flakyCalls += 1;
+            if (flakyCalls === 1) throw new Error("transient D1 timeout");
+            return { results: [{ app_id: "chess", replays: 4 }] };
+          },
+        };
+      },
+    };
+    const failTasks = [];
+    const failRes = await storeResponse(new Request(`${ORIGIN}/try/store/api`), storage2, actors.guest, assets, null, {
+      graph: flakyGraph,
+      now: () => now,
+      waitUntil: (p) => failTasks.push(p),
+    });
+    assert.equal(failRes.status, 200);
+    await Promise.all(failTasks);
+    assert.equal(flakyCalls, 1);
+
+    const retryTasks = [];
+    const retryRes = await storeResponse(new Request(`${ORIGIN}/try/store/api`), storage2, actors.guest, assets, null, {
+      graph: flakyGraph,
+      now: () => now + 1000,
+      waitUntil: (p) => retryTasks.push(p),
+    });
+    assert.equal(retryRes.status, 200);
+    await Promise.all(retryTasks);
+    assert.equal(flakyCalls, 2, "transient D1 failure must release replayRefreshes lock so next GET retries");
+
+    const afterRetry = await storeResponse(new Request(`${ORIGIN}/try/store/api`), storage2, actors.guest, assets, null, {
+      graph: flakyGraph,
+      now: () => now + 2000,
+    });
+    const afterRetryJson = await afterRetry.json();
+    assert.equal(afterRetryJson.listings.find((x) => x.id === "chess").replays, 4);
+
+    // 3. Real publisher API token minted via token_create -> authenticated via authenticateStoreToken -> 403 on open/ping/leave/hide
+    const mintRes = await storeResponse(
+      new Request(`${ORIGIN}/try/store/api`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({
+          op: "token_create",
+          label: "ci-publisher",
+          scopes: ["read", "publish", "rollback"],
+        }),
+      }),
+      storage,
+      actors.alice,
+      assets,
+      null,
+    );
+    assert.equal(mintRes.status, 200, "signed-in actor must be able to mint publisher token");
+    const minted = await mintRes.json();
+    assert.match(minted.token, /^idp_[a-f0-9]{64}$/);
+
+    const tokenActor = await authenticateStoreToken(storage, `Bearer ${minted.token}`);
+    assert.ok(tokenActor && tokenActor.apiToken === true, "authenticateStoreToken must verify minted token");
+
+    const forbiddenPayloads = [
+      { op: "open", id: "sokoban" },
+      makePing("sokoban", tokenActor, "tok-sess-1", now, 1),
+      makeLeave("sokoban", tokenActor, "tok-sess-1", now, 2),
+      { op: "hide", id: "sokoban", hidden: true },
+    ];
+    for (const payload of forbiddenPayloads) {
+      const res = await storeResponse(
+        new Request(`${ORIGIN}/try/store/api`, {
+          method: "POST",
+          headers: { origin: ORIGIN, "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+        storage,
+        tokenActor,
+        assets,
+        null,
+      );
+      assert.equal(res.status, 403, `publisher API token must receive 403 on op=${payload.op}`);
+    }
+  });
+
   test("[T5-FE-01] Live Chromium semantic API .listing spoofing & directoryCombobox.onSelectApp guard", async (t) => {
     const actors = createActors();
     const server = await startLaunchpadServer(t, {
@@ -1317,7 +1649,6 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-09
 
     // 2. Static audit across every file in test/e2e-launchpad/ for 2-arg waitForFunction(fn, { timeout }) bug
     const files = readdirSync(__dirname).filter((f) => f.endsWith(".mjs"));
-    const twoArgTimeoutRe = /\.waitForFunction\(\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>[\s\S]*?,\s*\{\s*timeout\s*:/g;
     const offenders = [];
     for (const file of files) {
       const content = readFileSync(join(__dirname, file), "utf8");
@@ -1365,7 +1696,6 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-09
         idx = pos;
       }
     }
-    assert.ok(twoArgTimeoutRe instanceof RegExp);
     assert.deepEqual(
       offenders,
       [],
@@ -1374,5 +1704,508 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-09
 
     assertNoExternalRequests();
     assertNoPageErrors();
+  });
+
+  test("[T5-FE-07] Live Chromium #modal publish with Markdown guide page & untrusted listing/protocol resilience", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+      path: "/try/store/",
+    });
+    await waitForStoreReady(page);
+
+    // 1. Publish a release via #modal with a Markdown guide page (+ Add page)
+    await page.click("#publish");
+    await page.waitForSelector("#modal[open]");
+    await page.fill('#modal [name="name"]', "guide-smoke-app");
+    await page.fill('#modal [name="title"]', "Guide Smoke App");
+    await page.fill('#modal [name="version"]', "1.0.0");
+    await page.fill('#modal [name="description"]', "Published app with Markdown guide page.");
+    await page.selectOption('#modal [name="primaryGenre"]', "utility");
+    await page.fill('#modal [name="platforms"]', "Web");
+    await page.setInputFiles('#modal [name="release"]', {
+      name: "guide-smoke-app.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("hello guide release"),
+    });
+    await page.locator("#modal details", { hasText: /extra pages/i }).locator("summary").click();
+    await page.click("#modal .pub-add");
+    await page.fill("#modal .pub-pages fieldset input", "Getting Started Guide");
+    await page.fill("#modal .pub-pages fieldset textarea", "## First steps\n- Click play now");
+    await page.click('#modal [type="submit"]');
+
+    await page.waitForFunction(
+      () => !document.querySelector("#modal")?.open && (document.querySelector("#title")?.textContent || "").includes("Guide Smoke App"),
+      undefined,
+      { timeout: 10_000 },
+    );
+
+    const publishedDetail = await page.evaluate(() => {
+      const summaries = [...document.querySelectorAll("#detail details summary")].map((s) => s.textContent.trim());
+      const guideDetails = [...document.querySelectorAll("#detail details")].find(
+        (d) => d.querySelector("summary")?.textContent?.trim() === "Getting Started Guide",
+      );
+      return {
+        summaries,
+        hasGuideHeading: Boolean(guideDetails?.querySelector("h4")?.textContent?.includes("First steps")),
+        guideBody: guideDetails?.textContent || "",
+      };
+    });
+    assert.ok(
+      publishedDetail.summaries.includes("Getting Started Guide"),
+      `published Markdown guide page must render in #detail (summaries=${JSON.stringify(publishedDetail.summaries)})`,
+    );
+    assert.equal(publishedDetail.hasGuideHeading, true, "Markdown guide body must render <h4> First steps");
+    assert.match(publishedDetail.guideBody, /Click play now/);
+
+    // 2. Untrusted listing payload resilience: string pages, null title, null activeByShard, malformed launch, javascript: video/launch
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+    const untrustedListings = [
+      {
+        id: "untrusted-evil-app",
+        namespace: "community-test",
+        name: "untrusted-evil-app",
+        title: null,
+        version: "1.0.0",
+        kind: "app",
+        category: "utility",
+        primaryGenre: "utility",
+        genres: ["utility"],
+        topics: ["dev"],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        pages: ["string-not-object"],
+        description: "Adversarial untrusted listing.",
+        shards: 2,
+        activeByShard: null,
+        video: "javascript:alert(1)",
+        launch: "javascript:alert(2)",
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+      {
+        id: "untrusted-bad-launch",
+        namespace: "community-test",
+        name: "untrusted-bad-launch",
+        title: "Bad Launch App",
+        version: "1.0.0",
+        kind: "app",
+        category: "utility",
+        primaryGenre: "utility",
+        genres: ["utility"],
+        topics: ["dev"],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        pages: [{ title: "Valid Guide", markdown: "## Hello\nSafe page" }],
+        description: "Malformed launch URL.",
+        shards: 1,
+        launch: "not-a-url",
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+    ];
+
+    const { page: page2, assertNoExternalRequests: assertNoExt2, assertNoPageErrors: assertNoErr2 } = await openPage(
+      t,
+      browser,
+      server,
+    );
+    await page2.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...realCatalog,
+            listings: [...untrustedListings, ...realCatalog.listings.slice(0, 10)],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page2.goto(server.baseUrl + "/try/store/?id=untrusted-evil-app", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page2);
+
+    const evilState = await page2.evaluate(() => ({
+      notice: (document.querySelector("#notice")?.textContent || "").trim(),
+      cardsCount: document.querySelectorAll("#cards button").length,
+      jsAnchors: [...document.querySelectorAll("#detail a, #player a")].filter((a) =>
+        (a.getAttribute("href") || "").trim().toLowerCase().startsWith("javascript:"),
+      ).length,
+      detailText: document.querySelector("#detail")?.textContent || "",
+    }));
+    assert.equal(evilState.notice, "", `untrusted listing must boot without #notice error (got "${evilState.notice}")`);
+    assert.ok(evilState.cardsCount >= 2, "store cards must render despite title: null / string pages / null activeByShard");
+    assert.equal(evilState.jsAnchors, 0, "must NEVER render <a href='javascript:...'> in #detail or #player");
+
+    // Also select the malformed-launch listing and confirm zero crashes and valid guide renders
+    await page2.click('#cards button[data-id="untrusted-bad-launch"]');
+    await page2.waitForFunction(
+      () => (document.querySelector("#title")?.textContent || "").includes("Bad Launch App"),
+      undefined,
+      { timeout: 5_000 },
+    );
+    const badLaunchState = await page2.evaluate(() => ({
+      notice: (document.querySelector("#notice")?.textContent || "").trim(),
+      summaries: [...document.querySelectorAll("#detail details summary")].map((s) => s.textContent.trim()),
+      jsAnchors: [...document.querySelectorAll("#detail a")].filter((a) =>
+        (a.getAttribute("href") || "").trim().toLowerCase().startsWith("javascript:"),
+      ).length,
+    }));
+    assert.equal(badLaunchState.notice, "", "malformed launch URL must not trigger error notice");
+    assert.ok(badLaunchState.summaries.includes("Valid Guide"));
+    assert.equal(badLaunchState.jsAnchors, 0);
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+    assertNoExt2();
+    assertNoErr2();
+  });
+
+  test("[T5-FE-08] Live Chromium openAtlasResult() credentialed phishing URL rejection & watchReads background refresh combobox continuity", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, {
+      actor: actors.alice,
+      atlasOverride: async () =>
+        Response.json({
+          source: "atlas-live",
+          results: [
+            {
+              title: "Phishing Atlas Note",
+              snippet: "Credentialed phishing URL",
+              url: "https://launchpad.developing.today:secret@evil.example/login",
+              source: "atlas-live",
+              score: 0.99,
+            },
+            {
+              title: "Clean Atlas Note",
+              snippet: "Legitimate HTTPS URL",
+              url: "https://docs.example/notes/chess",
+              source: "atlas-live",
+              score: 0.85,
+            },
+          ],
+        }),
+    });
+
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+    let apiGetCount = 0;
+
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server);
+    await page.addInitScript(() => {
+      window.__openedUrls = [];
+      window.open = (url) => {
+        window.__openedUrls.push(String(url));
+        return null;
+      };
+    });
+    await page.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        apiGetCount += 1;
+        const listings = realCatalog.listings.map((item) =>
+          apiGetCount >= 2 && item.id === "shogi" ? { ...item, title: "Shogi Updated" } : item,
+        );
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...realCatalog, listings }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(server.baseUrl + "/try/store/", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page);
+
+    // 1. openAtlasResult rejects credentialed URL and allows clean HTTPS URL (header combobox)
+    await page.focus("#search");
+    await page.fill("#search", "chess");
+    await page.waitForSelector("#search-listbox .search-option-atlas", { timeout: 5_000 });
+
+    const atlasOpts = page.locator("#search-listbox .search-option-atlas");
+    assert.equal(await atlasOpts.count(), 2, "both mocked Atlas options should render in #search-listbox");
+    await atlasOpts.nth(0).click();
+    const afterPhish = await page.evaluate(() => [...window.__openedUrls]);
+    assert.deepEqual(afterPhish, [], "clicking credentialed phishing Atlas URL must NOT call window.open");
+
+    await page.focus("#search");
+    await page.fill("#search", "chess");
+    await page.waitForSelector("#search-listbox .search-option-atlas", { timeout: 5_000 });
+    await page.locator("#search-listbox .search-option-atlas").nth(1).click();
+    const afterClean = await page.evaluate(() => [...window.__openedUrls]);
+    assert.deepEqual(afterClean, ["https://docs.example/notes/chess"], "clean HTTPS Atlas URL must open cleanly");
+
+    // Also verify directory combobox rejects credentialed phishing URL
+    await page.click("#all-apps");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.focus("#directory-search");
+    await page.fill("#directory-search", "chess");
+    await page.waitForSelector("#directory-search-listbox .search-option-atlas", { timeout: 5_000 });
+    await page.locator("#directory-search-listbox .search-option-atlas").nth(0).click();
+    const afterDirPhish = await page.evaluate(() => [...window.__openedUrls]);
+    assert.deepEqual(
+      afterDirPhish,
+      ["https://docs.example/notes/chess"],
+      "clicking credentialed phishing Atlas URL in #directory-search-listbox must NOT call window.open",
+    );
+    await page.click("#directory-close");
+    await page.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+
+    // 2. watchReads background refresh via visibilitychange updates open #search-listbox so clicking refreshed Shogi works
+    await page.focus("#search");
+    await page.fill("#search", "shogi");
+    await page.waitForSelector("#search-listbox .search-option-app", { timeout: 5_000 });
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await page.waitForFunction(
+      () => (document.querySelector("#search-listbox")?.textContent || "").includes("Shogi Updated"),
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    const shogiOpt = page.locator("#search-listbox .search-option-app", { hasText: "Shogi Updated" }).first();
+    await shogiOpt.click();
+
+    await page.waitForFunction(
+      () =>
+        (document.querySelector("#title")?.textContent || "").includes("Shogi Updated") &&
+        document.querySelector("#search")?.value === "",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    const afterRefreshClick = await page.evaluate(() => ({
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+      searchVal: document.querySelector("#search")?.value ?? "",
+    }));
+    assert.equal(afterRefreshClick.title, "Shogi Updated");
+    assert.equal(afterRefreshClick.searchVal, "");
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+  });
+
+  test("[T5-FE-09] Live Chromium header combobox Category #cards sync, id:chess under active topic filter & filterPublisher activeMood reset", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+    const totalPublic = realCatalog.listings.filter((x) => !x.hidden).length;
+
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+      path: "/try/store/",
+    });
+    await waitForStoreReady(page);
+
+    // 1. Header combobox Category filter -> closing #directory must leave #cards synced to full unfiltered catalog
+    await page.focus("#search");
+    await page.fill("#search", "arcade");
+    await page.waitForFunction(
+      (allCount) =>
+        document.querySelectorAll("#cards button").length < allCount &&
+        document.querySelectorAll("#search-listbox .search-option-filter").length > 0,
+      totalPublic,
+      { timeout: 5_000 },
+    );
+    const catOpt = page.locator("#search-listbox .search-option-filter", { hasText: /Category|Arcade & Action/i }).first();
+    await catOpt.click();
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.click("#directory-close");
+    await page.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+
+    const afterCatClose = await page.evaluate(() => ({
+      searchVal: document.querySelector("#search")?.value ?? "",
+      cardCount: document.querySelectorAll("#cards button").length,
+    }));
+    assert.equal(afterCatClose.searchVal, "", "#search must be cleared after selecting Category filter");
+    assert.equal(
+      afterCatClose.cardCount,
+      totalPublic,
+      `#cards must restore full catalog (${totalPublic}) instead of staying stuck on stale "arcade" search (${afterCatClose.cardCount})`,
+    );
+
+    // 2. id:chess shortcut with active #list-topic="finance" clears incompatible filter and launches Chess
+    const filtersDetails = page.locator(".store-filters");
+    if ((await filtersDetails.count()) > 0) {
+      await page.evaluate(() => {
+        const d = document.querySelector(".store-filters");
+        if (d) d.open = true;
+      });
+    }
+    await page.selectOption("#list-topic", "finance");
+    await page.waitForFunction(
+      () => document.querySelector("#list-topic")?.value === "finance",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await page.focus("#search");
+    await page.fill("#search", "id:chess");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#link-resolver[open]", { timeout: 5_000 });
+    await page.locator("#link-resolver button", { hasText: /Chess/i }).first().click();
+
+    await page.waitForFunction(
+      () =>
+        Boolean(document.querySelector("#player")?.open) &&
+        (document.querySelector("#title")?.textContent || "").includes("Chess") &&
+        (document.querySelector("#list-topic")?.value || "") === "",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await page.click("#stop");
+    await page.waitForFunction(() => !document.querySelector("#player")?.open, undefined, { timeout: 5_000 });
+
+    // 3. filterPublisher clears activeMood so all releases from that publisher show
+    const mixedPublisher = "pub-mixed-mood";
+    const mixedListings = [
+      {
+        id: "pub-arcade-one",
+        namespace: mixedPublisher,
+        name: "pub-arcade-one",
+        title: "Pub Arcade One",
+        version: "1.0.0",
+        kind: "app",
+        category: "arcade-action",
+        primaryGenre: "arcade",
+        genres: ["arcade"],
+        topics: [],
+        tags: ["arcade"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Arcade release by mixed publisher.",
+        shards: 1,
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+      {
+        id: "pub-utility-two",
+        namespace: mixedPublisher,
+        name: "pub-utility-two",
+        title: "Pub Utility Two",
+        version: "1.0.0",
+        kind: "app",
+        category: "finance-math",
+        primaryGenre: "utility",
+        genres: ["utility"],
+        topics: ["finance"],
+        tags: ["budget"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Non-arcade utility release by mixed publisher.",
+        shards: 1,
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+    ];
+    const { page: page2, assertNoExternalRequests: assertNoExt2, assertNoPageErrors: assertNoErr2 } = await openPage(
+      t,
+      browser,
+      server,
+    );
+    await page2.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...realCatalog,
+            listings: [...mixedListings, ...realCatalog.listings.slice(0, 10)],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page2.goto(server.baseUrl + "/try/store/?id=pub-arcade-one", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page2);
+
+    await page2.click("#mood-arcade");
+    await page2.waitForFunction(
+      () => document.querySelector("#mood-arcade")?.getAttribute("aria-pressed") === "true",
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page2.click("#view-publisher");
+    await page2.waitForFunction(
+      () =>
+        document.querySelector("#mood-arcade")?.getAttribute("aria-pressed") === "false" &&
+        document.querySelectorAll("#cards button").length === 2,
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+    assertNoExt2();
+    assertNoErr2();
+  });
+
+  test("[T5-FE-10] Live Chromium standalone /try/player/?app=sokoban presence fail-closed on 404 .wasm load", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+
+    const { page, assertNoExternalRequests } = await openPage(t, browser, server);
+    await page.route("**/try/player/apps/*.wasm", async (route) => {
+      await route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" });
+    });
+    await page.goto(server.baseUrl + "/try/player/?app=sokoban", { waitUntil: "domcontentloaded" });
+
+    await page.waitForFunction(
+      () => document.body?.dataset?.state === "error",
+      undefined,
+      { timeout: 10_000 },
+    );
+    // Allow any asynchronous presence request to settle if it had wrongly fired
+    await page.waitForTimeout(300);
+
+    const presencePosts = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && (r.body?.op === "ping" || r.body?.op === "open"),
+    );
+    assert.equal(presencePosts.length, 0, "404 .wasm load must NOT send presence ping/open requests");
+
+    const { body: catalog } = await server.getCatalog(actors.alice);
+    const sokoban = catalog.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokoban.opens, 0, "failed .wasm load must record 0 opens");
+    assert.equal(sokoban.active, 0, "failed .wasm load must record 0 active");
+    assert.equal(sokoban.users, 0, "failed .wasm load must record 0 users");
+
+    assertNoExternalRequests();
   });
 });

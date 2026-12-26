@@ -466,7 +466,7 @@ test("oracle: store/store.mjs onSelectApp resets incompatible activeGenre/active
   assert.ok(storeJs.includes("if (activeGenre && !matchesGenreFilter(item, activeGenre))"), "must clear incompatible activeGenre");
   assert.ok(storeJs.includes("if (activeMood && !matchesMood(item, activeMood))"), "must clear incompatible activeMood");
   const onSelectCount = (storeJs.match(/clearIncompatibleAppFilters\(item\);/g) || []).length;
-  assert.equal(onSelectCount, 2, "both headerCombobox and directoryCombobox onSelectApp must call clearIncompatibleAppFilters");
+  assert.equal(onSelectCount, 3, "headerCombobox, directoryCombobox, and installIDLinks.chooseListing must call clearIncompatibleAppFilters");
   assert.ok(storeJs.includes("cancelSemanticSearch("), "store.mjs must cancel pending semantic searches");
   assert.ok(
     storeJs.includes("if (state.controller !== controller || state.query !== normKey) return;"),

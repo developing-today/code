@@ -2012,6 +2012,7 @@ function clearTimers() {
   deferredAlarms.clear();
 }
 function fail(error) {
+  playerPresence?.stop();
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
@@ -3602,7 +3603,6 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
-  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -3666,6 +3666,7 @@ async function start() {
   currentSeed = BigInt.asUintN(64, seed);
   currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   await chooseStorage();
   if (id==="pacifism") {
     arena=installPacifism({

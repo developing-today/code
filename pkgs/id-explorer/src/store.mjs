@@ -1519,6 +1519,39 @@ function sanitizeAtlasUrl(raw) {
   return "";
 }
 
+const atlasUtf8Encoder = new TextEncoder();
+
+async function readUtf8Limited(source, maxBytes) {
+  const reader = source?.body?.getReader?.();
+  if (reader) {
+    let size = 0;
+    let text = "";
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        size += chunk.byteLength;
+        if (size > maxBytes) {
+          try { await reader.cancel(); } catch {}
+          return { tooLarge: true, text: "" };
+        }
+        text += decoder.decode(chunk, { stream: true });
+      }
+      text += decoder.decode();
+      return { tooLarge: false, text };
+    } finally {
+      try { reader.releaseLock?.(); } catch {}
+    }
+  }
+  const text = typeof source?.text === "function" ? await source.text() : "";
+  if (atlasUtf8Encoder.encode(text).byteLength > maxBytes) {
+    return { tooLarge: true, text: "" };
+  }
+  return { tooLarge: false, text };
+}
+
 /**
  * GET /try/store/api/semantic?q=...&limit=N
  * Computes cosine similarity over cached Workers AI embeddings for public catalog listings only.
@@ -1700,10 +1733,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     }
   }
 
-  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input.
+  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input or publisher API tokens.
   const launchpadUser =
     actor &&
     actor.guest !== true &&
+    actor.apiToken !== true &&
     typeof actor.id === "string" &&
     actor.id !== GUEST_ACTOR_ID &&
     ATLAS_USER_RE.test(actor.id)
@@ -1728,12 +1762,13 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   } else {
     let rawBody = "";
     try {
-      rawBody = await request.text();
+      const read = await readUtf8Limited(request, ATLAS_MAX_REQ_BYTES);
+      if (read.tooLarge) {
+        return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
+      }
+      rawBody = read.text;
     } catch {
       return Response.json({ results: [], error: "Invalid request body" }, { status: 400, headers: privateHeaders });
-    }
-    if (rawBody.length > ATLAS_MAX_REQ_BYTES) {
-      return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
     }
     let parsedBody;
     try {
@@ -1741,8 +1776,17 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     } catch {
       return Response.json({ results: [], error: "Invalid JSON" }, { status: 400, headers: privateHeaders });
     }
-    query = String(parsedBody?.q ?? parsedBody?.query ?? "").trim().slice(0, 256);
-    perSource = clampInt(parsedBody?.limit ?? parsedBody?.perSource, 5, 1, 10);
+    if (!isPlainObject(parsedBody)) {
+      return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
+    }
+    if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    if (parsedBody.query !== undefined && parsedBody.query !== null && typeof parsedBody.query !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    query = (parsedBody.q || parsedBody.query || "").trim().slice(0, 256);
+    perSource = clampInt(parsedBody.limit ?? parsedBody.perSource, 5, 1, 10);
   }
 
   if (!query) {
@@ -1775,10 +1819,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
     }
 
-    const rawText = await upstream.text();
-    if (!rawText || rawText.length > ATLAS_MAX_RESPONSE_BYTES) {
+    const upstreamRead = await readUtf8Limited(upstream, ATLAS_MAX_RESPONSE_BYTES);
+    if (upstreamRead.tooLarge || !upstreamRead.text) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
+    const rawText = upstreamRead.text;
 
     let body;
     try {
@@ -1799,13 +1844,26 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     }
 
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
-    const results = rawRows.slice(0, perSource).map((row) => ({
-      title: String(row?.title ?? "").trim().slice(0, 200),
-      snippet: String(row?.snippet ?? row?.text ?? "").trim().slice(0, 400),
-      url: sanitizeAtlasUrl(row?.url ?? row?.storeUrl ?? ""),
-      source: "atlas-live",
-      score: Number.isFinite(Number(row?.score)) ? Number(row.score) : 0,
-    }));
+    const results = [];
+    for (const row of rawRows) {
+      if (!isPlainObject(row)) continue;
+      const title = typeof row.title === "string" ? row.title.trim().slice(0, 200) : "";
+      const rawSnippet =
+        typeof row.snippet === "string" ? row.snippet : typeof row.text === "string" ? row.text : "";
+      const snippet = rawSnippet.trim().slice(0, 400);
+      const rawUrl =
+        typeof row.url === "string" ? row.url : typeof row.storeUrl === "string" ? row.storeUrl : "";
+      const url = sanitizeAtlasUrl(rawUrl);
+      if (!title && !snippet && !url) continue;
+      results.push({
+        title,
+        snippet,
+        url,
+        source: "atlas-live",
+        score: Number.isFinite(Number(row.score)) ? Number(row.score) : 0,
+      });
+      if (results.length >= perSource) break;
+    }
 
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {
