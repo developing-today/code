@@ -21,3 +21,13 @@ A win scores 1000 plus 10 for every step the ghost still had to go; otherwise ea
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress", 300)`, subscribing to `time.tick:300` after the first move or bump while `m.phase == "in_progress"` (a pre-play hint does not start the clock).
 
 Build each target from `pkgs/id` using `bash apps/maze-race/program/build.sh`, `bash apps/maze-race/web/build.sh`, and `bash apps/maze-race/stdio/build.sh`.
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI contracts documented in
+[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/maze-race-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` for `roc-stdio`.
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |m| RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress", 300)` (lines 401–402), subscribing to `time.tick:300` while a race is active and `"{}"` otherwise.
