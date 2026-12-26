@@ -312,7 +312,7 @@ fn decode_hex_nibble(byte: u8, field: &str) -> Result<u8> {
     }
 }
 
-fn parse_journal_id(hex: &str) -> Result<JournalId> {
+pub(crate) fn parse_journal_id(hex: &str) -> Result<JournalId> {
     let digest = parse_hex_32(hex, "journal_id")?;
     Ok(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,

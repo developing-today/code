@@ -1248,8 +1248,8 @@ export function atmosphere(api) {
   const pendingGateSounds=new Map()
   const AUTO_CLOSE_RETRY_MS=2500
   const roomAlarms={
-    arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
-    den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+    arcade:{active:false,synced:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+    den:{active:false,synced:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
   }
   let hotelLightLevel=1
   const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
@@ -1291,6 +1291,7 @@ export function atmosphere(api) {
     const rk=roomKeyOf(key)
     if(!rk)return false
     const st=roomAlarms[rk]
+    st.synced=false
     if(st.active){
       st.closingPending=true
       st.dimming=false
@@ -1598,8 +1599,11 @@ export function atmosphere(api) {
         }
         const people=actorList()
         if(closing && (o.key==='arcade'||o.key==='den') && blocked(o,api.objects,people,api.room)) {
+          const alreadyAlarm=api.read(o.key+'Alarm',false)===true
+          const okAlarm=alreadyAlarm || api.write?.(o.key+'Alarm',true)!==false
+          if(!okAlarm && api.online?.()===true) break
           triggerAlarm(o.key)
-          if(api.read(o.key+'Alarm',false)!==true) api.write?.(o.key+'Alarm',true)
+          if(api.online?.()===true) roomAlarms[o.key].synced=true
           a.voice(420,0.2,0.08,'sawtooth',0,1.08,'actions')
           api.say?.((ROOM_RECTS[o.key].name)+' closing · exit room')
           break
@@ -1612,11 +1616,11 @@ export function atmosphere(api) {
         if(api.write(o.key,closing)!==false){
           if(!closing&&(o.key==='arcade'||o.key==='den')){
             const st=roomAlarms[o.key]
-            st.active=false;st.closingPending=false;st.dimming=false;st.intensity=0;st.reloaded=false
+            st.active=false;st.synced=false;st.closingPending=false;st.dimming=false;st.intensity=0;st.reloaded=false
             if(api.read(o.key+'Alarm',false)===true) api.write?.(o.key+'Alarm',false)
           }else if(closing&&(o.key==='arcade'||o.key==='den')){
             const st=roomAlarms[o.key]
-            st.active=false;st.closingPending=false;st.intensity=0;st.dimming=true;st.reloaded=false
+            st.active=false;st.synced=false;st.closingPending=false;st.intensity=0;st.dimming=true;st.reloaded=false
             if(api.read(o.key+'Alarm',false)===true) api.write?.(o.key+'Alarm',false)
           }else if(!closing){
             openSince.set(o.key,ms)

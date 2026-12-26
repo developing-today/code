@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Screen
 import lib.Key
@@ -38,19 +39,30 @@ import lib.Term
 # beam charging/active, incoming fire, diver inbound, last ship).
 #   P / Pause              Toggle pause (freezes ticks and clock subscription)
 #   H / ? / Help           Toggle full legend and controls overlay
-#   I / Hint               State-aware tactical hint (goal, rescue, boss...)
-#   C / Challenge          Arcade-quarter jump to the next challenge/boss
-#                          stage (from a fresh start, a cleared wave, or
-#                          game over; mid-wave it only reports where it is)
+#   I / Hint               Priced tactical hint: cap 3/run, +25 assist
+#                          debt each (cap 150, grade-capping, survives
+#                          reset/quit/restore, paid down 25/wave clear)
+#   C / Challenge          Jump to the next challenge/boss stage (from a
+#                          fresh start, a cleared wave, or game over;
+#                          fresh/game-over skips cost +25 debt; mid-wave
+#                          it only reports where that stage is)
+#   Q / Quit               Forfeit the run (+25 debt if it had progress)
 #   R / Enter / N / Next   Advance cleared wave or restart keeping best score
 #   Restart / Resume       New run keeping best score / leave pause or help
-# State-aware button row (second-to-last frame row), e.g. while playing:
-#   [Left] [Fire] [Right] [EMP] [Hint] [Help]
-#   won:    [Next] [Challenge] [Restart] [Help]
-#   lost:   [Restart] [Challenge] [Hint] [Help]
-#   paused: [Resume] [Hint] [Restart] [Help]
-#   help:   [Help] [Hint] [Resume] [Restart] (won/lost swap in [Next]/
-#           [Challenge]; every offered button does something in its state)
+# Mid-run restart/quit with progress costs +25 debt and keeps the hint
+# count, so neither farms fresh hints; restart after a real loss is a
+# mercy start (extra EMP, pressure eased, grade capped at A). Clearing
+# a wave raises pressure (faster/more divers, boss volleys); losing a
+# ship eases it. Grade S-F grades net score (score - debt) and wave.
+# State-aware verbatim button row (second-to-last frame row), e.g.:
+#   Buttons: [Left] [Fire] [Right] [EMP] [Help]   (challenge/no-EMP:
+#   [Pause] replaces [EMP]; hint button only while hints remain)
+#   won:    Buttons: [Next] [Challenge] [Restart] [Help]
+#   lost:   Buttons: [Restart] [Challenge] [Help]
+#   paused: Buttons: [Resume] [Hint] [Restart] [Help]
+#   help:   Buttons: [Help] [Hint] [Resume] [Restart] (won/lost swap
+#           in [Next]/[Challenge]; every offered button is valid now.
+#           Dead/junk commands get an ERROR banner, zero gameplay change)
 
 Enemy : {
     id : U64,
@@ -126,6 +138,11 @@ Model : {
     form_dir : U64,
     banner : Str,
     banner_ticks : U64,
+    assist_debt : U64,
+    hints_used : U64,
+    pressure : U64,
+    runs : U64,
+    mercy : Bool,
     enemies : List(Enemy),
     bullets : List(Bullet),
     pickups : List(Pickup),
@@ -232,6 +249,18 @@ max_cues_cap = 8
 
 max_banner_bytes : U64
 max_banner_bytes = 96
+
+max_assist_debt : U64
+max_assist_debt = 150
+
+hint_cost : U64
+hint_cost = 25
+
+max_hints_per_run : U64
+max_hints_per_run = 3
+
+forfeit_cost : U64
+forfeit_cost = 25
 
 # Enemy kinds
 kind_drone : U64
@@ -476,7 +505,7 @@ build_challenge_wave = |_wave|
     })
 
 boss_hp_for_wave : U64 -> U64
-boss_hp_for_wave = |wave| 10 + wave * 2
+boss_hp_for_wave = |wave| if 10 + wave * 2 > max_boss_hp { max_boss_hp } else { 10 + wave * 2 }
 
 build_boss_wave : U64 -> List(Enemy)
 build_boss_wave = |wave| {
@@ -540,6 +569,11 @@ init = |seed| {
         form_dir: 1,
         banner: "WAVE 1 - SWARM INCOMING",
         banner_ticks: 18,
+        assist_debt: 0,
+        hints_used: 0,
+        pressure: 1,
+        runs: 0,
+        mercy: Bool.False,
         enemies: enemies,
         bullets: [],
         pickups: [],
@@ -559,7 +593,9 @@ start_wave = |model, wave, start_cues| {
     } else {
         "WAVE ${wave.to_str()} - FORMATION"
     }
-    next_emp = if wave > 1 and model.emp_charges < max_emp { model.emp_charges + 1 } else { model.emp_charges }
+    # EMP restock is earned by kills on the previous wave: idling a
+    # challenge stage or skipping straight to one grants nothing.
+    next_emp = if wave > 1 and model.wave_kills > 0 and model.emp_charges < max_emp { model.emp_charges + 1 } else { model.emp_charges }
     boss_cues = if kind == "boss" { add_cue(start_cues, "boss") } else { start_cues }
     {
         ..model,
@@ -589,11 +625,129 @@ start_wave = |model, wave, start_cues| {
     }
 }
 
+## Net score grades the run: assist debt is subtracted (floored at 0).
+net_score : Model -> U64
+net_score = |model|
+    if model.score > model.assist_debt { model.score - model.assist_debt } else { 0 }
+
+## Grade S(5)-F(0) from net score + wave progress. Any debt caps the
+## grade at B, 75+ debt at C, and a mercy (post-loss eased) run at A.
+grade_rank : Model -> U64
+grade_rank = |model| {
+    net = net_score(model)
+    base = if (model.wave > 8 or (model.wave == 8 and model.phase == "won")) and net >= 5000 {
+        5
+    } else if model.wave >= 8 or net >= 4000 {
+        4
+    } else if model.wave >= 5 or net >= 2000 {
+        3
+    } else if model.wave >= 3 or net >= 800 {
+        2
+    } else if model.wave >= 2 or net >= 200 {
+        1
+    } else {
+        0
+    }
+    mercy_capped = if model.mercy and base > 4 { 4 } else { base }
+    if model.assist_debt >= 75 and mercy_capped > 2 {
+        2
+    } else if model.assist_debt > 0 and mercy_capped > 3 {
+        3
+    } else {
+        mercy_capped
+    }
+}
+
+grade_letter : Model -> Str
+grade_letter = |model|
+    if grade_rank(model) == 5 {
+        "S"
+    } else if grade_rank(model) == 4 {
+        "A"
+    } else if grade_rank(model) == 3 {
+        "B"
+    } else if grade_rank(model) == 2 {
+        "C"
+    } else if grade_rank(model) == 1 {
+        "D"
+    } else {
+        "F"
+    }
+
+## Junk/dead command feedback: ERROR banner + cue only, every gameplay
+## field (including help/pause state) is preserved exactly.
+error_banner : Model, Str -> Model
+error_banner = |model, msg|
+    { ..model, banner: msg, banner_ticks: 18, cues: add_cue(model.cues, "hit") }
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, amount|
+    if debt + amount > max_assist_debt { max_assist_debt } else { debt + amount }
+
+paydown_debt : Model -> Model
+paydown_debt = |model|
+    { ..model, assist_debt: if model.assist_debt > hint_cost { model.assist_debt - hint_cost } else { 0 } }
+
+run_progress : Model -> Bool
+run_progress = |model| model.score > 0 or model.kills > 0 or model.wave > 1
+
+inc_cap : U64 -> U64
+inc_cap = |value| if value >= max_counter { max_counter } else { value + 1 }
+
+## Restart keeps best (net) score and assist debt. A mid-run restart
+## with progress is a forfeit (+25 debt, hint count kept, no mercy
+## ease), so reset cannot farm hints or an easier run. Restart after
+## a genuine loss is a mercy start: extra EMP, pressure 0, grade cap
+## A, hint count refreshed. Each restart shifts the RNG by run count,
+## so replays are not identical; run 0 keeps the legacy sequence.
 restart_game : Model -> Model
 restart_game = |model| {
     fresh = init(model.seed)
-    { ..fresh, best_score: max_u64(model.best_score, model.score) }
+    runs = inc_cap(model.runs)
+    varied_rng = xorshift(U64.bitwise_xor(fresh.rng, runs * 2654435761 + 97))
+    mid_forfeit = (model.phase == "playing" or model.phase == "paused") and run_progress(model)
+    mercy = model.phase == "lost" and (run_progress(model) or model.ticks >= 60)
+    {
+        ..fresh,
+        best_score: RocNum.max_u64(model.best_score, net_score(model)),
+        rng: varied_rng,
+        assist_debt: add_debt(model.assist_debt, if mid_forfeit { forfeit_cost } else { 0 }),
+        hints_used: if model.phase == "won" or model.phase == "lost" { 0 } else { model.hints_used },
+        pressure: if mercy { 0 } else { 1 },
+        runs: runs,
+        mercy: mercy,
+        emp_charges: if mercy { 2 } else { 1 },
+        banner: if mercy {
+            "MERCY START - EXTRA EMP, EASED"
+        } else if mid_forfeit {
+            "FORFEIT +25 DEBT - NEW RUN"
+        } else {
+            fresh.banner
+        },
+    }
 }
+
+## [Quit]: forfeit the run now. Counts as a loss (restart then gets
+## the mercy start if the run had progress); +25 debt with progress.
+quit_game : Model -> Model
+quit_game = |model|
+    if model.phase == "playing" or model.phase == "paused" {
+        quit_state = {
+            ..model,
+            phase: "lost",
+            paused: Bool.False,
+            show_help: Bool.False,
+            assist_debt: add_debt(model.assist_debt, if run_progress(model) { forfeit_cost } else { 0 }),
+            cues: add_cue(model.cues, "hurt"),
+        }
+        {
+            ..quit_state,
+            banner: "QUIT FORFEIT GRADE:${grade_letter(quit_state)} - [Restart]",
+            banner_ticks: 999,
+        }
+    } else {
+        error_banner(model, "ERROR: NOTHING TO QUIT")
+    }
 
 # --- update & input handling -------------------------------------------------
 
@@ -642,13 +796,17 @@ input = |model, ev| {
         show_hint(model)
     } else if cmd == "challenge" {
         challenge_command(model)
+    } else if cmd == "quit" {
+        quit_game(model)
     } else if cmd == "next" or cmd == "enter" or cmd == "continue" {
         # Mirror the Enter key: from the help overlay mid-wave this
         # closes the overlay instead of silently doing nothing.
         if model.show_help and model.phase != "won" and model.phase != "lost" {
             { ..model, show_help: Bool.False }
-        } else {
+        } else if model.phase == "won" or model.phase == "lost" {
             advance_after_end(model)
+        } else {
+            error_banner(model, "ERROR: [Next] ONLY AFTER A CLEAR")
         }
     } else if cmd == "restart" or cmd == "reset" {
         restart_game(model)
@@ -659,17 +817,16 @@ input = |model, ev| {
             toggle_pause(model)
         }
     } else if is_word_command(ev) {
-        # Unknown typed word/phrase: say so instead of misfiring its
-        # letters as keys.
-        {
-            ..model,
-            show_help: Bool.False,
-            banner: "UNKNOWN COMMAND - TRY [Help]",
-            banner_ticks: 18,
-            cues: add_cue(model.cues, "hit"),
-        }
+        # Unknown typed word/phrase: ERROR, zero gameplay change,
+        # instead of misfiring its letters as keys.
+        error_banner(model, "ERROR: UNKNOWN COMMAND - TRY [Help]")
     } else {
-        List.fold(Key.parse(ev), model, apply_key)
+        keys = Key.parse(ev)
+        if List.is_empty(keys) {
+            error_banner(model, "ERROR: UNKNOWN COMMAND - TRY [Help]")
+        } else {
+            List.fold(keys, model, apply_key)
+        }
     }
 }
 
@@ -729,82 +886,82 @@ resume_game = |model|
     } else if model.show_help {
         { ..model, show_help: Bool.False }
     } else {
-        model
+        error_banner(model, "ERROR: NOT PAUSED")
     }
 
 ## Next challenge/boss wave strictly after `wave` (specials at 3,4,6,8,9,12..,
 ## so one of wave+1..wave+3 always qualifies; wave is clamped on restore).
 next_special_wave : U64 -> U64
-next_special_wave = |wave|
-    if stage_kind_for_wave(wave + 1) != "formation" {
+next_special_wave = |wave| {
+    wanted = if stage_kind_for_wave(wave + 1) != "formation" {
         wave + 1
     } else if stage_kind_for_wave(wave + 2) != "formation" {
         wave + 2
     } else {
         wave + 3
     }
+    if wanted > max_wave { max_wave } else { wanted }
+}
 
-## [Challenge]: arcade-quarter jump straight to the next challenge/boss
-## stage. Allowed from a fresh start (Wave 1, no score yet), from a cleared
-## wave (keeping score/lives, as a choice against sequential [Next]), and
-## from game over (fresh run into the Wave 3 bonus stage). Mid-wave it
-## never skips the fight; it reports where the challenge stage is instead.
+## [Challenge]: jump straight to the next challenge/boss stage. From a
+## cleared wave it is an earned choice against sequential [Next] (debt
+## paid down as on [Next]); from a fresh start or game over it skips
+## waves, so it costs +25 assist debt and grants no EMP restock.
+## Mid-wave it never skips the fight; it reports where the stage is.
 challenge_command : Model -> Model
 challenge_command = |model|
     if model.phase == "lost" {
-        start_wave(restart_game(model), 3, add_cue([], "levelup"))
+        base = restart_game(model)
+        started = start_wave(base, 3, add_cue([], "levelup"))
+        { ..started, assist_debt: add_debt(base.assist_debt, forfeit_cost), banner: "CHALLENGE SKIP +25 DEBT - BONUS!", banner_ticks: 24 }
     } else if model.phase == "won" {
-        start_wave(model, next_special_wave(model.wave), add_cue([], "levelup"))
+        start_wave(paydown_debt(model), next_special_wave(model.wave), add_cue([], "levelup"))
     } else if (model.phase == "playing" or model.phase == "paused") and model.wave == 1 and model.score == 0 and model.kills == 0 {
-        start_wave(model, 3, add_cue([], "levelup"))
+        started = start_wave(model, 3, add_cue([], "levelup"))
+        { ..started, assist_debt: add_debt(model.assist_debt, forfeit_cost), banner: "CHALLENGE SKIP +25 DEBT - BONUS!", banner_ticks: 24 }
     } else {
+        error_banner(model, "ERROR: CHALLENGE AT W${next_special_wave(model.wave).to_str()} - CLEAR FIRST")
+    }
+
+## [Hint]: state-aware tactical hint in the banner, priced and capped:
+## 3 per run, +25 assist debt each. Debt survives reset/quit/restore
+## and caps the grade; it is paid down 25 per wave clear. No hints
+## between runs (won/lost), so the end screens cannot farm them.
+show_hint : Model -> Model
+show_hint = |model|
+    if model.phase == "won" or model.phase == "lost" {
+        error_banner(model, "ERROR: NO HINTS BETWEEN RUNS")
+    } else if model.hints_used >= max_hints_per_run {
+        error_banner(model, "ERROR: HINTS EXHAUSTED (3/RUN)")
+    } else {
+        divers = List.len(List.keep_if(model.enemies, |e| e.state == st_dive or e.state == st_beam))
+        text = if model.phase == "paused" {
+            "HINT: [Resume] TO FLY, [Help] LEGEND (+25)"
+        } else if model.captured_active {
+            "HINT: SHOOT {V} TO RESCUE DUAL (+25)"
+        } else if model.stage_kind == "challenge" {
+            "HINT: CLEAR ALL 12 FOR PERFECT +1000 (+25)"
+        } else if model.stage_kind == "boss" and model.boss_phase >= 2 {
+            "HINT: [EMP] CLEARS QUEEN FAN (+25)"
+        } else if model.stage_kind == "boss" {
+            "HINT: HIT QUEEN, DODGE, SAVE [EMP] (+25)"
+        } else if model.lives <= 1 {
+            "HINT: LAST SHIP - DODGE, [EMP] SWARMED (+25)"
+        } else if model.emp_charges > 0 and divers >= 2 {
+            "HINT: DIVERS INBOUND - [EMP] HITS THEM (+25)"
+        } else {
+            "HINT: GOAL CLEAR W8 QUEEN (+25)"
+        }
         {
             ..model,
             show_help: Bool.False,
-            banner: "CHALLENGE AT W${next_special_wave(model.wave).to_str()} - CLEAR THIS WAVE FIRST",
-            banner_ticks: 30,
-            cues: add_cue(model.cues, "hit"),
+            assist_debt: add_debt(model.assist_debt, hint_cost),
+            hints_used: model.hints_used + 1,
+            banner: text,
+            banner_ticks: 36,
+            cues: add_cue(model.cues, "pickup"),
         }
     }
-
-## [Hint]: state-aware tactical hint in the banner. Pure feedback: it never
-## moves the ship, spends a charge, or changes score/lives/enemies.
-show_hint : Model -> Model
-show_hint = |model| {
-    divers = List.len(List.keep_if(model.enemies, |e| e.state == st_dive or e.state == st_beam))
-    text = if model.phase == "won" {
-        if model.wave == 8 {
-            "HINT: [Next] ENDLESS, [Restart] NEW RUN"
-        } else {
-            "HINT: [Next] NEXT WAVE, [Challenge] BONUS/BOSS"
-        }
-    } else if model.phase == "lost" {
-        "HINT: [Restart] RETRY OR [Challenge] BONUS RUN"
-    } else if model.phase == "paused" {
-        "HINT: [Resume] TO FLY, [Help] FOR LEGEND"
-    } else if model.captured_active {
-        "HINT: SHOOT {V} FLAGSHIP TO RESCUE DUAL FIGHTER"
-    } else if model.stage_kind == "challenge" {
-        "HINT: CLEAR ALL 12 FLYERS FOR PERFECT +1000"
-    } else if model.stage_kind == "boss" and model.boss_phase >= 2 {
-        "HINT: [EMP] CLEARS QUEEN FAN - KEEP MOVING"
-    } else if model.stage_kind == "boss" {
-        "HINT: HIT QUEEN <Q^Q>, DODGE SPREAD, SAVE [EMP]"
-    } else if model.lives <= 1 {
-        "HINT: LAST SHIP - DODGE, [EMP] WHEN SWARMED"
-    } else if model.emp_charges > 0 and divers >= 2 {
-        "HINT: DIVERS INBOUND - [EMP] HITS SWOOPERS"
-    } else {
-        "HINT: GOAL CLEAR W8 QUEEN - A/D MOVE, SPACE FIRE"
-    }
-    {
-        ..model,
-        show_help: Bool.False,
-        banner: text,
-        banner_ticks: 36,
-        cues: add_cue(model.cues, "pickup"),
-    }
-}
 
 toggle_pause : Model -> Model
 toggle_pause = |model|
@@ -813,7 +970,7 @@ toggle_pause = |model|
     } else if model.phase == "paused" {
         { ..model, paused: Bool.False, phase: "playing" }
     } else {
-        model
+        error_banner(model, "ERROR: PAUSE ONLY WHILE FLYING")
     }
 
 toggle_help : Model -> Model
@@ -832,34 +989,45 @@ apply_key = |model, key|
                 restart_game(model)
             }
         Char("c") | Char("C") => challenge_command(model)
-        Char("n") | Char("N") => advance_after_end(model)
+        Char("n") | Char("N") =>
+            if model.show_help and model.phase != "won" and model.phase != "lost" {
+                { ..model, show_help: Bool.False }
+            } else if model.phase == "won" or model.phase == "lost" {
+                advance_after_end(model)
+            } else {
+                error_banner(model, "ERROR: [Next] ONLY AFTER A CLEAR")
+            }
         Char("i") | Char("I") => show_hint(model)
+        Char("q") | Char("Q") => quit_game(model)
         Enter =>
             if model.phase == "won" or model.phase == "lost" {
                 advance_after_end(model)
             } else if model.show_help {
                 { ..model, show_help: Bool.False }
             } else {
-                model
+                error_banner(model, "ERROR: NOTHING TO CONFIRM")
             }
-        _ =>
+        Left | Char("a") | Char("A") =>
             if model.phase == "playing" and !model.paused and !model.show_help {
-                match key {
-                    Left | Char("a") | Char("A") => move_player(model, 0)
-                    Right | Char("d") | Char("D") => move_player(model, 1)
-                    Up | Char(" ") | Char("w") | Char("W") | Char("j") | Char("J") | Char("z") | Char("Z") | Char("f") | Char("F") => fire(model)
-                    Char("x") | Char("X") | Char("k") | Char("K") | Char("s") | Char("S") => trigger_emp(model)
-                    _ => model
-                }
+                move_player(model, 0)
             } else {
-                model
+                error_banner(model, "ERROR: MOVE ONLY WHILE FLYING")
             }
+        Right | Char("d") | Char("D") =>
+            if model.phase == "playing" and !model.paused and !model.show_help {
+                move_player(model, 1)
+            } else {
+                error_banner(model, "ERROR: MOVE ONLY WHILE FLYING")
+            }
+        Up | Char(" ") | Char("w") | Char("W") | Char("j") | Char("J") | Char("z") | Char("Z") | Char("f") | Char("F") => fire(model)
+        Char("x") | Char("X") | Char("k") | Char("K") | Char("s") | Char("S") => trigger_emp(model)
+        _ => error_banner(model, "ERROR: UNKNOWN KEY - TRY [Help]")
     }
 
 advance_after_end : Model -> Model
 advance_after_end = |model|
     if model.phase == "won" {
-        start_wave(model, model.wave + 1, add_cue([], "levelup"))
+        start_wave(paydown_debt(model), if model.wave >= max_wave { max_wave } else { model.wave + 1 }, add_cue([], "levelup"))
     } else if model.phase == "lost" {
         restart_game(model)
     } else {
@@ -877,12 +1045,18 @@ move_player = |model, dir| {
     lo = player_min_x(model.dual_fighter)
     hi = player_max_x(model.dual_fighter)
     step = 2
-    next_x = if dir == 0 {
-        if model.player_x > lo + step { model.player_x - step } else { lo }
+    if dir == 0 and model.player_x <= lo {
+        error_banner(model, "ERROR: AT LEFT EDGE")
+    } else if dir != 0 and model.player_x >= hi {
+        error_banner(model, "ERROR: AT RIGHT EDGE")
     } else {
-        if model.player_x + step < hi { model.player_x + step } else { hi }
+        next_x = if dir == 0 {
+            if model.player_x > lo + step { model.player_x - step } else { lo }
+        } else {
+            if model.player_x + step < hi { model.player_x + step } else { hi }
+        }
+        { ..model, player_x: next_x }
     }
-    { ..model, player_x: next_x }
 }
 
 player_bullet_cap : Model -> U64
@@ -899,7 +1073,7 @@ count_player_bullets = |bullets|
 fire : Model -> Model
 fire = |model|
     if model.phase != "playing" or model.paused or model.show_help {
-        model
+        error_banner(model, "ERROR: FIRE ONLY WHILE FLYING")
     } else {
         active = count_player_bullets(model.bullets)
         cap = player_bullet_cap(model)
@@ -907,7 +1081,7 @@ fire = |model|
             # Feedback instead of a silent dead trigger (never clobber a
             # live banner such as a capture warning).
             if model.banner == "" {
-                { ..model, banner: "LASERS RECHARGING...", banner_ticks: 6 }
+                { ..model, banner: "ERROR: LASERS RECHARGING...", banner_ticks: 6 }
             } else {
                 model
             }
@@ -935,20 +1109,11 @@ fire = |model|
 trigger_emp : Model -> Model
 trigger_emp = |model|
     if model.phase != "playing" or model.paused or model.show_help {
-        model
-    } else if model.emp_charges == 0 {
-        {
-            ..model,
-            banner: "NO EMP CHARGES - GRAB [E] PICKUP",
-            banner_ticks: 18,
-            cues: add_cue(model.cues, "hit"),
-        }
+        error_banner(model, "ERROR: EMP ONLY WHILE FLYING")
     } else if model.stage_kind == "challenge" {
-        {
-            ..model,
-            banner: "NO EMP IN BONUS!",
-            banner_ticks: 14,
-        }
+        error_banner(model, "ERROR: NO EMP IN BONUS!")
+    } else if model.emp_charges == 0 {
+        error_banner(model, "ERROR: NO EMP CHARGES - GRAB [E]")
     } else {
         # Keep only player bullets, clear every enemy orb & tractor beam.
         kept_bullets = List.keep_if(model.bullets, |b| !b.from_enemy)
@@ -992,7 +1157,7 @@ tick = |model|
     if model.phase != "playing" or model.paused or model.show_help {
         model
     } else {
-        s1 = decrement_timers({ ..model, ticks: model.ticks + 1 })
+        s1 = decrement_timers({ ..model, ticks: inc_cap(model.ticks) })
         s2 = advance_bullets(s1)
         if s2.phase != "playing" {
             s2
@@ -1076,8 +1241,8 @@ enemy_hit_radius = |enemy|
 bullet_hits_enemy : Bullet, Enemy -> Bool
 bullet_hits_enemy = |bullet, enemy| {
     rad = enemy_hit_radius(enemy)
-    dx = abs_diff(bullet.x, enemy.x)
-    dy = abs_diff(bullet.y, enemy.y)
+    dx = RocNum.abs_diff(bullet.x, enemy.x)
+    dy = RocNum.abs_diff(bullet.y, enemy.y)
     dx <= rad and dy == 0
 }
 
@@ -1152,9 +1317,11 @@ award_enemy_kill = |model, enemy, via_emp| {
     } else {
         0
     }
-    boss_bonus = if enemy.kind == kind_queen { 1000 * max_u64(1, model.wave / 4) } else { 0 }
-    next_score = model.score + dual_scaled + rescue_bonus + boss_bonus
-    next_best = max_u64(model.best_score, next_score)
+    boss_bonus = if enemy.kind == kind_queen { 1000 * RocNum.max_u64(1, model.wave / 4) } else { 0 }
+    raw_score = model.score + dual_scaled + rescue_bonus + boss_bonus
+    next_score = if raw_score > max_counter { max_counter } else { raw_score }
+    net_next = if next_score > model.assist_debt { next_score - model.assist_debt } else { 0 }
+    next_best = RocNum.max_u64(model.best_score, net_next)
     next_dual = if rescued { Bool.True } else { model.dual_fighter }
     next_player_x = if rescued {
         clamp(model.player_x, player_min_x(next_dual), player_max_x(next_dual))
@@ -1183,8 +1350,8 @@ award_enemy_kill = |model, enemy, via_emp| {
             captured_active: next_captured,
             combo: next_combo,
             combo_timer: combo_window,
-            kills: model.kills + 1,
-            wave_kills: model.wave_kills + 1,
+            kills: inc_cap(model.kills),
+            wave_kills: inc_cap(model.wave_kills),
             banner: next_banner,
             banner_ticks: next_banner_ticks,
             cues: c2,
@@ -1247,7 +1414,7 @@ step_enemy_bullets = |model| {
 hits_player_span : U64, U64, Bool -> Bool
 hits_player_span = |bx, px, dual| {
     rad = if dual { 2 } else { 1 }
-    abs_diff(bx, px) <= rad
+    RocNum.abs_diff(bx, px) <= rad
 }
 
 apply_player_hit : Model -> Model
@@ -1287,18 +1454,23 @@ apply_player_hit = |model|
     } else {
         next_lives = if model.lives > 0 { model.lives - 1 } else { 0 }
         kept_bullets = List.keep_if(model.bullets, |b| !b.from_enemy)
+        # Losing a ship eases pressure for the rest of the run.
+        hurt_base = {
+            ..model,
+            lives: next_lives,
+            pressure: if model.pressure > 0 { model.pressure - 1 } else { 0 },
+            invuln_ticks: 18,
+            combo: 0,
+            combo_timer: 0,
+            bullets: kept_bullets,
+            phase: if next_lives == 0 { "lost" } else { model.phase },
+            banner_ticks: if next_lives == 0 { 999 } else { 14 },
+            cues: add_cue(model.cues, "hurt"),
+        }
         hurt_state = add_spark(
             {
-                ..model,
-                lives: next_lives,
-                invuln_ticks: 18,
-                combo: 0,
-                combo_timer: 0,
-                bullets: kept_bullets,
-                phase: if next_lives == 0 { "lost" } else { model.phase },
-                banner: if next_lives == 0 { "GAME OVER - R TO RESTART" } else if next_lives == 1 { "DANGER: LAST SHIP - DODGE OR [EMP]!" } else { "SHIP HIT! INVULNERABLE" },
-                banner_ticks: if next_lives == 0 { 999 } else { 14 },
-                cues: add_cue(model.cues, "hurt"),
+                ..hurt_base,
+                banner: if next_lives == 0 { "GAME OVER GRADE:${grade_letter(hurt_base)} - [Restart]" } else if next_lives == 1 { "DANGER: LAST SHIP - DODGE OR [EMP]!" } else { "SHIP HIT! PRESSURE EASED" },
             },
             model.player_x,
             player_row,
@@ -1386,7 +1558,7 @@ step_one_enemy = |model, enemy|
     } else if enemy.state == st_dive {
         step_diving_enemy(model, enemy)
     } else if enemy.state == st_beam {
-        next_pt = enemy.phase_tick + 1
+        next_pt = inc_cap(enemy.phase_tick)
         if next_pt >= beam_duration {
             { state: model, enemy: Ok({ ..enemy, state: st_return, phase_tick: 0 }) }
         } else {
@@ -1400,7 +1572,7 @@ step_one_enemy = |model, enemy|
         { state: model, enemy: Ok({ ..enemy, x: nx, y: ny, state: if done { st_formation } else { st_return }, phase_tick: 0 }) }
     } else {
         # st_challenge: non-lethal curved fly-by that exits past field bounds (~4.0-5.8s)
-        next_pt = enemy.phase_tick + 1
+        next_pt = inc_cap(enemy.phase_tick)
         ny = shift_clamped(enemy.home_y + next_pt / 4, sine_delta(next_pt), 1, player_row - 2)
         if enemy.dive_dir == 1 {
             if enemy.x + 1 >= field_width {
@@ -1433,10 +1605,11 @@ step_queen = |model, enemy| {
     } else {
         enemy.dive_dir
     }
-    next_pt = enemy.phase_tick + 1
+    next_pt = inc_cap(enemy.phase_tick)
     moved = { ..enemy, x: next_x, y: 3, dive_dir: next_dir, phase_tick: next_pt }
     # Boss volley cadence escalates sharply in Phase 2.
-    fire_cadence = if model.boss_phase >= 2 { 5 } else { 8 }
+    base_cadence = if model.boss_phase >= 2 { 5 } else { 8 }
+    fire_cadence = if model.pressure == 0 { base_cadence + 1 } else if model.pressure >= 3 { base_cadence - 1 } else { base_cadence }
     after_fire = if next_pt % fire_cadence == 0 {
         spawn_boss_volley(model, moved)
     } else {
@@ -1469,7 +1642,7 @@ spawn_boss_volley = |model, queen| {
 
 step_diving_enemy : Model, Enemy -> { state : Model, enemy : Try(Enemy, {}) }
 step_diving_enemy = |model, enemy| {
-    next_pt = enemy.phase_tick + 1
+    next_pt = inc_cap(enemy.phase_tick)
     # Flagships diving without a captured ship pause at beam_row to fire Tractor Beam!
     wants_beam = enemy.kind == kind_flagship and !enemy.has_captured and !model.captured_active and enemy.y >= beam_row and enemy.y <= beam_row + 2 and model.lives > 1 and !model.dual_fighter
     if wants_beam {
@@ -1480,7 +1653,7 @@ step_diving_enemy = |model, enemy| {
         drift_base = if enemy.x < model.player_x { enemy.x + 1 } else if enemy.x > model.player_x { enemy.x - 1 } else { enemy.x }
         nx = shift_clamped(drift_base, swerve, 1, field_width - 2)
         if ny >= player_row {
-            collided = abs_diff(nx, model.player_x) <= (if model.dual_fighter { 2 } else { 1 })
+            collided = RocNum.abs_diff(nx, model.player_x) <= (if model.dual_fighter { 2 } else { 1 })
             hit_state = if collided { apply_player_hit(model) } else { model }
             { state: hit_state, enemy: Ok({ ..enemy, x: nx, y: 1, state: st_return, phase_tick: 0 }) }
         } else {
@@ -1519,9 +1692,29 @@ maybe_launch_attack = |model|
         model
     } else {
         rng = xorshift(model.rng)
-        cadence = if model.wave >= 12 { 4 } else if model.wave >= 6 { 5 } else if model.wave >= 3 { 6 } else { 8 }
+        base_cadence = if model.wave >= 12 { 4 } else if model.wave >= 6 { 5 } else if model.wave >= 3 { 6 } else { 8 }
+        # Pressure 1 is neutral (legacy cadence/divers); wave clears
+        # raise it, ship losses ease it.
+        cadence = if model.pressure == 0 {
+            base_cadence + 1
+        } else if model.pressure == 2 {
+            if base_cadence > 3 { base_cadence - 1 } else { 3 }
+        } else if model.pressure >= 3 {
+            if base_cadence > 4 { base_cadence - 2 } else { 3 }
+        } else {
+            base_cadence
+        }
         active_divers = List.len(List.keep_if(model.enemies, |e| e.state == st_dive or e.state == st_beam))
-        max_divers = if model.wave >= 9 { 5 } else if model.wave >= 5 { 4 } else { 3 }
+        base_divers = if model.wave >= 9 { 5 } else if model.wave >= 5 { 4 } else { 3 }
+        max_divers = if model.pressure == 0 {
+            base_divers - 1
+        } else if model.pressure == 2 {
+            base_divers + 1
+        } else if model.pressure >= 3 {
+            base_divers + 2
+        } else {
+            base_divers
+        }
         if model.ticks % cadence == 0 and active_divers < max_divers {
             pool = List.keep_if(model.enemies, |e| e.state == st_formation and e.kind != kind_queen)
             if List.is_empty(pool) {
@@ -1545,7 +1738,7 @@ launch_wing = |model, leader| {
     res = List.fold(model.enemies, { escorts: 0, list: [] }, |acc, e| {
         if e.id == leader.id {
             { escorts: acc.escorts, list: List.append(acc.list, { ..e, state: st_dive, phase_tick: 0 }) }
-        } else if is_flag and e.kind == kind_drone and e.state == st_formation and acc.escorts < 2 and abs_diff(e.home_x, leader.home_x) <= 12 {
+        } else if is_flag and e.kind == kind_drone and e.state == st_formation and acc.escorts < 2 and RocNum.abs_diff(e.home_x, leader.home_x) <= 12 {
             { escorts: acc.escorts + 1, list: List.append(acc.list, { ..e, state: st_dive, phase_tick: 0 }) }
         } else {
             { escorts: acc.escorts, list: List.append(acc.list, e) }
@@ -1565,7 +1758,7 @@ resolve_tractor_beam = |model|
             match acc {
                 Ok(_) => acc
                 Err(_) =>
-                    if e.state == st_beam and e.phase_tick >= 2 and abs_diff(e.x, model.player_x) <= 1 {
+                    if e.state == st_beam and e.phase_tick >= 2 and RocNum.abs_diff(e.x, model.player_x) <= 1 {
                         Ok(e.id)
                     } else {
                         Err({})
@@ -1713,36 +1906,53 @@ check_wave_end = |model|
     } else {
         # Campaign finish line: clearing the Wave 8 Queen pays a one-off
         # campaign bonus; [Next] then continues into endless waves.
+        # Idling a challenge stage until the flyers leave is a miss:
+        # no bonus, no EMP restock, pressure eases instead of rising.
         campaign = model.stage_kind == "boss" and model.wave == 8
-        bonus = if model.stage_kind == "challenge" {
+        missed = model.stage_kind == "challenge" and model.wave_kills == 0
+        bonus = if missed {
+            0
+        } else if model.stage_kind == "challenge" {
             perfect = if model.wave_total > 0 and model.wave_kills >= model.wave_total { 1000 } else { 0 }
             model.wave_kills * 50 + perfect
         } else {
             200 * model.wave + (if campaign { 2000 } else { 0 })
         }
-        next_score = model.score + bonus
-        next_lives = if model.stage_kind != "challenge" and model.lives < max_lives { model.lives + 1 } else { model.lives }
-        banner = if campaign {
-            "CAMPAIGN CLEAR +${bonus.to_str()}! NEXT=ENDLESS"
-        } else if model.stage_kind == "challenge" and model.wave_total > 0 and model.wave_kills >= model.wave_total {
-            "PERFECT CHALLENGE! +${bonus.to_str()} - ENTER NEXT"
-        } else if model.stage_kind == "challenge" {
-            "CHALLENGE DONE! +${bonus.to_str()} - ENTER NEXT"
+        raw_score = model.score + bonus
+        next_score = if raw_score > max_counter { max_counter } else { raw_score }
+        net_next = if next_score > model.assist_debt { next_score - model.assist_debt } else { 0 }
+        next_lives = if !missed and model.stage_kind != "challenge" and model.lives < max_lives { model.lives + 1 } else { model.lives }
+        next_pressure = if missed {
+            if model.pressure > 0 { model.pressure - 1 } else { 0 }
+        } else if model.pressure >= 3 {
+            3
         } else {
-            "WAVE ${model.wave.to_str()} CLEAR! +${bonus.to_str()} - ENTER"
+            model.pressure + 1
         }
-        {
+        cleared = {
             ..model,
             phase: "won",
             score: next_score,
-            best_score: max_u64(model.best_score, next_score),
+            best_score: RocNum.max_u64(model.best_score, net_next),
             lives: next_lives,
-            banner: banner,
+            pressure: next_pressure,
             banner_ticks: 999,
             bullets: [],
             pickups: [],
             cues: add_cue(model.cues, "levelup"),
         }
+        banner = if campaign {
+            "CAMPAIGN CLEAR +${bonus.to_str()} GRADE:${grade_letter(cleared)} NEXT=ENDLESS"
+        } else if missed {
+            "CHALLENGE MISSED +0 GRADE:${grade_letter(cleared)} - ENTER"
+        } else if model.stage_kind == "challenge" and model.wave_total > 0 and model.wave_kills >= model.wave_total {
+            "PERFECT CHALLENGE! +${bonus.to_str()} GRADE:${grade_letter(cleared)}"
+        } else if model.stage_kind == "challenge" {
+            "CHALLENGE DONE! +${bonus.to_str()} GRADE:${grade_letter(cleared)}"
+        } else {
+            "WAVE ${model.wave.to_str()} CLEAR! +${bonus.to_str()} GRADE:${grade_letter(cleared)}"
+        }
+        { ..cleared, banner: banner }
     }
 
 # --- adaptive MML music & audio cues -----------------------------------------
@@ -1792,7 +2002,7 @@ frame = |model| {
     } else {
         stars
     }
-    hud = "SC ${model.score.to_str()} HI ${model.best_score.to_str()} LV ${model.lives.to_str()} W${model.wave.to_str()} EMP ${model.emp_charges.to_str()} x${max_u64(1, model.combo).to_str()}"
+    hud = "SCORE:${model.score.to_str()} BEST:${model.best_score.to_str()} LV:${model.lives.to_str()} W:${model.wave.to_str()} EMP:${model.emp_charges.to_str()} x${RocNum.max_u64(1, model.combo).to_str()} GRADE:${grade_letter(model)}"
     with_hud = Screen.put_text(flashed, 0, 0, hud, { fg: 231, bg: 0, bold: Bool.True })
     status = build_status_line(model)
     status_color = if Str.contains(status, "DANGER") { 196 } else if model.stage_kind == "boss" { 196 } else if model.stage_kind == "challenge" { 226 } else { 45 }
@@ -1804,7 +2014,7 @@ frame = |model| {
     with_sparks = List.fold(model.sparks, with_bullets, |scr, sp| Screen.put_text(scr, sp.x, 2 + sp.y, "*", { fg: sp.color, bg: 0, bold: Bool.True }))
     with_player = draw_player(with_sparks, model)
     with_buttons = Screen.put_text(with_player, 0, frame_height - 2, button_row(model), { fg: 226, bg: 0, bold: Bool.True })
-    legend = "A/D:Move Spc:Fire X:EMP P:Pause H:Help R:Restart"
+    legend = "GOAL:W8 A/D Move Spc Fire X EMP I Hint H Help"
     with_legend = Screen.put_text(with_buttons, 0, frame_height - 1, legend, { fg: 245, bg: 0, bold: Bool.False })
     if model.show_help {
         draw_help_overlay(with_legend)
@@ -1819,30 +2029,43 @@ frame = |model| {
     }
 }
 
-## Declared, state-aware button row for the default-controls deck. Every
-## label is also a typed command (see `input`), bracketed or not, so the
-## buttons, text box, and Quake-style terminal all drive the same actions.
+## Declared, state-aware verbatim `Buttons:` row for the default-controls
+## deck. Every label is also a typed command (see `input`), bracketed
+## or not, so the buttons, text box, and Quake-style terminal all drive
+## the same actions, and every offered button is valid in its state.
 button_row : Model -> Str
 button_row = |model|
     if model.show_help {
         # Every offered button must work in this state: [Next] is dead
         # mid-wave, so playing/paused help offers [Resume] (closes the
         # overlay / unpauses) and only won/lost swap in their advance.
+        # The priced [Hint] button appears only while hints remain,
+        # and never between runs.
         if model.phase == "won" {
-            "[Help] [Hint] [Next] [Restart]"
+            "Buttons: [Help] [Next] [Restart] [Challenge]"
         } else if model.phase == "lost" {
-            "[Help] [Hint] [Restart] [Challenge]"
+            "Buttons: [Help] [Restart] [Challenge]"
+        } else if model.hints_used < max_hints_per_run {
+            "Buttons: [Help] [Hint] [Resume] [Restart]"
         } else {
-            "[Help] [Hint] [Resume] [Restart]"
+            "Buttons: [Help] [Resume] [Restart]"
         }
     } else if model.phase == "won" {
-        "[Next] [Challenge] [Restart] [Help]"
+        "Buttons: [Next] [Challenge] [Restart] [Help]"
     } else if model.phase == "lost" {
-        "[Restart] [Challenge] [Hint] [Help]"
+        "Buttons: [Restart] [Challenge] [Help]"
     } else if model.phase == "paused" {
-        "[Resume] [Hint] [Restart] [Help]"
+        if model.hints_used < max_hints_per_run {
+            "Buttons: [Resume] [Hint] [Restart] [Help]"
+        } else {
+            "Buttons: [Resume] [Restart] [Help]"
+        }
+    } else if model.stage_kind == "challenge" or model.emp_charges == 0 {
+        # EMP cannot fire in a bonus stage or with no charges, so the
+        # slot offers [Pause] instead of a dead button.
+        "Buttons: [Left] [Fire] [Right] [Pause] [Help]"
     } else {
-        "[Left] [Fire] [Right] [EMP] [Hint] [Help]"
+        "Buttons: [Left] [Fire] [Right] [EMP] [Help]"
     }
 
 ## Named imminent-threat warning for the status line, derived purely
@@ -1853,11 +2076,11 @@ danger_warning = |model|
         ""
     } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and e.phase_tick < 2) {
         "DANGER: TRACTOR BEAM CHARGING - MOVE!"
-    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and abs_diff(e.x, model.player_x) <= 2) {
+    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and RocNum.abs_diff(e.x, model.player_x) <= 2) {
         "DANGER: TRACTOR BEAM - MOVE OFF BEAM!"
     } else if List.any(model.bullets, |b| b.from_enemy and b.y + 3 >= player_row and b.y <= player_row and hits_player_span(b.x, model.player_x, model.dual_fighter)) {
         "DANGER: INCOMING FIRE - MOVE!"
-    } else if List.any(model.enemies, |e| e.state == st_dive and e.y + 4 >= player_row and abs_diff(e.x, model.player_x) <= 3) {
+    } else if List.any(model.enemies, |e| e.state == st_dive and e.y + 4 >= player_row and RocNum.abs_diff(e.x, model.player_x) <= 3) {
         "DANGER: DIVER INBOUND - MOVE OR [EMP]!"
     } else if model.lives <= 1 and List.any(model.enemies, |e| e.state == st_dive or e.state == st_beam) {
         "DANGER: LAST SHIP - DODGE, SAVE [EMP]!"
@@ -1881,15 +2104,13 @@ build_status_line = |model|
         )
         mode = if model.stage_kind == "boss" {
             match find_queen(model.enemies) {
-                Ok(q) => "QUEEN ${q.hp.to_str()}/${model.boss_max_hp.to_str()} P${model.boss_phase.to_str()}"
+                Ok(q) => "QUEEN ${q.hp.to_str()}/${model.boss_max_hp.to_str()} P${model.boss_phase.to_str()} GOAL:W8"
                 Err(_) => "BOSS STAGE"
             }
         } else if model.stage_kind == "challenge" {
-            "CHALLENGE ${model.wave_kills.to_str()}/${model.wave_total.to_str()} (SAFE)"
-        } else if flags == "" {
-            "LEFT ${List.len(model.enemies).to_str()} GOAL:CLEAR W8 QUEEN"
+            "CHALLENGE ${model.wave_kills.to_str()}/${model.wave_total.to_str()} GOAL:W8 QUEEN"
         } else {
-            "LEFT ${List.len(model.enemies).to_str()}"
+            "LEFT ${List.len(model.enemies).to_str()} GOAL:CLEAR W8 QUEEN"
         }
         Str.concat(flags, mode)
     }
@@ -1997,21 +2218,23 @@ draw_help_overlay = |scr| {
     b1 = Screen.put_text(b, 5, 6, "Controls: A/D or Arrows = Move Ship", h)
     b2 = Screen.put_text(b1, 5, 7, "Spc/Up/W/J/Z/F=Fire | X/K/S=EMP", c)
     b3 = Screen.put_text(b2, 5, 8, "P = Pause | H/? = Help | R = Restart", c)
-    bg = Screen.put_text(b3, 5, 9, "Goal: clear Wave 8 Swarm Queen", h)
+    bg = Screen.put_text(b3, 5, 9, "Goal: clear W8 Queen - Grade S-F net", h)
     b4 = Screen.put_text(bg, 5, 10, "<o> Drone (50) [=] Shield Drone (2HP)", { fg: 46, bg: 0, bold: Bool.False })
     b5 = Screen.put_text(b4, 5, 11, "\\W/ Wasp (80)  {V} Flagship (150)", { fg: 208, bg: 0, bold: Bool.False })
     b6 = Screen.put_text(b5, 5, 12, "<Q^Q> Swarm Queen Boss (Wave 4/8/..)", { fg: 201, bg: 0, bold: Bool.True })
     b7 = Screen.put_text(b6, 5, 13, "|:| Beam captures ship -> kill rescues", { fg: 51, bg: 0, bold: Bool.False })
     b8 = Screen.put_text(b7, 5, 14, "Pickups: [R] Rapid [S] Shield [E] EMP", { fg: 226, bg: 0, bold: Bool.False })
-    bb = Screen.put_text(b8, 5, 15, "C=Challenge I=Hint N=Next (or type)", c)
-    Screen.put_text(bb, 5, 16, "Press H or Enter to close this guide", h)
+    bb = Screen.put_text(b8, 5, 15, "C=Challenge I=Hint+25 N=Next Q=Quit", c)
+    Screen.put_text(bb, 5, 16, "Debt caps grade; H/Enter closes guide", h)
 }
 
 # --- records, wants, snapshot/restore ----------------------------------------
 
 result_outcome : Model -> Str
 result_outcome = |model|
-    if model.phase == "won" {
+    if model.phase == "won" and model.stage_kind == "boss" and model.wave == 8 {
+        "campaign_clear"
+    } else if model.phase == "won" {
         "wave_clear"
     } else if model.phase == "lost" {
         "game_over"
@@ -2063,6 +2286,13 @@ records = |model| {
             { key: "boss_phase", value: RocJson.Number(model.boss_phase.to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
             { key: "ship_x", value: RocJson.Number(model.player_x.to_str()) },
+            { key: "grade", value: RocJson.String(grade_letter(model)) },
+            { key: "net_score", value: RocJson.Number(net_score(model).to_str()) },
+            { key: "assist_debt", value: RocJson.Number(model.assist_debt.to_str()) },
+            { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
+            { key: "pressure", value: RocJson.Number(model.pressure.to_str()) },
+            { key: "runs", value: RocJson.Number(model.runs.to_str()) },
+            { key: "mercy", value: RocJson.Bool(model.mercy) },
             { key: "audio_cues", value: RocJson.Array(List.map(model.cues, |c| RocJson.String(c))) },
             { key: "mml", value: RocJson.String(mml) },
             {
@@ -2083,7 +2313,7 @@ records = |model| {
                     { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                     { key: "score", value: RocJson.Number(model.score.to_str()) },
                     { key: "outcome", value: RocJson.String(result_outcome(model)) },
-                    { key: "summary", value: RocJson.String("Star Swarm wave ${model.wave.to_str()} (${model.stage_kind}) score ${model.score.to_str()}") },
+                    { key: "summary", value: RocJson.String("Star Swarm wave ${model.wave.to_str()} (${model.stage_kind}) score ${model.score.to_str()} grade ${grade_letter(model)}") },
                 ]),
             },
         ]),
@@ -2144,6 +2374,12 @@ snapshot = |model| encode_or_crash(
         { key: "form_dir", value: RocJson.Number(model.form_dir.to_str()) },
         { key: "banner", value: RocJson.String(model.banner) },
         { key: "banner_ticks", value: RocJson.Number(model.banner_ticks.to_str()) },
+        { key: "debt", value: RocJson.Number(model.assist_debt.to_str()) },
+        { key: "assists", value: RocJson.Number(model.hints_used.to_str()) },
+        { key: "pressure", value: RocJson.Number(model.pressure.to_str()) },
+        { key: "runs", value: RocJson.Number(model.runs.to_str()) },
+        { key: "mercy", value: RocJson.Bool(model.mercy) },
+        { key: "seal", value: RocJson.Number(seal_of(model).to_str()) },
         { key: "enemies", value: RocJson.Array(List.map(model.enemies, encode_enemy)) },
         { key: "bullets", value: RocJson.Array(List.map(model.bullets, encode_bullet)) },
         { key: "pickups", value: RocJson.Array(List.map(model.pickups, encode_pickup)) },
@@ -2194,6 +2430,95 @@ encode_spark = |s|
         RocJson.Number(s.color.to_str()),
     ])
 
+## Tamper-evident seal over every gameplay field of a snapshot (banner
+## and cues are cosmetic and excluded). New snapshots carry it; a
+## present-but-wrong seal restores to a fresh game instead of the
+## forged state. Legacy snapshots without a seal still restore with
+## zero debt/hints (inherent to preserving them). The seal is a plain
+## checksum, not a secret: it stops casual score/lives editing, and
+## restore additionally normalises impossible combinations.
+seal_mix : U64, U64 -> U64
+seal_mix = |hash, value| (hash * 31 + value % 1000000007) % 1000000007
+
+seal_of : Model -> U64
+seal_of = |model| {
+    phase_code = if model.phase == "won" { 1 } else if model.phase == "lost" { 2 } else if model.phase == "paused" { 3 } else { 0 }
+    stage_code = if model.stage_kind == "boss" { 1 } else if model.stage_kind == "challenge" { 2 } else { 0 }
+    scalars = [
+        phase_code,
+        stage_code,
+        if model.paused { 1 } else { 0 },
+        if model.show_help { 1 } else { 0 },
+        model.score,
+        model.best_score,
+        model.lives,
+        model.wave,
+        model.seed,
+        model.ticks,
+        if model.rng == 0 { default_rng_seed } else { model.rng },
+        model.player_x,
+        if model.dual_fighter { 1 } else { 0 },
+        if model.captured_active { 1 } else { 0 },
+        model.invuln_ticks,
+        model.shield_ticks,
+        model.rapid_ticks,
+        model.emp_charges,
+        model.emp_flash,
+        model.combo,
+        model.combo_timer,
+        model.kills,
+        model.wave_kills,
+        model.wave_total,
+        model.boss_phase,
+        model.boss_max_hp,
+        model.form_ox,
+        model.form_dir,
+        model.banner_ticks,
+        model.assist_debt,
+        model.hints_used,
+        model.pressure,
+        model.runs,
+        if model.mercy { 1 } else { 0 },
+    ]
+    h0 = List.fold(scalars, 2166136261 % 1000000007, seal_mix)
+    h1 = List.fold(model.enemies, h0, |h, e| {
+        seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(seal_mix(h, e.id), e.kind), e.hp), e.home_x), e.home_y), e.x), e.y), e.state), e.phase_tick), if e.has_captured { 1 } else { 0 }), e.dive_dir)
+    })
+    h2 = List.fold(model.bullets, h1, |h, b| {
+        seal_mix(seal_mix(seal_mix(seal_mix(h, b.x), b.y), b.vx), if b.from_enemy { 1 } else { 0 })
+    })
+    h3 = List.fold(model.pickups, h2, |h, p| {
+        seal_mix(seal_mix(seal_mix(h, p.x), p.y), p.kind)
+    })
+    List.fold(model.sparks, h3, |h, sp| {
+        seal_mix(seal_mix(seal_mix(h, sp.x), sp.y), sp.ttl)
+    })
+}
+
+## Normalise impossible combinations a forged/legacy snapshot can
+## carry (legitimate snapshots already satisfy all of these).
+normalize_restored : Model -> Model
+normalize_restored = |model| {
+    boss_max = match find_queen(model.enemies) {
+        Ok(q) => if model.stage_kind == "boss" and model.boss_max_hp < q.hp { q.hp } else { model.boss_max_hp }
+        Err(_) => model.boss_max_hp
+    }
+    {
+        ..model,
+        best_score: RocNum.max_u64(model.best_score, net_score(model)),
+        combo: if model.combo_timer == 0 { 0 } else { model.combo },
+        captured_active: if model.dual_fighter {
+            Bool.False
+        } else if model.captured_active and !List.any(model.enemies, |e| e.has_captured) {
+            Bool.False
+        } else {
+            model.captured_active
+        },
+        phase: if model.phase == "won" and !List.is_empty(model.enemies) { "playing" } else { model.phase },
+        boss_max_hp: boss_max,
+    }
+}
+
 restore : Str -> Model
 restore = |text|
     match RocJson.decode(text) {
@@ -2219,7 +2544,7 @@ restore = |text|
                 stage_kind = if sk_raw == "boss" or sk_raw == "challenge" { sk_raw } else { "formation" }
                 dual = bool_field(doc, "dual_fighter", Bool.False)
                 raw_rng = num_field(doc, "rng", fresh.rng)
-                {
+                raw = {
                     phase: phase,
                     stage_kind: stage_kind,
                     paused: paused,
@@ -2250,11 +2575,25 @@ restore = |text|
                     form_dir: if num_field(doc, "form_dir", 1) == 1 { 1 } else { 0 },
                     banner: truncate_utf8(string_field(doc, "banner", ""), max_banner_bytes),
                     banner_ticks: clamp(num_field(doc, "banner_ticks", 0), 0, 999),
+                    assist_debt: clamp(num_field(doc, "debt", 0), 0, max_assist_debt),
+                    hints_used: clamp(num_field(doc, "assists", 0), 0, max_hints_per_run),
+                    pressure: clamp(num_field(doc, "pressure", 1), 0, 3),
+                    runs: clamp(num_field(doc, "runs", 0), 0, max_counter),
+                    mercy: bool_field(doc, "mercy", Bool.False),
                     enemies: decode_enemies(doc),
                     bullets: decode_bullets(doc),
                     pickups: decode_pickups(doc),
                     sparks: decode_sparks(doc),
                     cues: decode_strings(doc, "cues"),
+                }
+                seal_present = match RocJson.get(doc, "seal") {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                }
+                if seal_present and num_field(doc, "seal", 0) != seal_of(raw) {
+                    init(0)
+                } else {
+                    normalize_restored(raw)
                 }
             }
     }
@@ -2277,12 +2616,13 @@ decode_enemies = |doc|
                                     if List.len(arr) != 11 {
                                         acc
                                     } else {
+                                        ekind = clamp(arr_num(arr, 1, 0), 0, 3)
                                         List.append(
                                             acc,
                                             {
                                                 id: arr_num(arr, 0, 0),
-                                                kind: clamp(arr_num(arr, 1, 0), 0, 3),
-                                                hp: clamp(arr_num(arr, 2, 1), 1, max_enemy_hp),
+                                                kind: ekind,
+                                                hp: clamp(arr_num(arr, 2, 1), 1, if ekind == kind_queen { max_boss_hp } else { max_enemy_hp }),
                                                 home_x: clamp(arr_num(arr, 3, 24), 0, field_width - 1),
                                                 home_y: clamp(arr_num(arr, 4, 2), 0, field_rows - 1),
                                                 x: clamp(arr_num(arr, 5, 24), 0, field_width - 1),
@@ -2470,12 +2810,6 @@ xorshift = |state| {
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
 clamp : U64, U64, U64 -> U64
 clamp = |val, lo, hi|
     if val < lo { lo } else if val > hi { hi } else { val }
@@ -2656,18 +2990,19 @@ expect {
     h1.show_help and !h2.show_help and Str.contains(view(h1), "CONTROLS")
 }
 
-# Oracle 11: Always-visible controls legend appears in row 24 even with help closed.
+# Oracle 11: Always-visible goal/controls legend appears in row 24 even with help closed.
 expect {
     lines = Term.text_lines(frame(init(0)))
     last_line = List.last(lines) ?? ""
-    Str.contains(last_line, "A/D:Move") and Str.contains(last_line, "P:Pause") and Str.contains(last_line, "R:Restart")
+    Str.contains(last_line, "GOAL:W8") and Str.contains(last_line, "A/D Move") and Str.contains(last_line, "I Hint")
 }
 
-# Oracle 12: Restart resets wave/score/lives while preserving best_score.
+# Oracle 12: Mid-run restart resets wave/score/lives, preserves best_score,
+# costs +25 forfeit debt, and shifts the RNG by run count.
 expect {
     played = { ..init(7), score: 420, best_score: 420, wave: 3, lives: 1 }
     restarted = update(played, 0, "restart")
-    restarted.score == 0 and restarted.best_score == 420 and restarted.wave == 1 and restarted.lives == 3 and restarted.seed == 7
+    restarted.score == 0 and restarted.best_score == 420 and restarted.wave == 1 and restarted.lives == 3 and restarted.seed == 7 and restarted.assist_debt == 25 and restarted.runs == 1 and restarted.rng != init(7).rng and !restarted.mercy
 }
 
 # Oracle 13: Deterministic seed replay produces identical snapshots after identical inputs.
@@ -2690,6 +3025,7 @@ expect {
         rapid_ticks: 15,
         emp_charges: 2,
         combo: 4,
+        combo_timer: 14,
         pickups: [{ x: 18, y: 10, kind: pickup_shield }],
         bullets: [{ x: 24, y: 12, vx: vx_straight, from_enemy: Bool.False }],
     }
@@ -2871,7 +3207,8 @@ expect {
     rendered = view(init(0))
     primary = Term.paint_primary_full(frame(init(0)))
     Str.contains(rendered, "\"kind\":\"screen\",\"version\":1,\"width\":48,\"height\":25")
-    and Str.contains(primary, "SC")
+    and Str.contains(primary, "SCORE:")
+    and Str.contains(primary, "GRADE:")
     and Str.contains(primary, "EMP")
 }
 
@@ -2884,7 +3221,7 @@ expect {
     List.len(divers) == 3
 }
 
-# Oracle 33: Restore clamps U64::MAX snapshot fields so tick, kill, check_boss_phase, and wave advance never overflow.
+# Oracle 33: Restore clamps U64::MAX snapshot fields and counters cap, so tick, kill, check_boss_phase, and wave advance never overflow or exceed snapshot clamps.
 expect {
     u64_max_str = "18446744073709551615"
     snap = "{\"v\":1,\"stage_kind\":\"boss\",\"score\":${u64_max_str},\"best_score\":${u64_max_str},\"wave\":${u64_max_str},\"ticks\":${u64_max_str},\"kills\":${u64_max_str},\"wave_kills\":${u64_max_str},\"wave_total\":${u64_max_str},\"boss_max_hp\":${u64_max_str},\"enemies\":[[200,3,${u64_max_str},22,3,22,3,0,${u64_max_str},false,1]]}"
@@ -2911,14 +3248,14 @@ expect {
     and r.wave_kills == max_counter
     and r.wave_total == max_wave_total
     and r.boss_max_hp == max_boss_hp
-    and q_hp == max_enemy_hp
+    and q_hp == max_boss_hp
     and q_pt == max_counter
-    and ticked.ticks == max_counter + 1
-    and killed.kills == max_counter + 1
-    and killed.score > max_counter
-    and phased.boss_phase == 2
-    and adv_max.wave == max_wave + 1
-    and adv_boss.wave == max_wave + 1
+    and ticked.ticks == max_counter
+    and killed.kills == max_counter
+    and killed.score == max_counter
+    and phased.boss_phase == 1
+    and adv_max.wave == max_wave
+    and adv_boss.wave == max_wave
 }
 
 # Oracle 34: Restore caps decoded list lengths (enemies<=48, bullets<=32, pickups<=8, sparks<=16, cues<=8) and banner bytes (<=96).
@@ -2999,7 +3336,7 @@ expect {
     emp_try.emp_charges == 2
     and List.len(emp_try.enemies) == 12
     and emp_try.emp_flash == 0
-    and Str.contains(emp_try.banner, "NO EMP IN BONUS!")
+    and Str.contains(emp_try.banner, "ERROR: NO EMP IN BONUS!")
     and !List.is_empty(at_30.enemies)
     and List.is_empty(at_49.enemies)
 }
@@ -3060,24 +3397,24 @@ expect {
     and Str.contains(r4, "\"boss_phase\":1")
 }
 
-# Oracle 43: Declared button row is state-aware, and bracketed button labels
+# Oracle 43: Declared verbatim Buttons: row is state-aware, and bracketed labels
 # drive exactly the same commands as the typed words.
 expect {
     m0 = init(0)
     won = { ..m0, phase: "won" }
     lost = { ..m0, phase: "lost", lives: 0 }
     paused = update(m0, 0, "pause")
-    Str.contains(Str.join_with(Term.text_lines(frame(m0)), "\n"), "[Left] [Fire] [Right] [EMP] [Hint] [Help]")
-    and Str.contains(Str.join_with(Term.text_lines(frame(won)), "\n"), "[Next] [Challenge] [Restart] [Help]")
-    and Str.contains(Str.join_with(Term.text_lines(frame(lost)), "\n"), "[Restart] [Challenge] [Hint] [Help]")
-    and Str.contains(Str.join_with(Term.text_lines(frame(paused)), "\n"), "[Resume] [Hint] [Restart] [Help]")
+    Str.contains(Str.join_with(Term.text_lines(frame(m0)), "\n"), "Buttons: [Left] [Fire] [Right] [EMP] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(won)), "\n"), "Buttons: [Next] [Challenge] [Restart] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(lost)), "\n"), "Buttons: [Restart] [Challenge] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(paused)), "\n"), "Buttons: [Resume] [Hint] [Restart] [Help]")
     and snapshot(update(won, 0, "[Next]")) == snapshot(update(won, 0, "next"))
     and snapshot(update(m0, 0, "[Fire]")) == snapshot(update(m0, 0, "fire"))
     and snapshot(update(paused, 0, "[Resume]")) == snapshot(update(paused, 0, "resume"))
 }
 
-# Oracle 44: [Hint] is state-aware pure feedback (goal / PERFECT / rescue) and
-# adds no snapshot state: an idle snapshot carries no hint/button keys.
+# Oracle 44: [Hint] is state-aware and priced (+25 debt, counted), and the
+# snapshot carries debt/assists/seal keys but no button labels.
 expect {
     h0 = update(init(0), 0, "Hint")
     hc = update(start_wave(init(0), 3, []), 0, "[Hint]")
@@ -3085,16 +3422,21 @@ expect {
     Str.contains(h0.banner, "GOAL CLEAR W8 QUEEN")
     and h0.score == 0
     and h0.ticks == 0
+    and h0.assist_debt == 25
+    and h0.hints_used == 1
     and List.len(h0.enemies) == 18
     and Str.contains(hc.banner, "PERFECT +1000")
-    and Str.contains(cap.banner, "FLAGSHIP TO RESCUE")
-    and !Str.contains(snapshot(init(0)), "hint")
+    and hc.assist_debt == 25
+    and Str.contains(cap.banner, "TO RESCUE DUAL")
+    and cap.assist_debt == 25
+    and Str.contains(snapshot(init(0)), "\"debt\":0")
+    and Str.contains(snapshot(init(0)), "\"seal\":")
     and !Str.contains(snapshot(init(0)), "[Left]")
 }
 
 # Oracle 45: [Challenge] jumps to the next challenge/boss stage from a fresh
-# start, a cleared wave (keeping score), or game over (fresh bonus run);
-# mid-wave it never skips the fight, it reports where the challenge is.
+# start or game over (+25 skip debt, no EMP restock), or a cleared wave
+# (keeping score, debt paid down); mid-wave it never skips the fight.
 expect {
     fresh = update(init(0), 0, "Challenge")
     mid = update({ ..init(0), wave: 2, score: 500, kills: 3 }, 0, "challenge")
@@ -3103,16 +3445,20 @@ expect {
     fresh.wave == 3
     and fresh.stage_kind == "challenge"
     and List.len(fresh.enemies) == 12
+    and fresh.assist_debt == 25
+    and fresh.emp_charges == 1
     and mid.wave == 2
     and mid.score == 500
-    and Str.contains(mid.banner, "CHALLENGE AT W3")
+    and Str.contains(mid.banner, "ERROR: CHALLENGE AT W3")
     and won1.wave == 3
     and won1.score == 900
     and won1.phase == "playing"
+    and won1.assist_debt == 0
     and lost.wave == 3
     and lost.score == 0
     and lost.lives == 3
     and lost.best_score == 900
+    and lost.assist_debt == 25
 }
 
 # Oracle 46: Typed words never misfire as per-char keys ("Next" must not EMP,
@@ -3126,7 +3472,7 @@ expect {
     emp_word = update(m0, 0, "[EMP]")
     unknown.emp_charges == 1
     and List.is_empty(unknown.bullets)
-    and Str.contains(unknown.banner, "UNKNOWN COMMAND")
+    and Str.contains(unknown.banner, "ERROR: UNKNOWN COMMAND")
     and next_word.emp_charges == 1
     and List.is_empty(next_word.bullets)
     and next_word.phase == "playing"
@@ -3148,6 +3494,10 @@ expect {
     new_run = update(cleared, 0, "Restart")
     cleared.phase == "won"
     and Str.contains(cleared.banner, "CAMPAIGN CLEAR")
+    and Str.contains(cleared.banner, "GRADE:S")
+    and grade_letter(cleared) == "S"
+    and Str.contains(records(cleared), "\"outcome\":\"campaign_clear\"")
+    and Str.contains(records(cleared), "\"grade\":\"S\"")
     and cleared.score == 7100
     and endless.phase == "playing"
     and endless.wave == 9
@@ -3179,12 +3529,15 @@ expect {
     dead.phase == "lost"
     and dead.lives == 0
     and Str.contains(records(dead), "\"outcome\":\"game_over\"")
-    and Str.contains(Str.join_with(Term.text_lines(frame(dead)), "\n"), "[Restart] [Challenge] [Hint] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(dead)), "\n"), "Buttons: [Restart] [Challenge] [Help]")
     and retry.phase == "playing"
     and retry.wave == 1
     and retry.lives == 3
     and retry.score == 0
     and retry.best_score == 700
+    and retry.mercy
+    and retry.emp_charges == 2
+    and retry.pressure == 0
     and bonus.phase == "playing"
     and bonus.wave == 3
     and bonus.stage_kind == "challenge"
@@ -3197,9 +3550,9 @@ expect {
     no_emp = update({ ..init(0), emp_charges: 0 }, 0, "emp")
     capped = fire(fire(fire({ ..init(0), banner: "" })))
     no_emp.emp_charges == 0
-    and Str.contains(no_emp.banner, "NO EMP CHARGES")
+    and Str.contains(no_emp.banner, "ERROR: NO EMP CHARGES")
     and List.len(capped.bullets) == 2
-    and Str.contains(capped.banner, "LASERS RECHARGING")
+    and Str.contains(capped.banner, "ERROR: LASERS RECHARGING")
 }
 
 # Oracle 50: Named DANGER warnings override the status line for imminent
@@ -3261,7 +3614,7 @@ expect {
     and snapshot(update(m0, 0, "s")) == snapshot(update(m0, 0, "emp"))
     and update(m0, 0, "down").emp_charges == 0
     and update(m0, 0, "ArrowDown").emp_charges == 0
-    and Str.contains(unknown.banner, "UNKNOWN COMMAND")
+    and Str.contains(unknown.banner, "ERROR: UNKNOWN COMMAND")
     and unknown.score == 500
     and unknown.emp_charges == 1
     and List.is_empty(unknown.bullets)
@@ -3274,16 +3627,16 @@ expect {
     h = update(init(0), 0, "h")
     won_help = { ..init(0), phase: "won", show_help: Bool.True }
     lost_help = { ..init(0), phase: "lost", lives: 0, show_help: Bool.True }
-    button_row(h) == "[Help] [Hint] [Resume] [Restart]"
-    and Str.contains(Str.join_with(Term.text_lines(frame(h)), "\n"), "[Help] [Hint] [Resume] [Restart]")
+    button_row(h) == "Buttons: [Help] [Hint] [Resume] [Restart]"
+    and Str.contains(Str.join_with(Term.text_lines(frame(h)), "\n"), "Buttons: [Help] [Hint] [Resume] [Restart]")
     and !update(h, 0, "[Resume]").show_help
     and update(h, 0, "[Resume]").phase == "playing"
     and !update(h, 0, "next").show_help
     and update(h, 0, "next").wave == 1
-    and button_row(won_help) == "[Help] [Hint] [Next] [Restart]"
+    and button_row(won_help) == "Buttons: [Help] [Next] [Restart] [Challenge]"
     and update(won_help, 0, "[Next]").wave == 2
     and update(won_help, 0, "[Next]").phase == "playing"
-    and button_row(lost_help) == "[Help] [Hint] [Restart] [Challenge]"
+    and button_row(lost_help) == "Buttons: [Help] [Restart] [Challenge]"
     and update(lost_help, 0, "[Challenge]").wave == 3
 }
 
@@ -3328,6 +3681,8 @@ expect {
     cleared.phase == "won"
     and Str.contains(cleared.banner, "CAMPAIGN CLEAR")
     and cleared.score == 7100
+    and Str.contains(Str.join_with(Term.text_lines(frame(cleared)), "\n"), "SCORE:7100")
+    and Str.contains(Str.join_with(Term.text_lines(frame(cleared)), "\n"), "GRADE:S")
     and endless.phase == "playing"
     and endless.wave == 9
     and dead.phase == "lost"
@@ -3336,4 +3691,180 @@ expect {
     and retry.wave == 1
     and retry.lives == 3
     and retry.best_score == 700
+}
+
+# Oracle 56: Hints are capped at 3/run and the debt survives restart and
+# snapshot/restore; a legacy snapshot restores with zero debt.
+expect {
+    h1 = update(init(0), 0, "hint")
+    h2 = update(h1, 0, "hint")
+    h3 = update(h2, 0, "hint")
+    h4 = update(h3, 0, "hint")
+    restarted = update(h3, 0, "restart")
+    restored = restore(snapshot(h3))
+    legacy = restore("{\"v\":1,\"score\":500,\"best_score\":500}")
+    h3.hints_used == 3
+    and h3.assist_debt == 75
+    and h4.hints_used == 3
+    and h4.assist_debt == 75
+    and Str.contains(h4.banner, "ERROR: HINTS EXHAUSTED")
+    and restarted.hints_used == 3
+    and restarted.assist_debt == 75
+    and restored.hints_used == 3
+    and restored.assist_debt == 75
+    and legacy.score == 500
+    and legacy.assist_debt == 0
+    and legacy.hints_used == 0
+}
+
+# Oracle 57: Junk and dead commands are ERROR with zero gameplay change
+# (score/wave/enemies/position/charges/help state all preserved).
+expect {
+    played = { ..init(0), score: 500, wave: 2, kills: 3, show_help: Bool.True }
+    junk = update(played, 0, "xyzzy")
+    dead_next = update(init(0), 0, "next")
+    won = { ..init(0), phase: "won" }
+    dead_left = update(won, 0, "left")
+    dead_resume = update(init(0), 0, "resume")
+    dead_pause = update(won, 0, "pause")
+    dead_hint = update(won, 0, "hint")
+    junk.score == 500
+    and junk.wave == 2
+    and junk.show_help
+    and List.len(junk.enemies) == 18
+    and junk.player_x == played.player_x
+    and junk.emp_charges == played.emp_charges
+    and Str.contains(junk.banner, "ERROR: UNKNOWN COMMAND")
+    and Str.contains(dead_next.banner, "ERROR:")
+    and dead_next.wave == 1
+    and Str.contains(dead_left.banner, "ERROR:")
+    and dead_left.player_x == won.player_x
+    and Str.contains(dead_resume.banner, "ERROR: NOT PAUSED")
+    and Str.contains(dead_pause.banner, "ERROR:")
+    and dead_pause.phase == "won"
+    and Str.contains(dead_hint.banner, "ERROR: NO HINTS")
+    and dead_hint.assist_debt == 0
+}
+
+# Oracle 58: Quit forfeits with debt and earns the mercy restart only with
+# progress; a fresh quit/restart farms neither debt-free mercy nor hints.
+expect {
+    played = { ..init(0), score: 500, wave: 2, kills: 3, hints_used: 2, assist_debt: 50 }
+    quit = update(played, 0, "quit")
+    mercy = update(quit, 0, "restart")
+    fresh_quit = update(init(0), 0, "q")
+    fresh_restart = update(fresh_quit, 0, "restart")
+    mid_restart = update(played, 0, "restart")
+    quit.phase == "lost"
+    and quit.assist_debt == 75
+    and Str.contains(quit.banner, "QUIT FORFEIT GRADE:")
+    and mercy.mercy
+    and mercy.emp_charges == 2
+    and mercy.pressure == 0
+    and mercy.hints_used == 0
+    and mercy.assist_debt == 75
+    and fresh_quit.assist_debt == 0
+    and !fresh_restart.mercy
+    and fresh_restart.emp_charges == 1
+    and fresh_restart.pressure == 1
+    and mid_restart.assist_debt == 75
+    and mid_restart.hints_used == 2
+    and !mid_restart.mercy
+}
+
+# Oracle 59: Grade S-F grades net score; debt caps at B (any) / C (75+)
+# and a mercy run caps at A. Records expose grade/net/debt.
+expect {
+    campaign = { ..init(0), phase: "won", stage_kind: "boss", wave: 8, score: 7100, best_score: 7100 }
+    grade_letter(init(0)) == "F"
+    and grade_letter(campaign) == "S"
+    and grade_letter({ ..campaign, assist_debt: 25 }) == "B"
+    and grade_letter({ ..campaign, assist_debt: 75 }) == "C"
+    and grade_letter({ ..campaign, mercy: Bool.True }) == "A"
+    and net_score({ ..campaign, assist_debt: 100 }) == 7000
+    and Str.contains(records({ ..campaign, assist_debt: 25 }), "\"net_score\":7075")
+    and Str.contains(records(campaign), "\"assist_debt\":0")
+}
+
+# Oracle 60: Sealed snapshots reject tampering (wrong seal restores fresh);
+# legacy unsealed snapshots still restore, with impossible combos normalised.
+expect {
+    m = { ..init(0), score: 500, best_score: 500, assist_debt: 25, hints_used: 1 }
+    forged = restore("{\"v\":1,\"score\":999999,\"best_score\":999999,\"seal\":1}")
+    legacy = restore("{\"v\":1,\"score\":900,\"best_score\":100,\"phase\":\"won\",\"enemies\":[[1,0,1,10,5,10,5,0,0,false,0]],\"captured_active\":true}")
+    restore(snapshot(m)).score == 500
+    and restore(snapshot(m)).assist_debt == 25
+    and forged.score == 0
+    and forged.wave == 1
+    and legacy.score == 900
+    and legacy.best_score == 900
+    and legacy.phase == "playing"
+    and !legacy.captured_active
+}
+
+# Oracle 61: Clearing a wave escalates pressure and earns the EMP restock;
+# losing a ship eases pressure; idling a challenge is a miss (no bonus,
+# no restock, pressure eases) instead of a free advance.
+expect {
+    cleared = check_wave_end({ ..init(0), enemies: [], wave_kills: 18 })
+    next_wave = advance_after_end(cleared)
+    hit = apply_player_hit({ ..init(0), pressure: 2, lives: 3, invuln_ticks: 0 })
+    idle = check_wave_end({ ..start_wave(init(0), 3, []), enemies: [], wave_kills: 0 })
+    after_idle = advance_after_end(idle)
+    cleared.phase == "won"
+    and cleared.pressure == 2
+    and next_wave.wave == 2
+    and next_wave.pressure == 2
+    and next_wave.emp_charges == 2
+    and hit.lives == 2
+    and hit.pressure == 1
+    and idle.phase == "won"
+    and idle.score == 0
+    and idle.pressure == 0
+    and Str.contains(idle.banner, "CHALLENGE MISSED")
+    and after_idle.wave == 4
+    and after_idle.emp_charges == 1
+}
+
+# Oracle 62: Buttons are valid in their state: challenge/no-EMP offers
+# [Pause] not a dead [EMP], exhausted hints drop the [Hint] button, and
+# every offered label typed verbatim does its action.
+expect {
+    challenge = start_wave(init(0), 3, [])
+    no_emp = { ..init(0), emp_charges: 0 }
+    paused_no_hints = { ..update(init(0), 0, "pause"), hints_used: 3 }
+    button_row(challenge) == "Buttons: [Left] [Fire] [Right] [Pause] [Help]"
+    and button_row(no_emp) == "Buttons: [Left] [Fire] [Right] [Pause] [Help]"
+    and button_row(paused_no_hints) == "Buttons: [Resume] [Restart] [Help]"
+    and update(challenge, 0, "[Pause]").phase == "paused"
+    and update(update(init(0), 0, "pause"), 0, "[Hint]").assist_debt == 25
+    and List.len(Str.to_utf8(button_row(init(0)))) <= field_width
+    and List.len(Str.to_utf8(button_row({ ..init(0), phase: "won" }))) <= field_width
+}
+
+# Oracle 63: Restarts do not replay identically (run-shifted RNG), while a
+# snapshot/restore of the same run is exact.
+expect {
+    played = { ..init(42), score: 500, kills: 3 }
+    r1 = update(played, 0, "restart")
+    r2 = update(r1, 0, "restart")
+    r1.runs == 1
+    and r2.runs == 2
+    and r1.rng != init(42).rng
+    and r2.rng != r1.rng
+    and snapshot(restore(snapshot(r1))) == snapshot(r1)
+}
+
+# Oracle 64: Debt is paid down 25 on a wave-clear advance (not at the clear
+# itself, so the clear banner grade still reflects it), and a challenge
+# skip followed by a hint stacks debt instead of resetting it.
+expect {
+    cleared = check_wave_end({ ..init(0), enemies: [], wave_kills: 18, assist_debt: 50, score: 1000, best_score: 1000 })
+    advanced = advance_after_end(cleared)
+    skip_hint = update(update(init(0), 0, "challenge"), 0, "hint")
+    cleared.assist_debt == 50
+    and advanced.assist_debt == 25
+    and advanced.wave == 2
+    and skip_hint.assist_debt == 50
+    and skip_hint.hints_used == 1
 }

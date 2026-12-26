@@ -67,7 +67,7 @@ rather than the hidden shading.
 
 ## State, Wants, Records, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host
+- **`wants`**: Returns `{}` (`game/Game.roc:720`, pure; no host
   clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"kuromasu"`), `seed`, `puzzle`
   (string), `clues` (comma-separated string of 49 numbers, `0` for blank),
@@ -94,7 +94,8 @@ rather than the hidden shading.
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `kuromasu` (`version = "0.1.0"`,
+- **App ID / Route**: `kuromasu` (`name = "Kuromasu"`, `version = "0.1.0"`,
+  `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
   `[program] kind = "roc-world"`, `source = "program/"`,
   `[interfaces.web] mode = "adapter"`, `route = "/kuromasu"`,
   `wasm_bundle = "web/kuromasu-web.wasm"`).

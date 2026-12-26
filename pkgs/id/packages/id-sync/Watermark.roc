@@ -48,7 +48,7 @@ Watermark := {}.{
         match List.first(peers) {
             Err(_) => Err(EmptyCluster)
             Ok(first) => {
-                floor = List.walk(peers, first.applied, |acc, p| {
+                floor = List.fold(peers, first.applied, |acc, p| {
                     if p.applied < acc { p.applied } else { acc }
                 })
                 Ok(floor)

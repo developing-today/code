@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocText
 import lib.Line
 import lib.Viewer
@@ -140,11 +141,8 @@ is_ridge = |ridges, x, y|
 set_u8 : List(U8), U64, U8 -> List(U8)
 set_u8 = |xs, idx, v| List.set(xs, idx, v) ?? xs
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
@@ -214,8 +212,8 @@ has_thermal_ridge = |ridges, x0, y0, x1, y1|
     if x0 == x1 and y0 == y1 {
         Bool.False
     } else {
-        dx = abs_diff(x1, x0).to_i64_wrap()
-        dy = abs_diff(y1, y0).to_i64_wrap()
+        dx = RocNum.abs_diff(x1, x0).to_i64_wrap()
+        dy = RocNum.abs_diff(y1, y0).to_i64_wrap()
         sx : I64
         sx = if x0 < x1 { 1 } else if x0 > x1 { -1 } else { 0 }
         sy : I64
@@ -2474,8 +2472,8 @@ expect {
     sp = sub_pos(0, m0.ridges, 0)
     hkey = if sp.x > 5 { "[d]" } else { "[a]" }
     vkey = if sp.y > 4 { "[s]" } else { "[w]" }
-    moved_h = List.fold(RocList.indices(abs_diff(sp.x, 5)), m0, |st, _i| update(st, 1, hkey))
-    moved = List.fold(RocList.indices(abs_diff(sp.y, 4)), moved_h, |st, _i| update(st, 1, vkey))
+    moved_h = List.fold(RocList.indices(RocNum.abs_diff(sp.x, 5)), m0, |st, _i| update(st, 1, hkey))
+    moved = List.fold(RocList.indices(RocNum.abs_diff(sp.y, 4)), moved_h, |st, _i| update(st, 1, vkey))
     won = update(moved, 1, "[f]")
     danger = List.fold(RocList.indices(20), init(0), |st, _i| update(st, 1, "[x]"))
     lost = List.fold(RocList.indices(4), danger, |st, _i| update(st, 1, "[x]"))

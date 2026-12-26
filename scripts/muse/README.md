@@ -13,6 +13,21 @@ only an opaque claim code; the credentials are encrypted in the Worker and
 returned once over HTTPS. Never paste the credential values into the agent
 prompt.
 
+## Scheduled CI for the handoff Worker
+
+The handoff Worker test workflow (`.github/workflows/muse-handoff-worker-tests.yml`,
+inventoried in `doc/fleet-schedule-registry.md` Surface 4) runs daily at 06:13 UTC
+(`13 6 * * *`) and on `workflow_dispatch` with a 10-minute timeout (no `push` or
+`pull_request` triggers). It asserts each file exists and runs the three hermetic
+`node:test` suites with Node 24:
+
+- `scripts/muse/handoff/worker/release-contract.test.mjs`
+- `scripts/muse/handoff/worker/version.test.mjs`
+- `scripts/muse/handoff/worker/workflow-guards.test.mjs`
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever the
+workflow schedule or entrypoint changes.
+
 The standalone legacy bootstrap still accepts a BWS token by hidden prompt or
 stdin. It also accepts `OP_SERVICE_ACCOUNT_TOKEN`, stores it in
 `~/.config/op/service-account-token` with mode 0600, and restores

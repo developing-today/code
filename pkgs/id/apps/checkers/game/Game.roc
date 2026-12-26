@@ -43,10 +43,33 @@ import lib.RocText
 # Controls: arrow keys or WASD move the cursor, Enter (or Space)
 # selects a piece and confirms a landing square; selecting a piece
 # with a jump mid-chain must keep jumping. Enter (or R) starts a new
-# game after a win or a loss. Text commands: `easy`/`medium`/`hard`
-# set the AI difficulty, `hint` (or H) suggests a move, `reset`
-# starts over; the frame shows [hint] [reset] button hints. There is
-# no undo: the model keeps no move history.
+# game after a win or a loss. Text commands are exactly the frame's
+# state-aware `Buttons:` row (the same strings in the text box, the
+# terminal and the default-controls deck): cursor letters, `enter`
+# while it would do something, `hint` while hints remain,
+# `easy`/`medium`/`hard` before the first ply (difficulty then
+# locks, so it cannot be lowered to steal a win or raised to lower
+# par at the end), `reset`, and `next` after the game ends. A move
+# may also be typed as coordinates (two squares, e.g. from-square
+# then landing-square). Junk, extra arguments and currently-invalid
+# commands are a loud ERROR with no state change beyond the note;
+# watchers and the side not to move stay silent, as before. There
+# is no undo: the model keeps no move history.
+#
+# Arcade campaign layer: the frame carries GOAL/DANGER/SCORE/GRADE
+# lines. Grade points are 1000 plus the campaign side's score margin
+# (the seated side; red unless only black is seated) minus debt,
+# scored S-F against par, which rises with level and is higher on
+# easier difficulties. `hint` is capped at three per game and costs
+# 50 grade points each, so the oracle is never free. `reset` before
+# any ply keeps the setup and the seed (no seed-shopping); mid-game
+# it forfeits (100 grade debt carried into the next game, level and
+# difficulty ease, new seed). `next`/`reset` after a finish starts
+# the next game on a fresh seed: a win at or above par raises the
+# level and steps the difficulty up, a win below par holds, and a
+# loss or draw eases both. A game still undecided after 200 plies
+# is adjudicated on score (higher wins, equal draws), so king
+# shuffles cannot stall forever.
 #
 # Two players over the id network (slice 3 of #14862): the world
 # holds two seats, red and black. A participant's first key takes the
@@ -78,6 +101,10 @@ Model : {
     black : Seat,
     roster : List(Seat),
     note : Str,
+    level : U64,
+    games : U64,
+    hints : U64,
+    forfeits : U64,
 }
 
 ## A seat, or a roster entry: a participant and the name they joined
@@ -391,14 +418,155 @@ init = |seed| {
         black: open_seat,
         roster: [],
         note: "",
+        level: 1,
+        games: 0,
+        hints: 0,
+        forfeits: 0,
     }
 }
 
-## A new game on the same seats, at the same difficulty (captures and
-## the score reset with the board). If only one side has a player and
-## the other side moves first, the AI opens at once.
+## The side the campaign grades: black only when black alone is
+## seated, otherwise red.
+campaign_side : Model -> Str
+campaign_side = |model| if model.black.pid != 0 and model.red.pid == 0 { "black" } else { "red" }
+
+campaign_won : Model -> Bool
+campaign_won = |model|
+    (campaign_side(model) == "red" and model.phase == "won") or (campaign_side(model) == "black" and model.phase == "lost")
+
+## Par rises with level and is higher on easier difficulties, so a
+## win is worth less where the AI blunders more.
+par : Model -> U64
+par = |model| {
+    ease = if model.difficulty == "easy" { 200 } else if model.difficulty == "medium" { 100 } else { 0 }
+    900 + model.level * 100 + ease
+}
+
+grade_debt : Model -> U64
+grade_debt = |model| model.hints * 50 + model.forfeits * 100
+
+## 1000 plus the campaign side's score margin, minus hint/forfeit
+## debt. The opening position scores 1000 before debt.
+grade_points : Model -> U64
+grade_points = |model| {
+    side = campaign_side(model)
+    mine = score_for(model, side)
+    theirs = score_for(model, other_side(side))
+    base =
+        if mine >= theirs {
+            1000 + (mine - theirs)
+        } else if theirs - mine >= 1000 {
+            0
+        } else {
+            1000 - (theirs - mine)
+        }
+    debt = grade_debt(model)
+    if base > debt { base - debt } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model| {
+    points = grade_points(model)
+    target = par(model)
+    if points >= target + 600 {
+        "S"
+    } else if points >= target + 400 {
+        "A"
+    } else if points >= target + 200 {
+        "B"
+    } else if points >= target {
+        "C"
+    } else if points + 200 >= target {
+        "D"
+    } else if points + 400 >= target {
+        "E"
+    } else {
+        "F"
+    }
+}
+
+difficulty_up : Str -> Str
+difficulty_up = |level| if level == "easy" { "medium" } else { "hard" }
+
+difficulty_down : Str -> Str
+difficulty_down = |level| if level == "hard" { "medium" } else { "easy" }
+
+## A new game on the same seats. Before any ply, reset only re-keeps
+## the setup on the same seed (hint debt already spent stays spent).
+## Mid-game, reset forfeits: debt carries, level and difficulty
+## ease, and the seed advances so the AI cannot be replayed from
+## memory. After a finish, reset/next escalates on a win at or
+## above par, holds on a win below par, and eases on a loss or
+## draw, always on a fresh seed with debt cleared. If only one side
+## has a player and the other side moves first, the AI opens.
 restart : Model -> Model
-restart = |model| ai_fill({ ..init(model.rng), red: model.red, black: model.black, roster: model.roster, difficulty: model.difficulty })
+restart = |model|
+    if model.phase == "playing" and model.plies == 0 {
+        ai_fill({
+            ..init(model.rng),
+            red: model.red,
+            black: model.black,
+            roster: model.roster,
+            difficulty: model.difficulty,
+            level: model.level,
+            games: model.games,
+            hints: model.hints,
+            forfeits: model.forfeits,
+            note: "setup kept - same seed, no moves yet",
+        })
+    } else if model.phase == "playing" {
+        level = if model.level > 1 { model.level - 1 } else { 1 }
+        ai_fill({
+            ..init(xorshift(xorshift(model.rng))),
+            red: model.red,
+            black: model.black,
+            roster: model.roster,
+            difficulty: difficulty_down(model.difficulty),
+            level: level,
+            games: if model.games < 99 { model.games + 1 } else { 99 },
+            forfeits: if model.forfeits < 99 { model.forfeits + 1 } else { 99 },
+            note: "forfeit: loss, -100 grade debt, level eases",
+        })
+    } else {
+        won = campaign_won(model)
+        escalate = won and grade_points(model) >= par(model)
+        level =
+            if escalate and model.level < 9 {
+                model.level + 1
+            } else if won {
+                model.level
+            } else if model.level > 1 {
+                model.level - 1
+            } else {
+                1
+            }
+        difficulty =
+            if escalate {
+                difficulty_up(model.difficulty)
+            } else if won {
+                model.difficulty
+            } else {
+                difficulty_down(model.difficulty)
+            }
+        note =
+            if escalate {
+                "win at par: level ${level.to_str()}, ${difficulty}. New seed."
+            } else if won {
+                "win below par: level ${level.to_str()} again. New seed."
+            } else {
+                "loss or draw: level eases to ${level.to_str()}. New seed."
+            }
+        ai_fill({
+            ..init(xorshift(xorshift(model.rng))),
+            red: model.red,
+            black: model.black,
+            roster: model.roster,
+            difficulty: difficulty,
+            level: level,
+            games: if model.games < 99 { model.games + 1 } else { 99 },
+            note: note,
+        })
+    }
 
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
@@ -412,7 +580,7 @@ update = |model, pid, ev|
                     }
 
                 Err(_) =>
-                    if string_field(event, "kind") == "SetBoard" {
+                    if pid == 0 and string_field(event, "kind") == "SetBoard" {
                         apply_set_board(model, event)
                     } else {
                         input(model, pid, ev)
@@ -424,72 +592,158 @@ update = |model, pid, ev|
 
 apply_set_board : Model, RocJson -> Model
 apply_set_board = |model, event| {
-    board = normalize_board(string_field(event, "board"), model.board)
-    turn_str = string_field(event, "turn")
-    turn =
-        if turn_str == "black" {
-            "black"
-        } else if turn_str == "red" {
-            "red"
-        } else if num_field(event, "turn", 0) == 1 {
-            "black"
-        } else {
-            "red"
+    board = normalize_board(string_field(event, "board"), "")
+    if !board_valid(board) {
+        model
+    } else {
+        turn_str = string_field(event, "turn")
+        turn =
+            if turn_str == "black" {
+                "black"
+            } else if turn_str == "red" {
+                "red"
+            } else if num_field(event, "turn", 0) == 1 {
+                "black"
+            } else {
+                "red"
+            }
+        {
+            ..model,
+            phase: "playing",
+            board: board,
+            turn: turn,
+            selected: 0,
+            chain: 0,
+            red_captures: 0,
+            black_captures: 0,
+            note: "",
         }
-    {
-        ..model,
-        phase: "playing",
-        board: board,
-        turn: turn,
-        selected: 0,
-        chain: 0,
-        red_captures: 0,
-        black_captures: 0,
-        note: "",
     }
 }
 
-## Participant input: supports algebraic moves (e.g. "a3b4", "d6c5", "b4d6"),
-## "reset", the difficulty commands "easy"/"medium"/"hard", "hint", and
-## raw terminal keystrokes decoded into cursor controls. The host
-## (participant 0) never plays. A participant without a seat takes the
-## first open one; with both seats held their inputs change nothing, and
-## so do move inputs from the side not to move. A seated player may set
-## the difficulty at any time (it governs whichever seat the AI plays,
-## including after a leave); `hint` only answers the side to move.
+## Participant input: supports coordinate moves (from-square then
+## landing-square), "reset"/"next", the difficulty commands
+## "easy"/"medium"/"hard" before the first ply, "hint", "enter",
+## and raw terminal keystrokes decoded into cursor controls. The
+## host (participant 0) never plays. A participant without a seat
+## takes the first open one on a recognized command; with both
+## seats held their inputs change nothing, and so do move inputs
+## from the side not to move. Junk and extra arguments are a loud
+## ERROR with no state change beyond the note (and no seat claimed);
+## a watcher, and junk from the side not to move, stay silent.
 ## The word commands are matched before keystroke decoding, so the
 ## WASD letters inside "hard"/"easy" never move the cursor.
+error_model : Model -> Model
+error_model = |model| { ..model, note: "ERROR: invalid command - no state change. See Buttons row." }
+
+clear_error : Model -> Model
+clear_error = |model| if Str.starts_with(model.note, "ERROR") { { ..model, note: "" } } else { model }
+
+## A raw keystroke stream: cursor letters, space, Enter, hint and
+## restart letters, and arrow-key escape sequences. Anything else
+## typed as text must be an exact word or coordinate command, so
+## junk and extra arguments cannot smuggle keystrokes in.
+is_key_stream : Str -> Bool
+is_key_stream = |ev| {
+    bytes = Str.to_utf8(ev)
+    !List.is_empty(bytes) and List.all(bytes, |byte|
+        byte == 32 or byte == 9 or byte == 10 or byte == 13 or byte == 27 or byte == 91 or
+            byte == 119 or byte == 97 or byte == 115 or byte == 100 or
+            byte == 87 or byte == 65 or byte == 83 or byte == 68 or
+            byte == 104 or byte == 72 or byte == 114 or byte == 82)
+}
+
+is_recognized : Str, Str -> Bool
+is_recognized = |trimmed, ev|
+    difficulty_command(trimmed) != "" or trimmed == "hint" or trimmed == "HINT" or trimmed == "?" or
+        trimmed == "reset" or trimmed == "RESET" or trimmed == "next" or trimmed == "enter" or
+        (match parse_coord_move(trimmed) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }) or
+        is_key_stream(ev)
+
 input : Model, U64, Str -> Model
 input = |model, pid, ev|
     if pid == 0 {
         model
     } else {
-        seated = claim(model, pid)
-        side = side_of(seated, pid)
         trimmed = RocText.trim(ev)
-        level = difficulty_command(trimmed)
-        if side == "" {
-            model
-        } else if level != "" {
-            set_difficulty(seated, level)
-        } else if trimmed == "hint" or trimmed == "HINT" or trimmed == "?" {
-            if seated.phase == "playing" and side == seated.turn {
-                hint_model(seated)
+        existing_side = side_of(model, pid)
+        effective_side =
+            if existing_side != "" {
+                existing_side
+            } else if model.red.pid == 0 {
+                "red"
+            } else if model.black.pid == 0 {
+                "black"
             } else {
-                seated
+                ""
             }
-        } else if seated.phase == "playing" and side != seated.turn {
-            seated
+        if effective_side == "" {
+            model
+        } else if !is_recognized(trimmed, ev) {
+            if existing_side != "" and model.phase == "playing" and existing_side != model.turn {
+                model
+            } else {
+                error_model(model)
+            }
         } else {
-            if trimmed == "reset" or trimmed == "RESET" {
-                restart(seated)
+            seated = clear_error(claim(model, pid))
+            side = side_of(seated, pid)
+            level = difficulty_command(trimmed)
+            if level != "" {
+                if seated.phase == "playing" and seated.plies == 0 {
+                    set_difficulty(seated, level)
+                } else {
+                    error_model(seated)
+                }
+            } else if trimmed == "hint" or trimmed == "HINT" or trimmed == "?" {
+                if seated.phase == "playing" and side == seated.turn {
+                    hint_model(seated)
+                } else if seated.phase == "playing" {
+                    seated
+                } else {
+                    error_model(seated)
+                }
+            } else if trimmed == "next" {
+                if seated.phase == "playing" {
+                    error_model(seated)
+                } else {
+                    restart(seated)
+                }
+            } else if trimmed == "reset" or trimmed == "RESET" {
+                if seated.phase == "playing" and side != seated.turn {
+                    seated
+                } else {
+                    restart(seated)
+                }
+            } else if trimmed == "enter" {
+                if seated.phase == "playing" and side == seated.turn {
+                    if enter_effective(seated) {
+                        confirm(seated)
+                    } else {
+                        error_model(seated)
+                    }
+                } else if seated.phase == "playing" {
+                    seated
+                } else {
+                    error_model(seated)
+                }
+            } else if seated.phase == "playing" and side != seated.turn {
+                seated
             } else {
                 match parse_coord_move(trimmed) {
                     Ok(coord) =>
                         if seated.phase == "playing" {
-                            apply_coord_move(seated, side, coord.from, coord.to)
+                            moved = apply_coord_move(seated, side, coord.from, coord.to)
+                            if moved == seated {
+                                error_model(seated)
+                            } else {
+                                moved
+                            }
                         } else {
-                            seated
+                            error_model(seated)
                         }
 
                     Err(_) =>
@@ -538,12 +792,14 @@ hint_model : Model -> Model
 hint_model = |model|
     if model.phase != "playing" {
         model
+    } else if model.hints >= 3 {
+        { ..model, note: "ERROR: hint limit (3) reached - no state change." }
     } else {
         options = if model.chain == 1 { current_options(model) } else { legal_moves(model.board, model.turn) }
         if List.is_empty(options) {
             { ..model, note: "hint: no legal moves" }
         } else {
-            { ..model, note: hint_text(best_move(model.board, model.turn, model.difficulty, options)) }
+            { ..model, hints: model.hints + 1, note: hint_text(best_move(model.board, model.turn, model.difficulty, options)) }
         }
     }
 
@@ -807,6 +1063,53 @@ current_options = |model|
         List.keep_if(legal_moves(model.board, model.turn), |move| move.from == model.sel)
     }
 
+## Whether `enter` would do something right now: select a movable
+## piece, deselect, or confirm a landing. The Buttons row lists
+## `enter` only then, and typing it otherwise is an ERROR.
+enter_effective : Model -> Bool
+enter_effective = |model|
+    if model.phase != "playing" {
+        Bool.False
+    } else if model.selected == 0 {
+        List.any(legal_moves(model.board, model.turn), |move| move.from == model.cursor)
+    } else if model.cursor == model.sel and model.chain == 0 {
+        Bool.True
+    } else {
+        List.any(current_options(model), |move| first_landing(move) == model.cursor)
+    }
+
+## Verbatim state-aware buttons: exactly the text commands valid
+## right now for the side to move (cursor letters that would move,
+## enter while effective, hint while hints remain, difficulty
+## before the first ply, reset; next/reset once finished). Every
+## label typed exactly as shown is accepted; coordinate moves may
+## also be typed directly.
+buttons : Model -> List(Str)
+buttons = |model|
+    if model.phase != "playing" {
+        ["next", "reset"]
+    } else {
+        row = model.cursor / 8
+        col = model.cursor % 8
+        btn_up = if row > 0 { ["w"] } else { [] }
+        btn_left = if col > 0 { ["a"] } else { [] }
+        btn_down = if row < 7 { ["s"] } else { [] }
+        btn_right = if col < 7 { ["d"] } else { [] }
+        enter_cmd = if enter_effective(model) { ["enter"] } else { [] }
+        hint_cmd = if model.hints < 3 { ["hint"] } else { [] }
+        difficulty_cmds = if model.plies == 0 { ["easy", "medium", "hard"] } else { [] }
+        List.concat(
+            btn_up,
+            List.concat(
+                btn_left,
+                List.concat(
+                    btn_down,
+                    List.concat(btn_right, List.concat(enter_cmd, List.concat(hint_cmd, List.concat(difficulty_cmds, ["reset"])))),
+                ),
+            ),
+        )
+    }
+
 is_side : U8, Str -> Bool
 is_side = |cell, side| if side == "red" { is_red(cell) } else { is_black(cell) }
 
@@ -835,12 +1138,26 @@ add_captures = |model, side, count|
 ## now to move is pieceless or stuck, the mover wins. If that side has
 ## no player, the AI replies at once. `phase` is red's result: "won"
 ## when red wins, "lost" when black does.
+## At 200 plies an undecided game is adjudicated on score, so
+## shuffling kings cannot stall a game (or a grade) forever.
+adjudicated_phase : Model -> Str
+adjudicated_phase = |model|
+    if score_for(model, "red") > score_for(model, "black") {
+        "won"
+    } else if score_for(model, "black") > score_for(model, "red") {
+        "lost"
+    } else {
+        "draw"
+    }
+
 complete_turn : Model -> Model
 complete_turn = |model| {
     mover = model.turn
     passed = { ..model, turn: other_side(mover), note: "" }
     if side_beaten(passed.board, passed.turn) {
         { ..passed, phase: win_phase(mover) }
+    } else if passed.plies >= 200 {
+        { ..passed, phase: adjudicated_phase(passed) }
     } else if seat_of(passed, passed.turn).pid == 0 {
         ai_turn(passed)
     } else {
@@ -858,6 +1175,8 @@ complete_turn_coord = |model| if !List.is_empty(model.roster) {
     passed = { ..model, turn: other_side(mover), note: "" }
     if side_beaten(passed.board, passed.turn) {
         { ..passed, phase: win_phase(mover) }
+    } else if passed.plies >= 200 {
+        { ..passed, phase: adjudicated_phase(passed) }
     } else {
         passed
     }
@@ -889,6 +1208,8 @@ ai_turn = |model| {
         settled = add_captures({ ..model, board: board_after, rng: choice.rng, plies: model.plies + 1, turn: other_side(side), selected: 0, chain: 0 }, side, List.len(choice.move.captured))
         if side_beaten(board_after, settled.turn) {
             { ..settled, phase: win_phase(side) }
+        } else if settled.plies >= 200 {
+            { ..settled, phase: adjudicated_phase(settled) }
         } else {
             settled
         }
@@ -1132,10 +1453,10 @@ xorshift = |state| {
 # --- rendering ---------------------------------------------------------------
 
 frame_width : U64
-frame_width = 28
+frame_width = 64
 
 frame_height : U64
-frame_height = 13
+frame_height = 18
 
 plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
@@ -1151,30 +1472,46 @@ layout = |model, _width, _height| view(model)
 
 frame : Model -> Screen
 frame = |model| {
-    hud = "CHECKERS ${model.difficulty} R${score_for(model, "red").to_str()} B${score_for(model, "black").to_str()}"
+    side = campaign_side(model)
+    foe = other_side(side)
+    hud = "CHECKERS level ${model.level.to_str()} ${model.difficulty} R${score_for(model, "red").to_str()} B${score_for(model, "black").to_str()}"
+    goal = "GOAL: ${side} captures or blocks ${foe}; win at par ${par(model).to_str()} to level up"
+    danger = "DANGER: captures forced; hint -50 grade (max 3); reset forfeits"
+    score_line = "SCORE: red ${score_for(model, "red").to_str()} black ${score_for(model, "black").to_str()} points ${grade_points(model).to_str()} debt ${grade_debt(model).to_str()}"
+    grade_line =
+        if model.phase == "playing" {
+            "GRADE: ${grade(model)} provisional - par ${par(model).to_str()}, level ${model.level.to_str()}"
+        } else {
+            "GRADE: ${grade(model)} final - par ${par(model).to_str()}, level ${model.level.to_str()}"
+        }
     base = Screen.put_text(Screen.new(frame_width, frame_height), 0, 0, hud, plain)
-    header = Screen.put_text(base, 0, 1, "   a  b  c  d  e  f  g  h", plain)
+    goaled = Screen.put_text(base, 0, 1, goal, plain)
+    dangered = Screen.put_text(goaled, 0, 2, danger, plain)
+    scored = Screen.put_text(dangered, 0, 3, score_line, plain)
+    graded = Screen.put_text(scored, 0, 4, grade_line, plain)
+    header = Screen.put_text(graded, 0, 5, "   a  b  c  d  e  f  g  h", plain)
     ranked = List.fold([0, 1, 2, 3, 4, 5, 6, 7], header, |screen, row|
-        Screen.put_text(screen, 0, 2 + row, (8 - row).to_str(), plain))
+        Screen.put_text(screen, 0, 6 + row, (8 - row).to_str(), plain))
     cells = List.fold(
         List.map_with_index(Str.to_utf8(model.board), |cell, index| { cell: cell, index: index }),
         ranked,
         |screen, entry|
-            Screen.put_text(screen, 2 + (entry.index % 8) * 3, 2 + entry.index / 8, glyph_for(entry.cell, entry.index), style_for(entry.cell)),
+            Screen.put_text(screen, 2 + (entry.index % 8) * 3, 6 + entry.index / 8, glyph_for(entry.cell, entry.index), style_for(entry.cell)),
     )
     marked = if model.selected == 1 { mark(cells, model.sel, 46) } else { cells }
     cursored = mark(marked, model.cursor, 226)
-    status = Screen.put_text(cursored, 0, 10, status_text(model), plain)
-    hint = if model.note == "" { "arrows move, ENTER select" } else { model.note }
-    noted = Screen.put_text(status, 0, 11, hint, plain)
-    Screen.put_text(noted, 0, 12, "R:${short(seat_label(model.red))} B:${short(seat_label(model.black))} [hint][reset]", plain)
+    status = Screen.put_text(cursored, 0, 14, status_text(model), plain)
+    note_text = if model.note == "" { "arrows/WASD + ENTER, or type coordinates" } else { model.note }
+    noted = Screen.put_text(status, 0, 15, note_text, plain)
+    seated = Screen.put_text(noted, 0, 16, "R:${short(seat_label(model.red))} B:${short(seat_label(model.black))}", plain)
+    Screen.put_text(seated, 0, 17, "Buttons: ${Str.join_with(buttons(model), " ")}", plain)
 }
 
 ## Who plays a side: the seated player's name, or the AI.
 seat_label : Seat -> Str
 seat_label = |seat| if seat.pid == 0 { "AI" } else { seat.name }
 
-## Seat names share the last row with the [hint][reset] buttons.
+## Seat names are shortened to fit their row.
 short : Str -> Str
 short = |text| Screen.fit(text, 4).text
 
@@ -1213,14 +1550,16 @@ mark = |screen, index, color| {
     style = { fg: color, bg: 0, bold: Bool.True }
     row = index / 8
     col = index % 8
-    Screen.put_text(Screen.put_text(screen, 2 + col * 3, 2 + row, "[", style), 4 + col * 3, 2 + row, "]", style)
+    Screen.put_text(Screen.put_text(screen, 2 + col * 3, 6 + row, "[", style), 4 + col * 3, 6 + row, "]", style)
 }
 
 status_text : Model -> Str
 status_text = |model| {
     versus = model.red.pid != 0 and model.black.pid != 0
     black_solo = model.black.pid != 0 and model.red.pid == 0
-    if model.phase == "won" {
+    if model.phase == "draw" {
+        "DRAW! ENTER = new game"
+    } else if model.phase == "won" {
         if versus { "RED WINS! ENTER = new game" } else if black_solo { "AI WINS - ENTER to retry" } else { "YOU WIN! ENTER = new game" }
     } else if model.phase == "lost" {
         if versus { "BLACK WINS! ENTER = new game" } else if black_solo { "YOU WIN! ENTER = new game" } else { "AI WINS - ENTER to retry" }
@@ -1243,6 +1582,8 @@ result_outcome = |model|
         "red_wins"
     } else if model.phase == "lost" {
         "black_wins"
+    } else if model.phase == "draw" {
+        "draw"
     } else {
         "in_progress"
     }
@@ -1253,6 +1594,8 @@ result_summary = |model|
         "Red wins checkers in ${model.plies.to_str()} plies"
     } else if model.phase == "lost" {
         "Black wins checkers in ${model.plies.to_str()} plies"
+    } else if model.phase == "draw" {
+        "Checkers drawn at ${model.plies.to_str()} plies"
     } else {
         "Checkers in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
     }
@@ -1286,6 +1629,14 @@ records = |model| encode_or_crash(
         { key: "plies", value: RocJson.Number(model.plies.to_str()) },
         { key: "turn", value: RocJson.String(model.turn) },
         { key: "board", value: RocJson.String(model.board) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "par", value: RocJson.Number(par(model).to_str()) },
+        { key: "grade", value: RocJson.String(if model.phase == "playing" { "none" } else { grade(model) }) },
+        { key: "grade_points", value: RocJson.Number(grade_points(model).to_str()) },
+        { key: "debt", value: RocJson.Number(grade_debt(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "forfeits", value: RocJson.Number(model.forfeits.to_str()) },
+        { key: "games", value: RocJson.Number(model.games.to_str()) },
         { key: "red_player", value: RocJson.String(seat_label(model.red)) },
         { key: "black_player", value: RocJson.String(seat_label(model.black)) },
         {
@@ -1311,10 +1662,17 @@ wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
 ## per-field defaults, so a checkpoint the game cannot parse restarts
 ## the opening position rather than trapping. Difficulty and capture
 ## counts round-trip; a snapshot written before they existed restores
-## at easy with no captures credited.
+## at easy with no captures credited. Campaign fields are appended
+## only when non-default, so a default-campaign snapshot is
+## byte-identical to the legacy form and legacy snapshots restore
+## exactly as before. `restore` bounds forged fields to reachable
+## values (campaign consistency, capture counts against the pieces
+## actually missing, a board the rules could produce, a phase the
+## board supports) and rejects the whole snapshot to a fresh game
+## when they are exceeded.
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    base = [
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "board", value: RocJson.String(model.board) },
         { key: "cursor", value: RocJson.Number(model.cursor.to_str()) },
@@ -1331,8 +1689,31 @@ snapshot = |model| encode_or_crash(
         { key: "red_name", value: RocJson.String(model.red.name) },
         { key: "black_pid", value: RocJson.Number(model.black.pid.to_str()) },
         { key: "black_name", value: RocJson.String(model.black.name) },
-    ]),
-)
+    ]
+    campaign =
+        if model.level == 1 and model.games == 0 and model.hints == 0 and model.forfeits == 0 {
+            []
+        } else {
+            [
+                { key: "level", value: RocJson.Number(model.level.to_str()) },
+                { key: "games", value: RocJson.Number(model.games.to_str()) },
+                { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+                { key: "forfeits", value: RocJson.Number(model.forfeits.to_str()) },
+            ]
+        }
+    encode_or_crash(RocJson.Object(List.concat(base, campaign)))
+}
+
+## A board the rules could produce: at most twelve pieces a side
+## and no man sitting on its king row (it would have been crowned
+## on arrival).
+board_valid : Str -> Bool
+board_valid = |board| {
+    cells = List.map_with_index(Str.to_utf8(board), |cell, index| { cell: cell, index: index })
+    placed = List.all(cells, |entry|
+        !(entry.cell == 111 and entry.index / 8 == 0) and !(entry.cell == 120 and entry.index / 8 == 7))
+    List.len(cells) == 64 and placed and count_side(board, "red") <= 12 and count_side(board, "black") <= 12
+}
 
 restore : Str -> Model
 restore = |text|
@@ -1340,24 +1721,62 @@ restore = |text|
         Err(_) => init(0)
         Ok(event) => {
             fresh = init(0)
-            phase = string_field(event, "phase")
-            {
-                phase: if phase == "won" or phase == "lost" { phase } else { "playing" },
-                board: board_field(event),
-                cursor: clamp(num_field(event, "cursor", fresh.cursor), 0, 63),
-                selected: if num_field(event, "selected", fresh.selected) == 1 { 1 } else { 0 },
-                sel: clamp(num_field(event, "sel", fresh.sel), 0, 63),
-                chain: if num_field(event, "chain", fresh.chain) == 1 { 1 } else { 0 },
-                rng: num_field(event, "rng", fresh.rng),
-                plies: num_field(event, "plies", fresh.plies),
-                red_captures: num_field(event, "red_captures", fresh.red_captures),
-                black_captures: num_field(event, "black_captures", fresh.black_captures),
-                turn: if string_field(event, "turn") == "black" { "black" } else { "red" },
-                difficulty: normalize_difficulty(string_field(event, "difficulty")),
-                red: restored_seat(event, "red_pid", "red_name"),
-                black: restored_seat(event, "black_pid", "black_name"),
-                roster: [],
-                note: "",
+            phase_field = string_field(event, "phase")
+            phase = if phase_field == "won" or phase_field == "lost" or phase_field == "draw" { phase_field } else { "playing" }
+            board = board_field(event)
+            turn = if string_field(event, "turn") == "black" { "black" } else { "red" }
+            chain = if num_field(event, "chain", fresh.chain) == 1 { 1 } else { 0 }
+            red_captures = num_field(event, "red_captures", fresh.red_captures)
+            black_captures = num_field(event, "black_captures", fresh.black_captures)
+            plies_raw = num_field(event, "plies", fresh.plies)
+            plies = if phase == "playing" { clamp(plies_raw, 0, 199) } else { clamp(plies_raw, 0, 200) }
+            level = num_field(event, "level", 1)
+            games = num_field(event, "games", 0)
+            hints = num_field(event, "hints", 0)
+            forfeits = num_field(event, "forfeits", 0)
+            campaign_ok = level >= 1 and level <= 9 and games <= 99 and hints <= 3 and forfeits <= games and level <= games + 1
+            captures_ok = red_captures + count_side(board, "black") <= 12 and black_captures + count_side(board, "red") <= 12
+            red_score = material(board, "red") + red_captures * 100
+            black_score = material(board, "black") + black_captures * 100
+            phase_ok =
+                if phase == "won" {
+                    side_beaten(board, "black") or (plies >= 200 and red_score > black_score)
+                } else if phase == "lost" {
+                    side_beaten(board, "red") or (plies >= 200 and black_score > red_score)
+                } else if phase == "draw" {
+                    plies >= 200 and red_score == black_score
+                } else {
+                    count_side(board, "red") > 0 and count_side(board, "black") > 0 and
+                        (chain == 1 or !List.is_empty(legal_moves(board, turn)))
+                }
+            red_seat = restored_seat(event, "red_pid", "red_name")
+            black_seat = restored_seat(event, "black_pid", "black_name")
+            rng_raw = num_field(event, "rng", fresh.rng)
+            if !campaign_ok or !board_valid(board) or !captures_ok or !phase_ok {
+                init(0)
+            } else {
+                {
+                    phase: phase,
+                    board: board,
+                    cursor: clamp(num_field(event, "cursor", fresh.cursor), 0, 63),
+                    selected: if num_field(event, "selected", fresh.selected) == 1 { 1 } else { 0 },
+                    sel: clamp(num_field(event, "sel", fresh.sel), 0, 63),
+                    chain: chain,
+                    rng: if rng_raw == 0 { fresh.rng } else { rng_raw },
+                    plies: plies,
+                    red_captures: red_captures,
+                    black_captures: black_captures,
+                    turn: turn,
+                    difficulty: normalize_difficulty(string_field(event, "difficulty")),
+                    red: red_seat,
+                    black: if black_seat.pid != 0 and black_seat.pid == red_seat.pid { open_seat } else { black_seat },
+                    roster: [],
+                    note: "",
+                    level: level,
+                    games: games,
+                    hints: hints,
+                    forfeits: forfeits,
+                }
             }
         }
     }
@@ -1793,3 +2212,110 @@ expect ai_captured.black_captures == 1 and score_for(ai_captured, "black") == 20
 # Records carry the difficulty and the live score.
 expect Str.contains(records(hard_game), "\"difficulty\":\"hard\"")
 expect Str.contains(records(coord_cap), "\"red_score\":1300") and Str.contains(records(coord_cap), "\"black_captures\":0")
+
+# --- arcade campaign (lane ZU) ---------------------------------------------------
+#
+# Buttons are verbatim and state-aware: cursor letters that would
+# move, enter while effective, hint while hints remain, difficulty
+# before the first ply, reset; next/reset once finished.
+expect buttons(init(0)) == ["w", "s", "d", "enter", "hint", "easy", "medium", "hard", "reset"]
+expect buttons(solo) == ["w", "a", "s", "d", "enter", "hint", "reset"]
+expect Str.contains(view(init(0)), "Buttons: w s d enter hint easy medium hard reset")
+expect Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:")
+expect Str.contains(view(init(0)), "SCORE: red 1200 black 1200") and Str.contains(view(init(0)), "GRADE: D provisional")
+expect update(red_seated, 7, "enter").selected == 1
+expect Str.starts_with(update({ ..red_seated, cursor: 0 }, 7, "enter").note, "ERROR")
+
+# Junk, extra arguments and invalid commands are loud ERRORs with
+# zero state change beyond the note; watchers stay silent and junk
+# claims no seat.
+expect {
+    junk = update(red_seated, 7, "hint now")
+    junk.board == red_seated.board and junk.plies == 0 and junk.hints == 0 and Str.starts_with(junk.note, "ERROR") and
+        Str.starts_with(update(red_seated, 7, "undo").note, "ERROR") and
+        Str.starts_with(update(red_seated, 7, "a3b4 extra").note, "ERROR") and
+        Str.starts_with(update(red_seated, 7, "next").note, "ERROR") and
+        update(both_seated, 11, "junk") == both_seated and
+        update(init(0), 7, "junk").red.pid == 0 and Str.starts_with(update(init(0), 7, "junk").note, "ERROR")
+}
+expect {
+    illegal = update(red_seated, 7, "a3a4")
+    illegal.plies == 0 and illegal.board == start_board and Str.starts_with(illegal.note, "ERROR")
+}
+
+# Difficulty locks after the first ply, so it cannot be lowered to
+# steal a win or raised to lower par at the end.
+expect {
+    locked = update(solo, 7, "hard")
+    locked.difficulty == "easy" and locked.board == solo.board and Str.starts_with(locked.note, "ERROR")
+}
+
+# Hint is capped at three and each hint is grade debt.
+expect {
+    hinted3 = update(update(update(red_seated, 7, "hint"), 7, "hint"), 7, "hint")
+    hinted4 = update(hinted3, 7, "hint")
+    hinted3.hints == 3 and grade_debt(hinted3) == 150 and grade(hinted3) == "E" and
+        hinted4.hints == 3 and hinted4.board == hinted3.board and Str.starts_with(hinted4.note, "ERROR") and
+        buttons(hinted3) == ["w", "s", "d", "enter", "easy", "medium", "hard", "reset"]
+}
+
+# Reset before any ply keeps the seed; mid-game reset forfeits with
+# debt carried into the next game, which round-trips its snapshot.
+expect update(hard_game, 7, "reset").rng == hard_game.rng and update(hard_game, 7, "reset").forfeits == 0
+expect {
+    forfeited = update(solo, 7, "reset")
+    forfeited.forfeits == 1 and forfeited.games == 1 and forfeited.plies == 0 and forfeited.board == start_board and
+        Str.contains(forfeited.note, "forfeit") and grade_debt(forfeited) == 100 and forfeited.rng != solo.rng and
+        restore(snapshot(forfeited)) == { ..forfeited, roster: [], note: "" }
+}
+
+# Win played to completion by coordinate command: the last capture
+# wins at par, grades C, and next escalates level and difficulty on
+# a fresh seed.
+expect {
+    endgame = { ..init(1), board: forced_board, red: { pid: 7, name: "ann" } }
+    won = update(endgame, 7, "d5f7")
+    nxt = update(won, 7, "next")
+    won.phase == "won" and grade(won) == "C" and buttons(won) == ["next", "reset"] and
+        Str.contains(view(won), "GRADE: C final") and nxt.phase == "playing" and nxt.level == 2 and
+        nxt.difficulty == "medium" and nxt.games == 1 and nxt.board == start_board and nxt.rng != won.rng and
+        restore(snapshot(nxt)) == { ..nxt, roster: [], note: "" }
+}
+
+# Loss played to completion: black captures the last red piece,
+# grades E, and next eases level and difficulty.
+expect {
+    endgame = { ..init(1), board: ai_board, turn: "black", level: 3, games: 2, difficulty: "hard", red: { pid: 7, name: "ann" }, black: { pid: 9, name: "bo" } }
+    lost = update(endgame, 9, "e6g4")
+    nxt = update(lost, 7, "next")
+    lost.phase == "lost" and grade(lost) == "E" and buttons(lost) == ["next", "reset"] and
+        nxt.level == 2 and nxt.difficulty == "medium" and nxt.games == 3 and nxt.board == start_board
+}
+
+# At 200 plies an undecided game is adjudicated: equal scores draw,
+# and next eases (level 1 and easy are already the floor).
+expect {
+    capped = update({ ..both_seated, plies: 199 }, 7, "a3b4")
+    nxt = update(capped, 7, "next")
+    capped.phase == "draw" and capped.plies == 200 and buttons(capped) == ["next", "reset"] and
+        Str.contains(records(capped), "\"outcome\":\"draw\"") and nxt.games == 1 and nxt.level == 1 and nxt.difficulty == "easy"
+}
+
+# SetBoard is host-only: a participant cannot forge a winning board,
+# the host still can set one up.
+expect {
+    forged = update(red_seated, 7, "{\"kind\":\"SetBoard\",\"board\":\"${forced_board}\"}")
+    host_set = update(init(0), 0, "{\"kind\":\"SetBoard\",\"board\":\"${forced_board}\"}")
+    forged.board == start_board and Str.starts_with(forged.note, "ERROR") and host_set.board == forced_board
+}
+
+# Legacy snapshots: a default-campaign snapshot is byte-identical to
+# the old form, and forged campaign/capture/phase fields beyond
+# reachable bounds are rejected to a fresh game.
+expect snapshot(init(0)) == "{\"phase\":\"playing\",\"board\":\"${start_board}\",\"cursor\":40,\"selected\":0,\"sel\":0,\"chain\":0,\"rng\":2685821657736338717,\"plies\":0,\"red_captures\":0,\"black_captures\":0,\"turn\":\"red\",\"difficulty\":\"easy\",\"red_pid\":0,\"red_name\":\"\",\"black_pid\":0,\"black_name\":\"\"}"
+expect restore("{\"board\":\"${start_board}\",\"level\":9,\"games\":0}") == init(0)
+expect restore("{\"board\":\"${start_board}\",\"hints\":99}") == init(0)
+expect restore("{\"board\":\"${start_board}\",\"red_captures\":99}") == init(0)
+expect restore("{\"board\":\"${start_board}\",\"phase\":\"won\"}") == init(0)
+expect restore("{\"board\":\"${start_board}\",\"red_pid\":7,\"black_pid\":7}").black == open_seat
+expect Str.contains(records(init(0)), "\"level\":1") and Str.contains(records(init(0)), "\"par\":1200") and Str.contains(records(init(0)), "\"grade\":\"none\"")

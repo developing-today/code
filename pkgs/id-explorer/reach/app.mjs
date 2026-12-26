@@ -5,8 +5,9 @@ import {mountRescue} from "./rescue.mjs";
 import {WebWasmApp} from "../runtime.mjs";
 import {Water,meeting} from "./world.mjs";
 import {validTicket} from "./mesh.mjs";
-import {paint,hulls,worldAt} from "./sea.mjs";
+import {paint,hulls,worldAt,chartTarget} from "./sea.mjs";
 import {delta,wrap,cell,sector,label,validMask} from "./protocol.mjs";
+import {createVirtualStick,getPadStyle,setPadStyle} from "../player/virtual-stick.mjs";
 
 const $=id=>document.getElementById(id);
 const text=(id,value)=>{ if($(id).textContent!==String(value)) $(id).textContent=String(value); };
@@ -16,7 +17,8 @@ const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 const guest=import.meta.reachGuest;
 const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const saveKey="id.reach.v1";
-let game,r,water,color=0,camera,destination,held,again,courseAt=0,ticket="",visited=false;
+let game,r,water,color=0,camera,destination,held,heldPointer=null,again,courseAt=0,ticket="",visited=false;
+let stickVec=null,stickDir=null,sailingStick=null,inStickEvent=false,sailingPadStyle=getPadStyle();
 let ledgers=new Map(),others=[],lastChart=-1000,lastFrame=-1000;
 const localLights=new Map();
 const tell=message=>text("message",message);
@@ -109,7 +111,12 @@ function finishSprint() {
 }
 function sailSprint(time) {
   const p=race.lane.state, before=p.mask;
-  const cmd=held?directionCode[held]:destination?steerTo(destination.x,destination.y):0;
+  let cmd=0;
+  if(held) cmd=directionCode[held];
+  else if(stickVec && (stickVec.x || stickVec.y)) {
+    const t=sprintTarget(p,Math.round(p.x+stickVec.x*8),Math.round(p.y+stickVec.y*8));
+    cmd=steerTo(t.x,t.y);
+  } else if(destination) cmd=steerTo(destination.x,destination.y);
   race.advance(time,cmd);
   camera=racePosition(p);
   if(destination && p.u===(destination.x&63)*256 && p.v===(destination.y&63)*256) destination=null;
@@ -119,14 +126,14 @@ function sailSprint(time) {
   const gained=p.mask&~before;
   if(gained) {
     const i=31-Math.clz32(gained);
-    water.move({x:p.x0+8+(i%4)*16,y:p.y0+8+(i>>2)*16,h:p.h,c:color});
+    water?.move({x:p.x0+8+(i%4)*16,y:p.y0+8+(i>>2)*16,h:p.h,c:color});
     lastChart=-1000;
   }
-  if(water.me?.x!==p.x || water.me?.y!==p.y || water.me.h!==p.h || water.me.c!==color) {
+  if(water && (water.me?.x!==p.x || water.me?.y!==p.y || water.me?.h!==p.h || water.me?.c!==color)) {
     water.move({x:p.x,y:p.y,h:p.h,c:color});
   }
   if(race.lane.finished()) { finishSprint();return; }
-  const crew=water.lights.get(r.z)??0;
+  const crew=water?.lights.get(r.z)??0;
   if(!aim || gained || race.crew!==crew) {
     aim=nextGate(p,crew);
     race.crew=crew;
@@ -184,14 +191,21 @@ function order(line) {
   read();
   persist();
 }
-function halt() {
+function clearHeld() {
   destination=null;
   clearInterval(again);
   if(held) document.querySelector('[data-key="'+held+'"]').classList.remove("active");
   held=null;
+  heldPointer=null;
+}
+function halt() {
+  clearHeld();
+  stickVec=null;
+  stickDir=null;
+  if(!inStickEvent) sailingStick?.reset();
 }
 function hold(key) {
-  halt();
+  clearHeld();
   held=key;
   document.querySelector('[data-key="'+key+'"]').classList.add("active");
   if(race) return;
@@ -215,7 +229,7 @@ function adjustCourse(time) {
 }
 
 function map(boats) {
-  const mask=water.lights.get(r.z)??0;
+  const mask=water?.lights.get(r.z)??0;
   text("lit",mask.toString(2).replaceAll("0","").length);
   text("nearby",boats.length);
   ctx.fillStyle="#132947";
@@ -257,6 +271,7 @@ function render(time) {
   const ease=reduced.matches ? 1 : 1-Math.exp(-(time-lastFrame)/46);
   lastFrame=time;
   if(!race) adjustCourse(time);
+  if(!water) return;
   if(time-lastChart>135) {
     lastChart=time;
     const seen=water.nearby();
@@ -338,7 +353,7 @@ function controls() {
   function direction(e) { return directions[e.key]??(/^[wasd]$/i.test(e.key)?e.key.toLowerCase():null); }
   addEventListener("keydown",e=>{
     if(e.key==="Escape") { halt(); $("crew").open=false; return; }
-    if(e.target.matches("input,textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if(e.target?.matches?.("input,textarea,select") || e.target?.isContentEditable || e.ctrlKey || e.metaKey || e.altKey) return;
     const key=direction(e);
     if(key) { e.preventDefault(); if(!e.repeat) hold(key); }
   });
@@ -347,20 +362,71 @@ function controls() {
     button.oncontextmenu=e=>e.preventDefault();
     button.onpointerdown=e=>{
       if(!e.isPrimary || e.button!==0) return;
-      button.setPointerCapture(e.pointerId);hold(button.dataset.key);
+      try { button.setPointerCapture?.(e.pointerId); } catch {}
+      hold(button.dataset.key);
+      heldPointer=e.pointerId;
     };
     button.onclick=e=>{ if(!e.detail) { halt(); if(race) {
       const p=race.lane.state, key=button.dataset.key;
       steer({x:p.x+(key==="d")-(key==="a"),y:p.y+(key==="s")-(key==="w")});
     } else order(button.dataset.key); } };
-    button.onpointerup=button.onpointercancel=button.onlostpointercapture=()=>{ if(held===button.dataset.key) halt(); };
+    button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>{
+      if(held===button.dataset.key && heldPointer!==null && e.pointerId===heldPointer) halt();
+    };
+  }
+  const helmControls=document.querySelector("#sailingHelmControls");
+  const padToggle=document.querySelector("#sailingPadToggle");
+  const syncSailingPad=()=>{
+    if(helmControls?.dataset) helmControls.dataset.padStyle=sailingPadStyle;
+    if(padToggle) {
+      padToggle.textContent=sailingPadStyle==="stick" ? "Pad: Stick" : "Pad: D-pad";
+      padToggle.setAttribute?.("aria-pressed",String(sailingPadStyle==="stick"));
+    }
+  };
+  syncSailingPad();
+  if(padToggle && typeof padToggle==="object") {
+    padToggle.onclick=()=>{
+      halt();
+      sailingPadStyle=setPadStyle(sailingPadStyle==="stick" ? "dpad" : "stick");
+      syncSailingPad();
+    };
+  }
+  const stickHost=document.querySelector("#sailingStick");
+  if(stickHost && typeof stickHost.addEventListener==="function") {
+    sailingStick=createVirtualStick({
+      container:stickHost,
+      mode:"8way",
+      labels:{n:"N",w:"W",s:"S",e:"E"},
+      className:"reach-stick",
+      active:()=>!document.hidden && Boolean(game),
+      onChange:st=>{
+        inStickEvent=true;
+        try {
+          if(race) {
+            if(st.magnitude>0) {
+              destination=null;
+              stickVec={x:st.x,y:st.y};
+            } else {
+              stickVec=null;
+            }
+            return;
+          }
+          stickVec=null;
+          const nextDir=st.magnitude>0
+            ? (Math.abs(st.x)>Math.abs(st.y) ? (st.x>0 ? "d" : "a") : (st.y>0 ? "s" : "w"))
+            : null;
+          if(nextDir===stickDir) return;
+          stickDir=nextDir;
+          if(nextDir) hold(nextDir);
+          else clearHeld();
+        } finally {
+          inStickEvent=false;
+        }
+      },
+    });
   }
   sea.onclick=e=>steer(worldAt(sea,camera,e.clientX,e.clientY));
-  chart.onclick=e=>{
-    const b=chart.getBoundingClientRect();
-    const cellAt=(n,len)=>Math.max(0,Math.min(63,Math.floor(n*64/len)));
-    steer({x:(r.x&~63)+cellAt(e.clientX-b.left,b.width),y:(r.y&~63)+cellAt(e.clientY-b.top,b.height)});
-  };
+  chart.onclick=e=>steer(chartTarget(chart.getBoundingClientRect(),e.clientX,e.clientY,r.x,r.y));
   const here=()=>location.hash.slice(1);
   const clearLink=()=>{ if(!guest) history.replaceState(null,"",location.pathname+location.search+"#free"); };
   if(guest) $("cloud").textContent="Cloudflare ↗";
@@ -405,9 +471,11 @@ function controls() {
     $("crew").open=true;
     text("status","Invitation ready. Choose Join to connect through Iroh.");
   } else if(meeting(here())) tell("Meeting link ready. Choose Cloudflare in Crew & ship to sail there.");
+  addEventListener("pointerup",e=>{ if(heldPointer!==null && e.pointerId===heldPointer) halt(); });
+  addEventListener("pointercancel",e=>{ if(heldPointer!==null && e.pointerId===heldPointer) halt(); });
   addEventListener("blur",halt);
   document.addEventListener("visibilitychange",()=>{ if(document.hidden) halt(); else race?.clock.reset(performance.now()); });
-  addEventListener("pagehide",()=>{ finishSprint();halt();persist();water.close(); });
+  addEventListener("pagehide",()=>{ finishSprint();halt();persist();water?.close(); });
   addEventListener("pageshow",e=>{ if(e.persisted) switchMode("offline"); });
 }
 const deepLink = new URLSearchParams(location.hash.slice(1));

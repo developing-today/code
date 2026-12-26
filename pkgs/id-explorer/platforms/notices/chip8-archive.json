@@ -1,0 +1,385 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "chip8",
+  "component": "chip8-archive-base-roms",
+  "spdx": "CC0-1.0",
+  "upstreamUrl": "https://github.com/JohnEarnest/chip8Archive",
+  "revision": "761e3ffc63f43e6a849e80714122feff2afca208",
+  "attribution": "JohnEarnest/chip8Archive contributors (CC0-1.0)",
+  "evidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) places all archive contents under CC0-1.0; programs.json blob ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08. All 40 shipped base CHIP-8 ROMs are verified by byte size, Git blob SHA-1, and SHA-256. chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose copied).",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseText": "Creative Commons Legal Code\n\nCC0 1.0 Universal\n\n    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE\n    LEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN\n    ATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS\n    INFORMATION ON AN \"AS-IS\" BASIS. CREATIVE COMMONS MAKES NO WARRANTIES\n    REGARDING THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS\n    PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES RESULTING FROM\n    THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED\n    HEREUNDER.\n\nStatement of Purpose\n\nThe laws of most jurisdictions throughout the world automatically confer\nexclusive Copyright and Related Rights (defined below) upon the creator\nand subsequent owner(s) (each and all, an \"owner\") of an original work of\nauthorship and/or a database (each, a \"Work\").\n\nCertain owners wish to permanently relinquish those rights to a Work for\nthe purpose of contributing to a commons of creative, cultural and\nscientific works (\"Commons\") that the public can reliably and without fear\nof later claims of infringement build upon, modify, incorporate in other\nworks, reuse and redistribute as freely as possible in any form whatsoever\nand for any purposes, including without limitation commercial purposes.\nThese owners may contribute to the Commons to promote the ideal of a free\nculture and the further production of creative, cultural and scientific\nworks, or to gain reputation or greater distribution for their Work in\npart through the use and efforts of others.\n\nFor these and/or other purposes and motivations, and without any\nexpectation of additional consideration or compensation, the person\nassociating CC0 with a Work (the \"Affirmer\"), to the extent that he or she\nis an owner of Copyright and Related Rights in the Work, voluntarily\nelects to apply CC0 to the Work and publicly distribute the Work under its\nterms, with knowledge of his or her Copyright and Related Rights in the\nWork and the meaning and intended legal effect of CC0 on those rights.\n\n1. Copyright and Related Rights. A Work made available under CC0 may be\nprotected by copyright and related or neighboring rights (\"Copyright and\nRelated Rights\"). Copyright and Related Rights include, but are not\nlimited to, the following:\n\n  i. the right to reproduce, adapt, distribute, perform, display,\n     communicate, and translate a Work;\n ii. moral rights retained by the original author(s) and/or performer(s);\niii. publicity and privacy rights pertaining to a person's image or\n     likeness depicted in a Work;\n iv. rights protecting against unfair competition in regards to a Work,\n     subject to the limitations in paragraph 4(a), below;\n  v. rights protecting the extraction, dissemination, use and reuse of data\n     in a Work;\n vi. database rights (such as those arising under Directive 96/9/EC of the\n     European Parliament and of the Council of 11 March 1996 on the legal\n     protection of databases, and under any national implementation\n     thereof, including any amended or successor version of such\n     directive); and\nvii. other similar, equivalent or corresponding rights throughout the\n     world based on applicable law or treaty, and any national\n     implementations thereof.\n\n2. Waiver. To the greatest extent permitted by, but not in contravention\nof, applicable law, Affirmer hereby overtly, fully, permanently,\nirrevocably and unconditionally waives, abandons, and surrenders all of\nAffirmer's Copyright and Related Rights and associated claims and causes\nof action, whether now known or unknown (including existing as well as\nfuture claims and causes of action), in the Work (i) in all territories\nworldwide, (ii) for the maximum duration provided by applicable law or\ntreaty (including future time extensions), (iii) in any current or future\nmedium and for any number of copies, and (iv) for any purpose whatsoever,\nincluding without limitation commercial, advertising or promotional\npurposes (the \"Waiver\"). Affirmer makes the Waiver for the benefit of each\nmember of the public at large and to the detriment of Affirmer's heirs and\nsuccessors, fully intending that such Waiver shall not be subject to\nrevocation, rescission, cancellation, termination, or any other legal or\nequitable action to disrupt the quiet enjoyment of the Work by the public\nas contemplated by Affirmer's express Statement of Purpose.\n\n3. Public License Fallback. Should any part of the Waiver for any reason\nbe judged legally invalid or ineffective under applicable law, then the\nWaiver shall be preserved to the maximum extent permitted taking into\naccount Affirmer's express Statement of Purpose. In addition, to the\nextent the Waiver is so judged Affirmer hereby grants to each affected\nperson a royalty-free, non transferable, non sublicensable, non exclusive,\nirrevocable and unconditional license to exercise Affirmer's Copyright and\nRelated Rights in the Work (i) in all territories worldwide, (ii) for the\nmaximum duration provided by applicable law or treaty (including future\ntime extensions), (iii) in any current or future medium and for any number\nof copies, and (iv) for any purpose whatsoever, including without\nlimitation commercial, advertising or promotional purposes (the\n\"License\"). The License shall be deemed effective as of the date CC0 was\napplied by Affirmer to the Work. Should any part of the License for any\nreason be judged legally invalid or ineffective under applicable law, such\npartial invalidity or ineffectiveness shall not invalidate the remainder\nof the License, and in such case Affirmer hereby affirms that he or she\nwill not (i) exercise any of his or her remaining Copyright and Related\nRights in the Work or (ii) assert any associated claims and causes of\naction with respect to the Work, in either case contrary to Affirmer's\nexpress Statement of Purpose.\n\n4. Limitations and Disclaimers.\n\n a. No trademark or patent rights held by Affirmer are waived, abandoned,\n    surrendered, licensed or otherwise affected by this document.\n b. Affirmer offers the Work as-is and makes no representations or\n    warranties of any kind concerning the Work, express, implied,\n    statutory or otherwise, including without limitation warranties of\n    title, merchantability, fitness for a particular purpose, non\n    infringement, or the absence of latent or other defects, accuracy, or\n    the present or absence of errors, whether or not discoverable, all to\n    the greatest extent permissible under applicable law.\n c. Affirmer disclaims responsibility for clearing rights of other persons\n    that may apply to the Work or any use thereof, including without\n    limitation any person's Copyright and Related Rights in the Work.\n    Further, Affirmer disclaims responsibility for obtaining any necessary\n    consents, permissions or other rights required for any use of the\n    Work.\n d. Affirmer understands and acknowledges that Creative Commons is not a\n    party to this document and has no duty or obligation with respect to\n    this CC0 or use of the Work.",
+  "id": "chip8-archive",
+  "title": "CHIP-8 Community Archive (Base CHIP-8 Subset)",
+  "archiveUrl": "https://github.com/JohnEarnest/chip8Archive",
+  "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+  "programsJsonBlobSha1": "ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08",
+  "archiveReadmeBlobSha1": "ed1ce971edce36812ea8f347471067df310d32be",
+  "noNC": true,
+  "noGPL": true,
+  "chip8DatabaseNote": "chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose descriptions copied).",
+  "totalCartridges": 40,
+  "cartridges": [
+    {
+      "cartridgeId": "chip8/1dcell",
+      "title": "1D Cellular Automata",
+      "creator": "SharpenedSpoon",
+      "spdx": "CC0-1.0",
+      "sha256": "b06031615d80d3ade882a1fa89a8d603a911d2ff17ab22097708c26caa3f56ad",
+      "sizeBytes": 150,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/1dcell.ch8"
+    },
+    {
+      "cartridgeId": "chip8/8ceattourny-d1",
+      "title": "8CE Attourny - Disc 1",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "72a854014078ca96fc719c213e0a801ad3dc1fc8eea5084683652e57fa8fb9c4",
+      "sizeBytes": 2480,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d1.ch8"
+    },
+    {
+      "cartridgeId": "chip8/8ceattourny-d2",
+      "title": "8CE Attourny - Disc 2",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "9956030d69df6a6b923f990b518d325e12f8143fbafd4cc23c04913a1c027db3",
+      "sizeBytes": 2591,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d2.ch8"
+    },
+    {
+      "cartridgeId": "chip8/8ceattourny-d3",
+      "title": "8CE Attourny - Disc 3",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "3172d439a78796cf699b581296314ffd64cc01c176ea105e9fb07f16f1df2aff",
+      "sizeBytes": 2285,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d3.ch8"
+    },
+    {
+      "cartridgeId": "chip8/badkaijuju",
+      "title": "Bad Kaiju Ju",
+      "creator": "MattBooth",
+      "spdx": "CC0-1.0",
+      "sha256": "8ca9074c554d48ebf61242132a58f88c5f7508a1330b5ea16bbb4234a83cbd80",
+      "sizeBytes": 346,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/BadKaiJuJu.ch8"
+    },
+    {
+      "cartridgeId": "chip8/caveexplorer",
+      "title": "Cave Explorer",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "45e7470121c0700d105e6149b53fecdeb467aebe19a9f39deb74f7b32adadf12",
+      "sizeBytes": 3299,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/caveexplorer.ch8"
+    },
+    {
+      "cartridgeId": "chip8/chipquarium",
+      "title": "Chipquarium",
+      "creator": "mattmik",
+      "spdx": "CC0-1.0",
+      "sha256": "233e35651ce2815de3b46e9079ae04d61f648bedf71954946efb624892d812d6",
+      "sizeBytes": 1748,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipquarium.ch8"
+    },
+    {
+      "cartridgeId": "chip8/chipwar",
+      "title": "ChipWar",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "a1eef7d9d4fd18df301a2b70e2ff8082d133796bb30c090797ed03107c5a5784",
+      "sizeBytes": 1777,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipwar.ch8"
+    },
+    {
+      "cartridgeId": "chip8/danm8ku",
+      "title": "Danm8ku",
+      "creator": "buffi",
+      "spdx": "CC0-1.0",
+      "sha256": "def42689eb25e332302827320c4491d30df4a24b437ec2bc31c0dfddaa0be0ad",
+      "sizeBytes": 1319,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/danm8ku.ch8"
+    },
+    {
+      "cartridgeId": "chip8/dinorun",
+      "title": "Dino Run",
+      "creator": "Andrezinrc",
+      "spdx": "CC0-1.0",
+      "sha256": "7663be25d36d057c278ea29f614ccf4a931f82cb57ab7cde0d2ac953932e6c9b",
+      "sizeBytes": 520,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dinorun.ch8"
+    },
+    {
+      "cartridgeId": "chip8/down8",
+      "title": "down8",
+      "creator": "tinaun",
+      "spdx": "CC0-1.0",
+      "sha256": "6dd03fda825d52ed42c4e7699cad721658eb1d3fc6ab82b8c7cd6963c6fec566",
+      "sizeBytes": 1610,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/down8.ch8"
+    },
+    {
+      "cartridgeId": "chip8/flightrunner",
+      "title": "Flight Runner",
+      "creator": "TodPunk",
+      "spdx": "CC0-1.0",
+      "sha256": "982b4799ec822369ea26f0884669fd23caeec805d10e5e9caff434e0851b2e5e",
+      "sizeBytes": 295,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flightrunner.ch8"
+    },
+    {
+      "cartridgeId": "chip8/fuse",
+      "title": "Fuse",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "15741b8a4bf581ce4e3bfc2d7fc8a79080a20b68c1d06c24f28f8a0072a327c6",
+      "sizeBytes": 424,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/fuse.ch8"
+    },
+    {
+      "cartridgeId": "chip8/ghostescape",
+      "title": "Ghost Escape",
+      "creator": "TomRintjema",
+      "spdx": "CC0-1.0",
+      "sha256": "3d214461666880fd60adb7b1563f769de714e891eed0b54b83794fcb7e30e47c",
+      "sizeBytes": 135,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ghostEscape.ch8"
+    },
+    {
+      "cartridgeId": "chip8/glitchghost",
+      "title": "Glitch Ghost",
+      "creator": "JackieKircher",
+      "spdx": "CC0-1.0",
+      "sha256": "2ca92a710e20eff20fe806364afcb9b137bf4787ebfae15df89211148fc45ff0",
+      "sizeBytes": 2907,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/glitchGhost.ch8"
+    },
+    {
+      "cartridgeId": "chip8/horseworldonline",
+      "title": "Horse World Online",
+      "creator": "TomRintjema",
+      "spdx": "CC0-1.0",
+      "sha256": "dede54142a610e3e3ce4b72818d514c2a419c4a694422ef0f6d26b9cacd2fc6c",
+      "sizeBytes": 732,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseWorldOnline.ch8"
+    },
+    {
+      "cartridgeId": "chip8/knumberknower",
+      "title": "Knumber Knower",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "c9da4677a9d81f4a3df15c1b984cab30a181e19029cf6245090bd7778a7bb697",
+      "sizeBytes": 3220,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knumberknower.ch8"
+    },
+    {
+      "cartridgeId": "chip8/masquer8",
+      "title": "Masquer8",
+      "creator": "Chromatophore",
+      "spdx": "CC0-1.0",
+      "sha256": "7a5214ffb0891945efe395e1333618fb3c0fbd95bfa827bd0109df94e6c10020",
+      "sizeBytes": 3166,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/masquer8.ch8"
+    },
+    {
+      "cartridgeId": "chip8/mato8",
+      "title": "Mato8",
+      "creator": "nortti",
+      "spdx": "CC0-1.0",
+      "sha256": "271fafca898f34d250c31a076299e6de780372969b58082ac4fcb7da6d934a21",
+      "sizeBytes": 373,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mato8.ch8"
+    },
+    {
+      "cartridgeId": "chip8/mini-lights-out",
+      "title": "Mini Lights Out",
+      "creator": "tobiasvl",
+      "spdx": "CC0-1.0",
+      "sha256": "4a26361e2e0ec7693f8d56b0cbce47f5f39413a5a7e47b2d895cdf4148c04358",
+      "sizeBytes": 563,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mini-lights-out.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octoachip8story",
+      "title": "Octo: a Chip 8 Story",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "9ffb79961b47bca8f14f56227581842f437ffe717174dc557b9301e87f6f3855",
+      "sizeBytes": 3581,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoachip8story.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam10title",
+      "title": "Octojam 10 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "2aadfea14a0ac5b152a5863a7f9e5cb7b31877cbfa086ddf3404a0b2d699521a",
+      "sizeBytes": 1890,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam10title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam1title",
+      "title": "Octojam 1 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "5684741266aae9d8eb812142377ce951b42ee9a49746e8e9260a2df677d1b1bb",
+      "sizeBytes": 426,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam1title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam2title",
+      "title": "Octojam 2 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "010f9ab220f55cc59645a6d05157b33a7099bac01037816ef06b74c2f8339b8a",
+      "sizeBytes": 1240,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam2title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam3title",
+      "title": "Octojam 3 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "2bda415314ff42120f5b48bd4ab4747a9c082d7fbec765de1ac31c86f88823ef",
+      "sizeBytes": 402,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam3title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam4title",
+      "title": "Octojam 4 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "d2d812a16dbc171af9565b6dca9c5cd79e8e15b471fabb19d7ae82a1d064fcc6",
+      "sizeBytes": 472,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam4title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam5title",
+      "title": "Octojam 5 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "7483031102fc78dce230ed38bcaeddd64cef29d9c3743866652acb70443607d1",
+      "sizeBytes": 192,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam5title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam6title",
+      "title": "Octojam 6 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "eca015382a9395e0704fd9e810ed0ce7a13d2044e4bebc006768bbca89831227",
+      "sizeBytes": 1316,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam6title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam7title",
+      "title": "Octojam 7 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "2346e096bba6b3b8daeed3388021eaae611bfccee8bf9a0a1dc89003430ee580",
+      "sizeBytes": 1784,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam7title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam8title",
+      "title": "Octojam 8 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "d880e69163d2fd73fb4219d8d63a754a49b4a09801794b0dc6858727e1f3bcdc",
+      "sizeBytes": 444,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam8title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octojam9title",
+      "title": "Octojam 9 Title",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "ffd242118e8efb70b9011131c5f8d58225e194818dbb51af579cc2a814c9338d",
+      "sizeBytes": 690,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam9title.ch8"
+    },
+    {
+      "cartridgeId": "chip8/octorancher",
+      "title": "Octo Rancher",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "61c76586b85a8289fae78c89f8326327fc01bcb7b9f98b37f8579df305e736d8",
+      "sizeBytes": 3284,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octorancher.ch8"
+    },
+    {
+      "cartridgeId": "chip8/pumpkindressup",
+      "title": "Pumpkin \"Dreess\" Up",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "27853797c78ff6fc0bc33cb6d5ccd42c2e2ac8ed35b7400f36398bff13f1bbcd",
+      "sizeBytes": 1374,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/pumpkindressup.ch8"
+    },
+    {
+      "cartridgeId": "chip8/rps",
+      "title": "RPS",
+      "creator": "SystemLogoff",
+      "spdx": "CC0-1.0",
+      "sha256": "42e6c179c296f30a3db59baa875601e239298aad3a3976bc30f0bbaf6aed165d",
+      "sizeBytes": 2017,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/RPS.ch8"
+    },
+    {
+      "cartridgeId": "chip8/slipperyslope",
+      "title": "Slippery Slope",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "9b41321353363bea616d51e1d63435e583c6ca8772ec78d6ceea33f21c89169d",
+      "sizeBytes": 2482,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/slipperyslope.ch8"
+    },
+    {
+      "cartridgeId": "chip8/snek",
+      "title": "Snek",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "09f67a5ef6f3cd9a65edc1e73786bf31a524e279bc1607e1953c6eb80c33b6ee",
+      "sizeBytes": 65,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snek.ch8"
+    },
+    {
+      "cartridgeId": "chip8/tank",
+      "title": "Tank!",
+      "creator": "Rectus",
+      "spdx": "CC0-1.0",
+      "sha256": "7ad2da93a858564fc54d2d233a4e7bfb93b3dc2e70e77d236bb87d2173fb49b0",
+      "sizeBytes": 1993,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tank.ch8"
+    },
+    {
+      "cartridgeId": "chip8/tick",
+      "title": "Tick",
+      "creator": "StanislavDidus",
+      "spdx": "CC0-1.0",
+      "sha256": "4b6eef53b6261fc57d76766bdd4daa84cba7d715ccf8717b618e747c62a8e132",
+      "sizeBytes": 826,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tick.ch8"
+    },
+    {
+      "cartridgeId": "chip8/tombstontipp",
+      "title": "TOMB STON TIPP",
+      "creator": "TomRintjema",
+      "spdx": "CC0-1.0",
+      "sha256": "f3d2e3590aa69c0d98804087c400f5847f956e1aca880effdbdec06b4eac5c41",
+      "sizeBytes": 492,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tombstontipp.ch8"
+    },
+    {
+      "cartridgeId": "chip8/wdl",
+      "title": "WDL",
+      "creator": "JohnEarnest",
+      "spdx": "CC0-1.0",
+      "sha256": "63f9c2180ec780e7106d316492a655f52e9a5bfe5bee87338af3ec7ff5148123",
+      "sizeBytes": 2905,
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/wdl.ch8"
+    }
+  ]
+}

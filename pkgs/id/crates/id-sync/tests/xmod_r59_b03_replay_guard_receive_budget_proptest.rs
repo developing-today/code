@@ -77,9 +77,9 @@ proptest! {
             issued_at: base_now,
         };
 
-        let accepted = guard
-            .admit(first, base_now)
-            .expect("fresh first presentation must be accepted");
+        let accepted = guard.admit(first, base_now).map_err(|err| {
+            TestCaseError::fail(format!("fresh first presentation must be accepted: {err:?}"))
+        })?;
         prop_assert_eq!(accepted.event_id, ev_id);
         prop_assert_eq!(accepted.fresh_until, window.fresh_until(base_now));
         prop_assert!(guard.contains(&ev_id));

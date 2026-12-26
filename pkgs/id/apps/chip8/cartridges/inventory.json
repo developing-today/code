@@ -1,0 +1,3018 @@
+{
+  "schema": "id.chip8-archive-inventory/v1",
+  "sourceRepo": "https://github.com/JohnEarnest/chip8Archive",
+  "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+  "programsJsonBlobSha1": "ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08",
+  "archiveReadmeBlobSha1": "ed1ce971edce36812ea8f347471067df310d32be",
+  "spdx": "CC0-1.0",
+  "policy": {
+    "noNC": true,
+    "noGPL": true,
+    "chip8DatabaseNote": "chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose descriptions copied)."
+  },
+  "totalEntries": 104,
+  "counts": {
+    "ALLOW_BASE_CHIP8": 40,
+    "ALLOW_AFTER_31680_SCHIP": 17,
+    "ALLOW_AFTER_31680_XOCHIP": 19,
+    "HOLD_MISSING_LICENSE": 12,
+    "EXCLUDE_NC_OR_GPL": 0,
+    "EXCLUDE_TRADEMARK_CLONE": 16
+  },
+  "entries": [
+    {
+      "id": "1dcell",
+      "cartridgeId": "chip8/1dcell",
+      "title": "1D Cellular Automata",
+      "authors": [
+        "SharpenedSpoon"
+      ],
+      "creator": "SharpenedSpoon",
+      "releaseDate": "2014-10-26",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 150,
+      "gitBlobSha1": "2fd5ba683387ab2a1b24c51889a527eaed218ce3",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/1dcell.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "One-dimensional elementary cellular automaton pattern generator on the 64x32 grid.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "8ceattourny_d1",
+      "cartridgeId": "chip8/8ceattourny_d1",
+      "title": "8CE Attourny - Disc 1",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2016-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2480,
+      "gitBlobSha1": "bbf9353fb7b001275d886552deb09bfa0721aaf4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d1.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Original courtroom mystery visual novel parody, part 1 of 3.",
+      "auditNotes": "Courtroom parody (clean title); keep original desc without Capcom trademarks."
+    },
+    {
+      "id": "8ceattourny_d2",
+      "cartridgeId": "chip8/8ceattourny_d2",
+      "title": "8CE Attourny - Disc 2",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2016-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2591,
+      "gitBlobSha1": "5416c0e0ee3751a8021d36dd48fc50ff26a73f58",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d2.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Original courtroom mystery visual novel parody, part 2 of 3.",
+      "auditNotes": "Courtroom parody disc 2/3 (clean title); keep original desc without Capcom trademarks."
+    },
+    {
+      "id": "8ceattourny_d3",
+      "cartridgeId": "chip8/8ceattourny_d3",
+      "title": "8CE Attourny - Disc 3",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2016-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2285,
+      "gitBlobSha1": "af79437e064008fbc216bda7c3c6b0e666c011b8",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d3.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Original courtroom mystery visual novel parody, part 3 of 3.",
+      "auditNotes": "Courtroom parody disc 3/3 (clean title); keep original desc without Capcom trademarks."
+    },
+    {
+      "id": "BadKaiJuJu",
+      "cartridgeId": "chip8/BadKaiJuJu",
+      "title": "Bad Kaiju Ju",
+      "authors": [
+        "MattBooth"
+      ],
+      "creator": "MattBooth",
+      "releaseDate": "2015-08-24",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 346,
+      "gitBlobSha1": "6a83f93406e1cc9fd0afe4ce851fdb02e67b3ac6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/BadKaiJuJu.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Retro giant-monster action game set on a flooded future Earth.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "br8kout",
+      "cartridgeId": "chip8/br8kout",
+      "title": "Br8kout",
+      "authors": [
+        "SharpenedSpoon"
+      ],
+      "creator": "SharpenedSpoon",
+      "releaseDate": "2014-09-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 199,
+      "gitBlobSha1": "7e675f02405c4d5b99068f0e84de304cf53135d7",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/br8kout.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "",
+      "auditNotes": "Desc explicitly calls it a 'breakout clone' (Atari Breakout trademark); conservative exclude."
+    },
+    {
+      "id": "carbon8",
+      "cartridgeId": "chip8/carbon8",
+      "title": "Carbon8",
+      "authors": [
+        "Chromatophore"
+      ],
+      "creator": "Chromatophore",
+      "releaseDate": "2018-11-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 2297,
+      "gitBlobSha1": "93c59dbc4d13c109b48cefc785571c91f655ea54",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/carbon8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "",
+      "auditNotes": "Desc: 'period correct movie tie in game for a popular 1980s franchise' (Star Wars IP risk)."
+    },
+    {
+      "id": "caveexplorer",
+      "cartridgeId": "chip8/caveexplorer",
+      "title": "Cave Explorer",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-06-22",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 3299,
+      "gitBlobSha1": "7e217a25ff2f10da52ea7354d875e7e78685a1d1",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/caveexplorer.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "Side-scrolling cavern exploration game with tight passages and hazards.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "chipquarium",
+      "cartridgeId": "chip8/chipquarium",
+      "title": "Chipquarium",
+      "authors": [
+        "mattmik"
+      ],
+      "creator": "mattmik",
+      "releaseDate": "2016-10-31",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1748,
+      "gitBlobSha1": "54759b65824314e4d7ac047c1d9993a633aae9ed",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipquarium.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 15,
+      "description": "Ambient virtual aquarium simulation rendered in monochrome CHIP-8 pixels.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "chipwar",
+      "cartridgeId": "chip8/chipwar",
+      "title": "ChipWar",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-06-06",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1777,
+      "gitBlobSha1": "5357fa95ec30c193bfe070b650a578268f00844b",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipwar.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "Turn-based hex/grid territory tactics game using dice-style clashes.",
+      "auditNotes": "Original title; generic dice-territory mechanics ('loose adaptation of DiceWars')."
+    },
+    {
+      "id": "danm8ku",
+      "cartridgeId": "chip8/danm8ku",
+      "title": "Danm8ku",
+      "authors": [
+        "buffi"
+      ],
+      "creator": "buffi",
+      "releaseDate": "2015-10-31",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1319,
+      "gitBlobSha1": "0f45e5ce0bb63c6be33485a158dcf17cd208b28c",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/danm8ku.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "Multi-wave vertical dodge-the-projectile action game across eight stages.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "dinorun",
+      "cartridgeId": "chip8/dinorun",
+      "title": "Dino Run",
+      "authors": [
+        "Andrezinrc"
+      ],
+      "creator": "Andrezinrc",
+      "releaseDate": "2026-05-25",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 520,
+      "gitBlobSha1": "de7c9ff806c6e0e2ae3eb798cf536723c30de7ed",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dinorun.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 15,
+      "description": "Endless side-scrolling jumper built for CHIP-8 timing and keypad play.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "down8",
+      "cartridgeId": "chip8/down8",
+      "title": "down8",
+      "authors": [
+        "tinaun"
+      ],
+      "creator": "tinaun",
+      "releaseDate": "2015-10-28",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1610,
+      "gitBlobSha1": "47fda3873d8b48b7bfbd42f8e80fc63d46e38ec0",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/down8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "Fast vertical descent survival game where players thread narrow gaps.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "flightrunner",
+      "cartridgeId": "chip8/flightrunner",
+      "title": "Flight Runner",
+      "authors": [
+        "TodPunk"
+      ],
+      "creator": "TodPunk",
+      "releaseDate": "2014-11-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 295,
+      "gitBlobSha1": "b379353df5f48e63828b7676faa6ac4125b15cb6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flightrunner.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "Minimal arcade flight obstacle runner for base CHIP-8.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "fuse",
+      "cartridgeId": "chip8/fuse",
+      "title": "Fuse",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2016-10-27",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 424,
+      "gitBlobSha1": "5ba104d9fe7bf74f0c98f868dfa28e67974c3941",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/fuse.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "Minimal tile-routing puzzle where players connect a burning line before time runs out.",
+      "auditNotes": "Original title 'Fuse'; write original desc avoiding 'Pipe Dream' trademark."
+    },
+    {
+      "id": "ghostEscape",
+      "cartridgeId": "chip8/ghostEscape",
+      "title": "Ghost Escape",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2016-10-29",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 135,
+      "gitBlobSha1": "fef783558d99791e5e0a83f2a32b1a1ba72d31b3",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ghostEscape.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Compact spooky arcade chase and evasion game.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "glitchGhost",
+      "cartridgeId": "chip8/glitchGhost",
+      "title": "Glitch Ghost",
+      "authors": [
+        "JackieKircher"
+      ],
+      "creator": "JackieKircher",
+      "releaseDate": "2014-10-29",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2907,
+      "gitBlobSha1": "b5e14e119e29c8218185aa8987d64ebf456546fc",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/glitchGhost.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "Cemetery-themed arcade game starring a drifting ghost.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "horseWorldOnline",
+      "cartridgeId": "chip8/horseWorldOnline",
+      "title": "Horse World Online",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2014-10-28",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 732,
+      "gitBlobSha1": "74606a335d97b7bd69bdd3dc8b5f178f266088f4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseWorldOnline.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 30,
+      "description": "Lighthearted virtual horse stable and breeding simulation.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "knumberknower",
+      "cartridgeId": "chip8/knumberknower",
+      "title": "Knumber Knower",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2023-10-28",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 3220,
+      "gitBlobSha1": "f80e65ec051bb296300b501d887a865ff396aa88",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knumberknower.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 15,
+      "description": "Quick-fire visual puzzle built around distorted glyph recognition.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "masquer8",
+      "cartridgeId": "chip8/masquer8",
+      "title": "Masquer8",
+      "authors": [
+        "Chromatophore"
+      ],
+      "creator": "Chromatophore",
+      "releaseDate": "2015-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 3166,
+      "gitBlobSha1": "6001620392d9efe3d7f3cc5abb5359320c33c11b",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/masquer8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "Aquatic pattern-matching stealth game starring a disguised cuttlefish.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "mastermind",
+      "cartridgeId": "chip8/mastermind",
+      "title": "Mastermind",
+      "authors": [
+        "WilliamDonnelly"
+      ],
+      "creator": "WilliamDonnelly",
+      "releaseDate": "2015-11-08",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 2853,
+      "gitBlobSha1": "36759e633af8539a09ee2ac38098e945f1adb9b9",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mastermind.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Title uses 'Mastermind' trademarked board-game brand."
+    },
+    {
+      "id": "mato8",
+      "cartridgeId": "chip8/mato8",
+      "title": "Mato8",
+      "authors": [
+        "nortti"
+      ],
+      "creator": "nortti",
+      "releaseDate": "2023-01-14",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant; src/mato8/README.md explicitly reiterates CC0 1.0.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 373,
+      "gitBlobSha1": "b016f9aec814e00c1b6de55c2a246fe7ad3ff6c5",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mato8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": null,
+      "description": "Compact grid-based snake arcade game.",
+      "auditNotes": "Explicitly confirms CC0 1.0 in src/mato8/README.md."
+    },
+    {
+      "id": "mini-lights-out",
+      "cartridgeId": "chip8/mini-lights-out",
+      "title": "Mini Lights Out",
+      "authors": [
+        "tobiasvl"
+      ],
+      "creator": "tobiasvl",
+      "releaseDate": "2019-10-04",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 563,
+      "gitBlobSha1": "12da84d518ce962571be841f4a15d3ead7444bf3",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mini-lights-out.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {
+        "touchInputMode": "seg16"
+      },
+      "tickrate": 7,
+      "description": "Grid toggle puzzle: switch off every lit cell in minimal moves.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octoachip8story",
+      "cartridgeId": "chip8/octoachip8story",
+      "title": "Octo: a Chip 8 Story",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2015-10-29",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 3581,
+      "gitBlobSha1": "4be77cb54fc90be0bec1ad8d4565a0e0e42c26f6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoachip8story.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Short interactive visual novel created for the Octo toolchain.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam10title",
+      "cartridgeId": "chip8/octojam10title",
+      "title": "Octojam 10 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2023-10-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1890,
+      "gitBlobSha1": "aea7bdac7d6e6d21bceb23f6b2e208c0f6c9865f",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam10title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 7,
+      "description": "Animated title card celebrating the tenth annual Octojam (2023).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam1title",
+      "cartridgeId": "chip8/octojam1title",
+      "title": "Octojam 1 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-09-29",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 426,
+      "gitBlobSha1": "7e8dd9fbf4699228237dcb8f6ec765dc732863fb",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam1title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Animated title card from the first Octojam game jam (2014).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam2title",
+      "cartridgeId": "chip8/octojam2title",
+      "title": "Octojam 2 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2015-09-21",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1240,
+      "gitBlobSha1": "6e19074790fe94742e8594b6b109d4946c38d9dc",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam2title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Low-flicker 64x30 title card animation for Octojam 2 (2015).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam3title",
+      "cartridgeId": "chip8/octojam3title",
+      "title": "Octojam 3 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2016-09-25",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 402,
+      "gitBlobSha1": "31f9dabeb1271d4b9abda2b931407f5666338b3a",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam3title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Title card that probes interpreter quirks at runtime (2016).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam4title",
+      "cartridgeId": "chip8/octojam4title",
+      "title": "Octojam 4 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2017-09-23",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 472,
+      "gitBlobSha1": "202721da796d4f954e63da831767837c86f7c186",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam4title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 30,
+      "description": "Animated title card for Octojam 4 highlighting macro assembly (2017).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam5title",
+      "cartridgeId": "chip8/octojam5title",
+      "title": "Octojam 5 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2018-09-24",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 192,
+      "gitBlobSha1": "cb65447a9257ba35afc610f895e52856bbdd1bac",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam5title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Animated greeting card for the fifth annual Octojam (2018).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam6title",
+      "cartridgeId": "chip8/octojam6title",
+      "title": "Octojam 6 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2019-09-07",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1316,
+      "gitBlobSha1": "a66c8ab1ade5aa2d29bb99c8765efd1074e6d596",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam6title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Animated greeting card for the sixth annual Octojam (2019).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam7title",
+      "cartridgeId": "chip8/octojam7title",
+      "title": "Octojam 7 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-08-07",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1784,
+      "gitBlobSha1": "5ef5fc32b97ddf2105adbb51b853635730ef60b1",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam7title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 30,
+      "description": "Animated greeting card for the seventh annual Octojam (2020).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam8title",
+      "cartridgeId": "chip8/octojam8title",
+      "title": "Octojam 8 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2021-10-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 444,
+      "gitBlobSha1": "5c1c98982d1616a9592bcaf85624d9eb09cb783b",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam8title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 7,
+      "description": "Animated greeting card for the eighth annual Octojam (2021).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octojam9title",
+      "cartridgeId": "chip8/octojam9title",
+      "title": "Octojam 9 Title",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2022-10-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 690,
+      "gitBlobSha1": "8a4350b1c671f4d67b080e6c65eea3a40e4424e4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam9title.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": true
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 15,
+      "description": "Animated greeting card for the ninth annual Octojam (2022).",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "octorancher",
+      "cartridgeId": "chip8/octorancher",
+      "title": "Octo Rancher",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2018-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 3284,
+      "gitBlobSha1": "198ad937fc9baf2f37250bb5521a426776ad84b1",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octorancher.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Creature-training simulation game built within 4 KB base CHIP-8.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "outlaw",
+      "cartridgeId": "chip8/outlaw",
+      "title": "Outlaw",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-07-17",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 512,
+      "gitBlobSha1": "71eff287e8df12b216020da8fc93d2687ea8b055",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/outlaw.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "",
+      "auditNotes": "Desc: 'An adaptation of the Atari 2600 game \"Outlaw\"'."
+    },
+    {
+      "id": "petdog",
+      "cartridgeId": "chip8/petdog",
+      "title": "Pet Dog",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2015-10-31",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 1869,
+      "gitBlobSha1": "8646ef154c5d9703c70fbb9b37690bddf26a43dc",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/petdog.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "",
+      "auditNotes": "Desc: 'Undertale fangame made in Chip8' (third-party IP)."
+    },
+    {
+      "id": "piper",
+      "cartridgeId": "chip8/piper",
+      "title": "Piper",
+      "authors": [
+        "Aeris",
+        "JordanMecom",
+        "LillianWang"
+      ],
+      "creator": "Aeris, JordanMecom, LillianWang",
+      "releaseDate": "2017-01-23",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 1588,
+      "gitBlobSha1": "38adaa8a7dcf7bdd63d4694ada5199d8a7866cba",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/piper.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "src/piper/README.md: 'inspired by Pixar's short film of the same name' (Disney/Pixar title)."
+    },
+    {
+      "id": "pumpkindressup",
+      "cartridgeId": "chip8/pumpkindressup",
+      "title": "Pumpkin \"Dreess\" Up",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2015-11-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1374,
+      "gitBlobSha1": "d06699208ea1d78b66720bff47fbb1b88f928e9f",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/pumpkindressup.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Lighthearted monochrome costume-combining toy with pumpkin themes.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "RPS",
+      "cartridgeId": "chip8/RPS",
+      "title": "RPS",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2015-10-25",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2017,
+      "gitBlobSha1": "3ea42d4eeb79ee26cfe187f4faebe0c7088aaa63",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/RPS.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "Three-choice hand-game duel with animated CHIP-8 rounds.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "slipperyslope",
+      "cartridgeId": "chip8/slipperyslope",
+      "title": "Slippery Slope",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2018-10-31",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2482,
+      "gitBlobSha1": "d4f20f5d38839ede3a0a1027e8c5fca1121eb40a",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/slipperyslope.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 30,
+      "description": "Icy arcade timing game set on thin, shifting terrain.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "snek",
+      "cartridgeId": "chip8/snek",
+      "title": "Snek",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2021-10-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 65,
+      "gitBlobSha1": "ad5b7f19fd762c8f027783764978fe71cd9ece39",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snek.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "swipe"
+      },
+      "tickrate": 1000,
+      "description": "Ultra-compact 65-byte grid snake arcade game.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "spacejam",
+      "cartridgeId": "chip8/spacejam",
+      "title": "Spacejam!",
+      "authors": [
+        "WilliamDonnelly"
+      ],
+      "creator": "WilliamDonnelly",
+      "releaseDate": "2015-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 1490,
+      "gitBlobSha1": "7b444a949a3a5700f4a75f00b0f38044717dbee5",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/spacejam.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Title 'Spacejam!' collides with Warner Bros. 'Space Jam' trademark."
+    },
+    {
+      "id": "spaceracer",
+      "cartridgeId": "chip8/spaceracer",
+      "title": "Space Racer",
+      "authors": [
+        "WilliamDonnelly"
+      ],
+      "creator": "WilliamDonnelly",
+      "releaseDate": "2017-10-30",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 2270,
+      "gitBlobSha1": "fafafca8e3af4a311c506ab127c34c27d6777819",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/spaceracer.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Desc: 'Based on the classic 2-player \"Space Race\" video game' (Atari homage/title)."
+    },
+    {
+      "id": "spockpaperscissors",
+      "cartridgeId": "chip8/spockpaperscissors",
+      "title": "Spock Paper Scissors",
+      "authors": [
+        "fontz"
+      ],
+      "creator": "fontz",
+      "releaseDate": "2020-11-01",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 1348,
+      "gitBlobSha1": "bf6571869ef30a21093212f6fdff1b25753a9f1f",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/spockpaperscissors.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 15,
+      "description": "",
+      "auditNotes": "Title uses Star Trek character trademark 'Spock'."
+    },
+    {
+      "id": "superpong",
+      "cartridgeId": "chip8/superpong",
+      "title": "Super Pong",
+      "authors": [
+        "offstatic"
+      ],
+      "creator": "offstatic",
+      "releaseDate": "2021-10-15",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 595,
+      "gitBlobSha1": "12871807b00e80e1502d7f778b27dd0e1e9c6a50",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superpong.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 30,
+      "description": "",
+      "auditNotes": "Title uses Atari 'Pong' trademark."
+    },
+    {
+      "id": "tank",
+      "cartridgeId": "chip8/tank",
+      "title": "Tank!",
+      "authors": [
+        "Rectus"
+      ],
+      "creator": "Rectus",
+      "releaseDate": "2018-10-31",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 1993,
+      "gitBlobSha1": "6525b62f5140adcb49c409d0bfb26ac809519e92",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tank.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "Two-player turn-based artillery duel with angled shots.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "tick",
+      "cartridgeId": "chip8/tick",
+      "title": "Tick",
+      "authors": [
+        "StanislavDidus"
+      ],
+      "creator": "StanislavDidus",
+      "releaseDate": "2026-08-11",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 826,
+      "gitBlobSha1": "be3e865d4b9c8cd6a063264fe1c04158bd2c6dc9",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tick.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 12,
+      "description": "One-button rhythm timing challenge for base CHIP-8.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "tombstontipp",
+      "cartridgeId": "chip8/tombstontipp",
+      "title": "TOMB STON TIPP",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2018-10-12",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 492,
+      "gitBlobSha1": "6e785c89bd0aef37a05adf7cfb12be0cb340ef94",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tombstontipp.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "seg16"
+      },
+      "tickrate": 7,
+      "description": "Turn-based keypad reaction and timing game for players.",
+      "auditNotes": "Archive CC0-1.0; no doc override."
+    },
+    {
+      "id": "wdl",
+      "cartridgeId": "chip8/wdl",
+      "title": "WDL",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2022-10-10",
+      "platform": "chip8",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_BASE_CHIP8",
+      "sizeBytes": 2905,
+      "gitBlobSha1": "c04234eb33ced2b3d3cc698b7069e92e19f0678a",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/wdl.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "keyMap": {
+        "touchInputMode": "swipe"
+      },
+      "tickrate": 15,
+      "description": "Compact daily-style word-guessing puzzle adapted to 64x32 display.",
+      "auditNotes": "Original title 'WDL'; word-guessing mechanic."
+    },
+    {
+      "id": "applejak",
+      "cartridgeId": "chip8/applejak",
+      "title": "Applejak",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-10-07",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3580,
+      "gitBlobSha1": "194155935766f532c7fc68317f389fe9eeec6c8e",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/applejak.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "binding",
+      "cartridgeId": "chip8/binding",
+      "title": "The Binding of COSMAC",
+      "authors": [
+        "buffi"
+      ],
+      "creator": "buffi",
+      "releaseDate": "2016-10-21",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 3552,
+      "gitBlobSha1": "fb2e6d6a87ee4a37f08acb59f771da97bb5a8d28",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/binding.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Desc: 'Simplified Isaac demake for SCHIP' (The Binding of Isaac IP)."
+    },
+    {
+      "id": "blackrainbow",
+      "cartridgeId": "chip8/blackrainbow",
+      "title": "Black Rainbow",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2016-11-01",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3302,
+      "gitBlobSha1": "3f21930f8f8f62107962cd4c34c18c8176f6ec99",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/blackrainbow.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "bulb",
+      "cartridgeId": "chip8/bulb",
+      "title": "Bulb",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-10-15",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3264,
+      "gitBlobSha1": "1a6482665fe3ccfb3989c69834e937936c3f3339",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/bulb.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "chipcross",
+      "cartridgeId": "chip8/chipcross",
+      "title": "Chipcross",
+      "authors": [
+        "buffi"
+      ],
+      "creator": "buffi",
+      "releaseDate": "2018-10-15",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 800,
+      "gitBlobSha1": "f19a3f1e1e00644bb9588df79b85b4a53ed45009",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipcross.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding Nintendo 'Picross' trademark."
+    },
+    {
+      "id": "dodge",
+      "cartridgeId": "chip8/dodge",
+      "title": "Dodge",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2021-10-01",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 56,
+      "gitBlobSha1": "11cfff7cb59b6a6747f4926459b638489848a97f",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dodge.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "swipe"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "DVN8",
+      "cartridgeId": "chip8/DVN8",
+      "title": "DVN8",
+      "authors": [
+        "SystemLogoff"
+      ],
+      "creator": "SystemLogoff",
+      "releaseDate": "2017-10-30",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3340,
+      "gitBlobSha1": "4b068e831c794af878d7068baa3f4ce5102aab4b",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/DVN8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "eaty",
+      "cartridgeId": "chip8/eaty",
+      "title": "Eaty The Alien",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2015-10-31",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3431,
+      "gitBlobSha1": "2063bc78f76d5df024e10be0530048355b204739",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/eaty.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "gradsim",
+      "cartridgeId": "chip8/gradsim",
+      "title": "Grad School Simulator 2014",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-09-15",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 1326,
+      "gitBlobSha1": "bb4fdcd100b4e4cffb2ec2175183de350453cef4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/gradsim.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "horseyJump",
+      "cartridgeId": "chip8/horseyJump",
+      "title": "Horsey Jump",
+      "authors": [
+        "LarissaR"
+      ],
+      "creator": "LarissaR",
+      "releaseDate": "2015-10-30",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 326,
+      "gitBlobSha1": "4dc09e7d43653714ab4ea613f251613afe078ff3",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseyJump.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "knight",
+      "cartridgeId": "chip8/knight",
+      "title": "Knight",
+      "authors": [
+        "simonpacis"
+      ],
+      "creator": "simonpacis",
+      "releaseDate": "2016-10-07",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 2684,
+      "gitBlobSha1": "d46bd6c2bd619ec357bfbbcc07c1c323b4b32425",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knight.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "mondrian",
+      "cartridgeId": "chip8/mondrian",
+      "title": "Mondri8",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-09-25",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 117,
+      "gitBlobSha1": "14ec599d7dc79753a3c7aeee662aa056a94a5a99",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mondrian.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "mrworm",
+      "cartridgeId": "chip8/mrworm",
+      "title": "Mr Worm",
+      "authors": [
+        "rmmh"
+      ],
+      "creator": "rmmh",
+      "releaseDate": "2014-08-10",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 507,
+      "gitBlobSha1": "a90e1a78c9203fedb35e6e591a138bd125471454",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mrworm.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding TI-89 reference if desired."
+    },
+    {
+      "id": "nokiatemplate",
+      "cartridgeId": "chip8/nokiatemplate",
+      "title": "Nokia 3310 Template",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-01-20",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 290,
+      "gitBlobSha1": "c4db65fb0f16830d8f8f72996a7762d377995bb4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/nokiatemplate.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 30,
+      "description": "",
+      "auditNotes": "Title/desc explicitly reference 'Nokia 3310' trademark."
+    },
+    {
+      "id": "octogon",
+      "cartridgeId": "chip8/octogon",
+      "title": "Super Octogon",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2021-10-30",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3581,
+      "gitBlobSha1": "e78ff314e3f7f9c5cd4e386af20e5ea64b738f74",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octogon.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "swipe"
+      },
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "octopeg",
+      "cartridgeId": "chip8/octopeg",
+      "title": "Octopeg",
+      "authors": [
+        "Chromatophore"
+      ],
+      "creator": "Chromatophore",
+      "releaseDate": "2015-10-29",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 3512,
+      "gitBlobSha1": "6aad928f46e9f9d39c2c66f28ee8ab07ae66b273",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octopeg.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Desc: 'Peggle clone for Superchip' (EA/PopCap trademark)."
+    },
+    {
+      "id": "octovore",
+      "cartridgeId": "chip8/octovore",
+      "title": "Octovore",
+      "authors": [
+        "JackieKircher"
+      ],
+      "creator": "JackieKircher",
+      "releaseDate": "2015-11-02",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 3549,
+      "gitBlobSha1": "a445f81ab38a3a51f7a0b6c3d0401a874053a2c2",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octovore.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 120,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "rockto",
+      "cartridgeId": "chip8/rockto",
+      "title": "Rockto",
+      "authors": [
+        "SupSuper"
+      ],
+      "creator": "SupSuper",
+      "releaseDate": "2014-11-01",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 1594,
+      "gitBlobSha1": "f7fa84e5ffa135d81e311bd88c317f8ece996be4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/rockto.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "",
+      "auditNotes": "Desc: 'An adaptation of \"Boulder Dash\"' (Boulder Dash trademark)."
+    },
+    {
+      "id": "sens8tion",
+      "cartridgeId": "chip8/sens8tion",
+      "title": "Sens8tion",
+      "authors": [
+        "Chromatophore"
+      ],
+      "creator": "Chromatophore",
+      "releaseDate": "2016-11-01",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 3575,
+      "gitBlobSha1": "cc002b37188b52bef829bec452c490d4d2e80b57",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sens8tion.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": true
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Desc: 'Equilibrium faithfully reproduced in schip' \u2014 confirm original work license/IP status before shipping."
+    },
+    {
+      "id": "snake",
+      "cartridgeId": "chip8/snake",
+      "title": "Snake",
+      "authors": [
+        "TimoTriisa"
+      ],
+      "creator": "TimoTriisa",
+      "releaseDate": "2014-10-11",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 1438,
+      "gitBlobSha1": "5f83c16807965ce1f250774f2ba9bfbb37141c38",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snake.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 15,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "squad",
+      "cartridgeId": "chip8/squad",
+      "title": "Squad",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-10-25",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 2577,
+      "gitBlobSha1": "e3a520da9aef2d7a19fb11fd5c47af421751954d",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/squad.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 500,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
+    },
+    {
+      "id": "sub8",
+      "cartridgeId": "chip8/sub8",
+      "title": "Sub-Terr8nia",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2017-08-31",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 3579,
+      "gitBlobSha1": "fe515e60cbbe00825c4073cb18dfbcf078cee7f4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sub8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 60,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' \u2014 confirm real authorship/PR grant before shipping."
+    },
+    {
+      "id": "supersquare",
+      "cartridgeId": "chip8/supersquare",
+      "title": "Super Square",
+      "authors": [
+        "tann"
+      ],
+      "creator": "tann",
+      "releaseDate": "2014-11-04",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_SCHIP",
+      "sizeBytes": 1569,
+      "gitBlobSha1": "b1f421116f83972db4789bf97a2ac31fdc4e95c6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/supersquare.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 500,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding 'Super Hexagon' trademark."
+    },
+    {
+      "id": "sweetcopter",
+      "cartridgeId": "chip8/sweetcopter",
+      "title": "Sw8 Copter",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2014-09-02",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 409,
+      "gitBlobSha1": "d5279b79ee3505305504cb6ef486d6c6b0de85c5",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sweetcopter.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Desc: 'An adaptation of \"Swing Copters\"' (Dong Nguyen/Swing Copters)."
+    },
+    {
+      "id": "turnover77",
+      "cartridgeId": "chip8/turnover77",
+      "title": "Turnover '77",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2014-08-31",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 2144,
+      "gitBlobSha1": "7a2fbd7b97fe0dc168a8fd47cc4a9a6a03e9aaa4",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/turnover77.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' \u2014 confirm real authorship/PR grant before shipping."
+    },
+    {
+      "id": "ultimatetictactoe",
+      "cartridgeId": "chip8/ultimatetictactoe",
+      "title": "Ultimate Tic-tac-toe",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2014-09-01",
+      "platform": "schip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 1596,
+      "gitBlobSha1": "2280f8d9ba5e1de70e51ec403fb17db877caf583",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ultimatetictactoe.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' \u2014 confirm real authorship/PR grant before shipping."
+    },
+    {
+      "id": "anEveningToDieFor",
+      "cartridgeId": "chip8/anEveningToDieFor",
+      "title": "An Evening to Die For",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2019-10-22",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 23207,
+      "gitBlobSha1": "d102a122de3cc055c59c49e33c19261ad3698527",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/anEveningToDieFor.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 500,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding 'Sleuth' reference."
+    },
+    {
+      "id": "businessiscontagious",
+      "cartridgeId": "chip8/businessiscontagious",
+      "title": "Business Is Contagious",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-02-05",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 16707,
+      "gitBlobSha1": "2be8cbaef456aab3540538779c1304ed9d2bc881",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/businessiscontagious.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "gamepad"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "chickenScratch",
+      "cartridgeId": "chip8/chickenScratch",
+      "title": "Chicken Scratch",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-10-28",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 17024,
+      "gitBlobSha1": "31b3f4ae5b20a29fae9cc54048c18c72e3c913ca",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chickenScratch.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 500,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding 'Pac-Man' trademark."
+    },
+    {
+      "id": "civiliz8n",
+      "cartridgeId": "chip8/civiliz8n",
+      "title": "Civiliz8n",
+      "authors": [
+        "tann"
+      ],
+      "creator": "tann",
+      "releaseDate": "2016-09-26",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 5114,
+      "gitBlobSha1": "39497e95b567eb1fa6facc65929003f80946f4d5",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/civiliz8n.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "expedition",
+      "cartridgeId": "chip8/expedition",
+      "title": "Expedition.",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2021-01-06",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 31543,
+      "gitBlobSha1": "f92331dff2fc5317b0c52e0da11231ecde69aa8c",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/expedition.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "flutterby",
+      "cartridgeId": "chip8/flutterby",
+      "title": "Flutter By",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2019-10-08",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 760,
+      "gitBlobSha1": "e8d1585e4e914b79c1eb442f610c9ef2a1107aa0",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flutterby.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 7,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "garlicscape",
+      "cartridgeId": "chip8/garlicscape",
+      "title": "Into The GarlicScape",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-08-01",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 8947,
+      "gitBlobSha1": "ce5c1d5a27727f24b1d1313059aa7f418af78a51",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/garlicscape.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "jub8-1",
+      "cartridgeId": "chip8/jub8-1",
+      "title": "jub8 Song 1",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 56380,
+      "gitBlobSha1": "8eb4c4d283daaebcc22172e338eade79c1d620fa",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-1.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "jub8-2",
+      "cartridgeId": "chip8/jub8-2",
+      "title": "jub8 Song 2",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 65024,
+      "gitBlobSha1": "82e69dcf52fb361a0f79701ee6c4ddf35b69f064",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-2.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "jub8-3",
+      "cartridgeId": "chip8/jub8-3",
+      "title": "jub8 Song 3",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 58566,
+      "gitBlobSha1": "e6ff7861861f267e562b6be397107742043161b7",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-3.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "jub8-4",
+      "cartridgeId": "chip8/jub8-4",
+      "title": "jub8 Song 4",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 59904,
+      "gitBlobSha1": "0b2b77b784d933350ce77cb2ceb04f86776a84e2",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-4.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "jub8-5",
+      "cartridgeId": "chip8/jub8-5",
+      "title": "jub8 Song 5",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 62376,
+      "gitBlobSha1": "843b1e17ede8efee4903d174a6b2ac8606541f12",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-5.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "jub8-6",
+      "cartridgeId": "chip8/jub8-6",
+      "title": "jub8 Song 6",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 59273,
+      "gitBlobSha1": "158f4b34c8a58071cee00201a9c6de08f5995bfb",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/jub8-6.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' + rhythm game song audio rights unverified."
+    },
+    {
+      "id": "keshaWasBiird",
+      "cartridgeId": "chip8/keshaWasBiird",
+      "title": "Kesha Was Biird",
+      "authors": [
+        "Kesha"
+      ],
+      "creator": "Kesha",
+      "releaseDate": "2016-10-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 65000,
+      "gitBlobSha1": "9f4b19d0aa7119d93b3b1f0f9c9227e91e8e8e64",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBiird.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "keshaWasBird",
+      "cartridgeId": "chip8/keshaWasBird",
+      "title": "Kesha Was Bird",
+      "authors": [
+        "Kesha"
+      ],
+      "creator": "Kesha",
+      "releaseDate": "2016-01-21",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 60000,
+      "gitBlobSha1": "c578afcd932b436e91f5723f88696081bbe645f6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBird.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "keshaWasNiiinja",
+      "cartridgeId": "chip8/keshaWasNiiinja",
+      "title": "Kesha Was Niiinja",
+      "authors": [
+        "Kesha"
+      ],
+      "creator": "Kesha",
+      "releaseDate": "2017-10-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 39000,
+      "gitBlobSha1": "21d6c76adc676b22f8c699dbec17c7ab834fc870",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasNiiinja.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "octoma",
+      "cartridgeId": "chip8/octoma",
+      "title": "Octoma",
+      "authors": [
+        "Cratmang"
+      ],
+      "creator": "Cratmang",
+      "releaseDate": "2021-10-25",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 9201,
+      "gitBlobSha1": "cbf4a78c8f5a4a7f52783c9034b449bf987677a1",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoma.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 10000,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding 'Ultima' trademark."
+    },
+    {
+      "id": "octopaint",
+      "cartridgeId": "chip8/octopaint",
+      "title": "Octo paint",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2016-06-12",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 236,
+      "gitBlobSha1": "310e3787ae7fca9162215a1a5254a930b47c2567",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octopaint.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 30,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' \u2014 confirm real authorship/PR grant before shipping."
+    },
+    {
+      "id": "OctoPartyMix",
+      "cartridgeId": "chip8/OctoPartyMix",
+      "title": "Octo Party Mix!",
+      "authors": [
+        "Cratmang"
+      ],
+      "creator": "Cratmang",
+      "releaseDate": "2020-10-29",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 3790,
+      "gitBlobSha1": "238ae2326f69f71a48e97579cf9430cc9dfe85dc",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/OctoPartyMix.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "swipe"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Original title; write original desc avoiding 'WarioWare' trademark."
+    },
+    {
+      "id": "ordinaryidlegarden",
+      "cartridgeId": "chip8/ordinaryidlegarden",
+      "title": "Ordinary Idle Garden",
+      "authors": [
+        "Cratmang"
+      ],
+      "creator": "Cratmang",
+      "releaseDate": "2021-02-05",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 4713,
+      "gitBlobSha1": "2148ad72061e022ff43187c3272b70152e3369f9",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ordinaryidlegarden.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 200,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "redOctober",
+      "cartridgeId": "chip8/redOctober",
+      "title": "Red October V",
+      "authors": [
+        "Kesha"
+      ],
+      "creator": "Kesha",
+      "releaseDate": "2018-10-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 65000,
+      "gitBlobSha1": "f68159043de4b82a590d89acb1dd4d9f6350b999",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/redOctober.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 10000,
+      "description": "",
+      "auditNotes": "RPG; verify title does not imply Tom Clancy endorsement."
+    },
+    {
+      "id": "sk8",
+      "cartridgeId": "chip8/sk8",
+      "title": "SK8 H8 1988",
+      "authors": [
+        "Willfor"
+      ],
+      "creator": "Willfor",
+      "releaseDate": "2015-10-28",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 3413,
+      "gitBlobSha1": "9caecc4f496468ef60fa1e95586e46c339f914a6",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sk8.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 20,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "skyward",
+      "cartridgeId": "chip8/skyward",
+      "title": "Skyward",
+      "authors": [
+        "tann",
+        "JackieKircher"
+      ],
+      "creator": "tann, JackieKircher",
+      "releaseDate": "2016-11-01",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 55226,
+      "gitBlobSha1": "e6e7d26c14bdc5257f1882bcc60e936573db8193",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/skyward.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "superneatboy",
+      "cartridgeId": "chip8/superneatboy",
+      "title": "Super NeatBoy",
+      "authors": [
+        "JohnEarnest"
+      ],
+      "creator": "JohnEarnest",
+      "releaseDate": "2020-08-01",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 10084,
+      "gitBlobSha1": "b667ab4195017be4c5a6dd548104a10877966140",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superneatboy.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "superOctoTrackXO",
+      "cartridgeId": "chip8/superOctoTrackXO",
+      "title": "Super Octo Track XO",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2015-10-15",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 2535,
+      "gitBlobSha1": "c8325897507c8e04f5f10be7f41d3e8f6cfd1689",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superOctoTrackXO.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "t8nks",
+      "cartridgeId": "chip8/t8nks",
+      "title": "T8NKS",
+      "authors": [
+        "your name here"
+      ],
+      "creator": "your name here",
+      "releaseDate": "2015-08-31",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "HOLD_MISSING_LICENSE",
+      "sizeBytes": 33005,
+      "gitBlobSha1": "083c3b54c0401fe707279f6d668f46cc385c766d",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/t8nks.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Author field is placeholder 'your name here' \u2014 confirm real authorship/PR grant before shipping."
+    },
+    {
+      "id": "trucksimul8or",
+      "cartridgeId": "chip8/trucksimul8or",
+      "title": "Truck Simul8or",
+      "authors": [
+        "buffi"
+      ],
+      "creator": "buffi",
+      "releaseDate": "2015-07-28",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "ALLOW_AFTER_31680_XOCHIP",
+      "sizeBytes": 2404,
+      "gitBlobSha1": "6c8c55323aec6784a262898db8cce87334faf83b",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/trucksimul8or.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "keyMap": {},
+      "tickrate": 1000,
+      "description": "",
+      "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
+    },
+    {
+      "id": "wonkypong",
+      "cartridgeId": "chip8/wonkypong",
+      "title": "Wonky Pong",
+      "authors": [
+        "TomRintjema"
+      ],
+      "creator": "TomRintjema",
+      "releaseDate": "2018-11-01",
+      "platform": "xochip",
+      "spdx": "CC0-1.0",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) CC0-1.0 archive-wide grant.",
+      "verdict": "EXCLUDE_TRADEMARK_CLONE",
+      "sizeBytes": 538,
+      "gitBlobSha1": "3f9147aeabe39eff52504baf1c14853a3c521c41",
+      "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/wonkypong.ch8",
+      "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "quirks": {},
+      "keyMap": {},
+      "tickrate": 100,
+      "description": "",
+      "auditNotes": "Title/desc use Atari 'Pong' trademark."
+    }
+  ]
+}

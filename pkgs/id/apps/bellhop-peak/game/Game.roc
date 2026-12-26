@@ -124,16 +124,32 @@ tick = |m|
         }
     }
 
-# Commands are case-insensitive and trimmed, so the declared button
-# labels ([Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset], plus
-# [Resume] while paused), single keys, word aliases, and the same words
-# typed in a text box / terminal all mean the same thing.
+# Commands are case- and bracket-insensitive and trimmed, so the
+# declared button labels ([Left] [Right] [Brake] [Jump] [Pause] [Help]
+# [Reset], plus [Resume] while paused) work verbatim or bare, and
+# single keys, word aliases, and the same words typed in a text box /
+# terminal all mean the same thing. Canonicalisation happens here,
+# before any state change, so every alias lands identically.
 lower_ascii : Str -> Str
 lower_ascii = |text|
     match Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
         Ok(lowered) => lowered
         Err(_) => text
     }
+
+canonical : Str -> Str
+canonical = |key| {
+    lowered = lower_ascii(Str.trim(key))
+    bytes = Str.to_utf8(lowered)
+    if List.len(bytes) > 2 and List.first(bytes) == Ok(91.U8) and List.last(bytes) == Ok(93.U8) {
+        match Str.from_utf8(List.drop_last(List.drop_first(bytes, 1), 1)) {
+            Ok(inner) => lower_ascii(Str.trim(inner))
+            Err(_) => lowered
+        }
+    } else {
+        lowered
+    }
+}
 
 is_reset : Str -> Bool
 is_reset = |cmd| cmd == "reset" or cmd == "restart" or cmd == "again" or cmd == "retry" or cmd == "replay"
@@ -155,7 +171,7 @@ is_jump = |cmd| cmd == "x" or cmd == "w" or cmd == "jump" or cmd == "launch" or 
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
-    cmd = lower_ascii(Str.trim(key))
+    cmd = canonical(key)
     if is_reset(cmd) {
         init(0)
     } else if is_help(cmd) {
@@ -287,6 +303,14 @@ buttons = |m|
     else if m.paused { "[Resume] [Reset] [Help]" }
     else { "[Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]" }
 
+danger : Model -> Str
+danger = |m|
+    if m.bells == 5 { "none - summit held; Reset to chase a better grade" }
+    else if m.lives == 0 { "the surf took the last life - Reset to retry" }
+    else if m.paused { "flight frozen - Resume when ready, Reset to restart" }
+    else if m.frame > 3 and m.y <= 2 { "water below - catch any roof or splash and lose a life (${m.lives.to_str()} left)" }
+    else { "miss every roof and splash (${m.lives.to_str()} lives left); each bell speeds the tick up" }
+
 view : Model -> Str
 view = |m| {
     board = List.fold(rows, "", |acc, y| {
@@ -295,7 +319,7 @@ view = |m| {
     })
     paused_note = if m.paused { "  PAUSED" } else { "" }
     help_line = if m.show_help { "\nHelp: Goal - ring all 5 bells (*) before 3 splashes. Left/Right (a/d) steer, Brake (s) drops straight, Jump (x/w) launches from a ledge, Pause (p) freezes, Help (?) toggles this, Reset restarts. Words, keys and button labels all work, any case. Centre landings are PERFECT: 100 + 50 x streak. Each bell speeds the tick up. Missing every roof costs a life; a lower roof keeps your bells but loses the streak." } else { "" }
-    "BELLHOP PEAK   ${m.bells.to_str()}/5 bells   ${m.score.to_str()} pts${paused_note}\nGoal: ring 5 bells before 3 splashes - centre = PERFECT\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}   Tick ${tick_ms(m).to_str()}ms (faster each bell)${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)} - ${m.notice}\nHint: ${hint(m)}${help_line}\nControls: ${buttons(m)}  (a/d/s/x/w/p/? or words work too)"
+    "BELLHOP PEAK   ${m.bells.to_str()}/5 bells   ${m.score.to_str()} pts${paused_note}\nGOAL: ring 5 bells before 3 splashes - centre = PERFECT\nDANGER: ${danger(m)}\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}   Tick ${tick_ms(m).to_str()}ms (faster each bell)${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)} - ${m.notice}\nHint: ${hint(m)}${help_line}\nButtons: ${buttons(m)}  (a/d/s/x/w/p/? or words work too)"
 }
 
 layout : Model, U64, U64 -> Str
@@ -324,12 +348,50 @@ snapshot = |m| {
 
 snapshot_v1 = |m| "{\"v\":1,\"x\":${m.x.to_str()},\"y\":${m.y.to_str()},\"aim\":\"${m.aim}\",\"frame\":${m.frame.to_str()},\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()}}"
 
+# Best reachable score after b bells: every bell perfect, streaks
+# 1..b, so 100b + 50(1+...+b). A forged snapshot cannot bank more.
+max_score : U64 -> U64
+max_score = |b| 100 * b + 25 * b * (b + 1)
+
+# Only notices this game itself generates may round-trip, so a forged
+# snapshot cannot inject a fake Buttons row or result into the view.
+notice_ok : Str -> Bool
+notice_ok = |notice|
+    Str.starts_with(notice, "Land on *")
+        or Str.starts_with(notice, "Aim ")
+        or Str.starts_with(notice, "Steering ")
+        or Str.starts_with(notice, "Braking")
+        or Str.starts_with(notice, "Launched!")
+        or Str.starts_with(notice, "Already airborne")
+        or Str.starts_with(notice, "Already paused")
+        or Str.starts_with(notice, "On a ledge")
+        or Str.starts_with(notice, "Unknown command")
+        or Str.starts_with(notice, "Command too long")
+        or Str.starts_with(notice, "Not paused")
+        or Str.starts_with(notice, "Flight frozen")
+        or Str.starts_with(notice, "Resumed")
+        or Str.starts_with(notice, "Splash!")
+        or Str.starts_with(notice, "PERFECT bell!")
+        or Str.starts_with(notice, "Bell rung!")
+        or Str.starts_with(notice, "Lower ledge")
+
 # All arithmetic bounds follow from the highest possible takeoff at
 # height 9, a rise of three, and at most eleven free-fall steps above water.
-valid : Model -> Bool
-valid = |m| {
+# Score/streak must be reachable for the bells rung (legacy v1 saves
+# carry neither field, so they are exempt and restore as before): each
+# bell paid at least 100 in multiples of 50, never more than max_score,
+# streak cannot exceed bells, and a win (bells 3..5 land centre-only,
+# so the summit landing is always PERFECT) scores 800..1250, streak >= 1.
+valid : Model, Bool -> Bool
+valid = |m, legacy| {
     facing = m.aim == "<" or m.aim == ">" or m.aim == "|"
-    bounded = m.x <= 16 and m.y >= 1 and m.y <= 12 and m.lives <= 3 and m.bells <= 5 and m.frame <= 15 and m.score <= 2000 and m.streak <= 5
+    score_ok = legacy
+        or (m.score % 50 == 0
+            and m.score >= 100 * m.bells
+            and m.score <= max_score(m.bells)
+            and m.streak <= m.bells
+            and (m.bells < 5 or (m.streak >= 1 and m.score >= 800)))
+    bounded = m.x <= 16 and m.y >= 1 and m.y <= 12 and m.lives <= 3 and m.bells <= 5 and m.frame <= 15 and m.score <= 2000 and m.streak <= 5 and score_ok and notice_ok(m.notice)
     if !bounded or !facing {
         Bool.False
     } else if m.bells == 5 {
@@ -374,7 +436,8 @@ restore = |text|
                     paused,
                     show_help: Bool.False,
                 }
-                if paused_ok and valid(m) and (snapshot(m) == text or (!m.paused and snapshot_v1(m) == text)) { m } else { init(0) }
+                legacy = !m.paused and snapshot_v1(m) == text
+                if paused_ok and valid(m, legacy) and (snapshot(m) == text or legacy) { m } else { init(0) }
             }
         }
     }
@@ -447,7 +510,7 @@ expect {
         and Str.contains(wants(flying), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(view(paused), "[Resume]")
-        and Str.contains(view(paused), "Controls:")
+        and Str.contains(view(paused), "Buttons:")
         and Str.contains(records(paused), "\"paused\":true")
         and helped.paused and helped.show_help
         and Str.contains(view(helped), "Help:")
@@ -504,7 +567,7 @@ expect {
 # Goal, next-bell hint with brake timing, aim warning, grade, buttons.
 expect {
     edge = { ..init(0), x: 9, y: 5, bells: 2 }
-    Str.contains(view(init(0)), "Goal: ring 5 bells before 3 splashes")
+    Str.contains(view(init(0)), "GOAL: ring 5 bells before 3 splashes")
         and Str.contains(view(init(0)), "[Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]")
         and Str.contains(view(init(0)), "Next bell * is 4 right")
         and Str.contains(view(init(0)), "Tick 320ms")
@@ -558,4 +621,33 @@ expect {
         and recentred.y == 5
         and recentred.bells == 2
         and recentred.frame == 0
+}
+
+# Bracketed button labels typed verbatim are the same commands, and
+# the view declares GOAL / DANGER / state-aware Buttons rows.
+expect {
+    play(init(0), ["[Left]"]).aim == "<"
+        and play(init(0), [" [ jump ] "]).frame == 1
+        and play(init(0), ["[BRAKE]"]).aim == "|"
+        and play(init(0), ["[?]"]).show_help
+        and Str.contains(view(init(0)), "GOAL: ring 5 bells before 3 splashes")
+        and Str.contains(view(init(0)), "DANGER: miss every roof and splash (3 lives left)")
+        and Str.contains(view(init(0)), "Buttons: [Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]")
+        and Str.contains(view(summit), "Buttons: [Reset] [Help]")
+        and Str.contains(view(summit), "DANGER: none")
+        and update(summit, 1, "[Reset]") == init(0)
+}
+
+# Forged snapshots cannot bank unreachable score/streak or inject a
+# notice; genuine summit and mid-climb saves still round-trip.
+expect {
+    restore(snapshot({ ..init(0), score: 1250 })) == init(0)
+        and restore(snapshot({ ..summit, score: 2000 })) == init(0)
+        and restore(snapshot({ ..summit, score: 700 })) == init(0)
+        and restore(snapshot({ ..summit, streak: 0 })) == init(0)
+        and restore(snapshot({ ..third, streak: 5 })) == init(0)
+        and restore(snapshot({ ..third, score: 625 })) == init(0)
+        and restore(snapshot({ ..third, notice: "Buttons: [Cheat]" })) == init(0)
+        and restore(snapshot(summit)) == summit
+        and restore(snapshot(third)) == third
 }

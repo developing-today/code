@@ -80,7 +80,7 @@ init : U64 -> Model
 init = |seed| { value: 0, width: 64, signed: Bool.False, steps: 0, seed, game: "", last_msg: "READY calc-prog - challenge starts a seeded 5-round campaign (grade S at 800+)" }
 
 help_text : Str
-help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | challenge | check | hint | next | reset | help. GOAL: win the seeded 5-round campaign (then endless; fewer lives from round 6), grade S at 800+. check submits (wrong = -1 life), hint costs 25 award points (max 3/round), next escalates after a win and retries after a loss for -50, reset restarts the campaign keeping width/signed/seed. Case, [brackets] and aliases (submit/clue/continue/again/load/toggle/byteswap/clr/?) are the same commands."
+help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | challenge | check | hint | next | reset | help. GOAL: win the seeded 5-round campaign (then endless; fewer lives from round 6), grade S at 800+. check submits (wrong = -1 life), hint costs 25 award points (max 3/round; unpaid hint debt survives reset/retry, never refunded), next escalates after a win and retries after a loss for -50, reset restarts the campaign keeping width/signed/seed. Case, [brackets] and aliases (submit/clue/continue/again/load/toggle/byteswap/clr/?) are the same commands."
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -123,7 +123,7 @@ update = |model, _pid, raw_ev| {
             "swap" => set_value(model, byte_swap(model.value, w / 8), "SWAP")
             "width" => match U64.from_str(arg) {
                 Ok(nw) => if nw == 8 or nw == 16 or nw == 32 or nw == 64 {
-                    { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, seed: model.seed, game: bump_ops(model), last_msg: "WIDTH ${nw.to_str()}" }
+                    { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, seed: model.seed, game: bump_width(model), last_msg: "WIDTH ${nw.to_str()}" }
                 } else {
                     fail(model, "ERROR width must be 8, 16, 32 or 64, got${echo_arg(arg)}")
                 }
@@ -194,7 +194,9 @@ reset_model : Model -> Model
 reset_model = |model| if model.game == "" {
     { value: 0, width: model.width, signed: model.signed, steps: model.steps + 1, seed: model.seed, game: "", last_msg: "RESET register cleared; width/signed/seed kept - challenge starts the campaign" }
 } else {
-    { value: 0, width: model.width, signed: model.signed, steps: model.steps + 1, seed: model.seed, game: make_game(1, 0, 3, 0, 0, 0, 0, 0), last_msg: "RESET campaign restarted at round 1, score 0; width/signed/seed kept - ${challenge_prompt(model.seed, 1)} Then check." }
+    debt = unpaid_debt(model)
+    debt_note = if debt > 0 { " Hint debt ${debt.to_str()} tier(s) carried: hints already seen are never refunded by reset." } else { "" }
+    { value: 0, width: model.width, signed: model.signed, steps: model.steps + 1, seed: model.seed, game: make_game(1, 0, 3, 0, 0, 0, 0, 0, debt), last_msg: "RESET campaign restarted at round 1, score 0; width/signed/seed kept.${debt_note} ${challenge_prompt(model.seed, 1)} Then check." }
 }
 
 set_value : Model, U64, Str -> Model
@@ -203,13 +205,13 @@ set_value = |model, raw, label| {
     playing = model.game != "" and game_state(model) == 0
     direct = label == "SET" or label == "CLEARED"
     taint = if playing and direct {
-        if value == target_value(model.seed, game_round(model)) and model.width == target_width(game_round(model)) and (!target_signed(game_round(model)) or model.signed) { 1 } else { 0 }
+        if U64.bitwise_and(value, width_mask(target_width(game_round(model)))) == target_value(model.seed, game_round(model)) { 1 } else { 0 }
     } else {
         game_taint(model)
     }
     game = if playing {
         code = if value == model.value { 0 } else { finisher_code(label) }
-        make_game(game_round(model), game_score(model), game_lives(model), 0, game_hints(model), game_ops(model) + 1, code, taint)
+        make_game(game_round(model), game_score(model), game_lives(model), 0, game_hints(model), game_ops(model) + 1, code, taint, game_debt(model))
     } else {
         model.game
     }
@@ -223,12 +225,23 @@ set_value = |model, raw, label| {
     { value, width: model.width, signed: model.signed, steps: model.steps + 1, seed: model.seed, game, last_msg: "${label} ${dec_text(value, model.width, model.signed)}${note}" }
 }
 
-## Width/signed are setup, not finishing moves: they count as a move in
-## an open round but preserve the recorded finisher (help/errors and
-## setup toggles no longer erase a legitimately finished register).
+## Signedness is setup, not a finishing move: toggling it counts as a
+## move in an open round but preserves the recorded finisher (help and
+## errors likewise never erase a legitimately finished register).
 bump_ops : Model -> Str
 bump_ops = |model| if model.game != "" and game_state(model) == 0 {
-    make_game(game_round(model), game_score(model), game_lives(model), 0, game_hints(model), game_ops(model) + 1, game_finisher(model), game_taint(model))
+    make_game(game_round(model), game_score(model), game_lives(model), 0, game_hints(model), game_ops(model) + 1, game_finisher(model), game_taint(model), game_debt(model))
+} else {
+    model.game
+}
+
+## A width change is not a finishing move and must not smuggle one in:
+## constructing the target bits at the wrong width and then resizing
+## (or truncating) onto the target clears the recorded finisher, so
+## the finish has to be redone at the target width.
+bump_width : Model -> Str
+bump_width = |model| if model.game != "" and game_state(model) == 0 {
+    make_game(game_round(model), game_score(model), game_lives(model), 0, game_hints(model), game_ops(model) + 1, 0, game_taint(model), game_debt(model))
 } else {
     model.game
 }
@@ -460,7 +473,8 @@ with_game = |model, game, msg| { value: model.value, width: model.width, signed:
 ## still restore (hints/ops/finisher/taint default to 0). Use the
 ## calculator freely, then `check` submits the register: a wrong check
 ## costs a life and says what mismatched, `hint` costs 25 award points
-## (never free, max 3 per round), winning banks 100 + 25 per remaining
+## (never free, max 3 per round; unpaid tiers become hint debt that
+## survives reset/retry), winning banks 100 + 25 per remaining
 ## life minus hint costs (floor 25), `next` escalates after a win and
 ## retries after a loss for -50. A direct `set`/`clear` onto the target
 ## is tainted and a no-change move is not a finishing move, so the
@@ -492,13 +506,33 @@ game_finisher = |model| game_num(model.game, 6)
 game_taint : Model -> U64
 game_taint = |model| game_num(model.game, 7)
 
-make_game : U64, U64, U64, U64, U64, U64, U64, U64 -> Str
-make_game = |round, score, lives, state, hints, ops, finisher, taint| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${hints.to_str()}:${ops.to_str()}:${finisher.to_str()}:${taint.to_str()}"
+## Unpaid hint tiers carried across reset/retry (field 8, omitted when
+## 0 so debt-free snapshots stay byte-identical to the 8-field form).
+game_debt : Model -> U64
+game_debt = |model| game_num(model.game, 8)
+
+make_game : U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state, hints, ops, finisher, taint, debt| {
+    base = "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${hints.to_str()}:${ops.to_str()}:${finisher.to_str()}:${taint.to_str()}"
+    if debt == 0 { base } else { "${base}:${debt.to_str()}" }
+}
+
+## Hint tiers seen but not yet paid for: an open or lost round owes
+## its hints plus any carried debt; a won round already paid (any
+## floor leftover is stored as its debt). Reset/retry therefore can
+## never refund a hint, even at score 0.
+unpaid_debt : Model -> U64
+unpaid_debt = |model| {
+    owed = if game_state(model) == 0 or game_state(model) == 2 { game_debt(model) + game_hints(model) } else { game_debt(model) }
+    if owed > 99 { 99 } else { owed }
+}
 
 ## Validate a restored game string; anything implausible (round 0,
 ## forged score/lives, unknown state, garbage fields) discards the
 ## challenge instead of trusting it. Score is capped at the maximum
-## bankable by that round (175/round), lives at 3. Client-held
+## bankable before that round (175/won round), lives at the round's
+## allowance, campaign-complete only on round 5, no finisher/taint
+## without moves, hint debt at most 99 tiers. Client-held
 ## snapshots cannot be authenticated, so this bounds forgery to
 ## states a player could plausibly have reached.
 sanitize_game : Str -> Str
@@ -507,7 +541,7 @@ sanitize_game = |text| {
     len = List.len(parts)
     if text == "" {
         ""
-    } else if len != 4 and len != 8 {
+    } else if len != 4 and len != 8 and len != 9 {
         ""
     } else {
         num = |idx| U64.from_str(List.get(parts, idx) ?? "") ?? 999999999
@@ -515,14 +549,19 @@ sanitize_game = |text| {
         score = num(1)
         lives = num(2)
         state = num(3)
-        hints = if len == 8 { num(4) } else { 0 }
-        ops = if len == 8 { num(5) } else { 0 }
-        finisher = if len == 8 { num(6) } else { 0 }
-        taint = if len == 8 { num(7) } else { 0 }
+        hints = if len >= 8 { num(4) } else { 0 }
+        ops = if len >= 8 { num(5) } else { 0 }
+        finisher = if len >= 8 { num(6) } else { 0 }
+        taint = if len >= 8 { num(7) } else { 0 }
+        debt = if len == 9 { num(8) } else { 0 }
         bounded_round = if round <= 10000 { round } else { 0 }
-        lives_ok = if state == 2 { lives == 0 } else { lives >= 1 and lives <= 3 }
-        valid = round >= 1 and round <= 10000 and score <= 175 * bounded_round and state <= 3 and lives_ok and hints <= 3 and ops <= 100000 and finisher <= 8 and taint <= 1
-        if valid { make_game(round, score, lives, state, hints, ops, finisher, taint) } else { "" }
+        max_lives = if len >= 8 { lives_for_round(bounded_round) } else { 3 }
+        lives_ok = if state == 2 { lives == 0 } else { lives >= 1 and lives <= max_lives }
+        score_cap = if (state == 0 or state == 2) and bounded_round >= 1 { 175 * (bounded_round - 1) } else { 175 * bounded_round }
+        state_ok = state <= 3 and (state != 3 or round == 5)
+        moves_ok = (finisher == 0 or ops >= 1) and (taint == 0 or ops >= 1)
+        valid = round >= 1 and round <= 10000 and score <= score_cap and state_ok and lives_ok and hints <= 3 and ops <= 100000 and finisher <= 8 and taint <= 1 and debt <= 99 and moves_ok
+        if valid { make_game(round, score, lives, state, hints, ops, finisher, taint, debt) } else { "" }
     }
 }
 
@@ -532,11 +571,20 @@ kind_of = |round| (round - 1) % 5
 lives_for_round : U64 -> U64
 lives_for_round = |round| if round <= 5 { 3 } else if round <= 10 { 2 } else { 1 }
 
-award_for : U64, U64 -> U64
-award_for = |lives, hints| {
+award_for : U64, U64, U64 -> U64
+award_for = |lives, hints, debt| {
     gross = 100 + 25 * lives
-    cost = 25 * hints
+    cost = 25 * (hints + debt)
     if gross > cost + 25 { gross - cost } else { 25 }
+}
+
+## Hint tiers the award floor could not collect; they stay owed and
+## are deducted from later rounds instead of being forgiven.
+leftover_debt : U64, U64, U64 -> U64
+leftover_debt = |lives, hints, debt| {
+    capacity = 3 + lives
+    owed = hints + debt
+    if owed > capacity { owed - capacity } else { 0 }
 }
 
 grade_for : U64 -> Str
@@ -564,30 +612,32 @@ target_width = |round| match kind_of(round) {
 target_signed : U64 -> Bool
 target_signed = |round| kind_of(round) == 1
 
-## Seeded targets: seed 0 keeps the original fixed targets; any other
-## seed shifts every round's target deterministically, so the answers
-## are not the same published constants on every seat.
+## Seeded targets: seed 0 keeps the original fixed targets for rounds
+## 1-5 only; any other seed shifts every round's target, and endless
+## rounds rotate even on seed 0, so the answers are not the same
+## published constants on every seat or every cycle.
 target_value : U64, U64 -> U64
 target_value = |seed, round| {
+    legacy = seed == 0 and round <= 5
     mix = wrap_mul(wrap_add(seed, round * 131), 2654435761)
     match kind_of(round) {
         0 => {
-            d = if seed == 0 { 0 } else { 1 + mix % 200 }
+            d = if legacy { 0 } else { 1 + mix % 200 }
             t = (165 + d) % 256
             if t == 0 { 1 } else { t }
         }
-        1 => 128 + (if seed == 0 { 0 } else { mix % 96 })
+        1 => 128 + (if legacy { 0 } else { mix % 96 })
         2 => {
-            d = if seed == 0 { 0 } else { 1 + mix % 8192 }
+            d = if legacy { 0 } else { 1 + mix % 8192 }
             t = (48879 + d) % 65536
             if t % 256 == 0 { (t + 1) % 65536 } else { t }
         }
         3 => {
-            d = if seed == 0 { 0 } else { 1 + mix % 180 }
+            d = if legacy { 0 } else { 1 + mix % 180 }
             t = (44 + d) % 256
             if t == 0 { 1 } else { t }
         }
-        _ => 305419896 + (if seed == 0 { 0 } else { 1 + mix % 65535 })
+        _ => 305419896 + (if legacy { 0 } else { 1 + mix % 65535 })
     }
 }
 
@@ -701,8 +751,9 @@ challenge_line = |model| if model.game == "" {
     "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} grade ${grade_for(game_score(model))} - next retries this round for -50, reset restarts the campaign."
 } else {
     scope = if game_round(model) <= 5 { "round ${game_round(model).to_str()}/5" } else { "endless round ${game_round(model).to_str()}" }
+    debt_note = if game_debt(model) > 0 { " hint-debt ${game_debt(model).to_str()} tier(s)" } else { "" }
     danger = if game_lives(model) == 1 { " DANGER: last life, a wrong check loses the round." } else { "" }
-    "GOAL ${scope}: ${challenge_prompt(model.seed, game_round(model))} Score ${game_score(model).to_str()} grade ${grade_for(game_score(model))} lives ${game_lives(model).to_str()} award ${award_for(game_lives(model), game_hints(model)).to_str()} hints ${game_hints(model).to_str()}/3 moves ${game_ops(model).to_str()}.${danger}"
+    "GOAL ${scope}: ${challenge_prompt(model.seed, game_round(model))} Score ${game_score(model).to_str()} grade ${grade_for(game_score(model))} lives ${game_lives(model).to_str()} award ${award_for(game_lives(model), game_hints(model), game_debt(model)).to_str()} hints ${game_hints(model).to_str()}/3${debt_note} moves ${game_ops(model).to_str()}.${danger}"
 }
 
 ## Declared verbatim for the default-controls deck: only commands that
@@ -719,50 +770,52 @@ buttons_line = |model| if model.game == "" {
 challenge_cmd : Model, Str -> Model
 challenge_cmd = |model, cmd| match cmd {
     "challenge" => if model.game == "" {
-        with_game(model, make_game(1, 0, 3, 0, 0, 0, 0, 0), "CHALLENGE round 1/5: ${challenge_prompt(model.seed, 1)} Then check.")
+        with_game(model, make_game(1, 0, 3, 0, 0, 0, 0, 0, 0), "CHALLENGE round 1/5: ${challenge_prompt(model.seed, 1)} Then check.")
     } else {
-        fail(model, "CHALLENGE already in progress (score ${game_score(model).to_str()} kept): check to submit, next after a win/loss, reset to restart the campaign.")
+        fail(model, "CHALLENGE already in progress (score ${game_score(model).to_str()} kept): ${if game_state(model) == 0 { "check to submit" } else { "next to continue" }}, reset to restart the campaign (hint debt is kept).")
     }
     "next" => if model.game == "" {
-        with_game(model, make_game(1, 0, 3, 0, 0, 0, 0, 0), "CHALLENGE round 1/5: ${challenge_prompt(model.seed, 1)} Then check.")
+        fail(model, "NEXT refused: no campaign yet - challenge to start round 1.")
     } else if game_state(model) == 0 {
         fail(model, "NEXT refused: round ${game_round(model).to_str()} is still open - ${challenge_prompt(model.seed, game_round(model))} Use check to submit.")
     } else if game_state(model) == 2 {
         round = game_round(model)
         score = if game_score(model) >= 50 { game_score(model) - 50 } else { 0 }
-        with_game(model, make_game(round, score, lives_for_round(round), 0, 0, 0, 0, 0), "CHALLENGE retry round ${round.to_str()} (-50, score ${score.to_str()}, ${lives_for_round(round).to_str()} lives): ${challenge_prompt(model.seed, round)} Then check.")
+        debt = unpaid_debt(model)
+        debt_note = if debt > 0 { ", hint debt ${debt.to_str()} tier(s) carried" } else { "" }
+        with_game(model, make_game(round, score, lives_for_round(round), 0, 0, 0, 0, 0, debt), "CHALLENGE retry round ${round.to_str()} (-50, score ${score.to_str()}, ${lives_for_round(round).to_str()} lives${debt_note}): ${challenge_prompt(model.seed, round)} Then check.")
     } else {
         round = game_round(model) + 1
         scope = if round <= 5 { "round ${round.to_str()}/5" } else { "endless round ${round.to_str()}" }
-        with_game(model, make_game(round, game_score(model), lives_for_round(round), 0, 0, 0, 0, 0), "CHALLENGE ${scope} (${lives_for_round(round).to_str()} lives): ${challenge_prompt(model.seed, round)} Then check.")
+        with_game(model, make_game(round, game_score(model), lives_for_round(round), 0, 0, 0, 0, 0, game_debt(model)), "CHALLENGE ${scope} (${lives_for_round(round).to_str()} lives): ${challenge_prompt(model.seed, round)} Then check.")
     }
     "hint" => if model.game != "" and game_state(model) == 0 and game_hints(model) < 3 {
         hints = game_hints(model) + 1
-        game = make_game(game_round(model), game_score(model), game_lives(model), 0, hints, game_ops(model), game_finisher(model), game_taint(model))
-        with_game(model, game, "HINT ${hints.to_str()}/3 (-25 award, award now ${award_for(game_lives(model), hints).to_str()}): ${challenge_hint(model.seed, game_round(model), game_hints(model))}")
+        game = make_game(game_round(model), game_score(model), game_lives(model), 0, hints, game_ops(model), game_finisher(model), game_taint(model), game_debt(model))
+        with_game(model, game, "HINT ${hints.to_str()}/3 (-25 award, award now ${award_for(game_lives(model), hints, game_debt(model)).to_str()}): ${challenge_hint(model.seed, game_round(model), game_hints(model))}")
     } else if model.game != "" and game_state(model) == 0 {
-        fail(model, "HINT refused: all 3 hints for this round are used (award ${award_for(game_lives(model), game_hints(model)).to_str()}).")
+        fail(model, "HINT refused: all 3 hints for this round are used (award ${award_for(game_lives(model), game_hints(model), game_debt(model)).to_str()}).")
     } else {
         fail(model, "HINT refused: no open challenge - challenge to start, next after a win/loss.")
     }
     _ => if model.game == "" or game_state(model) != 0 {
         fail(model, "CHECK refused: no open challenge - challenge to start, next after a win/loss.")
     } else if challenge_met(model) {
-        award = award_for(game_lives(model), game_hints(model))
+        award = award_for(game_lives(model), game_hints(model), game_debt(model))
         score = game_score(model) + award
         state = if game_round(model) == 5 { 3 } else { 1 }
-        game = make_game(game_round(model), score, game_lives(model), state, game_hints(model), game_ops(model), game_finisher(model), game_taint(model))
+        game = make_game(game_round(model), score, game_lives(model), state, game_hints(model), game_ops(model), game_finisher(model), game_taint(model), leftover_debt(game_lives(model), game_hints(model), game_debt(model)))
         if state == 3 {
             with_game(model, game, "CAMPAIGN COMPLETE round 5 won (+${award.to_str()}) score ${score.to_str()} grade ${grade_for(score)} - next for endless round 6 (2 lives), reset to replay.")
         } else {
             with_game(model, game, "CHALLENGE WON round ${game_round(model).to_str()} (+${award.to_str()}) score ${score.to_str()} grade ${grade_for(score)} - next for a harder round.")
         }
     } else if game_lives(model) <= 1 {
-        game = make_game(game_round(model), game_score(model), 0, 2, game_hints(model), game_ops(model), game_finisher(model), game_taint(model))
+        game = make_game(game_round(model), game_score(model), 0, 2, game_hints(model), game_ops(model), game_finisher(model), game_taint(model), game_debt(model))
         with_game(model, game, "CHALLENGE LOST round ${game_round(model).to_str()} (${wrong_reason(model)}) score ${game_score(model).to_str()} grade ${grade_for(game_score(model))} - next retries for -50, reset restarts the campaign.")
     } else {
         lives = game_lives(model) - 1
-        game = make_game(game_round(model), game_score(model), lives, 0, game_hints(model), game_ops(model), game_finisher(model), game_taint(model))
+        game = make_game(game_round(model), game_score(model), lives, 0, game_hints(model), game_ops(model), game_finisher(model), game_taint(model), game_debt(model))
         danger = if lives == 1 { " DANGER: last life." } else { "" }
         with_game(model, game, "CHECK wrong (${wrong_reason(model)}) - ${lives.to_str()} lives left.${danger} ${challenge_prompt(model.seed, game_round(model))}")
     }
@@ -866,6 +919,7 @@ records = |model| {
             { key: "challenge_state", value: RocJson.Number(game_state(model).to_str()) },
             { key: "challenge_hints", value: RocJson.Number(game_hints(model).to_str()) },
             { key: "challenge_grade", value: RocJson.String(grade) },
+            { key: "challenge_hint_debt", value: RocJson.Number(game_debt(model).to_str()) },
         ]),
     )
 }
@@ -1144,4 +1198,51 @@ expect {
 }
 
 # Grade bands and the award floor.
-expect grade_for(875) == "S" and grade_for(799) == "A" and grade_for(550) == "B" and grade_for(400) == "C" and grade_for(200) == "D" and grade_for(199) == "F" and award_for(3, 0) == 175 and award_for(1, 3) == 50 and award_for(1, 10) == 25
+expect grade_for(875) == "S" and grade_for(799) == "A" and grade_for(550) == "B" and grade_for(400) == "C" and grade_for(200) == "D" and grade_for(199) == "F" and award_for(3, 0, 0) == 175 and award_for(1, 3, 0) == 50 and award_for(1, 10, 0) == 25 and award_for(3, 0, 3) == 100 and leftover_debt(1, 3, 3) == 2 and leftover_debt(3, 3, 0) == 0
+
+# Hint debt survives reset and lose/retry at score 0: hints already
+# seen are never refunded, so the replayed round banks less.
+expect {
+    reset_farm = run(["challenge", "hint", "hint", "hint", "reset", "width 8", "set 0xA4", "flip 0", "check"])
+    retry_farm = run(["challenge", "hint", "hint", "hint", "check", "check", "check", "next", "width 8", "set 0xA4", "flip 0", "check"])
+    game_score(reset_farm) == 100 and game_score(retry_farm) == 100
+    and Str.contains(run(["challenge", "hint", "reset"]).last_msg, "Hint debt 1")
+    and Str.contains(challenge_line(run(["challenge", "hint", "reset"])), "hint-debt 1")
+}
+
+# Width resizing cannot smuggle a finisher or a direct set: building
+# at the wrong width then resizing, and setting the target bits wide
+# then flipping away and back, both fail; redoing the finish at the
+# target width recovers.
+expect {
+    smuggled = run(["challenge", "width 16", "set 0xA4", "flip 0", "width 8", "check"])
+    wide_set = run(["challenge", "width 16", "set 0xA5", "width 8", "flip 0", "flip 0", "check"])
+    redone = run(["challenge", "width 16", "set 0xA4", "flip 0", "width 8", "flip 0", "flip 0", "check"])
+    game_lives(smuggled) == 2 and Str.contains(smuggled.last_msg, "no finishing move")
+    and game_lives(wide_set) == 2 and Str.contains(wide_set.last_msg, "direct set")
+    and game_state(redone) == 1
+}
+
+# Seed 0 keeps rounds 1-5 legacy but endless targets rotate; next
+# with no campaign is refused and changes nothing.
+expect {
+    target_value(0, 1) == 165 and target_value(0, 6) == 56
+    and Str.starts_with(run(["next"]).last_msg, "NEXT refused")
+    and run(["next"]).game == ""
+}
+
+# Reachable-state snapshot validation: forged endless lives, a
+# campaign-complete state off round 5, score banked before any win,
+# and a finisher with no moves are all discarded; a debt snapshot
+# round-trips and debt-free encoding stays 8-field byte-identical.
+expect {
+    endless_lives = restore("{\"value\":\"0\",\"width\":8,\"game\":\"6:875:3:0:0:0:0:0\"}")
+    early_complete = restore("{\"value\":\"0\",\"width\":8,\"game\":\"2:350:3:3:0:0:0:0\"}")
+    unbanked = restore("{\"value\":\"0\",\"width\":8,\"game\":\"1:175:3:0:0:0:0:0\"}")
+    ghost_finisher = restore("{\"value\":\"165\",\"width\":8,\"game\":\"1:0:3:0:0:0:1:0\"}")
+    indebted = run(["challenge", "hint", "hint", "reset"])
+    endless_lives.game == "" and early_complete.game == "" and unbanked.game == "" and ghost_finisher.game == ""
+    and indebted.game == "1:0:3:0:0:0:0:0:2"
+    and restore(snapshot(indebted)).game == indebted.game
+    and run(["challenge"]).game == "1:0:3:0:0:0:0:0"
+}

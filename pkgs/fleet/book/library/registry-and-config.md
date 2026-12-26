@@ -17,7 +17,7 @@ For the crate map, see [The crates](crates.md).
 I/O — and is compiled into **every** variant, including the size-gated
 connect build, so `--help` is always complete. It owns four things.
 
-### The 27 capabilities
+### The 28 capabilities
 
 `enum Capability`, with stable string ids in `Capability::ALL`, in
 registry order:
@@ -26,7 +26,8 @@ registry order:
 proxy-connect, proxy-serve, proxy-raw-splice, queue, queue-broker,
 secrets-broker, search, search-serve, dispatch, dispatch-test,
 laptop-agent, secrets, gh, bridge, agent, commander, laptop-http,
-laptop-ssh, laptop, cert, actions, orgs, kv, id, tools, mcp-serve, remote
+laptop-ssh, laptop, cert, actions, orgs, kv, id, tools, mcp-serve, remote,
+deploy
 ```
 
 `CapabilitySet` is a `BTreeSet<Capability>`, built with
@@ -34,11 +35,11 @@ laptop-ssh, laptop, cert, actions, orgs, kv, id, tools, mcp-serve, remote
 `serve_capabilities()` and `connect_capabilities()` for the three
 variant sets below.
 
-### The 27 domains
+### The 28 domains
 
 `pub const DOMAINS: &[Domain]` — the full registry in help order:
 `queue`, `serve`, `proxy`, `dispatch`, `dispatch-test`, `secrets`,
-`gh`, `bridge`, `orgs`, `kv`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`,
+`gh`, `bridge`, `orgs`, `kv`, `deploy`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`,
 `laptop-agent`, `commander`, `http`, `ssh`, `laptop`, `host`, `actions`.
 
 `struct Domain` is the unit that help lists, stubs name, and config
@@ -74,7 +75,7 @@ whose names double as invocation profiles:
 
 | Variant   | Installed name  | Compiled capabilities                                                                                                                                                  |
 | --------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Full`    | `fleet`         | All 25                                                                                                                                                                 |
+| `Full`    | `fleet`         | All 28                                                                                                                                                                 |
 | `Serve`   | `fleet-serve`   | `proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue-broker`, `secrets-broker`, `search-serve`, `secrets` (7) — daemon roles plus proxy, no working-seat clients |
 | `Connect` | `fleet-connect` | `proxy-connect`, `proxy-raw-splice` (2)                                                                                                                                |
 

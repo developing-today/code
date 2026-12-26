@@ -100,10 +100,10 @@ Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical p
 
 ## Platforms, Manifest, and Build
 
-Declared in `app.toml` (`id = "pig-picnic"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "pig-picnic"`, `name = "Pig Picnic"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
-- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` (no host subscriptions or requests).
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `"{}"` (no host subscriptions or requests; `wants = |_m| "{}"`).
 
 | Platform       | Entrypoint         | Build script            |
 | -------------- | ------------------ | ----------------------- |
@@ -111,7 +111,7 @@ Declared in `app.toml` (`id = "pig-picnic"`, `version = "0.1.0"`, `[program]` `k
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. Run unit tests from this app's directory with:
+All three build scripts delegate to `../../scripts/build-midway.sh`. Run the 34 inline `expect` unit tests in `game/Game.roc` from this app's directory with:
 
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)

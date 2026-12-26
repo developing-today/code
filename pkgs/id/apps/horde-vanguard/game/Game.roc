@@ -1,3 +1,4 @@
+import lib.RocNum
 import rpg.Health
 import rogue.RunHistory
 import rogue.Progression
@@ -194,20 +195,11 @@ sat_add = |a, b| if a > max_u64 - b { max_u64 } else { a + b }
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if a < b { 0 } else { a - b }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64_pair : U64, U64 -> U64
-max_u64_pair = |a, b| if a > b { a } else { b }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |ax, ay, bx, by| abs_diff(ax, bx) + abs_diff(ay, by)
+manhattan = |ax, ay, bx, by| RocNum.abs_diff(ax, bx) + RocNum.abs_diff(ay, by)
 
 chebyshev : U64, U64, U64, U64 -> U64
-chebyshev = |ax, ay, bx, by| max_u64_pair(abs_diff(ax, bx), abs_diff(ay, by))
+chebyshev = |ax, ay, bx, by| RocNum.max_u64(RocNum.abs_diff(ax, bx), RocNum.abs_diff(ay, by))
 
 is_wall : U64, U64 -> Bool
 is_wall = |x, y| x == 0 or y == 0 or x >= arena_w - 1 or y >= arena_h - 1
@@ -531,7 +523,7 @@ crit_chance_bps : Model -> U64
 crit_chance_bps = |m| {
     base = 500 + passive_level(m, Luck) * 1000
     perk = if has_perk(m.meta, "lucky_star") { 1000 } else { 0 }
-    min_u64(8500, base + perk)
+    RocNum.min_u64(8500, base + perk)
 }
 
 effective_cd : Model, WeaponSlot -> U64
@@ -689,7 +681,7 @@ roll_crit : Model, U64 -> { m : Model, dmg : U64, crit : Bool }
 roll_crit = |m, base_dmg| {
     r = rng_range(m.rng, 10000)
     is_crit = r.val < crit_chance_bps(m)
-    dmg = if is_crit { max_u64_pair(1, (base_dmg * 175) / 100) } else { base_dmg }
+    dmg = if is_crit { RocNum.max_u64(1, (base_dmg * 175) / 100) } else { base_dmg }
     { m: { ..m, rng: r.rng }, dmg, crit: is_crit }
 }
 
@@ -701,7 +693,7 @@ damage_enemy_at = |m, eid, base_dmg, apply_chill| {
         if e.id != eid {
             { ..acc, enemies: List.append(acc.enemies, e) }
         } else {
-            next_chill = if apply_chill { max_u64_pair(e.chill, 2) } else { e.chill }
+            next_chill = if apply_chill { RocNum.max_u64(e.chill, 2) } else { e.chill }
             if cr.dmg >= e.hp {
                 on_enemy_killed(acc, e)
             } else {
@@ -720,9 +712,9 @@ on_enemy_killed = |m, e| {
     r1 = rng_range(m.rng, 100)
     luck = passive_level(m, Luck)
     gem_pickup = if is_elite or is_mini or is_final or r1.val < 12 + luck * 6 {
-        { kind: GemBig, x: e.x, y: e.y, val: max_u64_pair(5, e.xp) }
+        { kind: GemBig, x: e.x, y: e.y, val: RocNum.max_u64(5, e.xp) }
     } else {
-        { kind: GemSmall, x: e.x, y: e.y, val: max_u64_pair(1, e.xp) }
+        { kind: GemSmall, x: e.x, y: e.y, val: RocNum.max_u64(1, e.xp) }
     }
     p1 = List.append(m.pickups, gem_pickup)
     # Guaranteed chest on Elite / Boss kills
@@ -1066,8 +1058,8 @@ make_enemy = |id, kind, x, y, wave, heat| {
         FinalBoss => { hp: 180, dmg: 11, xp: 30 }
     }
     wave_hp_bps = 10000 + sat_sub(wave, 1) * 1000
-    hp = max_u64_pair(1, (((base.hp * wave_hp_bps) / 10000) * mods.enemy_hp_bps) / 10000)
-    dmg = max_u64_pair(1, (base.dmg * mods.enemy_damage_bps) / 10000)
+    hp = RocNum.max_u64(1, (((base.hp * wave_hp_bps) / 10000) * mods.enemy_hp_bps) / 10000)
+    dmg = RocNum.max_u64(1, (base.dmg * mods.enemy_damage_bps) / 10000)
     { id, kind, x, y, hp, max_hp: hp, dmg, xp: base.xp, chill: 0, charge_cd: 0, shoot_cd: 2 }
 }
 
@@ -1120,7 +1112,7 @@ spawn_pack = |m, count|
 run_wave_director : Model -> Model
 run_wave_director = |m| {
     raw_wave = 1 + (sat_sub(m.ticks, 1) / wave_len)
-    next_wave = if m.endless { raw_wave } else { min_u64(max_waves, raw_wave) }
+    next_wave = if m.endless { raw_wave } else { RocNum.min_u64(max_waves, raw_wave) }
     m_w = if next_wave > m.wave {
         { ..m, wave: next_wave, notice: "Wave ${U64.to_str(next_wave)} begins!" }
     } else {
@@ -1238,7 +1230,7 @@ step_enemies = |m| {
             sdx = if acc.m.px > pos_and_cd.x { 1 } else if acc.m.px < pos_and_cd.x { -1 } else { 0 }
             sdy = if acc.m.py > pos_and_cd.y { 1 } else if acc.m.py < pos_and_cd.y { -1 } else { 0 }
             bolt : Projectile
-            bolt = { x: pos_and_cd.x, y: pos_and_cd.y, dx: sdx, dy: sdy, dmg: max_u64_pair(2, e.dmg / 2), ttl: 6 }
+            bolt = { x: pos_and_cd.x, y: pos_and_cd.y, dx: sdx, dy: sdy, dmg: RocNum.max_u64(2, e.dmg / 2), ttl: 6 }
             { bolts: List.append(acc.m.bolts, bolt), scd: if e.kind == FinalBoss { 2 } else { 3 } }
         } else {
             { bolts: acc.m.bolts, scd: sat_sub(e.shoot_cd, 1) }
@@ -1291,7 +1283,7 @@ step_bolts = |m| {
 gain_xp : Model, U64 -> Model
 gain_xp = |m, base_xp| {
     bonus = char_stats(m.char_id).xp_pct
-    gained = max_u64_pair(1, (base_xp * (100 + bonus)) / 100)
+    gained = RocNum.max_u64(1, (base_xp * (100 + bonus)) / 100)
     next_xp = sat_add(m.xp, gained)
     need = xp_needed(m.level)
     if next_xp >= need and List.is_empty(m.pending_draft) and Health.is_alive(m.health) {
@@ -1312,7 +1304,7 @@ collect_pickups = |m| {
                 GemSmall | GemBig =>
                     { ..acc, m: gain_xp({ ..acc.m, score: sat_add(acc.m.score, p.val * 3) }, p.val) }
                 Heart => {
-                    heal_amt = max_u64_pair(10, (acc.m.health.max_hp * p.val) / 100)
+                    heal_amt = RocNum.max_u64(10, (acc.m.health.max_hp * p.val) / 100)
                     hh = Health.heal(acc.m.health, heal_amt)
                     { ..acc, m: { ..acc.m, health: hh.state, notice: "Heart restored +${U64.to_str(hh.restored)} HP!" } }
                 }
@@ -1330,7 +1322,7 @@ collect_pickups = |m| {
         List.fold(res.kept, { m: res.m, kept: [] }, |acc, p| match p.kind {
             GemSmall | GemBig => { ..acc, m: gain_xp({ ..acc.m, score: sat_add(acc.m.score, p.val * 3) }, p.val) }
             Heart => {
-                hh = Health.heal(acc.m.health, max_u64_pair(10, (acc.m.health.max_hp * p.val) / 100))
+                hh = Health.heal(acc.m.health, RocNum.max_u64(10, (acc.m.health.max_hp * p.val) / 100))
                 { ..acc, m: { ..acc.m, health: hh.state } }
             }
             _ => { ..acc, kept: List.append(acc.kept, p) }
@@ -1410,7 +1402,7 @@ open_draft : Model, Bool -> Model
 open_draft = |m, from_chest| {
     pool = build_draft_pool(m, from_chest)
     # Deterministic Fisher-Yates style pick of up to 3 options, evolutions first!
-    picked_evos = List.sublist(pool.evolutions, { start: 0, len: min_u64(3, List.len(pool.evolutions)) })
+    picked_evos = List.sublist(pool.evolutions, { start: 0, len: RocNum.min_u64(3, List.len(pool.evolutions)) })
     need = sat_sub(3, List.len(picked_evos))
     shuffled = pick_distinct(m.rng, pool.regulars, need, [])
     fallback_heal : DraftOption
@@ -1462,7 +1454,7 @@ apply_draft_choice = |m, idx|
                     AddPassive(pid) => add_or_upgrade_passive(m, pid)
                     Evolve(wid) => evolve_weapon(m, wid)
                     BonusHeal => {
-                        hh = Health.heal(m.health, max_u64_pair(15, (m.health.max_hp * 40) / 100))
+                        hh = Health.heal(m.health, RocNum.max_u64(15, (m.health.max_hp * 40) / 100))
                         { ..m, health: hh.state, notice: "Field Ration restored +${U64.to_str(hh.restored)} HP." }
                     }
                     BonusPower => {
@@ -1491,7 +1483,7 @@ add_or_upgrade_weapon : Model, WeaponId -> Model
 add_or_upgrade_weapon = |m, wid| {
     exists = List.any(m.weapons, |s| s.id == wid)
     next_weapons = if exists {
-        List.map(m.weapons, |s| if s.id == wid { { ..s, level: min_u64(max_weapon_lv, s.level + 1) } } else { s })
+        List.map(m.weapons, |s| if s.id == wid { { ..s, level: RocNum.min_u64(max_weapon_lv, s.level + 1) } } else { s })
     } else {
         List.append(m.weapons, { id: wid, level: 1, cd: 0, evolved: Bool.False })
     }
@@ -1502,7 +1494,7 @@ add_or_upgrade_passive : Model, PassiveId -> Model
 add_or_upgrade_passive = |m, pid| {
     exists = List.any(m.passives, |s| s.id == pid)
     next_passives = if exists {
-        List.map(m.passives, |s| if s.id == pid { { ..s, level: min_u64(max_passive_lv, s.level + 1) } } else { s })
+        List.map(m.passives, |s| if s.id == pid { { ..s, level: RocNum.min_u64(max_passive_lv, s.level + 1) } } else { s })
     } else {
         List.append(m.passives, { id: pid, level: 1 })
     }
@@ -1519,7 +1511,7 @@ add_or_upgrade_passive = |m, pid| {
 evolve_weapon : Model, WeaponId -> Model
 evolve_weapon = |m, wid| {
     next_weapons = List.map(m.weapons, |s|
-        if s.id == wid { { ..s, level: max_u64_pair(s.level, 3), evolved: Bool.True, cd: 0 } } else { s }
+        if s.id == wid { { ..s, level: RocNum.max_u64(s.level, 3), evolved: Bool.True, cd: 0 } } else { s }
     )
     { ..m, weapons: next_weapons, score: sat_add(m.score, 150), notice: "EVOLVED into ${evo_name(wid)}!" }
 }
@@ -1621,8 +1613,8 @@ finalize_run = |m, cleared| {
             history: rec.ledger,
             meta: meta2,
             past_attempts: past_capped,
-            best_wave: max_u64_pair(m.best_wave, m.wave),
-            best_kills: max_u64_pair(m.best_kills, m.kills),
+            best_wave: RocNum.max_u64(m.best_wave, m.wave),
+            best_kills: RocNum.max_u64(m.best_kills, m.kills),
             recorded_end: Bool.True,
             pending_draft: [],
             draft_from_chest: Bool.False,
@@ -1644,7 +1636,7 @@ maybe_wave_clear = |m| {
         m
     } else {
         bonus = 25 + m.wave * 10
-        next_wave = if m.endless { m.wave + 1 } else { min_u64(max_waves, m.wave + 1) }
+        next_wave = if m.endless { m.wave + 1 } else { RocNum.min_u64(max_waves, m.wave + 1) }
         cleared = {
             ..m,
             wave: next_wave,
@@ -1715,8 +1707,8 @@ step_one_tick = |m, action| {
         m8 = {
             ..m7,
             score: sat_add(m7.score, 2),
-            best_wave: max_u64_pair(m7.best_wave, m7.wave),
-            best_kills: max_u64_pair(m7.best_kills, m7.kills),
+            best_wave: RocNum.max_u64(m7.best_wave, m7.wave),
+            best_kills: RocNum.max_u64(m7.best_kills, m7.kills),
         }
         # 9. Record replay frame & check victory / death
         state_lbl = match action {
@@ -1780,7 +1772,6 @@ parse_char_word = |w| match w {
     "bulwark" | "3" => Ok(Bulwark)
     _ => Err(Invalid)
 }
-
 
 # Contextual hint: one concrete next action for the current phase. Pure
 # advice from live state (nearest foe/loot, draft contents, HP, dash cd);
@@ -2250,13 +2241,12 @@ render_loadout = |m| {
     "W: ${ws}  |  P: ${ps}"
 }
 
-
 # Live score / wave progress: where the run stands and what ends the wave.
 progress_line : Model -> Str
 progress_line = |m| {
     next_at = m.wave * wave_len + 1
     remaining = sat_sub(next_at, m.ticks)
-    elapsed = sat_sub(wave_len, min_u64(wave_len, remaining))
+    elapsed = sat_sub(wave_len, RocNum.min_u64(wave_len, remaining))
     bar = Str.join_with(List.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], |i| if i < elapsed { "=" } else { "-" }), "")
     wave_of = if m.endless { "" } else { "/${U64.to_str(max_waves)}" }
     next_label = if remaining == 0 { "overtime" } else { "next in ${U64.to_str(remaining)}t" }

@@ -851,6 +851,8 @@ test('Android id.audio/v1 bridge oracle • handshake, setPrefs, mute, haptics, 
 })
 
 test('regression: Android adapter preserves channel mute/reducedMotion, rejects null/empty volumes, guards malformed/huge messages, clears onmessage, and skips muted/handled oscillators',t=>{
+  // The sky follows the real clock. Stay between thunderclaps, which add their own sound.
+  t.mock.method(Date,'now',()=>38000*46_000_000+20_000)
   const oscillators=[]
   const gainNodes=[]
   for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){
@@ -1107,4 +1109,49 @@ test('Alarm clear, shrouded Backroom ball culling, and hotel blackout blending o
   atmo.effects(fxCtx,0,1600,2400,2000)
   assert.ok(fills.some(f=>typeof f.style==='string'&&f.style.startsWith('rgba(0,0,0,')),'hotel blackout draws dimming overlay')
 })
+
+test('regression: manual gate toggle and offline triggerAlarm clear synced so subsequent offline alarm survives step()',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',false]])
+  let isOnline=true
+  const occupants=[{id:'occ',x:-764,y:1200}]
+  const arcadeBtn={kind:'button',key:'arcade',x:-304,y:1880,w:32,h:24}
+  const atmo=atmosphere({
+    player:{x:-304,y:1880},
+    people:()=>occupants,
+    online:()=>isOnline,
+    objects:[
+      {kind:'shutter',key:'arcade',x:-764,y:1840,w:832,h:20,solid:false},
+      arcadeBtn,
+    ],
+    room:(x,y)=>x>=-1460&&x<-72&&y>=220&&y<1840?'Arcade':'Atrium',
+    read:(k,d)=>state.has(k)?state.get(k):d,
+    confirmed:(k,d)=>state.has(k)?state.get(k):d,
+    write:(k,v)=>{state.set(k,v);return true},
+    local:(_k,d)=>d,
+    say:()=>{},
+  })
+
+  // 1. Trigger online alarm while Arcade is occupied (sets st.synced = true).
+  atmo.act(arcadeBtn)
+  assert.equal(atmo.alarmState().arcade.active,true)
+
+  // 2. Room empties and alarm cleared via manual gate toggle (close then re-open).
+  occupants.length=0
+  state.set('arcadeAlarm',false)
+  atmo.act(arcadeBtn)
+  assert.equal(state.get('arcade'),true)
+  assert.equal(atmo.alarmState().arcade.active,false)
+  atmo.act(arcadeBtn)
+  assert.equal(state.get('arcade'),false)
+  assert.equal(atmo.alarmState().arcade.active,false)
+
+  // 3. Go offline, re-occupy Arcade, call triggerAlarm('arcade'), then step(0.1).
+  isOnline=false
+  occupants.push({id:'occ2',x:-764,y:1200})
+  assert.equal(atmo.triggerAlarm('arcade'),true)
+  assert.equal(atmo.alarmState().arcade.active,true)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().arcade.active,true,'stale synced=true from earlier online alarm must not cancel offline alarm on step()')
+})
+
 

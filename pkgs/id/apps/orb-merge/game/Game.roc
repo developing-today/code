@@ -1,3 +1,4 @@
+import lib.RocNum
 import orb.Contact
 import orb.Drop
 import orb.Game as OrbGame
@@ -31,6 +32,9 @@ Model : {
     phase : Str,
     attempt : U64,
     level : U64,
+    hints_used : U64,
+    hint_debt : U64,
+    base_seed : U64,
     current_frames : List(Overlay.Frame),
     timeline : Overlay.Timeline,
     command_log : List(Str),
@@ -93,6 +97,54 @@ starting_target_tier = 4
 # one target tier higher (Lv1 -> T4 ... Lv7+ -> T10 Nova directly).
 target_for_level : U64 -> U64
 target_for_level = |level| if level >= 7 { 10 } else { 3 + level }
+
+# Hint/scout oracle budget: shared, lifetime-of-session cap with
+# escalating debt (10, 20, 40, 80, 160). Debt and the used count
+# survive reset/next/seed/restore, so they cannot be shed by
+# restarting, quitting to a new seed, losing, or snapshot replay.
+max_hints : U64
+max_hints = 5
+
+hint_cost : U64 -> U64
+hint_cost = |used| match used {
+    0 => 10
+    1 => 20
+    2 => 40
+    3 => 80
+    _ => 160
+}
+
+net_score : Model -> U64
+net_score = |m| RocNum.sub_floor(m.score, m.hint_debt)
+
+# S-F grade from best tier, goals cleared, net (post-debt) score,
+# merges, and a win bonus, minus hint/attempt penalties. A Nova win
+# grades B-S depending on debt/attempts; a bare top-out grades F.
+grade_points : Model -> U64
+grade_points = |m| {
+    won_bonus = if m.phase == "won" or m.best_tier >= 10 { 200 } else { 0 }
+    base = m.best_tier * 70 + m.targets_cleared * 20 + RocNum.min_u64(net_score(m), 1000) + RocNum.min_u64(m.merges, 50) * 2 + won_bonus
+    penalty = m.hints_used * 25 + RocNum.min_u64(RocNum.sub_floor(m.attempt, 1), 12) * 15
+    RocNum.sub_floor(base, penalty)
+}
+
+grade_letter : Model -> Str
+grade_letter = |m| {
+    pts = grade_points(m)
+    if pts >= 1800 {
+        "S"
+    } else if pts >= 1500 {
+        "A"
+    } else if pts >= 1100 {
+        "B"
+    } else if pts >= 700 {
+        "C"
+    } else if pts >= 350 {
+        "D"
+    } else {
+        "F"
+    }
+}
 
 board_cols : U64
 board_cols = 40
@@ -162,11 +214,14 @@ init = |raw_seed| {
         phase: "playing",
         attempt: 1,
         level: 1,
+        hints_used: 0,
+        hint_debt: 0,
+        base_seed: seed,
         current_frames: [],
         timeline: Overlay.empty,
         command_log: [],
         inspect: "",
-        notice: "Goal: merge pairs up to T4 Amber. Aim a/d, drop, or press [Hint].",
+        notice: "GOAL: merge to T4 Amber. a/d aim, [drop]; [hint] costs debt.",
     }
 }
 
@@ -215,16 +270,17 @@ effective_timeline : Model -> Overlay.Timeline
 effective_timeline = |m| archive_attempt(m)
 
 is_aim_log : Str -> Bool
-is_aim_log = |cmd| cmd == "hint" or Str.starts_with(cmd, "x ")
+is_aim_log = |cmd| Str.starts_with(cmd, "x ")
 
 log_cmd : Model, Str -> List(Str)
 log_cmd = |m, canonical| {
     len = List.len(m.command_log)
     last = if len == 0 { "" } else { List.get(m.command_log, len - 1) ?? "" }
     if len > 0 and is_aim_log(canonical) and is_aim_log(last) {
-        # Aims are logged absolute ("x <n>") and hint depends only on the
-        # board, so a newer aim/hint fully supersedes the previous one;
-        # aim spam can no longer overflow and truncate the snapshot tape.
+        # Aims are logged absolute ("x <n>"), so a newer aim fully
+        # supersedes the previous one; aim spam can no longer overflow
+        # the snapshot tape. Hint/scout entries never coalesce away:
+        # each one charged debt that restore must re-derive.
         List.concat(List.take_first(m.command_log, len - 1), [canonical])
     } else if len >= max_command_log {
         m.command_log
@@ -241,8 +297,8 @@ clear_records = |m| if m.inspect == "records" { { ..m, inspect: "" } } else { m 
 is_state_command : Model, List(Str) -> Bool
 is_state_command = |m, parts| {
     match parts {
-        ["left"] | ["a"] | ["h"] | ["right"] | ["d"] | ["l"] | ["drop"] | ["space"] | ["enter"] | ["s"] | ["hint"] | ["tip"] | ["suggest"] | ["reset"] | ["retry"] | ["restart"] | ["r"] => Bool.True
-        ["col", _] | ["x", _] | ["drop", _] => Bool.True
+        ["left"] | ["a"] | ["h"] | ["right"] | ["d"] | ["l"] | ["drop"] | ["space"] | ["enter"] | ["s"] | ["hint"] | ["tip"] | ["suggest"] | ["scout"] | ["reset"] | ["retry"] | ["restart"] | ["r"] => Bool.True
+        ["col", _] | ["x", _] | ["drop", _] | ["seed", _] => Bool.True
         ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] => m.over or m.phase == "won"
         _ => Bool.False
     }
@@ -261,6 +317,18 @@ ascii_lower = |raw| {
 # Command Parsing & Update
 # ---------------------------------------------------------------------------
 
+# Exact command shapes. Anything else (unknown word, missing arg,
+# extra args) is junk: a loud ERROR notice and zero state change,
+# including the current inspect view.
+valid_shape : List(Str) -> Bool
+valid_shape = |parts| {
+    match parts {
+        ["left"] | ["a"] | ["h"] | ["right"] | ["d"] | ["l"] | ["drop"] | ["space"] | ["enter"] | ["s"] | ["scout"] | ["hint"] | ["tip"] | ["suggest"] | ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] | ["queue"] | ["preview"] | ["reset"] | ["retry"] | ["restart"] | ["r"] | ["orbs"] | ["trace"] | ["replay"] | ["help"] | ["?"] | ["menu"] | ["commands"] | ["legend"] | ["records"] | ["look"] | ["back"] | ["close"] | ["board"] => Bool.True
+        ["col", _] | ["x", _] | ["drop", _] | ["seed", _] => Bool.True
+        _ => Bool.False
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
     if Str.starts_with(raw, "{") {
@@ -271,46 +339,87 @@ update = |m, _dt, raw| {
         trimmed = Str.trim(raw)
         lower = ascii_lower(trimmed)
         parts = List.keep_if(Str.split_on(lower, " "), |p| p != "")
-        # Any command other than "records" itself leaves the JSON view,
-        # so its feedback notice is never hidden behind the export.
-        base = if m.inspect == "records" and parts != ["records"] { { ..m, inspect: "" } } else { m }
-        if List.len(base.command_log) >= max_command_log and is_state_command(base, parts) {
-            { ..base, notice: "Command log full (${max_command_log.to_str()}): snapshot now, or 'seed <n>' for a clean log." }
+        if List.len(parts) == 0 {
+            { ..m, notice: "ERROR: empty command - no change. Type drop, hint, next, reset, help (a/d aim)." }
+        } else if !valid_shape(parts) {
+            { ..m, notice: "ERROR: unknown or extra-arg command '${trimmed}' - no change. Try drop, hint, next, reset, help." }
+        } else if List.len(m.command_log) >= max_command_log and is_state_command(m, parts) {
+            { ..m, notice: "ERROR: command log full (${max_command_log.to_str()}) - no change. Snapshot now; look/help/records/queue still work." }
         } else {
             match parts {
-                [] => { ..base, notice: "Type a command: drop, hint, next, reset, help (a/d aim)." }
-                ["left"] | ["a"] | ["h"] => do_aim_left(base)
-                ["right"] | ["d"] | ["l"] => do_aim_right(base)
-                ["col", arg] => do_aim_col(base, arg)
-                ["x", arg] => do_aim_x(base, arg)
-                ["drop"] | ["space"] | ["enter"] | ["s"] => do_drop(base, base.aim_x, "drop")
-                ["drop", arg] => do_drop_at(base, arg)
-                ["scout"] => do_scout(base)
-                ["hint"] | ["tip"] | ["suggest"] => do_hint(base)
-                ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] => do_next(base)
-                ["queue"] | ["preview"] => do_queue(base)
-                ["seed", arg] => do_seed(base, arg)
-                ["reset"] | ["retry"] | ["restart"] | ["r"] => do_reset(base)
-                ["orbs"] => toggle_inspect(base, "orbs", "Showing orb coordinates. Type 'orbs' to close.")
-                ["trace"] | ["replay"] => toggle_inspect(base, "trace", "Showing replay overlay trace. Type 'trace' to close.")
-                ["help"] | ["?"] | ["menu"] | ["commands"] => toggle_inspect(base, "help", "Showing commands. Type 'help' to close.")
-                ["legend"] => toggle_inspect(base, "legend", "Showing tier legend. Type 'legend' to close.")
-                ["records"] => toggle_inspect(base, "records", "Showing JSON records. Type 'records' to close.")
-                ["look"] | ["back"] | ["close"] | ["board"] => { ..base, inspect: "", notice: "Aim x=${base.aim_x.to_str()} (col ${aim_col_of(base.aim_x).to_str()}). Goal T${tier_glyph(base.target_tier)} ${tier_name(base.target_tier)}." }
-                _ => { ..base, notice: "Unknown '${trimmed}'. Try drop, hint, next, reset, help." }
+                ["left"] | ["a"] | ["h"] => do_aim_left(m)
+                ["right"] | ["d"] | ["l"] => do_aim_right(m)
+                ["col", arg] => do_aim_col(m, arg)
+                ["x", arg] => do_aim_x(m, arg)
+                ["drop"] | ["space"] | ["enter"] | ["s"] => do_drop(m, m.aim_x, "drop")
+                ["drop", arg] => do_drop_at(m, arg)
+                ["scout"] => do_scout(m)
+                ["hint"] | ["tip"] | ["suggest"] => do_hint(m)
+                ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] => do_next(m)
+                ["queue"] | ["preview"] => do_queue(m)
+                ["seed", arg] => do_seed(m, arg)
+                ["reset"] | ["retry"] | ["restart"] | ["r"] => do_reset(m)
+                ["orbs"] => toggle_inspect(m, "orbs", "Showing orb coordinates. Type 'orbs' to close.")
+                ["trace"] | ["replay"] => toggle_inspect(m, "trace", "Showing replay overlay trace. Type 'trace' to close.")
+                ["help"] | ["?"] | ["menu"] | ["commands"] => toggle_inspect(m, "help", "Showing commands. Type 'help' to close.")
+                ["legend"] => toggle_inspect(m, "legend", "Showing tier legend. Type 'legend' to close.")
+                ["records"] => toggle_inspect(m, "records", "Showing JSON records. Type 'records' to close.")
+                ["look"] | ["back"] | ["close"] | ["board"] => { ..m, inspect: "", notice: "Aim x=${m.aim_x.to_str()} (col ${aim_col_of(m.aim_x).to_str()}). GOAL T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)}." }
+                _ => { ..m, notice: "ERROR: unknown command '${trimmed}' - no change. Try drop, hint, next, reset, help." }
             }
         }
     }
 }
 
-# On-screen buttons: the declared bottom row is
-#   [< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]
-# (label spans x 0-6, 8-14, 16-21, 23-28, 30-36, 38-43, 45-51, 53-58
-# on the last view line) and each label runs exactly the same text
-# command, so button play logs (and replays) identically. Clicking the
-# aim/board rows aims at that column. Inspect views end with [back];
-# any click leaves the records JSON view, so pointer-only players are
-# never trapped.
+# On-screen buttons: every view ends with a state-aware
+#   Buttons: [left] [right] [drop] ...
+# row whose labels are verbatim commands the parser accepts as-is
+# (the default-controls deck sends the label text unchanged; the
+# text box / terminal take the same commands). Only live commands
+# are offered: no [next] mid-run (that is [queue]), no aim/drop/hint
+# after a loss, no [hint]/[scout] once the oracle budget is spent,
+# no state commands once the tape is full. Button-only play can aim,
+# drop, win, lose, and continue. Clicking the aim/board rows aims at
+# that column; any click leaves the records JSON view.
+buttons_for : Model -> List(Str)
+buttons_for = |m| {
+    if m.inspect == "records" {
+        ["back"]
+    } else if m.inspect == "help" {
+        ["back", "legend", "orbs", "trace", "records"]
+    } else if m.inspect != "" {
+        ["back", "help"]
+    } else if List.len(m.command_log) >= max_command_log {
+        ["queue", "help", "trace", "records"]
+    } else if m.over {
+        ["next", "reset", "help", "trace", "records"]
+    } else if m.phase == "won" {
+        if m.hints_used < max_hints {
+            ["left", "right", "drop", "hint", "scout", "next", "reset", "help"]
+        } else {
+            ["left", "right", "drop", "next", "reset", "help"]
+        }
+    } else if m.hints_used < max_hints {
+        ["left", "right", "drop", "hint", "scout", "queue", "reset", "help"]
+    } else {
+        ["left", "right", "drop", "queue", "reset", "help"]
+    }
+}
+
+buttons_line : Model -> Str
+buttons_line = |m| "Buttons: ${Str.join_with(List.map(buttons_for(m), |label| "[${label}]"), " ")}"
+
+# Which button label (if any) sits under column x of the Buttons row.
+button_at : Model, U64 -> Str
+button_at = |m, x| {
+    folded = List.fold(buttons_for(m), { start: 9.U64, found: "" }, |acc, label| {
+        width = List.len(Str.to_utf8(label)) + 2
+        hit = x >= acc.start and x < acc.start + width
+        { start: acc.start + width + 1, found: if hit { label } else { acc.found } }
+    })
+    folded.found
+}
+
 button : Model, Str -> Model
 button = |m, raw| {
     match RocJson.decode(raw) {
@@ -318,33 +427,21 @@ button = |m, raw| {
             is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
             x = RocJson.get_number_u64_or(doc, "x", 255)
             y = RocJson.get_number_u64_or(doc, "y", 255)
+            last = List.len(Str.split_on(view(m), "\n")) - 1
             if !is_click {
                 m
-            } else if m.inspect == "records" {
+            } else if m.inspect == "records" and y != last {
                 { ..m, inspect: "", notice: "Returned to board." }
+            } else if y == last {
+                cmd = button_at(m, x)
+                if cmd == "" { m } else { update(m, 1, cmd) }
             } else if m.inspect != "" {
-                last = List.len(Str.split_on(view(m), "\n")) - 1
-                if y == last and x < 8 {
-                    { ..m, inspect: "", notice: "Returned to board." }
-                } else {
-                    { ..m, notice: "Tap [back] (or type look) to return to the board." }
-                }
+                { ..m, notice: "Tap [back] (or type look) to return to the board." }
             } else if y >= 3 and y <= 18 and x >= 1 and x <= 40 {
                 update(m, 1, "x ${((x - 1) * 20).to_str()}")
-            } else if y == List.len(Str.split_on(view(m), "\n")) - 1 {
-                cmd = if x <= 6 { "left" }
-                    else if x >= 8 and x <= 14 { "right" }
-                    else if x >= 16 and x <= 21 { "drop" }
-                    else if x >= 23 and x <= 28 { "hint" }
-                    else if x >= 30 and x <= 36 { "scout" }
-                    else if x >= 38 and x <= 43 { "next" }
-                    else if x >= 45 and x <= 51 { "reset" }
-                    else if x >= 53 and x <= 58 { "help" }
-                    else { "" }
-                if cmd == "" { m } else { update(m, 1, cmd) }
             } else { m }
         }
-        Err(_) => m
+        Err(_) => { ..m, notice: "ERROR: malformed pointer event - no change." }
     }
 }
 
@@ -428,10 +525,10 @@ do_aim_col = |m, arg| {
                     notice: "Aimed at col ${col.to_str()} (x=${next_x.to_str()}).",
                 })
             } else {
-                { ..m, notice: "Usage: col <0-${max_col.to_str()}>" }
+                { ..m, notice: "ERROR: Usage: col <0-${max_col.to_str()}>" }
             }
         }
-        Err(_) => { ..m, notice: "Usage: col <0-${max_col.to_str()}>" }
+        Err(_) => { ..m, notice: "ERROR: Usage: col <0-${max_col.to_str()}>" }
     }
 }
 
@@ -448,10 +545,10 @@ do_aim_x = |m, arg| {
                     notice: "Aimed at x=${x.to_str()} (col ${aim_col_of(x).to_str()}).",
                 })
             } else {
-                { ..m, notice: "Usage: x <0-${OrbGame.arena.width.to_str()}>" }
+                { ..m, notice: "ERROR: Usage: x <0-${OrbGame.arena.width.to_str()}>" }
             }
         }
-        Err(_) => { ..m, notice: "Usage: x <0-${OrbGame.arena.width.to_str()}>" }
+        Err(_) => { ..m, notice: "ERROR: Usage: x <0-${OrbGame.arena.width.to_str()}>" }
     }
 }
 
@@ -462,21 +559,37 @@ do_drop_at = |m, arg| {
             if x <= OrbGame.arena.width {
                 do_drop({ ..m, aim_x: x }, x, "drop ${x.to_str()}")
             } else {
-                { ..m, notice: "Usage: drop <0-${OrbGame.arena.width.to_str()}>" }
+                { ..m, notice: "ERROR: Usage: drop <0-${OrbGame.arena.width.to_str()}>" }
             }
         }
-        Err(_) => { ..m, notice: "Usage: drop <0-${OrbGame.arena.width.to_str()}>" }
+        Err(_) => { ..m, notice: "ERROR: Usage: drop <0-${OrbGame.arena.width.to_str()}>" }
     }
 }
 
+# Seed is not a clean slate: it archives the run and starts the new
+# seed at the same level, with attempt, hint debt, timeline, and the
+# snapshot tape origin all preserved (and the seed change itself is
+# logged), so it cannot shed difficulty, debt, or attempts.
 do_seed : Model, Str -> Model
 do_seed = |m, arg| {
     match parse_canonical_u64(arg) {
         Ok(raw) => {
+            archived = archive_attempt(m)
             fresh = init(raw)
-            { ..fresh, notice: "Clean game, seed ${fresh.seed.to_str()} (old run/timeline discarded; reset/next keep replay)." }
+            {
+                ..fresh,
+                level: m.level,
+                target_tier: target_for_level(m.level),
+                attempt: m.attempt + 1,
+                hints_used: m.hints_used,
+                hint_debt: m.hint_debt,
+                base_seed: m.base_seed,
+                timeline: archived,
+                command_log: log_cmd(m, "seed ${fresh.seed.to_str()}"),
+                notice: "Seed ${fresh.seed.to_str()}, run #${(m.attempt + 1).to_str()}, Lv${m.level.to_str()} goal T${tier_glyph(target_for_level(m.level))} (level/attempts/hint debt ${m.hint_debt.to_str()} preserved).",
+            }
         }
-        Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
+        Err(_) => { ..m, notice: "ERROR: Usage: seed <non-negative integer> - no change." }
     }
 }
 
@@ -489,33 +602,41 @@ do_reset = |m| {
         level: m.level,
         target_tier: target_for_level(m.level),
         attempt: m.attempt + 1,
+        hints_used: m.hints_used,
+        hint_debt: m.hint_debt,
+        base_seed: m.base_seed,
         timeline: archived,
         command_log: log_cmd(m, "reset"),
         notice: "Archived run #${m.attempt.to_str()} (score ${m.score.to_str()}, best T${tier_glyph(m.best_tier)}). Retry run #${(m.attempt + 1).to_str()}, seed ${m.seed.to_str()}, Lv${m.level.to_str()} goal T${tier_glyph(target_for_level(m.level))}.",
     }
 }
 
-# Next is context-sensitive: mid-run it shows the preview queue; after
-# a win it starts the next, harder level on a fresh seed; after a loss
-# it starts a fresh-seed run at the same level. Reset retries the seed.
+# Next is earned, never flat: mid-run it only shows the preview
+# queue ([queue] is the offered button); after a win it starts the
+# next, harder level on a fresh seed; after a loss it eases one
+# level (floor Lv1) on a fresh seed. Reset retries the same
+# seed/level. Attempt and hint debt survive either way.
 do_next : Model -> Model
 do_next = |m| {
     if m.over or m.phase == "won" {
         won = m.best_tier >= 10 or m.phase == "won"
         archived = archive_attempt(m)
         fresh = init(normalize_seed(m.seed + 1))
-        level = if won { m.level + 1 } else { m.level }
+        level = if won { m.level + 1 } else if m.level > 1 { m.level - 1 } else { 1 }
         {
             ..fresh,
             level,
             target_tier: target_for_level(level),
             attempt: m.attempt + 1,
+            hints_used: m.hints_used,
+            hint_debt: m.hint_debt,
+            base_seed: m.base_seed,
             timeline: archived,
             command_log: log_cmd(m, "next"),
             notice: if won {
-                "Nova cleared (score ${m.score.to_str()})! Lv${level.to_str()} run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
+                "Nova cleared (score ${m.score.to_str()}, GRADE ${grade_letter(m)})! Lv${level.to_str()} run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
             } else {
-                "Next run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, Lv${level.to_str()} goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
+                "GRADE ${grade_letter(m)} - eased to Lv${level.to_str()} run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
             },
         }
     } else {
@@ -527,12 +648,12 @@ do_queue : Model -> Model
 do_queue = |m| {
     tiers = OrbGame.preview(m.core)
     if m.over {
-        { ..m, notice: "Run ended (${m.phase}). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
+        { ..m, inspect: "", notice: "Run ended (${m.phase}). 'next' = eased new seed, 'reset' = retry seed ${m.seed.to_str()}." }
     } else if List.len(tiers) == 0 {
-        { ..m, notice: "Next queue unavailable (run ended). 'next' or 'reset' to play again." }
+        { ..m, inspect: "", notice: "Next queue unavailable (run ended). 'next' or 'reset' to play again." }
     } else {
         labels = List.map(tiers, |t| "T${t.to_str()} ${tier_name(t)}")
-        { ..m, notice: "Next: ${Str.join_with(labels, " -> ")} (goal T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)})" }
+        { ..m, inspect: "", notice: "Next: ${Str.join_with(labels, " -> ")} (goal T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)})" }
     }
 }
 
@@ -548,7 +669,7 @@ nearest_same_dist : Model, U64, U64 -> U64
 nearest_same_dist = |m, tier, x| {
     List.fold(m.core.orbs, 9999, |best, o| {
         if o.tier == tier {
-            d = gap_u64(x, o.x)
+            d = RocNum.abs_diff(x, o.x)
             if d < best { d } else { best }
         } else {
             best
@@ -613,13 +734,22 @@ best_hint = |m| {
     })
 }
 
+# Hint and scout are the oracle: both draw on the shared capped
+# budget (max_hints) at escalating debt, both are logged on the
+# snapshot tape, and the debt survives reset/next/seed/loss/restore.
 do_hint : Model -> Model
 do_hint = |m| {
     if m.over {
-        { ..m, inspect: "", notice: "Run ended (${m.phase}). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
+        { ..m, inspect: "", notice: "Run ended (${m.phase}). 'next' = eased new seed, 'reset' = retry seed ${m.seed.to_str()}." }
+    } else if m.hints_used >= max_hints {
+        { ..m, notice: "ERROR: hint budget spent (${max_hints.to_str()}/${max_hints.to_str()}, debt ${m.hint_debt.to_str()}) - no change. Aim with a/d and [drop]." }
     } else {
         tier = next_tier_of(m)
         choice = best_hint(m)
+        cost = hint_cost(m.hints_used)
+        debt = m.hint_debt + cost
+        left = max_hints - (m.hints_used + 1)
+        suffix = " Cost ${cost.to_str()} debt (total ${debt.to_str()}, ${left.to_str()} hints left)."
         if !choice.valid {
             { ..m, inspect: "", notice: "Hint: no drop available. 'next' or 'reset' to play again." }
         } else if choice.top_out {
@@ -627,24 +757,30 @@ do_hint = |m| {
                 ..m,
                 aim_x: choice.x,
                 inspect: "",
+                hints_used: m.hints_used + 1,
+                hint_debt: debt,
                 command_log: log_cmd(m, "hint"),
-                notice: "Hint: DANGER - every scouted column tops out. Press [Next] or [Reset].",
+                notice: "Hint: DANGER - every scouted column tops out. Press [next] or [reset].${suffix}",
             }
         } else if choice.merges > 0 {
             {
                 ..m,
                 aim_x: choice.x,
                 inspect: "",
+                hints_used: m.hints_used + 1,
+                hint_debt: debt,
                 command_log: log_cmd(m, "hint"),
-                notice: "Hint: drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}) to merge x${choice.merges.to_str()} -> T${tier_glyph(choice.top_tier)} ${tier_name(choice.top_tier)}. Press [DROP].",
+                notice: "Hint: drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}) to merge x${choice.merges.to_str()} -> T${tier_glyph(choice.top_tier)} ${tier_name(choice.top_tier)}. Press [drop].${suffix}",
             }
         } else {
             {
                 ..m,
                 aim_x: choice.x,
                 inspect: "",
+                hints_used: m.hints_used + 1,
+                hint_debt: debt,
                 command_log: log_cmd(m, "hint"),
-                notice: "Hint: no merge yet - drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}), settles low at y=${choice.y.to_str()}. Keep matching pairs together.",
+                notice: "Hint: no merge yet - drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}), settles low at y=${choice.y.to_str()}.${suffix}",
             }
         }
     }
@@ -652,19 +788,30 @@ do_hint = |m| {
 
 do_scout : Model -> Model
 do_scout = |m| {
-    match predict_drop(m, m.aim_x) {
-        Err(msg) => { ..m, notice: "Scout: ${msg}" }
-        Ok(pred) => {
-            outcome_str = if pred.top_out {
-                "TOP OUT!"
-            } else if pred.merges > 0 {
-                "merge x${pred.merges.to_str()} -> T${pred.top_tier.to_str()}"
-            } else {
-                "settle"
-            }
-            {
-                ..m,
-                notice: "Scout x=${pred.x.to_str()}: y=${pred.y.to_str()} [${pred.support}] -> ${outcome_str}",
+    if m.hints_used >= max_hints {
+        { ..m, notice: "ERROR: hint budget spent (${max_hints.to_str()}/${max_hints.to_str()}, debt ${m.hint_debt.to_str()}) - no change. Aim with a/d and [drop]." }
+    } else {
+        match predict_drop(m, m.aim_x) {
+            Err(msg) => { ..m, notice: "ERROR: Scout: ${msg} - no change." }
+            Ok(pred) => {
+                outcome_str = if pred.top_out {
+                    "TOP OUT!"
+                } else if pred.merges > 0 {
+                    "merge x${pred.merges.to_str()} -> T${pred.top_tier.to_str()}"
+                } else {
+                    "settle"
+                }
+                cost = hint_cost(m.hints_used)
+                debt = m.hint_debt + cost
+                left = max_hints - (m.hints_used + 1)
+                {
+                    ..m,
+                    inspect: "",
+                    hints_used: m.hints_used + 1,
+                    hint_debt: debt,
+                    command_log: log_cmd(m, "scout"),
+                    notice: "Scout x=${pred.x.to_str()}: y=${pred.y.to_str()} [${pred.support}] -> ${outcome_str}. Cost ${cost.to_str()} debt (total ${debt.to_str()}, ${left.to_str()} hints left).",
+                }
             }
         }
     }
@@ -925,7 +1072,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         combo_txt = if next_combo > 1 { " (combo x${next_combo.to_str()})" } else { "" }
                         target_txt = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
                         danger_tag = if danger { " DANGER: stack crossed the danger line!" } else { "" }
-                        win_tag = if phase == "won" and m.phase != "won" { " NOVA! You win - [Next] for a harder level, or keep merging." } else { "" }
+                        win_tag = if phase == "won" and m.phase != "won" { " NOVA! You win - [next] for a harder level, or keep merging." } else { "" }
                         {
                             ..m,
                             core: settled_core,
@@ -1004,7 +1151,7 @@ predict_drop = |m, drop_x| {
 view : Model -> Str
 view = |m| {
     if m.inspect == "records" {
-        records(m)
+        "> ${clip_78(m.notice)}\n${goal_line(m)}\n${status_line(m)}\n${records(m)}\n${buttons_line(m)}"
     } else if m.inspect == "help" {
         view_help(m)
     } else if m.inspect == "legend" {
@@ -1019,7 +1166,7 @@ view = |m| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |m| if m.inspect == "records" { records(m) } else { view(m) }
+stdio_view = |m| view(m)
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
@@ -1047,14 +1194,11 @@ header_line = |m| {
     clip_78("=== ORB MERGE === Seed ${m.seed.to_str()} | T${m.core.turns.to_str()}/256 | Pts ${m.score.to_str()} | ${best}/${tgt}")
 }
 
-gap_u64 : U64, U64 -> U64
-gap_u64 = |a, b| if a > b { a - b } else { b - a }
-
 glyph_at : List(Contact.Orb), U64, U64, U64 -> Str
 glyph_at = |orbs, x, y, row| {
     tier = List.fold(orbs, 0.U64, |highest, body| {
-        dx = gap_u64(x, body.x)
-        dy = gap_u64(y, body.y)
+        dx = RocNum.abs_diff(x, body.x)
+        dy = RocNum.abs_diff(y, body.y)
         r = tier_radius(body.tier)
         if dx * dx + dy * dy <= r * r and body.tier > highest {
             body.tier
@@ -1091,17 +1235,15 @@ preview_line = |tiers, idx| {
 side_lines : Model -> List(Str)
 side_lines = |m| {
     tiers = OrbGame.preview(m.core)
-    drop_line = match predict_drop(m, m.aim_x) {
-        Ok(pred) => {
-            if pred.top_out {
-                "Drop: TOP OUT!"
-            } else if pred.merges > 0 {
-                "Drop: y=${pred.y.to_str()} MERGE!"
-            } else {
-                "Drop: y=${pred.y.to_str()} [${pred.support}]"
-            }
-        }
-        Err(_) => "Drop: unavailable"
+    # No free oracle in the side panel: exact landing/merge preview
+    # is what the capped [scout]/[hint] budget pays for. Only the
+    # top-out DANGER warning (status line) is always shown.
+    drop_line = if m.over {
+        "Drop: run ended"
+    } else if m.hints_used >= max_hints {
+        "Drop: no hints left"
+    } else {
+        "Drop: scout/hint previews"
     }
     danger_str = if m.in_danger { "DANGER (y<=180)" } else { "SAFE (y<=180)" }
     [
@@ -1117,9 +1259,9 @@ side_lines = |m| {
         "Orbs: ${List.len(m.core.orbs).to_str()}/64",
         "Line: ${danger_str}",
         "--------------------",
-        "Target: T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)}",
-        "Cleared: ${m.targets_cleared.to_str()} goals",
-        "Status: ${m.phase}",
+        "Target: T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)} (clr ${m.targets_cleared.to_str()})",
+        "Hints: ${m.hints_used.to_str()}/${max_hints.to_str()} debt ${m.hint_debt.to_str()}",
+        "Status: ${m.phase} grade ${grade_letter(m)}",
         "Level: ${m.level.to_str()} (run #${m.attempt.to_str()})",
     ]
 }
@@ -1136,11 +1278,11 @@ highest_top = |orbs| {
 goal_line : Model -> Str
 goal_line = |m| {
     if m.phase == "won" or m.best_tier >= 10 {
-        clip_78("Goal reached: T10 Nova! [Next] = harder Lv${(m.level + 1).to_str()} run, or keep merging.")
+        clip_78("GOAL reached: T10 Nova! GRADE ${grade_letter(m)} - [next] harder Lv${(m.level + 1).to_str()}, or keep merging.")
     } else if m.over {
-        clip_78("Run over (${m.phase}). [Next] = new seed, [Reset] = retry seed ${m.seed.to_str()} Lv${m.level.to_str()}.")
+        clip_78("GOAL missed (${m.phase}). GRADE ${grade_letter(m)} - [next] eased seed, [reset] retry Lv${m.level.to_str()}.")
     } else {
-        clip_78("Goal Lv${m.level.to_str()}: merge pairs to T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)} (best T${tier_glyph(m.best_tier)}); T10 Nova wins.")
+        clip_78("GOAL Lv${m.level.to_str()}: merge pairs to T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)} (best T${tier_glyph(m.best_tier)}); T10 wins. DANGER: y180.")
     }
 }
 
@@ -1152,15 +1294,15 @@ status_line = |m| {
         Err(_) => Bool.False
     }
     if m.over or m.phase == "won" {
-        clip_78("Score ${m.score.to_str()} | merges ${m.merges.to_str()} | best combo x${m.best_combo.to_str()} - [Next]/[Reset] to play again.")
+        clip_78("GRADE ${grade_letter(m)} (${grade_points(m).to_str()} pts, net ${net_score(m).to_str()}, debt ${m.hint_debt.to_str()}) score ${m.score.to_str()} merges ${m.merges.to_str()} - [next]/[reset].")
     } else if aim_top_out {
-        "DANGER: drop here tops out - move aim or press [Hint]."
+        "DANGER: drop here tops out - move aim with [left]/[right] or press [hint]."
     } else if m.in_danger or top <= danger_y {
         "DANGER: stack crossed y180 line - merge down or use a low column!"
     } else if top <= 360 {
-        "Warning: stack high near danger line y180 - plan merges or press [Hint]."
+        "DANGER: warning, stack high near y180 line - plan merges or press [hint]."
     } else {
-        "Safe below danger line. Cmds: a/d aim, drop, hint, scout, next, help."
+        "DANGER: none yet - Safe below danger line y180. Merge pairs upward."
     }
 }
 
@@ -1181,7 +1323,7 @@ view_main = |m| {
     aim_full = clip_78("${aim_row}  ${List.get(sides, 0) ?? ""}")
     header = header_line(m)
     notice_line = clip_78("> ${m.notice}")
-    buttons = "[< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]"
+    buttons = buttons_line(m)
     all_lines = List.concat(
         [header, goal_line(m), border, aim_full],
         List.concat(board_rows_list, [border, notice_line, status_line(m), buttons]),
@@ -1193,6 +1335,8 @@ view_help : Model -> Str
 view_help = |m| {
     lines = [
         header_line(m),
+        goal_line(m),
+        status_line(m),
         "> ${m.notice}",
         "--- COMMANDS ---",
         "  left | a | h          Aim left by 40 units (1 column)",
@@ -1201,19 +1345,20 @@ view_help = |m| {
         "  x <0-800>             Aim directly at board coordinate x",
         "  drop | space | enter  Drop next orb at aimed coordinate",
         "  drop <0-800>          Aim at x and drop immediately",
-        "  hint | tip            Aim at the best scouted column (merge first)",
-        "  scout                 Preview landing y, support, and merge here",
-        "  next | n              Queue; after win/lose, start the next run",
+        "  hint | tip            Oracle: aim at best column (capped, debt)",
+        "  scout                 Oracle: preview landing here (capped, debt)",
+        "  next | n              Queue; after win harder, after loss eased",
         "  queue | preview       Show upcoming 3-orb preview queue only",
         "  orbs                  Toggle exact integer orb list inspector",
         "  trace | replay        Toggle id-replay-overlay trace view",
-        "  seed <n>              Clean new game (discards run and replay)",
-        "  reset | restart | r   Archive run to replay & retry same seed",
+        "  seed <n>              New seed; level/attempts/debt preserved",
+        "  reset | restart | r   Archive run & retry same seed/level",
         "  records | legend      Toggle JSON export or tier legend",
         "  help | ? | look/back  Toggle help or return to board",
-        "Buttons: [< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]",
-        "Goal: merge pairs up the tiers to T10 Nova. Beware the y180 line!",
-        "[back]",
+        "GOAL: merge pairs up to T10 Nova. DANGER: y180 top-out line.",
+        "Hint/scout share ${max_hints.to_str()} uses, debt 10/20/40/80/160, kept across",
+        "reset/next/seed/loss/restore. Grade S-F on net score at run end.",
+        buttons_line(m),
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1222,6 +1367,8 @@ view_legend : Model -> Str
 view_legend = |m| {
     lines = [
         header_line(m),
+        goal_line(m),
+        status_line(m),
         "> ${m.notice}",
         "--- ORB TIERS (id-orb-merge radii) ---",
         "  1: Pebble (r40)   6: Cobalt (r150)",
@@ -1230,12 +1377,15 @@ view_legend = |m| {
         "  4: Amber  (r94)   9: Solar  (r292)",
         "  5: Jade   (r120)  A: Nova   (r360, tier 10 cap)",
         "Scoring: chain step k merging to T adds T*T*k * combo; settle +0.",
-        "Danger:  warning when stack top y<=360, DANGER at y<=180;",
+        "DANGER:  warning when stack top y<=360, DANGER at y<=180;",
         "         a blocked drop tops out and ends the run.",
         "Target:  Lv1 goal T4, +target*25 per goal up to T10 Nova;",
-        "         win, then [Next] starts a harder level (goal +1 tier).",
-        "Type 'legend' to close.",
-        "[back]",
+        "         win, then [next] starts a harder level (goal +1 tier);",
+        "         lose, then [next] eases one level (floor Lv1).",
+        "Grade:   S>=1800 A>=1500 B>=1100 C>=700 D>=350 else F, from best",
+        "         tier, goals, net score (score-debt), merges, win bonus,",
+        "         minus hint/attempt penalties. Shown on win/lose banners.",
+        buttons_line(m),
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1251,8 +1401,8 @@ view_orbs = |m| {
         })
     }
     lines = List.concat(
-        [header_line(m), "> ${m.notice}", "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
-        List.concat(orb_lines, ["Type 'orbs' to close.", "[back]"]),
+        [header_line(m), goal_line(m), status_line(m), "> ${m.notice}", "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
+        List.concat(orb_lines, [buttons_line(m)]),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1281,8 +1431,8 @@ view_trace = |m| {
         })
     }
     lines = List.concat(
-        [header_line(m), "> ${m.notice}", "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
-        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON.", "[back]"])),
+        [header_line(m), goal_line(m), status_line(m), "> ${m.notice}", "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
+        List.concat(att_lines, List.concat(marker_lines, [buttons_line(m)])),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1325,7 +1475,7 @@ records : Model -> Str
 records = |m| {
     next_json = Str.join_with(List.map(OrbGame.preview(m.core), U64.to_str), ",")
     overlay_json = Overlay.encode_json(effective_timeline(m))
-    summary = "Orb Merge seed ${m.seed.to_str()}, turns ${m.core.turns.to_str()}, score ${m.score.to_str()}, best T${tier_glyph(m.best_tier)}, merges ${m.merges.to_str()} (${m.phase})"
+    summary = "Orb Merge seed ${m.seed.to_str()}, turns ${m.core.turns.to_str()}, score ${m.score.to_str()}, net ${net_score(m).to_str()}, debt ${m.hint_debt.to_str()}, grade ${grade_letter(m)}, best T${tier_glyph(m.best_tier)}, merges ${m.merges.to_str()} (${m.phase})"
     app_result = Str.join_with([
         "{\"app_id\":\"orb-merge\"",
         "\"result_kind\":\"score\"",
@@ -1338,8 +1488,14 @@ records = |m| {
         "{\"app_id\":\"orb-merge\"",
         "\"seed\":${m.seed.to_str()}",
         "\"level\":${m.level.to_str()}",
+        "\"attempt\":${m.attempt.to_str()}",
         "\"turns\":${m.core.turns.to_str()}",
         "\"score\":${m.score.to_str()}",
+        "\"net_score\":${net_score(m).to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"hint_debt\":${m.hint_debt.to_str()}",
+        "\"grade\":${json_quote(grade_letter(m))}",
+        "\"grade_points\":${grade_points(m).to_str()}",
         "\"best_tier\":${m.best_tier.to_str()}",
         "\"target_tier\":${m.target_tier.to_str()}",
         "\"targets_cleared\":${m.targets_cleared.to_str()}",
@@ -1360,7 +1516,16 @@ records = |m| {
 
 # ---------------------------------------------------------------------------
 # Canonical Versioned Snapshot / Restore (OM1:<seed>:<count>:<tape>)
-# Format unchanged; legacy tapes restore to the same state.
+# <seed> is the tape-origin (base) seed: byte-identical to the old
+# encoding whenever no next/seed changed the run seed, and it makes
+# tapes containing next/seed replay to the true state (the old
+# encoding replayed them from the wrong seed). Legacy tapes
+# (left/right/col entries, pre-coalescing aims) still restore.
+# New tape entries are additive only: "scout" and "seed <n<1e6>".
+# Restore validates reachable-state bounds: every tape command must
+# actually log itself on replay (so forged drop-after-loss,
+# next-mid-run, hint/scout past the budget, etc. are rejected), and
+# the final hints/debt/level/attempt must be reachable values.
 # ---------------------------------------------------------------------------
 
 parse_canonical_u64 : Str -> Try(U64, [Invalid])
@@ -1379,13 +1544,17 @@ parse_canonical_u64 = |raw| {
 valid_tape_cmd : Str -> Bool
 valid_tape_cmd = |cmd| {
     match Str.split_on(cmd, " ") {
-        ["left"] | ["right"] | ["drop"] | ["reset"] | ["hint"] | ["next"] => Bool.True
+        ["left"] | ["right"] | ["drop"] | ["reset"] | ["hint"] | ["scout"] | ["next"] => Bool.True
         ["col", arg] => match parse_canonical_u64(arg) {
             Ok(n) => n <= max_col
             Err(_) => Bool.False
         }
         ["x", arg] | ["drop", arg] => match parse_canonical_u64(arg) {
             Ok(n) => n <= OrbGame.arena.width
+            Err(_) => Bool.False
+        }
+        ["seed", arg] => match parse_canonical_u64(arg) {
+            Ok(n) => n < seed_mod
             Err(_) => Bool.False
         }
         _ => Bool.False
@@ -1396,7 +1565,18 @@ snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
     tape = Str.join_with(m.command_log, ";")
-    "OM1:${m.seed.to_str()}:${count.to_str()}:${tape}"
+    "OM1:${m.base_seed.to_str()}:${count.to_str()}:${tape}"
+}
+
+debt_for_hints : U64 -> U64
+debt_for_hints = |used| match used {
+    0 => 0
+    1 => 10
+    2 => 30
+    3 => 70
+    4 => 150
+    5 => 310
+    _ => 9999
 }
 
 restore : Str -> Model
@@ -1414,10 +1594,32 @@ restore = |raw| {
                         if List.len(cmds) != count or List.any(cmds, |c| !valid_tape_cmd(c)) {
                             init(0)
                         } else {
-                            # Accept the replayed state even when its tape
-                            # canonicalizes (legacy left/right/col entries
-                            # and consecutive aims now log as one "x <n>").
-                            List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
+                            replayed = List.fold(cmds, { model: init(seed), ok: Bool.True }, |acc, cmd| {
+                                if !acc.ok {
+                                    acc
+                                } else {
+                                    before_len = List.len(acc.model.command_log)
+                                    after = update(acc.model, 1, cmd)
+                                    after_len = List.len(after.command_log)
+                                    last = if after_len == 0 { "" } else { List.get(after.command_log, after_len - 1) ?? "" }
+                                    expected = match Str.split_on(cmd, " ") {
+                                        ["left"] | ["right"] | ["col", _] | ["x", _] => "x ${after.aim_x.to_str()}"
+                                        _ => cmd
+                                    }
+                                    logged = last == expected and (after_len == before_len + 1 or (after_len == before_len and before_len > 0 and is_aim_log(expected)))
+                                    { model: after, ok: logged }
+                                }
+                            })
+                            m = replayed.model
+                            reachable = replayed.ok and
+                                m.hints_used <= max_hints and
+                                m.hint_debt == debt_for_hints(m.hints_used) and
+                                m.level >= 1 and m.level <= m.attempt and
+                                m.attempt <= count + 1 and
+                                m.best_tier <= 10 and m.core.turns <= max_turns and
+                                m.target_tier >= starting_target_tier and m.target_tier <= 10 and
+                                m.base_seed == seed
+                            if reachable { m } else { init(0) }
                         }
                     }
                 }
@@ -1464,6 +1666,10 @@ same_model = |a, b| {
         a.combo == b.combo and
         a.over == b.over and
         a.level == b.level and
+        a.attempt == b.attempt and
+        a.hints_used == b.hints_used and
+        a.hint_debt == b.hint_debt and
+        a.base_seed == b.base_seed and
         a.phase == b.phase
 }
 
@@ -1838,16 +2044,16 @@ click_at : Str, Str -> Str
 click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
 
 expect update(init(0), 1, click_at("11", "5")).aim_x == 200
-expect same_model(update(init(0), 1, click_at("18", "22")), update(init(0), 1, "drop"))
+expect same_model(update(init(0), 1, click_at("26", "22")), update(init(0), 1, "drop"))
 expect {
-    helped = update(init(0), 1, click_at("55", "22"))
+    helped = update(init(0), 1, click_at("64", "22"))
     last = List.len(Str.split_on(view(helped), "\n")) - 1
-    helped.inspect == "help" and update(helped, 1, click_at("2", last.to_str())).inspect == ""
+    helped.inspect == "help" and update(helped, 1, click_at("11", last.to_str())).inspect == ""
 }
 expect same_model(update(init(0), 1, click_at("2", "0")), init(0))
-expect Str.contains(view(init(0)), "[DROP]")
+expect Str.contains(view(init(0)), "Buttons: [left] [right] [drop]")
 expect {
-    clicked = update(update(init(0), 1, click_at("11", "5")), 1, click_at("18", "22"))
+    clicked = update(update(init(0), 1, click_at("11", "5")), 1, click_at("26", "22"))
     same_model(restore(snapshot(clicked)), clicked)
 }
 
@@ -1856,19 +2062,19 @@ expect {
 # (and the text aliases agree).
 expect {
     v = view(init(0))
-    Str.contains(v, "Goal Lv1: merge pairs to T4 Amber") and
-        Str.contains(v, "[< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]") and
+    Str.contains(v, "GOAL Lv1: merge pairs to T4 Amber") and
+        Str.contains(v, "Buttons: [left] [right] [drop] [hint] [scout] [queue] [reset] [help]") and
         Str.contains(v, "Safe below danger line") and
         all_lines_fit(v, 78) and escape_free(v)
 }
 expect {
     s1 = update(init(2), 1, "drop 200")
-    same_model(update(s1, 1, click_at("25", "22")), update(s1, 1, "hint")) and
+    same_model(update(s1, 1, click_at("33", "22")), update(s1, 1, "hint")) and
         same_model(update(s1, 1, "tip"), update(s1, 1, "hint")) and
-        same_model(update(s1, 1, click_at("40", "22")), update(s1, 1, "next")) and
-        same_model(update(s1, 1, click_at("48", "22")), update(s1, 1, "restart")) and
-        same_model(update(s1, 1, click_at("55", "22")), update(s1, 1, "?")) and
-        same_model(update(s1, 1, click_at("33", "22")), update(s1, 1, "scout"))
+        same_model(update(s1, 1, click_at("48", "22")), update(s1, 1, "queue")) and
+        same_model(update(s1, 1, click_at("56", "22")), update(s1, 1, "restart")) and
+        same_model(update(s1, 1, click_at("64", "22")), update(s1, 1, "?")) and
+        same_model(update(s1, 1, click_at("40", "22")), update(s1, 1, "scout"))
 }
 
 # 39. Hint scouts all columns, aims at the merging one, and the
@@ -1919,7 +2125,7 @@ expect {
     retry = update(nxt, 1, "reset")
     won.phase == "won" and won.best_tier == 10 and won.target_tier == 10 and
         won.targets_cleared == 7 and won.score == 1434 and
-        Str.contains(view(won), "Goal reached: T10 Nova") and
+        Str.contains(view(won), "GOAL reached: T10 Nova! GRADE S") and
         nxt.level == 2 and nxt.seed == 3 and nxt.target_tier == 5 and
         nxt.attempt == 2 and nxt.core.turns == 0 and nxt.phase == "playing" and
         retry.level == 2 and retry.target_tier == 5 and retry.seed == 3
@@ -1951,7 +2157,7 @@ expect {
 }
 
 # 43. Lose to completion: top-out ends the run, Next (and its
-# "continue" alias) starts a fresh-seed run at the same level that
+# "continue" alias) starts a fresh-seed run at the eased level (Lv1 floor) that
 # is immediately playable; turn-limit loss continues the same way.
 expect {
     base = init(2)
@@ -1965,7 +2171,8 @@ expect {
     limited = update(almost, 1, "drop 400")
     after_limit = update(limited, 1, "next")
     ended.over and ended.phase == "top_out" and
-        Str.contains(view(ended), "[Next] = new seed") and
+        Str.contains(view(ended), "GOAL missed (top_out). GRADE F") and
+        Str.contains(view(ended), "Buttons: [next] [reset] [help] [trace] [records]") and
         same_model(update(ended, 1, "continue"), nxt) and
         nxt.seed == 3 and nxt.level == 1 and nxt.attempt == 2 and
         nxt.phase == "playing" and played.core.turns == 1 and
@@ -1979,9 +2186,10 @@ expect {
     empty = update(init(0), 1, "")
     unknown = update(update(init(0), 1, "help"), 1, "frobnicate")
     rec = update(init(0), 1, "records")
-    Str.contains(empty.notice, "drop, hint, next, reset, help") and
-        Str.contains(unknown.notice, "Unknown 'frobnicate'") and
-        Str.contains(view(unknown), "Unknown 'frobnicate'") and
+    Str.contains(empty.notice, "ERROR: empty command") and
+        Str.contains(unknown.notice, "ERROR: unknown or extra-arg command 'frobnicate'") and
+        Str.contains(view(unknown), "ERROR: unknown or extra-arg command 'frobnicate'") and
+        unknown.inspect == "help" and
         rec.inspect == "records" and
         update(rec, 1, click_at("10", "10")).inspect == "" and
         update(rec, 1, "hint").inspect == ""
@@ -1998,4 +2206,159 @@ expect {
         legacy2.attempt == 2 and legacy2.core.turns == 1 and
         List.len(spam.command_log) == 1 and spam.aim_x == 200 and
         same_model(restore(snapshot(spam)), spam)
+}
+
+# 46. Hint/scout oracle is capped at 5 shared uses with escalating
+# debt 10+20+40+80+160=310; the 6th oracle is a loud ERROR with no
+# state change, and debt/attempts survive reset, seed, loss-next,
+# and snapshot restore. Spent budget removes [hint]/[scout] buttons.
+expect {
+    spent = play_cmds(init(2), ["drop 200", "hint", "drop", "scout", "hint", "scout", "hint"])
+    extra_hint = update(spent, 1, "hint")
+    extra_scout = update(spent, 1, "scout")
+    reset = update(spent, 1, "reset")
+    seeded = update(spent, 1, "seed 99")
+    base = init(2)
+    stacked : Model
+    stacked = {
+        ..base,
+        level: 3,
+        target_tier: 6,
+        attempt: 3,
+        hints_used: 2,
+        hint_debt: 30,
+        aim_x: 200,
+        core: { ..base.core, turns: 1, orbs: [at_orb(1, 1, 200, 40)] },
+    }
+    eased = update(update(stacked, 1, "drop 200"), 1, "next")
+    spent.hints_used == 5 and spent.hint_debt == 310 and spent.score == 9 and
+        Str.starts_with(extra_hint.notice, "ERROR: hint budget spent") and
+        Str.starts_with(extra_scout.notice, "ERROR: hint budget spent") and
+        extra_hint.hints_used == 5 and extra_hint.hint_debt == 310 and
+        List.len(extra_hint.command_log) == List.len(spent.command_log) and
+        extra_scout.aim_x == spent.aim_x and
+        buttons_line(spent) == "Buttons: [left] [right] [drop] [queue] [reset] [help]" and
+        reset.attempt == 2 and reset.hints_used == 5 and reset.hint_debt == 310 and
+        seeded.seed == 99 and seeded.base_seed == 2 and seeded.attempt == 2 and
+        seeded.hints_used == 5 and seeded.hint_debt == 310 and seeded.level == 1 and
+        same_model(restore(snapshot(spent)), spent) and
+        same_model(restore(snapshot(seeded)), seeded) and
+        eased.level == 2 and eased.target_tier == 5 and eased.attempt == 4 and
+        eased.hints_used == 2 and eased.hint_debt == 30 and eased.seed == 3
+}
+
+# 47. Junk and extra-arg input is a loud ERROR with zero state
+# change (board, tape, debt, and inspect view all preserved),
+# including inside the records view.
+expect {
+    base = update(play_cmds(init(2), ["drop 200", "hint"]), 1, "help")
+    junk = ["drop 200 extra", "left now", "hint now", "seed", "seed 1 2", "col", "quit", "drop x", ""]
+    rec_junk = update(update(init(0), 1, "records"), 1, "frobnicate")
+    List.all(junk, |cmd| {
+        j = update(base, 1, cmd)
+        Str.starts_with(j.notice, "ERROR:") and
+            snapshot(j) == snapshot(base) and
+            j.inspect == "help" and j.hint_debt == 10 and
+            j.core.turns == 1 and j.aim_x == base.aim_x
+    }) and
+        rec_junk.inspect == "records" and
+        Str.contains(view(rec_junk), "ERROR: unknown or extra-arg command 'frobnicate'") and
+        Str.contains(view(rec_junk), "Buttons: [back]")
+}
+
+# 48. Snapshot tape origin makes scout/seed tapes restore exactly;
+# forged tapes whose commands would not log on replay (next mid-run,
+# a 6th oracle, next after reset) or that break reachable bounds
+# (seed entry >= 1e6) fall back to init(0). A valid scout tape works.
+expect {
+    played = play_cmds(init(2), ["scout", "seed 7", "drop 200", "hint"])
+    scouted = restore("OM1:2:2:scout;scout")
+    snapshot(played) == "OM1:2:4:scout;seed 7;drop 200;hint" and
+        played.seed == 7 and played.base_seed == 2 and played.attempt == 2 and
+        played.hints_used == 2 and played.hint_debt == 30 and
+        same_model(restore(snapshot(played)), played) and
+        scouted.hints_used == 2 and scouted.hint_debt == 30 and
+        same_model(restore("OM1:2:2:next;drop"), init(0)) and
+        same_model(restore("OM1:2:6:hint;hint;hint;hint;hint;hint"), init(0)) and
+        same_model(restore("OM1:2:3:drop 200;reset;next"), init(0)) and
+        same_model(restore("OM1:2:1:seed 1000000"), init(0))
+}
+
+# 49. S-F grade is reachable across the range and shown on the win
+# banner: staged Nova win (expect 41 arithmetic) is S/2044; debt
+# demotes an A board to B; C/D/F boards grade as computed.
+# A: 9*70+6*20+800+20*2 = 1590. B: net 490, 630+120+490+40-125 =
+# 1155. C: 6*70+3*20+400+10*2 = 900. D: 4*70+20+200+3*2 = 506.
+expect {
+    base = init(2)
+    staged_win : Model
+    staged_win = {
+        ..base,
+        core: { ..base.core, turns: 3, orbs: [at_orb(1, 2, 740, 845), at_orb(2, 9, 292, 292), at_orb(3, 9, 292, 608)] },
+    }
+    won = update(staged_win, 1, "drop 740")
+    a_board : Model
+    a_board = { ..base, best_tier: 9, targets_cleared: 6, score: 800, merges: 20 }
+    b_board : Model
+    b_board = { ..a_board, hints_used: 5, hint_debt: 310 }
+    c_board : Model
+    c_board = { ..base, best_tier: 6, targets_cleared: 3, score: 400, merges: 10 }
+    d_board : Model
+    d_board = { ..base, best_tier: 4, targets_cleared: 1, score: 200, merges: 3 }
+    grade_letter(won) == "S" and grade_points(won) == 2044 and
+        Str.contains(view(won), "GRADE S (2044 pts, net 1434, debt 0)") and
+        grade_letter(a_board) == "A" and grade_points(a_board) == 1590 and
+        grade_letter(b_board) == "B" and grade_points(b_board) == 1155 and
+        grade_letter(c_board) == "C" and grade_points(c_board) == 900 and
+        grade_letter(d_board) == "D" and grade_points(d_board) == 506 and
+        grade_letter(init(0)) == "F" and grade_points(init(0)) == 0
+}
+
+# 50. Every view state ends with a verbatim Buttons row and shows
+# GOAL/DANGER; records() itself stays pure JSON. Button-only play
+# can lose (drop into a top-out, then [next]) and can take the
+# earned [next] after a win.
+expect {
+    mid = update(init(2), 1, "drop 200")
+    views = [
+        view(mid),
+        view(update(mid, 1, "help")),
+        view(update(mid, 1, "legend")),
+        view(update(mid, 1, "orbs")),
+        view(update(mid, 1, "trace")),
+        view(update(mid, 1, "records")),
+    ]
+    base = init(2)
+    stacked : Model
+    stacked = { ..base, aim_x: 200, core: { ..base.core, turns: 1, orbs: [at_orb(1, 1, 200, 40)] } }
+    lost = update(stacked, 1, click_at("26", "22"))
+    continued = update(lost, 1, click_at("11", "22"))
+    staged_win : Model
+    staged_win = {
+        ..base,
+        core: { ..base.core, turns: 3, orbs: [at_orb(1, 2, 740, 845), at_orb(2, 9, 292, 292), at_orb(3, 9, 292, 608)] },
+    }
+    won = update(staged_win, 1, "drop 740")
+    won_next = update(won, 1, click_at("48", "22"))
+    List.all(views, |v| Str.contains(v, "Buttons: [") and Str.contains(v, "GOAL") and Str.contains(v, "DANGER")) and
+        Str.starts_with(records(mid), "{") and !Str.contains(records(mid), "Buttons:") and
+        lost.over and lost.phase == "top_out" and
+        continued.seed == 3 and continued.level == 1 and continued.phase == "playing" and
+        buttons_line(won) == "Buttons: [left] [right] [drop] [hint] [scout] [next] [reset] [help]" and
+        won_next.level == 2 and won_next.seed == 3 and won_next.phase == "playing"
+}
+
+# 51. Next is only earned: mid-run it is the queue (no [next]
+# button, no advance); the side panel carries no free oracle
+# (no exact landing/merge preview) until scout/hint is paid for.
+expect {
+    mid = update(init(2), 1, "drop 200")
+    queued = update(mid, 1, "next")
+    !Str.contains(buttons_line(mid), "[next]") and
+        queued.seed == 2 and queued.attempt == 1 and queued.core.turns == 1 and
+        Str.contains(queued.notice, "Next: T2 Drop") and
+        !Str.contains(view(mid), "MERGE!") and
+        !Str.contains(view(mid), "Drop: y=") and
+        Str.contains(view(mid), "Drop: scout/hint previews") and
+        Str.contains(view(mid), "Hints: 0/5 debt 0")
 }

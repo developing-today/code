@@ -81,7 +81,13 @@ def chosen(meeting, offset):
 # plan(...).times(...) shows falling outside those hours in at least one
 # zone. The prompt lists candidate local times only -- it never marks which
 # candidate fits -- and a hint costs points (score may go negative, so a
-# hint is never free) and refuses to narrow the field to a giveaway.
+# hint is never free), eliminates a seed-chosen wrong start (never simply
+# the first wrong one, whose identity would leak the answer by elimination
+# order), and refuses to narrow the field to a giveaway. Restarting keeps
+# the seed and level setup but reshuffles every round, so a memorised or
+# revealed answer cannot be farmed; restarting after a win raises the
+# level (pricier hints). The Buttons row is state-aware and verbatim: it
+# lists exactly the single-letter commands accepted in the current state.
 
 # (requested local start, origin zone, other zones, minutes, choice count)
 # Rounds escalate: more zones, longer meetings, more choices, DST-divergence
@@ -95,6 +101,20 @@ ARCADE_ROUND_SPECS = (
 )
 ARCADE_STARTING_LIVES = 3
 ARCADE_WRONG_PENALTY = 25
+# Win grades by final score (a perfect run scores 100+150+200+250+300 =
+# 1000; buying every hint costs 960 and two wrong picks 50 more, so every
+# band down to F is reachable even on a win). A loss caps at D however
+# many points were banked, and quitting an unfinished run grades F.
+ARCADE_GRADE_BANDS = (("S", 950), ("A", 800), ("B", 600), ("C", 400), ("D", 0))
+
+
+def _arcade_grade(score, won):
+    if not won:
+        return "D" if score >= 0 else "F"
+    for grade, floor in ARCADE_GRADE_BANDS:
+        if score >= floor:
+            return grade
+    return "F"
 
 
 @dataclass(frozen=True)
@@ -122,6 +142,8 @@ class ArcadeResult:
     round_number: int
     status: str
     correct: bool | None = None
+    grade: str = "F"
+    level: int = 1
 
 
 def _arcade_fits(meeting, start):
@@ -179,9 +201,13 @@ def _make_arcade_round(index, seed):
 class ArcadeGame:
     """Pure Arcade Quarter state machine; the CLI is a thin shell over act()."""
 
-    def __init__(self, seed=0):
-        self.seed = int(seed)
-        self.restart()
+    def __init__(self, seed=None):
+        # No seed means a fresh shuffle each launch, so answers cannot be
+        # memorised across sessions; an explicit seed is deterministic.
+        self.seed = random.randrange(1_000_000_000) if seed is None else int(seed)
+        self.level = 1
+        self._run = 0
+        self._reset("New game. Find the one start that fits everywhere.")
 
     @property
     def total_rounds(self):
@@ -197,73 +223,142 @@ class ArcadeGame:
 
     @property
     def hint_cost(self):
-        # Escalates by round and with each hint bought in the round.
-        return 30 + 10 * self.round_index + 15 * self.hints_used
+        # Escalates by round, with each hint bought in the round, and level.
+        return 30 + 10 * self.round_index + 15 * self.hints_used \
+            + 10 * (self.level - 1)
 
-    def restart(self):
+    @property
+    def grade(self):
+        """Final grade once the run ends; F while it is still unfinished."""
+        return self._final_grade if self._final_grade is not None else "F"
+
+    def _round_seed(self):
+        # Run 0 keeps the legacy layout for an explicit seed; every restart
+        # reshuffles, so revealed/memorised answers cannot be replayed.
+        return self.seed if self._run == 0 else f"{self.seed}:{self._run}"
+
+    def _reset(self, message):
         self.score = 0
         self.lives = ARCADE_STARTING_LIVES
         self.round_index = 0
         self.status = "playing"
         self.eliminated = set()
         self.hints_used = 0
-        self._round = _make_arcade_round(0, self.seed)
-        return self._result("New game. Find the one start that fits everywhere.")
+        self._final_grade = None
+        self._won_run = False
+        self._round = _make_arcade_round(0, self._round_seed())
+        return self._result(message)
+
+    def restart(self):
+        """Fresh run on the same setup, reshuffled; a win raises the level."""
+        if self._won_run:  # also when quitting first, then restarting
+            self.level += 1
+        self._run += 1
+        return self._reset(
+            f"New game — level {self.level}, reshuffled. "
+            f"Find the one start that fits everywhere.")
+
+    def buttons(self):
+        """Exactly the commands accepted now, in Buttons-row order."""
+        if self.status == "playing":
+            remaining = [c.label for c in self.choices
+                         if c.label not in self.eliminated]
+            hint = ["H"] if len(remaining) > 2 else []
+            return tuple(remaining + hint + ["R", "Q"])
+        if self.status == "awaiting-next":
+            return ("N", "R", "Q")
+        if self.status in ("won", "lost"):
+            return ("R", "Q")
+        return ("R",)  # quit: only a reshuffled restart is accepted
 
     def prompt(self):
+        bands = " ".join(f"{grade}≥{floor}" for grade, floor in ARCADE_GRADE_BANDS)
+        if self.status == "playing":
+            danger = (f"DANGER: a wrong start costs {ARCADE_WRONG_PENALTY} pts "
+                      f"and 1 life; at 0 lives the game ends and a loss grades "
+                      f"at best D. Hints cost points and stop at 2 starts left.")
+        elif self.status == "awaiting-next":
+            danger = ("DANGER: none — round solved. Advancing raises the "
+                      "stakes; restarting forfeits this run's score.")
+        elif self.status == "won":
+            danger = (f"DANGER: none — you won, grade {self.grade}. Restarting "
+                      f"starts level {self.level + 1} with pricier hints.")
+        elif self.status == "lost":
+            danger = (f"DANGER: out of lives — game over, grade {self.grade}. "
+                      f"Restarting reshuffles every round.")
+        else:
+            danger = "DANGER: none — run abandoned, grade F. Restart reshuffles."
         lines = [
-            f"Arcade Quarter — round {self.round_number}/{self.total_rounds} · "
+            f"Arcade Quarter — level {self.level} · "
+            f"round {self.round_number}/{self.total_rounds} · "
             f"score {self.score} · lives {self.lives}",
+            f"GOAL: solve all {self.total_rounds} rounds. Win grades: "
+            f"{bands}, F below 0.",
+            danger,
             f"Exactly one listed start fits Monday–Friday 09:00–17:00 in every "
             f"zone for the full {self._round.duration_minutes} minutes. Which one?",
         ]
         for choice in self.choices:
             suffix = " (eliminated)" if choice.label in self.eliminated else ""
             lines.append(f"[{choice.label}] " + " · ".join(choice.lines) + suffix)
-        labels = "/".join(choice.label for choice in self.choices)
-        lines.append(
-            f"Buttons: [{labels}] choose · [H] hint (-{self.hint_cost} pts, "
-            f"eliminates one wrong start) · [N] next (after solving) · "
-            f"[R] restart · [Q] quit")
+        legend = {
+            "H": f"H=hint (-{self.hint_cost} pts, eliminates one wrong start)",
+            "N": "N=next round",
+            "R": "R=restart (reshuffled)",
+            "Q": "Q=quit",
+        }
+        parts = []
+        if any(len(button) == 1 and button not in legend
+               for button in self.buttons()):
+            parts.append("letter=choose that start")
+        parts.extend(legend[button] for button in self.buttons()
+                     if button in legend)
+        lines.append("Type one button: " + " · ".join(parts) + ".")
+        lines.append("Buttons: " + " ".join(f"[{b}]" for b in self.buttons()))
         return "\n".join(lines)
 
     def _result(self, message, correct=None):
         return ArcadeResult(message, self.score, self.lives,
-                            self.round_number, self.status, correct)
+                            self.round_number, self.status, correct,
+                            self.grade, self.level)
 
     def _invalid(self, message):
-        return self._result(f"Invalid: {message} No points or lives lost.")
+        row = " ".join(f"[{b}]" for b in self.buttons())
+        return self._result(
+            f"Invalid: {message} No points or lives lost. Buttons: {row}.")
 
     def act(self, action):
         if not isinstance(action, str) or not action.strip():
             return self._invalid("enter one of the listed buttons.")
+        # Single letters only: the Buttons row is the whole command set,
+        # with no hidden word aliases.
         move = action.strip().upper()
-        move = {"HINT": "H", "NEXT": "N", "RESTART": "R", "QUIT": "Q"}.get(move, move)
         if move == "R":
             return self.restart()
         if move == "Q":
-            if self.status in ("won", "lost", "quit"):
-                return self._invalid("the game is already over; press R to restart.")
+            if self.status == "quit":
+                return self._invalid("already quit; restart to play again.")
+            if self._final_grade is None:
+                self._final_grade = "F"  # abandoning a run never grades above F
             self.status = "quit"
-            return self._result(f"Quit. Final score {self.score}.")
+            return self._result(
+                f"Quit. Final score {self.score}, grade {self.grade}.")
         if self.status in ("won", "lost", "quit"):
-            return self._invalid("the game is over; press R to restart.")
+            return self._invalid("the game is over.")
         if move == "N":
             if self.status != "awaiting-next":
-                return self._invalid("solve this round before pressing N for next.")
+                return self._invalid("solve this round before advancing.")
             self.round_index += 1
             self.status = "playing"
             self.eliminated = set()
             self.hints_used = 0
-            self._round = _make_arcade_round(self.round_index, self.seed)
+            self._round = _make_arcade_round(self.round_index, self._round_seed())
             return self._result(f"Round {self.round_number}. Harder zones, longer meeting.")
         if move == "H":
             return self._hint()
         labels = {choice.label for choice in self.choices}
         if move not in labels:
-            return self._invalid(
-                f"{move!r} is not a button here; choose "
-                f"{'/'.join(sorted(labels))}, H, N, R or Q.")
+            return self._invalid(f"{move!r} is not a button here.")
         if self.status == "awaiting-next":
             return self._invalid("this round is solved; press N for the next round.")
         if move in self.eliminated:
@@ -273,10 +368,13 @@ class ArcadeGame:
             self.score += points
             if self.round_index == self.total_rounds - 1:
                 self.status = "won"
+                self._won_run = True
+                self._final_grade = _arcade_grade(self.score, won=True)
                 return self._result(
-                    f"Correct (+{points}). You win Arcade Quarter with "
-                    f"{self.score} points and {self.lives} lives left. "
-                    f"Press R to play again.", correct=True)
+                    f"Correct (+{points}). You win Arcade Quarter level "
+                    f"{self.level} with {self.score} points, "
+                    f"{self.lives} lives left, grade {self.grade}.",
+                    correct=True)
             self.status = "awaiting-next"
             return self._result(
                 f"Correct (+{points}). Press N for round {self.round_number + 1}.",
@@ -286,10 +384,12 @@ class ArcadeGame:
         self.eliminated.add(move)
         if self.lives <= 0:
             self.status = "lost"
+            self._final_grade = _arcade_grade(self.score, won=False)
             return self._result(
                 f"Wrong (-{ARCADE_WRONG_PENALTY}). Out of lives — game over. "
                 f"The fitting start was {self._round._answer_label}. "
-                f"Final score {self.score}. Press R to restart.", correct=False)
+                f"Final score {self.score}, grade {self.grade}.",
+                correct=False)
         return self._result(
             f"Wrong (-{ARCADE_WRONG_PENALTY}). Start {move} is eliminated; "
             f"{self.lives} lives left.", correct=False)
@@ -302,12 +402,19 @@ class ArcadeGame:
             return self._invalid(
                 "hint refused at no charge: it would give the answer away.")
         wrong = [c for c in remaining if c.label != self._round._answer_label]
+        # Seed-chosen, not first-in-list: eliminating the first wrong start
+        # every time would reveal that any earlier surviving start fits.
+        rng = random.Random(
+            f"meeting-arcade-hint:{self._round_seed()}:{self.level}:"
+            f"{self.round_index}:{self.hints_used}:"
+            f"{','.join(sorted(self.eliminated))}")
+        victim = rng.choice(wrong)
         cost = self.hint_cost
         self.score -= cost
         self.hints_used += 1
-        self.eliminated.add(wrong[0].label)
+        self.eliminated.add(victim.label)
         return self._result(
-            f"Hint (-{cost} pts): start {wrong[0].label} does not fit everywhere "
+            f"Hint (-{cost} pts): start {victim.label} does not fit everywhere "
             f"and is eliminated.")
 
     # Convenience wrappers over act(), for callers that prefer methods.
@@ -321,12 +428,16 @@ class ArcadeGame:
         return self.act("N")
 
 
-def run_arcade(seed=0, actions=None, input_fn=input, print_fn=print):
-    """Play Arcade Quarter interactively, or from comma-separated actions."""
+def run_arcade(seed=None, actions=None, input_fn=input, print_fn=print):
+    """Play Arcade Quarter interactively, or from comma-separated actions.
+
+    The loop runs until quit (or input runs out), so the R/Q buttons shown
+    after a win or loss are live, not dead text.
+    """
     game = ArcadeGame(seed)
     print_fn(game.prompt())
     scripted = None if actions is None else [a for a in actions.split(",") if a.strip()]
-    while game.status not in ("won", "lost", "quit"):
+    while game.status != "quit":
         if scripted is not None:
             if not scripted:
                 break
@@ -338,7 +449,7 @@ def run_arcade(seed=0, actions=None, input_fn=input, print_fn=print):
                 break
         result = game.act(move)
         print_fn(result.message)
-        if game.status not in ("won", "lost", "quit"):
+        if game.status != "quit":
             print_fn(game.prompt())
     return game
 
@@ -616,8 +727,9 @@ def main():
     serve.add_argument("--port", type=int, default=18691)
     arcade = modes.add_parser(
         "arcade", help="play Arcade Quarter, a scheduling-puzzle challenge mode")
-    arcade.add_argument("--seed", type=int, default=0,
-                        help="deterministic round shuffle seed (default 0)")
+    arcade.add_argument("--seed", type=int, default=None,
+                        help="deterministic round shuffle seed "
+                             "(default: a fresh shuffle each launch)")
     arcade.add_argument("--actions",
                         help="comma-separated button presses, e.g. 'A,H,N,R,Q' "
                              "(default: read buttons interactively)")

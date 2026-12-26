@@ -315,7 +315,7 @@ test("oracle: build-atlas-bm25-index.mjs enforces strict CLI contract and scans 
     assert.equal(gameHits[0].doc.path, "doc/roc-arcade-program/games/sokoban.md");
     assert.equal(gameHits[0].doc.url, "/try/player/?app=sokoban");
 
-    const researchHits = searchBm25(index, "id-graph", { kind: "research", limit: 3 });
+    const researchHits = searchBm25(index, "local property graph for id atlas", { kind: "research", limit: 3 });
     assert.equal(researchHits[0].id, "research:software-tools/spanner-graph-vs-local-property-graph-for-id-and-atlas");
     assert.equal(
       researchHits[0].doc.path,

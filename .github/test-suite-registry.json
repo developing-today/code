@@ -1964,6 +1964,34 @@
       "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "id.scripts.linux-install-oracle-args",
+      "paths": ["pkgs/id/scripts/linux-install-oracle-args-test.sh"],
+      "invocation": "bash pkgs/id/scripts/linux-install-oracle-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id linux install oracle argument contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Argument contract, manifest guard and pack refusals of the clean-distro Linux installation oracle; the oracle itself runs nightly in id-install-oracle.yml."
+    },
+    {
+      "id": "id.roc-stdio.stdio-contract",
+      "paths": ["pkgs/id/examples/roc-stdio/test/test_stdio_contract.py"],
+      "invocation": "python3 -B pkgs/id/examples/roc-stdio/test/test_stdio_contract.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id terminal (stdio) contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Failure reasons and sharding of the terminal contract on stand-in binaries; the contract itself runs over every app's built binary nightly in id-roc-game.yml (stdio-contract job)."
+    },
+    {
       "id": "identity.provider.core-static",
       "paths": ["pkgs/identity/provider/core-static-test.sh"],
       "invocation": "bash pkgs/identity/provider/core-static-test.sh",
@@ -2341,10 +2369,12 @@
     {
       "id": "github-backup.rehost-worker",
       "paths": [
+        "infra/github-backup/rehost/worker/test/api.test.mjs",
         "infra/github-backup/rehost/worker/test/protocol.test.mjs",
+        "infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs",
         "infra/github-backup/rehost/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
+      "invocation": "node --test infra/github-backup/rehost/worker/test/api.test.mjs infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "tests / Run the github-backup rehost Worker tests (node --test)",
@@ -2352,8 +2382,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [17840],
-      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
+      "related_issues": [17840, 32332],
+      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing. Extended by #32332: api.test.mjs (query API, 11 tests) and rehost-refs-packs.test.mjs (PR-ref isolation / multi-pack selection, 8 tests) added to the same workflow step and to this entry's paths/invocation."
     },
     {
       "id": "d1-gateway.worker",
@@ -6417,6 +6447,20 @@
       "status": "mapped",
       "related_issues": [24400],
       "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
+    },
+    {
+      "id": "id-explorer.tool-restore-browser",
+      "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [31541],
+      "notes": "Builds only the two fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
     },
     {
       "id": "id-explorer.seed-germination-planner-browser",

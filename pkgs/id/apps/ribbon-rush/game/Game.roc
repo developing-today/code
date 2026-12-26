@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocJson
 import lib.RocText
@@ -16,12 +17,16 @@ import kit.Tape
 # - Golden Bonus Star ($) spawns briefly after fruit 3 for +150 pts & shed refill.
 # - Near-miss Grazes earn bonus pts on Stages 2-3 or while dashing
 #   (capped at 10 scoring grazes per stage, never while invulnerable).
-# - Hint (T/Hint) suggests a safe step toward fruit: -25 pts, max 3/stage.
-# - Every rejected input sets `notice` (no silent dead controls); the view
-#   always shows GOAL and DANGER lines plus a state-aware Buttons row whose
-#   bracketed labels work exactly as typed (case-insensitive, brackets ok).
-# - Stages unlock in order (no 2/3 stage-skip); R/Reset restarts the current
-#   stage preserving seed/difficulty. Pause/Help freeze wants() ticks.
+# - Hint (t/hint) suggests a safe step toward fruit: -25 pts, max 3/stage.
+# - Every rejected input sets an ERROR notice with zero game-state change
+#   (no silent dead controls); the view always shows
+#   GOAL and DANGER lines plus a state-aware Buttons row listing verbatim
+#   command tokens that work exactly as typed in the current state.
+# - Stages unlock in order (no 2/3 stage-skip); r/reset restarts the current
+#   stage preserving seed/difficulty with score reset. Skill (v) can only
+#   change on Stage 1 before any move/hint; after a loss v re-picks skill
+#   for the retry (easing) and the retry starts shielded. Clearing the
+#   final stage escalates skill for the new run. Pause/Help freeze ticks.
 Model : {
     seed : U64,
     difficulty : U64,
@@ -159,14 +164,34 @@ init_stage = |seed, difficulty, stage, lives, prior_bonus| {
     }
 }
 
-# Feedback for every rejection: visible notice + cue, no turn/time consumed.
+# Feedback for every rejection: ERROR notice + cue, no turn/time consumed
+# and no game-state change beyond the notice/cues themselves.
 reject : Model, Str -> Model
-reject = |m, msg| { ..m, notice: msg, cues: ["reject"] }
+reject = |m, msg| { ..m, notice: "ERROR: ${msg}", cues: ["reject"] }
 
 # Restart the current stage preserving seed + difficulty (score resets, so
 # retrying can never farm carried points).
 restart : Model -> Model
-restart = |m| init_stage(m.seed, m.difficulty, m.stage, if m.stage >= 2 { 2 } else { 1 }, 0)
+restart = |m| {
+    ..init_stage(m.seed, m.difficulty, m.stage, if m.stage >= 2 { 2 } else { 1 }, 0),
+    notice: "Stage ${m.stage.to_str()} restarted - score reset; seed and skill kept. Steer to start the clock.",
+    cues: ["start"],
+}
+
+# Loss easing: retrying after a loss starts shielded for 2 turns (score
+# still resets; v on the loss screen re-picks skill for the retry).
+loss_retry : Model -> Model
+loss_retry = |m| {
+    ..restart(m),
+    invuln: 2,
+    notice: "Retry Stage ${m.stage.to_str()} - score reset; shielded for 2 turns after the loss. Steer to start the clock.",
+}
+
+# Skill may only change before a fresh Stage 1 run starts: not after a
+# move, a hint, or on Stages 2-3 (where the carried score is at stake).
+can_skill : Model -> Bool
+can_skill = |m|
+    m.stage == 1 and m.turns == 0 and m.path == "" and m.hints == 0 and m.bonus_pts == 0 and m.fruit == 0 and m.phase == "in_progress" and !m.paused and !m.show_help
 
 init : U64 -> Model
 init = |seed| init_stage(seed, 2, 1, 1, 0)
@@ -176,9 +201,9 @@ is_escape : Str -> Bool
 is_escape = |key|
     key == "Escape" or key == "esc" or key == "ESC" or Str.to_utf8(key) == [27]
 
-# Case-insensitive aliases; bracketed button labels ("[V]", "[Hint]") work
-# exactly as typed in the Buttons row, as do arrows/WASD and word commands
-# (text box / Quake terminal share this path).
+# Case-insensitive aliases for the verbatim Buttons tokens, arrows/WASD and
+# word commands (text box / Quake terminal share this path). Bracketed or
+# otherwise decorated tokens are junk and are rejected, never executed.
 normalize_key : Str -> Str
 normalize_key = |raw| {
     bytes = Str.to_utf8(raw)
@@ -187,12 +212,7 @@ normalize_key = |raw| {
     } else if is_escape(raw) {
         "escape"
     } else {
-        inner =
-            if List.len(bytes) >= 3 and (List.first(bytes) ?? 0) == 91 and (List.get(bytes, List.len(bytes) - 1) ?? 0) == 93 {
-                List.drop_first(List.take_first(bytes, List.len(bytes) - 1), 1)
-            } else {
-                bytes
-            }
+        inner = bytes
         lower = RocText.text_of(List.map(inner, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
         if lower == "arrowup" or lower == "up" or lower == "north" or bytes == [27, 91, 65] or inner == [226, 134, 145] {
             "w"
@@ -238,17 +258,16 @@ update = |m, _pid, raw_key| {
     clock_active = m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help
     if RocCap.is_beat(raw_key) and !clock_active {
         # Clock ticks outside active play are not player input: stay silent.
-        m
-    } else if key == "tick" {
+        # ("tick" is the host beat token, indistinguishable from typed input.)
         m
     } else if key == "reset" or key == "r" {
-        restart(m)
+        if m.phase == "lost" { loss_retry(m) } else { restart(m) }
     } else if m.show_help {
         if key == "h" or key == "?" or key == "help" or key == "escape" or key == "enter" or key == "space" {
             close_cues = if m.paused or m.phase != "in_progress" or m.turns == 0 { [] } else { ["resume"] }
             { ..m, show_help: Bool.False, notice: "", cues: close_cues }
         } else {
-            reject(m, "Help is open - press [Esc], [H], [Enter] or [Space] to close it first.")
+            reject(m, "Help is open - press escape, h, enter or space to close it first.")
         }
     } else if key == "h" or key == "?" or key == "help" {
         { ..m, show_help: Bool.True, notice: "", cues: ["help"] }
@@ -264,10 +283,10 @@ update = |m, _pid, raw_key| {
         if m.paused {
             { ..m, paused: Bool.False, phase: "in_progress", notice: "", cues: ["resume"] }
         } else {
-            reject(m, "Not paused - you are already running. Steer with [W] [A] [S] [D].")
+            reject(m, "Not paused - use the Buttons row below for this state.")
         }
     } else if m.paused {
-        reject(m, "Paused - press [P], [Esc] or [Resume] to run, [R] to restart the stage.")
+        reject(m, "Paused - press p, escape or resume to run, r to restart the stage.")
     } else if m.phase == "won" {
         if (key == "n" or key == "next" or key == "enter" or key == "space") and m.stage < max_stage {
             next_lives = clamp(m.lives + 1, 2, 3)
@@ -275,17 +294,24 @@ update = |m, _pid, raw_key| {
             next_m = init_stage(m.seed, m.difficulty, m.stage + 1, next_lives, carry_bonus)
             { ..next_m, notice: "Stage ${next_m.stage.to_str()}: ${stage_name(next_m.stage)} - score carried over, +1 life. Steer to start the clock.", cues: ["start"] }
         } else if (key == "enter" or key == "space") and m.stage >= max_stage {
-            { ..init_stage(m.seed, m.difficulty, 1, 1, 0), notice: "New run on ${level(m)} - Stage 1: Garden Grid. Steer to start the clock.", cues: ["start"] }
+            # Tier escalation: the new run steps skill up (Hard stays Hard).
+            next_diff = clamp(m.difficulty + 1, 1, 3)
+            escalated = if next_diff > m.difficulty { "skill escalated to ${level_name(next_diff)}" } else { "still on Hard" }
+            { ..init_stage(m.seed, next_diff, 1, 1, 0), notice: "New run, ${escalated} - Stage 1: Garden Grid. Steer to start the clock.", cues: ["start"] }
         } else if key == "n" or key == "next" {
-            reject(m, "Final stage clear - no next stage. [Enter] starts a new run, [R] replays Stage 3.")
+            reject(m, "Final stage clear - no next stage. enter starts a new run, r replays Stage 3.")
         } else {
-            reject(m, "Stage clear - press [N] for the next stage or [R] to replay this one.")
+            reject(m, "Stage clear - press n for the next stage or r to replay this one.")
         }
     } else if m.phase == "lost" {
         if key == "enter" or key == "space" {
-            restart(m)
+            loss_retry(m)
+        } else if key == "v" {
+            # Loss easing: re-pick skill for the retry before restarting.
+            next_diff = 1 + m.difficulty % 3
+            { ..m, difficulty: next_diff, notice: "Skill for retry: ${level_name(next_diff)} - press enter or r to retry shielded, v again to change.", cues: [] }
         } else {
-            reject(m, "Run over - press [Enter] or [R] to retry this stage (seed and skill kept).")
+            reject(m, "Run over - press enter or r to retry this stage shielded, or v to re-pick skill first.")
         }
     } else if m.phase != "in_progress" {
         reject(m, "Stage is over - use the Buttons row below.")
@@ -294,18 +320,18 @@ update = |m, _pid, raw_key| {
     } else if key == "t" or key == "hint" {
         hint_action(m)
     } else if key == "v" {
-        if m.path == "" and m.turns == 0 {
+        if can_skill(m) {
             next_diff = 1 + m.difficulty % 3
-            { ..m, difficulty: next_diff, notice: "Skill: ${level_name(next_diff)} - clock ${tick_ms({ ..m, difficulty: next_diff }).to_str()} ms. [V] again to change, or steer to start." }
+            { ..m, difficulty: next_diff, notice: "Skill: ${level_name(next_diff)} - clock ${tick_ms({ ..m, difficulty: next_diff }).to_str()} ms. v again to change, or steer to start." }
         } else {
-            reject(m, "Skill is locked once the run starts - [R] restarts the stage if you want to change it.")
+            reject(m, "Skill is locked once the run starts - it can only change on Stage 1 before any move or hint.")
         }
     } else if key == "2" or key == "3" {
         reject(m, "Stages unlock in order - clear Stage ${m.stage.to_str()} to reach the next one. No stage-skip.")
     } else if key == "n" or key == "next" {
         reject(m, "Next stage unlocks when you clear this one - eat all ${fruit_target(m.stage).to_str()} fruits first.")
     } else if key == "enter" or key == "space" or key == "escape" {
-        reject(m, "That does nothing mid-run - steer with [W] [A] [S] [D], [X] shed, [E] dash, [Hint] for a tip.")
+        reject(m, "That does nothing mid-run - steer with w a s d, x shed, e dash, hint for a tip.")
     } else if key == "e" {
         dash(m)
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
@@ -314,7 +340,7 @@ update = |m, _pid, raw_key| {
         # Legacy replay token: coasting into a wall (recorded in RR1 paths).
         step(m, ".")
     } else if key == "." {
-        reject(m, "No waiting - the clock coasts you forward. Steer, shed [X], dash [E] or pause [P].")
+        reject(m, "No waiting - the clock coasts you forward. Steer, shed x, dash e or pause p.")
     } else {
         reject(m, "Unknown command - use the Buttons row below (labels work exactly as typed).")
     }
@@ -324,25 +350,31 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Goal positions per stage & seed parity.
-goal : Model -> U64
-goal = |m| {
+goal_at : U64, U64, U64 -> U64
+goal_at = |stage, seed, fruit| {
     order =
-        if m.stage == 1 {
-            if m.seed % 2 == 0 { [16, 31, 75, 83, 67, 49] } else { [16, 67, 83, 75, 31, 49] }
-        } else if m.stage == 2 {
-            if m.seed % 2 == 0 { [19, 41, 84, 79, 57, 24] } else { [19, 57, 79, 84, 41, 24] }
+        if stage == 1 {
+            if seed % 2 == 0 { [16, 31, 75, 83, 67, 49] } else { [16, 67, 83, 75, 31, 49] }
+        } else if stage == 2 {
+            if seed % 2 == 0 { [19, 41, 84, 79, 57, 24] } else { [19, 57, 79, 84, 41, 24] }
         } else {
-            if m.seed % 2 == 0 { [20, 42, 85, 78, 34, 62, 50] } else { [20, 34, 78, 85, 42, 62, 50] }
+            if seed % 2 == 0 { [20, 42, 85, 78, 34, 62, 50] } else { [20, 34, 78, 85, 42, 62, 50] }
         }
-    match List.get(order, m.fruit) {
+    match List.get(order, fruit) {
         Ok(p) => p
         Err(_) => 99
     }
 }
 
+goal : Model -> U64
+goal = |m| goal_at(m.stage, m.seed, m.fruit)
+
+bonus_tile : U64 -> U64
+bonus_tile = |stage|
+    if stage == 1 { 24 } else if stage == 2 { 6 } else { 15 }
+
 bonus_spawn_tile : Model -> U64
-bonus_spawn_tile = |m|
-    if m.stage == 1 { 24 } else if m.stage == 2 { 6 } else { 15 }
+bonus_spawn_tile = |m| bonus_tile(m.stage)
 
 rock_at : U64, U64 -> Bool
 rock_at = |stage, p|
@@ -404,8 +436,8 @@ stalker_next_pos = |m|
             sy = m.stalker / board_w
             px = m.pos % board_w
             py = m.pos / board_w
-            dx = abs_diff(px, sx)
-            dy = abs_diff(py, sy)
+            dx = RocNum.abs_diff(px, sx)
+            dy = RocNum.abs_diff(py, sy)
             cand_x = if px > sx { m.stalker + 1 } else if px < sx { m.stalker - 1 } else { m.stalker }
             cand_y = if py > sy { m.stalker + board_w } else if py < sy { m.stalker - board_w } else { m.stalker }
             valid = |c| c < 99 and !rock_at(m.stage, c)
@@ -445,7 +477,7 @@ near_hazard = |m, p, turn| {
         } else {
             hx = h % board_w
             hy = h / board_w
-            abs_diff(px, hx) + abs_diff(py, hy) == 1
+            RocNum.abs_diff(px, hx) + RocNum.abs_diff(py, hy) == 1
         }
     List.any(beetle_positions(m, turn), adj)
     or adj(sentinel_pos(m, turn))
@@ -486,7 +518,7 @@ hint_dist = |m, dir|
         if blocked {
             999
         } else {
-            abs_diff(dest % board_w, goal(m) % board_w) + abs_diff(dest / board_w, goal(m) / board_w)
+            RocNum.abs_diff(dest % board_w, goal(m) % board_w) + RocNum.abs_diff(dest / board_w, goal(m) / board_w)
         }
     }
 
@@ -496,10 +528,10 @@ hint_dir = |m|
 
 dir_name : Str -> Str
 dir_name = |dir|
-    if dir == "w" { "north [W]" }
-    else if dir == "s" { "south [S]" }
-    else if dir == "a" { "west [A]" }
-    else { "east [D]" }
+    if dir == "w" { "north (w)" }
+    else if dir == "s" { "south (s)" }
+    else if dir == "a" { "west (a)" }
+    else { "east (d)" }
 
 hint_action : Model -> Model
 hint_action = |m|
@@ -510,7 +542,7 @@ hint_action = |m|
         used = m.hints + 1
         msg =
             if dir == "" {
-                "Hint ${used.to_str()}/3 (-25 pts): no safe step - shed [X] to reverse, dash [E] through, or pause [P] to plan."
+                "Hint ${used.to_str()}/3 (-25 pts): no safe step - shed x to reverse, dash e through, or pause p to plan."
             } else {
                 "Hint ${used.to_str()}/3 (-25 pts): head ${dir_name(dir)} toward the fruit at ${(1 + goal(m) % board_w).to_str()},${(1 + goal(m) / board_w).to_str()}."
             }
@@ -542,6 +574,8 @@ dash = |m|
             reject(m, "Dash blocked by the wall ahead - turn first, then dash.")
         } else if rock_at(m.stage, mid) {
             reject(m, "Dash blocked by the rock ahead - turn first, then dash.")
+        } else if tangled(List.drop_first(m.tail, 2), mid) {
+            reject(m, "Dash blocked by your ribbon ahead - turn or shed x first, then dash.")
         } else {
             raw_end = move_to(mid, dir)
             dest = if raw_end == mid or rock_at(m.stage, raw_end) { mid } else { raw_end }
@@ -566,7 +600,7 @@ step = |m, key| {
         if m.shed {
             reject(m, "Can't reverse into your ribbon - shed is spent, loop around instead.")
         } else {
-            reject(m, "Can't reverse into your ribbon - press [X] to shed your tail first.")
+            reject(m, "Can't reverse into your ribbon - press x to shed your tail first.")
         }
     } else {
         p = move_to(m.pos, key)
@@ -574,7 +608,7 @@ step = |m, key| {
         if key == "x" and m.shed {
             reject(m, "Shed already spent this stage - the $ bonus star refills it.")
         } else if key == "x" and List.len(m.tail) == 0 {
-            reject(m, "Nothing to shed - your tail is already empty, so [X] stays ready.")
+            reject(m, "Nothing to shed - your tail is already empty, so x stays ready.")
         } else if key == "." and m.turns > 0 and move_to(m.pos, heading(m)) == m.pos {
             apply_damage(m, m.pos, m.tail, m.turns + 1, ".", Bool.False)
         } else if p == m.pos and !cut {
@@ -625,7 +659,7 @@ apply_damage = |m, p, tail, turns, key, cut| {
             combo: 0,
             heading_dir: "d",
             path: next_path,
-            notice: "",
+            notice: "Hit - life lost, respawned shielded for 4 turns. Fruit progress kept.",
             cues: ["hurt"],
         }
     }
@@ -984,8 +1018,9 @@ records = |m| {
 # Keeps legacy RR1 replay format for classic Stage 1 saves, and emits compact
 # RR2 JSON for full multi-stage state (paused, help, combo, bonus, stalker, cues).
 snapshot : Model -> Str
-snapshot = |m|
-    if m.stage == 1 and m.lives == 1 and !m.paused and !m.show_help and m.bonus_pos == no_bonus and !m.bonus_taken and m.bonus_pts == 0 and m.grazes == 0 and m.boost_cd == 0 and m.invuln == 0 and m.hints == 0 and m.notice == "" and List.len(Str.to_utf8(m.path)) <= 60 {
+snapshot = |m| {
+    replay = play({ ..init(m.seed), difficulty: m.difficulty }, m.path)
+    if m.stage == 1 and m.lives == 1 and !m.paused and !m.show_help and m.bonus_pos == no_bonus and !m.bonus_taken and m.bonus_pts == 0 and m.grazes == 0 and m.boost_cd == 0 and m.invuln == 0 and m.hints == 0 and m.notice == "" and List.len(Str.to_utf8(m.path)) <= 60 and replay == m {
         "RR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
     } else {
         tail_json = List.map(List.take_first(m.tail, max_tail_cap), |tp| RocJson.Number(tp.to_str()))
@@ -1024,6 +1059,7 @@ snapshot = |m|
         )
         "RR2${payload}"
     }
+}
 
 byte_digit : U8 -> U64
 byte_digit = |b|
@@ -1084,9 +1120,12 @@ restore_json = |text| {
                 seed = clamp(json_u64(doc, "seed", 0), 0, 8)
                 difficulty = clamp(json_u64(doc, "difficulty", 2), 1, 3)
                 stage = clamp(json_u64(doc, "stage", 1), 1, max_stage)
-                lives = clamp(json_u64(doc, "lives", 1), 0, 3)
-                fruit = clamp(json_u64(doc, "fruit", 0), 0, fruit_target(stage))
+                # Lives can never exceed the stage number (Stage 1 starts
+                # with 1, each clear adds one), so forged extra lives cap.
+                lives = clamp(json_u64(doc, "lives", 1), 0, stage)
                 turns = clamp(json_u64(doc, "turns", 0), 0, turn_limit(stage))
+                # At most one fruit per turn: fruit beyond turns is forged.
+                fruit = clamp(clamp(json_u64(doc, "fruit", 0), 0, fruit_target(stage)), 0, turns)
                 raw_phase = json_str(doc, "phase", "in_progress")
                 phase_ok =
                     if raw_phase == "won" or raw_phase == "lost" or raw_phase == "paused" { raw_phase }
@@ -1106,41 +1145,66 @@ restore_json = |text| {
                     else if paused_flag { "paused" }
                     else { "in_progress" }
                 paused = phase == "paused"
+                live = phase == "in_progress" or phase == "paused"
+                entry = turns == 0
                 raw_dir = json_str(doc, "dir", "d")
-                dir = if raw_dir == "w" or raw_dir == "a" or raw_dir == "s" or raw_dir == "d" { raw_dir } else { "d" }
-                raw_pos = clamp(json_u64(doc, "pos", 12), 0, 98)
-                # A live head can never sit inside a rock (that is a death
-                # state); respawn crafted saves at the stage entrance.
-                pos = if (phase == "in_progress" or phase == "paused") and rock_at(stage, raw_pos) { 12 } else { raw_pos }
-                raw_bonus = clamp(json_u64(doc, "bonus_pos", no_bonus), 0, no_bonus)
-                bonus_pos = if raw_bonus < 99 and rock_at(stage, raw_bonus) { no_bonus } else { raw_bonus }
+                dir = if entry { "d" } else if raw_dir == "w" or raw_dir == "a" or raw_dir == "s" or raw_dir == "d" { raw_dir } else { "d" }
+                invuln = clamp(json_u64(doc, "invuln", 0), 0, if entry { 2 } else { 4 })
                 raw_stalker = clamp(json_u64(doc, "stalker", if stage >= 3 { 86 } else { no_bonus }), 0, no_bonus)
-                stalker = if stage < 3 { no_bonus } else if raw_stalker < 99 and rock_at(stage, raw_stalker) { 86 } else { raw_stalker }
+                # The Stage 3 stalker never vanishes or sits in a rock.
+                stalker = if stage < 3 { no_bonus } else if entry or raw_stalker >= 99 or rock_at(stage, raw_stalker) { 86 } else { raw_stalker }
+                raw_pos = clamp(json_u64(doc, "pos", 12), 0, 98)
+                probe = { ..init_stage(seed, difficulty, stage, 1, 0), turns: turns, stalker: stalker }
+                # A live head can never sit in a rock, on the uneaten fruit,
+                # or unshielded on a hazard tile; crafted saves respawn at
+                # the stage entrance. A turns==0 state is a stage entry.
+                pos =
+                    if entry { 12 }
+                    else if phase != "lost" and rock_at(stage, raw_pos) { 12 }
+                    else if live and raw_pos == goal_at(stage, seed, fruit) { 12 }
+                    else if live and invuln == 0 and any_hazard(probe, raw_pos, turns) { 12 }
+                    else { raw_pos }
+                bonus_taken = !entry and json_bool(doc, "bonus_taken", Bool.False)
+                raw_bonus = clamp(json_u64(doc, "bonus_pos", no_bonus), 0, no_bonus)
+                bonus_ttl_raw = clamp(json_u64(doc, "bonus_ttl", 0), 0, 12)
+                # The bonus star only ever sits on its stage spawn tile,
+                # after fruit 3, untaken, with time left on its clock.
+                bonus_valid = !entry and raw_bonus == bonus_tile(stage) and fruit >= 3 and !bonus_taken and bonus_ttl_raw > 0 and raw_bonus != pos
+                bonus_pos = if bonus_valid { raw_bonus } else { no_bonus }
+                bonus_ttl = if bonus_valid { bonus_ttl_raw } else { 0 }
+                # Bonus-point caps are the most a legit run can hold by
+                # stage (carried score + combo/star/dash/graze earnings);
+                # a stage entry can only hold the carried score.
+                bonus_cap =
+                    if stage == 1 { if entry { 0 } else { 450 } }
+                    else if stage == 2 { if entry { 1300 } else { 2200 } }
+                    else if entry { 3000 } else { 4000 }
+                raw_path = sanitize_path(json_str(doc, "path", ""))
                 {
                     seed: seed,
                     difficulty: difficulty,
                     stage: stage,
                     pos: pos,
-                    tail: decode_tail(doc, stage, pos, phase),
+                    tail: if entry { [0, 11] } else { decode_tail(doc, stage, pos, 3 + fruit) },
                     fruit: fruit,
-                    shed: json_bool(doc, "shed", Bool.False),
+                    shed: !entry and json_bool(doc, "shed", Bool.False),
                     lives: lives,
                     turns: turns,
-                    combo: clamp(json_u64(doc, "combo", 0), 0, 6),
-                    last_fruit_turn: clamp(json_u64(doc, "last_ft", 0), 0, turns),
+                    combo: clamp(json_u64(doc, "combo", 0), 0, fruit),
+                    last_fruit_turn: if fruit == 0 { 0 } else { clamp(json_u64(doc, "last_ft", 1), 1, turns) },
                     bonus_pos: bonus_pos,
-                    bonus_ttl: if bonus_pos >= 99 { 0 } else { clamp(json_u64(doc, "bonus_ttl", 0), 0, 20) },
-                    bonus_taken: json_bool(doc, "bonus_taken", Bool.False),
-                    bonus_pts: clamp(json_u64(doc, "bonus_pts", 0), 0, 5000),
-                    grazes: clamp(json_u64(doc, "grazes", 0), 0, 200),
-                    boost_cd: clamp(json_u64(doc, "boost_cd", 0), 0, 10),
-                    invuln: clamp(json_u64(doc, "invuln", 0), 0, 10),
+                    bonus_ttl: bonus_ttl,
+                    bonus_taken: bonus_taken,
+                    bonus_pts: clamp(json_u64(doc, "bonus_pts", 0), 0, bonus_cap),
+                    grazes: clamp(json_u64(doc, "grazes", 0), 0, turns),
+                    boost_cd: if entry { 0 } else { clamp(json_u64(doc, "boost_cd", 0), 0, 4) },
+                    invuln: invuln,
                     stalker: stalker,
                     heading_dir: dir,
                     phase: phase,
                     paused: paused,
                     show_help: json_bool(doc, "help", Bool.False),
-                    path: sanitize_path(json_str(doc, "path", "")),
+                    path: RocText.text_of(List.take_first(Str.to_utf8(raw_path), turns)),
                     cues: decode_cues(doc),
                     hints: clamp(json_u64(doc, "hints", 0), 0, 3),
                     notice: sanitize_notice(json_str(doc, "notice", "")),
@@ -1149,23 +1213,36 @@ restore_json = |text| {
     }
 }
 
-decode_tail : RocJson, U64, U64, Str -> List(U64)
-decode_tail = |doc, stage, pos, phase|
+# Tail length is at most 3 + fruit (start 2, +1 per fruit, +1 for the
+# segment appended on a fatal fruit step); segments are unique, never in
+# rocks or on the head, and the last segment always touches the head.
+decode_tail : RocJson, U64, U64, U64 -> List(U64)
+decode_tail = |doc, stage, pos, cap|
     match RocJson.get(doc, "tail") {
         Err(_) => []
         Ok(val) =>
             match RocJson.as_array(val) {
                 Err(_) => []
-                Ok(items) =>
-                    List.fold(items, [], |acc, item| {
+                Ok(items) => {
+                    folded = List.fold(items, [], |acc, item| {
                         tp = clamp(parse_json_u64(item, 0), 0, 98)
-                        live = phase == "in_progress" or phase == "paused"
-                        if List.len(acc) >= max_tail_cap or rock_at(stage, tp) or (live and (tp == pos or List.contains(acc, tp))) {
+                        if List.len(acc) >= cap or List.len(acc) >= max_tail_cap or rock_at(stage, tp) or tp == pos or List.contains(acc, tp) {
                             acc
                         } else {
                             List.append(acc, tp)
                         }
                     })
+                    if List.len(folded) == 0 {
+                        folded
+                    } else {
+                        last = List.get(folded, List.len(folded) - 1) ?? 99
+                        if RocNum.abs_diff(last % board_w, pos % board_w) + RocNum.abs_diff(last / board_w, pos / board_w) == 1 {
+                            folded
+                        } else {
+                            []
+                        }
+                    }
+                }
             }
     }
 
@@ -1184,7 +1261,8 @@ decode_cues = |doc|
                             match RocJson.as_string(item) {
                                 Ok(s) => {
                                     clean = sanitize_cue(s)
-                                    if clean == "" { acc } else { List.append(acc, clean) }
+                                    known = List.contains(["start", "move", "fruit", "combo", "bonus", "shed", "dash", "graze", "hurt", "win", "loss", "pause", "resume", "help", "hint", "reject"], clean)
+                                    if known and !List.contains(acc, clean) { List.append(acc, clean) } else { acc }
                                 }
                                 Err(_) => acc
                             }
@@ -1195,9 +1273,6 @@ decode_cues = |doc|
 # --- Pure helpers (overflow-safe U64 parsing & sanitization) -----------------
 clamp : U64, U64, U64 -> U64
 clamp = |val, lo, hi| if val < lo { lo } else if val > hi { hi } else { val }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
 
 parse_u64_safe : Str, U64 -> U64
 parse_u64_safe = |text, fallback| {
@@ -1300,36 +1375,44 @@ tile = |m, p|
     else if beetle(m, p, m.turns + 1) or sentinel(m, p, m.turns + 1) or (m.stage >= 3 and p == stalker_next_pos(m)) { "+" }
     else { "." }
 
-# State-aware Buttons row: every bracketed label works exactly as typed
-# (case-insensitive; typing the brackets, e.g. [Hint], also works).
+# Dash is only offered when it would actually fire: off cooldown, enough
+# tail to spend, and the mid tile is not a wall, rock, or kept ribbon.
+dash_available : Model -> Bool
+dash_available = |m| {
+    mid = move_to(m.pos, heading(m))
+    m.boost_cd == 0 and List.len(m.tail) >= 2 and mid != m.pos and !rock_at(m.stage, mid) and !tangled(List.drop_first(m.tail, 2), mid)
+}
+
+# State-aware Buttons row: verbatim command tokens, each valid exactly as
+# typed in the current state (deck, text box, and Quake terminal alike).
 buttons : Model -> Str
 buttons = |m|
     if m.show_help {
-        "Buttons: [H] Close help  [?] Close help  [Enter] Close help  [Space] Close help  [Esc] Close help  [Reset] Restart stage"
+        "Buttons: h ? help enter space escape r reset"
     } else if m.paused {
-        "Buttons: [P] Resume  [Esc] Resume  [Resume]  [H] Help  [?] Help  [R] Restart stage"
+        "Buttons: p escape resume h ? help r reset"
     } else if m.phase == "won" and m.stage < max_stage {
-        "Buttons: [N] Next stage  [Next]  [Enter] Next stage  [Space] Next stage  [R] Replay stage  [H] Help  [?] Help"
+        "Buttons: n next enter space r reset h ? help"
     } else if m.phase == "won" {
-        "Buttons: [Enter] New run  [Space] New run  [R] Replay stage  [H] Help  [?] Help"
+        "Buttons: enter space r reset h ? help"
     } else if m.phase == "lost" {
-        "Buttons: [Enter] Retry stage  [Space] Retry stage  [R] Retry stage  [H] Help  [?] Help"
+        "Buttons: enter space r reset v skill h ? help"
     } else {
-        shed_btn = if !m.shed and List.len(m.tail) > 0 { "  [X] Shed" } else { "" }
-        dash_btn = if m.boost_cd == 0 and List.len(m.tail) >= 2 { "  [E] Dash" } else { "" }
-        hint_btn = if m.hints < 3 { "  [Hint] (-25 pts)" } else { "" }
-        skill_btn = if m.turns == 0 and m.path == "" { "  [V] Skill" } else { "" }
-        "Buttons: [W] [A] [S] [D] [Up] [Down] [Left] [Right] Move${shed_btn}${dash_btn}${hint_btn}${skill_btn}  [P] Pause  [Esc] Pause  [H] Help  [?] Help  [R] Restart stage"
+        shed_btn = if !m.shed and List.len(m.tail) > 0 { " x shed" } else { "" }
+        dash_btn = if dash_available(m) { " e dash" } else { "" }
+        hint_btn = if m.hints < 3 { " t hint" } else { "" }
+        skill_btn = if can_skill(m) { " v skill" } else { "" }
+        "Buttons: w a s d up down left right${shed_btn}${dash_btn}${hint_btn}${skill_btn} p pause escape h ? help r reset"
     }
 
 goal_line : Model -> Str
 goal_line = |m|
     if m.phase == "won" and m.stage < max_stage {
-        "GOAL: Stage ${m.stage.to_str()}/3 clear (grade ${grade(m)}) - press [N] for Stage ${(m.stage + 1).to_str()}; clear all 3 stages to win the run."
+        "GOAL: Stage ${m.stage.to_str()}/3 clear (grade ${grade(m)}) - press n for Stage ${(m.stage + 1).to_str()}; clear all 3 stages to win the run."
     } else if m.phase == "won" {
-        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). [Enter] starts a new run."
+        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). enter starts a new run at escalated skill."
     } else if m.phase == "lost" {
-        "GOAL: Eat ${fruit_target(m.stage).to_str()} fruits (*) on Stage ${m.stage.to_str()}/3 - run ended at ${m.fruit.to_str()}/${fruit_target(m.stage).to_str()} (grade ${grade(m)}). [Enter] retries this stage."
+        "GOAL: Eat ${fruit_target(m.stage).to_str()} fruits (*) on Stage ${m.stage.to_str()}/3 - run ended at ${m.fruit.to_str()}/${fruit_target(m.stage).to_str()} (grade ${grade(m)}). enter retries shielded; v re-picks skill."
     } else {
         "GOAL: Eat ${fruit_target(m.stage).to_str()} fruits (*) on Stage ${m.stage.to_str()}/3 (${stage_name(m.stage)}) before ${turn_limit(m.stage).to_str()} turns run out; clear all 3 stages to win."
     }
@@ -1346,14 +1429,16 @@ danger_line = |m| {
         "DANGER: frozen while paused - the clock is stopped."
     } else if m.invuln > 0 {
         "DANGER: shielded for ${m.invuln.to_str()} more turns - hazards cannot hurt you, but rocks and your tail can."
+    } else if any_hazard(m, m.pos, m.turns + 1) or (m.stage >= 3 and m.pos == stalker_next_pos(m)) {
+        "DANGER: hazard moving onto your tile (+) - move now; do not shed or wait."
     } else if ahead == m.pos {
         "DANGER: wall straight ahead - turn now; coasting into it costs a life."
     } else if rock_at(m.stage, ahead) {
-        "DANGER: rock straight ahead - turn or dash around it."
+        "DANGER: rock straight ahead - turn; dash cannot pass a rock."
     } else if any_hazard(m, ahead, m.turns) or any_hazard(m, ahead, m.turns + 1) or (m.stage >= 3 and ahead == stalker_next_pos(m)) {
         "DANGER: hazard moving onto the tile ahead (+) - turn, shed or dash through."
     } else if tangled(m.tail, ahead) and (ahead != tip or ahead == goal(m)) {
-        "DANGER: your own ribbon is straight ahead - turn or shed [X]."
+        "DANGER: your own ribbon is straight ahead - turn or shed x."
     } else if near_hazard(m, m.pos, m.turns) {
         "DANGER: hazard adjacent - slip past for a graze bonus, do not step onto +."
     } else if time_left <= 8 {
@@ -1367,11 +1452,15 @@ danger_line = |m| {
 
 view_help : Model -> Str
 view_help = |m| {
-    notice_line = if m.notice == "" { "Press H, ?, Enter, Space or Esc to close help." } else { "Notice: ${m.notice}" }
+    notice_line =
+        if m.notice == "" { "Press h, ?, enter, space or escape to close help." }
+        else if Str.starts_with(m.notice, "ERROR:") { m.notice }
+        else { "Notice: ${m.notice}" }
     Str.join_with(
         [
             "RIBBON RUSH — HELP & LEGEND (S${m.stage.to_str()}: ${stage_name(m.stage)})",
             goal_line(m),
+            danger_line(m),
             "+------------------------------------------------+",
             "| Stages unlock in order:                        |",
             "|   1. Garden Grid   (Rail beetle !)             |",
@@ -1382,15 +1471,15 @@ view_help = |m| {
             "|   $ Bonus Star (+150 & refills Shed)           |",
             "|   + Next-turn hazard telegraph                 |",
             "|                                                |",
-            "| Tactics: X Sheds tail to reverse once/stage.   |",
-            "|   E Dashes 2 tiles (costs 2 tail, skips mid!). |",
-            "|   Hint/T: safe-step tip, -25 pts, max 3/stage. |",
+            "| Tactics: x sheds tail to reverse once/stage.   |",
+            "|   e dashes 2 tiles (costs 2 tail, skips mid!). |",
+            "|   hint/t: safe-step tip, -25 pts, max 3/stage. |",
             "|   Graze near hazards: +10, max 10 scored.      |",
             "|                                                |",
-            "| Controls: WASD/Arrows/Up-Down-Left-Right Move  |",
-            "|   P/Esc Pause  H/? Help  V Skill (pre-start)   |",
-            "|   N Next stage on clear  R Restart stage       |",
-            "|   (R keeps seed+skill; score resets)           |",
+            "| Controls: w a s d / arrows / up-down-left-right|",
+            "|   p/escape pause  h/? help  v skill (pre-run)  |",
+            "|   n next stage on clear  r restart stage       |",
+            "|   (r keeps seed+skill; score resets)           |",
             "+------------------------------------------------+",
             notice_line,
             buttons(m),
@@ -1415,16 +1504,16 @@ view = |m|
         dash_txt = if m.boost_cd > 0 { "cd:${m.boost_cd.to_str()}" } else if List.len(m.tail) >= 2 { "ready" } else { "need2" }
         combo_txt = if m.combo >= 2 { "  Combo x${m.combo.to_str()}" } else { "" }
         status =
-            if m.paused { "PAUSED — P/Esc to resume, H/? for help, R to restart stage" }
-            else if m.phase == "won" and m.stage < max_stage { "WIN! Stage ${m.stage.to_str()} clear (grade ${grade(m)})! Press N for ${stage_name(m.stage + 1)}." }
+            if m.paused { "PAUSED - p/escape to resume, h/? for help, r to restart stage" }
+            else if m.phase == "won" and m.stage < max_stage { "WIN! Stage ${m.stage.to_str()} clear (grade ${grade(m)})! Press n for ${stage_name(m.stage + 1)}." }
             else if m.phase == "won" { "GRAND VICTORY! All 3 stages conquered (grade ${grade(m)})!" }
-            else if m.phase == "lost" and rock_at(m.stage, m.pos) { "Hit a rock. [Enter] retries this stage." }
-            else if m.phase == "lost" and tangled(m.tail, m.pos) { "Tangled in your ribbon! [Enter] retries this stage." }
-            else if m.phase == "lost" and m.turns >= limit { "Time up! [Enter] retries this stage." }
-            else if m.phase == "lost" { "Run ended. [Enter] retries this stage." }
+            else if m.phase == "lost" and rock_at(m.stage, m.pos) { "Hit a rock. enter retries this stage shielded." }
+            else if m.phase == "lost" and tangled(m.tail, m.pos) { "Tangled in your ribbon! enter retries this stage shielded." }
+            else if m.phase == "lost" and m.turns >= limit { "Time up! enter retries this stage shielded." }
+            else if m.phase == "lost" { "Run ended. enter retries this stage shielded; v re-picks skill." }
             else if m.bonus_pos < 99 and m.bonus_ttl > 0 { "Bonus $ (${m.bonus_ttl.to_str()}t) at ${(1 + m.bonus_pos % board_w).to_str()},${(1 + m.bonus_pos / board_w).to_str()}   Fruit * at ${(1 + goal(m) % board_w).to_str()},${(1 + goal(m) / board_w).to_str()}" }
             else { "Eat * at ${(1 + goal(m) % board_w).to_str()},${(1 + goal(m) / board_w).to_str()}   Avoid ! S K and +" }
-        notice_line = if m.notice == "" { "" } else { "\nNotice: ${m.notice}" }
+        notice_line = if m.notice == "" { "" } else if Str.starts_with(m.notice, "ERROR:") { "\n${m.notice}" } else { "\nNotice: ${m.notice}" }
         "RIBBON RUSH  S${m.stage.to_str()}: ${stage_name(m.stage)}  ${level(m)}  ${score(m).to_str()} pts  HP:${m.lives.to_str()}${combo_txt}\n${goal_line(m)}\n${board}\nFruit ${m.fruit.to_str()}/${fruit_target(m.stage).to_str()}  Time ${time_left.to_str()}  Shed ${cut}  Dash ${dash_txt}  Graze ${m.grazes.to_str()}  Hints ${m.hints.to_str()}/3\n${danger_line(m)}\n${status}${notice_line}\n${buttons(m)}"
     }
 
@@ -1459,8 +1548,8 @@ expect {
 expect level(init(0)) == "Normal" and level(play(init(0), "v")) == "Hard" and level(play(init(0), "vv")) == "Easy"
 expect play(init(0), "vvvz").difficulty == 2 and play(init(0), "vvvz").turns == 0 and Str.contains(play(init(0), "vvvz").notice, "Unknown command")
 expect play(init(0), "?").show_help and !play(init(0), "??").show_help
-expect update(init(0), 0, "tick") == init(0)
-expect update(finish, 1, "reset") == init(0)
+expect update(init(0), 0, "tick").turns == 0 and !Str.starts_with(update(init(0), 0, "tick").notice, "ERROR:")
+expect update(finish, 1, "reset").stage == 1 and update(finish, 1, "reset").turns == 0 and score(update(finish, 1, "reset")) == 0 and Str.contains(update(finish, 1, "reset").notice, "score reset")
 expect play(finish, "vwasdx").phase == "won" and play(finish, "vwasdx").pos == finish.pos and score(play(finish, "vwasdx")) == 781 and Str.contains(play(finish, "vwasdx").notice, "Stage clear")
 expect restore(snapshot(finish)) == finish and restore(snapshot(play(init(5), "vv"))) == play(init(5), "vv")
 expect restore("${snapshot(finish)}x") == init(0)
@@ -1571,7 +1660,7 @@ expect {
     closed_paused = update(help_paused, 1, "Escape")
     closed_title = update(update(init(0), 1, "?"), 1, "Escape")
     closed_won = update(update(finish, 1, "?"), 1, "Escape")
-    reset_m == init(0)
+    reset_m.stage == 1 and reset_m.turns == 0 and reset_m.pos == 12
     and !reset_m.paused
     and reset_m.phase == "in_progress"
     and closed_paused.paused
@@ -1618,11 +1707,11 @@ expect {
     and r3_after.fruit == 2
     and r3_after.combo == 1
     and r3_after.last_fruit_turn == 2
-    and r60.last_fruit_turn == 0
+    and r60.last_fruit_turn == 0 and r60.pos == 12 and r60.fruit == 0 and r60.tail == [0, 11]
     and r60_after.phase == "in_progress"
-    and r60_after.fruit == 2
-    and r60_after.combo == 1
-    and r60_after.last_fruit_turn == 1
+    and r60_after.pos == 14 and r60_after.fruit == 0
+    and r60_after.combo == 0
+    and r60_after.last_fruit_turn == 0
     and unguarded_after.phase == "in_progress"
     and unguarded_after.fruit == 2
     and unguarded_after.combo == 1
@@ -1631,7 +1720,6 @@ expect {
     and !List.contains(help_closed.cues, "resume")
     and (wants(help_closed) == "{}")
 }
-
 
 # Oracle 14: Stage 2 played to completion by hand-traced route (fruit at turns
 # 7/9/18/23/25/28, combo adds 25+50+75+100+125, no grazes/dashes/star):
@@ -1645,8 +1733,8 @@ expect {
     and s3.stage == 3 and s3.lives == 3 and s3.bonus_pts == 1946 and s3.stalker == 86
 }
 
-# Oracle 15: Stage 3 final fruit wins the run; [Enter] starts a new run keeping
-# skill, [N] on the final stage is refused with a notice. Derivation: seed 0
+# Oracle 15: Stage 3 final fruit wins the run; enter starts a new run with
+# skill escalated, n on the final stage is refused. Derivation: seed 0
 # Stage 3 fruit order ends at 50, so "w" from 61 eats fruit 7 on turn 41.
 # No combo add (last_fruit_turn 0 is >10 turns back, combo resets to 1) and
 # no graze (turn-41 beetle 47 / sentinel 71 / stalker 86 are all >=3 tiles
@@ -1655,15 +1743,16 @@ expect {
 expect {
     pre = { ..init_stage(0, 2, 3, 3, 1946), pos: 61, tail: [63, 62], fruit: 6, turns: 40, heading_dir: "a", stalker: 86, invuln: 0 }
     won = update(pre, 1, "w")
-    again = update(won, 1, "[Enter]")
+    again = update(won, 1, "enter")
     won.phase == "won" and won.fruit == 7 and score(won) == 2831 and grade(won) == "S"
-    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: [Enter] New run")
-    and Str.contains(update(won, 1, "n").notice, "Final stage clear")
-    and again.stage == 1 and again.difficulty == 2 and again.turns == 0 and again.bonus_pts == 0
+    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: enter space r reset h ? help")
+    and Str.contains(update(won, 1, "n").notice, "ERROR: Final stage clear")
+    and again.stage == 1 and again.difficulty == 3 and again.turns == 0 and again.bonus_pts == 0
+    and Str.contains(again.notice, "skill escalated to Hard")
 }
 
-# Oracle 16: Rock death loses the run; [Enter] retries the same stage keeping
-# seed+skill with score reset. Mid-run [R] also preserves setup.
+# Oracle 16: Rock death loses the run; enter retries the same stage keeping
+# seed+skill with score reset, shielded. Mid-run r also preserves setup.
 expect {
     pre = { ..init_stage(0, 3, 2, 1, 900), pos: 24, tail: [22, 23], turns: 5, heading_dir: "d", invuln: 0 }
     dead = update(pre, 1, "d")
@@ -1672,28 +1761,28 @@ expect {
     hard_reset = update(play(init(0), "vd"), 1, "r")
     dead.phase == "lost" and dead.lives == 0 and grade(dead) == "F"
     and Str.contains(view(dead), "GOAL:") and Str.contains(view(dead), "DANGER: none")
-    and Str.contains(view(dead), "Buttons: [Enter] Retry stage")
-    and retry.stage == 2 and retry.difficulty == 3 and retry.lives == 2 and retry.turns == 0 and retry.bonus_pts == 0
+    and Str.contains(view(dead), "Buttons: enter space r reset v skill h ? help")
+    and retry.stage == 2 and retry.difficulty == 3 and retry.lives == 2 and retry.turns == 0 and retry.bonus_pts == 0 and retry.invuln == 2
     and mid_reset.stage == 2 and mid_reset.difficulty == 2 and mid_reset.bonus_pts == 0 and mid_reset.turns == 0
     and hard_reset.stage == 1 and hard_reset.difficulty == 3 and hard_reset.turns == 0
 }
 
-# Oracle 17: GOAL/DANGER/Buttons rows are state-aware and every bracketed
-# label works exactly as typed (case-insensitive, brackets included).
+# Oracle 17: GOAL/DANGER/Buttons rows are state-aware and every verbatim
+# Buttons token works exactly as typed; bracketed labels are junk.
 expect {
     paused = update(play(init(0), "d"), 1, "p")
     helped = update(init(0), 1, "?")
     Str.contains(view(init(0)), "GOAL: Eat 6 fruits")
     and Str.contains(view(init(0)), "DANGER:")
-    and Str.contains(view(init(0)), "Buttons: [W] [A] [S] [D] [Up] [Down] [Left] [Right] Move")
-    and Str.contains(view(init(0)), "[Hint] (-25 pts)") and Str.contains(view(init(0)), "[V] Skill")
-    and !Str.contains(view(play(init(0), "d")), "[V] Skill")
-    and update(init(0), 1, "[V]").difficulty == 3 and update(init(0), 1, "Skill").difficulty == 3
+    and Str.contains(view(init(0)), "Buttons: w a s d up down left right x shed e dash t hint v skill p pause escape h ? help r reset")
+    and !Str.contains(view(play(init(0), "d")), " v skill")
+    and update(init(0), 1, "v").difficulty == 3 and update(init(0), 1, "skill").difficulty == 3
     and update(init(0), 1, "UP").pos == 1 and update(init(0), 1, "↑").pos == 1
-    and update(init(0), 1, "[Hint]").hints == 1
-    and Str.contains(view(paused), "Buttons: [P] Resume") and !update(paused, 1, "Resume").paused
-    and Str.contains(view(finish), "Buttons: [N] Next stage") and update(finish, 1, "[N]").stage == 2
-    and Str.contains(view(helped), "Buttons: [H] Close help") and Str.contains(view(helped), "[Esc] Close help")
+    and update(init(0), 1, "hint").hints == 1
+    and Str.starts_with(update(init(0), 1, "[hint]").notice, "ERROR:") and update(init(0), 1, "[hint]").hints == 0
+    and Str.contains(view(paused), "Buttons: p escape resume h ? help r reset") and !update(paused, 1, "resume").paused
+    and Str.contains(view(finish), "Buttons: n next enter space r reset h ? help") and update(finish, 1, "n").stage == 2
+    and Str.contains(view(helped), "Buttons: h ? help enter space escape r reset")
 }
 
 # Oracle 18: No silent dead controls - wall, dash cooldown/short tail, empty
@@ -1722,7 +1811,7 @@ expect {
     h3 = update(update(h1, 1, "t"), 1, "Hint")
     h4 = update(h3, 1, "t")
     m.fruit == 1 and score(m) == 100
-    and h1.hints == 1 and h1.turns == 4 and score(h1) == 75 and Str.contains(h1.notice, "south [S]")
+    and h1.hints == 1 and h1.turns == 4 and score(h1) == 75 and Str.contains(h1.notice, "south (s)")
     and h3.hints == 3 and score(h3) == 25
     and h4.hints == 3 and score(h4) == 25 and Str.contains(h4.notice, "No hints left")
     and Str.starts_with(snapshot(h1), "RR2") and restore(snapshot(h1)) == h1
@@ -1755,8 +1844,8 @@ expect {
     in_rock = restore("RR2{\"v\":2,\"stage\":1,\"pos\":36,\"tail\":[36,11],\"lives\":1,\"phase\":\"in_progress\"}")
     old_save = restore("RR2{\"v\":2,\"stage\":2,\"pos\":12,\"lives\":2,\"phase\":\"in_progress\"}")
     forged_win.phase == "in_progress" and forged_loss.phase == "in_progress"
-    and rich.bonus_pts == 5000
-    and in_rock.pos == 12 and in_rock.tail == [11]
+    and rich.bonus_pts == 0
+    and in_rock.pos == 12 and in_rock.tail == [0, 11]
     and old_save.hints == 0 and old_save.notice == ""
 }
 
@@ -1767,4 +1856,123 @@ expect {
     and score({ ..finish, difficulty: 3 }) == 881
     and score({ ..finish, difficulty: 1 }) == 681
     and Str.contains(records(finish), "\"grade\":\"A\"")
+}
+
+# Oracle 23: Junk input (unknown words, bracketed labels,
+# multi-token and empty input) is an ERROR with zero game-state change,
+# in live play and in paused/help/won states alike.
+expect {
+    started = play(init(0), "dddd")
+    junk = List.all(["frobnicate", "[w]", "w w", "", "[hint]"], |k| {
+        out = update(started, 1, k)
+        Str.starts_with(out.notice, "ERROR:")
+        and out.pos == started.pos and out.turns == started.turns
+        and out.fruit == started.fruit and out.lives == started.lives
+        and out.path == started.path and out.hints == started.hints
+        and score(out) == score(started)
+    })
+    paused = update(started, 1, "p")
+    helped = update(started, 1, "?")
+    junk
+    and Str.starts_with(update(paused, 1, "d").notice, "ERROR:") and update(paused, 1, "d").turns == started.turns
+    and Str.starts_with(update(helped, 1, "w").notice, "ERROR:") and update(helped, 1, "w").turns == started.turns
+    and Str.starts_with(update(finish, 1, "w").notice, "ERROR:") and score(update(finish, 1, "w")) == 781
+    and Str.contains(view(update(started, 1, "zzz")), "\nERROR: Unknown command")
+}
+
+# Oracle 24: Skill cannot change on Stage 2 entry or after using a hint on
+# Stage 1 (carried score / hint penalty cannot be re-priced mid-run).
+expect {
+    s2 = update(finish, 1, "n")
+    hinted = update(init(0), 1, "hint")
+    s2.stage == 2
+    and update(s2, 1, "v").difficulty == 2
+    and Str.contains(update(s2, 1, "v").notice, "ERROR: Skill is locked")
+    and !Str.contains(view(s2), " v skill")
+    and update(hinted, 1, "v").difficulty == 2
+    and Str.contains(update(hinted, 1, "v").notice, "Skill is locked")
+    and update(init(0), 1, "v").difficulty == 3
+}
+
+# Oracle 25: Dash into your own kept ribbon is refused (no duplicated tail
+# segment), and the Buttons row omits e dash when it cannot fire.
+expect {
+    m = { ..init(0), pos: 30, tail: [10, 21, 31, 29], turns: 4, heading_dir: "d" }
+    out = update(m, 1, "e")
+    out.pos == 30 and out.turns == 4 and out.tail == m.tail
+    and Str.contains(out.notice, "ERROR: Dash blocked by your ribbon")
+    and !Str.contains(view(m), " e dash")
+    and Str.contains(view(init(0)), " e dash")
+}
+
+# Oracle 26: Pause/resume and help-close states snapshot via RR2 (their
+# resume cue is not replayable from the path) and restore exactly.
+expect {
+    started = play(init(0), "d")
+    resumed = update(update(started, 1, "p"), 1, "escape")
+    helped_closed = update(update(started, 1, "?"), 1, "escape")
+    Str.starts_with(snapshot(resumed), "RR2")
+    and restore(snapshot(resumed)) == resumed
+    and restore(snapshot(helped_closed)) == helped_closed
+    and restore(snapshot(finish)) == finish
+}
+
+# Oracle 27: Forged RR2 fields are bounded to reachable states: lives by
+# stage, fruit/combo/grazes by turns/fruit, cooldowns, bonus tile/points,
+# stalker presence, path length, cue allowlist, and stage-entry shape.
+expect {
+    rich_mid = restore("RR2{\"v\":2,\"stage\":1,\"turns\":5,\"pos\":12,\"tail\":[11],\"lives\":3,\"fruit\":6,\"combo\":6,\"grazes\":99,\"boost_cd\":99,\"invuln\":99,\"bonus_pts\":99999,\"bonus_pos\":13,\"bonus_ttl\":99,\"path\":\"dddddddddd\",\"cues\":[\"win\",\"bogus\",\"win\"],\"phase\":\"in_progress\"}")
+    entry_forged = restore("RR2{\"v\":2,\"stage\":1,\"turns\":0,\"pos\":50,\"tail\":[49],\"lives\":3,\"fruit\":3,\"bonus_pts\":999,\"invuln\":99,\"phase\":\"in_progress\"}")
+    bonus_ok = restore("RR2{\"v\":2,\"stage\":1,\"turns\":10,\"pos\":12,\"tail\":[11],\"lives\":1,\"fruit\":3,\"bonus_pos\":24,\"bonus_ttl\":5,\"path\":\"dddddddddd\",\"phase\":\"in_progress\"}")
+    stalker_gone = restore("RR2{\"v\":2,\"stage\":3,\"turns\":5,\"pos\":12,\"tail\":[11],\"lives\":3,\"fruit\":0,\"stalker\":99,\"phase\":\"in_progress\"}")
+    rich_mid.lives == 1 and rich_mid.fruit == 5 and rich_mid.combo == 5
+    and rich_mid.grazes == 5 and rich_mid.boost_cd == 4 and rich_mid.invuln == 4
+    and rich_mid.bonus_pts == 450 and rich_mid.bonus_pos == 99 and rich_mid.bonus_ttl == 0
+    and rich_mid.path == "ddddd" and rich_mid.cues == ["win"]
+    and entry_forged.pos == 12 and entry_forged.tail == [0, 11] and entry_forged.lives == 1
+    and entry_forged.fruit == 0 and entry_forged.bonus_pts == 0 and entry_forged.invuln == 2
+    and bonus_ok.bonus_pos == 24 and bonus_ok.bonus_ttl == 5
+    and stalker_gone.stalker == 86 and stalker_gone.lives == 3
+}
+
+# Oracle 28: Loss easing - v on the loss screen re-picks skill for the
+# retry (Normal -> Hard -> Easy), and the retry starts shielded, score 0.
+expect {
+    lost = play(init(0), "ddss")
+    eased = update(update(lost, 1, "v"), 1, "v")
+    retry = update(eased, 1, "enter")
+    lost.phase == "lost"
+    and eased.difficulty == 1 and Str.contains(eased.notice, "Skill for retry: Easy")
+    and retry.stage == 1 and retry.difficulty == 1 and retry.lives == 1
+    and retry.turns == 0 and retry.bonus_pts == 0 and retry.invuln == 2 and score(retry) == 0
+    and Str.contains(retry.notice, "shielded for 2 turns")
+    and update(lost, 1, "r").invuln == 2
+}
+
+# Oracle 29: Buttons rows are verbatim and state-aware in every phase, and
+# the listed word tokens (up/shed/dash/skill) work exactly as typed.
+expect {
+    paused = update(play(init(0), "d"), 1, "p")
+    helped = update(init(0), 1, "?")
+    lost = play(init(0), "ddss")
+    Str.contains(view(init(0)), "Buttons: w a s d up down left right x shed e dash t hint v skill p pause escape h ? help r reset")
+    and Str.contains(view(paused), "Buttons: p escape resume h ? help r reset")
+    and Str.contains(view(helped), "Buttons: h ? help enter space escape r reset")
+    and Str.contains(view(finish), "Buttons: n next enter space r reset h ? help")
+    and Str.contains(view(lost), "Buttons: enter space r reset v skill h ? help")
+    and update(init(0), 1, "up").pos == 1
+    and update(init(0), 1, "shed").tail == []
+    and update(init(0), 1, "dash").pos == 14
+    and update(init(0), 1, "skill").difficulty == 3
+}
+
+# Oracle 30: A non-fatal hit respawns shielded with an explanatory notice,
+# and DANGER warns when a hazard is moving onto your own tile.
+expect {
+    pre = { ..init_stage(0, 2, 2, 2, 0), pos: 24, tail: [22, 23], turns: 5, heading_dir: "d", invuln: 0 }
+    hit = update(pre, 1, "d")
+    incoming = { ..init(0), pos: 47, tail: [45, 46], turns: 0, heading_dir: "d" }
+    hit.phase == "in_progress" and hit.pos == 12 and hit.lives == 1 and hit.invuln == 4
+    and Str.contains(hit.notice, "Hit - life lost, respawned shielded")
+    and Str.contains(danger_line(incoming), "hazard moving onto your tile")
 }

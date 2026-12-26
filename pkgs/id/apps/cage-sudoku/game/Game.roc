@@ -44,6 +44,8 @@ Model : {
     mistakes : U64,
     puzzle_mistakes : U64,
     puzzle_hints : U64,
+    strikes_by : List(U64),
+    hints_by : List(U64),
     solved_ids : List(U64),
     solved : Bool,
     phase : Str,
@@ -80,7 +82,7 @@ Game := {}.{
 # ---------------------------------------------------------------------------
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 960
 
 max_undo_depth : U64
 max_undo_depth = 128
@@ -368,6 +370,8 @@ init = |seed| {
         mistakes: 0,
         puzzle_mistakes: 0,
         puzzle_hints: 0,
+        strikes_by: [0, 0, 0, 0],
+        hints_by: [0, 0, 0, 0],
         solved_ids: [],
         solved: Bool.False,
         phase: "in_progress",
@@ -591,12 +595,26 @@ hint_limit = |p| if p.side == 4 { 4 } else { 10 }
 lives_left : PuzzleDef, Model -> U64
 lives_left = |p, m| if m.puzzle_mistakes >= mistake_limit(p) { 0 } else { mistake_limit(p) - m.puzzle_mistakes }
 
+## Cumulative per-puzzle spend: reset / puzzle-switch restores lives and
+## the board, but never refunds hints or grade spend, so hint-then-reset
+## farming cannot learn a board for free or launder a grade back to S.
+bump_by : List(U64), U64 -> List(U64)
+bump_by = |xs, pid| list_set(xs, pid - 1, (List.get(xs, pid - 1) ?? 0) + 1)
+
+hints_used_on : Model -> U64
+hints_used_on = |m| {
+    cumulative = List.get(m.hints_by, m.puzzle_id - 1) ?? 0
+    if cumulative > m.puzzle_hints { cumulative } else { m.puzzle_hints }
+}
+
 hints_left : PuzzleDef, Model -> U64
-hints_left = |p, m| if m.puzzle_hints >= hint_limit(p) { 0 } else { hint_limit(p) - m.puzzle_hints }
+hints_left = |p, m| if hints_used_on(m) >= hint_limit(p) { 0 } else { hint_limit(p) - hints_used_on(m) }
 
 grade_of : Model -> Str
 grade_of = |m| {
-    cost = m.puzzle_mistakes + m.puzzle_hints
+    cumulative = (List.get(m.strikes_by, m.puzzle_id - 1) ?? 0) + (List.get(m.hints_by, m.puzzle_id - 1) ?? 0)
+    attempt = m.puzzle_mistakes + m.puzzle_hints
+    cost = if cumulative > attempt { cumulative } else { attempt }
     if cost == 0 { "S" } else if cost <= 2 { "A" } else if cost <= 5 { "B" } else { "C" }
 }
 
@@ -643,17 +661,90 @@ record_cmd = |m, raw_cmd| {
     }
 }
 
-## Terminal/button normalization: the declared button row sends its label
+## Terminal/button normalization: the declared Buttons row sends its label
 ## verbatim ("Hint", "Reset", ...), the text box and Quake-style terminal
-## may send "/hint" or "[hint]"; all three routes land on the same verb.
-clean_verb : Str -> Str
-clean_verb = |tok| {
-    bytes = List.keep_if(Str.to_utf8(tok), |b| b != 91 and b != 93 and b != 47)
+## may send "/hint" or "[hint]"; all routes canonicalise to one verb and
+## one tape entry, so aliases never fork the snapshot.
+clean_token : Str -> Str
+clean_token = |tok| {
+    bytes = List.keep_if(Str.to_utf8(tok), |b| b >= 33 and b <= 126 and b != 91 and b != 93 and b != 47 and b != 58 and b != 59)
     match Str.from_utf8(bytes) {
         Ok(v) => v
         Err(_) => tok
     }
 }
+
+canonical_verb : Str -> Str
+canonical_verb = |verb| match verb {
+    "put" => "set"
+    "s" => "set"
+    "place" => "set"
+    "fill" => "set"
+    "erase" => "clear"
+    "del" => "clear"
+    "remove" => "clear"
+    "delete" => "clear"
+    "mark" => "note"
+    "pencil" => "note"
+    "validate" => "check"
+    "verify" => "check"
+    "clue" => "hint"
+    "back" => "undo"
+    "go" => "next"
+    "continue" => "next"
+    "mode" => "puzzle"
+    "level" => "puzzle"
+    "stage" => "puzzle"
+    "restart" => "reset"
+    "retry" => "reset"
+    "export" => "records"
+    "json" => "records"
+    "rules" => "help"
+    "?" => "help"
+    _ => verb
+}
+
+canonical_arg : Str, Str -> Str
+canonical_arg = |verb, arg| {
+    if verb == "puzzle" {
+        match arg {
+            "kenken" => "1"
+            "calcudoku" => "1"
+            "killer" => "2"
+            "classic" => "3"
+            "sudoku" => "3"
+            "cage" => "4"
+            "cage9" => "4"
+            _ => match parse_u64(arg) {
+                Ok(n) => n.to_str()
+                Err(_) => arg
+            }
+        }
+    } else if List.any(["set", "clear", "note", "seed"], |v| v == verb) {
+        match parse_u64(arg) {
+            Ok(n) => n.to_str()
+            Err(_) => arg
+        }
+    } else {
+        arg
+    }
+}
+
+## One tokenizer for live input and legacy-tape canonicalisation.
+cmd_tokens : Str -> List(Str)
+cmd_tokens = |raw| {
+    lowered = RocText.lowercase(Str.trim(raw))
+    spaced = match Str.from_utf8(List.map(Str.to_utf8(lowered), |b| if b == 9 or b == 10 or b == 13 { 32.U8 } else { b })) {
+        Ok(v) => v
+        Err(_) => lowered
+    }
+    raw_parts = List.keep_if(List.map(Str.split_on(spaced, " "), clean_token), |tok| tok != "")
+    verb = canonical_verb(List.first(raw_parts) ?? "")
+    List.map_with_index(raw_parts, |tok, i| if i == 0 { verb } else { canonical_arg(verb, tok) })
+}
+
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| Str.join_with(cmd_tokens(raw), " ")
 
 cmd_reset : Model -> Model
 cmd_reset = |m| {
@@ -669,21 +760,25 @@ cmd_reset = |m| {
         solved: Bool.False,
         phase: "in_progress",
         inspect: "",
-        notice: "Reset #${p.id.to_str()} ${p.name}; campaign kept (solved ${List.len(m.solved_ids).to_str()}/4).",
+        notice: "Reset #${p.id.to_str()} ${p.name}; campaign kept (solved ${List.len(m.solved_ids).to_str()}/4). Spend kept.",
     }
 }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
-    if cmd == "" or cmd == "tick" {
+    parts = cmd_tokens(raw)
+    verb = List.first(parts) ?? ""
+    if List.len(parts) == 0 or verb == "tick" {
         m
     } else {
-        raw_parts = List.keep_if(Str.split_on(cmd, " "), |tok| tok != "")
-        verb = clean_verb(List.first(raw_parts) ?? "")
-        parts = List.map_with_index(raw_parts, |tok, i| if i == 0 { verb } else { tok })
         clean = Str.join_with(parts, " ")
-        if verb == "reset" or verb == "restart" or verb == "retry" {
+        seed_arg_ok = match parse_u64(List.get(parts, 1) ?? "") {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        if List.len(m.command_log) >= max_command_log and !(verb == "seed" and List.len(parts) == 2 and seed_arg_ok) {
+            { ..m, inspect: "", notice: "Command tape full (${max_command_log.to_str()}). 'seed <n>' starts a fresh campaign." }
+        } else if verb == "reset" {
             if List.len(parts) == 1 {
                 record_cmd(cmd_reset(m), clean)
             } else {
@@ -708,17 +803,13 @@ update = |m, _pid, raw| {
 }
 
 stdio_update : Model, Str -> Model
-stdio_update = |m, line| {
-    cmd = RocText.lowercase(Str.trim(line))
-    if cmd == "records" {
-        { ..m, inspect: "records" }
-    } else {
-        update(m, 1, line)
-    }
-}
+stdio_update = |m, line| update(m, 1, line)
+
+short_verb : Str -> Str
+short_verb = |verb| if List.len(Str.to_utf8(verb)) > 24 { "that" } else { verb }
 
 dispatch : Model, List(Str), Str -> Model
-dispatch = |m, parts, raw_cmd| {
+dispatch = |m, parts, _raw_cmd| {
     verb = List.first(parts) ?? ""
     arg1 = List.get(parts, 1) ?? ""
     arg2 = List.get(parts, 2) ?? ""
@@ -729,7 +820,7 @@ dispatch = |m, parts, raw_cmd| {
     two_arg = List.any(["clear", "erase", "del", "remove", "delete"], |v| v == verb)
     one_arg = List.any(["puzzle", "mode", "level", "stage"], |v| v == verb)
     if (no_arg and nargs > 0) or (three_arg and nargs > 3) or (two_arg and nargs > 2) or (one_arg and nargs > 1) {
-        { ..m, inspect: "", notice: "Too many arguments for '${verb}'. Type 'help' for usage." }
+        { ..m, inspect: "", notice: "Too many arguments for '${short_verb(verb)}'. Type 'help' for usage." }
     } else if verb == "help" or verb == "?" or verb == "rules" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
     } else if verb == "cages" {
@@ -768,7 +859,7 @@ dispatch = |m, parts, raw_cmd| {
             "mode" => cmd_puzzle(base, arg1)
             "level" => cmd_puzzle(base, arg1)
             "stage" => cmd_puzzle(base, arg1)
-            _ => { ..base, notice: "Unknown '${raw_cmd}'. Type 'help' for commands." }
+            _ => { ..base, notice: "Unknown '${short_verb(verb)}'. Type 'help' for commands." }
         }
     }
 }
@@ -795,7 +886,8 @@ cmd_set = |m, rs, cs, vs| {
                 next_pm = if wrong { m.puzzle_mistakes + 1 } else { m.puzzle_mistakes }
                 lost = !now_solved and next_pm >= mistake_limit(p)
                 next_solved_ids = if now_solved { record_solved(m.solved_ids, p.id) } else { m.solved_ids }
-                graded = { ..m, puzzle_mistakes: next_pm }
+                next_strikes_by = if wrong { bump_by(m.strikes_by, p.id) } else { m.strikes_by }
+                graded = { ..m, puzzle_mistakes: next_pm, strikes_by: next_strikes_by }
                 status = if now_solved {
                     if List.len(next_solved_ids) >= 4 {
                         "Campaign complete! All 4 solved, grade ${grade_of(graded)} on ${p.name}."
@@ -819,6 +911,7 @@ cmd_set = |m, rs, cs, vs| {
                     moves: m.moves + 1,
                     mistakes: if wrong { m.mistakes + 1 } else { m.mistakes },
                     puzzle_mistakes: next_pm,
+                    strikes_by: next_strikes_by,
                     solved_ids: next_solved_ids,
                     solved: now_solved,
                     phase: if now_solved { "won" } else if lost { "lost" } else { "in_progress" },
@@ -918,8 +1011,8 @@ cmd_hint = |m| {
     p = puzzle_by_id(m.puzzle_id)
     if board_locked(m) {
         { ..m, notice: locked_notice(m) }
-    } else if m.puzzle_hints >= hint_limit(p) {
-        { ..m, notice: "No hints left for ${p.name} (${hint_limit(p).to_str()} used). Solve, undo, or reset." }
+    } else if hints_left(p, m) == 0 {
+        { ..m, notice: "No hints left for ${p.name} (${hint_limit(p).to_str()}/campaign; reset keeps spend)." }
     } else {
     indices = List.map_with_index(m.board, |_, i| i)
     wrong = List.fold_until(indices, Err(None), |_acc, i| {
@@ -936,6 +1029,14 @@ cmd_hint = |m| {
             next_notes = list_set(m.notes, bad_i, [])
             now_solved = is_board_complete(p, next_board)
             next_solved_ids = if now_solved { record_solved(m.solved_ids, p.id) } else { m.solved_ids }
+            graded_hint = { ..m, hints_by: bump_by(m.hints_by, p.id) }
+            msg = if now_solved and List.len(next_solved_ids) >= 4 {
+                "Campaign complete! All 4 solved, grade ${grade_of(graded_hint)} on ${p.name}."
+            } else if now_solved {
+                "Hint: fixed r${r.to_str()}c${c.to_str()} to ${sol.to_str()} (solved ${p.name}, grade ${grade_of(graded_hint)}!)"
+            } else {
+                "Hint: fixed r${r.to_str()}c${c.to_str()} to ${sol.to_str()}."
+            }
             {
                 ..m,
                 board: next_board,
@@ -943,11 +1044,12 @@ cmd_hint = |m| {
                 undo_stack: push_undo(m),
                 hints_used: m.hints_used + 1,
                 puzzle_hints: m.puzzle_hints + 1,
+                hints_by: bump_by(m.hints_by, p.id),
                 moves: m.moves + 1,
                 solved: now_solved,
                 solved_ids: next_solved_ids,
                 phase: if now_solved { "won" } else { "in_progress" },
-                notice: "Hint: fixed r${r.to_str()}c${c.to_str()} to ${sol.to_str()}.",
+                notice: msg,
             }
         }
         Err(None) => {
@@ -968,8 +1070,10 @@ cmd_hint = |m| {
                     next_notes = list_set(m.notes, idx, [])
                     now_solved = is_board_complete(p, next_board)
                     next_solved_ids = if now_solved { record_solved(m.solved_ids, p.id) } else { m.solved_ids }
-                    graded_hint = { ..m, puzzle_hints: m.puzzle_hints + 1 }
-                    msg = if now_solved {
+                    graded_hint = { ..m, puzzle_hints: m.puzzle_hints + 1, hints_by: bump_by(m.hints_by, p.id) }
+                    msg = if now_solved and List.len(next_solved_ids) >= 4 {
+                        "Campaign complete! All 4 solved, grade ${grade_of(graded_hint)} on ${p.name}."
+                    } else if now_solved {
                         "Hint: r${r.to_str()}c${c.to_str()}=${sol.to_str()} (solved ${p.name}, grade ${grade_of(graded_hint)}!)"
                     } else {
                         "Hint: r${r.to_str()}c${c.to_str()}=${sol.to_str()} (cands: ${cand_str})"
@@ -980,7 +1084,8 @@ cmd_hint = |m| {
                         notes: next_notes,
                         undo_stack: push_undo(m),
                         hints_used: m.hints_used + 1,
-                puzzle_hints: m.puzzle_hints + 1,
+                        puzzle_hints: m.puzzle_hints + 1,
+                        hints_by: bump_by(m.hints_by, p.id),
                         moves: m.moves + 1,
                         solved: now_solved,
                         solved_ids: next_solved_ids,
@@ -1213,6 +1318,21 @@ cage_legend_tokens = |p| {
     List.map(p.cages, |cg| "${cg.label}:${cage_tag(cg)}")
 }
 
+## Declared controls: labels are exact commands the parser accepts, and
+## the row is state-aware -- no dead [Hint]/[Undo] once the board locks
+## or the campaign hint budget for this puzzle is spent.
+buttons_row : Model -> Str
+buttons_row = |m| {
+    p = puzzle_by_id(m.puzzle_id)
+    if board_locked(m) {
+        "Buttons: [Check] [Next] [Reset] [Help]"
+    } else if hints_left(p, m) == 0 {
+        "Buttons: [Undo] [Check] [Next] [Reset] [Help]"
+    } else {
+        "Buttons: [Hint] [Undo] [Check] [Next] [Reset] [Help]"
+    }
+}
+
 status_header : PuzzleDef, Model -> List(Str)
 status_header = |p, m| {
     filled = List.len(List.keep_if(m.board, |d| d != 0))
@@ -1220,10 +1340,11 @@ status_header = |p, m| {
     confs = conflict_count(p, m.board)
     solved_n = List.len(m.solved_ids)
     tag = if m.phase == "won" { " [SOLVED] grade ${grade_of(m)}" } else if m.phase == "lost" { " [LOST]" } else { "" }
+    danger = if m.phase == "in_progress" and lives_left(p, m) == 1 { "DANGER: last life!" } else { "Wrong digit = strike" }
     [
         "=== CAGE SUDOKU === #${p.id.to_str()} ${p.name}${tag} (seed ${m.seed.to_str()})",
         "Fill ${filled.to_str()}/${total.to_str()} | Conf ${confs.to_str()} | Moves ${m.moves.to_str()} | Hints ${m.hints_used.to_str()} | Solved ${solved_n.to_str()}/4 | Score ${score_of(m).to_str()}",
-        "Goal: solve all 4 | Lives ${lives_left(p, m).to_str()}/${mistake_limit(p).to_str()} | Hints left ${hints_left(p, m).to_str()}/${hint_limit(p).to_str()} | Wrong digit = strike",
+        "Goal: solve all 4 | Lives ${lives_left(p, m).to_str()}/${mistake_limit(p).to_str()} | Hints left ${hints_left(p, m).to_str()}/${hint_limit(p).to_str()} | ${danger}",
     ]
 }
 
@@ -1249,7 +1370,7 @@ view_main = |m| {
     nlines = if List.len(ntoks) == 0 { [] } else { wrap_lines(ntoks, 76, "Notes: ") }
     footer = [
         "> ${m.notice}",
-        "[Hint] [Undo] [Check] [Next] [Reset] [Help]",
+        buttons_row(m),
         "set r c v | clear r c | note r c v | puzzle 1-4 | seed n",
     ]
     all = List.concat(
@@ -1269,21 +1390,24 @@ view_help = |m| {
         "  note <r> <c> <v>  Toggle pencil mark v at blank cell (r, c)",
         "  notes             Toggle detailed pencil notes list",
         "  cages             Toggle full cage target/operator table",
-        "  check             Validate rows/cols/boxes/cages (id-cage-sudoku)",
-        "  hint | clue       Fix/fill a cell (budget: 4 on 4x4, 10 on 9x9)",
-        "  undo | back       Revert edit (strikes/hints are not refunded)",
         "  check | validate  Conflicts, wrong cells, lives and hints left",
+        "  hint | clue       Fix/fill a cell (campaign budget/puzzle:",
+        "                    4 on 4x4, 10 on 9x9; reset never refunds)",
+        "  undo | back       Revert edit (strikes/hints are not refunded)",
         "  next | go         Next unsolved puzzle (keeps campaign/score)",
         "  puzzle <1..4>     1=4x4 KenKen 2=4x4 Killer 3=9x9 Classic 4=9x9 Cage",
         "  mode <name>       kenken | killer | classic | cage",
-        "  reset | retry     Retry this puzzle, campaign progress kept",
+        "  reset | retry     Retry this puzzle; lives/board reset, but",
+        "                    hints and grade spend are kept",
         "  seed <n>          Start a fresh campaign at deterministic seed n",
         "  records | export  Toggle raw JSON export",
         "  help | ? | rules  Toggle this help screen",
         "  Goal: solve all 4. Wrong digit = strike (5 lives 4x4, 8 on 9x9);",
         "  at 0 lives the puzzle is lost. Score: +10/correct cell on the",
         "  board, +1000/puzzle solved, -15/strike, -25/hint. Grade S/A/B/C",
-        "  from strikes+hints. Buttons, text box and /terminal agree.",
+        "  from cumulative strikes+hints per puzzle (reset-proof).",
+        "  Buttons, text box and /terminal accept the same commands.",
+        buttons_row(m),
     ])
     Str.join_with(lines, "\n")
 }
@@ -1295,7 +1419,7 @@ view_cages = |m| {
     wrapped = wrap_lines(toks, 76, "  ")
     lines = List.concat(
         List.concat(status_header(p, m), ["--- CAGE TARGETS (${p.name}) ---"]),
-        List.append(wrapped, "Type 'cages' to return to the board."),
+        List.concat(wrapped, ["Type 'cages' to return to the board.", buttons_row(m)]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1311,7 +1435,7 @@ view_notes = |m| {
     }
     lines = List.concat(
         List.concat(status_header(p, m), ["--- PENCIL NOTES (${p.name}) ---"]),
-        List.append(body, "Type 'notes' to return to the board."),
+        List.concat(body, ["Type 'notes' to return to the board.", buttons_row(m)]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1407,6 +1531,8 @@ records = |m| {
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"mistakes\":${m.mistakes.to_str()}",
         "\"puzzle_mistakes\":${m.puzzle_mistakes.to_str()}",
+        "\"strikes_by\":${listed(List.map(m.strikes_by, |n| n.to_str()))}",
+        "\"hints_by\":${listed(List.map(m.hints_by, |n| n.to_str()))}",
         "\"lives_left\":${lives_left(p, m).to_str()}",
         "\"hints_left\":${hints_left(p, m).to_str()}",
         "\"grade\":${json_quote(if m.phase == "won" { grade_of(m) } else { "-" })}",
@@ -1428,8 +1554,35 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| CommandLog.write("CS1", m.seed, m.command_log)
 
+## Legacy tapes recorded aliases as typed ("place 1 1 1;clue"); rewrite
+## each command to canonical form before replay so they still restore,
+## while seed/count stay verbatim so malformed snapshots still fall back.
+canonical_tape : Str -> Str
+canonical_tape = |raw| {
+    parts = Str.split_on(raw, ":")
+    if List.len(parts) != 4 or (List.get(parts, 0) ?? "") != "CS1" {
+        raw
+    } else {
+        seed_s = List.get(parts, 1) ?? ""
+        count_s = List.get(parts, 2) ?? ""
+        tape = List.get(parts, 3) ?? ""
+        match parse_u64(count_s) {
+            Err(_) => raw
+            Ok(count) => {
+                cmds = if tape == "" { [] } else { Str.split_on(tape, ";") }
+                if List.len(cmds) != count {
+                    raw
+                } else {
+                    canon = List.map(cmds, canonical_cmd)
+                    "CS1:${seed_s}:${count_s}:${Str.join_with(canon, ";")}"
+                }
+            }
+        }
+    }
+}
+
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "CS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| CommandLog.restore(canonical_tape(raw), "CS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers & Authored Expect Tests
@@ -1451,6 +1604,8 @@ same_model = |a, b| {
         a.mistakes == b.mistakes and
         a.puzzle_mistakes == b.puzzle_mistakes and
         a.puzzle_hints == b.puzzle_hints and
+        a.strikes_by == b.strikes_by and
+        a.hints_by == b.hints_by and
         a.solved_ids == b.solved_ids and
         a.solved == b.solved and
         a.phase == b.phase
@@ -1867,4 +2022,66 @@ expect {
         Str.contains(view(s), "[SOLVED] grade A") and
         Str.contains(records(s), "\"grade\":\"A\"") and
         Str.contains(records(s), "\"lives_left\":5")
+}
+
+# Lane XZ: declared Buttons row is verbatim and state-aware -- full row in
+# play, no dead [Hint]/[Undo] once won/lost; aliases, brackets, case and
+# leading zeros canonicalise to one tape form, and a legacy alias tape
+# still restores (to the canonical snapshot).
+expect {
+    lost = play(init(0), ["set 1 1 2", "set 1 2 1", "set 1 3 1", "set 1 4 1", "set 2 1 1"])
+    won = solve_via_cmds(init(0), puzzle_1_kenken)
+    canon = play(init(0), ["[PUT] 01 01 1", "/Clue", "mode killer"])
+    legacy = restore("CS1:0:2:place 1 1 1;clue")
+    Str.contains(view(init(0)), "Buttons: [Hint] [Undo] [Check] [Next] [Reset] [Help]") and
+        Str.contains(view(update(init(0), 1, "help")), "Buttons: [Hint]") and
+        Str.contains(view(lost), "Buttons: [Check] [Next] [Reset] [Help]") and
+        !Str.contains(view(lost), "[Hint]") and
+        Str.contains(view(won), "Buttons: [Check] [Next] [Reset] [Help]") and
+        snapshot(canon) == "CS1:0:3:set 1 1 1;hint;puzzle 2" and
+        legacy.hints_used == 1 and snapshot(legacy) == "CS1:0:2:set 1 1 1;hint" and
+        same_model(restore(snapshot(canon)), canon)
+}
+
+# Lane XZ: reset / puzzle-switch farming is closed -- the hint budget and
+# grade spend are cumulative per puzzle for the campaign, so losing,
+# resetting and re-solving still grades on every strike and hint spent.
+expect {
+    hint_farm = play(init(0), ["hint", "hint", "hint", "hint", "reset", "hint"])
+    switch_farm = play(hint_farm, ["puzzle 2", "puzzle 1", "hint"])
+    lost = play(init(0), ["set 1 1 2", "set 1 2 1", "set 1 3 1", "set 1 4 1", "set 2 1 1"])
+    retry_won = solve_via_cmds(play(lost, ["reset", "hint"]), puzzle_1_kenken)
+    hint_farm.hints_used == 4 and Str.contains(hint_farm.notice, "No hints left") and
+        (List.get(hint_farm.board, 0) ?? 9) == 0 and
+        switch_farm.hints_used == 4 and
+        lost.phase == "lost" and retry_won.phase == "won" and
+        grade_of(retry_won) == "C" and
+        Str.contains(records(retry_won), "\"grade\":\"C\"") and
+        Str.contains(records(retry_won), "\"hints_by\":[1,0,0,0]") and
+        same_model(restore(snapshot(retry_won)), retry_won)
+}
+
+# Lane XZ: win to completion through the campaign -- solve, next, solve,
+# next, solve, next, solve announces campaign completion at full score.
+expect {
+    s1 = solve_via_cmds(init(0), puzzle_1_kenken)
+    s2 = solve_via_cmds(update(s1, 1, "next"), puzzle_2_killer)
+    s3 = solve_via_cmds(update(s2, 1, "next"), puzzle_3_classic)
+    s4 = solve_via_cmds(update(s3, 1, "next"), puzzle_4_cage)
+    s4.phase == "won" and List.len(s4.solved_ids) == 4 and
+        score_of(s4) == 4810 and Str.contains(s4.notice, "Campaign complete") and
+        Str.contains(view(s4), "Buttons: [Check] [Next] [Reset] [Help]") and
+        same_model(restore(snapshot(s4)), s4)
+}
+
+# Lane XZ: a full command tape refuses further moves instead of silently
+# diverging from its snapshot; seed escapes to a fresh campaign.
+expect {
+    full = play(init(0), List.repeat("check", 960))
+    blocked = update(full, 1, "set 1 1 1")
+    escaped = update(full, 1, "seed 1")
+    List.len(full.command_log) == 960 and
+        blocked.board == full.board and Str.contains(blocked.notice, "tape full") and
+        same_model(restore(snapshot(full)), full) and
+        escaped.puzzle_id == 2 and List.len(escaped.command_log) == 0
 }

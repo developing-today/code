@@ -5,10 +5,10 @@ Multi-platform Roc Rummager collections + Cobweb transclusion + multi-parent gra
 ## Features
 
 - Multi-parent graph objects addressed via `id://<id>` URIs.
-- Rummager collections filtering private members out of public views with zero metadata leak.
+- Rummager collections filtering private members out of public views with zero metadata leak; a public object's private/missing parents are likewise neither named nor counted in the view or `records`, stdio `list` counts public objects only, `records` carries only the last command word (never a raw payload/body), and unknown policy strings fail closed to `private` (unknown transclusion kinds fail closed to pinned `snapshot`).
 - Cobweb live and snapshot transclusion slots (live tracks source edits; snapshot stays pinned; private targets render `unavailable`).
 - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI.
-- A deterministic `challenge` game over graph objects, parent links and collection visibility, with score/streak/strikes, paid hints, escalating rounds, GOAL/DANGER/HINT/GRADE lines and a verbatim `Buttons:` row in the semantic view whose tokens are exactly the accepted commands.
+- A deterministic `challenge` game over graph objects, parent links and collection visibility, with score/streak/strikes, paid hints (debt when the score cannot pay, capped per round), seed/attempt-rotated questions, escalating rounds, GOAL/DANGER/HINT/GRADE lines and a verbatim, state-aware `Buttons:` row in the semantic view whose tokens are exactly the accepted commands.
 
 ## Export public parent links
 
@@ -62,10 +62,13 @@ take no strike and change nothing.
   bonus) and extends the streak; reaching the round goal wins the round.
 - A wrong answer takes a strike and resets the streak; three strikes
   (lives reaching 0) lose the round.
-- `hint` costs 5 points plus the round bonus (once per question) for a
-  clue about the current question that does not state the answer. A hint
-  is never free or part-paid: if the score cannot pay, it is refused with
-  no charge.
+- `hint` costs 5 points plus the round bonus (once per question, at most
+  3 per round) for a clue about the current question that does not state
+  the answer. A hint is never free or floored away at score 0: the score
+  pays what it covers and any shortfall becomes debt, deducted from the
+  next points earned. Debt survives `restart`, retry-after-loss, `quit`
+  and `next`; only the full `reset`/`clear` wipe (graph and banked score
+  included) clears it. Using a hint also costs the flawless S grade.
 - After a win, `next` banks the round score and starts a harder round
   with a higher goal and larger numbers. After a loss, `next` retries the
   same round with the unbanked score forfeited (banked score kept) -- a
@@ -74,24 +77,33 @@ take no strike and change nothing.
   (unbanked score forfeited); `quit` leaves the game back to the graph
   commands (quitting outside the game still prints `BYE`). `reset`/`clear`
   still wipe everything, graph included.
+- Question numbers rotate with the init seed and an attempt counter that
+  `restart`, retry-after-loss and `quit` each bump, so memorised answers
+  and already-bought hints do not replay on the next attempt. Seed 0,
+  attempt 0 is the legacy opening round.
 - The semantic view shows the challenge round, goal, score, banked score,
-  lives, streak and status, GOAL/DANGER/HINT/GRADE lines (grade S/A/B on a
-  win by strikes, F on a loss), and the verbatim button row
-  `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [answer] [hint] [next] [restart] [reset] [clear] [help] [usage] [quit]`
-  -- every token is an accepted command exactly as written (argument
-  commands reply with their usage). `records` includes the total `score`
-  (banked + current) and a `challenge` summary object.
+  lives, streak, hints used and debt, GOAL/DANGER/HINT/GRADE lines (grade
+  S/A/B on a win by strikes and hints used, F on a loss), and a verbatim,
+  state-aware button row -- every token is an accepted command exactly as
+  written (argument commands reply with their usage):
+  - idle: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [reset] [clear] [help] [usage] [quit]`
+  - playing: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [answer] [hint] [restart] [help] [usage] [quit]`
+  - won/lost: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [next] [restart] [help] [usage] [quit]`
+  `records` includes the total `score` (banked + current) and a
+  `challenge` summary object (including `hints` and `debt`).
 - Challenge state is stored additively in the `CG1` snapshot; legacy
-  snapshots without the game fields restore to an idle, zeroed game.
-  Tampered game fields are clamped to reachable states on restore
-  (unknown status to idle, round capped, goal recomputed from the round,
-  a playing score kept below the goal), and a capitalized `Private`
-  policy still restores as private.
+  snapshots without the game fields restore to an idle, zeroed game, and
+  a default seed/attempt/hints/debt encodes without the new fields
+  (byte-identical to the previous format). Tampered game fields are
+  clamped to reachable states on restore (unknown status to idle, round
+  capped, goal recomputed from the round, a playing score kept below the
+  goal, seed/attempt/hints/debt capped), and a capitalized `Private` (or
+  any unknown) policy still restores as private.
 
 ```text
 challenge
-answer 5
-answer oak-4
+answer <count from the question>
+answer <parent id from the question>
 hint
 next
 quit
@@ -99,7 +111,7 @@ quit
 
 ## Manifest contract (`app.toml`)
 
-- **App:** `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`
+- **App:** `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/core-graph"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
@@ -109,7 +121,7 @@ quit
 ## Build and test
 
 ```sh
-roc test core/main.roc  # 15 inline expects in core/App.roc
+roc test core/main.roc  # 19 inline expects in core/App.roc
 bash program/build.sh   # roc-world module (program/core-graph.wasm)
 bash web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
 bash stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)

@@ -7,7 +7,9 @@ use std::time::Duration;
 use ed25519_dalek::SigningKey;
 use id_core::sync_history::SyncHistory;
 use id_core::sync_method::SyncMethod;
-use id_sync::log_sync::{Initiator, Outcome, SESSION_DEADLINE, SYNC_ALPN, SYNC_ALPN_V2, SyncError, Tally};
+use id_sync::log_sync::{
+    Initiator, Outcome, SESSION_DEADLINE, SYNC_ALPN, SYNC_ALPN_V2, SyncError, Tally,
+};
 use iroh_base::EndpointId;
 use p2panda_core::Hash;
 use p2panda_sync::protocols::LogSyncMetrics;
@@ -162,5 +164,15 @@ fn log_sync_constants_and_tally_default_are_stable() {
     assert_ne!(SYNC_ALPN, SYNC_ALPN_V2);
     assert_eq!(SESSION_DEADLINE, Duration::from_secs(60));
     let t = Tally::default();
-    assert_eq!((t.accepted, t.duplicates, t.held, t.refused, t.forks, t.voided), (0, 0, 0, 0, 0, 0));
+    assert_eq!(
+        (
+            t.accepted,
+            t.duplicates,
+            t.held,
+            t.refused,
+            t.forks,
+            t.voided
+        ),
+        (0, 0, 0, 0, 0, 0)
+    );
 }

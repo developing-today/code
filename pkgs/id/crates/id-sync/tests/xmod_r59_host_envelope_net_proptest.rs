@@ -10,6 +10,10 @@ use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
 use id_sync::host::{Availability, EnvelopeReceived};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #[test]
     fn availability_predicates_and_into_option_match(value in prop::option::of(any::<i64>())) {
@@ -74,9 +78,9 @@ proptest! {
             },
         };
 
-        let encoded = serde_json::to_vec(&reply).expect("Reply should serialize to JSON");
+        let encoded = serde_json::to_vec(&reply).map_err(failed("Reply should serialize to JSON"))?;
         let raw: serde_json::Value =
-            serde_json::from_slice(&encoded).expect("encoded Reply must be valid JSON");
+            serde_json::from_slice(&encoded).map_err(failed("encoded Reply must be valid JSON"))?;
         let expected_tag = match variant {
             0 => "applied",
             1 => "duplicate",
@@ -86,7 +90,7 @@ proptest! {
         prop_assert_eq!(raw.get("status").and_then(|v| v.as_str()), Some(expected_tag));
 
         let decoded: Reply =
-            serde_json::from_slice(&encoded).expect("encoded Reply should deserialize");
+            serde_json::from_slice(&encoded).map_err(failed("encoded Reply should deserialize"))?;
         match (variant, decoded) {
             (0, Reply::Applied) | (1, Reply::Duplicate) => {}
             (2, Reply::Refused { message: got }) | (3, Reply::Retry { message: got }) => {

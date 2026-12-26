@@ -715,7 +715,7 @@ open nothing.
 
 Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4, Surface 6, and Surface 7, #15793, #14297, #17379, #12505, #13494):
 
-- **Worker cron trigger (`wrangler.jsonc` `triggers.crons`):** `*/5 * * * *` (every 5 minutes UTC) invokes `scheduled` in `src/worker.ts`, polling all 29 platform Worker service bindings in `WORKER_BINDINGS` (`src/worker-checks.ts`, plus `self`) and probing `QUEUE_BROKER_URL` (`https://queue-broker.security.cab`, #13503 slice 2). Note: `wrangler.jsonc` currently declares 29 total `services` bindings (`BRIDGE` + 28 platform Workers); `cloudflare.config.ts` currently declares only 2 (`BRIDGE`, `DECISION_EVENTS`), omits `DECISION_PAGES`, and omits `triggers.crons`.
+- **Worker cron trigger (`wrangler.jsonc` `triggers.crons`):** `*/5 * * * *` (every 5 minutes UTC) invokes `scheduled` in `src/worker.ts`, polling all 30 platform Worker service bindings in `WORKER_BINDINGS` (`src/worker-checks.ts`, plus `self`) and probing `QUEUE_BROKER_URL` (`https://queue-broker.security.cab`, #13503 slice 2). Note: `wrangler.jsonc` currently declares 30 total `services` bindings (`BRIDGE` + 29 platform Workers); `cloudflare.config.ts` currently declares only 2 (`BRIDGE`, `DECISION_EVENTS`), omits `DECISION_PAGES`, and omits `triggers.crons`.
 - **Durable Object alarm (`src/edge.ts` `Edge.alarm`):** fires 10 minutes after the last host report when the laptop goes silent (#12505).
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
   - `.github/workflows/pm-console-nightly.yml` — runs `tsc --noEmit` and `bun test` (monitored by `.github/workflows/main-broken.yml`).
