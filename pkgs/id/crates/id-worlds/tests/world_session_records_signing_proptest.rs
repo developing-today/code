@@ -70,7 +70,8 @@ proptest! {
         let msg = module_signing_message(&wasm);
         prop_assert_eq!(msg.len(), prefix.len() + 32);
         prop_assert!(msg.starts_with(prefix));
-        prop_assert_eq!(&msg[prefix.len()..], blake3::hash(&wasm).as_bytes());
+        let blake3_digest = blake3::hash(&wasm);
+        prop_assert_eq!(&msg[prefix.len()..], blake3_digest.as_bytes());
 
         let hash = module_hash(&wasm);
         prop_assert!(!hash.is_empty());

@@ -64,7 +64,8 @@ proptest! {
         let msg = module_signing_message(&wasm);
         prop_assert_eq!(msg.len(), MODULE_SIGNING_DOMAIN.len() + 32);
         prop_assert!(msg.starts_with(MODULE_SIGNING_DOMAIN));
-        prop_assert_eq!(&msg[MODULE_SIGNING_DOMAIN.len()..], blake3::hash(&wasm).as_bytes());
+        let blake3_digest = blake3::hash(&wasm);
+        prop_assert_eq!(&msg[MODULE_SIGNING_DOMAIN.len()..], blake3_digest.as_bytes());
 
         let signing_key = SigningKey::from_bytes(&seed);
         let verifying_key = signing_key.verifying_key();

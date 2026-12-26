@@ -30,7 +30,8 @@ proptest! {
         let msg_a = module_signing_message(&wasm_a);
         prop_assert_eq!(msg_a.len(), MODULE_SIGNING_PREFIX.len() + 32);
         prop_assert!(msg_a.starts_with(MODULE_SIGNING_PREFIX));
-        prop_assert_eq!(&msg_a[MODULE_SIGNING_PREFIX.len()..], blake3::hash(&wasm_a).as_bytes());
+        let blake3_digest = blake3::hash(&wasm_a);
+        prop_assert_eq!(&msg_a[MODULE_SIGNING_PREFIX.len()..], blake3_digest.as_bytes());
 
         let msg_b = module_signing_message(&wasm_b);
         if wasm_a != wasm_b {
