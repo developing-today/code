@@ -633,7 +633,12 @@ digits = |bytes, most| {
             if !acc.ok or b < 48 or b > 57 {
                 { ok: Bool.False, value: 0 }
             } else {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+                digit = (b - 48).to_u64()
+                if acc.value > (18446744073709551615 - digit) / 10 {
+                    { ok: Bool.False, value: 0 }
+                } else {
+                    { ok: Bool.True, value: acc.value * 10 + digit }
+                }
             }
         })
     }
@@ -852,10 +857,11 @@ restore = |text| {
             { model: restored.model, good: acc.good and restored.ok }
         } else if Str.starts_with(part, "challenge-seed ") or Str.starts_with(part, "challenge-debt ") {
             words = Str.split_on(part, " ")
-            value = digits(Str.to_utf8(Commands.arg(words, 1)), 10)
-            capped = if Str.starts_with(part, "challenge-debt ") { value.value <= 50 } else { value.value >= 1 }
+            is_seed = Str.starts_with(part, "challenge-seed ")
+            value = digits(Str.to_utf8(Commands.arg(words, 1)), if is_seed { 20 } else { 10 })
+            capped = if is_seed { value.value >= 1 } else { value.value <= 50 }
             good = List.len(words) == 2 and value.ok and capped
-            next = if Str.starts_with(part, "challenge-debt ") { { ..acc.model, ch_debt: value.value } } else { { ..acc.model, ch_seed: value.value } }
+            next = if is_seed { { ..acc.model, ch_seed: value.value } } else { { ..acc.model, ch_debt: value.value } }
             { model: if good { next } else { acc.model }, good: acc.good and good }
         } else {
             known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
@@ -1078,6 +1084,9 @@ expect !update(game, 1, "RESET").ch_active and snapshot(update(game, 1, "RESET")
 large_seed : Model
 large_seed = init(1766560007919)
 expect snapshot(restore(snapshot(large_seed))) == snapshot(large_seed)
+max_seed : Model
+max_seed = init(18446744073709551615)
+expect snapshot(restore(snapshot(max_seed))) == snapshot(max_seed)
 # The calculator is paused mid-round so it cannot act as an oracle for
 # the exact question asked; refusal changes nothing, and it works again
 # once the round is over.
