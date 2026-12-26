@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
 use id_caps::pinned_deps::{PinnedDepError, PinnedDeps, RequirementStatus, UrlImport};
-use id_caps::world_caps::PROVIDER_REGISTRY;
+use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY};
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
 use proptest::prelude::*;
@@ -58,7 +58,25 @@ proptest! {
             "library \"{lib_name}\" version=\"1.0.0\" {{\n    kind \"{kind_str}\"\n    build-mode \"{mode_str}\"\n    hash \"blake3:abc123\"\n    license \"MIT\"\n{platform_block}}}\n"
         );
 
-        let manifest = LibraryManifest::parse(&kdl).unwrap();
+        // Current contract (library_manifest.rs `parse_platform_block`):
+        // a version pin must equal the compiling catalog's version for
+        // that entry or parse fails closed naming the mismatch
+        // (production test `version_pin_mismatch_is_named`).
+        let catalog_time_ver = PRODUCTION_CATALOG_ENTRIES
+            .iter()
+            .find(|entry| entry.name == "time.now")
+            .map(|entry| entry.version);
+        let manifest = match LibraryManifest::parse(&kdl) {
+            Ok(manifest) => {
+                prop_assert!(!require_time || Some(pin_ver) == catalog_time_ver);
+                manifest
+            }
+            Err(err) => {
+                prop_assert!(require_time && Some(pin_ver) != catalog_time_ver);
+                prop_assert!(err.to_string().contains("pins catalog version"));
+                return Ok(());
+            }
+        };
         prop_assert_eq!(manifest.name.as_str(), lib_name.as_str());
         prop_assert_eq!(manifest.kind, expected_kind);
         prop_assert_eq!(manifest.build_mode, expected_mode);
