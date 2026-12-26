@@ -1982,3 +1982,93 @@ expect List.any(w5c.enemies, |e| e.id == "c" and e.x == 0)
 expect List.any(w5c.enemies, |e| e.id == "c" and e.x == 1)
 expect List.any(w5f.enemies, |e| e.id == "c" and e.x == 0)
 expect List.any(w5f.enemies, |e| e.id == "c" and e.x == 1)
+
+expect {
+    a1 = update(w5_start, 1, "Fire")
+    a2 = update(a1, 1, "Step")
+    a3 = update(a2, 1, "Left")
+    a4 = update(a3, 1, "Left")
+    a5 = update(a4, 1, "Fire")
+    a6 = update(a5, 1, "Fire")
+    a7 = update(a6, 1, "Fire")
+    a8 = update(a7, 1, "Step")
+    a9 = update(a8, 1, "Left Fire")
+    a10 = update(a9, 1, "Right Fire")
+    av = update(a10, 1, "Right Fire")
+    av.phase == "wave-clear" and av.score == 500 and av.tick == 42
+}
+
+expect {
+    b1 = update(w5_start, 1, "Fire")
+    b2 = update(b1, 1, "Step")
+    b3 = update(b2, 1, "Left")
+    b4 = update(b3, 1, "Left")
+    b5 = update(b4, 1, "Fire")
+    b6 = update(b5, 1, "Left Fire")
+    b7 = update(b6, 1, "Fire")
+    b8 = update(b7, 1, "Step")
+    b9 = update(b8, 1, "Left Fire")
+    b10 = update(b9, 1, "Right Fire")
+    bv = update(b10, 1, "Right Fire")
+    bv.phase == "wave-clear" and bv.score == 500 and bv.tick == 42
+}
+
+expect {
+    c1 = update(w5_start, 1, "Fire")
+    c2 = update(c1, 1, "Step")
+    c3 = update(c2, 1, "Left")
+    c4 = update(c3, 1, "Left")
+    c5 = update(c4, 1, "Fire")
+    c6 = update(c5, 1, "Right")
+    c7 = update(c6, 1, "Fire")
+    c8 = update(c7, 1, "Left Fire")
+    c9 = update(c8, 1, "Left Fire")
+    c10 = update(c9, 1, "Right Fire")
+    cv = update(c10, 1, "Right Fire")
+    cv.phase == "wave-clear" and cv.score == 500 and cv.tick == 42
+}
+
+expect {
+    d1 = update(w5_start, 1, "Fire")
+    d2 = update(d1, 1, "Step")
+    d3 = update(d2, 1, "Left")
+    d4 = update(d3, 1, "Left")
+    d5 = update(d4, 1, "Fire")
+    d6 = update(d5, 1, "Right")
+    d7 = update(d6, 1, "Fire")
+    d8 = update(d7, 1, "Fire")
+    d9 = update(d8, 1, "Left Fire")
+    d10 = update(d9, 1, "Right Fire")
+    dv = update(d10, 1, "Right Fire")
+    dv.phase == "wave-clear" and dv.score == 500 and dv.tick == 42
+}
+
+expect {
+    e1 = update(w5_start, 1, "Fire")
+    e2 = update(e1, 1, "Fire")
+    e3 = update(e2, 1, "Left")
+    e4 = update(e3, 1, "Left")
+    e5 = update(e4, 1, "Fire")
+    e6 = update(e5, 1, "Right")
+    e7 = update(e6, 1, "Fire")
+    e8 = update(e7, 1, "Step")
+    e9 = update(e8, 1, "Left Fire")
+    e10 = update(e9, 1, "Right Fire")
+    ev = update(e10, 1, "Right Fire")
+    ev.phase == "wave-clear" and ev.score == 500 and ev.tick == 42
+}
+
+expect {
+    f1 = update(w5_start, 1, "Fire")
+    f2 = update(f1, 1, "Step")
+    f3 = update(f2, 1, "Left")
+    f4 = update(f3, 1, "Fire")
+    f5 = update(f4, 1, "Fire")
+    f6 = update(f5, 1, "Right")
+    f7 = update(f6, 1, "Fire")
+    f8 = update(f7, 1, "Step")
+    f9 = update(f8, 1, "Left Fire")
+    f10 = update(f9, 1, "Right Fire")
+    fv = update(f10, 1, "Right Fire")
+    fv.phase == "wave-clear" and fv.score == 500 and fv.tick == 42
+}
