@@ -427,7 +427,9 @@ impl<'a> Reader<'a> {
                 if len > (self.bytes.len() - self.pos) as u64 {
                     return Err(CborError::UnexpectedEof);
                 }
-                let mut items = Vec::with_capacity(len as usize);
+                // The bound above proves `len` fits in a `usize`.
+                let len = usize::try_from(len).map_err(|_| CborError::UnexpectedEof)?;
+                let mut items = Vec::with_capacity(len);
                 for _ in 0..len {
                     items.push(self.value_inner(depth + 1)?);
                 }
@@ -441,7 +443,9 @@ impl<'a> Reader<'a> {
                 if len > ((self.bytes.len() - self.pos) / 2) as u64 {
                     return Err(CborError::UnexpectedEof);
                 }
-                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(len as usize);
+                // The bound above proves `len` fits in a `usize`.
+                let len = usize::try_from(len).map_err(|_| CborError::UnexpectedEof)?;
+                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(len);
                 // Compare the encoded input spans directly; copying each key
                 // into a Vec adds work without changing the bytes being checked.
                 let mut previous_key_range: Option<(usize, usize)> = None;
