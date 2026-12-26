@@ -14,7 +14,6 @@ use id_caps::abuse_terms::{
 };
 use id_caps::fuel_budget::{
     BudgetGrant, BudgetRefusal, ExecutionOutcome, FuelLedger, FuelQuote, GrantBalance, Measurement,
-    ReservationRequest,
 };
 use proptest::prelude::*;
 
@@ -39,9 +38,7 @@ proptest! {
         let now_ms = 1_000_u64;
 
         let mut ledger = FuelLedger::new();
-        prop_assert!(
-            ledger
-                .issue(
+        let issue_res = ledger.issue(
                     BudgetGrant {
                         grant_id: "root".to_owned(),
                         parent: None,
@@ -52,13 +49,10 @@ proptest! {
                         revoked: false,
                     },
                     root_budget,
-                )
-                .is_ok()
-        );
+                );
+        prop_assert!(issue_res.is_ok());
 
-        prop_assert!(
-            ledger
-                .split(
+        let split_res = ledger.split(
                     BudgetGrant {
                         grant_id: "child".to_owned(),
                         parent: Some("root".to_owned()),
@@ -70,9 +64,8 @@ proptest! {
                     },
                     split_amount,
                     now_ms,
-                )
-                .is_ok()
-        );
+                );
+        prop_assert!(split_res.is_ok());
 
         // Conservation across root + child after split.
         let Some(root_bal) = ledger.balance("root") else {
@@ -114,12 +107,7 @@ proptest! {
             schedule_version: 1,
             expires_at_ms: 5_000,
         };
-        let req = ReservationRequest {
-            invocation_id: "inv-1".to_owned(),
-            grant_id: "child".to_owned(),
-            quote,
-        };
-        prop_assert!(ledger.reserve(req, now_ms).is_ok());
+        prop_assert!(ledger.reserve("inv-1", "child", &quote, now_ms).is_ok());
 
         let total_reserved = max_guest + max_host;
         prop_assert_eq!(
@@ -142,6 +130,7 @@ proptest! {
             guest_units: actual_guest,
             host_units: actual_host,
             outcome,
+            effect_receipts: Vec::new(),
         };
         let Ok(receipt) = ledger.settle("inv-1", &measurement) else {
             prop_assert!(false, "bounded measurement must settle");
@@ -168,10 +157,10 @@ proptest! {
     #[test]
     fn prop_abuse_terms_rate_bounds_and_policy_consistency(
         burst in 0_u32..=(MAX_BURST + 5),
-        window_secs in 0_u64..=(MAX_WINDOW_SECS + 5),
+        window_secs in 0_u32..=(MAX_WINDOW_SECS + 5),
     ) {
         let terms = RateTerms::new(burst, window_secs);
-        let valid = burst >= 1 && burst <= MAX_BURST && window_secs >= 1 && window_secs <= MAX_WINDOW_SECS;
+        let valid = burst >= 1 && burst <= MAX_BURST && window_secs >= 1 && window_secs <= MAX_WINDOW_SECS && burst >= window_secs;
         prop_assert_eq!(terms.validate().is_ok(), valid);
 
         let mut abuse = AbuseTerms::default();
@@ -179,7 +168,7 @@ proptest! {
         prop_assert_eq!(abuse.validate().is_ok(), valid);
         if valid {
             let limits = abuse.chat.bucket_limits();
-            prop_assert_eq!(limits.burst, burst);
+            prop_assert_eq!(limits.frame_burst, u64::from(burst));
             let _policy = abuse.chat_policy();
         }
     }
