@@ -167,10 +167,15 @@ async function exercise() {
     await page.getByLabel("Top resistor").fill("10k");
     await page.getByLabel("Bottom resistor").fill("10k");
     await submit();
-    await page.waitForFunction(() => {
-      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
-      return Array.isArray(result.lines) && result.lines.some(line => line.includes("Vout=4.5 V") && line.includes("450 uA"));
-    });
+    try {
+      await page.waitForFunction(() => {
+        const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+        return Array.isArray(result.lines) && result.lines.some(line => line.includes("Vout=4.5 V") && line.includes("450 uA"));
+      });
+    } catch (error) {
+      console.log("TOOL_RESTORE_DIVIDER_DEBUG", JSON.stringify({ records: await records(), status: await page.locator("#status").textContent() }));
+      throw error;
+    }
     await waitForToolCommand("ohms-led-divider", "divider vin=9 r1=10k r2=10k");
     const dividerResult = (await records()).lines;
 
