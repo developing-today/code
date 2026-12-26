@@ -14,7 +14,7 @@ use id_caps::session_synth::platforms::{
     BuiltinSurface, all_builtin_surface_declarations, default_surface_identity,
     platform_aliases_match, verify_all_builtin_surfaces_conformance,
 };
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::{PROVIDER_REGISTRY, ProviderRegistry};
 use proptest::prelude::*;
 
 fn arb_surface() -> impl Strategy<Value = BuiltinSurface> {
@@ -169,7 +169,7 @@ proptest! {
         let decls = all_builtin_surface_declarations(identity, epoch, issued_at);
         prop_assert_eq!(decls.len(), BuiltinSurface::ALL.len());
 
-        let registry = ProviderRegistry::default();
+        let registry = PROVIDER_REGISTRY;
         let reports = verify_all_builtin_surfaces_conformance(identity, epoch, issued_at, &registry);
         prop_assert_eq!(reports.len(), BuiltinSurface::ALL.len());
         for report in reports {
