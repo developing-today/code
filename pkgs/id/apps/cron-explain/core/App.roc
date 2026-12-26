@@ -726,7 +726,7 @@ apply_arcade = |model, words| match Commands.arg(words, 0) {
     } else if model.arc_hints >= 3 {
         Commands.fail(model, "No more hints this round (3 max, award already shaved by 45). Guess, or quit.")
     } else {
-        arcade_view({ ..model, arc_hints: model.arc_hints + 1 }, "Hint ${model.arc_hints + 1}/3 (-15 award each): ${arcade_hint(model.arc_level)}", Bool.True)
+        arcade_view({ ..model, arc_hints: model.arc_hints + 1 }, "Hint ${(model.arc_hints + 1).to_str()}/3 (-15 award each): ${arcade_hint(model.arc_level)}", Bool.True)
     }
     "score" => if List.len(words) != 1 { Commands.fail(model, "Enter score on its own.") } else if model.arc_status == 0 { { ..model, ok: Bool.True, message: arcade_score_text(model) } } else { arcade_view(model, arcade_score_text(model), Bool.True) }
     "quit" | "stop" => if List.len(words) == 1 { arcade_quit(model) } else { Commands.fail(model, "Enter quit on its own.") }

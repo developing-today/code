@@ -444,6 +444,32 @@ drift = |st, i, l, r| {
     }
 }
 
+## A target cell in the collector only counts as delivered once it has
+## come to rest: every cell below it in its column, down to the first
+## non-target cell, must be filled (or the column reaches the grid's
+## bottom row). A blob falling straight through the collector is not
+## settled - the cell below it is empty - so it transits without
+## winning and its credit clamps back as it leaves.
+collector_settled : List(U64), U64 -> Bool
+collector_settled = |grid, target| List.all(RocList.range(17, 19), |y| List.all(RocList.range(28, 40), |x| {
+    cell = List.get(grid, y * width + x) ?? empty
+    element_of(cell) != target or settled_below(grid, target, x, y)
+}))
+
+settled_below : List(U64), U64, U64, U64 -> Bool
+settled_below = |grid, target, x, y| {
+    if y + 1 >= height {
+        Bool.True
+    } else {
+        below = element_of(List.get(grid, (y + 1) * width + x) ?? wall)
+        if below == target {
+            settled_below(grid, target, x, y + 1)
+        } else {
+            below != empty
+        }
+    }
+}
+
 ## One tick of physics plus contract bookkeeping. Only net arrivals of
 ## the target element in the collector during the tick count as
 ## deliveries (25 points each, capped at the quota), so painting the
@@ -469,7 +495,7 @@ advance_one = |model| {
         progress = RocNum.min_u64(raw_progress, collector_count(grid, target))
         rolled = RocNum.sub_floor(model.score + 25 * gained, 25 * RocNum.sub_floor(raw_progress, progress))
         delivered_score = if rolled < model.start_score { model.start_score } else { rolled }
-        if progress >= quota {
+        if progress >= quota and collector_settled(grid, target) {
             bonus = RocNum.sub_floor(left / 5, model.paints)
             { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score + bonus, status: 1 }
         } else if left == 0 {
@@ -1399,7 +1425,7 @@ expect {
 ## on the next tick; running the clock out then loses to completion,
 ## and restart starts the same contract over.
 expect {
-    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    delivered = play(init(0), ["clear", "pick wall", "rect 20 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
     drained = play(delivered, ["pick erase", "rect 28 19 39 19", "tick 3"])
     lost = play(drained, ["tick 500", "tick 92"])
     retried = update(lost, 0, "restart")
