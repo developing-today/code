@@ -1141,13 +1141,13 @@ issues = [22131]
 [[idea]]
 id = "IDEA-0079"
 title = "Provider discovery and negotiation protocol"
-statement = "Consumers and providers discover and negotiate each other through a designed protocol (#5899), with per-capability routing, failover and pools treated as models."
+statement = "The #5899 decision specifies scoped discovery, pre-grant narrowing terms and declaration-epoch staleness. The book distinguishes these from a built-in provider registry and from live failover or pools."
 area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "https://github.com/developing-today/code/pull/7603"]
 depends_on = "provider registry"
 unblocks = "dynamic provider markets, hosted agent services"
 issues = [22132]
