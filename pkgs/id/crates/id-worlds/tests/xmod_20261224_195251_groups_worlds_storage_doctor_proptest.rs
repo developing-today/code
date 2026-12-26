@@ -91,7 +91,7 @@ proptest! {
             Ok(s) => s,
             Err(e) => return Err(TestCaseError::fail(format!("iso json: {e}"))),
         };
-        prop_assert_eq!(iso_json, format!("\"{}\"", iso_a.as_str()));
+        prop_assert_eq!(iso_json.clone(), format!("\"{}\"", iso_a.as_str()));
         let iso_back: Isolation = match serde_json::from_str(&iso_json) {
             Ok(v) => v,
             Err(e) => return Err(TestCaseError::fail(format!("iso parse: {e}"))),
