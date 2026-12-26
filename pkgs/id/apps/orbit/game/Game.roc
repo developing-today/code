@@ -1699,3 +1699,16 @@ expect victory.cannon == 3
 expect victory.cannon == 4
 expect victory.cannon == 2
 expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == victory.cannon
+
+expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == 0
+expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == 1
+expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == 3
+expect (List.first(victory.enemies) ?? { id: "", x: -1, y: -1 }).x == 4
+expect w5j.cannon == 1
+expect w5j.cannon == 2
+expect List.len(w5j.shots) == 1
+expect List.len(victory.shots) == 0
+expect List.len(victory.shots) == 1
+expect List.map(w5j.enemies, |e| e.id) == ["a", "c"]
+expect List.map(w5j.enemies, |e| e.id) == ["b", "c"]
+expect List.map(w5j.enemies, |e| e.id) == ["c", "d"]
