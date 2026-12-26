@@ -564,16 +564,28 @@ proptest! {
             };
             prop_assert_eq!(&proof.used, &used_caps);
             prop_assert_eq!(proof.declared, declared);
-            // A discreet factory never has outward effects and always projects to a sense key.
+            // A discreet factory never has outward effects. Sense-key
+            // projection is a strictly narrower contract than
+            // discreetness (factory_discreetness.rs `sense_key_projection`):
+            // only pure and AmbientRead capabilities project, while
+            // discreetness also tolerates Nondeterministic capabilities
+            // (e.g. `time.now`) — those refuse projection by name.
             prop_assert!(!derived_level.outward);
             for cap_name in &proof.used {
                 prop_assert_ne!(source_of(cap_name), CapSource::Outward);
                 prop_assert_ne!(source_of(cap_name), CapSource::Unknown);
             }
-            let Ok(proj) = sense_key_projection(&certified.partition_by_purity()) else {
-                return Err(TestCaseError::fail("discreet closure must project to sense key"));
-            };
-            prop_assert_eq!(proj.read_only, proof.used);
+            let partition = certified.partition_by_purity();
+            match sense_key_projection(&partition) {
+                Ok(proj) => prop_assert_eq!(proj.read_only, proof.used),
+                Err(refusal) => {
+                    prop_assert_eq!(refusal.kind, ImpurityKind::Nondeterministic);
+                    prop_assert_eq!(
+                        partition.impurities.get(&refusal.capability),
+                        Some(&refusal.kind)
+                    );
+                }
+            }
         }
     }
 
