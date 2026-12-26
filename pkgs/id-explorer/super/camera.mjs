@@ -94,9 +94,11 @@ export function cameraFrame(previous,player,hotel,{
     if(!arcadeDoor?.solid){
       // The open south aisle continues into the Atrium. Follow across it
       // without pushing the view a half-screen north. Ease in the eastern
-      // partition only as we approach the Backroom door (y=1250..1370).
+      // partition only inside the open doorway lane (x <= -348); keep it
+      // clamped strictly at x=-72 like an exterior wall past x=-200.
       const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
-      rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle}
+      const eastFade=clamp((-200-p.x)/148,0,1)
+      rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle*eastFade}
     }
   }
   if(rawBounds?.name==='Atrium'){

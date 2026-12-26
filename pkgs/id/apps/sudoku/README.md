@@ -25,24 +25,38 @@ Rows and columns are numbered from 1 in text commands.
 | ----------- | --------------------------------------------------------------------------------------------- |
 | stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
 | stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                       |
+| stdio, text | `hint` (-150, max 5), `undo` (-25, max 3), `quit`, `help`; aliases put/pencil/erase/pick/q  |
+| stdio, text | `reset` repeats the deal; `next` after a win/loss/quit (a win raises the level); `new <seed> [easy\|medium\|hard]` |
 | web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
 
 `clear` removes a digit, or the candidates when the cell has no digit. A
 placement that repeats a digit in the same row, column or box counts as a
-mistake and is marked `!` until changed. Illegal moves (a given cell, out of
-range, malformed, no change, or any move after the win) leave the state
-unchanged.
+mistake and is marked `!` until changed; the third mistake loses the puzzle
+(`quit` abandons it). Commands are case- and bracket-insensitive, extra
+arguments are refused rather than swallowed, and every rejected input
+explains itself on the `NOTICE:` line while leaving the board unchanged.
+The view always shows `GOAL:`/`DANGER:` lines, the live score and grade,
+and state-aware verbatim `Buttons: [...]` rows (select-first-empty, digit
+and note buttons for the selected cell, hint/undo/reset only while valid)
+whose labels are exactly the commands the text box / terminal accepts.
+Hints fill the first not-yet-correct cell for -150 pts (max 5, charged
+even from a zero score); undo costs -25 (max 3) and never refunds hints
+or mistakes, and cannot undo a win, loss or quit. Filled own cells pay
++10, conflicts -50 each, mistakes -25 each, solving +500; grade S/A/B/C
+by hints and mistakes.
 
 ## State
 
 `snapshot` holds the seed, the level, the clues, the move history, the
-cells, the mistake count and the win flag. `restore` rebuilds the seed's
-solution, checks that the saved clues are digits of it and at least the
-level's count, and replays the history; it restores a fresh seed-zero game
-if any of that fails or a check field disagrees. `records` shows the givens,
-your digits and candidates, the conflicting cells and the mistake count. The
-solution is never included.
+cells, the mistake count and the win flag, plus additive lost/abandoned,
+hint/undo totals and the notice (legacy snapshots without them still
+restore). `restore` re-deals the seed, requires the saved clues to be
+exactly that deal's, and replays the history; forged counters are clamped
+to reachable values and win/loss are re-derived, while a history or cell
+grid that does not replay restores a fresh seed-zero game. `records` shows
+the givens, your digits and candidates, the conflicting cells, mistakes,
+score, grade and outcome (won/lost/abandoned/in_progress). The solution is
+never included.
 
 ## Manifest contract (`app.toml`)
 
@@ -58,7 +72,7 @@ solution is never included.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 21 inline expects in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 32 inline expects in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/stdio/build.sh
@@ -67,9 +81,9 @@ node pkgs/id/apps/sudoku/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
-Arcade pass: live score in the status line and records (filled cells pay,
-conflicts and hints cost, solving pays a bonus, grade S/A/B/C by hints),
-`hint` fills the first not-yet-correct cell for -150 pts (undoable),
-`next` deals a fresh puzzle after a win, and a `[Hint] [Undo] [Next]
-[Reset]` button row is declared for the default-controls deck / text box /
-Quake terminal.
+Arcade pass 2: three-mistake loss and recorded quit, capped/paid hints
+and undo with no refunds, GOAL/DANGER/grade and NOTICE lines, verbatim
+state-aware button rows, case/bracket-insensitive aliases with
+extra-argument refusals, `next` escalating the level after a win, and
+legacy/forged snapshot handling. Inline expects play a button-only win
+and a three-mistake loss to completion.

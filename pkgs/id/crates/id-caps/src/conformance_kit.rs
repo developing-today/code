@@ -1199,6 +1199,35 @@ mod tests {
     }
 
     #[test]
+    fn valid_declaration_still_needs_registered_providers() {
+        let declaration =
+            roc_world_platform_declaration(ProviderIdentity([7u8; 32]), 1, 1_700_000_000);
+        let mut complete = Vec::new();
+        run_declaration_matrix(&declaration, &PROVIDER_REGISTRY, &mut complete);
+        assert!(complete.iter().all(|row| row.passed));
+
+        let mut missing = Vec::new();
+        run_declaration_matrix(&declaration, &ProviderRegistry::new(&[]), &mut missing);
+        let passing: Vec<_> = missing
+            .iter()
+            .filter(|row| row.passed)
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(passing, ["decl.valid_v1", "decl.digest_deterministic"]);
+        let failing: Vec<_> = missing.iter().filter(|row| !row.passed).collect();
+        assert_eq!(failing.len(), 1);
+        assert_eq!(failing[0].id, "decl.offered_caps_registered");
+        assert_eq!(failing[0].suite, ConformanceSuite::DeclarationMatrix);
+        assert_eq!(
+            failing[0].detail,
+            format!(
+                "unregistered capabilities: {}",
+                declaration.offered_capabilities.join(", ")
+            )
+        );
+    }
+
+    #[test]
     fn core_conformance_kit_passes_for_shipped_declarations() {
         let id = ProviderIdentity([7u8; 32]);
         for decl in [

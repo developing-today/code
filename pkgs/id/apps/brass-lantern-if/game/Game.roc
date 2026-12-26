@@ -1493,7 +1493,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # Records JSON Export
@@ -2030,7 +2030,7 @@ expect {
 
 # 36. wants returns empty valid v1 subscription envelope
 expect {
-    wants(init(0)) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    wants(init(0)) == "{}"
 }
 
 # 37. Quarter-test regressions: natural phrasing parses, seed sets oil

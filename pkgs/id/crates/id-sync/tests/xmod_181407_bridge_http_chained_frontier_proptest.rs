@@ -184,7 +184,8 @@ proptest! {
                 ChainedContent::Inline { bytes: oversized },
                 0,
             )
-            .is_err()
+            .is_err(),
+            "signing must reject oversized inline content"
         );
     }
 }

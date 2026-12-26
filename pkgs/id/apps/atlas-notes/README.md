@@ -6,7 +6,7 @@ Find a remembered note, inspect its match and permitted one-hop links, and open 
 
 - **App**: `id = "atlas-notes"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program**: `kind = "local-service"`, `source = "serve.py"`
-- **CLI Interface**: 33 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`, `challenge`, `answer`, `hint`, `next`, `challenge-snapshot`, `challenge-restore`)
+- **CLI Interface**: 34 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`, `challenge`, `answer`, `hint`, `next`, `restart`, `challenge-snapshot`, `challenge-restore`)
 - **Web Interface**: `mode = "direct"`, `route = "/atlas-notes"`, `assets = ["web/index.html", "web/ui.js"]`
 - **Resources & Platforms**: `files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py", "challenge.py"]`, `supported = []`
 
@@ -32,27 +32,43 @@ Build the launcher and its session authority with `cargo build --locked -p id-co
 ## Arcade challenge
 
 A local eight-round quiz about the access model above — grants, revocation,
-citations, Study Card reveal and plaintext copies — with escalating points,
-a streak bonus, three lives, and a letter grade on a win or a loss. It never
-touches your notes, session or grants, so the tool above works exactly as
-before whether or not a game is running.
+citations, Study Card reveal and plaintext copies. It never touches your
+notes, session or grants, so the tool above works exactly as before whether
+or not a game is running.
 
-In the browser use the **Arcade challenge** button row (**Start challenge**,
-**Answer**, **Hint**, **Next**, **Restart**; a hint halves that round). In
-the terminal:
+**GOAL: survive all eight rounds.** A wrong answer costs a life (and never
+reveals the accepted answer); the last life is flagged `DANGER`. Points
+escalate per round plus a streak bonus, and either ending reports a letter
+grade (S–F). Winning and typing `challenge` again starts the next level —
+fewer lives, points multiplied; losing retries the same level. `restart`
+replays the current level at any time.
+
+Hints are capped at three per game. Each hint costs 25 points immediately
+(the score can go into debt) and halves that round; the debt carries across
+`restart`, retry and rematch, so a hint is never refunded.
+
+Every game view ends with a `Buttons:` row whose labels are the exact typed
+commands for that state. In the browser the buttons carry those same labels
+(`challenge`, `answer`, `hint`, `next`, `restart`, `challenge-snapshot`,
+`challenge-restore`); type your answer in the box and press `answer`. In the
+terminal:
 
     challenge
-    answer orchard
+    answer TEXT
     next
     hint
+    restart
     challenge-snapshot
-    challenge-restore {"score":250,"round":2}
+    challenge-restore JSON
 
-Surviving all eight rounds wins; losing all three lives ends the game.
-**Save snapshot** / `challenge-snapshot` writes the game as JSON and
-**Restore snapshot** / `challenge-restore JSON` resumes it, including legacy
-snapshots that only carry `score` (and optionally `round`). Run
-`python3 verify_challenge.py` for the win, lose, snapshot and legacy-restore
+Commands are case-insensitive and extra words are refused with a notice
+that changes nothing (`restart junk` does not restart); a bare `answer`
+costs no life. `challenge-snapshot` writes the game as JSON and
+`challenge-restore JSON` resumes it, including legacy snapshots that only
+carry `score` (and optionally `round`). Restored snapshots are repaired
+into a state a real game could reach, so unearned score, lives or wins do
+not survive a restore. Run `python3 verify_challenge.py` for the win, lose,
+button-label, invalid-input, hint-cap/debt, snapshot and legacy-restore
 checks.
 
 ## Write and reopen a local notebook

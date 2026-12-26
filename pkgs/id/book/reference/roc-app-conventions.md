@@ -1,6 +1,6 @@
 # Roc app conventions
 
-Source: `pkgs/id/apps/*/` (the 375 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/apps/*/` (the 379 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
 
 Every packaged Roc app under `pkgs/id/apps/` has the same shape. Its rules
 live in one platform-agnostic package. Each host gets a thin `main.roc`, and
@@ -20,7 +20,7 @@ calls this page refers to.
 
 | Path               | What it holds                                                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.toml`         | The manifest: `[app]`, `[program]`, `[interfaces.web]` and `[platforms]`. Every manifest has these four sections.                     |
+| `app.toml`         | The manifest: `[app]`, `[program]`, `[interfaces.web]` and `[platforms]` are present in every packaged app; `AppManifest` also accepts optional `[interfaces.cli]`, `[interfaces.input]`, `[capabilities]`, `[resources]`, `[accessibility]`, `[curator]`, `[bridge]`, `[specializations]`, `[purity]`, `[performance]`, `[assets]`, and `[platforms.transport]` sections. |
 | `README.md`        | What the app is and how to play or use it.                                                                                            |
 | `core/` or `game/` | The app's own package: `main.roc` (`package [App]` or `package [Game]`) and the module itself. Games use `game/`; other apps `core/`. |
 | `program/main.roc` | The `roc-world` host, which the `[program]` section points to.                                                                        |
@@ -49,6 +49,9 @@ program : {
 }
 ```
 
+`wants` returns `"{}"` when the program needs no host capability, the
+same text that `RunEnvelope.encode_wants(RunEnvelope.wants_none)` gives; the
+`v`, `subscribe` and `requests` keys may all be left out when empty.
 `init` takes a seed and must not read a clock or entropy. `update` takes
 the participant id and one line or JSON event. `snapshot` and `restore` must
 round-trip: `restore(snapshot(m))` gives back `m`, and any text that does

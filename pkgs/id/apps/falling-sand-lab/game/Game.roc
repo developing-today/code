@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import graph.Graph
 import lib.RocList
@@ -230,26 +231,22 @@ init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), 
 
 ## ---- arcade contracts ----------------------------------------------------------
 
-smaller : U64, U64 -> U64
-smaller = |a, b| if a < b { a } else { b }
 
-minus_floor : U64, U64 -> U64
-minus_floor = |a, b| if a > b { a - b } else { 0 }
 
 ## Target element per level, cycling sand, oil, acid, water.
 target_of : U64 -> U64
-target_of = |level| List.get([sand, oil, acid, water], minus_floor(level, 1) % 4) ?? sand
+target_of = |level| List.get([sand, oil, acid, water], RocNum.sub_floor(level, 1) % 4) ?? sand
 
 ## Cells to deliver: 8 on level 1, two more per level, capped at 22
 ## (the collector holds 24).
 quota_of : U64 -> U64
-quota_of = |level| smaller(6 + 2 * smaller(level, 100), 22)
+quota_of = |level| RocNum.min_u64(6 + 2 * RocNum.min_u64(level, 100), 22)
 
 ## Tick deadline: 600 on level 1 (60 s on the host clock), 40 fewer per
 ## level, floored at 240.
 deadline_of : U64 -> U64
 deadline_of = |level| {
-    cut = 40 * minus_floor(smaller(level, 100), 1)
+    cut = 40 * RocNum.sub_floor(RocNum.min_u64(level, 100), 1)
     if cut >= 360 { 240 } else { 600 - cut }
 }
 
@@ -289,8 +286,8 @@ touches_collector = |x0, y0, x1, y1| x1 >= 28 and x0 <= 39 and y1 >= 17 and y0 <
 ## score the level started with.
 clamp_progress : Model -> Model
 clamp_progress = |model| {
-    kept = smaller(model.progress, collector_count(model.grid, target_of(model.level)))
-    rolled = minus_floor(model.score, 25 * minus_floor(model.progress, kept))
+    kept = RocNum.min_u64(model.progress, collector_count(model.grid, target_of(model.level)))
+    rolled = RocNum.sub_floor(model.score, 25 * RocNum.sub_floor(model.progress, kept))
     { ..model, progress: kept, score: if rolled < model.start_score { model.start_score } else { rolled } }
 }
 
@@ -466,14 +463,14 @@ advance_one = |model| {
         quota = quota_of(model.level)
         before = collector_count(model.grid, target)
         grid = step_grid(model.grid, model.seed, model.tick)
-        gained = smaller(minus_floor(collector_count(grid, target), before), minus_floor(quota, model.progress))
+        gained = RocNum.min_u64(RocNum.sub_floor(collector_count(grid, target), before), RocNum.sub_floor(quota, model.progress))
         raw_progress = model.progress + gained
-        left = minus_floor(model.ticks_left, 1)
-        progress = smaller(raw_progress, collector_count(grid, target))
-        rolled = minus_floor(model.score + 25 * gained, 25 * minus_floor(raw_progress, progress))
+        left = RocNum.sub_floor(model.ticks_left, 1)
+        progress = RocNum.min_u64(raw_progress, collector_count(grid, target))
+        rolled = RocNum.sub_floor(model.score + 25 * gained, 25 * RocNum.sub_floor(raw_progress, progress))
         delivered_score = if rolled < model.start_score { model.start_score } else { rolled }
         if progress >= quota {
-            bonus = minus_floor(left / 5, model.paints)
+            bonus = RocNum.sub_floor(left / 5, model.paints)
             { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score + bonus, status: 1 }
         } else if left == 0 {
             { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score, status: 2 }
@@ -575,7 +572,7 @@ update = |model, _player, raw| {
         } else if command == "next" and count == 1 and model.status == 1 {
             next_level(model)
         } else if command == "next" {
-            next_message = if model.status == 2 { "Next unlocks only after a win, and this level was lost - press [Restart] to retry it." } else { "Next unlocks only after a win - deliver ${minus_floor(quota_of(model.level), model.progress).to_str()} more ${List.get(names, target_of(model.level)) ?? "?"} into the collector first, or press [Hint]." }
+            next_message = if model.status == 2 { "Next unlocks only after a win, and this level was lost - press [Restart] to retry it." } else { "Next unlocks only after a win - deliver ${RocNum.sub_floor(quota_of(model.level), model.progress).to_str()} more ${List.get(names, target_of(model.level)) ?? "?"} into the collector first, or press [Hint]." }
             reject(model, next_message)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
             { ..init(arg(0)), blueprints: model.blueprints }
@@ -697,8 +694,8 @@ paint = |model, x, y, e| {
     reach = model.brush - 1
     x0 = if x >= reach { x - reach } else { 0 }
     y0 = if y >= reach { y - reach } else { 0 }
-    x1 = smaller(width - 1, x + reach)
-    y1 = smaller(height - 1, y + reach)
+    x1 = RocNum.min_u64(width - 1, x + reach)
+    y1 = RocNum.min_u64(height - 1, y + reach)
     edited = { ..model, grid: fill_rect(model.grid, { e, x0, y0, x1, y1 }), paints: model.paints + (x1 - x0 + 1) * (y1 - y0 + 1) }
     if touches_collector(x0, y0, x1, y1) { clamp_progress(edited) } else { edited }
 }
@@ -801,8 +798,8 @@ hint_view : Model -> Str
 hint_view = |model| {
     target = target_of(model.level)
     target_name = List.get(names, target) ?? "?"
-    need = minus_floor(quota_of(model.level), model.progress)
-    drop_x1 = 27 + smaller(need, 8)
+    need = RocNum.sub_floor(quota_of(model.level), model.progress)
+    drop_x1 = 27 + RocNum.min_u64(need, 8)
     tip =
         if target == sand {
             "Sand sinks through water, oil and acid, so drop it straight through the basin."
@@ -911,9 +908,9 @@ main_view = |model, notice| {
         } else if model.status == 2 {
             "TIME UP - level ${model.level.to_str()} failed at ${model.progress.to_str()}/${quota_of(model.level).to_str()} ${target_name} delivered. Press [Restart] (or type restart/retry) to try again."
         } else if model.ticks_left <= 30 {
-            "DANGER: only ${model.ticks_left.to_str()} ticks left - drop ${minus_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} above the collector NOW (see [Hint]), or [Restart]."
+            "DANGER: only ${model.ticks_left.to_str()} ticks left - drop ${RocNum.sub_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} above the collector NOW (see [Hint]), or [Restart]."
         } else if model.ticks_left <= 100 {
-            "WARNING: only ${model.ticks_left.to_str()} ticks left - deliver ${minus_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} into the collector, or [Restart]."
+            "WARNING: only ${model.ticks_left.to_str()} ticks left - deliver ${RocNum.sub_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} into the collector, or [Restart]."
         } else {
             "Deliveries score 25 each and must stay in the collector to keep credit; winning adds ticks-left/5 minus cells painted (clear counts 20), so drop the ${target_name} you already have. [Hint] suggests a move; [Next] unlocks on a win."
         }
@@ -1067,7 +1064,7 @@ restore = |text| match RocJson.decode(text) {
         level = if has_arcade { RocJson.get_number_u64_or(doc, "level", 0) } else { 1 }
         score = RocJson.get_number_u64_or(doc, "score", 0)
         progress = RocJson.get_number_u64_or(doc, "progress", 0)
-        ticks_left = if has_arcade { RocJson.get_number_u64_or(doc, "ticks_left", 0) } else { minus_floor(deadline_of(1), saved_tick) }
+        ticks_left = if has_arcade { RocJson.get_number_u64_or(doc, "ticks_left", 0) } else { RocNum.sub_floor(deadline_of(1), saved_tick) }
         status = if has_arcade { RocJson.get_number_u64_or(doc, "status", 0) } else if saved_tick >= deadline_of(1) { 2 } else { 0 }
         paints = RocJson.get_number_u64_or(doc, "paints", 0)
         start_score = RocJson.get_number_u64_or(doc, "start_score", 0)

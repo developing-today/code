@@ -120,17 +120,24 @@ tick = |m| {
             else if rounds == 0 { "drained" }
             else if ticks == 64 { "closed" }
             else { "in_progress" }
-        hint_cost = if raw > 0 { "-1pt, beat spent" } else { "beat spent, no points to pay" }
+        hint_cost = if raw > 0 { "-1pt+beat" } else { "beat only" }
+        da = drain_in(m.shift, a.ball, 16)
+        db = drain_in(m.shift, b.ball, 16)
+        danger = (a.ball.y == 7 and !a.ball.up) or (b.ball.y == 7 and !b.ball.up)
+        # A hint paid on a drain/result beat yields no forecast; say so
+        # instead of silently swallowing the point.
+        hint_note = if key == "h" { " (hint paid, no forecast)" } else { "" }
         notice =
-            if phase == "drained" { "Drained out! [Next] other table  [Reset]" }
-            else if phase == "closed" { "Pier closed. [Next] other table  [Reset]" }
-            else if phase == "jackpot" { "Jackpot! [Next] other table  [Reset]" }
-            else if a.drained and b.drained { "Twin drain! One round lost, ${rounds.to_str()} left" }
-            else if drain { "Drain! One round lost, ${rounds.to_str()} left" }
-            else if key == "h" { "Hint (${hint_cost}): A drains in ${beats_label(drain_in(m.shift, a.ball, 16))} beats, B in ${beats_label(drain_in(m.shift, b.ball, 16))} if never tilted/flipped; flip ${if cool == 0 { "ready" } else { "recharging" }}" }
+            if phase == "drained" { "Drained out! [Next] other table [Reset]${hint_note}" }
+            else if phase == "closed" { "Pier closed. [Next] other table [Reset]${hint_note}" }
+            else if phase == "jackpot" { "Jackpot! [Next] other table [Reset]${hint_note}" }
+            else if a.drained and b.drained { "Twin drain! One round lost, ${rounds.to_str()} left${hint_note}" }
+            else if drain { "Drain! One round lost, ${rounds.to_str()} left${hint_note}" }
+            else if key == "h" { "${if da == 1 or db == 1 { "DANGER " } else { "" }}Hint (${hint_cost}): A in ${beats_label(da)}, B in ${beats_label(db)}; flip ${if cool == 0 { "ready" } else { "recharging ${cool.to_str()}" }}" }
+            else if danger and cool > 0 { "DANGER row 7, flip recharging ${cool.to_str()}: drains next beat" }
+            else if danger { "DANGER row 7: Flip now to save the round" }
             else if flip and (a.ball.y == 8 or b.ball.y == 8) { "Saved! Two points per catch" }
-            else if key == "x" and m.cool > 0 { "Flip recharging: ${cool.to_str()} beats left, that press was spent" }
-            else if (a.ball.y == 7 and !a.ball.up) or (b.ball.y == 7 and !b.ball.up) { "Flip now to save the round" }
+            else if key == "x" and m.cool > 0 { "Flip recharging: ${cool.to_str()} beats left, press spent" }
             else if flip { "Early flip! Wait for row 7" }
             else if ticks == 32 { "Halfway: tempo up, flip recharge 8 from now" }
             else if gained > 0 { "+${gained.to_str()} points, ${(16 - points).to_str()} to jackpot" }
@@ -168,13 +175,35 @@ rest_keys = |pending| RocText.text_of(List.drop_first(Str.to_utf8(pending), 1))
 lower : Str -> Str
 lower = |key| RocText.text_of(List.map(Str.to_utf8(key), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
+# Text boxes and terminals add stray whitespace (" Flip\n"); trim it.
+# A lone space is the flip key itself, so update keeps it untrimmed.
+blank : U8 -> Bool
+blank = |b| b == 32 or b == 9 or b == 10 or b == 13
+
+trim_left : List(U8) -> List(U8)
+trim_left = |bytes|
+    match List.first(bytes) {
+        Ok(b) => if blank(b) { trim_left(List.drop_first(bytes, 1)) } else { bytes }
+        Err(_) => bytes
+    }
+
+trim_right : List(U8) -> List(U8)
+trim_right = |bytes|
+    match List.last(bytes) {
+        Ok(b) => if blank(b) { trim_right(List.drop_last(bytes, 1)) } else { bytes }
+        Err(_) => bytes
+    }
+
+trim : Str -> Str
+trim = |key| RocText.text_of(trim_right(trim_left(Str.to_utf8(key))))
+
 canonical : Str -> Str
 canonical = |key| {
     k = lower(key)
-    if k == "left" or k == "arrowleft" or k == "<" { "a" }
-    else if k == "right" or k == "arrowright" or k == ">" { "d" }
-    else if k == "down" or k == "arrowdown" or k == "brake" { "s" }
-    else if k == "flip" or k == "enter" or k == "space" or k == " " or k == "up" or k == "arrowup" { "x" }
+    if k == "left" or k == "arrowleft" or k == "<" or k == "←" { "a" }
+    else if k == "right" or k == "arrowright" or k == ">" or k == "→" { "d" }
+    else if k == "down" or k == "arrowdown" or k == "brake" or k == "serve" or k == "launch" or k == "↓" { "s" }
+    else if k == "flip" or k == "enter" or k == "space" or k == " " or k == "up" or k == "arrowup" or k == "↑" { "x" }
     else if k == "hint" { "h" }
     else { k }
 }
@@ -197,6 +226,15 @@ heading = |ball| {
     "${dx}${dy}"
 }
 
+queue_label : Str -> Str
+queue_label = |pending|
+    if pending == "" { "-" }
+    else {
+        names = List.map(Str.to_utf8(pending), |b|
+            if b == 97 { "Left" } else if b == 100 { "Right" } else if b == 115 { "Brake" } else if b == 120 { "Flip" } else if b == 104 { "Hint" } else { "?" })
+        Str.join_with(names, "+")
+    }
+
 view : Model -> Str
 view = |m| {
     rows = List.map_with_index(List.repeat("", 9), |_z, y| {
@@ -207,8 +245,12 @@ view = |m| {
     grid = Str.join_with(rows, "\n")
     left = 64 - m.ticks
     flip = if m.cool == 0 { "ready" } else { "recharging ${m.cool.to_str()}" }
-    queued = if m.pending == "" { "-" } else { m.pending }
-    "PINWHEEL PIER   ${m.score.to_str()}/16   Rounds ${m.rounds.to_str()}   Beats left ${left.to_str()}\nGoal: 16 before the 3rd drain or beat 64. Tempo ${tempo(m).to_str()}ms, flip recharge ${if m.ticks >= 32 { "8" } else { "6" }}\n${grid}\nA ${heading(m.a)}  B ${heading(m.b)}   Flip ${flip}   Queued ${queued}\n${m.notice}\nButtons: [Left] [Right] [Brake] [Flip] [Hint] [Next] [Reset]\nA/D/arrows tilt, S brake/serve, X/space flip at row 7, H hint (-1pt + a beat); row 8 = recharging, ~ ready"
+    queued = queue_label(m.pending)
+    # State-aware deck: no dead buttons. Next only exists after a
+    # result; game keys only exist while the table is live.
+    buttons = if m.phase == "in_progress" { "Buttons: [Left] [Right] [Brake] [Flip] [Hint] [Help] [Reset]" } else { "Buttons: [Next] [Reset] [Help]" }
+    footer = if m.phase == "in_progress" { "Keys A/D/S/X/H, arrows, space=flip; Next after a result" } else { "Next = other table, Reset = replay this table" }
+    "PINWHEEL PIER   ${m.score.to_str()}/16   Rounds ${m.rounds.to_str()}   Beats left ${left.to_str()}\nGoal 16 before 3rd drain or beat 64. Tempo ${tempo(m).to_str()}ms\n${grid}\nA ${heading(m.a)}  B ${heading(m.b)}   Flip ${flip}   Queued ${queued}\n${m.notice}\n${buttons}\n${footer}\nPins +1 catch +2; * ^ <> pins, 8=both; flip recharge 6/8"
 }
 
 records : Model -> Str
@@ -245,19 +287,24 @@ update = |m, _pid, key|
     if List.len(Str.to_utf8(key)) > 512 {
         { ..m, notice: "Command too long; use the Buttons row" }
     } else {
-        k = lower(key)
-        if k == "reset" { init(m.shift) }
+        lowered = lower(key)
+        k = if lowered == " " { lowered } else { trim(lowered) }
+        if k == "" { { ..m, notice: "Empty command; use the Buttons row below" } }
+        else if k == "help" or k == "?" {
+            if m.phase != "in_progress" { { ..m, notice: "Next: other table. Reset: replay this table" } }
+            else { { ..m, notice: "Left/Right tilt, Brake serve, Flip at row 7, Hint -1pt" } }
+        } else if k == "reset" { init(m.shift) }
         else if k == "next" {
             if m.phase != "in_progress" { init(1 - m.shift) }
-            else { { ..m, notice: "Next opens after a result; Reset reopens this table" } }
+            else { { ..m, notice: "Next opens after a result; Reset reopens table" } }
         } else if command(canonical(k)) {
-            if m.phase != "in_progress" { { ..m, notice: "Round over: Next for the other table, Reset to replay this one" } }
+            if m.phase != "in_progress" { { ..m, notice: "Round over: Next other table, Reset replay" } }
             else { queue(m, k) }
         } else if k == "tick" or k == "time.tick" or clock(key) {
             if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
                 { ..m, notice: "Serve first: Brake straight, Left/Right tilt, or Flip" }
             } else { tick(m) }
-        } else { { ..m, notice: "Unknown command; Buttons: Left Right Brake Flip Hint Next Reset" } }
+        } else { { ..m, notice: "Unknown command; use the Buttons row below" } }
     }
 
 layout : Model, U64, U64 -> Str
@@ -312,7 +359,7 @@ restore = |text| {
 }
 
 expect tick(init(0)) == init(0) and wants(init(0)) == "{}"
-expect Str.contains(update(init(1), 1, "?").notice, "Unknown command") and update(init(1), 1, "?").score == 0
+expect Str.contains(update(init(1), 1, "?").notice, "Left/Right tilt") and update(init(1), 1, "?").score == 0
 expect update(queue(init(0), "s"), 0, "{\"cap\":\"time.tick\"}") == play(init(0), "s")
 expect update(play(init(1), "s."), 1, "reset") == init(1)
 expect {
@@ -328,7 +375,7 @@ expect {
     queued.pending == "ax" and restore(snapshot(queued)) == queued
 }
 expect update(finish, 1, "next") == init(1) and update(init(0), 1, "next").phase == "in_progress"
-expect Str.contains(view(init(0)), "Buttons: [Left] [Right] [Brake] [Flip] [Hint] [Next] [Reset]")
+expect Str.contains(view(init(0)), "Buttons: [Left] [Right] [Brake] [Flip] [Hint] [Help] [Reset]")
 
 finish : Model
 finish = play(init(0), "s.....x...............x")
@@ -354,7 +401,7 @@ expect {
     update(full, 1, "x").pending == "ads" and Str.contains(update(full, 1, "x").notice, "Queue full")
 }
 # Hint costs a point and the beat, is tape-recorded, and floors at zero.
-expect play(init(0), "s....h").score == 3 and Str.contains(play(init(0), "s....h").notice, "A drains in 1")
+expect play(init(0), "s....h").score == 3 and Str.contains(play(init(0), "s....h").notice, "A in 1")
 expect play(init(0), "h").score == 0 and restore(snapshot(play(init(0), "s....h"))) == play(init(0), "s....h")
 expect restore(snapshot(queue(play(init(0), "s"), "Hint"))) == queue(play(init(0), "s"), "Hint")
 expect Str.contains(play(init(0), "s.....xx").notice, "recharging") and play(init(0), "s.....xx").cool == 5
@@ -374,3 +421,26 @@ expect tick({ ..init(0), score: 15, rounds: 1, pending: "s", a: { x: 4, y: 7, ro
 expect Str.contains(wants({ ..init(0), ticks: 40, pending: "s" }), "time.tick:360")
 expect Str.contains(wants({ ..init(0), ticks: 50, pending: "s" }), "time.tick:300")
 expect tick({ ..init(0), ticks: 40, pending: "x", a: { x: 4, y: 7, roll: 1, up: Bool.False }, b: { x: 10, y: 7, roll: 1, up: Bool.False } }).cool == 8
+
+# State-aware deck: Next is absent while live, game keys absent after
+# a result, so no declared button is dead in the state shown.
+expect !Str.contains(view(init(0)), "[Next]") and Str.contains(view(finish), "Buttons: [Next] [Reset] [Help]")
+expect !Str.contains(view(finish), "[Flip]") and !Str.contains(view(finish), "[Left]")
+# Stray whitespace from text boxes/terminals is trimmed, but a lone
+# space still flips; word/unicode aliases reach the same commands.
+expect update(init(0), 1, " Flip\n").pending == "x" and update(init(0), 1, " ").pending == "x"
+expect update(play(init(1), "s."), 1, " RESET ").phase == "in_progress" and update(play(init(1), "s."), 1, " RESET ").ticks == 0
+expect update(finish, 1, "\tNext\n") == init(1) and update(init(0), 1, "Serve").pending == "s"
+expect update(init(0), 1, "←").pending == "a" and update(init(0), 1, "↑").pending == "x"
+# Help and empty input answer without spending a beat or queueing.
+expect update(init(0), 1, "Help").ticks == 0 and update(init(0), 1, "Help").pending == "" and Str.contains(update(init(0), 1, "Help").notice, "Flip at row 7")
+expect Str.contains(update(finish, 1, "help").notice, "Next: other table") and Str.contains(update(init(0), 1, "  ").notice, "Empty command")
+# Row 7 warns DANGER, and never advises a flip that is recharging.
+expect Str.contains(tick({ ..init(0), ticks: 5, pending: ".", a: { x: 4, y: 6, roll: 1, up: Bool.False }, b: { x: 10, y: 2, roll: 1, up: Bool.False } }).notice, "DANGER row 7: Flip now")
+expect Str.contains(tick({ ..init(0), ticks: 5, cool: 3, pending: ".", a: { x: 4, y: 6, roll: 1, up: Bool.False }, b: { x: 10, y: 2, roll: 1, up: Bool.False } }).notice, "DANGER row 7, flip recharging 2")
+# A hint paid on the draining beat is acknowledged, not swallowed.
+expect play(init(0), "s.....h").rounds == 2 and play(init(0), "s.....h").score == 3 and Str.contains(play(init(0), "s.....h").notice, "hint paid, no forecast")
+# Queued keys read as button names; lose states offer Next/Reset.
+expect Str.contains(view(queue(queue(init(0), "left"), "flip")), "Queued Left+Flip")
+expect update(play(init(0), "s...................."), 1, "next") == init(1)
+expect update(play(init(0), "s...................."), 1, "reset") == init(0)

@@ -13,6 +13,10 @@ const ACCOUNT_ID = "a".repeat(32);
 const DB_ID_1 = "11111111-2222-3333-4444-555555555555";
 const DB_ID_2 = "22222222-2222-3333-4444-555555555555";
 const DB_ID_3 = "33333333-2222-3333-4444-555555555555";
+// A tenant id is a minted binding id: 32 lowercase hex characters.
+const TENANT_1 = "1".repeat(32);
+const TENANT_2 = "2".repeat(32);
+const TENANT_3 = "3".repeat(32);
 
 function okUploadFetch(): (input: string, init?: RequestInit) => Promise<Response> {
   return async (input) => {
@@ -65,11 +69,7 @@ test("CloudflareTenantWorkerUploader validates config, copies buckets defensivel
   assert.equal(uploader.hasBucketFor("eu"), false);
   assert.ok(uploader.moduleByteLength() > 0);
 
-  const [d1, d2, d3] = await Promise.all([
-    uploader.moduleDigest(),
-    uploader.moduleDigest(),
-    uploader.moduleDigest(),
-  ]);
+  const [d1, d2, d3] = await Promise.all([uploader.moduleDigest(), uploader.moduleDigest(), uploader.moduleDigest()]);
   assert.equal(d1, d2);
   assert.equal(d2, d3);
   assert.match(d1, /^[0-9a-f]{64}$/);
@@ -103,7 +103,7 @@ test("CloudflareTenantWorkerUploader tracks pre-aborted signals, timeouts, and m
   });
 
   const intent: TenantWorkerUploadIntent = {
-    tenantId: "tenant-1",
+    tenantId: TENANT_1,
     databaseId: DB_ID_1,
     jurisdiction: "us",
   };
@@ -163,20 +163,20 @@ test("uploadTenantWorkerBatch bounds concurrency, isolates failures, and preserv
   assert.deepEqual(empty, { succeeded: [], failed: [] });
 
   const intents: TenantWorkerUploadIntent[] = [
-    { tenantId: "tenant-1", databaseId: DB_ID_1, jurisdiction: "us" },
-    { tenantId: "tenant-2", databaseId: DB_ID_2, jurisdiction: "us" },
-    { tenantId: "tenant-3", databaseId: DB_ID_3, jurisdiction: "us" },
+    { tenantId: TENANT_1, databaseId: DB_ID_1, jurisdiction: "us" },
+    { tenantId: TENANT_2, databaseId: DB_ID_2, jurisdiction: "us" },
+    { tenantId: TENANT_3, databaseId: DB_ID_3, jurisdiction: "us" },
   ];
 
   const batch = await uploadTenantWorkerBatch(uploader, intents, 2);
   assert.ok(peak <= 2);
   assert.deepEqual(
     batch.succeeded.map((r) => r.tenantId),
-    ["tenant-1", "tenant-3"],
+    [TENANT_1, TENANT_3],
   );
   assert.deepEqual(
     batch.failed.map((f) => f.intent.tenantId),
-    ["tenant-2"],
+    [TENANT_2],
   );
   assert.equal(tenantWorkerUploaderFromEnv({}), null);
   assert.throws(

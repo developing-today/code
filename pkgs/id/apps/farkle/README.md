@@ -13,8 +13,19 @@ times 100 (three 1s are 1,000), and each die past three doubles it; a 1-6
 straight or three pairs among six dice is 1,500. Every die set aside has to
 score.
 
-Inputs are `roll`, `bank`, `k` followed by the positions of the dice to set
-aside (`k15` keeps the first and fifth dice shown), and `reset`.
+The view always shows the goal (first to bank the level's target — 10,000
+at level 1), a state-aware `Buttons: [...]` row whose labels work exactly
+as typed, a `DANGER:` warning when the opponent is within 2,000 of winning
+or a farkle would cost a big turn, and a notice explaining every refused
+input (refusals change nothing else). Inputs are case-insensitive and
+brackets are optional: `roll`, `bank`, `keep` (the selected dice), `k`
+followed by the positions of the dice to set aside (`k15` keeps the first
+and fifth dice shown), `t<position>` to toggle a selection, `hint`, and
+`reset` (same seed and level). A hint judges only the dice showing and the
+public farkle odds — never the next roll — and only three are available per
+match. After a win the winner is graded (S/A/B/C/D by margin, docked for
+hints spent); `next` starts a harder match with the target raised by 5,000
+(up to level 9), while `reset` replays the same level.
 Click-classified primary pointer `release`s work too: on a die in row 0 (four
 columns per die) to select or deselect it (selected dice show bracketed, with
 the selection's score previewed as `keep_score=`), then on `[keep]` in row 1
@@ -32,7 +43,10 @@ Records are published as JSON: the dice in play, whose turn it is, the phase,
 the turn's points, both scores, the winner, and an `app_result` block of kind
 `match`. A snapshot is fixed width: the side to move, the phase, the dice left
 and shown, the turn's points, both scores, who last farkled, then the
-generator state and the seed. One that play could not leave (dice shown
+generator state and the seed, plus an additive `;level;hints;notice`
+suffix only when those differ from a plain level-1 game (so plain games
+snapshot byte-identically to the legacy form, and legacy snapshots still
+restore). One that play could not leave (dice shown
 before a roll, points off the 50-point steps, or a winner short of 10,000)
 restores a new game.
 
@@ -45,7 +59,7 @@ with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
 `permissions = []` (web bundle: `web/farkle-web.wasm`).
 
 ```sh
-# Unit tests (from pkgs/id/apps/farkle/: 47 expects in game/Game.roc + 5 in stdio/main.roc)
+# Unit tests (from pkgs/id/apps/farkle/: 64 expects in game/Game.roc + 5 in stdio/main.roc)
 roc test game/main.roc
 roc test stdio/main.roc
 
@@ -59,3 +73,20 @@ bash stdio/build.sh
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio_turns(Game.program, "farkle", summary, seat)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

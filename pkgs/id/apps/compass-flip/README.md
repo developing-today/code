@@ -2,13 +2,17 @@
 
 Place one disc to surround a continuous line of rival discs between it and your own color. Diagonals count. A bracket can contain two or three rival colors. Every bracketed line flips at once. Only legal moves are selectable. If you have none, your turn passes automatically.
 
-Play ends when no seat can move. Each disc scores one point. The highest total wins and a shared lead draws. Easy chooses a legal move using the seed and turn. Normal maximizes immediate flips, while Hard prizes corners and edges and avoids giving away free corners.
+Play ends when no seat can move. Each disc scores one point. The highest total wins and a shared lead draws. Easy chooses a legal move using the seed and turn. Normal maximizes immediate flips, while Hard prizes corners and edges and avoids giving away free corners. Corners never flip back, so a move beside an empty corner can hand it to a rival — the view warns when the selected move does that.
+
+The seed rotates the opening by quarter-turns, so a new seed deals a genuinely different board. Your final score is A's discs minus 2 per assist (each Hint, Undo and Auto), graded S/A/B/C/D; the tally is part of the match and cannot be refunded by undoing or restoring. A decided match cannot be undone.
 
 ## Controls
 
-Four seats share a board. Before the first move, U cycles the number of humans from one through four. Humans take A first, then B, C and D. V cycles the computer level. A/D cycle legal moves, X plays the selection, B lets the computer play this human turn, and C advances a computer turn on hosts without automatic play. Enter `reset` to start over with the original seed.
+Four seats share a board; A is you. The view always shows `GOAL:` and `DANGER:` lines and a state-aware `Buttons: [...]` row listing exactly the commands that work right now — setup shows `[Left] [Right] [Play] [Hint] [Auto] [Humans] [Level] [Reset] [Help]`, a CPU turn shows `[Cpu] [Undo] [Reset] [Help]`, and a finished match shows `[Next] [Reset] [Help]`. Type a button label (brackets and capitals optional, e.g. `[PLAY]`, `play`, `x`) or its key: A/D or Left/Right cycle legal moves, X/Enter/Space plays the selection (its flip count is shown), Hint points at the Hard-rated move, Auto lets the computer play this human turn, Undo takes back the last turn, and Cpu advances a computer turn on hosts without automatic play. Before the first move, Humans (U) cycles one through four humans (A first, then B, C, D) and Level (V) cycles the computer level; after that setup is locked. Every rejected command explains itself in a `Notice:` line instead of failing silently, and `help` restates the goal.
 
-The pure Roc world drives the browser, program and stdio hosts. Snapshots store settings, the cursor and an ordered list of legal move indices. Restore replays those moves and checks that the snapshot is canonical. Invalid data starts a fresh game.
+`reset` (rematch) replays the same seed and round, preserving humans and level. After a match, `next` starts the next round: seed + 1 deals a rotated board, humans are preserved, and the CPU level steps up one (capped at Hard).
+
+The pure Roc world drives the browser, program and stdio hosts. Snapshots store settings, the cursor and an ordered list of legal move indices; the legacy F1 tape is unchanged for a round-1 match with no assists, and an additive F2 tape carries round and the assist tally otherwise. Restore replays those moves and checks that the snapshot is canonical, so forged boards or tallies are rejected. Invalid data starts a fresh game.
 
 ## Platforms and build
 
@@ -16,8 +20,8 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/compass-flip-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
-- **Tests:** 13 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `"{}"` from `wants`)
+- **Tests:** 12 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), including full win and lose playthroughs
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -46,5 +50,3 @@ Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/spac
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-
-Lane XF: declared verbatim button row in every state (e.g. `Buttons: [humans] [level] [left] [right] [play] [hint] [auto] [reset] [help]` at setup, `[cpu] ...` on computer turns, `[next] [undo] [reset] [help]` after a match) — the default-controls deck, text box and Quake terminal (`~`) all send the same commands, and capitalised/bracketed forms (`[Play]`, `PLAY`) canonicalise to them instead of dying silently. Rejected input (unknown command, wrong-state command, locked setup, illegal cell, empty undo) answers with a notice line; only the host `tick` heartbeat is silent. Cells play directly by coordinate (`c3`). The view always shows `GOAL stage N: A wins by M+` with grade pace and a `DANGER:` line (rival corner threat, rival lead, endgame), plus the selected cell and its flip count. Assists are priced into the S/A/B/C/D/F grade: 3 hints per match (spent only when the cursor actually moves), undo/auto/reset charged per use, and reset keeps the counters so it cannot wash a grade. `next` after a match escalates the stage and target margin when A won (banking the win) and retries the same stage after a loss/draw; Enter advances in every state. Snapshots are now `F2` (notice, assist counters, stage/wins in the header); legacy `F1` snapshots still restore with fresh counters.

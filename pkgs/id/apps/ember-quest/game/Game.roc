@@ -1729,7 +1729,7 @@ wants = |m|
     if m.phase == "playing" and m.help_open == 0 {
         "{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 snapshot : Model -> Str
@@ -2167,7 +2167,7 @@ expect {
     m0 = init(1)
     m1 = update(m0, 0, "p")
     m2 = update(m1, 0, "{\"cap\":\"time.tick\"}")
-    m1.phase == "paused" and m2.ticks == 0 and Str.contains(wants(m1), "\"subscribe\":[]")
+    m1.phase == "paused" and m2.ticks == 0 and (wants(m1) == "{}")
 }
 
 # Oracle 28: Help overlay opens with ?/h, stops tick wants, and renders help title
@@ -2175,7 +2175,7 @@ expect {
     m0 = init(1)
     m1 = update(m0, 0, "h")
     m2 = update(m1, 0, "?")
-    m1.help_open == 1 and Str.contains(wants(m1), "\"subscribe\":[]") and Str.contains(view(m1), "EMBER QUEST - HELP") and m2.help_open == 0
+    m1.help_open == 1 and (wants(m1) == "{}") and Str.contains(view(m1), "EMBER QUEST - HELP") and m2.help_open == 0
 }
 
 # Oracle 29: Restart preserves best_score while resetting room, score, and HP
@@ -2328,7 +2328,7 @@ expect {
     z = restore("{\"v\":1,\"phase\":\"playing\",\"hp\":0,\"max_hp\":6}")
     water = restore("{\"v\":1,\"room\":2,\"px\":6,\"py\":6}")
     gate_open = restore("{\"v\":1,\"room\":2,\"px\":5,\"py\":2,\"switches\":[2]}")
-    z.phase == "lost" and z.hp == 0 and Str.contains(wants(z), "\"subscribe\":[]")
+    z.phase == "lost" and z.hp == 0 and (wants(z) == "{}")
         and water.room == 2 and water.px == 9 and water.py == 6
         and gate_open.room == 2 and gate_open.px == 5 and gate_open.py == 2
 }

@@ -49,10 +49,11 @@ workflow's board-games job.
 
 ### Declared Manifest (`app.toml`)
 
+- **App & Program:** `id = "patience"`, `name = "Patience"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`
 - **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
-- **Web Interface:** `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` with 37 inline `expect` tests in `game/Game.roc` and 6 in `stdio/main.roc`, 43 total)
+- **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` with 39 inline `expect` tests in `game/Game.roc` and 6 in `stdio/main.roc`, 45 total)
 
 Additional build and test targets from `pkgs/id/apps/patience/`:
 

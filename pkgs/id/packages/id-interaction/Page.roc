@@ -212,6 +212,42 @@ Page := {}.{
     ## True when the inclusive row range `[low, high]` is non-empty and completely inside this window.
     contains_range : Window, U64, U64 -> Bool
     contains_range = |w, low, high| low <= high and low >= w.start and high < w.end
+
+    ## Inclusive index of the first visible row in this window, or `Err(EmptyWindow)` when empty.
+    first_row : Window -> Try(U64, [EmptyWindow])
+    first_row = |w| if w.end <= w.start { Err(EmptyWindow) } else { Ok(w.start) }
+
+    ## True when the inclusive row range `[low, high]` is non-empty and shares at least one row with this window.
+    overlaps_range : Window, U64, U64 -> Bool
+    overlaps_range = |w, low, high| w.end > w.start and low <= high and low < w.end and high >= w.start
+
+    ## Step backward by one row within this window, clamping to `[start, end - 1]`.
+    prev_row : Window, U64 -> Try(U64, [EmptyWindow])
+    prev_row = |w, row| {
+        if w.end <= w.start {
+            Err(EmptyWindow)
+        } else if row <= w.start {
+            Ok(w.start)
+        } else if row >= w.end {
+            Ok(w.end - 1)
+        } else {
+            Ok(row - 1)
+        }
+    }
+
+    ## Step forward by one row within this window, clamping to `[start, end - 1]`.
+    next_row : Window, U64 -> Try(U64, [EmptyWindow])
+    next_row = |w, row| {
+        if w.end <= w.start {
+            Err(EmptyWindow)
+        } else if row < w.start {
+            Ok(w.start)
+        } else if row + 1 >= w.end {
+            Ok(w.end - 1)
+        } else {
+            Ok(row + 1)
+        }
+    }
 }
 
 expect match Page.window(0, 10, 0) {
@@ -342,5 +378,28 @@ expect match (Page.window(0, 10, 0), Page.window(25, 10, 1), Page.window(25, 10,
             and !Page.contains_range(mid, 9, 15)
             and !Page.contains_range(mid, 15, 20)
             and !Page.contains_range(empty, 0, 0)
+    _ => Bool.False
+}
+expect match (Page.window(0, 10, 0), Page.window(25, 10, 1), Page.window(25, 10, 2)) {
+    (Ok(empty), Ok(mid), Ok(tail)) =>
+        Page.first_row(empty) == Err(EmptyWindow)
+            and Page.first_row(mid) == Ok(10)
+            and Page.first_row(tail) == Ok(20)
+            and !Page.overlaps_range(empty, 0, 5)
+            and Page.overlaps_range(mid, 5, 10)
+            and Page.overlaps_range(mid, 19, 30)
+            and Page.overlaps_range(mid, 12, 15)
+            and !Page.overlaps_range(mid, 0, 9)
+            and !Page.overlaps_range(mid, 20, 25)
+            and !Page.overlaps_range(mid, 15, 12)
+            and Page.prev_row(empty, 0) == Err(EmptyWindow)
+            and Page.prev_row(mid, 10) == Ok(10)
+            and Page.prev_row(mid, 15) == Ok(14)
+            and Page.prev_row(mid, 99) == Ok(19)
+            and Page.next_row(empty, 0) == Err(EmptyWindow)
+            and Page.next_row(mid, 3) == Ok(10)
+            and Page.next_row(mid, 15) == Ok(16)
+            and Page.next_row(mid, 19) == Ok(19)
+            and Page.next_row(mid, 99) == Ok(19)
     _ => Bool.False
 }

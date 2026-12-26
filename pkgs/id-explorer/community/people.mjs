@@ -370,7 +370,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   head.append(title);
   d.append(head);
   d.setAttribute("aria-label","Names and colors");
-  if(mount)mount.replaceChildren(d);
+  if(mount){inspector?.destroy?.();inspector=null;mount.replaceChildren(d);}
   else{
     dialog=d;
     head.append(button("Done",()=>d.close()));
@@ -450,7 +450,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   content.append(summary);
   if(social){
     content.append(social.root);
-    d.addEventListener("close",social.clear,{once:true});
+    d.addEventListener("close",social.destroy,{once:true});
   }
   content.append(links);
   const colors=el("div",null,"id-colors");
@@ -883,7 +883,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       if(!own){
         const input=editor.querySelector("input");
         if(input && input.value===(row.pet||""))input.value=check.people[0].pet||"";
-        Object.assign(row,fresh(id),{pet:"",avatar:"",about:""},check.people[0]);
+        Object.assign(row,fresh(id),{pet:"",avatar:"",about:"",description:"",nicknames:[],defaultNickname:"",showTrueNameByApp:{}},check.people[0]);
         refreshPrivacy();preview();describe();
       }
       content.hidden=false;
@@ -896,7 +896,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       }
     }
   }
-  inspector={viewer,host:d,hide,expired,verify,syncPrivacy};
+  inspector={viewer,host:d,hide,expired,verify,syncPrivacy,destroy:social?.destroy};
   if(document.hidden)hide();
   else { social?.refresh(); load(); }
 }

@@ -440,6 +440,22 @@ expect {
 ## Panel.table_text puts the status first, indents each row, and ends with the message.
 expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.") == "TURN p1\n  hand: 2C\n  trick: (empty)\nYour lead."
 
+## Oracle: a snapshot keeps the status line, older snapshots read as a bare
+## body, and a body that itself has several lines survives.
+expect Panel.with_status("calc 3", "Saved", Bool.True) == "calc 3\n#status 1 Saved"
+expect Panel.with_status("", "a\\nb\nc", Bool.False) == "\n#status 0 a\\\\nb\\nc"
+expect Panel.split_status(Panel.with_status("x", "a\\nb\nc\\", Bool.True)).message == "a\\nb\nc\\"
+expect {
+    kept = Panel.split_status(Panel.with_status("seed 0\nphrase 5", "Line one\nline two", Bool.False))
+    kept.body == "seed 0\nphrase 5" and kept.has_status and kept.message == "Line one\nline two" and !kept.ok
+}
+expect {
+    old = Panel.split_status("seed 0\nphrase 5")
+    old.body == "seed 0\nphrase 5" and !old.has_status and old.message == "" and old.ok
+}
+expect Panel.split_status("calc 3\n#status not json").body == "calc 3\n#status not json"
+expect Panel.split_status(Panel.with_status("", "", Bool.True)).has_status
+
 ## Campaign: the eight-job practice run shared by the household calculators.
 ## Starting, saving the undo slot, undoing and clearing change only the
 ## campaign fields, and its save line round-trips through split, the field
@@ -474,3 +490,23 @@ expect Campaign.split("posts 12") == { base: "posts 12", game_words: [] }
 expect !Campaign.valid_words(Str.split_on("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 x", " "), 999)
 expect Campaign.score_text(campaign_blank) == "No game running. Type play to start the 8-job challenge."
 expect Campaign.restore("posts 12 game 9", |base| { ..campaign_blank, note: base }, |_| Bool.False, |m, _| m, campaign_blank) == campaign_blank
+
+## Oracle: keep_status wraps a program so its snapshot carries the status
+## line; the app's own snapshot and restore are untouched, and a body that
+## does not restore exactly keeps the app's own restore result.
+expect {
+    plain = {
+        snapshot: |m| U64.to_str(m.n),
+        restore: |t| match U64.from_str(t) {
+            Ok(n) => { n, message: "Restored", ok: Bool.True }
+            Err(_) => { n: 0, message: "Bad", ok: Bool.False }
+        },
+    }
+    kept = Panel.keep_status(plain)
+    saved = (kept.snapshot)({ n: 7, message: "Saw 7", ok: Bool.False })
+    back = (kept.restore)(saved)
+    saved == "7\n#status 0 Saw 7"
+    and back == { n: 7, message: "Saw 7", ok: Bool.False }
+    and (kept.restore)("7") == { n: 7, message: "Restored", ok: Bool.True }
+    and (kept.restore)("x\n#status 1 Hi") == { n: 0, message: "Bad", ok: Bool.False }
+}

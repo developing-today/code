@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -249,7 +250,7 @@ handle_clock = |model, text| {
 ## bring the host's fires in line.
 with_time : Model, U64 -> Model
 with_time = |model, ms| {
-    now = max_u64(ms, model.now_ms)
+    now = RocNum.max_u64(ms, model.now_ms)
     timed = { ..model, has_now: Bool.True, now_ms: now, last_msg: if List.is_empty(model.awaiting) { "TIME ${fmt_utc(now)}" } else { model.last_msg } }
     applied = List.fold(model.awaiting, { ..timed, awaiting: [] }, |acc, line| apply_timed(acc, line))
     reschedule(settle(applied))
@@ -315,7 +316,7 @@ handle_pause = |model, name| match List.find_first(model.timers, |t| t.name == n
             # Commands still apply FIFO; Pomodoro pause semantics stay intact.
             model
         } else {
-            left = sub_floor(t.ends_at, model.now_ms)
+            left = RocNum.sub_floor(t.ends_at, model.now_ms)
             paused = { ..t, state: "paused", remaining: left, ends_at: 0 }
             { ..model, timers: replace_timer(model.timers, paused), last_msg: "PAUSED ${name} ${fmt_clock(left)} left" }
         }
@@ -496,7 +497,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                     match List.find_first(model.timers, |t| t.name == s.name and t.state == "running" and t.ends_at == s.at) {
                         Err(_) => reschedule(rest)
                         Ok(t) => {
-                            clocked = { ..rest, has_now: Bool.True, now_ms: max_u64(rest.now_ms, s.at) }
+                            clocked = { ..rest, has_now: Bool.True, now_ms: RocNum.max_u64(rest.now_ms, s.at) }
                             done(reschedule(ring(clocked, t, t.ends_at)))
                         }
                     }
@@ -539,7 +540,7 @@ reschedule = |model| {
 left_ms : Model, Timer -> U64
 left_ms = |model, t| {
     if t.state == "running" {
-        sub_floor(t.ends_at, model.now_ms)
+        RocNum.sub_floor(t.ends_at, model.now_ms)
     } else if t.state == "paused" {
         t.remaining
     } else {
@@ -572,7 +573,7 @@ layout = |model, width, height| {
         Ui.row([Ui.data_cell(timer_label(t)), Ui.data_cell(t.state), Ui.data_cell(fmt_clock(left_ms(model, t))), Ui.data_cell(ends)])
     })
     meters = List.map(List.keep_if(model.timers, |t| t.state != "done"), |t| {
-        elapsed = sub_floor(t.length, left_ms(model, t)) / ms_per_second
+        elapsed = RocNum.sub_floor(t.length, left_ms(model, t)) / ms_per_second
         Ui.meter(timer_label(t), elapsed.to_i64_wrap(), (t.length / ms_per_second).to_i64_wrap(), "s")
     })
     rings = List.fold(model.rings, [], |acc, r| List.prepend(acc, Ui.item_text(r)))
@@ -661,7 +662,7 @@ timer_from_json = |doc| {
                 name: name,
                 pomo: pomo,
                 phase: if pomo { phase } else { "" },
-                round: if pomo { max_u64(json_u64_or(doc, "round", 1), 1) } else { 0 },
+                round: if pomo { RocNum.max_u64(json_u64_or(doc, "round", 1), 1) } else { 0 },
                 work: if pomo { settings.work } else { 0 },
                 short: if pomo { settings.short } else { 0 },
                 long: if pomo { settings.long } else { 0 },
@@ -670,7 +671,7 @@ timer_from_json = |doc| {
                 state: state,
                 # A completed timer retains its deadline for a lossless snapshot.
                 ends_at: if state == "paused" { 0 } else { json_u64_or(doc, "ends_at", 0) },
-                remaining: if state == "paused" { min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
+                remaining: if state == "paused" { RocNum.min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
             },
         ]
     } else {
@@ -742,7 +743,7 @@ restore = |raw| match RocJson.decode(raw) {
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), RocJson.get_array_or(obj, "requests", [])),
                 has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 awaiting: awaiting,
                 rings: List.take_last(json_strings(obj, "rings"), max_rings),
                 fired: json_u64_or(obj, "fired", 0),
@@ -813,15 +814,6 @@ fmt_utc = |ms| {
 
 pad2 : U64 -> Str
 pad2 = |n| if n < 10 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a > b { a - b } else { 0 }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
