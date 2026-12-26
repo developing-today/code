@@ -82,7 +82,7 @@ proptest! {
 
         let mut refs1: HashMap<Hash, BTreeSet<String>> = HashMap::new();
         refs1.entry(h1).or_default().insert(world_a.clone());
-        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::default(), refs1));
+        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), refs1));
 
         let Some(snap_before) = gate.snapshot() else {
             return Err(TestCaseError::fail("expected initial snapshot"));
@@ -99,7 +99,7 @@ proptest! {
         let mut refs2: HashMap<Hash, BTreeSet<String>> = HashMap::new();
         refs2.entry(h2).or_default().insert(world_b.clone());
         let ok_res: Result<(), &'static str> =
-            gate.try_refresh(Ok(FoldedWorlds::new(Worlds::default(), refs2)));
+            gate.try_refresh(Ok(FoldedWorlds::new(Worlds::empty(), refs2)));
         prop_assert_eq!(ok_res, Ok(()));
         prop_assert!(gate.worlds_referencing(&h1).is_empty());
         prop_assert_eq!(gate.worlds_referencing(&h2), vec![world_b]);
@@ -110,7 +110,7 @@ proptest! {
     fn blob_gate_world_key_is_deterministic_64_lower_hex(
         payload in prop::collection::vec(any::<u8>(), 0..64),
     ) {
-        let group_hash = p2panda_core::Hash::new(&payload);
+        let group_hash = p2panda_core::Hash::digest(&payload);
         let k1 = world_key(&group_hash);
         let k2 = world_key(&group_hash);
         prop_assert_eq!(&k1, &k2);
@@ -126,7 +126,7 @@ proptest! {
         let dbg_str = format!("{denied:?}");
         prop_assert!(dbg_str.contains("WorldBlobAccessDenied"));
 
-        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::default(), HashMap::new()));
+        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), HashMap::new()));
         let h = Hash::from_bytes(hash_bytes);
         prop_assert!(gate.worlds_referencing(&h).is_empty());
     }
