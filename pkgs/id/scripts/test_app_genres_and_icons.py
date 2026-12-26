@@ -420,6 +420,230 @@ class AppGenresAndIconsTest(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 2, f"enrich_app_metadata.py {combo} must exit 2")
 
+    def test_oracle_manifest_first_tags_topics_and_host_noise_separation(self) -> None:
+        manifest = {
+            "app": {
+                "name": "Brew Lab",
+                "description": "Custom coffee brew calculator",
+                "primary_genre": "calculator",
+                "genres": ["calculator", "everyday-tool"],
+                "topics": ["cooking", "science"],
+                "tags": ["pour-over", "barista"],
+                "mechanics": ["brew-timer"],
+            },
+            "platforms": {
+                "default_surface": "semantic",
+                "supported": ["roc-web-wasm", "roc-stdio", "roc-world"],
+                "permissions": [],
+            },
+        }
+        entry = enrich.classify_app("zzz-brew-lab", manifest, None)
+        self.assertEqual(entry["topics"], ["cooking", "science"])
+        self.assertIn("pour-over", entry["tags"])
+        self.assertIn("barista", entry["tags"])
+        self.assertIn("brew-timer", entry["mechanics"])
+        self.assertEqual(entry["hosts"], ["cli", "semantic-ui", "wasm", "world"])
+        self.assertTrue(set(entry["tags"]).isdisjoint(enrich.HOST_NOISE_TAGS))
+
+        # Invalid or host-noise manifest tags/topics fail closed.
+        for bad_app in (
+            {"name": "BadT1", "topics": []},
+            {"name": "BadT2", "topics": ["NOT_VALID"]},
+            {"name": "BadT3", "tags": ["cli"]},
+            {"name": "BadT4", "tags": ["wasm"]},
+            {"name": "BadT5", "tags": ["world"]},
+            {"name": "BadT6", "tags": ["semantic-ui"]},
+            {"name": "BadT7", "tags": ["valid", "BAD"]},
+        ):
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_app}"):
+                enrich.classify_app("zzz-bad-tax", {"app": bad_app, "platforms": {}}, None)
+
+    def test_oracle_all_metadata_has_clean_tags_hosts_and_utility_topics(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        packaged = json.loads(PACKAGED_JSON.read_text(encoding="utf-8"))
+        utility_topics: set[str] = set()
+        for app_id, row in meta.items():
+            self.assertIsInstance(row.get("topics"), list, f"{app_id}: missing topics")
+            self.assertIsInstance(row.get("hosts"), list, f"{app_id}: missing hosts")
+            self.assertTrue(row["hosts"], f"{app_id}: empty hosts")
+            self.assertTrue(
+                set(row["tags"]).isdisjoint(enrich.HOST_NOISE_TAGS),
+                f"{app_id}: host noise leaked into tags: {set(row['tags']) & enrich.HOST_NOISE_TAGS}",
+            )
+            if row["category"] in ("utility", "tool"):
+                self.assertGreaterEqual(len(row["topics"]), 1, f"{app_id}: utility/tool missing topics")
+                utility_topics.update(row["topics"])
+        self.assertGreaterEqual(len(utility_topics), 12)
+        for row in packaged:
+            self.assertTrue(set(row["tags"]).isdisjoint(catalog.HOST_NOISE_TAGS), row["id"])
+            self.assertIsInstance(row.get("topics"), list, row["id"])
+            self.assertIsInstance(row.get("hosts"), list, row["id"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            icon_dir = Path(tmp) / "cabinet-icons"
+            (icon_dir / "genres").mkdir(parents=True)
+            (icon_dir / "demo.svg").write_text("<svg/>", encoding="utf-8")
+            (icon_dir / "genres" / "arcade.svg").write_text("<svg/>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                catalog.validate_catalog_metadata(
+                    "demo",
+                    {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["cli"]},
+                    icon_dir,
+                )
+
+    def test_oracle_boundary_manifest_never_crashes_or_overflows_caps(self) -> None:
+        max_genres = [f"g{i}" for i in range(1, enrich.MAX_APP_GENRES + 1)]
+        max_topics = [f"t{i}" for i in range(1, enrich.MAX_APP_TOPICS + 1)]
+        max_tags = [f"tag-{i}" for i in range(1, enrich.MAX_APP_TAGS + 1)]
+        max_mechs = [f"mech-{i}" for i in range(1, enrich.MAX_APP_MECHANICS + 1)]
+        manifest = {
+            "app": {
+                "name": "Boundary App",
+                "description": "Tests max manifest limits",
+                "primary_genre": max_genres[0],
+                "genres": max_genres,
+                "topics": max_topics,
+                "tags": max_tags,
+                "mechanics": max_mechs,
+            },
+            "platforms": {
+                "default_surface": "screen",
+                "supported": ["roc-stdio", "roc-web-wasm", "roc-world"],
+                "permissions": ["players", "time.tick", "graph.read"],
+            },
+        }
+        entry = enrich.classify_app("zzz-boundary-app", manifest, {"has_seed": True})
+        self.assertLessEqual(len(entry["tags"]), enrich.MAX_MERGED_TAGS)
+        self.assertLessEqual(len(entry["mechanics"]), enrich.MAX_APP_MECHANICS)
+        for tag in max_tags:
+            self.assertIn(tag, entry["tags"])
+        for mech in max_mechs:
+            self.assertIn(mech, entry["mechanics"])
+
+        # Boundary manifest on a UTILITY_KIT_IDS app must also cap mechanics <= 16 and tags <= 32.
+        kit_entry = enrich.classify_app("bill-split", manifest, {"has_seed": True})
+        enrich.apply_utility_kit_enrichment("bill-split", kit_entry, manifest)
+        self.assertLessEqual(len(kit_entry["mechanics"]), enrich.MAX_APP_MECHANICS)
+        self.assertLessEqual(len(kit_entry["tags"]), enrich.MAX_MERGED_TAGS)
+        for tag in max_tags:
+            self.assertIn(tag, kit_entry["tags"])
+        for mech in max_mechs:
+            self.assertIn(mech, kit_entry["mechanics"])
+        enrich.validate_manifest_genres("bill-split", manifest, kit_entry)
+
+        # validate_entry_taxonomy rejects mechanics overflow and host noise in mechanics.
+        with self.assertRaises(ValueError):
+            enrich.validate_entry_taxonomy(
+                "bill-split",
+                {**kit_entry, "mechanics": [f"m{i}" for i in range(enrich.MAX_APP_MECHANICS + 1)]},
+            )
+        with self.assertRaises(ValueError):
+            enrich.validate_entry_taxonomy(
+                "bill-split",
+                {**kit_entry, "mechanics": ["cli"]},
+            )
+
+    def test_oracle_cross_layer_validation_parity_proto_duplicates_host_noise_and_length(self) -> None:
+        self.assertEqual(enrich.HOST_NOISE_TAGS, catalog.HOST_NOISE_TAGS)
+        self.assertEqual(len(enrich.HOST_NOISE_TAGS), 19)
+        for roc_noise in ("roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"):
+            self.assertIn(roc_noise, catalog.HOST_NOISE_TAGS)
+
+        # Reserved JS prototype keys rejected in Python enrich + catalog.
+        for proto_slug in ("__proto__", "constructor", "prototype", "toString", "tostring", "valueOf", "valueof", "hasOwnProperty", "hasownproperty"):
+            with self.assertRaises(ValueError, msg=f"enrich should reject proto slug {proto_slug!r}"):
+                enrich.validate_genre_slug(proto_slug, "demo", "tags")
+            for field in ("topics", "tags", "mechanics"):
+                with self.assertRaises(ValueError, msg=f"classify_app should reject {field}=[{proto_slug!r}]"):
+                    enrich.classify_app("zzz-proto", {"app": {"name": "P", field: [proto_slug]}, "platforms": {}}, None)
+
+        # Duplicate manifest slugs fail closed for topics, tags, and mechanics.
+        for field in ("topics", "tags", "mechanics"):
+            dup_manifest = {
+                "app": {"name": "Dup", "primary_genre": "utility", "genres": ["utility"], field: ["finance", "finance"]},
+                "platforms": {},
+            }
+            with self.assertRaises(ValueError, msg=f"classify_app should reject duplicate {field}"):
+                enrich.classify_app("zzz-dup", dup_manifest, None)
+            with self.assertRaises(ValueError, msg=f"validate_manifest_genres should reject duplicate {field}"):
+                enrich.validate_manifest_genres(
+                    "zzz-dup",
+                    dup_manifest,
+                    {"primaryGenre": "utility", "genres": ["utility"], "topics": ["finance"], "tags": ["finance"], "mechanics": ["finance"]},
+                )
+
+        # catalog.py parity: rejects >32 char slugs, proto slugs, all 19 host noise slugs, mechanics overflow, and empty utility/tool topics.
+        with tempfile.TemporaryDirectory() as tmp:
+            icon_dir = Path(tmp) / "cabinet-icons"
+            (icon_dir / "genres").mkdir(parents=True)
+            (icon_dir / "demo.svg").write_text("<svg/>", encoding="utf-8")
+            (icon_dir / "genres" / "arcade.svg").write_text("<svg/>", encoding="utf-8")
+            for bad_meta in (
+                {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["a" * 33]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["a" * 40]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "topics": ["constructor"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["prototype"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "mechanics": ["tostring"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["roc-html"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["roc-ssh"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "mechanics": ["roc-gopher"]},
+                {"primaryGenre": "arcade", "genres": ["arcade"], "mechanics": [f"m{i}" for i in range(17)]},
+                {"category": "utility", "primaryGenre": "arcade", "genres": ["arcade"], "topics": []},
+                {"category": "tool", "primaryGenre": "arcade", "genres": ["arcade"]},
+            ):
+                with self.assertRaises(ValueError, msg=f"catalog should reject {bad_meta}"):
+                    catalog.validate_catalog_metadata("demo", bad_meta, icon_dir)
+
+    def test_oracle_derive_topics_uses_word_boundaries_without_substring_false_positives(self) -> None:
+        self.assertEqual(
+            enrich.derive_topics("new-clip-tool", "tool", ["productivity"], "new-clip-tool clipboard manager for daily descriptions"),
+            ["productivity"],
+        )
+        self.assertEqual(
+            enrich.derive_topics("syntax-highlighter", "tool", ["dev-tool"], "syntax-highlighter highlights tiled code blocks with backups"),
+            ["dev"],
+        )
+        self.assertEqual(
+            enrich.derive_topics("carpet-runner", "utility", ["everyday-tool"], "carpet-runner calculates rolled fabric and preference units"),
+            ["reference"],
+        )
+        self.assertEqual(
+            enrich.derive_topics("train-schedule-viewer", "tool", ["productivity"], "train-schedule-viewer updates transit departures"),
+            ["time", "reference"],
+        )
+        self.assertEqual(
+            enrich.derive_topics("unicode-encoder", "tool", ["dev-tool"], "unicode-encoder encodes and decodes feedback strings"),
+            ["dev"],
+        )
+        # Positive token matches still work on word/hyphen boundaries.
+        self.assertIn(
+            "networking",
+            enrich.derive_topics("zzz-ip-helper", "tool", ["dev-tool"], "zzz-ip-helper ipv4 ip subnet calculator"),
+        )
+        self.assertIn(
+            "electronics",
+            enrich.derive_topics("zzz-led-helper", "utility", ["calculator"], "zzz-led-helper led resistor divider"),
+        )
+
+    def test_oracle_local_service_hosts_match_web_and_cli_interfaces(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        packaged = {row["id"]: row for row in json.loads(PACKAGED_JSON.read_text(encoding="utf-8"))}
+        for app_id in ("atlas-notes", "meeting-planner"):
+            self.assertEqual(meta[app_id]["hosts"], ["cli", "html"], f"{app_id} hosts in app-metadata.json")
+            self.assertEqual(packaged[app_id]["hosts"], ["cli", "html"], f"{app_id} hosts in packaged.json")
+            self.assertEqual(packaged[app_id]["surface"], "html", f"{app_id} surface in packaged.json")
+
+        web_only_service = {
+            "app": {"name": "Web Service", "description": "Local web service", "primary_genre": "utility", "genres": ["utility"]},
+            "program": {"kind": "local-service", "source": "serve.py"},
+            "interfaces": {"web": {"mode": "direct", "route": "/web-service"}},
+            "platforms": {"supported": []},
+        }
+        entry = enrich.classify_app("zzz-web-service", web_only_service, None)
+        self.assertEqual(entry["hosts"], ["html"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
