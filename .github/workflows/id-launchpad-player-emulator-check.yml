@@ -1,0 +1,162 @@
+name: id launchpad player emulator check
+
+# CI tier policy: see .github/ci-policy.md
+#
+# On-demand gameplay-path verification for the Launchpad offline player
+# (#24694). Builds the Launchpad debug APK from this checkout (unsigned
+# inputs, signed here with a throwaway key) around the player pages of a
+# published Launchpad release, installs it on an emulator and runs
+# pkgs/id/android/launchpad/emulator_player_check.py:
+#
+# 1. a renderer baseline: a standalone local page must draw in a plain
+#    WebView before any app result counts;
+# 2. the app (default Asteroids) downloaded and played online;
+# 3. the same app played again in airplane mode.
+#
+# Renderer failures, app load failures and guest console errors are
+# reported apart (exit 2, 3 and 4 in the driver). The emulator gets 4 GB
+# of RAM: with less, the 16 KB-page tap demo lost its app to silent
+# low-memory kills (#30564), the likely cause of the renderer deaths
+# #24694 recorded. Manual dispatch only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Catalog app id to play"
+        type: string
+        default: "asteroids"
+      release:
+        description: "Launchpad release tag for the player pages (blank: newest id-launchpad-v*)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: id-launchpad-player-emulator-check
+  cancel-in-progress: false
+
+jobs:
+  player-check:
+    name: "Launchpad Android: play an offline app (API ${{ matrix.api }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 35]
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-id-launchpad-${{ hashFiles('pkgs/id/android/**/*.gradle.kts', 'pkgs/id/android/gradle.properties') }}
+          restore-keys: |
+            gradle-id-launchpad-
+
+      # The player pages come from the Roc web build, which is not in
+      # git. A published release APK carries exactly that tree under
+      # assets/try/player (and, since 0.11.6, no offline modules: those
+      # download on first play), so take it from there.
+      - name: Take the player pages from a published Launchpad release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          if [[ -z $RELEASE ]]; then
+            RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+              --jq '[.[] | select(.tag_name | startswith("id-launchpad-v")) | select(.draft | not)] | sort_by(.published_at) | last | .tag_name')
+          fi
+          [[ $RELEASE =~ ^id-launchpad-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad release tag: $RELEASE"; exit 1; }
+          version=${RELEASE#id-launchpad-v}
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE" \
+            --jq ".assets[] | select(.name == \"ID-Launchpad-$version.apk\") | .id")
+          [[ -n $asset ]] || { echo "::error::$RELEASE has no ID-Launchpad-$version.apk"; exit 1; }
+          stage="$(mktemp -d)"
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" >"$stage/release.apk"
+          unzip -q "$stage/release.apk" 'assets/try/player/*' -d "$stage/x"
+          mkdir -p pkgs/id-explorer/built/try
+          cp -R "$stage/x/assets/try/player" pkgs/id-explorer/built/try/player
+          find pkgs/id-explorer/built/try/player -name '*-web.wasm' -delete
+          echo "LAUNCHPAD_ASSET_RELEASE=$RELEASE" >>"$GITHUB_ENV"
+          echo "Player pages from $RELEASE: $(find pkgs/id-explorer/built/try/player -type f | wc -l) files"
+
+      - name: Build the Launchpad debug APK (unsigned inputs)
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+          unzip -qo "$stage/gradle.zip" -d "$stage"
+          (
+            cd pkgs/id/android
+            "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+              -PlaunchpadUnsignedInputs=true \
+              :launchpad:testDebugUnitTest --tests 'today.developing.id.launchpad.PlayerDiagnosticsTest' \
+              :launchpad:assembleDebug
+          )
+
+      # Android will not install an unsigned APK, and the app's own
+      # certificate is not what is under test.
+      - name: Sign the APK with a throwaway key for the check
+        run: |
+          set -euo pipefail
+          out=pkgs/id/android/launchpad/build/outputs/apk/debug
+          keytool -genkeypair -keystore "$RUNNER_TEMP/player-check.p12" -storetype PKCS12 -alias launchpad -keyalg RSA -keysize 2048 -validity 30 -storepass player-check -keypass player-check -dname "CN=launchpad player check"
+          printf 'player-check' >"$RUNNER_TEMP/player-check-password"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$apksigner" sign --ks "$RUNNER_TEMP/player-check.p12" --ks-type pkcs12 --ks-key-alias launchpad --ks-pass "file:$RUNNER_TEMP/player-check-password" --out "$out/launchpad-debug-check.apk" "$out/launchpad-debug-unsigned.apk"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, render the baseline, play the app on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          PLAYER_APP: ${{ inputs.app }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          # Line-by-line under /usr/bin/sh: single-line commands only.
+          script: |
+            adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/debug/launchpad-debug-check.apk" || exit 1
+            adb logcat -G 16M || true
+            python3 "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/emulator_player_check.py" "$PLAYER_APP"
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-launchpad-player-check-api${{ matrix.api }}
+          path: |
+            player-check.json
+            *.png
+          if-no-files-found: warn
