@@ -177,7 +177,7 @@ proptest! {
                 .unwrap_or(policy.reason_order.len())
         };
         for pair in queue.open().windows(2) {
-            prop_assert!(rank_of(pair[0].reason) <= rank_of(pair[1].reason));
+            prop_assert!(rank_of(pair[0].report.reason) <= rank_of(pair[1].report.reason));
         }
 
         // Empty AppealLog integrates cleanly via rebuild_with_appeals.
@@ -223,7 +223,7 @@ proptest! {
             1_000_000,
             &reporter,
         );
-        prop_assert!(matches!(over_report, Err(ReportError::DetailTooLong { .. })), "assertion failed");
+        prop_assert!(matches!(over_report, Err(ReportError::Malformed(_))), "assertion failed");
 
         // Valid report fails verify() if signed payload is mutated.
         let mut signed = SignedReport::sign(
@@ -344,6 +344,6 @@ proptest! {
         // Oversized appeal detail must be rejected.
         let too_long = "a".repeat(MAX_APPEAL_DETAIL_BYTES + 1);
         let over = SignedAppeal::sign(&verified.action_hash, &too_long, filed_at_ms, &appellant);
-        prop_assert!(matches!(over, Err(AppealError::DetailTooLong { .. })), "assertion failed");
+        prop_assert!(matches!(over, Err(AppealError::Malformed(_))), "assertion failed");
     }
 }
