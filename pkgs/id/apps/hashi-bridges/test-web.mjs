@@ -1,8 +1,8 @@
 // Usage: node pkgs/id/apps/hashi-bridges/test-web.mjs after building the web target.
 // Oracle: an independent JavaScript port of the seeded island network, the
-// bridge rules and the selection must match the browser WASM numbers, bridges,
-// counters, messages and hash after every command; setting the hidden bridges
-// must win; and the public records must never reveal the hidden network.
+// bridge, selection, hint, mistake, move-budget and level rules must match the
+// browser WASM numbers, bridges, counters, messages, view and hash after every
+// command; setting the hidden bridges must win; and the records never reveal them.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -101,11 +101,14 @@ function generate(puzzle) {
 
 // --- reference game ---
 const cellName = c => String.fromCharCode(65 + Math.floor(c / N)) + (c % N + 1);
-const HELP = "A1 then A5 (or a click on each) cycles a bridge, bridge A1 A5 2, clear A1 A5, select A1, deselect, undo, new, reset";
+const HELP = "A1 then A5 (or a click on each) cycles a bridge · bridge A1 A5 2 · clear A1 A5 · select A1 · deselect · hint (-150, capped) · undo · restart (same puzzle, -100) · next (after solving) · new · reset";
+const GOAL = "GOAL: every island gets exactly its number of bridges, bridges never cross, and all islands link into one network before the move budget runs out.";
 const INTRO = "Join the islands with bridges in rows and columns, at most two between a pair and never crossing, so each island has its number of bridges and every island links up.";
+const SOLVED_NOTE = "Already solved — type next for the next puzzle, restart to replay it, or new to skip ahead.";
+const LOST_NOTE = "Out of moves — this puzzle is lost (grade F). Type restart to retry the same puzzle, new to skip it, or reset to start over.";
 function puzzleModel(seed, puzzle) {
   const g = generate(puzzle);
-  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), numbers: g.numbers, answerRight: g.right, answerDown: g.down, right: Array(CELLS).fill(0), down: Array(CELLS).fill(0), selected: NONE, undo: [], moves: 0, won: false, message: INTRO, history: [] };
+  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), numbers: g.numbers, answerRight: g.right, answerDown: g.down, right: Array(CELLS).fill(0), down: Array(CELLS).fill(0), selected: NONE, undo: [], moves: 0, hints: 0, mistakes: 0, banked: 0, level: 1, restarts: 0, lost: false, won: false, message: INTRO, history: [] };
 }
 const init = seed => puzzleModel(seed, seed);
 const isl = m => m.numbers.map(v => v > 0);
@@ -115,101 +118,187 @@ const doneCount = m => { const d = degreesOf(m); return m.numbers.filter((v, c) 
 const bridgeCount = m => m.right.reduce((a, b) => a + b, 0) + m.down.reduce((a, b) => a + b, 0);
 const piecesOf = m => pieces(isl(m), m.right, m.down);
 const solved = m => doneCount(m) === islandCount(m) && piecesOf(m) === 1;
-// The bridge slot joining a and b as { from, dir }, or null when they are not neighbouring islands.
+// Live score from what the player can see, less hint, mistake and restart charges.
+function score(m) {
+  const deg = degreesOf(m);
+  const progress = m.numbers.reduce((s, v, c) => (v === 0 ? s : s + Math.min(deg[c], v) * 10), 0);
+  const earned = progress + doneCount(m) * 50 + (m.won ? 500 : 0), penalty = m.hints * 150 + m.mistakes * 25 + m.restarts * 100;
+  return earned > penalty ? earned - penalty : 0;
+}
+const totalScore = m => m.banked + (m.won ? score(m) : 0);
+const parSlots = m => [...m.answerRight, ...m.answerDown].filter(n => n > 0).length;
+const moveBudget = m => parSlots(m) + (m.level >= 6 ? 4 : 16 - m.level * 2);
+const hintCap = m => (m.level >= 6 ? 1 : m.level >= 3 ? 2 : 3);
+const movesLeft = m => Math.max(0, moveBudget(m) - m.moves);
+const maxScore = m => m.numbers.reduce((s, v) => s + v * 10, 0) + islandCount(m) * 50 + 500;
+function grade(m) {
+  const pct = maxScore(m) === 0 ? 0 : Math.floor((score(m) * 100) / maxScore(m));
+  if (m.lost || !m.won) return "F";
+  if (pct >= 90 && m.hints === 0 && m.mistakes === 0 && m.restarts === 0) return "S";
+  return pct >= 85 ? "A" : pct >= 70 ? "B" : pct >= 55 ? "C" : pct >= 40 ? "D" : pct >= 25 ? "E" : "F";
+}
+// The bridge slot joining a and b, read from the lower-numbered one; to is NONE when they are not neighbours.
 function slot(m, a, b) {
   const lo = Math.min(a, b), hi = Math.max(a, b), s = isl(m);
-  if (lo === hi || !s[lo] || !s[hi]) return null;
+  if (lo === hi || !s[lo] || !s[hi]) return { from: lo, dir: 0, to: NONE };
   if (next(s, lo, 0) === hi && Math.floor(lo / N) === Math.floor(hi / N)) return { from: lo, dir: 0, to: hi };
   if (next(s, lo, 1) === hi) return { from: lo, dir: 1, to: hi };
-  return null;
+  return { from: lo, dir: 0, to: NONE };
 }
 const bridgeAt = (m, sl) => (sl.dir === 0 ? m.right : m.down)[sl.from];
+const word = n => (n === 0 ? "no bridge" : n === 1 ? "1 bridge" : "2 bridges");
+const feedback = (m, text) => ({ ...m, message: `NOTICE: ${text}` });
+const mistake = (m, text) => ({ ...m, mistakes: m.mistakes + 1, message: `ERROR: ${text}` });
+const crossingBlocked = (m, sl) => { const occ = occupied(isl(m), m.right, m.down); return between(sl.from, sl.to, sl.dir).some(k => occ[k] > 0 && occ[k] !== sl.dir + 1); };
 function setBridge(m, sl, n) {
   const old = bridgeAt(m, sl);
-  if (m.won || n > 2 || n === old) return null;
-  if (n > 0) { const occ = occupied(isl(m), m.right, m.down); if (between(sl.from, sl.to, sl.dir).some(k => occ[k] > 0 && occ[k] !== sl.dir + 1)) return null; }
+  if (m.won) return feedback(m, SOLVED_NOTE);
+  if (m.lost) return feedback(m, LOST_NOTE);
+  if (sl.to === NONE) return mistake(m, "Those islands are not neighbours, so no bridge can join them. (-25)");
+  if (n > 2) return mistake(m, "A pair of islands takes at most 2 bridges. (-25)");
+  if (n === old) return feedback(m, `${cellName(sl.from)} to ${cellName(sl.to)} already has ${word(n)}.`);
+  if (n > 0 && crossingBlocked(m, sl)) return mistake(m, `${cellName(sl.from)} to ${cellName(sl.to)} would cross another bridge, so it was not placed. (-25)`);
   const right = m.right.slice(), down = m.down.slice();
   (sl.dir === 0 ? right : down)[sl.from] = n;
   const p = { ...m, right, down, selected: NONE, undo: [...m.undo, { from: sl.from, dir: sl.dir, n: old }], moves: m.moves + 1 };
-  if (solved(p)) return { ...p, won: true, message: `Solved in ${p.moves} moves.` };
-  const word = n === 0 ? "no bridge" : n === 1 ? "1 bridge" : "2 bridges";
-  return { ...p, message: `${cellName(sl.from)} to ${cellName(sl.to)} now has ${word}.` };
+  if (solved(p)) { const w = { ...p, won: true }; return { ...w, message: `NOTICE: Solved in ${p.moves} moves! Score ${score(w)} · Grade ${grade(w)}. Type next for the next puzzle.` }; }
+  if (p.moves >= moveBudget(m)) return { ...p, lost: true, message: `ERROR: Out of moves (${moveBudget(m)} used) and the network is not solved — puzzle lost, grade F. Type restart to retry the same puzzle (-100), new to skip it, or reset.` };
+  const deg = degreesOf(p), over = c => deg[c] > p.numbers[c];
+  const warn = over(sl.from) ? ` Warning: ${cellName(sl.from)} now has ${deg[sl.from]} bridges, over its ${p.numbers[sl.from]}.`
+    : over(sl.to) ? ` Warning: ${cellName(sl.to)} now has ${deg[sl.to]} bridges, over its ${p.numbers[sl.to]}.`
+    : doneCount(p) === islandCount(p) ? ` Every island has its number, but the network is in ${piecesOf(p)} separate pieces — they must all link into one.` : "";
+  return { ...p, message: `NOTICE: ${cellName(sl.from)} to ${cellName(sl.to)} now has ${word(n)}.${warn}` };
 }
-function parseCell(w) { if (w.length !== 2) return -1; const r = w.charCodeAt(0) - 97, c = w.charCodeAt(1) - 49; return r >= 0 && r < N && c >= 0 && c < N ? r * N + c : -1; }
+function choose(m, c) {
+  if (m.won) return feedback(m, SOLVED_NOTE);
+  if (m.lost) return feedback(m, LOST_NOTE);
+  if (m.numbers[c] === 0) return feedback(m, `${cellName(c)} is open water — pick a numbered island.`);
+  if (m.selected === c) return feedback(m, `${cellName(c)} is already selected.`);
+  return { ...m, selected: c, message: `NOTICE: ${cellName(c)} selected.` };
+}
+function deselect(m) {
+  if (m.won) return feedback(m, SOLVED_NOTE);
+  if (m.lost) return feedback(m, LOST_NOTE);
+  if (m.selected === NONE) return feedback(m, "Nothing is selected.");
+  return { ...m, selected: NONE, message: "NOTICE: Selection cleared." };
+}
+function pick(m, c) {
+  if (m.won) return feedback(m, SOLVED_NOTE);
+  if (m.lost) return feedback(m, LOST_NOTE);
+  if (m.selected === NONE) return choose(m, c);
+  if (m.selected === c || m.numbers[c] === 0) return deselect(m);
+  const sl = slot(m, m.selected, c);
+  return sl.to === NONE ? choose(m, c) : setBridge(m, sl, (bridgeAt(m, sl) + 1) % 3);
+}
+// The first bridge in reading order that differs from the hidden network and can be set.
+function findHint(m) {
+  const s = isl(m);
+  for (let c = 0; c < CELLS; c++) for (const dir of [0, 1]) {
+    const nb = s[c] ? next(s, c, dir) : NONE;
+    if (nb === NONE) continue;
+    const sl = { from: c, dir, to: nb }, want = (dir === 0 ? m.answerRight : m.answerDown)[c];
+    if (want === bridgeAt(m, sl) || (want > 0 && crossingBlocked(m, sl))) continue;
+    return { ...sl, n: want };
+  }
+  return null;
+}
+function hint(m) {
+  if (m.won) return feedback(m, SOLVED_NOTE);
+  if (m.lost) return feedback(m, LOST_NOTE);
+  if (m.hints >= hintCap(m)) return feedback(m, `Hint cap reached (${hintCap(m)} at level ${m.level}) — no charge, solve the rest yourself or restart.`);
+  const f = findHint(m);
+  if (!f) return feedback(m, "No hint can be placed without crossing a bridge you have — remove the crossing bridge first. No charge.");
+  const ch = { ...setBridge(m, f, f.n), hints: m.hints + 1 };
+  if (ch.won) return { ...ch, message: `NOTICE: Hint placed the last bridge. Solved in ${ch.moves} moves! Score ${score(ch)} · Grade ${grade(ch)}. Type next for the next puzzle.` };
+  if (ch.lost) return ch;
+  return { ...ch, message: `NOTICE: Hint (-150): ${cellName(f.from)} to ${cellName(f.to)} now has ${word(f.n)} in the hidden network. Score ${score(ch)}.` };
+}
+function dealNext(m, label) {
+  const banked = totalScore(m);
+  const dealt = { ...puzzleModel(m.seed, xs(m.puzzle)), banked, level: m.level + 1 };
+  return { ...dealt, message: `NOTICE: ${label} Level ${dealt.level} · ${moveBudget(dealt)} moves (par ${parSlots(dealt)}) · hint cap ${hintCap(dealt)}. Banked total ${banked} points.` };
+}
+function parseCell(w) { if (w.length !== 2) return NONE; const r = w.charCodeAt(0) - 97, c = w.charCodeAt(1) - 49; return r >= 0 && r < N && c >= 0 && c < N ? r * N + c : NONE; }
 function parse(raw) {
-  if (Buffer.byteLength(raw) > 200) return null;
+  if (Buffer.byteLength(raw) > 200) return { k: "invalid" };
   const text = raw.trim().replace(/[A-Z]/g, ch => ch.toLowerCase());
   const args = text.split(" ").filter(a => a !== "");
   if (text.startsWith("{")) return event(raw);
-  if (text === "reset") return { k: "reset" };
-  if (text === "new") return { k: "new" };
-  if (text === "undo") return { k: "undo" };
-  if (text === "deselect") return { k: "deselect" };
+  const words = { "": "ignore", reset: "reset", new: "new", next: "next", hint: "hint", restart: "restart", mistake: "invalid", undo: "undo", deselect: "deselect" };
+  if (Object.hasOwn(words, text)) return { k: words[text] };
   const cell = i => parseCell(args[i] ?? "");
-  if (args.length === 1 && cell(0) >= 0) return { k: "pick", cell: cell(0) };
-  if (args.length === 2 && args[0] === "select" && cell(1) >= 0) return { k: "select", cell: cell(1) };
-  if (args.length === 2 && cell(0) >= 0 && cell(1) >= 0) return { k: "cycle", a: cell(0), b: cell(1) };
-  if (args.length === 3 && args[0] === "clear" && cell(1) >= 0 && cell(2) >= 0) return { k: "set", a: cell(1), b: cell(2), n: 0 };
-  if (args.length === 4 && args[0] === "bridge" && cell(1) >= 0 && cell(2) >= 0 && /^[0-2]$/.test(args[3])) return { k: "set", a: cell(1), b: cell(2), n: Number(args[3]) };
-  return null;
+  if (args.length === 1 && cell(0) !== NONE) return { k: "pick", cell: cell(0) };
+  if (args.length === 2 && args[0] === "select" && cell(1) !== NONE) return { k: "choose", cell: cell(1) };
+  if (args.length === 2 && cell(0) !== NONE && cell(1) !== NONE) return { k: "cycle", a: cell(0), b: cell(1) };
+  if (args.length === 3 && args[0] === "clear" && cell(1) !== NONE && cell(2) !== NONE) return { k: "set", a: cell(1), b: cell(2), n: 0 };
+  if (args.length === 4 && args[0] === "bridge" && cell(1) !== NONE && cell(2) !== NONE && /^[0-2]$/.test(args[3])) return { k: "set", a: cell(1), b: cell(2), n: Number(args[3]) };
+  return { k: "invalid" };
 }
 function event(raw) {
-  let d; try { d = JSON.parse(raw); } catch { return null; }
-  if (!d || typeof d !== "object") return null;
+  let d; try { d = JSON.parse(raw); } catch { return { k: "ignore" }; }
+  if (!d || typeof d !== "object") return { k: "ignore" };
   const num = v => typeof v === "number" && Number.isInteger(v) && v >= 0;
-  if (!(d.type === "pointer" && d.event === "release" && d.button === "primary" && d.is_click === true && num(d.x) && num(d.y))) return null;
+  if (!(d.type === "pointer" && d.event === "release" && d.button === "primary" && d.is_click === true && num(d.x) && num(d.y))) return { k: "ignore" };
   const { x, y } = d;
   if (x >= 3 && y >= 1 && Math.floor((x - 3) / 3) < N && y - 1 < N) return { k: "pick", cell: (y - 1) * N + Math.floor((x - 3) / 3) };
-  return null;
+  return { k: "ignore" };
 }
-function select(m, c) {
-  if (m.won || m.numbers[c] === 0 || m.selected === c) return null;
-  return { ...m, selected: c, message: `${cellName(c)} selected.` };
-}
-const deselect = m => (m.selected === NONE ? null : { ...m, selected: NONE, message: "Selection cleared." });
-function pick(m, c) {
-  if (m.won) return null;
-  if (m.selected === NONE) return select(m, c);
-  if (m.selected === c || m.numbers[c] === 0) return deselect(m);
-  const sl = slot(m, m.selected, c);
-  if (sl) { const done = setBridge(m, sl, (bridgeAt(m, sl) + 1) % 3); if (done) return done; }
-  return select(m, c);
-}
-function applyCmd(m, cmd) {
-  switch (cmd.k) {
+const NOT_NEIGHBOURS = (a, b) => `${cellName(a)} and ${cellName(b)} are not neighbouring islands, so no bridge can join them. (-25)`;
+function applyCmd(m, c) {
+  switch (c.k) {
     case "reset": return init(m.seed);
-    case "new": return { ...puzzleModel(m.seed, xs(m.puzzle)), message: "New puzzle." };
-    case "select": return select(m, cmd.cell);
-    case "deselect": return m.won ? null : deselect(m);
-    case "pick": return pick(m, cmd.cell);
-    case "cycle": { const sl = slot(m, cmd.a, cmd.b); return sl ? setBridge(m, sl, (bridgeAt(m, sl) + 1) % 3) : null; }
-    case "set": { const sl = slot(m, cmd.a, cmd.b); return sl ? setBridge(m, sl, cmd.n) : null; }
+    case "new": return dealNext(m, "New puzzle.");
+    case "next": return m.won ? dealNext(m, "Next puzzle.") : feedback(m, m.lost ? LOST_NOTE : "Solve this puzzle first — or type new to skip it.");
+    case "hint": return hint(m);
+    case "restart":
+      if (m.moves === 0 && m.hints === 0 && m.mistakes === 0 && !m.won && !m.lost) return feedback(m, "Already at the start of this puzzle — nothing to restart.");
+      return { ...puzzleModel(m.seed, m.puzzle), banked: m.banked, level: m.level, restarts: m.restarts + 1, message: `NOTICE: Restarted the same puzzle at level ${m.level} (-100, banked total kept). ${moveBudget(m)} moves, hint cap ${hintCap(m)}.` };
+    case "pick": return pick(m, c.cell);
+    case "choose": return choose(m, c.cell);
+    case "deselect": return deselect(m);
+    case "cycle": case "set": {
+      const sl = slot(m, c.a, c.b);
+      if (sl.to === NONE && !m.won && !m.lost) return mistake(m, NOT_NEIGHBOURS(c.a, c.b));
+      return setBridge(m, sl, c.k === "set" ? c.n : (bridgeAt(m, sl) + 1) % 3);
+    }
     case "undo": {
-      if (m.won || !m.undo.length) return null;
+      if (m.won) return feedback(m, SOLVED_NOTE);
+      if (m.lost) return feedback(m, LOST_NOTE);
+      if (!m.undo.length) return feedback(m, "Nothing to undo.");
       const e = m.undo[m.undo.length - 1];
       const right = m.right.slice(), down = m.down.slice();
       (e.dir === 0 ? right : down)[e.from] = e.n;
       const to = next(isl(m), e.from, e.dir);
-      return { ...m, right, down, selected: NONE, undo: m.undo.slice(0, -1), message: `Undid the change to ${cellName(e.from)} to ${cellName(to)}.` };
+      return { ...m, right, down, selected: NONE, undo: m.undo.slice(0, -1), message: `NOTICE: Undid the change to ${cellName(e.from)} to ${cellName(to)}. Hint and mistake charges stand.` };
     }
+    case "invalid": return m.won ? feedback(m, SOLVED_NOTE) : m.lost ? feedback(m, LOST_NOTE) : mistake(m, "I don't understand that. Try a cell like A1, bridge A1 A5 2, hint, undo or next. (-25)");
+    default: return m;
   }
 }
+const lastBridgeText = nx => {
+  const e = nx.undo[nx.undo.length - 1];
+  return `bridge ${cellName(e.from)} ${cellName(next(isl(nx), e.from, e.dir))} ${(e.dir === 0 ? nx.right : nx.down)[e.from]}`;
+};
 // What a command did, in a form that replays the same way from any selection.
-function canonical(m, cmd, next) {
-  if (cmd.k === "new" || cmd.k === "undo") return cmd.k;
-  if (next.selected !== NONE && next.selected !== m.selected) return `select ${cellName(next.selected)}`;
-  if (next.moves === m.moves) return "deselect";
-  const e = next.undo[next.undo.length - 1];
-  const to = nextIsland(next, e);
-  return `bridge ${cellName(e.from)} ${cellName(to)} ${(e.dir === 0 ? next.right : next.down)[e.from]}`;
+function canonical(m, c, nx) {
+  switch (c.k) {
+    case "invalid": return "mistake";
+    case "cycle": return nx.moves === m.moves ? `${cellName(c.a)} ${cellName(c.b)}` : lastBridgeText(nx);
+    case "set": return nx.moves === m.moves ? `bridge ${cellName(c.a)} ${cellName(c.b)} ${c.n}` : lastBridgeText(nx);
+    case "pick":
+      if (nx.moves !== m.moves) return lastBridgeText(nx);
+      if (nx.selected !== m.selected && nx.selected !== NONE) return `select ${cellName(nx.selected)}`;
+      return nx.selected !== m.selected ? "deselect" : cellName(c.cell);
+    case "choose": return `select ${cellName(c.cell)}`;
+    default: return c.k;
+  }
 }
-const nextIsland = (m, e) => next(isl(m), e.from, e.dir);
 const same = (a, b) => JSON.stringify(a, (k, v) => (typeof v === "bigint" ? v.toString() : v)) === JSON.stringify(b, (k, v) => (typeof v === "bigint" ? v.toString() : v));
 function update(m, raw) {
-  const cmd = parse(raw); if (!cmd) return m;
-  const nx = applyCmd(m, cmd); if (!nx || same(nx, m)) return m;
-  if (cmd.k === "reset") return nx;
-  return { ...nx, history: [...m.history, canonical(m, cmd, nx)] };
+  const c = parse(raw), nx = applyCmd(m, c);
+  if (same(nx, m)) return m;
+  if (c.k === "reset") return nx;
+  return { ...nx, history: [...m.history, canonical(m, c, nx)] };
 }
 function cellText(m, c, occ, deg) {
   const v = m.numbers[c];
@@ -237,10 +326,15 @@ function hash(m) {
   for (const w of words) h = xs(h ^ BigInt(w));
   return h;
 }
-const status = m => `Islands done ${doneCount(m)}/${islandCount(m)} · Bridges ${bridgeCount(m)} · Pieces ${piecesOf(m)} · Moves ${m.moves}`;
+function status(m) {
+  const total = m.banked > 0 || m.won ? ` · Total ${totalScore(m)}` : "", gradeText = m.won || m.lost ? ` · Grade ${grade(m)}` : "";
+  return `Level ${m.level} · Islands done ${doneCount(m)}/${islandCount(m)} · Bridges ${bridgeCount(m)} · Pieces ${piecesOf(m)} · Moves ${m.moves}/${moveBudget(m)} · Score ${score(m)}${total}${gradeText}`;
+}
+const danger = m => `DANGER: level ${m.level} · ${movesLeft(m)} of ${moveBudget(m)} moves left (par ${parSlots(m)}) · hints ${m.hints}/${hintCap(m)} used · run out of moves and the puzzle is lost (grade F); restart keeps this puzzle for -100.`;
+const buttons = m => `Buttons: ${m.won ? "[next] [restart] [new] [reset]" : m.lost ? "[restart] [new] [reset]" : m.selected !== NONE ? "[hint] [undo] [deselect] [restart] [new] [reset]" : "[hint] [undo] [restart] [new] [reset]"}`;
 function view(m) {
-  const title = `HASHI BRIDGES 7x7  seed=${m.seed}  puzzle ${m.puzzle}  ${m.won ? "solved" : "solving"}`;
-  return `${title}\n${gridLines(m).join("\n")}\n${status(m)}\n${m.message}\n${HELP}`;
+  const title = `HASHI BRIDGES 7x7  seed=${m.seed}  puzzle ${m.puzzle}  ${m.won ? "solved" : m.lost ? "lost" : "solving"}`;
+  return [title, ...gridLines(m), status(m), GOAL, danger(m), m.message, buttons(m), HELP].join("\n");
 }
 function solveCommands(m) {
   const s = isl(m), out = [];
@@ -259,7 +353,9 @@ function rec(m) {
     app_id: "hashi-bridges", seed: Number(m.seed), puzzle: m.puzzle.toString(),
     numbers: numberText(m), bridges: m.right.join("") + "/" + m.down.join(""), selected: m.selected === NONE ? "" : cellName(m.selected),
     islands: islandCount(m), islands_done: doneCount(m), bridge_count: bridgeCount(m), pieces: piecesOf(m),
-    moves: m.moves, won: m.won, message: m.message, board: gridLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
+    moves: m.moves, score: score(m), total_score: totalScore(m), hints: m.hints, mistakes: m.mistakes, won: m.won, lost: m.lost, level: m.level,
+    move_budget: moveBudget(m), moves_left: movesLeft(m), hint_cap: hintCap(m), restarts: m.restarts, grade: m.won || m.lost ? grade(m) : "",
+    message: m.message, board: gridLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
   };
 }
 
@@ -267,37 +363,39 @@ let checked = 0;
 function agree(app, ref, label) {
   const got = app.records(), want = rec(ref);
   for (const key of Object.keys(want)) assert.deepEqual(got[key], want[key], `${label}: ${key}`);
-  assert.equal(got.app_result.outcome, ref.won ? "won" : "in_progress", `${label}: outcome`);
+  assert.equal(got.app_result.outcome, ref.won ? "won" : ref.lost ? "lost" : "in_progress", `${label}: outcome`);
   assert.equal(app.view(), view(ref), `${label}: view`);
   // The hidden network never appears in the public records unless the player's own bridges match it.
   if (want.bridges !== answerText(ref)) assert.ok(!JSON.stringify(got).includes(answerText(ref)), `${label}: network leaked`);
   checked++;
 }
+function step(app, ref, cmd, label) {
+  const before = app.snapshot();
+  app.update(1, cmd);
+  const nx = update(ref, cmd);
+  if (nx === ref) assert.equal(app.snapshot(), before, `${label}: ignored ${cmd} changed state`);
+  agree(app, nx, `${label} after ${cmd}`);
+  return nx;
+}
 async function drive(seed, commands, label) {
   const app = await WebWasmApp.instantiate(bytes, BigInt(seed));
   let ref = init(seed);
   agree(app, ref, `${label} start`);
-  for (const cmd of commands) {
-    const before = app.snapshot();
-    app.update(1, cmd);
-    const nx = update(ref, cmd);
-    if (nx === ref) assert.equal(app.snapshot(), before, `${label}: rejected ${cmd} changed state`);
-    ref = nx;
-    agree(app, ref, `${label} after ${cmd}`);
-  }
+  for (const cmd of commands) ref = step(app, ref, cmd, label);
   return { app, ref };
 }
 
 const click = (x, y) => JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x, y });
 for (const seed of [0, 1, 7, 42, 2026]) {
-  // A seeded random session: picks, clicks, cycles, set counts, clears, selection and undo.
+  // A seeded random session: picks, clicks, cycles, set counts, clears,
+  // selection, undo and hints, usually running the puzzle out of moves.
   const start = init(seed);
   const islands = start.numbers.map((v, c) => (v > 0 ? c : -1)).filter(c => c >= 0);
   let r = BigInt(seed) + 99n;
   const script = [];
   for (let k = 0; k < 80; k++) {
     r = xs(r);
-    const kind = Number(r % 10n), a = islands[Number((r >> 8n) % BigInt(islands.length))], b = islands[Number((r >> 20n) % BigInt(islands.length))];
+    const kind = Number(r % 11n), a = islands[Number((r >> 8n) % BigInt(islands.length))], b = islands[Number((r >> 20n) % BigInt(islands.length))];
     const cell = Number((r >> 32n) % 49n);
     const na = cellName(a).toLowerCase(), nb = cellName(b).toLowerCase();
     if (kind < 2) script.push(na);
@@ -307,6 +405,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
     else if (kind === 5) script.push(`select ${na}`);
     else if (kind === 6) script.push(k % 2 ? "deselect" : "undo");
     else if (kind === 7) script.push(cellName(cell).toLowerCase());
+    else if (kind === 10) script.push(k % 3 ? "hint" : "next");
     else script.push(click(3 + 3 * ((kind === 8 ? a : cell) % 7) + Number((r >> 48n) % 3n), 1 + Math.floor((kind === 8 ? a : cell) / 7)));
   }
   const { app, ref } = await drive(seed, script, `seed ${seed}`);
@@ -316,18 +415,17 @@ for (const seed of [0, 1, 7, 42, 2026]) {
   assert.equal(resumed.snapshot(), saved, `seed ${seed}: snapshot round trip`);
   assert.equal(resumed.view(), app.view(), `seed ${seed}: restored view`);
 
-  // Clearing every bridge and then setting the hidden ones wins, then edits stop.
-  const s = ref.numbers.map(v => v > 0);
-  const clears = [];
-  for (let c = 0; c < CELLS; c++) for (const dir of [0, 1]) if ((dir === 0 ? ref.right : ref.down)[c] > 0) clears.push(`clear ${cellName(c)} ${cellName(next(s, c, dir))}`);
+  // Restarting the puzzle and setting the hidden bridges wins; then the bridges stay put.
   let cont = ref;
-  for (const cmd of [...clears, ...solveCommands(ref)]) { app.update(1, cmd); resumed.update(1, cmd); cont = update(cont, cmd); }
-  agree(app, cont, `seed ${seed} solved`);
+  for (const cmd of ["restart", ...solveCommands(ref)]) { cont = step(app, cont, cmd, `seed ${seed} solve`); resumed.update(1, cmd); }
   assert.equal(app.records().won, true, `seed ${seed}: the hidden network should win`);
   assert.equal(resumed.records().hash, app.records().hash, `seed ${seed}: restored game diverged`);
-  const before = app.snapshot();
-  for (const cmd of ["undo", "a1", "deselect", islands.length > 1 ? `${cellName(islands[0])} ${cellName(islands[1])}` : "undo"]) app.update(1, cmd);
-  assert.equal(app.snapshot(), before, `seed ${seed}: a solved grid must not change`);
+  const bridges = app.records().bridges;
+  for (const cmd of ["undo", "a1", "deselect", "hint", islands.length > 1 ? `${cellName(islands[0])} ${cellName(islands[1])}` : "undo"]) cont = step(app, cont, cmd, `seed ${seed} solved`);
+  assert.equal(app.records().bridges, bridges, `seed ${seed}: a solved grid must not change`);
+  // Next banks the win into a harder level.
+  cont = step(app, cont, "next", `seed ${seed} next`);
+  assert.equal(app.records().level, cont.level, `seed ${seed}: next level`);
 }
 
 // Every one of 60 seeded networks solves by its hidden bridges, with numbers
@@ -342,13 +440,9 @@ for (let i = 0; i < 60; i++) {
   checked++;
 }
 
-// New puzzles, reset and illegal input.
+// New puzzles, reset, and refused or garbled input (each answers with a notice or a charge).
 await drive(3, ["new", "a1", "new", "b2", "reset", "select c3"], "new and reset");
+await drive(0, ["", "h1", "a8", "bridge", "bridge a1 a5 3", "bridge a1 a5", "clear a1 a5", "a1 a2", "a1 d3", "undo", "reset", "fly", "deselect", "select a2", "a2", "restart", "next", click(2, 1), click(40, 1), click(3, 9), click(3, 0)], "refused input");
 const app = await WebWasmApp.instantiate(bytes, 0n);
-for (const bad of ["", "h1", "a8", "bridge", "bridge a1 a5 3", "bridge a1 a5", "clear a1 a5", "a1 a2", "a1 d3", "undo", "reset", "fly", "deselect", "select a2", "a2", click(2, 1), click(40, 1), click(3, 9), click(3, 0)]) {
-  const before = app.snapshot();
-  app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
-}
 assert.ok(app.view().includes("HASHI BRIDGES 7x7"));
 console.log(`Hashi Bridges web WASM matched the reference after ${checked} checks across 5 seeds`);

@@ -72,6 +72,8 @@ Jam has no hidden information.
 
 Declared in `app.toml`:
 
+- App ID / Metadata: `id = "traffic-jam"`, `name = "Traffic Jam"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- Program: `[program] kind = "roc-world"`, `source = "program/"`
 - Route: `/traffic-jam` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`

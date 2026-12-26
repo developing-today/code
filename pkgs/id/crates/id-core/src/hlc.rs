@@ -252,19 +252,17 @@ impl<T> Quarantine<T> {
     }
 
     /// Release, in timestamp order, every held envelope `clock` would now
-    /// accept at `now_ms`, observing each into the clock. Envelopes still
-    /// too far ahead stay held.
+    /// accept at `now_ms`, observing each into the clock. An envelope
+    /// that cannot be observed yet, including on counter exhaustion,
+    /// stays held with all later envelopes to preserve release order.
     pub fn release(&mut self, clock: &mut HlcClock, now_ms: u64) -> Vec<(Hlc, T)> {
         let mut out = Vec::new();
         while let Some(entry) = self.held.first_entry() {
             let remote = entry.key().0;
-            if clock.check(remote, now_ms).is_err() {
+            if clock.observe(remote, now_ms).is_err() {
                 break;
             }
-            let envelope = entry.remove();
-            if clock.observe(remote, now_ms).is_ok() {
-                out.push((remote, envelope));
-            }
+            out.push((remote, entry.remove()));
         }
         out
     }
@@ -379,6 +377,25 @@ mod tests {
         assert_eq!(second, vec![(at(500, 1), "b")]);
         assert!(quarantine.is_empty());
         assert_eq!(clock.last(), at(500, 2));
+    }
+
+    #[test]
+    fn counter_exhaustion_retains_queued_envelopes_in_order() {
+        let mut clock = HlcClock::new(10);
+        let mut quarantine = Quarantine::new(2);
+        assert_eq!(quarantine.hold(at(201, 0), "later"), Held::Held);
+        assert_eq!(quarantine.hold(at(200, 1), "first"), Held::Held);
+        let before = clock.observe(at(200, u32::MAX - 1), 200).unwrap();
+
+        assert!(quarantine.release(&mut clock, 200).is_empty());
+        assert_eq!(clock.last(), before);
+        assert_eq!(quarantine.len(), 2);
+
+        assert_eq!(
+            quarantine.release(&mut clock, 202),
+            vec![(at(200, 1), "first"), (at(201, 0), "later")]
+        );
+        assert!(quarantine.is_empty());
     }
 
     #[test]

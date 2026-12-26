@@ -22,6 +22,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import { installHold, installArcade, installThrust, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
@@ -393,7 +394,7 @@ const motion = playable ? createMotion(id) : null;
 const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
   innerHeight>innerWidth*1.3;
 const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
-let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory, playerPresence;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
@@ -3479,7 +3480,13 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (isSuperCabinet() && !edition) {
+  // In a Super cabinet the shell owns the chrome: Options lives in its "…"
+  // overflow (id-cabinet-options message), so this button is hidden there
+  // and no header row pushes the game's top down. Standalone/direct play
+  // keeps the in-page Options button as an overlay chip.
+  const inSuper=isSuperCabinet() && !edition;
+  if (inSuper) document.body.dataset.superCabinet="1";
+  if (inSuper) {
     const back=document.createElement("button");
     back.type="button";
     back.id="leave-game";
@@ -3527,6 +3534,15 @@ function cabinetTools() {
     document.body.dataset.cabinet=open ? "tools" : "play";
     tools.setAttribute("aria-expanded",String(open));
     tools.textContent=open ? "Back to game" : "Options";
+    // Back capture: while Options is open, the first Back press closes it
+    // (shell forwards id-cabinet-back) instead of exiting the cabinet. The
+    // shell caps consecutive captures, so Back always regains control.
+    if (inSuper) {
+      window.parent.postMessage(
+        { type: open ? "id-cabinet-back-arm" : "id-cabinet-back-disarm" },
+        location.origin,
+      );
+    }
     window.scrollTo(0,0);
     if (open) tools.focus({preventScroll:true});
     else {
@@ -3535,6 +3551,17 @@ function cabinetTools() {
     }
   }
   tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  if (inSuper) {
+    window.addEventListener("message",event=>{
+      if (event.origin!==location.origin || event.source!==window.parent) return;
+      if (event.data?.type==="id-cabinet-options") {
+        switchView(document.body.dataset.cabinet==="play");
+      } else if (event.data?.type==="id-cabinet-back") {
+        // Captured Back: close our own back-able state (Options) only.
+        if (document.body.dataset.cabinet==="tools") switchView(false);
+      }
+    });
+  }
   document.addEventListener("keydown",event=>{
     if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
         document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
@@ -3551,6 +3578,7 @@ async function start() {
     const main=document.querySelector("main");
     await mountGarden(main);
     if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
     return;
   }
   if (id==="midway" && !edition) {
@@ -3574,6 +3602,7 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -4310,4 +4339,5 @@ for (const tabBtn of document.querySelectorAll("#session-tabs button[data-sessio
     }
   };
 }
+window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

@@ -170,6 +170,7 @@ pub enum RotationMode {
 /// successor countersigns through `successor_proof`, a signature by
 /// `successor_key` over [`IssuerRotation::proof_message`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IssuerRotation {
     /// The issuer's stable identity anchor: its generation-0 key.
     /// A rotation never changes this (§3.1, invariant 1).
@@ -1575,5 +1576,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_issuer_rotation_json_roundtrip_and_rejects_unknown_fields() {
+        let g0 = gen0_key();
+        let g1 = gen1_key();
+        let mut rotation = IssuerRotation::unsigned(
+            issuer_id(&g0),
+            currency(),
+            RotationMode::Routine,
+            0,
+            None,
+            issuer_id(&g1),
+            None,
+        );
+        rotation.prove_successor(&g1).unwrap();
+
+        let mut value = serde_json::to_value(&rotation).unwrap();
+        let roundtrip: IssuerRotation = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, rotation);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("wildcard".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<IssuerRotation>(value).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }
