@@ -189,7 +189,7 @@ proptest! {
         prop_assert!(matches!(
             cyc_rec.outcome,
             ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
-        ));
+        ), "expected Cycle refusal");
     }
 
     #[test]
@@ -241,7 +241,7 @@ proptest! {
         // Serve boundary ordering: Expired -> DigestMismatch -> AboveCeiling -> Ok.
         let snap_frontier = frontier_at("feed", snap_seq);
         prop_assert_eq!(cap.admits(&snap_frontier), snap_seq <= ceiling_seq);
-        let profile = Profile::default();
+        let profile = Profile::INITIAL;
         let served = serve_within_ceiling(&cap, &query, &snap, &snap_frontier, &profile, now);
         if now >= expires_at {
             prop_assert_eq!(served, Err(CeilingServeError::Expired));
