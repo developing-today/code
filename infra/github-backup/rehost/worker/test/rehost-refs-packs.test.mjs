@@ -7,6 +7,11 @@
 // ref advertised/served; no pack key escaping <owner>/<repo>/).
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
 import test from "node:test";
 
 import worker from "../src/index.js";
@@ -331,6 +336,98 @@ test("multi-pack delta selection chooses delta only on matching have+covers_oids
     { REHOST: r2NoDelta },
   );
   assert.equal(await fallbackRes.text(), `${pktLine("NAK\n")}PACK-FULL-BASE`);
+});
+
+test("real fresh and shallow Git clients recover through the self-contained generation fallback", async (t) => {
+  // Oracle: real Git clone/fetch and cat-file succeed, and the Worker serves
+  // the self-contained base pack when no advertised have matches the delta's
+  // required base. This exercises Git's actual smart-HTTP requests and pack
+  // parser rather than synthetic pack bytes or a mocked client.
+  const root = mkdtempSync(join(tmpdir(), "rehost-git-fallback-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, "source");
+  mkdirSync(source);
+  const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "rehost-test");
+  git("config", "user.email", "rehost-test@example.invalid");
+  writeFileSync(join(source, "history.txt"), "generation one\n");
+  git("add", "history.txt");
+  git("commit", "-m", "generation one");
+  const gen1 = git("rev-parse", "HEAD");
+
+  const shallowClient = join(root, "shallow-client");
+  execFileSync("git", ["clone", "--depth=1", `file://${source}`, shallowClient], { encoding: "utf8" });
+
+  writeFileSync(join(source, "history.txt"), "generation one\ngeneration two\n");
+  git("commit", "-am", "generation two");
+  const gen2 = git("rev-parse", "HEAD");
+  writeFileSync(join(source, "history.txt"), "generation one\ngeneration two\ngeneration three\n");
+  git("commit", "-am", "generation three");
+  const head = git("rev-parse", "HEAD");
+
+  const fullPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--stdout"], {
+    input: `${head}\n`,
+  });
+  const deltaPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--stdout"], {
+    input: `${head}\n^${gen2}\n`,
+  });
+  const fullKey = "generations/gen-20261226-01/full.pack";
+  const deltaKey = "generations/gen-20261226-01/delta.pack";
+  const doc = {
+    version: 2,
+    repo: REPO,
+    generation_id: "gen-20261226-01",
+    head_ref: "refs/heads/main",
+    head,
+    pack: "packs/legacy.pack",
+    packs: [
+      { key: deltaKey, kind: "delta", base_oids: [gen2], covers_oids: [head] },
+      { key: fullKey, kind: "base" },
+    ],
+    refs: [{ name: "refs/heads/main", oid: head, peeled: null }],
+  };
+  const requestedPacks = [];
+  const r2 = {
+    async get(key) {
+      if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+      const packKey = key.slice(`${REPO}/`.length);
+      if (packKey === fullKey || packKey === deltaKey) requestedPacks.push(packKey);
+      const bytes = packKey === fullKey ? fullPack : packKey === deltaKey ? deltaPack : null;
+      return bytes ? { body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }) } : null;
+    },
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const request = new Request(`http://127.0.0.1:${server.address().port}${req.url}`, {
+        method: req.method,
+        headers: req.headers,
+        ...(chunks.length ? { body: Buffer.concat(chunks), duplex: "half" } : {}),
+      });
+      const response = await worker.fetch(request, { REHOST: r2 });
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch (error) {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end(String(error));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const remote = `http://127.0.0.1:${server.address().port}/${REPO}`;
+
+  const freshClient = join(root, "fresh-client");
+  execFileSync("git", ["clone", remote, freshClient], { encoding: "utf8" });
+  assert.equal(execFileSync("git", ["-C", freshClient, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), head);
+
+  execFileSync("git", ["-C", shallowClient, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main"], { encoding: "utf8" });
+  assert.equal(execFileSync("git", ["-C", shallowClient, "rev-parse", "refs/remotes/rehost/main"], { encoding: "utf8" }).trim(), head);
+  assert.doesNotThrow(() => execFileSync("git", ["-C", shallowClient, "cat-file", "-e", gen1]));
+  assert.doesNotThrow(() => execFileSync("git", ["-C", shallowClient, "cat-file", "-e", gen2]));
+  assert.deepEqual(requestedPacks, [fullKey, fullKey]);
 });
 
 test("selectPack refuses unsafe pack keys and never escapes repo prefix", async () => {
