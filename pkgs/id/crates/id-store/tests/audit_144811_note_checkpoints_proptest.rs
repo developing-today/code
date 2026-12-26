@@ -8,9 +8,10 @@
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{
-    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteError, NoteGrant,
-    NotePolicyRecord, NotePrincipal, NoteRole,
+    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePolicyRecord,
+    NotePrincipal, NoteRole,
 };
+use id_store::notes::NoteError;
 use p2panda_core::Hash;
 use proptest::prelude::*;
 
@@ -105,8 +106,8 @@ proptest! {
         let merged = log
             .merge(note_id, rev_merge, owner, doc_ref(b"merged"))
             .unwrap();
-        prop_assert_eq!(merged.heads, vec![rev_merge]);
-        prop_assert_eq!(merged.revision(rev_merge).unwrap().parents, expected_heads);
+        prop_assert_eq!(&merged.heads, &vec![rev_merge]);
+        prop_assert_eq!(&merged.revision(rev_merge).unwrap().parents, &expected_heads);
     }
 
     #[test]
