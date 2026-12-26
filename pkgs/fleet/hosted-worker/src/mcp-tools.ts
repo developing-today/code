@@ -163,6 +163,22 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
     },
   },
   {
+    name: "fleet.repo.issues.get",
+    description: "Get the current GitHub issue by repository and number, including its body, state, and labels.",
+    scope: "fleet:read",
+    mutating: false,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "number"],
+      properties: {
+        repo: { type: "string" },
+        number: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "fleet.queue.enqueue",
     description: "Enqueue a repo-task/v1 packet into the durable Fleet D1 queue (idempotency_key required).",
     scope: "fleet:queue",
@@ -1123,6 +1139,28 @@ async function executeTool(
           per_page: res.perPage,
           has_next: res.hasNext,
         },
+      };
+    }
+
+    case "fleet.repo.issues.get": {
+      const number = requirePositiveInt(args, "number");
+      if (!Number.isSafeInteger(number)) {
+        throw new FailClosed(400, "invalid_args", "args.number must be a safe positive integer");
+      }
+      if (!deps.githubItems) {
+        throw new FailClosed(503, "github_not_configured", "this deployment has no GitHub issue reader configured");
+      }
+      const issue = await deps.githubItems.getItem(repo!, "issue", number);
+      if (!issue) throw new FailClosed(404, "issue_not_found", `Issue ${repo}#${number} not found`);
+      return {
+        ok: true,
+        tool: tool.name,
+        source: "github_live",
+        stale: false,
+        generated_at: nowIso,
+        read_only_mode: false,
+        rate_limit: null,
+        data: issue,
       };
     }
 
