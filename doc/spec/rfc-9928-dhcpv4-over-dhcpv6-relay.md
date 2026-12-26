@@ -17,6 +17,7 @@ RFC 7341 defines DHCPv4-over-DHCPv6 (DHCP 4o6) transport for provisioning IPv4 a
 ## 2. 4o6RA Operation (Section 3)
 
 The 4o6RA acts as a DHCP 4o6 client with respect to RFC 7341 (Section 5 prerequisites and configuration apply):
+
 1. **Bootstrap:** On a suitable IPv6 interface, the 4o6RA acts as a DHCPv6 client (RFC 9915), locates a DHCPv6 server/relay, and requests the DHCP 4o6 Server Address option via the Option Request option before using DHCP 4o6 transport.
 2. **Client-to-Server Encapsulation:** Upon receiving a DHCPv4 request from a legacy DHCPv4 client, the 4o6RA creates a `DHCPV4-QUERY` message (RFC 7341 Section 6) encapsulating the DHCPv4 message.
 3. **Server-to-Client Decapsulation:** Upon receiving `DHCPV4-RESPONSE`, the 4o6RA inspects it for the DHCPv4 message option:

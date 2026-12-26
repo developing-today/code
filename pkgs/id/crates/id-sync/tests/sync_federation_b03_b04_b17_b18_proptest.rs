@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26T18:03:57Z, base 1f874806f30f): pure safe Rust
+//! federation property tests (B03/B04/B17/B18); zero FFI exports, host shims,
+//! or Roc platform bindings. No drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`
+//! (Refs #20792, Refs #20785).
+//!
 //! Cross-module property-based tests for federation slices B03 (replay
 //! guard), B04 (signature suites), B17 (query grants), and B18 (query
 //! privacy) (`Refs #10206`, `Refs #10207`, `Refs #10264`, `Refs #9106`,

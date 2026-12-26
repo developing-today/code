@@ -33,13 +33,13 @@ Choosing between **Google Highway `1.4.0`** (C++ VLA SIMD + runtime dispatch), *
 
 ## Comparative Matrix: Highway `1.4.0` vs. Rust `pulp`/`faer` vs. OpenBLAS `0.3.33`
 
-| Dimension | Google Highway (`1.4.0`, C++) | Rust `pulp` / `faer` (Pure Rust) | OpenBLAS (`0.3.33`, C/ASM) |
-| :--- | :--- | :--- | :--- |
-| Primary Sweet Spot | Custom C++ DSP/codecs, `vqsort`, 1–4 ULP `Exp`/`Log`, broad exotic ISAs (RVV/SVE/POWER) | Pure-Rust vector distance, custom kernels, dense linear algebra (`faer`) in Cargo/Nix workspaces | Large dense BLAS/LAPACK GEMM/solvers when C/Fortran ABI is already present |
-| FFI & Build Friction in Rust | Requires `extern "C"` wrapper + C++17 compiler (`cc`/`cmake`) + cross-target sysroots | Zero FFI; pure `cargo build` across Linux, Android NDK, and `wasm32-unknown-unknown` | Heavy C/Fortran build + `DYNAMIC_ARCH` binary footprint + thread-pool config |
-| `.text` Size & Compile Time | `foreach_target.h` multiplies compile time and `.text` per enabled ISA unless target mask is pruned | Moderate monomorphization overhead (x86 AVX2/AVX-512 + NEON); zero C++ header bloat | Large `DYNAMIC_ARCH` shared/static library |
-| `wasm32` (`simd128`) Path | Native `wasm128` backend via Emscripten/Clang C++ toolchain | Native Rust `-C target-feature=+simd128` (`core::arch::wasm32`) with zero C++ glue | Generic `wasm128` fallback; oversized for browser bundles |
-| Determinism / Bit Identity | SIMD reductions & `Exp` (1 ULP) / `Log` (4 ULP) can differ in last bits vs scalar `libm` | Same IEEE-754 reassociation caveat across SIMD widths | Same + thread-scheduling non-determinism in parallel GEMM |
+| Dimension                    | Google Highway (`1.4.0`, C++)                                                                       | Rust `pulp` / `faer` (Pure Rust)                                                                 | OpenBLAS (`0.3.33`, C/ASM)                                                   |
+| :--------------------------- | :-------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Primary Sweet Spot           | Custom C++ DSP/codecs, `vqsort`, 1–4 ULP `Exp`/`Log`, broad exotic ISAs (RVV/SVE/POWER)             | Pure-Rust vector distance, custom kernels, dense linear algebra (`faer`) in Cargo/Nix workspaces | Large dense BLAS/LAPACK GEMM/solvers when C/Fortran ABI is already present   |
+| FFI & Build Friction in Rust | Requires `extern "C"` wrapper + C++17 compiler (`cc`/`cmake`) + cross-target sysroots               | Zero FFI; pure `cargo build` across Linux, Android NDK, and `wasm32-unknown-unknown`             | Heavy C/Fortran build + `DYNAMIC_ARCH` binary footprint + thread-pool config |
+| `.text` Size & Compile Time  | `foreach_target.h` multiplies compile time and `.text` per enabled ISA unless target mask is pruned | Moderate monomorphization overhead (x86 AVX2/AVX-512 + NEON); zero C++ header bloat              | Large `DYNAMIC_ARCH` shared/static library                                   |
+| `wasm32` (`simd128`) Path    | Native `wasm128` backend via Emscripten/Clang C++ toolchain                                         | Native Rust `-C target-feature=+simd128` (`core::arch::wasm32`) with zero C++ glue               | Generic `wasm128` fallback; oversized for browser bundles                    |
+| Determinism / Bit Identity   | SIMD reductions & `Exp` (1 ULP) / `Log` (4 ULP) can differ in last bits vs scalar `libm`            | Same IEEE-754 reassociation caveat across SIMD widths                                            | Same + thread-scheduling non-determinism in parallel GEMM                    |
 
 ## Failure Modes & Practical Decision Rules
 

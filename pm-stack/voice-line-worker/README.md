@@ -43,13 +43,13 @@ models in exactly two places).
 
 ## HTTP routes (`src/index.ts`)
 
-| Route | Behaviour |
-| --- | --- |
-| `GET /` | Serves the push-to-talk HTML page. |
-| `GET /ws?session=<id>` | Upgrades to a WebSocket forwarded to the `VoiceSession` Durable Object (`VOICE_SESSIONS`, keyed by `session` or a generated UUID). |
-| `GET /health` | Returns `{ ok: true, latestQueueSnapshotAt }` from the configured ledger (`null` if no snapshot or unreadable). |
-| `GET /version` | Unauthenticated `{ ok, service, version }` deployed commit stamp (`#15793`; non-GET returns `405`). |
-| `POST /ingest-status` | Bearer `STATUS_INGEST_TOKEN` required (`401` when missing or mismatched); validates body (`400` on malformed JSON or invalid counts, `#11014`) and stores the latest `status_snapshots` row. |
+| Route                  | Behaviour                                                                                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                | Serves the push-to-talk HTML page.                                                                                                                                                           |
+| `GET /ws?session=<id>` | Upgrades to a WebSocket forwarded to the `VoiceSession` Durable Object (`VOICE_SESSIONS`, keyed by `session` or a generated UUID).                                                           |
+| `GET /health`          | Returns `{ ok: true, latestQueueSnapshotAt }` from the configured ledger (`null` if no snapshot or unreadable).                                                                              |
+| `GET /version`         | Unauthenticated `{ ok, service, version }` deployed commit stamp (`#15793`; non-GET returns `405`).                                                                                          |
+| `POST /ingest-status`  | Bearer `STATUS_INGEST_TOKEN` required (`401` when missing or mismatched); validates body (`400` on malformed JSON or invalid counts, `#11014`) and stores the latest `status_snapshots` row. |
 
 ## Run / deploy
 

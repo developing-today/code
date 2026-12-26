@@ -14,7 +14,7 @@ related_items:
 
 ## Executive Summary
 
-Performance work in Rust routinely fails in two predictable ways: optimizing a cold 1% slice (violating Amdahl's proportionality law) or trusting CLI flags without verifying the emitted binary (`readelf`). Building on our [2026 performance-engineering verification discipline](./rust-performance-engineering-linker-pgo-readelf-btrfs-2026.md) and *The Rust Performance Book*, this playbook standardizes a repeatable Linux/Nix/Cargo workflow for **`developing-today/code`**:
+Performance work in Rust routinely fails in two predictable ways: optimizing a cold 1% slice (violating Amdahl's proportionality law) or trusting CLI flags without verifying the emitted binary (`readelf`). Building on our [2026 performance-engineering verification discipline](./rust-performance-engineering-linker-pgo-readelf-btrfs-2026.md) and _The Rust Performance Book_, this playbook standardizes a repeatable Linux/Nix/Cargo workflow for **`developing-today/code`**:
 
 1. **Standard `[profile.profiling]`**: Inherit from `release` with `debug = "line-tables-only"` and `strip = false`, paired with `RUSTFLAGS="-C force-frame-pointers=yes"` for low-overhead, accurate stack unwinding without bloating binaries with full DWARF variable info.
 2. **Sampling First (`samply` & `perf`)**: Use **`samply record`** for interactive Firefox Profiler flamegraphs and source-line attribution (no root needed on macOS or Linux with `perf_event_paranoid <= 1`), and **`perf record -g --call-graph fp`** for headless CI/Fleet servers and hardware PMU counters (L1/LLC cache misses, branch mispredicts, IPC).
@@ -46,13 +46,13 @@ Drawing directly from `arXiv:2608.23228` (Aug 2026) and Efrain Garay's Sep–Oct
 
 ## Tooling & Optimization Pipeline Matrix
 
-| Stage / Tool | Mechanism | Primary Use Case | Key Trade-Offs & Pitfalls |
-| :--- | :--- | :--- | :--- |
-| `samply record` | Sampling profiler emitting Firefox Profiler UI | Local interactive flamegraphs, async/inlined call trees, source-line hot spots | Requires `kernel.perf_event_paranoid <= 1` on Linux; sampling skews very short (<10 ms) runs |
-| `perf stat` / `perf record` | Linux kernel PMU counters + call-graph sampling (`fp` or `lbr`) | Headless `Fleet` servers, IPC, branch mispredictions, LLC cache-miss attribution | Requires `CAP_PERFMON` or adjusted `perf_event_paranoid`; `dwarf` unwind bloats `perf.data` |
-| `cargo-pgo` (`PGO`) | Instruments binary (`-C profile-generate`), merges `.profdata` via `llvm-tools-preview`, recompiles (`-C profile-use`) | Inlining, branch layout, and hot/cold splitting on `id` codecs, `super`, and `roc` | Requires representative training workload; stale or unrepresentative profiles can regress cold paths |
-| `cargo-pgo` + `LLVM BOLT` | Post-link binary optimizer reordering basic blocks/functions from LBR/`perf` profiles (`--emit-relocs`) | Large instruction-cache-bound binaries (`rustc`, `super`, complex engines) | Linux x86_64/ARM64 ELF only; requires `--emit-relocs` linker flag and `llvm-bolt` in Nix devShell |
-| `-C target-cpu=native` | Enables host ISA extensions (AVX2/AVX-512/NEON) | Dedicated `Fleet`/homelab binaries built for known node CPUs | Breaks portability across heterogeneous CPUs; never ship in generic release artifacts |
+| Stage / Tool                | Mechanism                                                                                                              | Primary Use Case                                                                   | Key Trade-Offs & Pitfalls                                                                            |
+| :-------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| `samply record`             | Sampling profiler emitting Firefox Profiler UI                                                                         | Local interactive flamegraphs, async/inlined call trees, source-line hot spots     | Requires `kernel.perf_event_paranoid <= 1` on Linux; sampling skews very short (<10 ms) runs         |
+| `perf stat` / `perf record` | Linux kernel PMU counters + call-graph sampling (`fp` or `lbr`)                                                        | Headless `Fleet` servers, IPC, branch mispredictions, LLC cache-miss attribution   | Requires `CAP_PERFMON` or adjusted `perf_event_paranoid`; `dwarf` unwind bloats `perf.data`          |
+| `cargo-pgo` (`PGO`)         | Instruments binary (`-C profile-generate`), merges `.profdata` via `llvm-tools-preview`, recompiles (`-C profile-use`) | Inlining, branch layout, and hot/cold splitting on `id` codecs, `super`, and `roc` | Requires representative training workload; stale or unrepresentative profiles can regress cold paths |
+| `cargo-pgo` + `LLVM BOLT`   | Post-link binary optimizer reordering basic blocks/functions from LBR/`perf` profiles (`--emit-relocs`)                | Large instruction-cache-bound binaries (`rustc`, `super`, complex engines)         | Linux x86_64/ARM64 ELF only; requires `--emit-relocs` linker flag and `llvm-bolt` in Nix devShell    |
+| `-C target-cpu=native`      | Enables host ISA extensions (AVX2/AVX-512/NEON)                                                                        | Dedicated `Fleet`/homelab binaries built for known node CPUs                       | Breaks portability across heterogeneous CPUs; never ship in generic release artifacts                |
 
 ## Repeatable `cargo-pgo` + `BOLT` Workflow
 
@@ -76,7 +76,7 @@ Drawing directly from `arXiv:2608.23228` (Aug 2026) and Efrain Garay's Sep–Oct
 ## Verified Facts vs Vendor Claims vs Speculation
 
 - **Verified Facts**:
-  - *The Rust Performance Book* recommends `debug = "line-tables-only"` for profiling builds, `-C target-cpu=native` when portability is not needed, `samply` for interactive sampling, and `cargo-pgo` (requiring `llvm-tools-preview`) to orchestrate PGO and BOLT.
+  - _The Rust Performance Book_ recommends `debug = "line-tables-only"` for profiling builds, `-C target-cpu=native` when portability is not needed, `samply` for interactive sampling, and `cargo-pgo` (requiring `llvm-tools-preview`) to orchestrate PGO and BOLT.
   - `arXiv:2608.23228` (Aug 24, 2026) verified Amdahl's proportionality law on Firefox debug linking (`mold` `1.46 s → 0.89 s` / `-39%` vs `lld` `7.04 s → 6.77 s` / `-3.8%` from the same `3.5x` output-copy speedup).
   - Efrain Garay's Sep–Oct 2026 benchmarks verified that `-C linker=clang` without `--ld-path` silently invokes GNU `ld` (detectable via `readelf`) and that switching filesystems (`btrfs`) flipped the `Wild` vs `mold` winner.
 - **Vendor / Community Claims**:

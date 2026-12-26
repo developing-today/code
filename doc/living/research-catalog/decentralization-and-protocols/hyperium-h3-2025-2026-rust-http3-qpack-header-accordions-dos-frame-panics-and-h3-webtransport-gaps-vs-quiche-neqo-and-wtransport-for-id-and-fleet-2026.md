@@ -20,14 +20,14 @@ Late-2026 security disclosures and open issue audits expose three concrete produ
 
 ## Release Timeline & Ecosystem Footprint
 
-| Metric / Milestone | Verified Value | Source |
-| :--- | :--- | :--- |
-| Latest release | `0.0.9` (2026-12-10) | [lib.rs/crates/h3](https://lib.rs/crates/h3) |
-| Prior 2024–2025 releases | `0.0.8` (2025-05-06), `0.0.7` (2025-03-15), `0.0.6` (2024-07-01), initial `0.0.0` (2019-03-06) | [lib.rs/crates/h3](https://lib.rs/crates/h3) |
-| License | MIT | [crates.io/crates/h3/0.0.8](https://crates.io/crates/h3/0.0.8) |
-| Crate size & codebase | ~16K SLoC, 720 KB crate | [lib.rs/crates/h3](https://lib.rs/crates/h3) |
-| Ecosystem adoption | `1,020,350` downloads/month; `421` dependent crates (`240` direct); `#6` in HTTP client | [lib.rs/crates/h3](https://lib.rs/crates/h3) |
-| Core dependencies | `bytes`, `fastrand`, `futures-util`, `http`, `pin-project-lite`, `tokio` (`sync` feature only), optional `tracing` | [lib.rs/crates/h3](https://lib.rs/crates/h3) |
+| Metric / Milestone       | Verified Value                                                                                                     | Source                                                         |
+| :----------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| Latest release           | `0.0.9` (2026-12-10)                                                                                               | [lib.rs/crates/h3](https://lib.rs/crates/h3)                   |
+| Prior 2024–2025 releases | `0.0.8` (2025-05-06), `0.0.7` (2025-03-15), `0.0.6` (2024-07-01), initial `0.0.0` (2019-03-06)                     | [lib.rs/crates/h3](https://lib.rs/crates/h3)                   |
+| License                  | MIT                                                                                                                | [crates.io/crates/h3/0.0.8](https://crates.io/crates/h3/0.0.8) |
+| Crate size & codebase    | ~16K SLoC, 720 KB crate                                                                                            | [lib.rs/crates/h3](https://lib.rs/crates/h3)                   |
+| Ecosystem adoption       | `1,020,350` downloads/month; `421` dependent crates (`240` direct); `#6` in HTTP client                            | [lib.rs/crates/h3](https://lib.rs/crates/h3)                   |
+| Core dependencies        | `bytes`, `fastrand`, `futures-util`, `http`, `pin-project-lite`, `tokio` (`sync` feature only), optional `tracing` | [lib.rs/crates/h3](https://lib.rs/crates/h3)                   |
 
 ## Architecture & Transport-Trait Abstraction
 
@@ -51,15 +51,15 @@ A mitigation PR (`fix: mitigate QPACK header amplification attacks ("Header Acco
 
 Audit of open `hyperium/h3` issues surfaces multiple frame-parsing and stream-lifecycle defects that affect adversarial robustness and graceful cancellation ([hyperium/h3 issues](https://github.com/hyperium/h3/issues)):
 
-| Issue | Defect | Operational Impact |
-| :--- | :--- | :--- |
-| `#386` | Truncated `DATA` frame leaves `remaining_data > 0` and triggers an assertion panic in `poll_next` | Remote peer can crash an `h3` task/worker unless panic isolation (`catch_unwind` / task abort) or a patched build is enforced |
-| `#372` | Zero-length `DATA` frames cause `recv_data()` to signal premature EOF | Interop failure against compliant HTTP/3 peers/proxies that emit empty `DATA` frames |
-| `#376` | Unidirectional stream is not accepted until additional payload bytes arrive after the stream header | Stall/deadlock risk for control or custom uni-streams that open eagerly before sending payload |
-| `#338` | `FrameStream::poll_next` / `poll_data` discards buffered bytes when a QUIC connection error arrives in the same receive batch | Silent tail truncation when peers close connections immediately after sending a final response |
-| `#361` | `h3-quinn` defers `STOP_SENDING` during an outstanding read until the read completes, sending error code `0` | Delayed backpressure/cancellation and incorrect HTTP/3 error signaling |
-| `#352` / `#350` | No independently pollable request-reset or peer `STOP_SENDING` notification | Streaming handlers cannot detect peer cancellation without actively attempting to write |
-| `#262` | Underlying QUIC streams are not reset when `RequestStream` is dropped | Resource and flow-control credit leaks on early handler returns or timeouts |
+| Issue           | Defect                                                                                                                        | Operational Impact                                                                                                            |
+| :-------------- | :---------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| `#386`          | Truncated `DATA` frame leaves `remaining_data > 0` and triggers an assertion panic in `poll_next`                             | Remote peer can crash an `h3` task/worker unless panic isolation (`catch_unwind` / task abort) or a patched build is enforced |
+| `#372`          | Zero-length `DATA` frames cause `recv_data()` to signal premature EOF                                                         | Interop failure against compliant HTTP/3 peers/proxies that emit empty `DATA` frames                                          |
+| `#376`          | Unidirectional stream is not accepted until additional payload bytes arrive after the stream header                           | Stall/deadlock risk for control or custom uni-streams that open eagerly before sending payload                                |
+| `#338`          | `FrameStream::poll_next` / `poll_data` discards buffered bytes when a QUIC connection error arrives in the same receive batch | Silent tail truncation when peers close connections immediately after sending a final response                                |
+| `#361`          | `h3-quinn` defers `STOP_SENDING` during an outstanding read until the read completes, sending error code `0`                  | Delayed backpressure/cancellation and incorrect HTTP/3 error signaling                                                        |
+| `#352` / `#350` | No independently pollable request-reset or peer `STOP_SENDING` notification                                                   | Streaming handlers cannot detect peer cancellation without actively attempting to write                                       |
+| `#262`          | Underlying QUIC streams are not reset when `RequestStream` is dropped                                                         | Resource and flow-control credit leaks on early handler returns or timeouts                                                   |
 
 ### 3. `h3-webtransport` Spec & Security Gaps
 
@@ -72,13 +72,13 @@ For WebTransport workloads, `h3-webtransport` lags dedicated WebTransport crates
 
 ## Comparative Matrix: Rust HTTP/3 & WebTransport Stacks
 
-| Stack | Language / Crypto | Transport Coupling | HTTP/3 & QPACK Maturity | WebTransport Readiness | Best Fit in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`hyperium/h3` (`0.0.9`)** | Pure Rust (crypto via QUIC backend) | Trait-generic (`h3-quinn`, `s2n-quic-h3`, `h3-msquic-async`) | Experimental; `#379` QPACK DoS + `#386` panic + `#372`/`#338` frame bugs | Weak (`h3-webtransport` `#388`, `#355`, `#354`, `#347`) | Internal/trusted-mesh HTTP/3 experiments or behind an edge proxy once `#379`/`#386` are verified fixed |
-| **Cloudflare [`quiche`](./cloudflare-quiche-026-to-0302-boring5-pq-zero-copy-datagrams-and-ffi-hardening-2026.md)** | Rust + BoringSSL (`boring5` PQ) | Integrated sans-IO QUIC + HTTP/3 | Production edge-hardened (Cloudflare fleet) | HTTP/3 datagrams + MASQUE | Public internet edge ingress, MASQUE, and post-quantum TLS terminations |
-| **Mozilla [`neqo`](./mozilla-neqo-020-to-037-2025-2026-sans-io-rust-quic-http3-nss-reset-stream-at-and-nesquic-qlog-overhead-vs-noq-quinn-quiche-and-s2n-quic-2026.md)** | Rust + NSS | Integrated sans-IO QUIC + HTTP/3 | Production browser-hardened (Firefox) | Browser-aligned WebTransport & `RESET_STREAM_AT` | Strict RFC compliance benchmarks and client interop testing |
-| **[`wtransport`](./wtransport-06-to-072-2025-2026-rust-webtransport-over-http3-quinn-accept-with-headers-and-browser-to-rust-streams-2026.md)** | Pure Rust (`rustls`) | Built on `quinn` | Purpose-built HTTP/3 subset for WebTransport | Production-ready (`accept_with_headers`, browser interop) | Standalone browser-to-Rust WebTransport servers in `id` |
-| **[`moq-dev/web-transport`](./moq-dev-web-transport-workspace-web-transport-iroh-noq-qmux-and-uniffi-vs-wtransport-for-id-2026.md)** | Pure Rust | `iroh` / `noq` / `quinn` / `qmux` | Focused WebTransport framing | Multi-backend + UniFFI bindings | `id` P2P/relay transport unification over `iroh` |
+| Stack                                                                                                                                                                    | Language / Crypto                   | Transport Coupling                                           | HTTP/3 & QPACK Maturity                                                  | WebTransport Readiness                                    | Best Fit in `developing-today/code`                                                                    |
+| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------- | :----------------------------------------------------------- | :----------------------------------------------------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------- |
+| **`hyperium/h3` (`0.0.9`)**                                                                                                                                              | Pure Rust (crypto via QUIC backend) | Trait-generic (`h3-quinn`, `s2n-quic-h3`, `h3-msquic-async`) | Experimental; `#379` QPACK DoS + `#386` panic + `#372`/`#338` frame bugs | Weak (`h3-webtransport` `#388`, `#355`, `#354`, `#347`)   | Internal/trusted-mesh HTTP/3 experiments or behind an edge proxy once `#379`/`#386` are verified fixed |
+| **Cloudflare [`quiche`](./cloudflare-quiche-026-to-0302-boring5-pq-zero-copy-datagrams-and-ffi-hardening-2026.md)**                                                      | Rust + BoringSSL (`boring5` PQ)     | Integrated sans-IO QUIC + HTTP/3                             | Production edge-hardened (Cloudflare fleet)                              | HTTP/3 datagrams + MASQUE                                 | Public internet edge ingress, MASQUE, and post-quantum TLS terminations                                |
+| **Mozilla [`neqo`](./mozilla-neqo-020-to-037-2025-2026-sans-io-rust-quic-http3-nss-reset-stream-at-and-nesquic-qlog-overhead-vs-noq-quinn-quiche-and-s2n-quic-2026.md)** | Rust + NSS                          | Integrated sans-IO QUIC + HTTP/3                             | Production browser-hardened (Firefox)                                    | Browser-aligned WebTransport & `RESET_STREAM_AT`          | Strict RFC compliance benchmarks and client interop testing                                            |
+| **[`wtransport`](./wtransport-06-to-072-2025-2026-rust-webtransport-over-http3-quinn-accept-with-headers-and-browser-to-rust-streams-2026.md)**                          | Pure Rust (`rustls`)                | Built on `quinn`                                             | Purpose-built HTTP/3 subset for WebTransport                             | Production-ready (`accept_with_headers`, browser interop) | Standalone browser-to-Rust WebTransport servers in `id`                                                |
+| **[`moq-dev/web-transport`](./moq-dev-web-transport-workspace-web-transport-iroh-noq-qmux-and-uniffi-vs-wtransport-for-id-2026.md)**                                     | Pure Rust                           | `iroh` / `noq` / `quinn` / `qmux`                            | Focused WebTransport framing                                             | Multi-backend + UniFFI bindings                           | `id` P2P/relay transport unification over `iroh`                                                       |
 
 ## Recommendations for `id` and `fleet`
 

@@ -15,12 +15,12 @@ RFC 9951 specifies four new IPFIX (RFC 7011) Information Elements (IEs) and four
 
 ## 2. Registered Performance Metrics and IPFIX Information Elements (Sections 3, 4, 6)
 
-| Perf Metric ID | Performance Metric Name | IPFIX ElementID | IPFIX Information Element | Abstract Data Type | Semantics |
-| --- | --- | --- | --- | --- | --- |
-| `27` | `OWDelay_HybridType1_IP_RFC9951_Seconds_Mean` | `530` | `pathDelayMeanDeltaMicroseconds` | `unsigned32` | `deltaCounter` |
-| `28` | `OWDelay_HybridType1_IP_RFC9951_Seconds_Min` | `531` | `pathDelayMinDeltaMicroseconds` | `unsigned32` | `deltaCounter` |
-| `29` | `OWDelay_HybridType1_IP_RFC9951_Seconds_Max` | `532` | `pathDelayMaxDeltaMicroseconds` | `unsigned32` | `deltaCounter` |
-| `30` | `OWDelay_HybridType1_IP_RFC9951_Seconds_Sum` | `533` | `pathDelaySumDeltaMicroseconds` | `unsigned64` | `deltaCounter` |
+| Perf Metric ID | Performance Metric Name                       | IPFIX ElementID | IPFIX Information Element        | Abstract Data Type | Semantics      |
+| -------------- | --------------------------------------------- | --------------- | -------------------------------- | ------------------ | -------------- |
+| `27`           | `OWDelay_HybridType1_IP_RFC9951_Seconds_Mean` | `530`           | `pathDelayMeanDeltaMicroseconds` | `unsigned32`       | `deltaCounter` |
+| `28`           | `OWDelay_HybridType1_IP_RFC9951_Seconds_Min`  | `531`           | `pathDelayMinDeltaMicroseconds`  | `unsigned32`       | `deltaCounter` |
+| `29`           | `OWDelay_HybridType1_IP_RFC9951_Seconds_Max`  | `532`           | `pathDelayMaxDeltaMicroseconds`  | `unsigned32`       | `deltaCounter` |
+| `30`           | `OWDelay_HybridType1_IP_RFC9951_Seconds_Sum`  | `533`           | `pathDelaySumDeltaMicroseconds`  | `unsigned64`       | `deltaCounter` |
 
 - **Conditional distribution (Section 4.4):** All four statistics are computed strictly over packets with finite one-way delay (excluding undefined delays per RFC 3393 / RFC 6703), expressed in microseconds (`decimal64` with `fraction-digits = 9` / 1.0 ns resolution in the registry template, lossless conversion to/from 64-bit NTP timestamps per RFC 5905).
 - **Collector-side mean calculation (Section 7.2):** To reduce per-packet Metering Process overhead on exporters, nodes can export `pathDelaySumDeltaMicroseconds(533)` (`unsigned64`, avoiding 32-bit wraparound at >42,949 packets for 100 ms paths) and let the Collector divide by `packetDeltaCount(2)`. Reduced-size encoding (RFC 7011 Section 6.2) MAY be used when 32 bits suffice.

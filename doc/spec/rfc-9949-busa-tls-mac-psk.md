@@ -11,7 +11,7 @@
 
 ## 1. Purpose and Key Schedule Modification
 
-RFC 9949 is an April 1 Independent Submission humor document addressing the single remaining zero-byte input in the TLS 1.3 (RFC 8446) key schedule when no Pre-Shared Key (PSK) is used. Rather than deriving the Early Secret from a zero-byte Input Keying Material (IKM) via HKDF-Extract (RFC 5869), BUSA-TLS replaces the zero-byte IKM with a 32-byte **Mandatory Audio Component (MAC)** derived from the canonical 1990 Luke Records pressing (Track 1) of 2 Live Crew's *"Banned in the U.S.A."*:
+RFC 9949 is an April 1 Independent Submission humor document addressing the single remaining zero-byte input in the TLS 1.3 (RFC 8446) key schedule when no Pre-Shared Key (PSK) is used. Rather than deriving the Early Secret from a zero-byte Input Keying Material (IKM) via HKDF-Extract (RFC 5869), BUSA-TLS replaces the zero-byte IKM with a 32-byte **Mandatory Audio Component (MAC)** derived from the canonical 1990 Luke Records pressing (Track 1) of 2 Live Crew's _"Banned in the U.S.A."_:
 
 ```text
 MAC          = SHA-256(raw_pcm(BUSA_canonical))
@@ -31,11 +31,11 @@ All subsequent TLS 1.3 key derivations (Handshake Secret, Main Secret, and appli
 
 BUSA-TLS defines two self-assigned, intentionally out-of-range TLS `AlertDescription` values (no IANA registration):
 
-- `one_very_important_thought(0x22B)`: Warning alert (referencing Boards of Canada's *"One Very Important Thought"*).
+- `one_very_important_thought(0x22B)`: Warning alert (referencing Boards of Canada's _"One Very Important Thought"_).
 - `banned_alert(0x22C)`: Ceremonial fatal alert for peers attempting BUSA-TLS without `MAC`.
 
 ## 4. Security and Historical Considerations (Sections 8-9)
 
 - **Non-secret constant:** Because the recording is publicly available, `MAC` has zero cryptographic entropy and MUST NOT be treated as secret key material.
 - **Forward secrecy:** Inherits vanilla TLS 1.3 forward secrecy properties for session traffic keys.
-- **Historical context:** Recounts the 1990 *Skyywalker Records, Inc. v. Navarro* district court obscenity ruling and its 1992 reversal by the Eleventh Circuit.
+- **Historical context:** Recounts the 1990 _Skyywalker Records, Inc. v. Navarro_ district court obscenity ruling and its 1992 reversal by the Eleventh Circuit.

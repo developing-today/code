@@ -62,3 +62,11 @@ bash program/build.sh   # -> program/cal-personal.wasm
 bash web/build.sh       # -> web/cal-personal-web.wasm
 bash stdio/build.sh     # -> stdio/cal-personal-stdio
 ```
+
+## Manifest & Host ABI Contracts
+
+- **Manifest (`app.toml`):** `id = "cal-personal"`, `name = "Personal Calendar"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cal-personal"`.
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/cal-personal-web.wasm"`, `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`).
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:** `program/main.roc` binds `App.program` against `../../examples/roc-world/platform.roc`; `web/main.roc` binds `App.program` against `../../examples/roc-web-wasm/platform.roc`; `stdio/main.roc` binds `App.stdio_program` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `core/App.roc` (lines 191–202) encodes pending `RocCap.requests(model.cap)` (`time.now`, `schedule.at`, `schedule.cancel`) into `{"v":1,"subscribe":[],"requests":[...]}` and returns `"{}"` when idle.

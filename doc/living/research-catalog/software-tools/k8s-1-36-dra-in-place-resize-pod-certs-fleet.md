@@ -47,13 +47,13 @@ For `fleet`, the upgrade path is a two-phase sequence: (1) enforce node-runtime 
 
 ## Breaking Changes & Upgrade Pre-Flight Matrix
 
-| Release | Change / Removal | Impact on `fleet` | Mandatory Pre-Flight Verification |
-| :--- | :--- | :--- | :--- |
-| `v1.35` | **`cgroup v1` support removed** (KEP #5573) | `kubelet` refuses to start on any `cgroup v1` node | Verify `stat -fc %T /sys/fs/cgroup` returns `cgroup2fs` across all NixOS/Talos nodes |
-| `v1.35` → `v1.36` | **`containerd v1.x` end-of-support** (`v1.35` is last release) | `v1.36` requires `containerd 2.0+` | Check `kubelet_cri_losing_support` metric == `0` and upgrade all nodes to `containerd 2.0+` before `v1.36` |
-| `v1.36` | **`ipvs` kube-proxy mode deprecated** for `nftables` | Future removal path; stale `ipvs` rules drift | Confirm Cilium eBPF kube-proxy replacement or migrate kube-proxy to `nftables` |
-| `v1.36` | **`gitRepo` volume removed**; `Fine-Grained Kubelet AuthZ` GA (KEP #2862); `SELinuxMount` GA (KEP #1710) | Legacy `gitRepo` pods fail admission; kubelet RBAC tightens | Audit manifests for `gitRepo`, verify monitoring scrapers have fine-grained kubelet RBAC |
-| `v1.36` CSI | **`VolumeGroupSnapshot` CRD version skew** | Stale `v1beta1` CRDs can stall `VolumeSnapshot` `ReadyToUse` | Upgrade external `snapshot-controller >= 8.4.0` and CRDs (`v1beta2`+/GA) before upgrading CSI drivers |
+| Release           | Change / Removal                                                                                         | Impact on `fleet`                                            | Mandatory Pre-Flight Verification                                                                          |
+| :---------------- | :------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| `v1.35`           | **`cgroup v1` support removed** (KEP #5573)                                                              | `kubelet` refuses to start on any `cgroup v1` node           | Verify `stat -fc %T /sys/fs/cgroup` returns `cgroup2fs` across all NixOS/Talos nodes                       |
+| `v1.35` → `v1.36` | **`containerd v1.x` end-of-support** (`v1.35` is last release)                                           | `v1.36` requires `containerd 2.0+`                           | Check `kubelet_cri_losing_support` metric == `0` and upgrade all nodes to `containerd 2.0+` before `v1.36` |
+| `v1.36`           | **`ipvs` kube-proxy mode deprecated** for `nftables`                                                     | Future removal path; stale `ipvs` rules drift                | Confirm Cilium eBPF kube-proxy replacement or migrate kube-proxy to `nftables`                             |
+| `v1.36`           | **`gitRepo` volume removed**; `Fine-Grained Kubelet AuthZ` GA (KEP #2862); `SELinuxMount` GA (KEP #1710) | Legacy `gitRepo` pods fail admission; kubelet RBAC tightens  | Audit manifests for `gitRepo`, verify monitoring scrapers have fine-grained kubelet RBAC                   |
+| `v1.36` CSI       | **`VolumeGroupSnapshot` CRD version skew**                                                               | Stale `v1beta1` CRDs can stall `VolumeSnapshot` `ReadyToUse` | Upgrade external `snapshot-controller >= 8.4.0` and CRDs (`v1beta2`+/GA) before upgrading CSI drivers      |
 
 ## Failure Modes & Operational Pitfalls
 
