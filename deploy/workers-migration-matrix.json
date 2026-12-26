@@ -779,7 +779,7 @@
       "protected_environments": ["dynamic-expr", "pkarr-worker-auto-production"],
       "health_url": "https://pkarr.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "caaff5acd33efa54ee8ebee6ca82e19474284a86",
+      "last_deployed_commit": "e463184af8abf8113eb7a90050f3e7745afbe484",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "PKARR_WORKER_CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-protected-env",
