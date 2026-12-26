@@ -530,7 +530,7 @@ restore = |text|
                         note == 5 or note == 12 or note == 14
                     } else {
                         note != 5 and note != 6 and note != 12
-                        and (note != 0 or version == 1 or (stage == 1 and flips == 0 and attempt == 0 and need == 0 and x == start_x(stage) and y == 3 and level == 0 and hints == 0 and retries == 0))
+                        and (note != 0 or version == 1 or (stage == 1 and flips == 0 and attempt == 0 and need == 0 and x == start_x(stage) and y == 3 and level == 0 and hints == 0 and retries == 0) or (attempt == need and hints == 0 and level == 0 and tide == 0 and retries == 0))
                         and (note != 1 or (stage > 1 and attempt == 0 and need == 0 and x == start_x(stage) and y == 3 and level == 0))
                         and (note != 2 or mirror_at(mirrors, x, y) == "")
                         and (note != 3 or attempt >= 1)
