@@ -49,3 +49,13 @@ bash stdio/build.sh
 - **Program & Web:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/graph-explorer"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & purity:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/graph-explorer-web.wasm"`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 16 inline `expect` tests in `core/App.roc`)
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI contracts documented in
+[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/graph-explorer-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 373–374), requesting no host capabilities and matching the pure manifest declaration.
