@@ -211,7 +211,7 @@ proptest! {
 
         let outcome = search.outcome();
         prop_assert!(outcome.local_not_found);
-        prop_assert_eq!(outcome.failed_at, vec!["p1".to_owned()]);
+        prop_assert_eq!(outcome.failed_at.clone(), vec!["p1".to_owned()]);
         prop_assert_eq!(outcome.not_asked.clone(), vec!["p2".to_owned()]);
         prop_assert!(outcome.pending.is_none());
         prop_assert!(outcome.has_gaps());
