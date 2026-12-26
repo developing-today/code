@@ -19,7 +19,10 @@ fn world_id_strategy() -> impl Strategy<Value = String> {
 }
 
 fn chat_msg_strategy() -> impl Strategy<Value = String> {
-    "[a-zA-Z0-9 _.-]{1,32}"
+    // Production sanitizes chat text and refuses whatever sanitizes to
+    // empty ("chat message must not be empty"), so generated messages
+    // always carry a leading alphanumeric character.
+    "[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,31}"
 }
 
 proptest! {

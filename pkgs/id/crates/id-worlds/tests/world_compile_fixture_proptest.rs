@@ -99,7 +99,8 @@ proptest! {
         mod_suffix in "[A-Z][a-z]{2,8}",
     ) {
         let mod_name = format!("Cap{mod_suffix}");
-        let src = format!("imports [pf.{mod_name}]\nmain = 1\n");
+        // The import checker tokenizes on the singular `import` keyword.
+        let src = format!("import pf.{mod_name}\nmain = 1\n");
         let spec = CompileSpec {
             files: vec![("main.roc".to_owned(), src)],
             seed: 0,
@@ -119,13 +120,6 @@ proptest! {
         input_bytes in prop::collection::vec(any::<u8>(), 0..16),
         participant_id in 1u64..100,
     ) {
-        let header = FixtureHeader {
-            world_id,
-            module_hash: Some("a".repeat(64)),
-            current_sequence: current_seq,
-            complete,
-            records: None,
-        };
         let events = vec![
             FixtureEvent::Chat {
                 sequence: 1,
@@ -145,6 +139,18 @@ proptest! {
                 name: INSTALL_NAME.to_owned(),
             },
         ];
+
+        // `decode` now validates the event window against the header: a
+        // complete history must end exactly at the header sequence, and
+        // no event may sit beyond it. The sequenced events end at 3, so
+        // a complete header sits at 3 and a partial one at or after it.
+        let header = FixtureHeader {
+            world_id,
+            module_hash: Some("a".repeat(64)),
+            current_sequence: if complete { 3 } else { current_seq.max(3) },
+            complete,
+            records: None,
+        };
 
         let encoded = encode(&header, &events);
         let decoded = match decode(&encoded) {

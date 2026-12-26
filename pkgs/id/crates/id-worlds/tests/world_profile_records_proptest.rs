@@ -269,7 +269,8 @@ proptest! {
 
     #[test]
     fn rich_replica_tracker_should_interpolate_step_monotonic_in_elapsed_ms(
-        hz in 10u16..=120,
+        // Production validates the interpolation cadence to 30..=60 Hz.
+        hz in 30u16..=60,
         small_ms in 0.0f64..1.0f64,
         large_ms in 200.0f64..1000.0f64,
     ) {

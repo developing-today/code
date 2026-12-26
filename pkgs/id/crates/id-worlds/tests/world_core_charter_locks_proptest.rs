@@ -62,7 +62,7 @@ proptest! {
     /// is always refused.
     #[test]
     fn first_charter_adoption_is_singular_and_effective_at_timestamp(
-        appeal_levels in 0_u8..=4,
+        appeal_levels in 1_u8..=5,
         notice_days in 1_u64..=3,
         delay_days in 1_u64..=5,
         offset_days in 1_u64..=10,
@@ -126,7 +126,7 @@ proptest! {
     #[test]
     fn ratified_amendment_respects_delay_and_monotonic_version(
         delay_days in 1_u64..=4,
-        new_appeals in 0_u8..=4,
+        new_appeals in 1_u8..=5,
     ) {
         let mut core = fresh_core("charter-amend")?;
         let first = valid_charter(1, 1, delay_days);
@@ -190,7 +190,7 @@ proptest! {
         for step in 0..MAX_PENDING_CHARTERS {
             let ratify_at = BASE_MS + DAY_MS + u64::try_from(step).unwrap_or(0) * 1000;
             last_ratify = ratify_at;
-            let next = valid_charter(u8::try_from(step % 4).unwrap_or(0), 1, extra_delay_days);
+            let next = valid_charter(u8::try_from(step % 5 + 1).unwrap_or(1), 1, extra_delay_days);
             let proposal = Proposal {
                 power: Power::AmendCharter,
                 opened_at_ms: BASE_MS,

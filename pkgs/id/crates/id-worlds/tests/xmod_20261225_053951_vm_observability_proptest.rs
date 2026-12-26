@@ -97,7 +97,9 @@ proptest! {
     #[test]
     fn prop_metric_slug_rejects_empty_oversize_invalid_chars_and_forbidden_tokens(
         extra_len in 1usize..=32usize,
-        bad_ch in prop_oneof![Just('A'), Just('Z'), Just(' '), Just('.'), Just('@'), Just(':')],
+        // '.' is a legal slug separator in the current contract, so it is
+        // not among the rejected characters.
+        bad_ch in prop_oneof![Just('A'), Just('Z'), Just(' '), Just('@'), Just(':')],
         tok_idx in 0usize..FORBIDDEN_SLUG_TOKENS.len(),
         comp_idx in 0usize..FORBIDDEN_COMPOUND_SLUGS.len(),
     ) {

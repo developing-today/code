@@ -231,7 +231,8 @@ proptest! {
     fn world_line_parse_verbs_and_reject_tab_boundaries(
         prefix in "[a-z0-9_]{1,12}",
         seconds in 1u64..3600,
-        hex_payload in "[0-9a-f]{2,16}",
+        // `/input` accepts only even-length hex (whole bytes).
+        hex_payload in prop::collection::vec("[0-9a-f]{2}", 1..=8).prop_map(|parts| parts.concat()),
         target in "[a-z0-9-]{2,12}",
     ) {
         prop_assert_eq!(parse_line("/stats"), Some(WorldLine::Stats));

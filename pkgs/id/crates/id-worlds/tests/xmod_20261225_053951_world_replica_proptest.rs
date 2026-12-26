@@ -122,19 +122,37 @@ proptest! {
         prop_assert_eq!(lag.writer_sequence, writer_seq);
         prop_assert_eq!(lag.lag_entries, writer_entries.saturating_sub(replica_entries));
         prop_assert_eq!(lag.ahead_entries, replica_entries.saturating_sub(writer_entries));
+        // `behind_sequence` is now a checked difference: it is `None`
+        // when the writer's sequence is behind the replica's, where no
+        // meaningful "behind" amount exists.
         prop_assert_eq!(
             lag.behind_sequence,
-            writer_seq.map(|w_seq| w_seq.saturating_sub(replica_seq))
+            writer_seq.and_then(|w_seq| w_seq.checked_sub(replica_seq))
         );
 
-        let expected_state = if replica_entries > writer_entries {
-            ReplicaLagState::AheadOrDiverged
-        } else if replica_entries < writer_entries {
-            ReplicaLagState::Behind
-        } else {
-            match writer_seq {
-                Some(w_seq) if w_seq != replica_seq => ReplicaLagState::SequenceDiverged,
-                _ => ReplicaLagState::CaughtUp,
+        // The current lag state machine cross-checks entries and
+        // sequence: a sequence running against the entry comparison is
+        // divergence, whichever side has more entries.
+        let expected_state = match replica_entries.cmp(&writer_entries) {
+            std::cmp::Ordering::Greater => {
+                if writer_seq.is_some_and(|w_seq| replica_seq < w_seq) {
+                    ReplicaLagState::SequenceDiverged
+                } else {
+                    ReplicaLagState::AheadOrDiverged
+                }
+            }
+            std::cmp::Ordering::Less => {
+                if writer_seq.is_some_and(|w_seq| replica_seq > w_seq) {
+                    ReplicaLagState::SequenceDiverged
+                } else {
+                    ReplicaLagState::Behind
+                }
+            }
+            std::cmp::Ordering::Equal => {
+                match writer_seq {
+                    Some(w_seq) if w_seq != replica_seq => ReplicaLagState::SequenceDiverged,
+                    _ => ReplicaLagState::CaughtUp,
+                }
             }
         };
         prop_assert_eq!(lag.state, expected_state);
