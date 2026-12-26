@@ -95,11 +95,18 @@ export class McpxManagedAuthority {
     const policy = await this.registry.livePolicy(grant);
     return scopes && policy ? { grant, scopes, policy } : null;
   }
-  async discover(raw: unknown, resource: unknown): Promise<Deny | { ok: true; aliases: string[] }> {
+  async discover(raw: unknown, resource: unknown): Promise<Deny | { ok: true; aliases: string[]; tools: { alias: string; tool: string; params: string[] }[] }> {
     try {
       const authorized = await this.resolveToken(raw, resource);
       if (!authorized) return { ok: false, reason: "invalid_token" };
-      return { ok: true, aliases: visibleMcpxAliases(authorized.policy, authorized.scopes) };
+      const aliases = visibleMcpxAliases(authorized.policy, authorized.scopes);
+      const tools = aliases.flatMap(name => {
+        const entry = authorized.policy.aliases.get(name);
+        if (!entry) return [];
+        const params = [...entry.rules].filter(([, rule]) => rule.kind !== "fixed").map(([key]) => key);
+        return [{ alias: name, tool: entry.tool, params }];
+      });
+      return { ok: true, aliases, tools };
     } catch { return { ok: false, reason: "unavailable" }; }
   }
   /** The trusted gateway must validate the canonical provider schema before invoking the result. */

@@ -47,7 +47,7 @@ test("only exact resource credentials issue bounded, optionally narrower grants;
   if (!granted.ok) throw new Error(granted.reason);
   expect(granted).toMatchObject({ expiresIn:80, tokenType:"Bearer", scopes:["launchpad:catalog:read"] });
   expect(JSON.stringify(db.query("SELECT * FROM pm_mcpx_access_token").all())).not.toContain(granted.accessToken);
-  expect(await authority.discover(granted.accessToken, MCPX_RESOURCE)).toEqual({ok:true,aliases:["app_search"]});
+  expect(await authority.discover(granted.accessToken, MCPX_RESOURCE)).toEqual({ok:true,aliases:["app_search"],tools:[{alias:"app_search",tool:"launchpad.catalog.search",params:["query"]}]});
   expect(await authority.authorize(granted.accessToken, MCPX_RESOURCE, "code_pulls", {})).toEqual({ok:false,reason:"not_allowed"});
   expect(await authority.discover(granted.accessToken, "https://other.invalid/mcp")).toEqual({ok:false,reason:"invalid_token"});
 });
