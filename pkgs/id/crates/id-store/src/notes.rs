@@ -1477,7 +1477,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<NoteGrant>(grant_val)
             .expect_err("NoteGrant must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let applied = create(10, b"first");
         let mut applied_val = serde_json::to_value(&applied).expect("serialize AppliedNote");
@@ -1492,6 +1495,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<AppliedNote>(applied_val)
             .expect_err("AppliedNote must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

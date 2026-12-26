@@ -29,26 +29,26 @@ GB Studio's runtime executes game logic on **GBVM**, a stack-based virtual machi
 
 GB Studio surfaces hard PPU/VRAM constraints directly in the editor status bar (`A: 0/20 S: 0/96 T: 0/30` for Actors, Sprite tiles, Triggers) and VRAM debugger ([GB Studio Scene Limits](https://gbstudio.dev/docs/project-editor/scenes/limits)):
 
-| Resource / Constraint | Monochrome & Color + Monochrome | Color Only (GBC Double VRAM) | Hardware / Engine Notes |
-| :-------------------- | :------------------------------ | :--------------------------- | :---------------------- |
-| **Reserved Sprite Tiles** | 64 tiles | 128 tiles | Sprites use `8×16` tiles; shared pool halves when counted as `8×16` pairs |
-| **Reserved Background Tiles** | 128 tiles | 256 tiles | Minimum background `160×144` px; scrolling maps reuse unique `8×8` tiles |
-| **Reserved UI Tiles** | 64 tiles | 128 tiles | Dedicated to dialog frames, fonts, and HUD overlays |
-| **Shared Sprite / BG Pool** | 64 tiles (`32` sprite tiles) | 128 tiles (`64` sprite tiles) | Complex backgrounds (`192` / `384` tiles) reduce sprite budget to `64` / `128` |
-| **Max Sprite Tiles (Min BG)** | 96 tiles (`64 + 32`) | 192 tiles (`128 + 64`) | Achieved when background stays at `<= 128` (DMG) or `<= 256` (GBC) unique tiles |
-| **Actors & Viewport Cap** | 20 per scene / 10 in `20×18` tile view | 20 per scene / 10 in `20×18` tile view | Actors beyond 10 in viewport become invisible; hardware drops sprites past 10/scanline |
-| **Triggers per Scene** | 30 max | 30 max | Hard scene-table limit enforced by the editor |
+| Resource / Constraint         | Monochrome & Color + Monochrome        | Color Only (GBC Double VRAM)           | Hardware / Engine Notes                                                                |
+| :---------------------------- | :------------------------------------- | :------------------------------------- | :------------------------------------------------------------------------------------- |
+| **Reserved Sprite Tiles**     | 64 tiles                               | 128 tiles                              | Sprites use `8×16` tiles; shared pool halves when counted as `8×16` pairs              |
+| **Reserved Background Tiles** | 128 tiles                              | 256 tiles                              | Minimum background `160×144` px; scrolling maps reuse unique `8×8` tiles               |
+| **Reserved UI Tiles**         | 64 tiles                               | 128 tiles                              | Dedicated to dialog frames, fonts, and HUD overlays                                    |
+| **Shared Sprite / BG Pool**   | 64 tiles (`32` sprite tiles)           | 128 tiles (`64` sprite tiles)          | Complex backgrounds (`192` / `384` tiles) reduce sprite budget to `64` / `128`         |
+| **Max Sprite Tiles (Min BG)** | 96 tiles (`64 + 32`)                   | 192 tiles (`128 + 64`)                 | Achieved when background stays at `<= 128` (DMG) or `<= 256` (GBC) unique tiles        |
+| **Actors & Viewport Cap**     | 20 per scene / 10 in `20×18` tile view | 20 per scene / 10 in `20×18` tile view | Actors beyond 10 in viewport become invisible; hardware drops sprites past 10/scanline |
+| **Triggers per Scene**        | 30 max                                 | 30 max                                 | Hard scene-table limit enforced by the editor                                          |
 
 ### 3.3 GBDK-2020 ROM/SRAM Banking & MBC Matrix
 
 An unbanked Game Boy cartridge provides only **32 KB** of ROM (`0x0000`–`0x7FFF`). Larger projects rely on **Memory Bank Controllers (MBCs)** that map fixed **Bank 0** (`0x0000`–`0x3FFF`, 16 KB) alongside switchable 16 KB banks at `0x4000`–`0x7FFF` ([GBDK-2020 ROM/SRAM Banking](http://gbdk.org/docs/api/docs_rombanking_mbcs.html)):
 
-| MBC Type | Hex Code(s) | Max ROM | Max SRAM | `SWITCH_ROM()` Default Cap | Extra Hardware / Notes |
-| :------- | :---------- | :------ | :------- | :------------------------- | :--------------------- |
-| **ROM ONLY** | `0x00` | 32 KB | 0 | N/A | Two contiguous 16 KB banks; no bank switching |
-| **MBC1** | `0x01`–`0x03` | 2 MB | 32 KB (for ROM `<= 512 KB`) | Bank 31 (512 KB) | Excludes banks `{0x20, 0x40, 0x60}`; upper bits need second write |
-| **MBC3** | `0x0F`–`0x13` | 2 MB | 32 KB (64 KB on MBC30) | Bank 127 | Optional battery-backed Real-Time Clock (RTC) |
-| **MBC5** *(Recommended)* | `0x19`–`0x1E` | 8 MB | 128 KB | Bank 255 (4 MB) | Use `SWITCH_ROM_MBC5_8M()` for 4–8 MB; optional Rumble (`0x1C`–`0x1E`) |
+| MBC Type                 | Hex Code(s)   | Max ROM | Max SRAM                    | `SWITCH_ROM()` Default Cap | Extra Hardware / Notes                                                 |
+| :----------------------- | :------------ | :------ | :-------------------------- | :------------------------- | :--------------------------------------------------------------------- |
+| **ROM ONLY**             | `0x00`        | 32 KB   | 0                           | N/A                        | Two contiguous 16 KB banks; no bank switching                          |
+| **MBC1**                 | `0x01`–`0x03` | 2 MB    | 32 KB (for ROM `<= 512 KB`) | Bank 31 (512 KB)           | Excludes banks `{0x20, 0x40, 0x60}`; upper bits need second write      |
+| **MBC3**                 | `0x0F`–`0x13` | 2 MB    | 32 KB (64 KB on MBC30)      | Bank 127                   | Optional battery-backed Real-Time Clock (RTC)                          |
+| **MBC5** _(Recommended)_ | `0x19`–`0x1E` | 8 MB    | 128 KB                      | Bank 255 (4 MB)            | Use `SWITCH_ROM_MBC5_8M()` for 4–8 MB; optional Rumble (`0x1C`–`0x1E`) |
 
 Functions marked `BANKED` use SDCC banked (far) calls that automatically save, switch, and restore the active ROM bank, whereas `NONBANKED` functions reside in fixed Bank 0. Because fixed Bank 0 is strictly capped at **16 KB**, any Bank 0 overflow spills into Bank 1 and corrupts execution as soon as a bank switch occurs ([GBDK-2020 ROM/SRAM Banking](http://gbdk.org/docs/api/docs_rombanking_mbcs.html)).
 
@@ -58,12 +58,12 @@ GB Studio and GBDK-2020 commonly pair with **hUGEDriver** (paired with `hUGETrac
 
 ## 4. Trade-Offs, Failure Modes & Performance Characteristics
 
-| Dimension | GB Studio (GBVM) | Raw GBDK-2020 (C / SDCC) | RGBDS (SM83 Assembly) |
-| :-------- | :--------------- | :----------------------- | :-------------------- |
-| **Authoring Velocity** | Highest; visual scenes + instant web/ROM export | High; standard C with hardware headers | Lowest; manual register & cycle management |
-| **Runtime Overhead** | GBVM interpreter dispatch + `BANKED` trampolines | SDCC C ABI + stack-frame overhead on SM83 | Zero runtime overhead; cycle-exact raster tricks |
-| **Failure Modes** | Actor invisibility (>10 in `20×18` view), shared VRAM exhaustion, script-VM frame drops | Bank 0 `> 16 KB` overflow into Bank 1, `SWITCH_ROM()` >255 wrap without `_8M` macro, glibc build-host coupling | Manual bank-switch bugs, pointer/stack corruption, slow refactor cycles |
-| **Cross-Platform / Wasm / Android** | Exports `.gb`/`.gbc` ROM + HTML5/Wasm web player from one `.gbsproj` | Compiles `.gb`/`.gbc` ROM runnable in any Wasm/Android GB emulator (`SameBoy`, `mGBA`, `Binjgb`) | Same ROM portability; zero engine dependency |
+| Dimension                           | GB Studio (GBVM)                                                                        | Raw GBDK-2020 (C / SDCC)                                                                                       | RGBDS (SM83 Assembly)                                                   |
+| :---------------------------------- | :-------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Authoring Velocity**              | Highest; visual scenes + instant web/ROM export                                         | High; standard C with hardware headers                                                                         | Lowest; manual register & cycle management                              |
+| **Runtime Overhead**                | GBVM interpreter dispatch + `BANKED` trampolines                                        | SDCC C ABI + stack-frame overhead on SM83                                                                      | Zero runtime overhead; cycle-exact raster tricks                        |
+| **Failure Modes**                   | Actor invisibility (>10 in `20×18` view), shared VRAM exhaustion, script-VM frame drops | Bank 0 `> 16 KB` overflow into Bank 1, `SWITCH_ROM()` >255 wrap without `_8M` macro, glibc build-host coupling | Manual bank-switch bugs, pointer/stack corruption, slow refactor cycles |
+| **Cross-Platform / Wasm / Android** | Exports `.gb`/`.gbc` ROM + HTML5/Wasm web player from one `.gbsproj`                    | Compiles `.gb`/`.gbc` ROM runnable in any Wasm/Android GB emulator (`SameBoy`, `mGBA`, `Binjgb`)               | Same ROM portability; zero engine dependency                            |
 
 ## 5. Epistemic Verification Notes
 

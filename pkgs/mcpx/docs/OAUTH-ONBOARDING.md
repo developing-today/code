@@ -47,14 +47,7 @@ Both discovery documents are public and served by `pkgs/mcpx/worker/src/oauth.ts
   "resource": "https://mcpx.security.cab/mcp",
   "authorization_servers": ["https://mcpx.security.cab"],
   "bearer_methods_supported": ["header"],
-  "scopes_supported": [
-    "mcpx",
-    "fleet:read",
-    "fleet:queue",
-    "fleet:test",
-    "fleet:pr:write",
-    "fleet:pr:merge"
-  ]
+  "scopes_supported": ["mcpx", "fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"]
 }
 ```
 
@@ -80,14 +73,7 @@ www-authenticate: Bearer resource_metadata="https://mcpx.security.cab/.well-know
   "grant_types_supported": ["authorization_code", "refresh_token"],
   "code_challenge_methods_supported": ["S256"],
   "token_endpoint_auth_methods_supported": ["none"],
-  "scopes_supported": [
-    "mcpx",
-    "fleet:read",
-    "fleet:queue",
-    "fleet:test",
-    "fleet:pr:write",
-    "fleet:pr:merge"
-  ],
+  "scopes_supported": ["mcpx", "fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"],
   "resource": "https://mcpx.security.cab/mcp",
   "service_documentation": "https://github.com/developing-today/code/issues/32235"
 }
@@ -121,22 +107,22 @@ ChatGPT, Claude, and other RFC 9728-aware remote MCP clients discover the author
 
 Supported query parameters:
 
-| Parameter | Required | Validation / Notes |
-| --- | --- | --- |
-| `client_id` | Yes | Must match a registered client from `/register`. |
-| `redirect_uri` | Yes | Must exactly match a registered URI for `client_id`. |
-| `response_type` | Yes | Must be `code`. |
-| `code_challenge` | Yes | PKCE S256 challenge. |
-| `code_challenge_method` | Yes | Must be `S256`. |
-| `resource` | No | RFC 8707 audience; defaults to `https://mcpx.security.cab/mcp`. |
-| `scope` | No | Space-separated subset of `scopes_supported`; defaults to `mcpx`. |
-| `seat` | No | Seat label shown on consent and recorded in `TokenRecord` (defaults to `client_name` or `"oauth-client"`). |
-| `agent_id` | No | Optional existing ID matching `^agt_[A-Za-z0-9_-]{6,64}$`; otherwise generated on approval. |
-| `repos` | No | Exact comma/list `owner/repo` entries; wildcards rejected. |
-| `installations` | No | GitHub App installation IDs (`^[A-Za-z0-9._-]{1,64}$`). |
-| `capabilities` | No | Exact tool or scoped prefix entries (e.g., `fleet.enrollment.status`, `fleet.repo.*`, `ns:<name>`); bare `*` and `ns:*` are rejected. Legacy `scope=mcpx` defaults to `[]` (discovery only). |
-| `ttl_seconds` | No | Positive integer; default `3600s` (1h), hard cap `86400s` (24h). |
-| `state` | No | Opaque CSRF state echoed back on redirect. |
+| Parameter               | Required | Validation / Notes                                                                                                                                                                           |
+| ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client_id`             | Yes      | Must match a registered client from `/register`.                                                                                                                                             |
+| `redirect_uri`          | Yes      | Must exactly match a registered URI for `client_id`.                                                                                                                                         |
+| `response_type`         | Yes      | Must be `code`.                                                                                                                                                                              |
+| `code_challenge`        | Yes      | PKCE S256 challenge.                                                                                                                                                                         |
+| `code_challenge_method` | Yes      | Must be `S256`.                                                                                                                                                                              |
+| `resource`              | No       | RFC 8707 audience; defaults to `https://mcpx.security.cab/mcp`.                                                                                                                              |
+| `scope`                 | No       | Space-separated subset of `scopes_supported`; defaults to `mcpx`.                                                                                                                            |
+| `seat`                  | No       | Seat label shown on consent and recorded in `TokenRecord` (defaults to `client_name` or `"oauth-client"`).                                                                                   |
+| `agent_id`              | No       | Optional existing ID matching `^agt_[A-Za-z0-9_-]{6,64}$`; otherwise generated on approval.                                                                                                  |
+| `repos`                 | No       | Exact comma/list `owner/repo` entries; wildcards rejected.                                                                                                                                   |
+| `installations`         | No       | GitHub App installation IDs (`^[A-Za-z0-9._-]{1,64}$`).                                                                                                                                      |
+| `capabilities`          | No       | Exact tool or scoped prefix entries (e.g., `fleet.enrollment.status`, `fleet.repo.*`, `ns:<name>`); bare `*` and `ns:*` are rejected. Legacy `scope=mcpx` defaults to `[]` (discovery only). |
+| `ttl_seconds`           | No       | Positive integer; default `3600s` (1h), hard cap `86400s` (24h).                                                                                                                             |
+| `state`                 | No       | Opaque CSRF state echoed back on redirect.                                                                                                                                                   |
 
 ### Step 4 — Owner Consent Screen
 
@@ -245,6 +231,7 @@ fleet agent enroll \
 ```
 
 Key flags and safety invariants:
+
 - `--bootstrap-env VAR`: reads the bootstrap token from an environment variable (preferred over `--bootstrap TOKEN` so the token never appears in process `argv`).
 - `--mcp-exchange-url URL`: requires `https://` (or loopback `http://`); rejects query strings, fragments, userinfo, and token substrings.
 - `--token-store-ref REF`: stores only a non-secret reference name in the local profile; raw token prefixes (`mcpx_`, `ghp_`, `eyJ`, `Bearer `, etc.) are refused.
@@ -258,23 +245,23 @@ Key flags and safety invariants:
 
 `mcpx` (`pkgs/mcpx/worker/src/fleet-mcp.ts`) and `fleet-hosted` (`pkgs/fleet/hosted-worker/src/mcp-tools.ts`) enforce identical allowlists over 15 typed tools.
 
-| Tool | Required Scope | Mutating | Requires Exact `repo` | Purpose |
-| --- | --- | --- | --- | --- |
-| `fleet.enrollment.status` | `fleet:read` | No | No | Agent identity, granted scopes/repos, GitHub rate-limit budget, `#32234` replica freshness, and read-only mirror mode. |
-| `fleet.repo.branches.list` | `fleet:read` | No | Yes | Paginated branch list (ETag-cached; read-only mirror fallback on GitHub outage). |
-| `fleet.repo.pulls.list` | `fleet:read` | No | Yes | Paginated PR list (ETag-cached; read-only mirror fallback). |
-| `fleet.repo.pulls.get` | `fleet:read` | No | Yes | Single PR details with head/base/mergeable/draft/labels. |
-| `fleet.repo.pulls.diff` | `fleet:read` | No | Yes | Bounded PR diff summary (capped at `MAX_DIFF_FILES = 100`). |
-| `fleet.repo.issues.list` | `fleet:read` | No | Yes | Paginated issue list. |
-| `fleet.queue.enqueue` | `fleet:queue` | **Yes** | Yes | Durable queue enqueue (checks nested `packet.repo` / `packet.payload.repo` against `caller.repos` to block repo smuggling). |
-| `fleet.queue.readback` | `fleet:queue` | No | No | Read back enqueued queue item receipt. |
-| `fleet.test.dispatch` | `fleet:test` | **Yes** | Yes | Dispatch an allowlisted GitHub Actions workflow on an explicit safe `ref` (commit SHA or protected branch). |
-| `fleet.test.status` | `fleet:test` | No | Yes | Fetch workflow run status/conclusion receipt. |
-| `fleet.test.logs` | `fleet:test` | No | Yes | Bounded (`MAX_LOG_EXCERPT_BYTES = 4096`) secret-redacted job/failed-step log summary. |
-| `fleet.pr.create` | `fleet:pr:write` | **Yes** | Yes | Create a pull request in an allowlisted repository. |
-| `fleet.pr.update` | `fleet:pr:write` | **Yes** | Yes | Update pull request title/body/state in an allowlisted repository. |
-| `fleet.pr.comment` | `fleet:pr:write` | **Yes** | Yes | Post a pull request comment. |
-| `fleet.pr.merge` | `fleet:pr:merge` | **Yes** | Yes | Normal merge requiring `expected_head_sha`, protected-label checks, and post-write readback. |
+| Tool                       | Required Scope   | Mutating | Requires Exact `repo` | Purpose                                                                                                                     |
+| -------------------------- | ---------------- | -------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `fleet.enrollment.status`  | `fleet:read`     | No       | No                    | Agent identity, granted scopes/repos, GitHub rate-limit budget, `#32234` replica freshness, and read-only mirror mode.      |
+| `fleet.repo.branches.list` | `fleet:read`     | No       | Yes                   | Paginated branch list (ETag-cached; read-only mirror fallback on GitHub outage).                                            |
+| `fleet.repo.pulls.list`    | `fleet:read`     | No       | Yes                   | Paginated PR list (ETag-cached; read-only mirror fallback).                                                                 |
+| `fleet.repo.pulls.get`     | `fleet:read`     | No       | Yes                   | Single PR details with head/base/mergeable/draft/labels.                                                                    |
+| `fleet.repo.pulls.diff`    | `fleet:read`     | No       | Yes                   | Bounded PR diff summary (capped at `MAX_DIFF_FILES = 100`).                                                                 |
+| `fleet.repo.issues.list`   | `fleet:read`     | No       | Yes                   | Paginated issue list.                                                                                                       |
+| `fleet.queue.enqueue`      | `fleet:queue`    | **Yes**  | Yes                   | Durable queue enqueue (checks nested `packet.repo` / `packet.payload.repo` against `caller.repos` to block repo smuggling). |
+| `fleet.queue.readback`     | `fleet:queue`    | No       | No                    | Read back enqueued queue item receipt.                                                                                      |
+| `fleet.test.dispatch`      | `fleet:test`     | **Yes**  | Yes                   | Dispatch an allowlisted GitHub Actions workflow on an explicit safe `ref` (commit SHA or protected branch).                 |
+| `fleet.test.status`        | `fleet:test`     | No       | Yes                   | Fetch workflow run status/conclusion receipt.                                                                               |
+| `fleet.test.logs`          | `fleet:test`     | No       | Yes                   | Bounded (`MAX_LOG_EXCERPT_BYTES = 4096`) secret-redacted job/failed-step log summary.                                       |
+| `fleet.pr.create`          | `fleet:pr:write` | **Yes**  | Yes                   | Create a pull request in an allowlisted repository.                                                                         |
+| `fleet.pr.update`          | `fleet:pr:write` | **Yes**  | Yes                   | Update pull request title/body/state in an allowlisted repository.                                                          |
+| `fleet.pr.comment`         | `fleet:pr:write` | **Yes**  | Yes                   | Post a pull request comment.                                                                                                |
+| `fleet.pr.merge`           | `fleet:pr:merge` | **Yes**  | Yes                   | Normal merge requiring `expected_head_sha`, protected-label checks, and post-write readback.                                |
 
 ### 5.1 Allowlisted Test Workflows (`fleet.test.dispatch`)
 
@@ -322,8 +309,8 @@ All revocation and replay markers use `REVOCATION_TTL_S = 30d + 1h` so they outl
 
 - **`POST /revoke` (RFC 7009)**: Accepts `application/x-www-form-urlencoded` or `application/json` with `token` and optional `token_type_hint` (`access_token` | `refresh_token`). Query-string `token` is rejected with `400 invalid_request`. Revokes the token hash (`revoked_at:<hash>` or `revoked_rt:<hash>`), deletes the active key, burns `family_id` (`revoked_family:<family_id>`), and marks `agent:<agent_id>.status = "revoked"`. If given a previously rotated refresh token (`used_rt:<hash>`), it still burns the active family. Always responds `200 { "ok": true }` (`Cache-Control: no-store`) for unknown or already-revoked tokens per RFC 7009 §2.2.
 - **`POST /logout`**:
-  - *Bearer self-revoke*: revokes the caller's access token, entire `family_id`, and `agent_id`. Static `MACHINE_BEARER` tokens cannot be revoked via `/logout` (`400 invalid_request`).
-  - *Owner Access JWT revoke*: send `{ "agent_id": "agt_..." }` with a valid owner Cloudflare Access assertion to burn that agent's family immediately.
+  - _Bearer self-revoke_: revokes the caller's access token, entire `family_id`, and `agent_id`. Static `MACHINE_BEARER` tokens cannot be revoked via `/logout` (`400 invalid_request`).
+  - _Owner Access JWT revoke_: send `{ "agent_id": "agt_..." }` with a valid owner Cloudflare Access assertion to burn that agent's family immediately.
 - **Replay family burn**: Replaying a consumed authorization code (`used_code:<hash>`) or rotated refresh token (`used_rt:<hash>`) immediately burns the entire `family_id` + `agent_id` and returns `400 invalid_grant`.
 
 ---
@@ -358,6 +345,7 @@ Every `fleet.*` tool response uses the IC-3 envelope:
 ### 8.1 Environment / Store-Named Auth Headers
 
 `HttpUpstream::attach_with_auth` and `attach_with_resolver` resolve `Authorization: Bearer <token>` at request time from:
+
 - `AuthSource::EnvVar(name)` — environment variable name only.
 - `AuthSource::SecretStoreRef(ref_name)` — secret-store reference name (via injected resolver).
 
@@ -367,14 +355,14 @@ Raw tokens, JWTs, `Bearer ` prefixes, and secret prefixes (`ghp_`, `ghs_`, `gho_
 
 `classify_probe` / `probe_endpoint` return sanitized, credential-free reports classified into the six `HealthProbeClass` variants:
 
-| Enum Variant | Wire String | Meaning |
-| --- | --- | --- |
-| `HealthProbeClass::Healthy` | `"healthy"` | Endpoint, auth, mirror/rate budget, and runner legs all answer normally. |
-| `HealthProbeClass::MissingConnector` | `"missing_connector"` | Remote MCP connector or `mcpx` endpoint is not installed/configured on this seat. |
-| `HealthProbeClass::PermissionDenied` | `"permission_denied"` | Token expired, revoked, missing scope/capability, wrong repo, or `401`/`403` refusal. |
-| `HealthProbeClass::BrokerOutage` | `"broker_outage"` | `mcpx`, `fleet-hosted`, or queue broker is unreachable or returning `5xx`. |
+| Enum Variant                               | Wire String                    | Meaning                                                                                                              |
+| ------------------------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `HealthProbeClass::Healthy`                | `"healthy"`                    | Endpoint, auth, mirror/rate budget, and runner legs all answer normally.                                             |
+| `HealthProbeClass::MissingConnector`       | `"missing_connector"`          | Remote MCP connector or `mcpx` endpoint is not installed/configured on this seat.                                    |
+| `HealthProbeClass::PermissionDenied`       | `"permission_denied"`          | Token expired, revoked, missing scope/capability, wrong repo, or `401`/`403` refusal.                                |
+| `HealthProbeClass::BrokerOutage`           | `"broker_outage"`              | `mcpx`, `fleet-hosted`, or queue broker is unreachable or returning `5xx`.                                           |
 | `HealthProbeClass::StaleMirrorOrRateLimit` | `"stale_mirror_or_rate_limit"` | GitHub rate limit exhausted (`429`/reset window) or `#32234` replica reports `stale: true` / `read_only_mode: true`. |
-| `HealthProbeClass::RunnerFailure` | `"runner_failure"` | GitHub Actions workflow dispatch or runner leg failed while auth and broker succeeded. |
+| `HealthProbeClass::RunnerFailure`          | `"runner_failure"`             | GitHub Actions workflow dispatch or runner leg failed while auth and broker succeeded.                               |
 
 ---
 
@@ -383,12 +371,14 @@ Raw tokens, JWTs, `Bearer ` prefixes, and secret prefixes (`ghp_`, `ghs_`, `gho_
 Keep implemented-and-tested code strictly distinct from live production rollout:
 
 ### Implemented & Verified on Feature Branches (Hermetic/Unit/Contract/E2E)
+
 - **M4 (`pkgs/mcpx/worker/`, `feat/32235-m4-mcpx-oauth`)**: RFC 8707 resource binding, scoped `TokenRecord`/`AgentRecord`, full consent HTML, server-side `?ns=*` (and duplicate/case-insensitive `?ns=`) block, RFC 7009 `/revoke` & `/logout`, replay family burn, `/oauth/bootstrap/mint` & `/exchange` (75/75 vitest + `tsc --noEmit`).
 - **M5 (`pkgs/fleet/hosted-worker/`, `feat/32235-m5-fleet-hosted-tools`)**: GitHub App read/diff/rate-limit/ETag cache, bounded PR writes + expected-SHA merge + protected-label refusal, allowlisted workflow dispatch & redacted logs, `rehost-client.ts`, `/v1/mcp/tools` + `/v1/mcp/tools/call` + D1 `fleet_mcp_audit` (578 tests: 572 pass, 6 skipped, 0 fail + `tsc --noEmit`).
 - **M6 (`pkgs/mcpx/worker/`, `feat/32235-m6-mcpx-fleet-route`)**: `fleet.*` JSON-RPC routing to `fleet-hosted`, secret scrubbing (values & keys), fail-closed `503` when unconfigured (92/92 vitest + `tsc --noEmit`).
 - **M7 (`pkgs/fleet/crates/`, `feat/32234-32235-m7-fleet-cli`)**: `fleet-agent enroll --bootstrap-env` for non-`Seat::Binary` seats, `mcp::http` `AuthSource` & `HealthProbeClass`, `fleet::rehost_census` (161 distinct unit/proptest tests passing: 122 `fleet-agent`, 29 `mcp::`, 10 `rehost_census`).
 
 ### Pending Live Secrets, Bindings & Pilot Verification
+
 1. **Merge & auto-release Workers** (`fleet-hosted-deploy.yml`, `mcpx-auto-release.yml`, `github-ci-worker-deploy.yml`, `fleet-git-rehost-deploy.yml`) and verify live exact-SHA `GET /version` on all four domains.
 2. **Provision Cloudflare secrets / vars (names only; never commit values)**:
    - On `mcpx` Worker (`pkgs/mcpx/worker`):

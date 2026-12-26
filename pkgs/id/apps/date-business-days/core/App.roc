@@ -633,7 +633,12 @@ digits = |bytes, most| {
             if !acc.ok or b < 48 or b > 57 {
                 { ok: Bool.False, value: 0 }
             } else {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+                digit = (b - 48).to_u64()
+                if acc.value > (18446744073709551615 - digit) / 10 {
+                    { ok: Bool.False, value: 0 }
+                } else {
+                    { ok: Bool.True, value: acc.value * 10 + digit }
+                }
             }
         })
     }
@@ -852,10 +857,11 @@ restore = |text| {
             { model: restored.model, good: acc.good and restored.ok }
         } else if Str.starts_with(part, "challenge-seed ") or Str.starts_with(part, "challenge-debt ") {
             words = Str.split_on(part, " ")
-            value = digits(Str.to_utf8(Commands.arg(words, 1)), 10)
-            capped = if Str.starts_with(part, "challenge-debt ") { value.value <= 50 } else { value.value >= 1 }
+            is_seed = Str.starts_with(part, "challenge-seed ")
+            value = digits(Str.to_utf8(Commands.arg(words, 1)), if is_seed { 20 } else { 10 })
+            capped = if is_seed { value.value >= 1 } else { value.value <= 50 }
             good = List.len(words) == 2 and value.ok and capped
-            next = if Str.starts_with(part, "challenge-debt ") { { ..acc.model, ch_debt: value.value } } else { { ..acc.model, ch_seed: value.value } }
+            next = if is_seed { { ..acc.model, ch_seed: value.value } } else { { ..acc.model, ch_debt: value.value } }
             { model: if good { next } else { acc.model }, good: acc.good and good }
         } else {
             known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
@@ -869,8 +875,8 @@ restore = |text| {
 restore_challenge : Model, Str -> { ok : Bool, model : Model }
 restore_challenge = |model, part| {
     words = Str.split_on(part, " ")
-    numbers_ok = List.all(List.drop_first(words, 1), |word| digits(Str.to_utf8(word), 10).ok)
-    field = |index| digits(Str.to_utf8(Commands.arg(words, index)), 10).value
+    numbers_ok = List.all(List.drop_first(words, 1), |word| digits(Str.to_utf8(word), 20).ok)
+    field = |index| digits(Str.to_utf8(Commands.arg(words, index)), 20).value
     round = field(2)
     tries = field(5)
     status = field(6)
@@ -1073,6 +1079,17 @@ expect update(init(0), 1, "CHALLENGE") == game and update(init(0), 1, "Play") ==
 expect Str.contains(update(game, 1, "Hint").message, "Hint") and update(game, 1, "NEXT").ch_round == 2 and update(low_guess, 1, "Undo").ch_tries == 2
 expect update(game, 1, "HELP").ok and Str.contains(update(game, 1, "HELP").message, "challenge")
 expect !update(game, 1, "RESET").ch_active and snapshot(update(game, 1, "RESET")) == "challenge-seed 20261202; challenge-debt 0"
+# A host-provided seed can be wider than 10 digits; the additive idle
+# snapshot fields must still restore byte-for-byte.
+large_seed : Model
+large_seed = init(1766560007919)
+expect snapshot(restore(snapshot(large_seed))) == snapshot(large_seed)
+large_active_seed : Model
+large_active_seed = update(large_seed, 1, "challenge")
+expect snapshot(restore(snapshot(large_active_seed))) == snapshot(large_active_seed)
+max_seed : Model
+max_seed = init(18446744073709551615)
+expect snapshot(restore(snapshot(max_seed))) == snapshot(max_seed)
 # The calculator is paused mid-round so it cannot act as an oracle for
 # the exact question asked; refusal changes nothing, and it works again
 # once the round is over.

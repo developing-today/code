@@ -8,6 +8,8 @@ const DEFAULT_RRF_K = 60;
 const MAX_PREFIX_EXPANSIONS = 20;
 const MAX_FUZZY_QUERY_TOKENS = 32;
 const MAX_FUZZY_EVALUATED_TOKENS = 16;
+const MAX_FIELD_CHECK_TERMS = 16;
+const MAX_SUBSTRING_WORDS = 64;
 const PREFIX_WEIGHT = 0.7;
 const FUZZY_WEIGHT_D1 = 0.5;
 const FUZZY_WEIGHT_D2 = 0.35;
@@ -536,17 +538,20 @@ function findFuzzyTerms(index, token, maxDist) {
   return matches.slice(0, MAX_PREFIX_EXPANSIONS);
 }
 
-function detectMatchedField(entry, normQuery, words) {
+function detectMatchedField(entry, normQuery, fieldTerms) {
   if (entry.normId === normQuery || entry.normName === normQuery || entry.normAliases.includes(normQuery)) {
     return "id";
   }
-  if (entry.normTitle.includes(normQuery) || words.some((w) => entry.normTitle.includes(w))) {
+  if (
+    (normQuery.length <= entry.normTitle.length && entry.normTitle.includes(normQuery)) ||
+    fieldTerms.some((w) => entry.normTitle.includes(w))
+  ) {
     return "title";
   }
-  if (words.some((w) => entry.tagsText.includes(w))) {
+  if (fieldTerms.some((w) => entry.tagsText.includes(w))) {
     return "tags";
   }
-  if (words.some((w) => entry.descText.includes(w))) {
+  if (fieldTerms.some((w) => entry.descText.includes(w))) {
     return "description";
   }
   return "details";
@@ -563,12 +568,18 @@ export function search(index, query, opts = {}) {
   if (!rawQuery) return [];
 
   const normQuery = normalizeText(rawQuery);
-  const words = normQuery.split(/\s+/).filter(Boolean);
+  const words = [...new Set(normQuery.split(/\s+/).filter(Boolean))];
   const rawTokens = tokenize(rawQuery);
   const uniqueTokens = [...new Set(rawTokens)];
   const lastToken = rawTokens.length ? rawTokens[rawTokens.length - 1] : "";
   const filterFn = typeof opts?.filter === "function" ? opts.filter : null;
   const includeHidden = Boolean(opts?.includeHidden);
+  const fieldTerms =
+    words.length <= MAX_FIELD_CHECK_TERMS
+      ? words
+      : uniqueTokens.length > 0
+        ? uniqueTokens.slice(0, MAX_FIELD_CHECK_TERMS)
+        : words.slice(0, MAX_FIELD_CHECK_TERMS);
 
   const scores = new Map();
   const matchedTokenSets = new Map();
@@ -606,11 +617,10 @@ export function search(index, query, opts = {}) {
   }
 
   // 2. Prefix expansion on the last query token (binary search over sorted terms)
-  let lastTokenHadPrefixHit = false;
+  const prefixHitDocIds = new Set();
   if (lastToken.length >= 2) {
     const prefixTerms = findPrefixTerms(index.sortedTerms, lastToken, MAX_PREFIX_EXPANSIONS);
     if (prefixTerms.length > 0) {
-      lastTokenHadPrefixHit = true;
       const bestPrefixByDoc = new Map();
       for (const term of prefixTerms) {
         const termHits = searchBm25(index.bm25, term);
@@ -622,23 +632,26 @@ export function search(index, query, opts = {}) {
         }
       }
       for (const [id, best] of bestPrefixByDoc) {
+        prefixHitDocIds.add(id);
         addScore(id, best, lastToken);
       }
     }
   }
 
-  // 3. Bounded Damerau-Levenshtein typo tolerance for unmatched tokens (>= 4 chars)
+  // 3. Bounded Damerau-Levenshtein typo tolerance for unmatched tokens (>= 4 chars).
+  // Evaluate non-last tokens first so we can check whether any visible prefix-matched
+  // document from Step 2 reaches full conjunctive token coverage before deciding
+  // whether to skip typo tolerance on lastToken.
   if (uniqueTokens.length <= MAX_FUZZY_QUERY_TOKENS) {
     let fuzzyChecked = 0;
-    for (const token of uniqueTokens) {
-      if (fuzzyChecked >= MAX_FUZZY_EVALUATED_TOKENS) break;
-      if (token.length < 4) continue;
-      if (exactHitTokens.has(token)) continue;
-      if (token === lastToken && lastTokenHadPrefixHit) continue;
+    const evalFuzzyToken = (token) => {
+      if (fuzzyChecked >= MAX_FUZZY_EVALUATED_TOKENS) return;
+      if (token.length < 4) return;
+      if (exactHitTokens.has(token)) return;
       fuzzyChecked += 1;
       const maxDist = token.length >= 8 ? 2 : 1;
       const fuzzyTerms = findFuzzyTerms(index, token, maxDist);
-      if (fuzzyTerms.length === 0) continue;
+      if (fuzzyTerms.length === 0) return;
       const bestFuzzyByDoc = new Map();
       for (const { term, dist } of fuzzyTerms) {
         const weight = dist <= 1 ? FUZZY_WEIGHT_D1 : FUZZY_WEIGHT_D2;
@@ -653,6 +666,28 @@ export function search(index, query, opts = {}) {
       for (const [id, best] of bestFuzzyByDoc) {
         addScore(id, best, token);
       }
+    };
+
+    for (const token of uniqueTokens) {
+      if (token === lastToken) continue;
+      evalFuzzyToken(token);
+    }
+
+    let lastTokenHasQualifiedPrefixHit = false;
+    if (prefixHitDocIds.size > 0) {
+      for (const id of prefixHitDocIds) {
+        const entry = index.byId.get(id);
+        if (!entry) continue;
+        if (filterFn && !filterFn(entry.listing)) continue;
+        if ((matchedTokenSets.get(id)?.size ?? 0) >= uniqueTokens.length) {
+          lastTokenHasQualifiedPrefixHit = true;
+          break;
+        }
+      }
+    }
+
+    if (lastToken && !lastTokenHasQualifiedPrefixHit) {
+      evalFuzzyToken(lastToken);
     }
   }
 
@@ -665,8 +700,9 @@ export function search(index, query, opts = {}) {
     }
   }
 
-  // 5. Exact title/id/alias pinning & substring-AND recall safety net
+  // 5. Exact title/id/alias pinning, multi-term conjunctive precision & substring-AND recall safety net
   const pinTiers = new Map();
+  const checkSubstringWords = words.length > 0 && words.length <= MAX_SUBSTRING_WORDS;
   for (const entry of index.entries) {
     if (!includeHidden && isHiddenListing(entry.listing)) continue;
     const isExactPin =
@@ -682,10 +718,26 @@ export function search(index, query, opts = {}) {
       (entry.normTitle.startsWith(normQuery) || entry.normId.startsWith(normQuery));
 
     const allWordsInTitle =
-      words.length > 0 && words.every((w) => entry.normTitle.includes(w));
+      checkSubstringWords && words.every((w) => entry.normTitle.includes(w));
 
     const substringAllMatch =
-      words.length > 0 && words.every((w) => entry.haystack.includes(w));
+      checkSubstringWords && words.every((w) => entry.haystack.includes(w));
+
+    // Multi-token queries require all unique tokens to match (via exact BM25,
+    // prefix expansion, or bounded fuzzy match) unless the listing qualifies via
+    // exact/prefix pinning or the substring-AND recall safety net. This prevents
+    // single-token OR noise (e.g., "roc platform" returning cartridge machines
+    // or "cartridge-machine" returning unrelated apps mentioning "machine").
+    if (
+      uniqueTokens.length >= 2 &&
+      scores.has(entry.id) &&
+      (matchedTokenSets.get(entry.id)?.size ?? 0) < uniqueTokens.length &&
+      !isExactPin &&
+      !isPrefixPin &&
+      !substringAllMatch
+    ) {
+      scores.delete(entry.id);
+    }
 
     if (isExactPin) {
       pinTiers.set(entry.id, 3);
@@ -716,7 +768,7 @@ export function search(index, query, opts = {}) {
       score,
       listing: entry.listing,
       exactPin: pinTiers.get(id) ?? 0,
-      matchedField: detectMatchedField(entry, normQuery, words),
+      matchedField: detectMatchedField(entry, normQuery, fieldTerms),
     });
   }
 

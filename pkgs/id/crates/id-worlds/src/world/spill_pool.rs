@@ -1350,8 +1350,7 @@ mod tests {
         let member = PoolMember::configured("node-a");
         let mut member_val = serde_json::to_value(&member).expect("serialize PoolMember");
         assert_eq!(
-            serde_json::from_value::<PoolMember>(member_val.clone())
-                .expect("roundtrip PoolMember"),
+            serde_json::from_value::<PoolMember>(member_val.clone()).expect("roundtrip PoolMember"),
             member
         );
         member_val
@@ -1360,7 +1359,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<PoolMember>(member_val)
             .expect_err("PoolMember must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let mut pool = SpillPool::default();
         eligible_member(&mut pool, "node-b", 12, 0);
@@ -1375,6 +1377,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<SpillPool>(pool_val)
             .expect_err("SpillPool must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

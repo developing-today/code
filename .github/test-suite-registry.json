@@ -2369,10 +2369,12 @@
     {
       "id": "github-backup.rehost-worker",
       "paths": [
+        "infra/github-backup/rehost/worker/test/api.test.mjs",
         "infra/github-backup/rehost/worker/test/protocol.test.mjs",
+        "infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs",
         "infra/github-backup/rehost/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
+      "invocation": "node --test infra/github-backup/rehost/worker/test/api.test.mjs infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "tests / Run the github-backup rehost Worker tests (node --test)",
@@ -2380,8 +2382,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [17840],
-      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
+      "related_issues": [17840, 32332],
+      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing. Extended by #32332: api.test.mjs (query API, 11 tests) and rehost-refs-packs.test.mjs (PR-ref isolation / multi-pack selection, 8 tests) added to the same workflow step and to this entry's paths/invocation."
     },
     {
       "id": "d1-gateway.worker",

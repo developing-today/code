@@ -115,9 +115,20 @@ export function rotateArcade(sql,key,before,next) {
   return {rev:next.rev,value}
 }
 
+const normToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
+const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+
 function cabinetGame(item) {
   if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
   if(item.degraded===true||item.playable===false||item.qualityTier==='utility') return null
+  if(
+    NON_GAME_KINDS.has(normToken(item.kind))||
+    NON_GAME_KINDS.has(normToken(item.runtimeKind))||
+    NON_GAME_KINDS.has(normToken(item.programKind))||
+    NON_GAME_KINDS.has(normToken(item.leaderboardSupport?.reason))||
+    NON_GAME_KINDS.has(normToken(item.category))||
+    (item.rocAppPlatform===false&&typeof item.launch==='string'&&item.launch.trim().startsWith('/try/system/'))
+  ) return null
   const gameCategories=new Set(['game','arcade-action','puzzle-logic','tabletop-cards','strategy-roguelikes'])
   const isGameCat=gameCategories.has(item.category)||
     (item.category==='simulations'&&Array.isArray(item.tags)&&item.tags.includes('game'))

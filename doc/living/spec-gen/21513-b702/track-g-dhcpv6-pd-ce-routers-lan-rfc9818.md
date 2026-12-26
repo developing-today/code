@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b702`
 - **Track / Cells**: Track G (`G928-G930`)
-- **Primary Source**: [RFC 9818](https://www.rfc-editor.org/info/rfc9818/) -- *DHCPv6 Prefix Delegation on IPv6 Customer Edge (CE) Routers in LANs* (Informational, July 2025, IETF V6OPS Working Group; T. Winters; DOI `10.17487/RFC9818`)
-- **Updates**: [RFC 7084](https://www.rfc-editor.org/info/rfc7084/) (*Basic Requirements for IPv6 Customer Edge Routers*)
+- **Primary Source**: [RFC 9818](https://www.rfc-editor.org/info/rfc9818/) -- _DHCPv6 Prefix Delegation on IPv6 Customer Edge (CE) Routers in LANs_ (Informational, July 2025, IETF V6OPS Working Group; T. Winters; DOI `10.17487/RFC9818`)
+- **Updates**: [RFC 7084](https://www.rfc-editor.org/info/rfc7084/) (_Basic Requirements for IPv6 Customer Edge Routers_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Scope and Delegation Model
@@ -16,18 +16,18 @@ RFC 9818 selects a **flat prefix delegation** model as the zero-configuration de
 
 RFC 9818 Section 5.1 adds ten requirements to RFC 7084 Section 4.3:
 
-| ID | Requirement Summary | Normative Level / Update |
-| --- | --- | --- |
-| `LPD-1` | Support IPv6 prefix assignment via `IA_PD` (RFC 8415 Section 13.3) on LAN interface(s) | MUST |
-| `LPD-2` | Assign a prefix from the WAN-delegated prefix per RFC 7084 `L-2`; log system management error if insufficient prefixes remain | MUST |
-| `LPD-3` | Keep the prefix assigned to a link unchanged absent local policy or topology change | MUST NOT change |
-| `LPD-4` | Retain remaining unallocated prefixes after LAN link assignments for delegation to other routers via PD | MUST |
-| `LPD-5` | Maintain a dynamic local routing table with active PD leases and next hops; forward packets to delegated prefixes regardless of ingress interface (absent explicit filtering); remove route and return prefix to pool on release or valid-lifetime expiration | MUST |
-| `LPD-6` | Default filtering allows forwarding outer IPv6 packets with source addresses in delegated prefixes plus reciprocal flow packets per RFC 6092; continue dropping unassigned/undelegated traffic | MUST (updates RFC 7084 `WPD-5`) |
-| `LPD-7` | Provision `IA_PD` prefixes with prefix-length `/64` by default (for SLAAC RFC 4862 compatibility); shorter lengths may be configured for hierarchical PD | MUST (default `/64`) |
-| `LPD-8` | When configured to generate a ULA prefix (RFC 7084 `ULA-1`), continue provisioning available GUA prefixes | MUST |
-| `LPD-9` | When provisioning both ULA and GUA via PD, place GUA first in DHCPv6 packets | SHOULD |
-| `LPD-10` | Never delegate LAN prefixes with lifetimes exceeding the remaining lifetimes of the corresponding WAN-learned prefixes | MUST NOT |
+| ID       | Requirement Summary                                                                                                                                                                                                                                           | Normative Level / Update        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `LPD-1`  | Support IPv6 prefix assignment via `IA_PD` (RFC 8415 Section 13.3) on LAN interface(s)                                                                                                                                                                        | MUST                            |
+| `LPD-2`  | Assign a prefix from the WAN-delegated prefix per RFC 7084 `L-2`; log system management error if insufficient prefixes remain                                                                                                                                 | MUST                            |
+| `LPD-3`  | Keep the prefix assigned to a link unchanged absent local policy or topology change                                                                                                                                                                           | MUST NOT change                 |
+| `LPD-4`  | Retain remaining unallocated prefixes after LAN link assignments for delegation to other routers via PD                                                                                                                                                       | MUST                            |
+| `LPD-5`  | Maintain a dynamic local routing table with active PD leases and next hops; forward packets to delegated prefixes regardless of ingress interface (absent explicit filtering); remove route and return prefix to pool on release or valid-lifetime expiration | MUST                            |
+| `LPD-6`  | Default filtering allows forwarding outer IPv6 packets with source addresses in delegated prefixes plus reciprocal flow packets per RFC 6092; continue dropping unassigned/undelegated traffic                                                                | MUST (updates RFC 7084 `WPD-5`) |
+| `LPD-7`  | Provision `IA_PD` prefixes with prefix-length `/64` by default (for SLAAC RFC 4862 compatibility); shorter lengths may be configured for hierarchical PD                                                                                                      | MUST (default `/64`)            |
+| `LPD-8`  | When configured to generate a ULA prefix (RFC 7084 `ULA-1`), continue provisioning available GUA prefixes                                                                                                                                                     | MUST                            |
+| `LPD-9`  | When provisioning both ULA and GUA via PD, place GUA first in DHCPv6 packets                                                                                                                                                                                  | SHOULD                          |
+| `LPD-10` | Never delegate LAN prefixes with lifetimes exceeding the remaining lifetimes of the corresponding WAN-learned prefixes                                                                                                                                        | MUST NOT                        |
 
 ## 3. Security and Operational Notes
 

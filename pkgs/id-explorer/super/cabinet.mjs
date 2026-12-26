@@ -480,10 +480,19 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     errors,error:errors.leaderboard||errors.replays||null}
 }
 
+const normToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
+const NON_APP_REPLAY_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+
 export function isReplayCapable(game){
   if(!game||typeof game!=='object')return false
-  const id=String(game.id||'').trim()
+  const id=typeof game.id==='string'?game.id.trim():''
   if(!id||isPoolExcludedId(id))return false
+  if(
+    NON_APP_REPLAY_KINDS.has(normToken(game.kind))||
+    NON_APP_REPLAY_KINDS.has(normToken(game.runtimeKind))||
+    NON_APP_REPLAY_KINDS.has(normToken(game.programKind))||
+    NON_APP_REPLAY_KINDS.has(normToken(game.leaderboardSupport?.reason))
+  )return false
   if(game.leaderboardSupport?.excluded===true)return false
   return Boolean(
     game.hasReplayOverlay===true||
@@ -495,7 +504,7 @@ export function isReplayCapable(game){
 
 export function replayOverlayURL(game){
   if(!isReplayCapable(game))return null
-  const id=String(game.id||'').trim()
+  const id=typeof game.id==='string'?game.id.trim():''
   return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
 }
 
