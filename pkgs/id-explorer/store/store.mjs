@@ -1222,7 +1222,6 @@ function renderDirectory() {
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
   revealCovers();
   list.scrollTop = 0;
-  if (!directory.open) directory.scrollTop = 0;
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
@@ -1251,7 +1250,10 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
     : (genre !== undefined ? parseGenreParam("?genre=" + encodeURIComponent(genre || "")) : activeGenre);
   populateDirectoryGenres(activeGenre);
   renderDirectory();
-  if (!directory.open) directory.showModal();
+  if (!directory.open) {
+    directory.showModal();
+    directory.scrollTop = 0;
+  }
   if (state) {
     const list = $("#directory-list");
     directory.scrollTop = state.sheetScroll ?? 0;
@@ -1499,23 +1501,23 @@ function renderActiveFilters() {
   const strip = $("#active-filters");
   if (!strip) return;
   strip.replaceChildren();
-  const remove = (label, clear) => {
-    const chip = button(label+" ×", () => {
+  const remove = (kind, label, clear) => {
+    const chip = button(kind+" · "+label+" ×", () => {
       clear();
       browse();
       (strip.querySelector("button") || $("#search")).focus();
     });
-    chip.setAttribute("aria-label", "Remove filter " + label);
+    chip.setAttribute("aria-label", "Remove " + kind.toLowerCase() + " filter " + label);
     strip.append(chip);
   };
-  if (activeGenre) remove(genreDisplayLabel(activeGenre), () => {
+  if (activeGenre) remove("Genre", genreDisplayLabel(activeGenre), () => {
     activeGenre = $("#directory-genre").value = "";
     syncGenreUrl("");
   });
   const mood = MOOD_CHIPS.find(chip=>chip.id===activeMood);
-  if (mood) remove(mood.label, () => { activeMood = ""; });
+  if (mood) remove("Mood", mood.label, () => { activeMood = ""; });
   const platform = $("#platform");
-  if (platform.value) remove(platform.selectedOptions[0].text, () => { platform.value = ""; });
+  if (platform.value) remove("Availability", platform.selectedOptions[0].text, () => { platform.value = ""; });
   strip.hidden = !strip.childElementCount;
 }
 

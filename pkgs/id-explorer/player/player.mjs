@@ -1434,6 +1434,11 @@ function syncDeclaredDeck(view) {
   }
 }
 
+function canRepeatInput() {
+  return !replayActive && !paused && !restoring && !browsing && !document.hidden &&
+    !playControlsHidden(document.body) && document.body.dataset.state === "ready";
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1686,8 +1691,7 @@ function controls(kind) {
     // declared actions stay tap-only. Respects the hold/tap preference.
     cancelDeckHold?.destroy?.();
     cancelDeckHold();
-    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), canRepeatInput,
       { mode: () => holdMode });
   } else {
     $("keys").classList.remove("default-deck");
@@ -1736,7 +1740,7 @@ function controls(kind) {
       container: stickSlot,
       mode: dirSpec.mode,
       labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
-      active: () => !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      active: canRepeatInput,
       initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
       repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
       onStep: sector => {
@@ -1749,8 +1753,7 @@ function controls(kind) {
     });
   }
   if (id==="cave-copter") {
-    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
+    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,canRepeatInput,
       { mode: () => holdMode });
     cancelHold=()=>{ caveThrust?.cancel?.(); virtualStick?.reset(); };
   }
@@ -1960,8 +1963,7 @@ function controls(kind) {
   }
   if (!deck && !arcadeControls && id !== "asteroids" && id !== "cave-copter") {
     if (isHoldCapable(id)) {
-      const holdCancel = installHold($("keys"), id, input, () =>
-        !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      const holdCancel = installHold($("keys"), id, input, canRepeatInput,
         { mode: () => holdMode });
       const wrappedCancel = () => { holdCancel(); virtualStick?.reset(); };
       wrappedCancel.destroy = () => { holdCancel.destroy?.(); virtualStick?.destroy(); };
