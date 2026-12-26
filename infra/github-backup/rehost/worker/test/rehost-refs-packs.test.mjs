@@ -1,0 +1,485 @@
+// Hermetic tests for F13: eligible refs/pull/* serving, fork/visibility
+// isolation, tombstones, safe pack key validation, and generation/multi-pack
+// selection in fleet-git-rehost.
+//
+// Oracle: IC-1 contract (PROJECT.md § IC-1) and git smart-HTTP protocol-v0
+// pkt-line framing + security invariants (no tombstoned or untrusted fork
+// ref advertised/served; no pack key escaping <owner>/<repo>/).
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import worker from "../src/index.js";
+import {
+  buildAdvertisement,
+  classifyRef,
+  computePackBytes,
+  eligibleRefs,
+  isSafeGenerationId,
+  isSafePackKey,
+  knownOids,
+  parsePktLines,
+  pktLine,
+  selectPack,
+} from "../src/protocol.js";
+
+const REPO = "developing-today/code";
+const OID_MAIN = "1".repeat(40);
+const OID_TAG = "2".repeat(40);
+const OID_TAG_PEEL = "3".repeat(40);
+const OID_PR_SAME = "4".repeat(40);
+const OID_PR_FORK = "5".repeat(40);
+const OID_PR_IS_FORK = "6".repeat(40);
+const OID_PR_UNTRUSTED = "7".repeat(40);
+const OID_PR_RESTRICTED = "8".repeat(40);
+const OID_PR_ALLOWLISTED = "9".repeat(40);
+const OID_PR_DENIED = "a".repeat(40);
+const OID_DELETED = "b".repeat(40);
+const OID_TOMBSTONED_ALLOW = "c".repeat(40);
+const OID_UNKNOWN = "f".repeat(40);
+
+function makeR2(entries) {
+  const calls = [];
+  return {
+    calls,
+    async get(key) {
+      calls.push(key);
+      if (!(key in entries)) return null;
+      const val = entries[key];
+      if (val instanceof Uint8Array) {
+        return {
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(val);
+              controller.close();
+            },
+          }),
+        };
+      }
+      if (typeof val === "string") {
+        return {
+          async json() {
+            return JSON.parse(val);
+          },
+        };
+      }
+      return {
+        async json() {
+          return structuredClone(val);
+        },
+      };
+    },
+  };
+}
+
+function makeUploadPackBody(wants, haves = []) {
+  let body = "";
+  wants.forEach((oid, idx) => {
+    body += pktLine(idx === 0 ? `want ${oid} ofs-delta\n` : `want ${oid}\n`);
+  });
+  body += "0000";
+  for (const oid of haves) {
+    body += pktLine(`have ${oid}\n`);
+  }
+  body += pktLine("done\n");
+  return body;
+}
+
+async function gzipText(text) {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function makeSeededRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+const MIXED_DOC = {
+  version: 1,
+  repo: REPO,
+  head_ref: "refs/heads/main",
+  head: OID_MAIN,
+  pack: "packs/base.pack",
+  pack_bytes: 2048,
+  pack_sha256: "e".repeat(64),
+  generated_at: "2026-12-26T03:00:00Z",
+  refs: [
+    { name: "refs/heads/main", oid: OID_MAIN, peeled: null },
+    { name: "refs/tags/v1", oid: OID_TAG, peeled: OID_TAG_PEEL },
+    { name: "refs/pull/10/head", oid: OID_PR_SAME, peeled: null },
+    { name: "refs/pull/11/head", oid: OID_PR_FORK, peeled: null, fork: true },
+    { name: "refs/pull/12/head", oid: OID_PR_IS_FORK, peeled: null, is_fork: true },
+    { name: "refs/pull/13/head", oid: OID_PR_UNTRUSTED, peeled: null, untrusted: true },
+    { name: "refs/pull/14/head", oid: OID_PR_RESTRICTED, peeled: null, visibility: "restricted" },
+    {
+      name: "refs/pull/15/head",
+      oid: OID_PR_ALLOWLISTED,
+      peeled: null,
+      fork: true,
+      untrusted: true,
+      visibility: "restricted",
+      eligible: true,
+    },
+    { name: "refs/pull/16/head", oid: OID_PR_DENIED, peeled: null, eligible: false },
+    { name: "refs/heads/old-deleted", oid: OID_DELETED, peeled: null },
+    {
+      name: "refs/pull/17/head",
+      oid: OID_TOMBSTONED_ALLOW,
+      peeled: null,
+      eligible: true,
+    },
+  ],
+  tombstones: [
+    { ref: "refs/heads/old-deleted", deleted_at: "2026-12-26T02:00:00Z", last_oid: OID_DELETED },
+    {
+      ref: "refs/pull/17/head",
+      deleted_at: "2026-12-26T02:10:00Z",
+      last_oid: OID_TOMBSTONED_ALLOW,
+    },
+  ],
+};
+
+test("fork/visibility isolation and tombstone filtering in info/refs and knownOids", () => {
+  // Oracle: IC-1 fork/visibility guardrail & tombstone contract.
+  const advLines = parsePktLines(buildAdvertisement(MIXED_DOC)).filter((l) => l !== null);
+  const joined = advLines.join("");
+  const known = knownOids(MIXED_DOC);
+
+  for (const oid of [OID_MAIN, OID_TAG, OID_TAG_PEEL, OID_PR_SAME, OID_PR_ALLOWLISTED]) {
+    assert.ok(known.has(oid), `expected eligible oid ${oid}`);
+    assert.ok(joined.includes(oid), `expected advertised oid ${oid}`);
+  }
+  for (const oid of [
+    OID_PR_FORK,
+    OID_PR_IS_FORK,
+    OID_PR_UNTRUSTED,
+    OID_PR_RESTRICTED,
+    OID_PR_DENIED,
+    OID_DELETED,
+    OID_TOMBSTONED_ALLOW,
+  ]) {
+    assert.ok(!known.has(oid), `expected hidden oid ${oid}`);
+    assert.ok(!joined.includes(oid), `expected unadvertised oid ${oid}`);
+  }
+  assert.ok(joined.includes("refs/pull/10/head"));
+  assert.ok(joined.includes("refs/pull/15/head"));
+  assert.ok(!joined.includes("refs/heads/old-deleted"));
+  assert.ok(!joined.includes("refs/pull/17/head"));
+});
+
+test("HTTP info/refs, repo summary, and git-upload-pack enforce isolation and serve eligible PR refs", async () => {
+  // Oracle: smart-HTTP v0 response framing + IC-1 refusal of hidden OIDs.
+  const baseBytes = new TextEncoder().encode("PACK-BASE");
+  const r2 = makeR2({
+    [`${REPO}/refs.json`]: MIXED_DOC,
+    [`${REPO}/packs/base.pack`]: baseBytes,
+  });
+
+  // Repo summary reports only eligible ref count (4: main, v1, pr/10, pr/15).
+  const summaryRes = await worker.fetch(new Request(`https://git.security.cab/${REPO}`), {
+    REHOST: r2,
+  });
+  assert.equal(summaryRes.status, 200);
+  assert.match(await summaryRes.text(), /4 refs,/);
+
+  // info/refs advertises eligible PR refs and hides fork/tombstoned refs.
+  const infoRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/info/refs?service=git-upload-pack`),
+    { REHOST: r2 },
+  );
+  assert.equal(infoRes.status, 200);
+  assert.equal(infoRes.headers.get("content-type"), "application/x-git-upload-pack-advertisement");
+  const infoText = await infoRes.text();
+  assert.ok(infoText.includes("refs/pull/10/head"));
+  assert.ok(infoText.includes("refs/pull/15/head"));
+  assert.ok(!infoText.includes("refs/pull/11/head"));
+  assert.ok(!infoText.includes("refs/heads/old-deleted"));
+
+  // Eligible PR ref can be fetched via gzip-compressed git-upload-pack.
+  const compressed = await gzipText(makeUploadPackBody([OID_PR_SAME]));
+  const fetchRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      headers: { "content-encoding": "gzip" },
+      body: compressed,
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(fetchRes.status, 200);
+  assert.equal(fetchRes.headers.get("content-type"), "application/x-git-upload-pack-result");
+  const fetchBody = await fetchRes.text();
+  assert.equal(fetchBody, `${pktLine("NAK\n")}PACK-BASE`);
+
+  // Ineligible fork PR ref and tombstoned ref are refused with in-band ERR pkt-line.
+  for (const deniedOid of [OID_PR_FORK, OID_DELETED, OID_TOMBSTONED_ALLOW, OID_UNKNOWN]) {
+    const res = await worker.fetch(
+      new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+        method: "POST",
+        body: makeUploadPackBody([deniedOid]),
+      }),
+      { REHOST: r2 },
+    );
+    assert.equal(res.status, 200);
+    const lines = parsePktLines(await res.text());
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].startsWith(`ERR object not in this rehost: ${deniedOid}`));
+  }
+
+  // git-receive-pack stays 403 read-only.
+  const rxInfo = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/info/refs?service=git-receive-pack`),
+    { REHOST: r2 },
+  );
+  assert.equal(rxInfo.status, 403);
+  const rxPost = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-receive-pack`, { method: "POST" }),
+    { REHOST: r2 },
+  );
+  assert.equal(rxPost.status, 403);
+});
+
+test("multi-pack delta selection chooses delta only on matching have+covers_oids and falls back safely", async () => {
+  // Oracle: delta pack safety invariant — never serve a delta unless client
+  // has a declared base OID and every want is covered by covers_oids.
+  const baseBytes = new TextEncoder().encode("PACK-FULL-BASE");
+  const deltaBytes = new TextEncoder().encode("PACK-DELTA-1");
+  const parentOid = "0".repeat(40);
+  const doc = {
+    version: 1,
+    repo: REPO,
+    generation_id: "gen-0002",
+    head_ref: "refs/heads/main",
+    head: OID_MAIN,
+    pack: "packs/legacy.pack",
+    generated_at: "2026-12-26T03:00:00Z",
+    refs: [
+      { name: "refs/heads/main", oid: OID_MAIN, peeled: null },
+      { name: "refs/pull/10/head", oid: OID_PR_SAME, peeled: null },
+    ],
+  };
+  const genManifest = {
+    version: 2,
+    generation_id: "gen-0002",
+    packs: [
+      {
+        key: "generations/gen-0002/delta.pack",
+        bytes: deltaBytes.byteLength,
+        sha256: "d".repeat(64),
+        kind: "delta",
+        base_oids: [parentOid],
+        covers_oids: [OID_MAIN],
+      },
+      {
+        key: "generations/gen-0002/base.pack",
+        bytes: baseBytes.byteLength,
+        sha256: "b".repeat(64),
+        kind: "base",
+      },
+    ],
+  };
+  const r2 = makeR2({
+    [`${REPO}/refs.json`]: doc,
+    [`${REPO}/generations/gen-0002/manifest.json`]: genManifest,
+    [`${REPO}/generations/gen-0002/delta.pack`]: deltaBytes,
+    [`${REPO}/generations/gen-0002/base.pack`]: baseBytes,
+  });
+
+  // Matching have + covered want -> delta pack.
+  const deltaRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN], [parentOid]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(await deltaRes.text(), `${pktLine("NAK\n")}PACK-DELTA-1`);
+
+  // Matching have, uncovered want -> safe fallback to base pack.
+  const uncoveredRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_PR_SAME], [parentOid]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(await uncoveredRes.text(), `${pktLine("NAK\n")}PACK-FULL-BASE`);
+
+  // Non-matching have -> safe fallback to base pack.
+  const missHaveRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN], [OID_UNKNOWN]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(await missHaveRes.text(), `${pktLine("NAK\n")}PACK-FULL-BASE`);
+
+  // Missing delta object in R2 -> clean fallback to base pack.
+  const r2NoDelta = makeR2({
+    [`${REPO}/refs.json`]: doc,
+    [`${REPO}/generations/gen-0002/manifest.json`]: genManifest,
+    [`${REPO}/generations/gen-0002/base.pack`]: baseBytes,
+  });
+  const fallbackRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN], [parentOid]),
+    }),
+    { REHOST: r2NoDelta },
+  );
+  assert.equal(await fallbackRes.text(), `${pktLine("NAK\n")}PACK-FULL-BASE`);
+});
+
+test("selectPack refuses unsafe pack keys and never escapes repo prefix", async () => {
+  // Oracle: R2 key confinement invariant — only safe relative paths under <owner>/<repo>/.
+  const badKeys = [
+    "",
+    "/abs/path.pack",
+    "../other-repo/secret.pack",
+    "packs/../../secret.pack",
+    "packs/a\\b.pack",
+    "packs//double.pack",
+    "packs/a?b.pack",
+    "packs/a#b.pack",
+    "packs/a\0b.pack",
+    "packs/trailing/",
+    "packs/has space.pack",
+  ];
+  for (const key of badKeys) {
+    assert.equal(isSafePackKey(key), false, `expected unsafe key rejected: ${JSON.stringify(key)}`);
+  }
+  assert.equal(isSafePackKey("packs/abc123.pack"), true);
+  assert.equal(isSafePackKey("generations/gen-001/delta_2.pack"), true);
+  assert.equal(isSafeGenerationId("gen-20261226-01"), true);
+  assert.equal(isSafeGenerationId("../escape"), false);
+  assert.equal(isSafeGenerationId("a/b"), false);
+
+  // Delta without covers_oids or base_oids must fall back to base pack.
+  assert.equal(
+    selectPack(
+      {
+        pack: "packs/base.pack",
+        packs: [
+          { key: "packs/delta-no-covers.pack", kind: "delta", base_oids: [OID_MAIN] },
+          { key: "packs/delta-no-base.pack", kind: "delta", covers_oids: [OID_PR_SAME] },
+        ],
+      },
+      { wants: [OID_PR_SAME], haves: [OID_MAIN] },
+    ).key,
+    "packs/base.pack",
+  );
+
+  // Manifest with only traversal pack key fails closed (500) without calling R2.get on escaped key.
+  const r2 = makeR2({
+    [`${REPO}/refs.json`]: {
+      head: OID_MAIN,
+      head_ref: "refs/heads/main",
+      pack: "../../other/secret.pack",
+      refs: [{ name: "refs/heads/main", oid: OID_MAIN }],
+    },
+  });
+  const res = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(res.status, 500);
+  assert.ok(!r2.calls.some((k) => k.includes("secret.pack")));
+});
+
+test("tombstoned head_ref is excluded from knownOids and helpers handle edge cases", () => {
+  // Oracle: IC-1 tombstone invariant & pack byte aggregation.
+  const doc = {
+    head: OID_MAIN,
+    head_ref: "refs/heads/main",
+    refs: [{ name: "refs/heads/main", oid: OID_MAIN }],
+    tombstones: [{ ref: "refs/heads/main", deleted_at: "2026-12-26T01:00:00Z", last_oid: OID_MAIN }],
+  };
+  assert.equal(knownOids(doc).size, 0);
+  assert.equal(eligibleRefs(doc).length, 0);
+  assert.equal(classifyRef("refs/heads/main"), "head");
+  assert.equal(classifyRef("refs/tags/v1"), "tag");
+  assert.equal(classifyRef("refs/pull/42/head"), "pull");
+  assert.equal(classifyRef("refs/notes/commits"), "other");
+  assert.equal(computePackBytes({ pack_bytes: 500 }), 500);
+  assert.equal(computePackBytes({ packs: [{ bytes: 100 }, { bytes: 250 }, { bytes: -5 }] }), 350);
+  assert.equal(computePackBytes({}), 0);
+});
+
+test("property: randomized ref eligibility and tombstone isolation invariants (500 cases)", () => {
+  // Oracle: invariant check over 500 generated manifests — no tombstoned ref
+  // ever survives into eligibleRefs/advertisement/knownOids, and no ref marked
+  // fork/is_fork/untrusted/non-public survives unless eligible === true.
+  const rng = makeSeededRng(0x32234f13);
+  const visChoices = [undefined, "public", "restricted", "private"];
+
+  for (let trial = 0; trial < 500; trial += 1) {
+    const count = 1 + Math.floor(rng() * 15);
+    const refs = [];
+    const tombstones = [];
+    const headOid = `00000000000000000000000000000000${trial.toString(16).padStart(8, "0")}`;
+
+    for (let i = 0; i < count; i += 1) {
+      const kind = i % 3 === 0 ? "pull" : i % 3 === 1 ? "heads" : "tags";
+      const name = `refs/${kind}/item-${i}`;
+      const oid = `${(trial + 1).toString(16).padStart(8, "0")}${i.toString(16).padStart(32, "0")}`;
+      const ref = { name, oid, peeled: null };
+      if (rng() < 0.25) ref.fork = true;
+      if (rng() < 0.2) ref.is_fork = true;
+      if (rng() < 0.2) ref.untrusted = true;
+      const vis = visChoices[Math.floor(rng() * visChoices.length)];
+      if (vis !== undefined) ref.visibility = vis;
+      const eligRoll = rng();
+      if (eligRoll < 0.15) ref.eligible = true;
+      else if (eligRoll < 0.25) ref.eligible = false;
+      refs.push(ref);
+      if (rng() < 0.2) tombstones.push({ ref: name, deleted_at: "2026-12-26T00:00:00Z", last_oid: oid });
+    }
+
+    const doc = { head: headOid, head_ref: "refs/heads/main", refs, tombstones };
+    const tombSet = new Set(tombstones.map((t) => t.ref));
+    const filtered = eligibleRefs(doc);
+    const advText = parsePktLines(buildAdvertisement(doc))
+      .filter((l) => l !== null)
+      .join("");
+    const known = knownOids(doc);
+
+    for (const ref of filtered) {
+      assert.equal(tombSet.has(ref.name), false, `trial ${trial}: tombstoned ref leaked: ${ref.name}`);
+      assert.notEqual(ref.eligible, false, `trial ${trial}: eligible:false ref leaked: ${ref.name}`);
+      const flagged =
+        ref.fork === true ||
+        ref.is_fork === true ||
+        ref.untrusted === true ||
+        (ref.visibility != null && ref.visibility !== "public");
+      if (flagged) {
+        assert.equal(ref.eligible, true, `trial ${trial}: flagged ref leaked without eligible:true`);
+      }
+      assert.ok(known.has(ref.oid));
+    }
+
+    for (const ref of refs) {
+      const expected =
+        !tombSet.has(ref.name) &&
+        ref.eligible !== false &&
+        (ref.eligible === true ||
+          !(
+            ref.fork === true ||
+            ref.is_fork === true ||
+            ref.untrusted === true ||
+            (ref.visibility != null && ref.visibility !== "public")
+          ));
+      const inAdv = advText.includes(` ${ref.name}\n`);
+      assert.equal(inAdv, expected, `trial ${trial}: advertisement mismatch for ${ref.name}`);
+      if (!expected) {
+        assert.equal(known.has(ref.oid), false, `trial ${trial}: ineligible oid leaked into knownOids`);
+      }
+    }
+  }
+});
