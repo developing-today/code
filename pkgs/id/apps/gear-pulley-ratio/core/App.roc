@@ -715,13 +715,16 @@ lines = |model|
 ## gear/pulley command, or empty), so old snapshots restore unchanged. A
 ## challenge session encodes the whole state, the calculator command, the
 ## message as byte codes and the undo stack.
+snapshot_message_byte : U8 -> U8
+snapshot_message_byte = |byte| if byte >= 32 and byte <= 126 { byte } else { 63 }
+
 encode_state : Model -> Str
 encode_state = |model| {
     state = model.challenge
     score_sign = if state.score < 0 { 1 } else { 0 }
     score_abs = if state.score < 0 { (0 - state.score).to_u64_wrap() } else { state.score.to_u64_wrap() }
     core = [model.seed, if model.ok { 1 } else { 0 }, state.status, state.round, score_sign, score_abs, state.streak, state.tries, if state.hint_used { 1 } else { 0 }, state.kind, state.driver, state.driven, state.input, state.answer, state.goal, state.last_guess]
-    message = Str.join_with(List.map(Str.to_utf8(model.message), |b| b.to_str()), ",")
+    message = Str.join_with(List.map(Str.to_utf8(model.message), |b| snapshot_message_byte(b).to_str()), ",")
     "${Str.join_with(List.map(core, |n| n.to_str()), ",")};${model.command};${message}"
 }
 
