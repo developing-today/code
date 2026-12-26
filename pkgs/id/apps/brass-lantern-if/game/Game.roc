@@ -2772,3 +2772,93 @@ expect {
         has_substr(records(won), "\"beam_dir\":\"east\"") and
         view_is_clean(low) and view_is_clean(view(won))
 }
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    outcome_of(rich_lost) == "playing"
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 1
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 2
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 3
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 4
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 5
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 6
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 8
+}
+
+expect {
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    rich_lost.oil == 10
+}
