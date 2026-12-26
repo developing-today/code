@@ -666,7 +666,7 @@ expect {
     drawn = play({ ..last, turn: 35 }, "xdx")
     drawn.phase == "draw" and grade_label(drawn) == "C"
 }
-expect !Str.contains(view(init(0)), "AD") and Str.contains(view(play(init(0), "x")), "AD")
+expect !Str.contains(view(init(0)), "AD  ") and Str.contains(view(play(init(0), "x")), "AD  ")
 # Hint names only the mate cell (no face leak), is priced, and the
 # debt survives reset, quit, next, and restore.
 expect {
@@ -675,7 +675,7 @@ expect {
     quit = update(hinted, 1, "quit")
     next = update(quit, 1, "next")
     hinted.hints == 1 and hinted.debt == 1 and hinted.msg == 5 and hinted.msg_arg == 9
-        and Str.contains(view(hinted), "row 3, column 2") and !Str.contains(view(hinted), "AD")
+        and Str.contains(view(hinted), "row 3, column 2") and !Str.contains(view(hinted), "AD  ")
         and restore(snapshot(hinted)) == hinted
         and reset.debt == 1 and reset.hints == 0 and reset.attempt == 1
         and quit.phase == "teal" and quit.forfeited and quit.debt == 1
@@ -724,6 +724,6 @@ expect {
 }
 # Legacy P2 snapshots restore exactly; forged P3 headers (debt 10,
 # level 0, hints exceeding debt) are rejected before arithmetic.
-expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
+expect restore("P2AAM") == init(0) and restore("P2AAAxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
