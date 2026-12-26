@@ -221,9 +221,6 @@ behind it is, and `cluster_floor` is the safe compaction floor across peers.
 - `EpochFence`
   - Types: `State`.
   - Functions: `init`, `current_epoch`, `is_stale`, `is_current`, `accept`, `advance`.
-- `SequenceGap`
-  - Types: `State`.
-  - Functions: `init`, `next_expected`, `is_duplicate`, `is_in_order`, `gap_size`, `accept`, `reset`.
 - `ReplicaLag`
   - Types: `Thresholds`, `Health`.
   - Functions: `init`, `lag_of`, `classify`, `is_caught_up`, `is_critical`.
