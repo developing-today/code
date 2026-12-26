@@ -2377,3 +2377,14 @@ expect {
         restore("ES3|5|1|5|0|0|0|hint") == init(0) and
         legacy_es2.hints_used == 1 and legacy_es2.debt == 5
 }
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), notice: wiped.notice } == wiped
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    hinted_again = update(wiped, 1, "hint")
+    { ..restore(snapshot(hinted_again)), notice: hinted_again.notice } == hinted_again
+}
