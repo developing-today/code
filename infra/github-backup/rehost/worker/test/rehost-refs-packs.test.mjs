@@ -339,7 +339,7 @@ test("multi-pack delta selection chooses delta only on matching have+covers_oids
   assert.equal(await fallbackRes.text(), `${pktLine("NAK\n")}PACK-FULL-BASE`);
 });
 
-test("real fresh and shallow Git clients recover through the self-contained generation fallback", { timeout: 30_000 }, async (t) => {
+test("real fresh and stale Git clients recover through the self-contained generation fallback", { timeout: 30_000 }, async (t) => {
   // Oracle: real Git clone/fetch and cat-file succeed, and the Worker serves
   // the self-contained base pack when no advertised have matches the delta's
   // required base. This exercises Git's actual smart-HTTP requests and pack
@@ -362,8 +362,8 @@ test("real fresh and shallow Git clients recover through the self-contained gene
   git("commit", "-m", "generation one");
   const gen1 = git("rev-parse", "HEAD");
 
-  const shallowClient = join(root, "shallow-client");
-  execFileSync("git", ["clone", "--depth=1", `file://${source}`, shallowClient], { encoding: "utf8" });
+  const staleClient = join(root, "stale-client");
+  execFileSync("git", ["clone", `file://${source}`, staleClient], { encoding: "utf8" });
 
   writeFileSync(join(source, "history.txt"), "generation one\ngeneration two\n");
   git("commit", "-am", "generation two");
@@ -432,10 +432,10 @@ test("real fresh and shallow Git clients recover through the self-contained gene
   await runGitClient("clone", remote, freshClient);
   assert.equal(await runGitClient("-C", freshClient, "rev-parse", "HEAD"), head);
 
-  await runGitClient("-C", shallowClient, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main");
-  assert.equal(await runGitClient("-C", shallowClient, "rev-parse", "refs/remotes/rehost/main"), head);
-  await runGitClient("-C", shallowClient, "cat-file", "-e", gen1);
-  await runGitClient("-C", shallowClient, "cat-file", "-e", gen2);
+  await runGitClient("-C", staleClient, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main");
+  assert.equal(await runGitClient("-C", staleClient, "rev-parse", "refs/remotes/rehost/main"), head);
+  await runGitClient("-C", staleClient, "cat-file", "-e", gen1);
+  await runGitClient("-C", staleClient, "cat-file", "-e", gen2);
   assert.deepEqual(requestedPacks, [fullKey, fullKey]);
 });
 
