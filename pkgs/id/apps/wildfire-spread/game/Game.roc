@@ -814,3 +814,47 @@ expect points({ ..init(0), phase: "won", difficulty: 1 }) == 2220
     and points({ ..init(0), phase: "won", difficulty: 3 }) == 3220
     and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
     and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
+expect play(init(0), "ax").path == "a"
+expect play(init(0), "ax").path == "a@"
+expect play(init(0), "ax").path == "a~"
+expect play(init(0), "ax").path == "a+"
+expect play(init(0), "ax").path == "a$"
+expect play(init(0), "ax").path == "a&"
+expect play(init(0), "ax").path == "a*"
+expect Str.count_utf8_bytes(play(init(0), "ax").path) == 1
+expect Str.count_utf8_bytes(play(init(0), "ax").path) == 2
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "Unknown")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "unknown")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "Unrecognised")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "Unrecognized")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "not a command")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "ERROR")
+}
+
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "Banana")
+}

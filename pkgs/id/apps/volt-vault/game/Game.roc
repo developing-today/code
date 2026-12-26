@@ -1835,3 +1835,71 @@ expect {
 }
 expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").debt == 0 and !restore("{\"v\":1,\"stage\":1,\"lives\":3}").prism_banked
 expect restore(snapshot(play(init(0), "ddwdaad"))).bank == 25 and restore(snapshot(play(init(0), "ddwdaad"))).prism_banked
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 1
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 10
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 25
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 50
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 60
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 70
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 80
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 90
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 95
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 98
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 102
+}
+
+expect {
+    out = List.fold(List.repeat("wait", 100), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 110
+}
+
+expect play(init(0), "d").turns == 1
+
+
+expect {
+    out = List.fold(List.repeat("wait", 10), play(init(0), "d"), |m, key| update(m, 1, key))
+    out.turns == 11
+}
