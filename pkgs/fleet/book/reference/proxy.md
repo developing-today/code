@@ -193,7 +193,7 @@ fleet proxy put -r [--mode OCTAL] [--no-resume] <local-dir> <laptop-dir>
 | --------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------- |
 | `--mode`        | `OCTAL`  | `0644` for stdin; otherwise the local file's mode | File mode on the laptop.                                       |
 | `--no-resume`   | —        | off (resume on)                                   | Do not resume from an existing deterministic temp; start over. |
-| `-r`            | —        | off                                               | Recursive: upload a directory tree.                            |
+| `-r`, `--recursive` | —    | off                                               | Recursive: upload a directory tree.                            |
 | `-` (as source) | —        | —                                                 | Read stdin (spooled locally first).                            |
 
 ### Behaviour
@@ -273,3 +273,24 @@ $ fleet proxy splice
 ```
 
 Starts the loopback splice listener on 127.0.0.1:21118 until stopped.
+
+## fleet-udp-forward
+
+Standalone CONNECT-UDP client shim shipped by `fleet-proxy` (`crates/fleet-proxy/src/bin/fleet-udp-forward.rs`, #6109): accepts plain local UDP datagrams, opens CONNECT-UDP sessions through the proxy, and relays replies back.
+
+```
+fleet-udp-forward [--proxy <addr>] [--bind <ip>] (--map <lport>=<host>:<rport>... | --target <host> --ports <set>)
+```
+
+| Flag       | Argument               | Default          | Meaning                                                                                     |
+| ---------- | ---------------------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `--proxy`  | `<addr>`               | `127.0.0.1:3132` | CONNECT-UDP proxy endpoint. Scalar; repeating is a usage error (exit `2`, #6139).          |
+| `--bind`   | `<ip>`                 | `127.0.0.1`      | Local IP address to bind UDP listeners on. Scalar; repeating is a usage error (exit `2`).  |
+| `--target` | `<host>`               | —                | Target host for port-preserving forwarding with `--ports`. Scalar (at most once).          |
+| `--ports`  | `<set>`                | —                | Port list/range forwarded 1-to-1 to `--target` (e.g. `47998-48010`). Scalar (at most once). |
+| `--map`    | `<lport>=<host>:<rport>` | —              | Explicit local-to-remote UDP port mapping; repeatable.                                      |
+
+### Exit codes
+
+- `0` — clean exit or `-h` / `--help`.
+- `2` — usage (missing/invalid flags, repeated scalar flag, or malformed mapping/port set).
