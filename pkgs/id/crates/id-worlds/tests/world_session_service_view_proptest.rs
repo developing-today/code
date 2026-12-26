@@ -283,7 +283,11 @@ proptest! {
             // OTLP JSON export always produces a valid object containing `resourceLogs`.
             let otlp = service.audit_otlp_json();
             prop_assert!(otlp.get("resourceLogs").is_some_and(serde_json::Value::is_array));
-            let _records = service.audit_records();
+            // `WorldService::audit_records` returns the crate-private
+            // `AuditRecord` type, so the retained records are observed
+            // through the public OTLP view of the same records instead.
+            let log_records = otlp["resourceLogs"][0]["scopeLogs"][0]["logRecords"].as_array();
+            prop_assert!(log_records.is_some());
             Ok(())
         })?;
     }
