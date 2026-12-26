@@ -187,7 +187,11 @@ export default {
 export async function proxyMcp(request: Request, env: Env, selector: FilterSelector): Promise<Response> {
   const url = new URL(request.url);
   const upstreamParams = new URLSearchParams(url.search);
-  upstreamParams.delete("ns");
+  for (const key of [...upstreamParams.keys()]) {
+    if (key.toLowerCase() === "ns") {
+      upstreamParams.delete(key);
+    }
+  }
   // The code-mode surface is the only surface this door offers; drop
   // any caller request for the flat surface.
   upstreamParams.delete("codemode");
