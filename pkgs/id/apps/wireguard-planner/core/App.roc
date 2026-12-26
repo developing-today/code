@@ -1667,3 +1667,9 @@ expect {
         and restore(snapshot(low_win)) == low_win
         and restore(snapshot(high_loss)) == high_loss
 }
+expect {
+    based3 = enter(init(0), ["subnet 10.6.0.0/24", "peer a", "peer b", "peer c"])
+    refused = update(based3, 1, "subnet 10.6.0.4/30")
+    !refused.ok and refused.peers == based3.peers and refused.subnet == based3.subnet
+        and Str.contains(refused.message, "not a peer address in 10.6.0.4/30")
+}
