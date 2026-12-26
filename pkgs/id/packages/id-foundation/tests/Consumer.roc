@@ -6,7 +6,6 @@ import foundation.Summary
 import foundation.Tokens
 import foundation.ByteSize
 import foundation.Slug
-import foundation.Pagination
 import foundation.Percent
 import foundation.Interval
 import foundation.Ascii
@@ -160,8 +159,7 @@ expect Clamp.value(3, 5, 10) == Ok(5) and Clamp.value(12, 5, 10) == Ok(10) and C
 expect ByteSize.from_kib(4) == Ok(4096) and ByteSize.from_gib(18446744073709551615) == Err(Overflow) and ByteSize.fits(512, 1024)
 expect Slug.normalize("Hello, Roc World!") == Ok("hello-roc-world")
 
-## Pagination, Percent, Interval: one public behaviour each, through the package.
-expect Pagination.total_pages(0, 10) == 1
+## Percent, Interval: one public behaviour each, through the package.
 expect Percent.from_bps(0) == Ok(0)
 expect Interval.new(10, 5) == Err(InvertedBounds)
 

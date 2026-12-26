@@ -1,6 +1,6 @@
 # Snake Arena (`snake-arena`)
 
-Pure simultaneous-move 8×8 AI duel snake arena built for `roc-world`, `roc-web-wasm`, and `roc-stdio` (Refs `#26001`).
+Simultaneous-move 8×8 AI duel snake arena built for `roc-world`, `roc-web-wasm`, and `roc-stdio` (Refs `#26001`).
 
 ## Goal
 
@@ -37,13 +37,15 @@ roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
+node test-web.mjs
 ```
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `snake-arena` (`Snake Arena`, `0.1.0`), web adapter route `/snake-arena`
+- **App:** `id = "snake-arena"`, `name = "Snake Arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`
+- **Program & Web:** `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/snake-arena"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/snake-arena-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
 
 Host tick advances both snakes while a round is live; buttons / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.

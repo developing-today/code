@@ -58,17 +58,20 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
 const PLACEHOLDER_EVIDENCE_TOKEN_RE =
-  /(?:^|[^a-z0-9])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z0-9])/i;
+  /(?:^|[^a-z])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z])/i;
 const CONFORMANCE_EVIDENCE_REF_RE =
   /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
 
 function isValidConformanceEvidenceRef(value) {
   if (typeof value !== "string") return false;
+  if (CONTROL_OR_FORMAT_CHAR_RE.test(value)) return false;
   const trimmed = value.trim();
   if (!trimmed || value.length > 256) return false;
-  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
-  return CONFORMANCE_EVIDENCE_REF_RE.test(trimmed);
+  const lowered = trimmed.toLowerCase();
+  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(lowered)) return false;
+  return CONFORMANCE_EVIDENCE_REF_RE.test(lowered);
 }
 
 export const ALLOWED_SPDX_TOKENS = Object.freeze([
@@ -477,7 +480,7 @@ export function validateSystemDescriptor(descriptor) {
       const expectsRoc = d.runtimeKind === "id-roc-platform";
       if (d.rocAppPlatform !== expectsRoc) {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' requires rocAppPlatform === ${expectsRoc} (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' requires rocAppPlatform === ${expectsRoc} (#32083)`
         );
       }
     }
@@ -565,7 +568,7 @@ export function validateSystemDescriptor(descriptor) {
     }
   } else if (d.rocPlatformConformance !== undefined) {
     errors.push(
-      `runtimeKind '${d.runtimeKind}' must not include rocPlatformConformance (#32083)`
+      `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not include rocPlatformConformance (#32083)`
     );
   }
 
@@ -583,7 +586,7 @@ export function validateSystemDescriptor(descriptor) {
         );
       } else if (!claimsRocPlatform && compat.tier === "id-roc-catalog") {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
         );
       } else if (claimsRocPlatform && compat.tier !== "id-roc-catalog") {
         errors.push(
@@ -597,6 +600,10 @@ export function validateSystemDescriptor(descriptor) {
         errors.push("compatibility.scope must be a non-empty string (<= 512 chars)");
       }
     }
+  } else if (claimsRocPlatform) {
+    errors.push(
+      "runtimeKind 'id-roc-platform' requires compatibility metadata with tier 'id-roc-catalog' (#32083)"
+    );
   }
 
   if (errors.length > 0) {
@@ -697,12 +704,30 @@ export function resolveSingleSystemAdapterDescriptor(
  * @param {object[]} descriptors
  */
 export function createSystemRegistry(descriptors = []) {
-  if (!Array.isArray(descriptors)) {
+  let len;
+  try {
+    if (!Array.isArray(descriptors)) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+    len = descriptors.length;
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     throw new TypeError("createSystemRegistry expects an array of descriptors");
   }
   const byId = new Map();
   const list = [];
-  for (const raw of descriptors) {
+  for (let i = 0; i < len; i += 1) {
+    let raw;
+    try {
+      raw = descriptors[i];
+    } catch {
+      throw new Error(
+        `Invalid system descriptor: failed reading descriptor entry at index ${i}`
+      );
+    }
     const res = validateSystemDescriptor(raw);
     if (!res.ok) {
       throw new Error(`Invalid system descriptor: ${res.errors.join("; ")}`);

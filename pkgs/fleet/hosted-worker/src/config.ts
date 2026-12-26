@@ -105,6 +105,16 @@ export interface HostedEnv {
    * readable back from the Worker and must never be rewritten
    * blind; CF-11 bridge-door service token records live here. */
   TENANCY_EXTRA_6_JSON?: string;
+  /** Seventh additive tenancy source (#32235): the same fixture
+   * shape, consulted after TENANCY_EXTRA_6_JSON (earlier sources win
+   * on a key collision). It exists for the same reason as the second
+   * through sixth: the earlier extra sources' full contents are not
+   * recoverable, so a new issuance must never rewrite them blind.
+   * The mcpx-broker service token record for the typed fleet.* MCP
+   * tools door (label `mcpx-broker`, route `mcp-tools`) lives here.
+   * A secret, set per issuance; never logged; health reports
+   * booleans. */
+  TENANCY_EXTRA_7_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -503,6 +513,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_4_JSON,
     env.TENANCY_EXTRA_5_JSON,
     env.TENANCY_EXTRA_6_JSON,
+    env.TENANCY_EXTRA_7_JSON,
   ]) {
     if (!raw) continue;
     try {
