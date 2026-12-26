@@ -126,7 +126,8 @@ proptest! {
         prop_assert_eq!(gate.dedupe_remaining_capacity(), cap);
         prop_assert_eq!(gate.dedupe_remaining(), cap);
         prop_assert!(!gate.is_dedupe_full());
-        prop_assert!(format!("{gate:?}").contains("<redacted>"));
+        let gate_debug = format!("{gate:?}");
+        prop_assert!(gate_debug.contains("<redacted>"));
 
         let mut last_inbound = first;
         let mut last_forwarded = None;
