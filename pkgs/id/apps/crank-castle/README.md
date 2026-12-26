@@ -104,3 +104,20 @@ aj.aj.xj.dl.d.m.
 Solo play: `solo` (or `cpu`) toggles a cooperative CPU Blue who queues an order whenever Amber does — hook/coil when the floor lands under Blue's ring, otherwise wind toward the open ring. Amber also accepts `left`/`right`/`brake`/`hook`/`coil` and `<>v^`, and the view declares a button row. Solo saves use `CC3` (adds the solo flag); `CC2`/`CC1` saves still restore.
 
 Lane SF: `next` climbs to the harder tower after a win (retries after timeout, solo preserved), DANGER warning at 5 beats left.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
