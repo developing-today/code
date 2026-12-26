@@ -1250,6 +1250,13 @@
       "note": "the door Worker at mcpx.security.cab (#13657): the OAuth/bearer gate, the ns selector enforced at the JSON-RPC layer, the Access and tunnel chain to the laptop bridge, and the door's related work in order"
     },
     {
+      "path": "docs/OAUTH-ONBOARDING.md",
+      "chapter": "designs",
+      "role": "chapter-source",
+      "lines": 409,
+      "note": "Fleet MCP OAuth enrollment, scoped tool access, revocation and troubleshooting for the MCPX Worker (#32235)"
+    },
+    {
       "path": "docs/daemon-auth.md",
       "chapter": "designs",
       "role": "chapter-source",
