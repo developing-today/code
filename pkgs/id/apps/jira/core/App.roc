@@ -1734,3 +1734,48 @@ expect {
     g3 = stdio_update(g2, "hint")
     Str.contains(snapshot(g3), "\"challenge\":{\"state\":")
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"state\":\"playing\"") and Str.contains(snapshot(g3), "\"level\":1") and Str.contains(snapshot(g3), "\"round\":2")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"score\":70") and Str.contains(snapshot(g3), "\"lives\":3") and Str.contains(snapshot(g3), "\"streak\":1")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"best\":1") and Str.contains(snapshot(g3), "\"hints\":1") and Str.contains(snapshot(g3), "\"seed\":0")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"hint_used\":1")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    seg = Str.concat("{\"challenge\":", List.get(parts, 1) ?? "")
+    match RocJson.decode(seg) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
