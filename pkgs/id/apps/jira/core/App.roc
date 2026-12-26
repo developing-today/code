@@ -1509,3 +1509,43 @@ expect {
     seeded_answer = stdio_update(seeded_restored, "answer 2")
     seeded_answer.ch_state == "round_won" and seeded_answer.ch_score == 100.I64
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"state\":\"playing\"")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).ch_state == g3.ch_state
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).ch_score == g3.ch_score and restore(snapshot(g3)).ch_round == g3.ch_round
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).stdio_reply == g3.stdio_reply
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).issues == g3.issues and restore(snapshot(g3)).outcome == g3.outcome
+}
