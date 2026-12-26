@@ -494,27 +494,24 @@ proptest! {
         bad_cap_m.entries[0].requires_capabilities = vec![bad_cap];
         prop_assert!(matches!(
             validate_specializations(&bad_cap_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::UnknownCapability { .. }),
-            "expected UnknownCapability"
-        ));
+            Err(SpecializationError::UnknownCapability { .. })
+        ), "expected UnknownCapability");
 
         // RulesDivergent under IdenticalRules -> EquivalenceContradiction.
         let mut contra_m = ok_manifest.clone();
         contra_m.entries[0].divergence = DivergenceSeverity::RulesDivergent;
         prop_assert!(matches!(
             validate_specializations(&contra_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::EquivalenceContradiction { .. }),
-            "expected EquivalenceContradiction"
-        ));
+            Err(SpecializationError::EquivalenceContradiction { .. })
+        ), "expected EquivalenceContradiction");
 
         // Padded platform -> NonCanonicalField.
         let mut pad_m = ok_manifest;
         pad_m.entries[0].platform = " roc-world".to_owned();
         prop_assert!(matches!(
             validate_specializations(&pad_m, Some(&supported), &PROVIDER_REGISTRY),
-            Err(SpecializationError::NonCanonicalField { field: "platform", .. }),
-            "expected NonCanonicalField platform"
-        ));
+            Err(SpecializationError::NonCanonicalField { field: "platform", .. })
+        ), "expected NonCanonicalField platform");
     }
 
     /// 7. `evaluate_specializations` partitions all entries into `active_here` vs
