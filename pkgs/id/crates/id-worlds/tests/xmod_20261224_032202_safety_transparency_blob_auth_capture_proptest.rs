@@ -126,7 +126,7 @@ proptest! {
             world_id: world_id.clone(),
             version: MAX_JOURNAL_VERSION,
         })
-        .expect("journal header serializes");
+        .map_err(|e| TestCaseError::fail(format!("journal header serialization failed: {e}")))?;
         journal_bytes.push(b'\n');
         let closures = ClosureLog::new();
 

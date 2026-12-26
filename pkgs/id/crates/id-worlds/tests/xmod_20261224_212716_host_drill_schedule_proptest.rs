@@ -4,9 +4,8 @@
 use std::collections::BTreeSet;
 
 use id_worlds::host_drill::{
-    DEFAULT_DRILL_MAX_AGE_SECS, DRILL_RECORD_FILE_NAME, DrillOutcome, DrillRecord,
-    DrillRecordKind, ReplayFingerprint, WorldTombstone, drill_freshness, drill_record_path,
-    tombstone_for,
+    DEFAULT_DRILL_MAX_AGE_SECS, DRILL_RECORD_FILE_NAME, DrillOutcome, DrillRecord, DrillRecordKind,
+    ReplayFingerprint, WorldTombstone, drill_freshness, drill_record_path, tombstone_for,
 };
 use id_worlds::host_drill_schedule::{DrillCadence, DueReason, plan_drills};
 use proptest::prelude::*;

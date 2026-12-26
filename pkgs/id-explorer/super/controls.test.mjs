@@ -30,13 +30,25 @@ test('tap commits once only on uninterrupted primary release',()=>{
   let n=0
   const reset=tapTarget(canvas,()=>true,()=>n++)
   const e={pointerId:4,button:0,isPrimary:true,clientX:3,clientY:10}
+  const secondary={pointerId:5,button:0,isPrimary:false,clientX:3,clientY:10}
+  const rightClick={pointerId:6,button:2,isPrimary:true,clientX:3,clientY:10}
   const down=()=>canvas.onpointerdown(e),up=()=>canvas.onpointerup(e)
   down();reset();up()
   down();canvas.onpointermove({...e,clientX:21});up()
   down();canvas.onpointercancel(e);up()
-  down();canvas.onpointerdown({...e,isPrimary:false,pointerId:5});up()
+  // Lone secondary finger and non-primary button never start a tap.
+  canvas.onpointerdown(secondary);canvas.onpointerup(secondary)
+  canvas.onpointerdown(rightClick);canvas.onpointerup(rightClick)
   assert.equal(n,0)
-  down();up();up()
+  // Secondary finger and non-primary button during an active primary tap do not cancel it.
+  down()
+  canvas.onpointerdown(secondary)
+  canvas.onpointermove({...secondary,clientX:80})
+  canvas.onpointerup(secondary)
+  canvas.onpointercancel(secondary)
+  canvas.onpointerdown(rightClick)
+  canvas.onpointerup(rightClick)
+  up();up()
   assert.equal(n,1)
 })
 test('oracle: drag-to-follow streams walk/run/sprint tiers past 12px and cancels cleanly without firing tap commit',()=>{
@@ -174,3 +186,150 @@ test('drag-to-follow zeroes motion when returning inside the deadzone without fi
   assert.deepEqual(taps,[])
   assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
 })
+
+test('oracle: secondary fingers and non-primary buttons do not cancel an active primary drag while disabled clears it',()=>{
+  const canvas={setPointerCapture(){}}
+  let active=true
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>active,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+  const primary={pointerId:21,button:0,isPrimary:true,clientX:100,clientY:100}
+  const second={pointerId:22,button:0,isPrimary:false,clientX:300,clientY:300}
+  const right={pointerId:23,button:2,isPrimary:true,clientX:250,clientY:250}
+  canvas.onpointerdown(primary)
+  canvas.onpointermove({...primary,clientX:130,clientY:100})
+  assert.deepEqual(drags,[[1,0,'walk']])
+  // Secondary finger lifecycle + non-primary button must not emit [0,0,null] or stop drag.
+  canvas.onpointerdown(second)
+  canvas.onpointermove({...second,clientX:400,clientY:300})
+  canvas.onpointerup({...second,clientX:400,clientY:300})
+  canvas.onpointercancel(second)
+  canvas.onlostpointercapture(second)
+  canvas.onpointerdown(right)
+  canvas.onpointerup(right)
+  assert.deepEqual(drags,[[1,0,'walk']])
+  // Primary drag continues cleanly into run/sprint and ends once on primary pointerup.
+  canvas.onpointermove({...primary,clientX:170,clientY:100})
+  canvas.onpointermove({...primary,clientX:230,clientY:100})
+  canvas.onpointerup({...primary,clientX:230,clientY:100})
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[[1,0,'walk'],[1,0,'run'],[1,0,'sprint'],[0,0,null]])
+  // Disabling controls still clears an in-flight drag on pointerdown.
+  drags.length=0
+  canvas.onpointerdown(primary)
+  canvas.onpointermove({...primary,clientX:170,clientY:100})
+  active=false
+  canvas.onpointerdown(second)
+  assert.deepEqual(drags,[[1,0,'run'],[0,0,null]])
+})
+
+test('regression: tapTarget ignores idle undefined pointerId events and non-finite coordinates without throwing or emitting NaN',()=>{
+  const canvas={setPointerCapture(){}}
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+
+  // Idle events with missing/undefined pointerId must never throw.
+  assert.doesNotThrow(()=>canvas.onpointermove({clientX:10,clientY:10}))
+  assert.doesNotThrow(()=>canvas.onpointerup({clientX:10,clientY:10}))
+  assert.doesNotThrow(()=>canvas.onpointercancel({}))
+  assert.doesNotThrow(()=>canvas.onlostpointercapture({}))
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[])
+
+  // Non-finite pointerdown coordinates are rejected before starting tracking.
+  for(const bad of [
+    {pointerId:1,button:0,isPrimary:true,clientX:Number.NaN,clientY:100},
+    {pointerId:1,button:0,isPrimary:true,clientX:100,clientY:Number.NaN},
+    {pointerId:1,button:0,isPrimary:true,clientX:Number.POSITIVE_INFINITY,clientY:100},
+  ]){
+    canvas.onpointerdown(bad)
+    canvas.onpointermove({...bad,clientX:200,clientY:100})
+    canvas.onpointerup({...bad,clientX:200,clientY:100})
+  }
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[])
+
+  // Non-finite pointermove coordinates during an active drag must never emit NaN vectors.
+  const base={pointerId:7,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  canvas.onpointermove({...base,clientX:Number.NaN,clientY:100})
+  canvas.onpointermove({...base,clientX:100,clientY:Number.POSITIVE_INFINITY})
+  assert.deepEqual(drags,[])
+  // Dragging continues normally on valid moves and stops cleanly on non-finite move / pointerup.
+  canvas.onpointermove({...base,clientX:140,clientY:100})
+  canvas.onpointermove({...base,clientX:Number.NaN,clientY:100})
+  canvas.onpointerup({...base,clientX:140,clientY:100})
+  assert.deepEqual(taps,[])
+  for(const [dx,dy] of drags){
+    assert.ok(Number.isFinite(dx)&&Number.isFinite(dy),`drag vector must stay finite, got [${dx}, ${dy}]`)
+  }
+  assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
+})
+
+test('oracle: tapTarget stops sprint drag via window pointerup/pointercancel/blur when setPointerCapture throws and on buttons === 0',()=>{
+  const listeners=new Map()
+  const win={
+    addEventListener(type,fn){
+      if(!listeners.has(type))listeners.set(type,new Set())
+      listeners.get(type).add(fn)
+    },
+    removeEventListener(type,fn){
+      listeners.get(type)?.delete(fn)
+    },
+    dispatch(ev){
+      for(const fn of [...(listeners.get(ev.type)??[])])fn(ev)
+    },
+    count(){
+      let n=0
+      for(const s of listeners.values())n+=s.size
+      return n
+    },
+  }
+  const canvas={
+    ownerDocument:{defaultView:win},
+    setPointerCapture(){throw new Error('InvalidPointerId')},
+  }
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+
+  // 1. Capture throws -> sprint drag -> foreign window pointerup ignored -> matching window pointerup stops drag & detaches all window listeners
+  const base={pointerId:1,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  assert.equal(win.count(),3,'active press binds pointerup/pointercancel/blur on window')
+  canvas.onpointermove({...base,buttons:1,clientX:250,clientY:100})
+  assert.deepEqual(drags,[[1,0,'sprint']])
+  win.dispatch({type:'pointerup',pointerId:99,clientX:900,clientY:900})
+  assert.equal(win.count(),3,'foreign pointerup must not stop active drag')
+  win.dispatch({type:'pointerup',pointerId:1,clientX:900,clientY:900})
+  assert.equal(win.count(),0,'matching window pointerup detaches all window listeners')
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+  // Subsequent hover with buttons: 0 emits nothing
+  canvas.onpointermove({...base,buttons:0,clientX:260,clientY:100})
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  // 2. window pointercancel and blur stop active drag and detach listeners
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:2})
+  canvas.onpointermove({...base,pointerId:2,buttons:1,clientX:250,clientY:100})
+  win.dispatch({type:'pointercancel',pointerId:2})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:3})
+  canvas.onpointermove({...base,pointerId:3,buttons:1,clientX:250,clientY:100})
+  win.dispatch({type:'blur'})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  // 3. canvas.onpointermove with e.buttons === 0 immediately stops active drag
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:4})
+  canvas.onpointermove({...base,pointerId:4,buttons:1,clientX:250,clientY:100})
+  canvas.onpointermove({...base,pointerId:4,buttons:0,clientX:260,clientY:100})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+  assert.deepEqual(taps,[])
+})
+
+
+

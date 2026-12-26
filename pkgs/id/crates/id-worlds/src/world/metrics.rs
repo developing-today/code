@@ -229,7 +229,8 @@ fn region_hash(name: &str) -> u64 {
 /// object in `id world stats` output.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricsSnapshot {
-    /// Actor commands handled since the world opened.
+    /// Actor commands handled since the world opened, excluding scope
+    /// preflights. The subsequent operation accounts for the work.
     pub commands_total: u64,
     /// Actor commands refused before any world work: chats a
     /// participant's abuse bucket refused (#20616) and delegations

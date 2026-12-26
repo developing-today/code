@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/ups-runtime-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 // Scaled integers back to text, without trailing zeros.
@@ -42,7 +44,7 @@ for (const wh of [1n, 125n, 10000n, 9999999n]) {
           fixed(stored, 1n) + " Wh usable of " + fixed(wh, 1n) + " Wh",
           ...rows,
         ], command);
-        assert.equal(app.snapshot(), command);
+        assert.equal(snapshotBody(app.snapshot()), command);
         app.update(1, "reset");
         app.restore(command);
         assert.deepEqual(app.records().lines, lines, command);

@@ -150,6 +150,28 @@ History := {}.{
     ## Drop the undo stack while keeping the current snapshot and pending redo stack.
     clear_undo : State -> State
     clear_undo = |state| { ..state, past: [] }
+
+    ## Oldest retained snapshot in history (first entry of `past`, or `current` when `past` is empty).
+    oldest_snapshot : State -> Str
+    oldest_snapshot = |state| match List.first(state.past) {
+        Ok(first) => first
+        Err(_) => state.current
+    }
+
+    ## Newest retained snapshot in history (first entry of `future`, or `current` when `future` is empty).
+    newest_snapshot : State -> Str
+    newest_snapshot = |state| match List.first(state.future) {
+        Ok(latest) => latest
+        Err(_) => state.current
+    }
+
+    ## True when history capacity is zero and snapshots are not retained.
+    is_disabled : State -> Bool
+    is_disabled = |state| state.capacity == 0
+
+    ## Push a sequence of snapshots in order using `push` semantics.
+    push_many : State, List(Str) -> State
+    push_many = |state, snapshots| List.fold(snapshots, state, |acc, snap| push(acc, snap))
 }
 
 expect {
@@ -259,4 +281,20 @@ expect {
         !History.can_undo(trimmed) and
         History.can_redo(trimmed) and
         trimmed.current == "v2"
+}
+
+expect {
+    s0 = History.start("v0", 3)
+    s1 = History.push_many(s0, ["v1", "v1", "v2", "v3"])
+    rewound = History.undo_steps(s1, 2)
+    disabled = History.start("only", 0)
+    History.oldest_snapshot(s0) == "v0" and
+        History.newest_snapshot(s0) == "v0" and
+        !History.is_disabled(s0) and
+        History.is_disabled(disabled) and
+        s1.current == "v3" and
+        History.undo_depth(s1) == 3 and
+        History.oldest_snapshot(rewound) == "v0" and
+        History.newest_snapshot(rewound) == "v3" and
+        rewound.current == "v1"
 }

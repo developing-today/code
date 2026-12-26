@@ -2237,6 +2237,8 @@ working and at every checkpoint - heartbeat --extend-seconds 900 -
 so the claim lease never lapses under a live session; a lease that
 expires while you work hands the task to supervision/recovery.
 Build discipline: run heavy cargo builds/tests through ~/tools/cargo-target-broker exec --repo <repo short name> --profile <test|dev|release> -- cargo ... so they use a leased pooled target dir (code#6797); never use a per-worktree CARGO_TARGET_DIR and never blank RUSTC_WRAPPER. ~/tools/fleet-build-lock is an accepted equivalent wrapper.
+
+HARVEST CONTRACT (#1187): before your terminal verb, verify the PR's merged state with Fleet GitHub (`fleet gh pr view <pr> --repo <owner/repo> --json state,mergedAt`) - never from CI colour or your own message. If merged, complete the task with the PR URL and merge commit in --result, and post the agent-note on the issue. Do not complete a task while its PR is open or unmerged; park the task with the PR URL as the resume point (reason class ci-wait) so a reviewer or the next lane merges and harvests it.
 Finish with a queue terminal verb (complete, park, block, or fail) carrying --worker {worker_id} and --execution '{{"lane": "opencode", "session_id": "{session_id}"}}'.
 """
 

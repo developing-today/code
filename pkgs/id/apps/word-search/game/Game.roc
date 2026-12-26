@@ -87,6 +87,7 @@ select_attempt : Model, U64, U64 -> Model
 select_attempt = |model, start, finish| {
     next = select_path(model, start, finish)
     if List.len(next.found) > List.len(model.found) { next }
+    else if already_found(model, start, finish) { model }
     else if !model.won and List.len(path_cells(start, finish)) >= 2 {
         { ..model, mistakes: model.mistakes + 1, anchor: 100, selected: [] }
     } else { model }
@@ -171,6 +172,17 @@ path_word : Str, List(U64) -> Str
 path_word = |board, cells| {
     letters = Str.to_utf8(board)
     bytes_to_str(List.map(cells, |cell| RocText.byte_at(letters, cell)), "")
+}
+
+## True when the path spells a word the player already found, either way
+## round. Finding it again scores nothing and costs nothing.
+already_found : Model, U64, U64 -> Bool
+already_found = |model, start, finish| {
+    cells = path_cells(start, finish)
+    reversed = reverse_cells(cells)
+    forward = path_word(model.board, cells)
+    backward = path_word(model.board, reversed)
+    List.any(model.placements, |p| List.contains(model.found, p.word) and (p.cells == cells or p.cells == reversed or p.word == forward or p.word == backward))
 }
 
 select_path : Model, U64, U64 -> Model
@@ -306,7 +318,7 @@ restore = |text| match RocJson.decode(text) {
         base = deal(seed, requested_words)
         unique_found = List.len(unique_strings(found)) == List.len(found)
         paths_valid = List.all(found, |w| List.contains(base.words, w))
-        selection_valid = anchor_selection_valid(base, selected, anchor, found)
+        selection_valid = anchor_selection_valid(base, selected, anchor, found) or (anchor == 100 and hints > 0 and valid_hint_selection(base, found, selected))
         complete = List.len(found) == List.len(base.words)
         fields_valid = List.all(["version", "seed", "requested_words", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
         arrays_valid = List.all(["requested_words", "words", "found", "selected", "history"], |key| has_array_field(doc, key))
@@ -399,6 +411,13 @@ concat_bytes = |chunks| List.fold(chunks, [], |acc, chunk| List.concat(acc, chun
 
 unique_strings : List(Str) -> List(Str)
 unique_strings = |items| List.fold(items, [], |acc, item| if List.contains(acc, item) { acc } else { List.append(acc, item) })
+
+# A hint highlights the first unfound word without starting a two-tap selection.
+valid_hint_selection : Model, List(Str), List(U64) -> Bool
+valid_hint_selection = |model, found, selected| match List.find_first(model.placements, |p| !List.contains(found, p.word)) {
+    Ok(placement) => selected == [placement.start]
+    Err(_) => Bool.False
+}
 
 anchor_selection_valid : Model, List(U64), U64, List(Str) -> Bool
 anchor_selection_valid = |model, selected, anchor, found|
@@ -525,7 +544,7 @@ expect {
 expect {
     hinted = update(fixture, 0, "hint")
     target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
-    hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
+    restore(snapshot(hinted)) == hinted and hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
 }
 expect {
     missed = update(fixture, 0, "select 0 9")
@@ -544,4 +563,14 @@ expect {
 expect {
     played = update(update(fixture, 0, "hint"), 0, "select 0 9")
     restore(snapshot(played)) == played and Str.contains(view(fixture), "[Hint]")
+}
+
+# Re-selecting a found word, either way round, costs no mistake (#32066 nightly).
+expect {
+    g = deal(73, ["ROCKET", "PLANET", "ORBIT", "COMET", "STAR"])
+    p = List.first(g.placements) ?? { word: "", start: 0, direction: 0, cells: [] }
+    finish = List.last(p.cells) ?? 0
+    found = update(g, 1, "select ${p.start.to_str()} ${finish.to_str()}")
+    again = update(found, 1, "select ${finish.to_str()} ${p.start.to_str()}")
+    List.len(found.found) == 1 and again == found
 }

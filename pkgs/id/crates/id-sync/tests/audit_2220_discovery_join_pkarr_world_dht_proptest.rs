@@ -92,8 +92,8 @@ mod world_dht_props {
     proptest! {
         #[test]
         fn prop_world_infohash_is_deterministic(
-            world_a in any::<[u8; 32]>(),
-            world_b in any::<[u8; 32]>(),
+            world_a in ".{0,64}",
+            world_b in ".{0,64}",
         ) {
             prop_assert_eq!(world_infohash(&world_a), world_infohash(&world_a));
             if world_a != world_b {

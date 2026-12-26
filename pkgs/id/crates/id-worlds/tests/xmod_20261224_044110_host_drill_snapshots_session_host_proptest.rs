@@ -116,7 +116,8 @@ proptest! {
         let every_secs = MIN_SNAPSHOT_INTERVAL_SECS.saturating_add(extra_interval);
         let policy = SnapshotPolicy {
             every_secs,
-            keep: keep.try_into().unwrap(),
+            keep: u32::try_from(keep)
+                .map_err(|e| TestCaseError::fail(format!("snapshot keep {keep} out of range: {e}")))?,
             max_age_secs: Some(every_secs.saturating_mul(10)),
         };
         prop_assert!(policy.is_on());
@@ -145,7 +146,8 @@ proptest! {
     ) {
         let policy = SnapshotPolicy {
             every_secs: MIN_SNAPSHOT_INTERVAL_SECS,
-            keep: keep.try_into().unwrap(),
+            keep: u32::try_from(keep)
+                .map_err(|e| TestCaseError::fail(format!("snapshot keep {keep} out of range: {e}")))?,
             max_age_secs: None,
         };
         let sets: Vec<SnapshotSet> = (0..count)

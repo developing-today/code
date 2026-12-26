@@ -5,13 +5,17 @@ A deterministic single-player Minesweeper on a hexagonal board for
 
 Every cell has up to six neighbours. A revealed cell shows how many of
 them hold mines; a cell with none opens all its neighbours too. Reveal
-every safe cell to win. Revealing a mine loses.
+every safe cell to win. Revealing a mine loses. The view states the
+`GOAL` and a `DANGER` line (frontier size, unflagged mines, over-flagging)
+every turn, and illegal input leaves the board unchanged with a `Notice:`
+explaining the rejection instead of failing silently.
 
 ## Manifest and capabilities
 
 Declared in `app.toml`:
 
-- `id`: `"hex-minesweeper"`, `route`: `"/hex-minesweeper"`, `mode`: `"adapter"`
+- `id`: `"hex-minesweeper"`, `name`: `"Hex Minesweeper"`, `version`: `"0.1.0"`, `primary_genre`: `"puzzle"`, `genres`: `["puzzle", "logic"]`
+- `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/hex-minesweeper"`
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/hex-minesweeper-web.wasm"`
 - `purity`: `"pure"`, `permissions`: `[]` (`wants` returns `"{}"`)
@@ -32,25 +36,32 @@ row.
 
 | Surface     | Action                                                                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| stdio, text | `reveal <row> <place>`, `flag <row> <place>` (toggles), `chord <row> <place>`                                                             |
-| stdio, text | `reset` repeats the board; `new <seed>` picks radius via `init(seed)` and `new <seed> <3\|4\|5>` starts with an explicit radius           |
+| stdio, text | `reveal <row> <place>`, `flag <row> <place>` (toggles), `chord <row> <place>`; aliases `r`/`dig`/`open`, `f`/`mark`, `c`; case-insensitive |
+| stdio, text | `Buttons: [Hint] [Next] [Reset] [Help]` - every label works exactly as typed in the text box / terminal, in any case                     |
+| stdio, text | `hint` reveals one safe cell (frontier first), at most 3 per board at -100 pts each; `help` lists the commands                           |
+| stdio, text | `next` after a win grows the radius, then adds 2 mines per win past radius 5 (cap 28 mines); after a loss it rematches the same danger     |
+| stdio, text | `reset` keeps the radius and mine count but deals a fresh seed (no memorised-layout replay); `new <seed> [3\|4\|5]` starts a clean setup   |
 | web, world  | Primary click reveals a hidden cell or chords a number; secondary click toggles a flag. Pointer `y` is the row and `x` the place, from 0. |
 
 Chording a revealed number whose adjacent flags equal it reveals its other
 hidden neighbours. The view shows `#` for hidden cells, `F` for flags, a
 digit or `.` for revealed cells, and after the end `*` for mines and `X`
-for the one that went off. Illegal moves (out of range, malformed, no
-change, or any move after the end) leave the state unchanged.
+for the one that went off. Illegal moves (out of range, malformed, unknown
+command, wrong arity, no change, or any move after the end) leave the board
+unchanged and set a rejection notice; `next` is locked with a notice until
+the board is won or lost, and neither end is a dead end (`next`/`reset`
+always deal a playable board). Score is 10 per safe cell plus a clear bonus
+of 500 + 50 per escalation mine, minus 100 per hint.
 
 ## State
 
-- `snapshot` emits JSON `{"version":1,"seed":...,"radius":...,"history":[...],"board":[...],"status":"..."}` holding the seed, radius, and move history with the board and status as checks.
-- `restore` rebuilds the board from `seed` and `radius`, replays `history`, and falls back to `init(0)` if any field is invalid, any move does not apply, or the `board`/`status` checks disagree.
-- `records` emits JSON with 9 top-level keys (`app_id`, `seed`, `radius`, `mines`, `board`, `revealed`, `moves`, `status`, and `app_result` containing `app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "lost"`, and `summary`). The board reflects what the player sees; mines appear only once the game has ended.
+- `snapshot` emits JSON `{"version":1,"seed":...,"radius":...,"history":[...],"board":[...],"status":"..."}` holding the seed, radius, and move history with the board and status as checks. Additive fields appear only when they carry something: `extra` (escalation mines) with a `check` binding it to the rest of the state, and `notice` (rejection feedback). A plain board snapshots byte-identically to the legacy form, and hints are recorded as `"hint"` in the history so they cannot be edited out without breaking the board check.
+- `restore` rebuilds the board from `seed`, `radius` and `extra`, replays `history` (legacy histories, including hint-as-reveal, still restore), and falls back to `init(0)` if any field is invalid, any move does not apply, the `check` disagrees, or the `board`/`status` checks disagree.
+- `records` emits JSON with 9 top-level keys (`app_id`, `seed`, `radius`, `mines` (including escalation mines), `board`, `revealed`, `moves`, `status`, and `app_result` containing `app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "lost"`, and `summary`). The board reflects what the player sees; mines appear only once the game has ended.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 20 inline `expect` tests):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 30 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hex-minesweeper/game/main.roc
@@ -62,4 +73,4 @@ node pkgs/id/apps/hex-minesweeper/test-web.mjs
 
 Build outputs: `program/hex-minesweeper.wasm`, `web/hex-minesweeper-web.wasm`, and `stdio/hex-minesweeper-stdio`. All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
-Arcade flow (lane RR): live score (10 per safe cell + 500 clear bonus), mines-left/safe-left counts with an over-flagged warning, `[Hint] [Next] [Reset]` buttons, `hint` reveals a safe cell (recorded as the canonical reveal), and `next` after the end deals seed+1 - a bigger radius after a win.
+Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint costs), `GOAL`/`DANGER` lines, mines-left/safe-left/hints counts with an over-flagged warning, a verbatim `Buttons: [Hint] [Next] [Reset] [Help]` row whose labels work as typed (case-insensitive, with `r`/`f`/`c` aliases for the cell commands), rejection notices for every illegal input, capped/costly hints recorded as `"hint"` in the history, `next` escalating radius then mine count after a win and rematching after a loss, and `reset` preserving radius/mines on a fresh seed.

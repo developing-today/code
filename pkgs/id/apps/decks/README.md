@@ -22,8 +22,17 @@ all 8 supported platforms in `app.toml` (`roc-world`, `roc-web-wasm`,
   questions about the built-in deck (slide count, body items per slide,
   speaker-note and title word/character counts), with every answer computed
   in code from the parsed built-in deck, so `load` never changes the quiz.
-  The view and stdio surface show a `[Challenge] [Hint] [Next] [Help]` button
-  row and a goal/score/banked/round/tries/streak HUD.
+  The view and stdio surface show a state-aware verbatim `Buttons:` row
+  (e.g. `Buttons: [Challenge] [Next] [Prev] [Notes] [Overview] [Help]`
+  before a set, `[Hint]` first while one is in play; every label works
+  typed exactly as shown, brackets included, as do multi-word toolbar
+  labels like `Hide Notes` / `Slide View` and aliases `play`/`clue`/`guess`)
+  and a goal/score/banked/round/tries/streak HUD. The init seed rotates
+  question order within a set. A set cannot be restarted mid-play or
+  before banking (revealed answers cannot be farmed), and
+  `reset`/`restart` preserves the loaded deck, notes/overview setup, seed,
+  and challenge progress. Empty, unknown, malformed, and extra-argument
+  commands are rejected with a notice and change nothing.
 
 ## Commands
 
@@ -31,7 +40,8 @@ all 8 supported platforms in `app.toml` (`roc-world`, `roc-web-wasm`,
 - `goto <int>` — jump to a 0-based slide index (negative/overflow safely clamped)
 - `notes` / `notes on` / `notes off` — toggle or set speaker notes visibility
 - `overview` / `outline` — toggle overview grid mode listing all slides
-- `load <md>` — load a new Markdown deck separated by `---` lines (supports `\n`)
+- `load <md>` — load a new Markdown deck separated by `---` lines (supports `\n`);
+  `load default` restores the built-in deck, bare `load` is rejected
 - `challenge` — start (or restart) a 5-round arcade set about the built-in deck
 - `answer <n>` or a bare number — guess the current round's count (3 tries
   per round; correct answers score 100/60/30 by try plus a streak bonus of
@@ -41,13 +51,21 @@ all 8 supported platforms in `app.toml` (`roc-world`, `roc-web-wasm`,
   per round
 - `next` — before any challenge, advance a slide as before; while a set is
   in play it waits, and once a set is finished it banks the score and starts
-  a harder set (`n` always advances a slide). Reaching 300 points by the end
-  of round 5 is a WIN, otherwise LOSE, with an S/A/B/C/D grade either way
+  a harder set (`n` always advances a slide): the goal rises 50 points per
+  set (300/350/400/450, capped at 500), sets past 3 rotate the question
+  banks, and from set 4 there are only 2 tries per round. Reaching the
+  goal by the end of round 5 is a WIN, otherwise LOSE, with an S/A/B/C/D
+  grade either way; `DANGER` marks the last try, a final round short of
+  the goal, and a goal that has become unreachable
 - `status` / `quit` — inspect state or exit session
 
 Challenge state rides in snapshots only after a challenge starts (additive
-`challenge_*` keys); pre-challenge snapshots are byte-identical to the legacy
-form and legacy snapshots restore with challenge defaults.
+`challenge_*` keys, plus a `seed` key only for a nonzero seed);
+pre-challenge seed-0 snapshots are byte-identical to the legacy form and
+legacy snapshots restore with challenge defaults. Restored challenge
+values clamp to what legitimate play could reach (score by round, banked
+by set, set/streak/tries caps), and a forged early "finished" set resumes
+play instead of becoming bankable.
 
 ## Platforms and build
 
@@ -56,7 +74,7 @@ Declared in `app.toml` (`id = "decks"`, `version = "0.1.0"`, `primary_genre = "p
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/decks-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 12 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 17 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

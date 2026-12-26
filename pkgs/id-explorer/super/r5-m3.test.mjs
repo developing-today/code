@@ -342,7 +342,7 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   assert.equal(isPoolExcludedId('asteroids'), false)
 })
 
-test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible apps and false for Pool/opt-out', async () => {
+test('R5-M3 • replay-viewer syncs eligible runs by default, preserves opt-outs, and excludes Pool', async () => {
   assert.deepEqual(normalizeRunConsent({privateArchive: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: false}), {privateArchive: true, publicGraph: false})
@@ -353,9 +353,11 @@ test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible app
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true, defaultPublic: false}), {privateArchive: true, publicGraph: false})
 
-  // defaultPrivate: false with publicEligible: true preserves saved publicGraph: true
+  // Existing enabled consent stays enabled; explicit opt-out stays private.
   const savedStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true}), setItem() {}}
   assert.deepEqual(readRunConsent({storage: savedStorage, defaultPrivate: false, publicEligible: true}), {privateArchive: true, publicGraph: true})
+  const legacyStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: false}), setItem() {}}
+  assert.deepEqual(readRunConsent({storage: legacyStorage, publicEligible: true}), {privateArchive: true, publicGraph: false})
   // undefined storage shim behaves identically to null
   const undefStorage = {getItem: () => undefined, setItem() {}}
   assert.deepEqual(readRunConsent({storage: undefStorage, defaultPrivate: true, publicEligible: true}), {privateArchive: true, publicGraph: true})
@@ -477,7 +479,7 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
   assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
-  assert.match(sw, /id-super-shell-44/)
+  assert.match(sw, /id-super-shell-48/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
   assert.match(history, /api\.local\('history-cloud-'\+id,true\) !== false/)
   assert.match(hotel, /#panel\.game-view\.framed:not\(\.tools-open\) > header > :is\(h2, img, a\)/)
@@ -1681,7 +1683,7 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
   assert.match(hotelCss, /^button,\s*input,\s*select,\s*textarea,\s*a\s*\{[^}]*font:\s*inherit;[^}]*color:\s*inherit;/m)
   assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
-  assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\] a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\),\s*html\[data-id-theme\]\[data-id-theme\] body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\)\s*\{[^}]*color:\s*var\(--mint\);/s)
+  assert.match(hotelCss.replace(/\s+/g, ' '), /html\[data-id-theme\] body\[data-shell-mode="super"\] a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\),\s*html\[data-id-theme\]\[data-id-theme\] body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\)\s*\{[^}]*color:\s*var\(--mint\);/s)
   assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
   assert.match(hotelCss, /body a\.active\s*\{[^}]*color:\s*#18132c;/s)
   assert.match(hotelCss, /:is\(button, input, select, textarea, a, summary, canvas, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*3px solid var\(--hot\);/s)

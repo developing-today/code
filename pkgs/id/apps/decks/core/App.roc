@@ -38,6 +38,7 @@ Model : {
     challenge_tries : U64,
     challenge_streak : U64,
     challenge_hint_used : Bool,
+    seed : U64,
 }
 
 App := {}.{
@@ -94,7 +95,7 @@ default_deck_md = Str.join_with(
 )
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     deck_md: default_deck_md,
     slide_index: 0,
     show_notes: Bool.True,
@@ -109,16 +110,23 @@ init = |_seed| {
     challenge_tries: 3,
     challenge_streak: 0,
     challenge_hint_used: Bool.False,
+    seed: seed,
 }
 
-button_row : Str
-button_row = "[Challenge] [Hint] [Next] [Help]"
-
-challenge_goal : I64
-challenge_goal = 300.I64
+# Declared verbatim, state-aware controls: every bracketed label works
+# typed exactly as shown (brackets included), in text and Quake surfaces.
+buttons_line : Model -> Str
+buttons_line = |model|
+    if model.challenge_active {
+        "Buttons: [Hint] [Next] [Prev] [Notes] [Overview] [Help]"
+    } else if model.challenge_set > 0 {
+        "Buttons: [Next] [Prev] [Notes] [Overview] [Help]"
+    } else {
+        "Buttons: [Challenge] [Next] [Prev] [Notes] [Overview] [Help]"
+    }
 
 challenge_help : Str
-challenge_help = "Arcade: challenge starts 5 rounds about the built-in deck, answer <n> or a bare number guesses (3 tries per round, 100/60/30 points plus streak bonus), hint costs 25 points, next banks a finished set and starts a harder one. Reach 300 points to win."
+challenge_help = "Arcade: challenge starts 5 rounds about the built-in deck (seed rotates question order), answer <n> or a bare number guesses (3 tries per round, 2 from set 4; 100/60/30 points plus streak bonus), hint costs 25 points, next banks a finished set and starts a harder one (goal +50 per set, capped at 500). A set cannot be restarted mid-play or before banking, so revealed answers cannot be farmed. Reach the goal to win."
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -126,17 +134,37 @@ wants = |_model| "{}"
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     parsed_ev = split_raw_command(raw_ev)
-    cmd = parsed_ev.cmd
-    rest_bytes = parsed_ev.rest_bytes
+    rest_lower = lowercase_ascii(Line.format_line(RocText.text_of(strip_cmd_punct(trim_ascii_ws(parsed_ev.rest_bytes)))))
+    # Multi-word button labels typed verbatim canonicalise to one command.
+    phrase = if (parsed_ev.cmd == "prev" or parsed_ev.cmd == "p") and rest_lower == "slide" {
+        { cmd: "prev", rest_bytes: [] }
+    } else if (parsed_ev.cmd == "next" or parsed_ev.cmd == "n") and rest_lower == "slide" {
+        { cmd: "next", rest_bytes: [] }
+    } else if parsed_ev.cmd == "hide" and rest_lower == "notes" {
+        { cmd: "notes", rest_bytes: Str.to_utf8("off") }
+    } else if parsed_ev.cmd == "show" and rest_lower == "notes" {
+        { cmd: "notes", rest_bytes: Str.to_utf8("on") }
+    } else if parsed_ev.cmd == "overview" and rest_lower == "grid" {
+        { cmd: "overview", rest_bytes: Str.to_utf8("on") }
+    } else if parsed_ev.cmd == "slide" and rest_lower == "view" {
+        { cmd: "overview", rest_bytes: Str.to_utf8("off") }
+    } else {
+        parsed_ev
+    }
+    cmd = canonical_alias(phrase.cmd)
+    rest_bytes = phrase.rest_bytes
+    has_rest = !List.is_empty(trim_ascii_ws(rest_bytes))
     if cmd == "" {
-        model
+        { ..model, steps: model.steps + 1, last_msg: "Nothing entered. Type help, or use a label from the Buttons row exactly as shown." }
+    } else if is_no_arg_cmd(cmd) and has_rest {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: ${cmd} takes no arguments. Nothing changed; type help for usage." }
     } else if cmd == "challenge" {
         start_challenge(model)
     } else if cmd == "answer" {
         handle_answer(model, Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
     } else if cmd == "hint" {
         handle_hint(model)
-    } else if model.challenge_active and is_integer_text(cmd) and List.is_empty(trim_ascii_ws(rest_bytes)) {
+    } else if model.challenge_active and is_integer_text(cmd) and !has_rest {
         handle_answer(model, cmd)
     } else if cmd == "next" and (model.challenge_active or model.challenge_set > 0) {
         handle_next(model)
@@ -148,7 +176,7 @@ update = |model, _pid, raw_ev| {
             slide_index: next_idx,
             outline_mode: Bool.False,
             steps: model.steps + 1,
-            last_msg: "SLIDE ${U64.to_str(next_idx + 1)}/${U64.to_str(total)} index=${U64.to_str(next_idx)}",
+            last_msg: "SLIDE ${U64.to_str(next_idx + 1)}/${U64.to_str(total)} index=${U64.to_str(next_idx)}${if next_idx == model.slide_index { " (already at the last slide)" } else { "" }}",
         }
     } else if cmd == "prev" or cmd == "p" {
         slides = parse_deck(model.deck_md)
@@ -159,20 +187,27 @@ update = |model, _pid, raw_ev| {
             slide_index: clamped,
             outline_mode: Bool.False,
             steps: model.steps + 1,
-            last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}",
+            last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}${if clamped == model.slide_index and model.slide_index == 0 { " (already at the first slide)" } else { "" }}",
         }
     } else if cmd == "goto" or cmd == "slide" {
         slides = parse_deck(model.deck_md)
         total = slide_count(slides)
         arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
-        raw_idx = parse_i64_or(arg_str, 0.I64)
-        clamped = clamp_i64_index(raw_idx, total)
-        { ..model,
-            slide_index: clamped,
-            outline_mode: Bool.False,
-            steps: model.steps + 1,
-            last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}",
+        if !is_integer_text(arg_str) {
+            { ..model, steps: model.steps + 1, last_msg: "Rejected: goto needs one whole number, like goto 2. Slide unchanged." }
+        } else {
+            raw_idx = parse_i64_or(arg_str, 0.I64)
+            clamped = clamp_i64_index(raw_idx, total)
+            clamp_note = if raw_idx < 0.I64 or raw_idx >= total.to_i64_wrap() { " (clamped to the deck)" } else { "" }
+            { ..model,
+                slide_index: clamped,
+                outline_mode: Bool.False,
+                steps: model.steps + 1,
+                last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}${clamp_note}",
+            }
         }
+    } else if cmd == "notes" and !is_toggle_arg(lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))) {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: notes takes on, off, or nothing. Notes setting unchanged." }
     } else if cmd == "notes" {
         arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_show = if arg == "on" or arg == "show" or arg == "true" {
@@ -188,6 +223,8 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
             last_msg: "NOTES ${flag_str}",
         }
+    } else if (cmd == "overview" or cmd == "outline") and !is_toggle_arg(lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))) {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: overview takes on, off, or nothing. View mode unchanged." }
     } else if cmd == "overview" or cmd == "outline" {
         arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_outline = if arg == "on" or arg == "show" or arg == "true" {
@@ -203,9 +240,12 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
             last_msg: "OVERVIEW ${mode_str}",
         }
+    } else if cmd == "load" and !has_rest {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: load needs Markdown, or load default for the built-in deck. Current deck unchanged." }
     } else if cmd == "load" {
         decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
-        new_md = if decoded == "" { default_deck_md } else { decoded }
+        decoded_lower = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
+        new_md = if decoded_lower == "default" or decoded_lower == "builtin" or decoded_lower == "built-in" { default_deck_md } else { decoded }
         slides = parse_deck(new_md)
         total = slide_count(slides)
         { ..model,
@@ -220,27 +260,72 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
             last_msg: help_text,
         }
+    } else if cmd == "status" {
+        slides = parse_deck(model.deck_md)
+        total = slide_count(slides)
+        clamped = clamp_u64_index(model.slide_index, total)
+        { ..model, steps: model.steps + 1, last_msg: "STATUS slide=${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)} | ${hud_line(model)}" }
     } else if cmd == "reset" or cmd == "clear" {
-        init(0)
+        # Restart preserves setup: loaded deck, notes/overview preferences,
+        # seed, and any challenge score/banked (no reset farming).
+        slides = parse_deck(model.deck_md)
+        total = slide_count(slides)
+        { ..model,
+            slide_index: 0,
+            steps: model.steps + 1,
+            last_msg: "RESET slide=1/${U64.to_str(total)} index=0 (deck, notes/overview setup, and challenge progress preserved)",
+        }
     } else if cmd == "quit" {
         { ..model,
             steps: model.steps + 1,
             last_msg: "BYE",
         }
+    } else if is_integer_text(cmd) and !has_rest {
+        msg = if model.challenge_set > 0 { "That set is finished. Type next to bank it and start a harder set; no try was used." } else { "No challenge round is active, so that number was not an answer. Type challenge to start." }
+        { ..model, steps: model.steps + 1, last_msg: msg }
     } else {
-        slides = parse_deck(model.deck_md)
-        total = slide_count(slides)
-        clamped = clamp_u64_index(model.slide_index, total)
-        { ..model,
-            slide_index: clamped,
-            steps: model.steps + 1,
-            last_msg: "STATUS slide=${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}",
-        }
+        { ..model, steps: model.steps + 1, last_msg: "Unknown command ${safe_echo(cmd)}. Nothing changed; type help for commands." }
+    }
+}
+
+canonical_alias : Str -> Str
+canonical_alias = |cmd|
+    if cmd == "play" or cmd == "start" {
+        "challenge"
+    } else if cmd == "clue" {
+        "hint"
+    } else if cmd == "guess" {
+        "answer"
+    } else if cmd == "back" or cmd == "previous" {
+        "prev"
+    } else if cmd == "forward" {
+        "next"
+    } else if cmd == "restart" {
+        "reset"
+    } else if cmd == "?" {
+        "help"
+    } else {
+        cmd
+    }
+
+is_no_arg_cmd : Str -> Bool
+is_no_arg_cmd = |cmd| List.contains(["challenge", "hint", "help", "usage", "quit", "reset", "clear", "status", "prev", "p", "next", "n"], cmd)
+
+is_toggle_arg : Str -> Bool
+is_toggle_arg = |arg| List.contains(["", "on", "off", "show", "hide", "true", "false"], arg)
+
+safe_echo : Str -> Str
+safe_echo = |cmd| {
+    bytes = Str.to_utf8(cmd)
+    if !List.is_empty(bytes) and List.len(bytes) <= 24 and List.all(bytes, |b| b >= 33 and b <= 126) {
+        "'${cmd}'"
+    } else {
+        "(unprintable)"
     }
 }
 
 help_text : Str
-help_text = "Commands: next (n) | prev (p) | goto <n> | notes [on|off] | overview [on|off] | load <md> | challenge | answer <n> | hint | reset | clear | help | quit. ${challenge_help} While a challenge set is in play or finished, next banks/waits instead of advancing a slide; n still advances."
+help_text = "Commands: next (n) | prev (p) | goto <n> | notes [on|off] | overview [on|off] | load <md>|default | challenge (play) | answer <n> (guess) | hint (clue) | status | reset/restart (preserves deck, setup, and challenge progress) | help | quit. Buttons row labels work typed verbatim, brackets included. ${challenge_help} While a challenge set is in play or finished, next banks/waits instead of advancing a slide; n still advances."
 
 # =========================================================================
 # Arcade Challenge Mode
@@ -256,7 +341,35 @@ help_text = "Commands: next (n) | prev (p) | goto <n> | notes [on|off] | overvie
 # via `n` at any time, slide navigation is unchanged.
 
 hud_line : Model -> Str
-hud_line = |model| "Goal: ${challenge_goal.to_str()} | Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+hud_line = |model| "Goal: ${effective_goal(model.challenge_set).to_str()} | Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+
+# Escalation: goal rises 50 per set (capped 500); from set 4 only 2 tries.
+effective_goal : U64 -> I64
+effective_goal = |set|
+    if set <= 1 {
+        300.I64
+    } else if set == 2 {
+        350.I64
+    } else if set == 3 {
+        400.I64
+    } else if set == 4 {
+        450.I64
+    } else {
+        500.I64
+    }
+
+max_tries : U64 -> U64
+max_tries = |set| if set >= 4 { 2 } else { 3 }
+
+# Seed rotates question order within a set; sets past 3 rotate the three
+# question banks instead of repeating set 3 forever.
+challenge_question_for : Model -> { prompt : Str, answer : U64, step : Str }
+challenge_question_for = |model| {
+    bank = if model.challenge_set <= 3 { model.challenge_set } else { 1 + (model.challenge_set - 1) % 3 }
+    round = if model.challenge_round < 1 { 1 } else { model.challenge_round }
+    rotated = (round - 1 + model.seed % 5) % 5 + 1
+    challenge_question(bank, rotated)
+}
 
 count_words : Str -> U64
 count_words = |text| {
@@ -333,18 +446,21 @@ challenge_question = |set, round| {
 
 challenge_hint_text : Model -> Str
 challenge_hint_text = |model| {
-    question = challenge_question(model.challenge_set, model.challenge_round)
+    question = challenge_question_for(model)
     margin = question.answer / 3 + 2
     low = if question.answer > margin { question.answer - margin } else { 0 }
     high = question.answer + margin
     "the answer is between ${U64.to_str(low)} and ${U64.to_str(high)}; first step: ${question.step}."
 }
 
-try_points : U64 -> I64
-try_points = |tries| match tries {
-    3 => 100.I64
-    2 => 60.I64
-    _ => 30.I64
+try_points : U64, U64 -> I64
+try_points = |tries_left, set| {
+    used = if tries_left >= max_tries(set) { 0 } else { max_tries(set) - tries_left }
+    match used {
+        0 => 100.I64
+        1 => 60.I64
+        _ => 30.I64
+    }
 }
 
 streak_bonus : U64 -> I64
@@ -356,39 +472,47 @@ streak_bonus = |streak| match streak {
     _ => 40.I64
 }
 
-challenge_grade : I64 -> Str
-challenge_grade = |score| if score >= 500.I64 { "S" } else if score >= 400.I64 { "A" } else if score >= 300.I64 { "B" } else if score >= 200.I64 { "C" } else { "D" }
+challenge_grade : I64, I64 -> Str
+challenge_grade = |score, goal| if score >= goal + 200.I64 { "S" } else if score >= goal + 100.I64 { "A" } else if score >= goal { "B" } else if score >= goal - 100.I64 { "C" } else { "D" }
 
-finish_banner : I64 -> Str
-finish_banner = |score| if score >= challenge_goal { "WIN! You reached the ${challenge_goal.to_str()}-point goal!" } else { "LOSE - round 5 finished below the ${challenge_goal.to_str()}-point goal." }
+finish_banner : I64, I64 -> Str
+finish_banner = |score, goal| if score >= goal { "WIN! You reached the ${goal.to_str()}-point goal!" } else { "LOSE - the set finished below the ${goal.to_str()}-point goal." }
 
 start_challenge : Model -> Model
-start_challenge = |model| { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0.I64, challenge_banked: 0.I64, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Challenge started! Reach ${challenge_goal.to_str()} points in 5 rounds about the built-in deck. Round 1/5 is below; answer with answer <n> or a bare number." }
+start_challenge = |model| {
+    if model.challenge_active {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: a challenge set is already in play (round ${U64.to_str(model.challenge_round)}/5). Finish it; restarting would farm revealed answers." }
+    } else if model.challenge_set > 0 {
+        { ..model, steps: model.steps + 1, last_msg: "Rejected: the finished set is unbanked. Type next to bank ${model.challenge_score.to_str()} points and start a harder set." }
+    } else {
+        { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0.I64, challenge_banked: 0.I64, challenge_tries: max_tries(1), challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "GOAL: reach ${effective_goal(1).to_str()} points in 5 rounds about the built-in deck. Round 1/5 is below; answer with answer <n> or a bare number." }
+    }
+}
 
 correct_answer : Model -> Model
 correct_answer = |model| {
-    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
+    points = try_points(model.challenge_tries, model.challenge_set) + streak_bonus(model.challenge_streak)
     score = model.challenge_score + points
     streak = model.challenge_streak + 1
     if model.challenge_round < 5 {
-        { ..model, steps: model.steps + 1, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_hint_used: Bool.False, last_msg: "Correct! +${points.to_str()} points (score ${score.to_str()}). Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+        { ..model, steps: model.steps + 1, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: max_tries(model.challenge_set), challenge_hint_used: Bool.False, last_msg: "Correct! +${points.to_str()} points (score ${score.to_str()}). Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
     } else {
-        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, last_msg: "Correct! +${points.to_str()} points. ${finish_banner(score)} Final score ${score.to_str()}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set." }
+        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, last_msg: "Correct! +${points.to_str()} points. ${finish_banner(score, effective_goal(model.challenge_set))} Final score ${score.to_str()}, grade ${challenge_grade(score, effective_goal(model.challenge_set))}. Type next to bank it and start a harder set." }
     }
 }
 
 wrong_answer : Model -> Model
 wrong_answer = |model| {
     tries = if model.challenge_tries > 0 { model.challenge_tries - 1 } else { 0 }
-    question = challenge_question(model.challenge_set, model.challenge_round)
+    question = challenge_question_for(model)
     answer = question.answer
     if tries > 0 {
         msg = if tries == 1 { "Wrong. DANGER: last try! One try left in round ${U64.to_str(model.challenge_round)}/5." } else { "Wrong. ${U64.to_str(tries)} tries left in round ${U64.to_str(model.challenge_round)}/5." }
         { ..model, steps: model.steps + 1, challenge_tries: tries, last_msg: msg }
     } else if model.challenge_round < 5 {
-        { ..model, steps: model.steps + 1, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+        { ..model, steps: model.steps + 1, challenge_round: model.challenge_round + 1, challenge_tries: max_tries(model.challenge_set), challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
     } else {
-        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. ${finish_banner(model.challenge_score)} Final score ${model.challenge_score.to_str()}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set." }
+        { ..model, steps: model.steps + 1, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. ${finish_banner(model.challenge_score, effective_goal(model.challenge_set))} Final score ${model.challenge_score.to_str()}, grade ${challenge_grade(model.challenge_score, effective_goal(model.challenge_set))}. Type next to bank it and start a harder set." }
     }
 }
 
@@ -405,7 +529,7 @@ is_integer_text = |text| {
 
 handle_answer : Model, Str -> Model
 handle_answer = |model, arg| {
-    question = challenge_question(model.challenge_set, model.challenge_round)
+    question = challenge_question_for(model)
     if !model.challenge_active {
         { ..model, steps: model.steps + 1, last_msg: "No challenge round is active. Type challenge to start." }
     } else if !is_integer_text(arg) {
@@ -438,7 +562,7 @@ handle_next = |model| {
     } else {
         banked = model.challenge_banked + model.challenge_score
         set = model.challenge_set + 1
-        { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0.I64, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Banked ${model.challenge_score.to_str()} points (banked total ${banked.to_str()}). Harder set ${U64.to_str(set)}: round 1/5, goal ${challenge_goal.to_str()}." }
+        { ..model, steps: model.steps + 1, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0.I64, challenge_banked: banked, challenge_tries: max_tries(set), challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Banked ${model.challenge_score.to_str()} points (banked total ${banked.to_str()}). GOAL: harder set ${U64.to_str(set)}: round 1/5, goal ${effective_goal(set).to_str()}, ${U64.to_str(max_tries(set))} tries per round." }
     }
 }
 
@@ -447,20 +571,28 @@ challenge_lines = |model| {
     if model.challenge_set == 0 {
         []
     } else if model.challenge_active {
-        question = challenge_question(model.challenge_set, model.challenge_round)
+        question = challenge_question_for(model)
         base = [
-            "Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - goal ${challenge_goal.to_str()}",
+            "Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - GOAL ${effective_goal(model.challenge_set).to_str()}",
             question.prompt,
             "Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Tries left: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}",
         ]
         with_danger = if model.challenge_tries == 1 { List.append(base, "DANGER: last try!") } else { base }
-        needed = challenge_goal - model.challenge_score
-        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${needed.to_str()} more points to win!") } else { with_danger }
+        goal = effective_goal(model.challenge_set)
+        needed = goal - model.challenge_score
+        max_future = try_points(model.challenge_tries, model.challenge_set) + streak_bonus(model.challenge_streak) + (5 - model.challenge_round).to_i64_wrap() * 140.I64
+        with_final = if model.challenge_score + max_future < goal {
+            List.append(with_danger, "DANGER: the ${goal.to_str()}-point goal is out of reach this set - play for grade and banked points, then next.")
+        } else if model.challenge_round == 5 and model.challenge_score < goal {
+            List.append(with_danger, "DANGER: final round - you need ${needed.to_str()} more points to win!")
+        } else {
+            with_danger
+        }
         if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
     } else {
         [
-            finish_banner(model.challenge_score),
-            "Final score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Grade: ${challenge_grade(model.challenge_score)}",
+            finish_banner(model.challenge_score, effective_goal(model.challenge_set)),
+            "Final score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Grade: ${challenge_grade(model.challenge_score, effective_goal(model.challenge_set))}",
             "Type next to bank ${model.challenge_score.to_str()} points and start a harder set, or challenge to restart.",
         ]
     }
@@ -702,7 +834,7 @@ render_semantic = |model, _w, _h| {
         Ui.page(
             "Decks - ${cur.title}",
             List.concat(
-                [toolbar, Ui.text(button_row), Ui.text(hud_line(model))],
+                [toolbar, Ui.text(buttons_line(model)), Ui.text(hud_line(model))],
                 List.concat(challenge_nodes, [main_panel, Ui.text(help_text), status]),
             ),
         ),
@@ -733,7 +865,7 @@ stdio_view = |model| {
 
     header = [
         "DECKS slide=${U64.to_str(clamped + 1)}/${U64.to_str(total)} clamped_index=${U64.to_str(clamped)} notes=${notes_flag} mode=${mode_flag}",
-        button_row,
+        buttons_line(model),
         hud_line(model),
         "TITLE: ${cur.title}",
     ]
@@ -794,7 +926,8 @@ records = |model| {
             { key: "challenge_tries", value: RocJson.Number(U64.to_str(model.challenge_tries)) },
             { key: "challenge_streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
             { key: "challenge_hint_used", value: RocJson.Bool(model.challenge_hint_used) },
-            { key: "challenge_goal", value: RocJson.Number(challenge_goal.to_str()) },
+            { key: "challenge_goal", value: RocJson.Number(effective_goal(model.challenge_set).to_str()) },
+            { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
         ]),
     "{}")
 }
@@ -814,10 +947,15 @@ snapshot = |model| {
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
     ]
-    fields = if model.challenge_set == 0 {
+    with_seed = if model.seed == 0 {
         base
     } else {
-        List.concat(base, [
+        List.concat(base, [{ key: "seed", value: RocJson.Number(U64.to_str(model.seed)) }])
+    }
+    fields = if model.challenge_set == 0 {
+        with_seed
+    } else {
+        List.concat(with_seed, [
             { key: "challenge_active", value: RocJson.Bool(model.challenge_active) },
             { key: "challenge_set", value: RocJson.Number(U64.to_str(model.challenge_set)) },
             { key: "challenge_round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
@@ -844,13 +982,30 @@ restore = |raw| {
                 slides = parse_deck(md)
                 total = slide_count(slides)
                 idx = clamp_u64_index(RocJson.get_digits_u64_or(obj, "slide_index", 19, 0), total)
-                c_set = RocJson.get_digits_u64_or(obj, "challenge_set", 19, 0)
+                c_set_raw = RocJson.get_digits_u64_or(obj, "challenge_set", 19, 0)
+                c_set = if c_set_raw > 99 { 99 } else { c_set_raw }
                 c_round_raw = RocJson.get_digits_u64_or(obj, "challenge_round", 19, 0)
-                c_round = if c_set == 0 { 0 } else if c_round_raw < 1 { 1 } else if c_round_raw > 5 { 5 } else { c_round_raw }
+                c_round0 = if c_set == 0 { 0 } else if c_round_raw < 1 { 1 } else if c_round_raw > 5 { 5 } else { c_round_raw }
                 c_tries_raw = RocJson.get_digits_u64_or(obj, "challenge_tries", 19, 3)
-                c_tries = if c_tries_raw > 3 { 3 } else { c_tries_raw }
+                c_tries0 = if c_tries_raw > max_tries(c_set) { max_tries(c_set) } else { c_tries_raw }
+                # A forged "finished" snapshot before round 5 resumes play
+                # instead of becoming bankable; scores/banked clamp to what
+                # legitimate play could have reached by this round/set.
+                raw_active = RocJson.get_bool_or(obj, "challenge_active", Bool.False)
+                resumed = if c_set > 0 and !raw_active and c_round0 < 5 {
+                    if c_tries0 > 0 {
+                        { active: Bool.True, round: c_round0, tries: c_tries0 }
+                    } else {
+                        { active: Bool.True, round: c_round0 + 1, tries: max_tries(c_set) }
+                    }
+                } else {
+                    { active: c_set > 0 and raw_active and c_tries0 > 0, round: c_round0, tries: c_tries0 }
+                }
                 c_streak_raw = RocJson.get_digits_u64_or(obj, "challenge_streak", 19, 0)
-                c_active = c_set > 0 and RocJson.get_bool_or(obj, "challenge_active", Bool.False) and c_tries > 0
+                max_streak = if resumed.active { resumed.round - 1 } else { 5 }
+                max_score = if c_set == 0 { 0.I64 } else if resumed.active { (resumed.round - 1).to_i64_wrap() * 140.I64 } else { 600.I64 }
+                min_score = if c_set == 0 { 0.I64 } else { 0.I64 - resumed.round.to_i64_wrap() * 25.I64 }
+                max_banked = if c_set == 0 { 0.I64 } else { (c_set - 1).to_i64_wrap() * 600.I64 }
                 {
                     deck_md: md,
                     slide_index: idx,
@@ -858,14 +1013,15 @@ restore = |raw| {
                     outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
-                    challenge_active: c_active,
+                    challenge_active: resumed.active,
                     challenge_set: c_set,
-                    challenge_round: c_round,
-                    challenge_score: parse_i64_or(RocJson.get_string_or(obj, "challenge_score", "0"), 0.I64),
-                    challenge_banked: parse_i64_or(RocJson.get_string_or(obj, "challenge_banked", "0"), 0.I64),
-                    challenge_tries: c_tries,
-                    challenge_streak: if c_streak_raw > 5 { 5 } else { c_streak_raw },
+                    challenge_round: resumed.round,
+                    challenge_score: clamp_i64(parse_i64_or(RocJson.get_string_or(obj, "challenge_score", "0"), 0.I64), min_score, max_score),
+                    challenge_banked: clamp_i64(parse_i64_or(RocJson.get_string_or(obj, "challenge_banked", "0"), 0.I64), 0.I64, max_banked),
+                    challenge_tries: resumed.tries,
+                    challenge_streak: if c_streak_raw > max_streak { max_streak } else { c_streak_raw },
                     challenge_hint_used: c_set > 0 and RocJson.get_bool_or(obj, "challenge_hint_used", Bool.False),
+                    seed: RocJson.get_digits_u64_or(obj, "seed", 19, 0),
                 }
             }
         }
@@ -886,11 +1042,12 @@ split_raw_command = |raw| {
     } else {
         end_cmd = find_ascii_ws(bytes, start, len)
         cmd_raw = List.sublist(bytes, { start: start, len: end_cmd - start })
-        cmd_clean = if List.len(cmd_raw) > 0 and RocText.byte_at(cmd_raw, 0) == 47 {
+        cmd_no_lead = if List.len(cmd_raw) > 1 and (RocText.byte_at(cmd_raw, 0) == 47 or RocText.byte_at(cmd_raw, 0) == 91) {
             List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
         } else {
             cmd_raw
         }
+        cmd_clean = strip_cmd_punct(cmd_no_lead)
         cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (RocText.byte_at(bytes, end_cmd) == 32 or RocText.byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
@@ -903,6 +1060,22 @@ split_raw_command = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         { cmd: cmd, rest_bytes: rest }
+    }
+}
+
+# "[Challenge]", "challenge!", "hint:" all canonicalise to the bare command.
+strip_cmd_punct : List(U8) -> List(U8)
+strip_cmd_punct = |bytes| {
+    len = List.len(bytes)
+    if len > 1 {
+        last = RocText.byte_at(bytes, len - 1)
+        if last == 93 or last == 33 or last == 46 or last == 44 or last == 58 or last == 59 {
+            strip_cmd_punct(List.sublist(bytes, { start: 0, len: len - 1 }))
+        } else {
+            bytes
+        }
+    } else {
+        bytes
     }
 }
 
@@ -999,6 +1172,9 @@ trim_end_crlf = |bytes, end| {
 
 lowercase_ascii : Str -> Str
 lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
+
+clamp_i64 : I64, I64, I64 -> I64
+clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| {
@@ -1154,7 +1330,7 @@ expect {
     and last.title == "Last"
 }
 
-# UX conformance oracle: help/usage preserve deck state without leaking across mutations; reset/clear restore default deck; semantic view exposes help and reset.
+# UX conformance oracle: help/usage preserve deck state; reset/clear/restart preserve the loaded deck and notes/overview setup; semantic view exposes help and reset.
 expect {
     m_mod = update(update(update(init(0), 1, "load # Custom\\nBody"), 1, "notes off"), 1, "overview on")
     m_help = update(m_mod, 1, "help")
@@ -1168,11 +1344,13 @@ expect {
     and !m_help.show_notes
     and m_help.outline_mode
     and !Str.contains(m_after.last_msg, "Commands:")
-    and m_reset.deck_md == default_deck_md
+    and m_reset.deck_md == m_mod.deck_md
     and m_reset.slide_index == 0
-    and m_reset.show_notes
-    and !m_reset.outline_mode
-    and m_clear.deck_md == default_deck_md
+    and !m_reset.show_notes
+    and m_reset.outline_mode
+    and Str.contains(m_reset.last_msg, "preserved")
+    and m_clear.deck_md == m_mod.deck_md
+    and update(m_mod, 1, "load default").deck_md == default_deck_md
     and Str.contains(view(init(0)), "\"id\":\"reset\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
 }
@@ -1180,11 +1358,11 @@ expect {
 # Challenge oracle: button row and goal/score/round HUD are in both views,
 # and pre-challenge snapshots carry no challenge keys (legacy form).
 expect {
-    Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    Str.contains(view(init(0)), "Buttons: [Challenge] [Next] [Prev] [Notes] [Overview] [Help]")
     and Str.contains(view(init(0)), "Goal: 300")
     and Str.contains(view(init(0)), "Score: 0")
     and Str.contains(view(init(0)), "Round: 0/5")
-    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(init(0)), "Buttons: [Challenge] [Next] [Prev] [Notes] [Overview] [Help]")
     and !Str.contains(snapshot(init(0)), "challenge_")
     and update(init(0), 1, "next").slide_index == 1
 }
@@ -1284,4 +1462,102 @@ expect {
     and legacy.challenge_set == 0 and !legacy.challenge_active
     and legacy.challenge_score == 0.I64 and legacy.steps == 3
     and !Str.contains(snapshot(legacy), "challenge_")
+}
+
+# Second pass: Buttons labels work verbatim typed (brackets, case, multi-word
+# toolbar labels, aliases), and the row is state-aware.
+expect {
+    b1 = update(init(0), 1, "[Challenge]")
+    b2 = update(b1, 1, "[HINT]")
+    b3 = update(init(0), 1, "Hide Notes")
+    b4 = update(update(init(0), 1, "overview on"), 1, "Slide View")
+    b5 = update(init(0), 1, "[Next Slide]")
+    b6 = update(init(0), 1, "PLAY")
+    b1.challenge_active and b1.challenge_round == 1
+    and Str.contains(stdio_view(b1), "Buttons: [Hint] [Next] [Prev] [Notes] [Overview] [Help]")
+    and !Str.contains(buttons_line(b1), "[Challenge]")
+    and b2.challenge_hint_used and b2.challenge_score == 0.I64 - 25.I64
+    and !b3.show_notes and !b4.outline_mode
+    and b5.slide_index == 1
+    and b6.challenge_active
+    and Str.contains(update(b1, 1, "[Help]").last_msg, "Commands:")
+    and update(init(0), 1, "[Notes]").show_notes == Bool.False
+    and update(init(0), 1, "[Overview]").outline_mode
+    and update(update(init(0), 1, "next"), 1, "[Prev]").slide_index == 0
+}
+
+# Second pass exploit regression: revealed answers cannot be farmed by
+# restarting the challenge or resetting; reset preserves deck/setup/banked.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999")
+    w2 = update(w1, 1, "answer 999")
+    w3 = update(w2, 1, "answer 999")
+    again = update(w3, 1, "challenge")
+    custom = update(update(update(w3, 1, "load # Mine\\n- x"), 1, "notes off"), 1, "overview on")
+    reset = update(custom, 1, "reset")
+    w3.challenge_round == 2 and Str.contains(w3.last_msg, "the answer was 4")
+    and again.challenge_round == 2 and again.challenge_score == w3.challenge_score
+    and Str.contains(again.last_msg, "Rejected")
+    and reset.deck_md == custom.deck_md and !reset.show_notes and reset.outline_mode
+    and reset.challenge_active and reset.challenge_round == 2
+    and reset.challenge_score == custom.challenge_score
+    and reset.slide_index == 0
+}
+
+# Second pass: empty/unknown/invalid inputs get a notice and change nothing
+# but steps; status is a real command; extra arguments are rejected.
+expect {
+    m0 = update(init(0), 1, "goto 1")
+    e1 = update(m0, 1, "")
+    e2 = update(m0, 1, "frobnicate")
+    e3 = update(m0, 1, "goto banana")
+    e4 = update(m0, 1, "notes banana")
+    e5 = update(m0, 1, "load")
+    e6 = update(m0, 1, "challenge please")
+    e7 = update(m0, 1, "7")
+    st = update(m0, 1, "status")
+    e1.slide_index == 1 and Str.contains(e1.last_msg, "Nothing entered")
+    and e2.slide_index == 1 and Str.contains(e2.last_msg, "Unknown command 'frobnicate'")
+    and e3.slide_index == 1 and Str.contains(e3.last_msg, "Rejected: goto")
+    and e4.show_notes == m0.show_notes and Str.contains(e4.last_msg, "Rejected: notes")
+    and e5.deck_md == m0.deck_md and Str.contains(e5.last_msg, "Rejected: load")
+    and !e6.challenge_active and Str.contains(e6.last_msg, "takes no arguments")
+    and Str.contains(e7.last_msg, "No challenge round is active")
+    and Str.contains(st.last_msg, "STATUS slide=2/4")
+    and Str.contains(update(init(0), 1, "prev").last_msg, "already at the first slide")
+}
+
+# Second pass: forged snapshots clamp to legitimately reachable values and
+# a forged early "finished" set resumes play instead of banking; seed
+# rotates question order and rides snapshots additively.
+expect {
+    forged = restore("{\"v\":1,\"deck_md\":\"# A\",\"slide_index\":0,\"show_notes\":true,\"outline_mode\":false,\"steps\":0,\"last_msg\":\"x\",\"challenge_active\":false,\"challenge_set\":2,\"challenge_round\":1,\"challenge_score\":\"999999\",\"challenge_banked\":\"999999\",\"challenge_tries\":3,\"challenge_streak\":5,\"challenge_hint_used\":false}")
+    seeded = update(init(1), 1, "challenge")
+    seeded_rt = restore(snapshot(seeded))
+    forged.challenge_active and forged.challenge_round == 1
+    and forged.challenge_score == 0.I64 and forged.challenge_banked == 600.I64
+    and forged.challenge_streak == 0
+    and Str.contains(update(forged, 1, "next").last_msg, "Finish this set first")
+    and challenge_question_for(seeded).answer == 2
+    and update(seeded, 1, "answer 2").challenge_score == 100.I64
+    and seeded_rt.seed == 1 and snapshot(seeded_rt) == snapshot(seeded)
+    and !Str.contains(snapshot(init(0)), "\"seed\"")
+}
+
+# Second pass escalation: set 2 goal is 350, set 4 has goal 450 and only
+# 2 tries (first-try correct still scores 100), questions rotate banks.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    win = update(update(update(update(update(c1, 1, "answer 4"), 1, "answer 2"), 1, "answer 4"), 1, "answer 8"), 1, "answer 13")
+    set2 = update(win, 1, "next")
+    set4 = update(restore("{\"v\":1,\"deck_md\":\"# A\",\"slide_index\":0,\"show_notes\":true,\"outline_mode\":false,\"steps\":0,\"last_msg\":\"x\",\"challenge_active\":false,\"challenge_set\":3,\"challenge_round\":5,\"challenge_score\":\"400\",\"challenge_banked\":\"900\",\"challenge_tries\":0,\"challenge_streak\":2,\"challenge_hint_used\":false}"), 1, "next")
+    Str.contains(win.last_msg, "WIN")
+    and set2.challenge_set == 2 and Str.contains(hud_line(set2), "Goal: 350")
+    and set2.challenge_tries == 3
+    and set4.challenge_set == 4 and set4.challenge_tries == 2
+    and Str.contains(hud_line(set4), "Goal: 450")
+    and Str.contains(buttons_line(win), "Buttons: [Next]")
+    and update(set4, 1, "answer 4").challenge_score == 100.I64
+    and effective_goal(9) == 500.I64 and max_tries(9) == 2
 }

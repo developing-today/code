@@ -10,23 +10,26 @@ The app is pure: it reads no clock and no random source. Deal N comes from the c
 2. Four free cells each hold one card. Four home piles build each suit up from the ace to the king.
 3. A column takes a card one rank lower and of the other colour. An empty column takes any card.
 4. Only the top card of a column or a free cell moves, but a run in order can move as one supermove. A supermove carries up to (free cells + 1) × 2^(empty columns) cards, not counting the column it moves to.
-5. The deal is won when every home pile reaches its king, and stuck when no legal move remains; both are announced at once, and `undo`, `restart` or `new` is the way out of a dead end. Reaching 13, 26 or 39 cards home is announced with the score.
+5. The deal is won when every home pile reaches its king, and lost (stuck) when no legal move remains; both are announced at once with a grade (S/A/B/C for a win by effective moves — moves plus hint/undo/restart weight — D/E/F for a loss by cards home), and `undo`, `restart` or `next` is the way out of a dead end. Reaching 13, 26 or 39 cards home is announced with the score. The table always shows a GOAL line, a DANGER line (free cells, low-move and grade-cap warnings; no exact legal-move oracle) and a state-aware `Buttons:` row.
 
-A refused move changes nothing and says why, for example `ERROR: does_not_fit 5H on 6H` or `ERROR: too_many_cards 6 capacity 5`.
+A refused move, empty input, an unknown command or stray extra words changes nothing at all (not even the step count) and says why loudly, for example `ERROR: does_not_fit 5H on 6H` or `ERROR: empty_command - try help`. Only state-changing commands advance `steps`.
 
 ## Commands
 
 | Command                    | Effect                                                 |
 | -------------------------- | ------------------------------------------------------ |
 | `move <from> <to> [count]` | Move cards; `m` is short for `move`                    |
-| `move <from><to>`          | The same, written as one word: `move 3a`, `move 1h`    |
+| `move <from><to>`, `<from><to>` | The same, written as one word: `move 3a`, `1h`    |
 | `auto` (`a`)               | Send home every card that no card still out could need |
-| `undo` (`u`)               | Reverse the last move (one card of an `auto` run)      |
-| `hint` (`tip`)             | Name a legal move: home first, then a fitting column   |
-| `score`                    | Show the score: 100/card home + 500 won − 2/move       |
-| `new [deal]` (`next`)      | Start deal 1 to 1000000, or the next deal              |
-| `restart`                  | Deal the same number again                             |
-| `help`, `quit`             | Show the commands, or end the session                  |
+| `undo` (`u`)               | Reverse the last move (one card of an `auto` run); costs 10 score, never refunded |
+| `hint` (`tip`)             | Name a legal move: home first, then a fitting column; limited (3/2/1 by level), costs 25 × level, never refunded |
+| `score` (`status`)         | Show score, level, hints left, restarts and grade: 100/card home + 500 won − 2/move − hint/undo/restart costs |
+| `next`                     | After a win: next deal, level up, penalties clear. After a loss: next deal, level eases (floor 1), penalties clear. Mid-deal: abandon, same level, penalties carried |
+| `new <deal>` / `next <deal>` | Pick deal 1 to 1000000 by seed; level and penalties carry (no seed-replay reset), replaying the same played deal charges a restart |
+| `restart` (`reset`)        | Deal the same number again, keeping level and penalties; costs 50 once the deal has been played/hinted/undone |
+| `help` (`rules`), `quit`   | Show the commands, or end the session                  |
+
+Commands are case-insensitive and aliases (`mv`, `status`, `reset`, `rules`, `exit`, plus the legacy capitalised labels) drive the same commands. The `Buttons:` row and the default-controls deck buttons are the exact lowercase commands available right now — e.g. `Buttons: auto | undo | hint | score | next | restart | help | quit` — omitting dead ones (no `undo` before a move, no `hint` when spent, no `auto`/`hint` once won or stuck), so a tap, a text-box entry and a terminal line run the identical command. Stray extra words and an explicit move count of 0 are refused with a usage error.
 
 Places are columns `1` to `8`, free cells `a` to `d` and home `h`. Between columns, a move with no count carries the run whose lowest card fits the column it lands on, or, onto an empty column, the longest run the supermove capacity allows. Give a count, as in `move 2 5 3`, to move a shorter run onto an empty column.
 
@@ -34,16 +37,16 @@ Places are columns `1` to `8`, free cells `a` to `d` and home `h`. Between colum
 
 ## Records and saves
 
-Records carry the deal number, the columns, the free cells, the home piles, the move count, the journal and an `app_result` whose outcome is `won` or `in_progress`.
+Records carry the deal number, level, hints/undos/restarts used, grade, the columns, the free cells, the home piles, the move count, the journal and an `app_result` whose outcome is `won`, `stuck` or `in_progress`.
 
-A snapshot holds the same table. A restore refuses a snapshot that does not hold each of the 52 cards exactly once, counting the cards each home pile stands for, and starts deal 1 instead.
+A snapshot holds the same table plus additive `level`, `hints_used`, `undos_used`, `restarts_used` and `check` fields; a legacy snapshot without them restores at level 1 with no penalties. A restore refuses a snapshot that does not hold each of the 52 cards exactly once (counting the cards each home pile stands for), a checked snapshot whose `check` does not match its table and counters (a tampered near-win), or oversized journal entries/messages, and starts deal 1 instead; absurd move/step/penalty counts are clamped.
 
 ## Manifest metadata (`app.toml`)
 
-- **App ID / Route:** `freecell` (`FreeCell`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/freecell`)
+- **App ID / Route:** `freecell` (`name = "FreeCell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/freecell"`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 18 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 27 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 

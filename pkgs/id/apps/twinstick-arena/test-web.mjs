@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the last outcome; the body is the app state.
+const snapshotBody = (text) => text.split("\n#outcome ")[0];
 
 const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1], stop: [0, 0] };
 const DIAG = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
@@ -95,7 +97,8 @@ function tick(m) {
         if (!inside(1, e.y + e.dy)) e.dy = -e.dy;
         e.x += e.dx; e.y += e.dy;
       }
-      if (e.k === "S" && m.t % 30 === 0 && alive + born.length < 20) born.push({ k: "c", x: e.x, y: e.y, dx: 0, dy: 0, hp: 1 });
+      // A spawner counts its births in dx and stops at twelve, so it must be killed to clear the wave.
+      if (e.k === "S" && m.t % 30 === 0 && e.dx < 12 && alive + born.length < 20) { born.push({ k: "c", x: e.x, y: e.y, dx: 0, dy: 0, hp: 1 }); e.dx++; }
     }
     m.enemies.push(...born);
     if (m.queue.length > 0 && m.t % 4 === 0) {
@@ -214,7 +217,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
       const { outcome, app_result, waves, ...rest } = r;
       assert.deepEqual(rest, records(m), where);
       assert.equal(app_result.score, m.score, where);
-      assert.equal(app.snapshot(), snapshot(m), where);
+      assert.equal(snapshotBody(app.snapshot()), snapshot(m), where);
       if (!restored && m.t >= 300) {
         restored = true;
         const snap = app.snapshot();
@@ -225,7 +228,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
       checked++;
     }
     if (done(m)) {
-      assert.match(app.view(), m.phase === "won" ? /All 5 waves cleared/ : /Game over on wave \d/);
+      assert.match(app.view(), m.phase === "won" ? /All 5 waves cleared/i : /game over on wave \d/i);
       assert.deepEqual(app.wants().subscribe, []);
     }
   }

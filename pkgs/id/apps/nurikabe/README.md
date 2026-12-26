@@ -3,27 +3,63 @@
 A deterministic 7 by 7 Nurikabe puzzle for Plaza on `roc-world`,
 `roc-web-wasm`, and line-oriented `roc-stdio`. Paint the sea so that every
 island holds exactly one number and that many cells, all the sea is one
-orthogonally connected piece, and no 2 by 2 block is all sea.
+orthogonally connected piece, and no 2 by 2 block is all sea. Solving banks
+the score; `next` raises the level and tightens the budgets. Wrong marks
+are strikes, hints are capped and cost points, and running out of strikes
+or moves loses the puzzle.
 
 ## Controls
 
 - `sea b3` paints row B, column 3 as sea, `dot b3` marks it as island and
-  `clear b3` takes the mark off.
+  `clear b3` takes the mark off. Aliases work too: `water`/`flood` for sea,
+  `island`/`land` for dot, `erase`/`blank`/`remove` for clear, and cells may
+  be written `3b`. Input is case-insensitive and bracketed button labels
+  (`[Hint]`) are accepted; everything is canonicalised (`sea B3`, `undo`,
+  `hint`, `new`, `reset`) before it reaches the history tape or a snapshot.
 - `b3` alone, or a primary pointer click (`type: "pointer"`, `event: "release"`,
   `button: "primary"`, `is_click: true`, `x >= 4`, `y >= 1`, mapping
   `col = (x - 4) / 2` and `row = y - 1`) on the cell in the text view, cycles
   it from unknown to sea to island and back.
-- `undo` takes back the last mark change. `hint` paints one true sea cell.
-- The button row under the grid — `[Undo] [Hint] [New] [Reset]` — works by tap/click, no keyboard needed.
-- Live score: +10 per correct sea cell, +50 per completed island, +200 for the solve; wrong sea, pools and split sea cost points. Pool and island-overfull moves are called out in the message line, and overfull islands show `!` in the Islands line.
-- `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+- The declared button row is state-appropriate and every label works typed
+  or tapped (pointer row `y = 15`, or the legacy compact row `y = 8`, with
+  column ranges matching the printed labels):
+  - solving: `Buttons: [Hint] [Check] [Undo] [Next] [Reset] [Help]`
+  - solved: `Buttons: [Next] [Reset] [Help]`
+  - lost: `Buttons: [Reset] [Next] [Help]`
+- `check` (aliases `verify`, `status`) reports sea parts, pools, overfull
+  and completed islands; `help` (aliases `?`, `commands`) repeats the
+  command line. Neither spends a move nor enters the tape.
+- `undo` (alias `back`) takes back the last mark change; it does not refund
+  strikes. `hint` (alias `h`) paints one true sea cell, capped per puzzle
+  (3 at level 1, 2 at level 2, 1 after) and costing 30 points each, so it
+  cannot spam-solve.
+- A wrong sea or island mark is a strike (-15 points, called out in the
+  message). The strike budget is 5 at level 1, 4 at level 2, then 3; the
+  move budget is 80 at level 1, dropping 5 per level to a floor of 50.
+  Reaching the strike budget, or passing the move budget unsolved, loses
+  the puzzle (grade F). The view always carries a `GOAL:` line and a
+  `Danger:` line that escalates to `DANGER:` one strike or ten moves from
+  losing, and shows the letter grade (S/A/B/C by moves, hints and strikes)
+  once solved.
+- Live score: +10 per correct sea cell, +50 per completed island, +200 for
+  the solve; wrong sea, pools, split sea, hints and strikes cost points.
+  Pool and island-overfull moves are called out in the message line, and
+  overfull islands show `!` in the Islands line.
+- `next` (aliases `new`, `skip`) deals the next puzzle one level up: after
+  a solve it banks the puzzle score first; abandoning an unsolved or lost
+  puzzle banks nothing. `reset` (aliases `restart`, `retry`) retries the
+  same puzzle at the same level, preserving the banked score (an unbanked
+  solve is given up).
+- Unknown commands, extra words, marking a numbered cell, repeating a mark,
+  undoing with nothing to undo, and playing after the puzzle is solved or
+  lost are all refused with a visible notice in the message line. Refusals
+  spend no move and are not taped, so a snapshot taken after a notice
+  restores to the last taped state (the notice itself is not preserved).
 
-Inputs longer than 200 UTF-8 bytes are ignored. Numbered cells cannot be
-marked. Unknown and island cells both count as land for the win, so island
-marks are only notes. The `Islands` line counts, for each number, the cells
-joined to it through other island marks. Once the puzzle is solved, further
-marks and undos are refused until a new puzzle is dealt.
+Inputs longer than 200 UTF-8 bytes are refused with the same notice.
+Numbered cells cannot be marked. Unknown and island cells both count as
+land for the win, so island marks are only notes. The `Islands` line counts,
+for each number, the cells joined to it through other island marks.
 
 ## Generation
 
@@ -41,17 +77,27 @@ layout, so any valid painting wins.
 
 `records()` emits JSON containing `app_id` (`"nurikabe"`), `seed`, `puzzle`,
 `clues`, `cells` (each cell as a number, `#` for sea, `*` for an island mark,
-or `.` for unknown), `islands`, `sea`, `sea_parts`, `pools`, `moves`, `won`,
-`message`, `board`, `hash`, `history_length`, and `app_result` (`app_id`,
-`result_kind: "puzzle"`, `players: ["player"]`, `outcome: "won" |
-"in_progress"`, `summary: "<sea> sea cells, <moves> moves"`). The hidden
-layout never appears in the records or the view.
+or `.` for unknown), `islands`, `sea`, `sea_parts`, `pools`, `moves`,
+`level`, `bank`, `hints`, `strikes`, `won`, `lost`, `grade`, `score`
+(this puzzle), `total_score` (bank plus this puzzle), `message`, `board`,
+`hash`, `history_length`, and `app_result` (`app_id`,
+`result_kind: "puzzle"`, `players: ["player"]`, `outcome: "won" | "lost" |
+"in_progress"`, `score` = bank plus this puzzle, `summary: "<sea> sea
+cells, <moves> moves, level <level>"`). The hidden layout never appears in
+the records or the view.
 
 `snapshot` encodes a JSON `version: 1` object with `version`, `seed`,
-`history` (every accepted command), and `hash`. `restore` validates all four
+`history` (every taped command, canonicalised), and `hash`. The hash binds
+the puzzle, marks and won flag plus the campaign state (level, bank, hints
+used, lost), so editing the tape to turn a hint into a free sea mark or to
+claim a banked score no longer verifies. `restore` validates all four
 fields (`version == 1`, numeric `seed`, array `history`), replays `history`
 from `init(seed)` requiring every step to change state and `rebuilt.history ==
-history`, and verifies `hash`; on any failure it falls back to `init(0)`.
+history`, and verifies `hash`. Snapshots written before levels existed
+(hints taped as plain `sea <cell>`, reset untaped, old hash) still restore:
+if the current hash fails, `restore` retries against the legacy hash and
+takes the campaign state from replaying the tape. On any other failure it
+falls back to `init(0)`.
 
 ## Manifest and capabilities
 
@@ -64,7 +110,7 @@ and `permissions = []`. `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 17 `expect` checks):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 25 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/nurikabe/game/main.roc
@@ -78,4 +124,7 @@ The build scripts emit `program/nurikabe.wasm`, `web/nurikabe-web.wasm`, and
 `stdio/nurikabe-stdio`. `test-web.mjs` plays random marking sessions on five
 seeds, paints the hidden sea to win, deals new puzzles and tries illegal input,
 comparing the browser build with an independent JavaScript port after every
-command.
+command. That JavaScript port must be updated for the level/bank/strike/hint
+mechanics, the new view lines (`GOAL:`, `Danger:`/`DANGER:`, `Buttons:`),
+the changed messages and records fields, and the new hash before it will
+pass again.

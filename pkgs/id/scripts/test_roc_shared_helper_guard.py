@@ -28,6 +28,17 @@ class SharedHelperGuard(unittest.TestCase):
         )
         self.assertEqual(guard.main(["--root", str(root)]), 1)
 
+    def test_a_hand_kept_save_note_is_refused(self):
+        body = 'snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))\n'
+        root = self.tree({"apps/demo/game/Game.roc": body})
+        self.assertEqual(
+            [name for _, name, _ in guard.violations(root)], ["save_extra_model"]
+        )
+        shared = 'snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)\n'
+        self.assertEqual(
+            guard.violations(self.tree({"apps/demo/game/Game.roc": shared})), []
+        )
+
     def test_a_renamed_or_shared_call_passes(self):
         root = self.tree({"apps/demo/game/Game.roc": "spots = RocList.indices(9)\n"})
         self.assertEqual(guard.violations(root), [])
@@ -72,6 +83,25 @@ class SharedHelperGuard(unittest.TestCase):
 
     def test_the_repository_has_no_new_copies(self):
         self.assertEqual(guard.violations(guard.ROOT), [])
+
+    def test_a_package_that_depends_on_foundation_cannot_keep_a_copy(self):
+        body = guard.PACKAGE_CANON["sat_sub"][0]
+        root = self.tree(
+            {
+                "packages/id-demo/package.roc": 'package [M] { foundation: "../id-foundation/package.roc" }\n',
+                "packages/id-demo/M.roc": "M := {}.{}\n\n" + body,
+                "packages/id-free/package.roc": "package [M] {}\n",
+                "packages/id-free/M.roc": "M := {}.{}\n\n" + body,
+            }
+        )
+        self.assertEqual(
+            guard.package_violations(root),
+            [("packages/id-demo/M.roc", "sat_sub", "Sat.sub")],
+        )
+        self.assertEqual(guard.main(["--root", str(root)]), 1)
+
+    def test_repository_packages_hold_no_copies(self):
+        self.assertEqual(guard.package_violations(guard.ROOT), [])
 
 
 if __name__ == "__main__":

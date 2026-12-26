@@ -56,7 +56,7 @@ describe("wfp-readiness scale and rollup edge cases", () => {
     // Total = $25 + $80 + $12 = $117.00
     const report = wfpReadiness("2026-12-25", {
       tenants: 5_000,
-      active: 1_250,
+      active: 5_000,
       firstSeen: 40,
       dailyRequests: 2_000_000,
     });
@@ -70,7 +70,7 @@ describe("wfp-readiness scale and rollup edge cases", () => {
     // Total = $25.32
     const fractional = wfpReadiness("2026-12-25", {
       tenants: 1_001,
-      active: 30,
+      active: 1_001,
       firstSeen: 1,
       dailyRequests: 700_000,
     });
@@ -119,7 +119,7 @@ describe("wfp-readiness scale and rollup edge cases", () => {
     assert.equal(parsePreviousRollup(42), null);
     assert.equal(parsePreviousRollup(["2026-12-24", 100]), null);
 
-    const parsed = parsePreviousRollup({ day: "2026-12-24", requests: 42_000 });
+    const parsed = parsePreviousRollup(JSON.stringify({ day: "2026-12-24", requests: 42_000 }));
     assert.deepEqual(parsed, { day: "2026-12-24", requests: 42_000 });
   });
 });
