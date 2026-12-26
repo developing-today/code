@@ -149,8 +149,8 @@ proptest! {
         if let Some(stored) = store.report(&report_id) {
             prop_assert_eq!(stored.status, ReportStatus::Open);
             prop_assert_eq!(stored.report.report_id(), report_id);
-            prop_assert_eq!(stored.report.base, vec![v0_id]);
-            prop_assert_eq!(stored.report.policy_digest, store.policy_digest());
+            prop_assert_eq!(&stored.report.base, &vec![v0_id]);
+            prop_assert_eq!(&stored.report.policy_digest, &store.policy_digest());
             prop_assert_eq!(stored.report.resolution_parents(), vec![v1_id, v2_id]);
         } else {
             prop_assert!(false);
