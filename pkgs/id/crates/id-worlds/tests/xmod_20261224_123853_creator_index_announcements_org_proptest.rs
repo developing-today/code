@@ -202,8 +202,8 @@ proptest! {
         let view = OrganizationView::build(&effective, &status, None, &ViewRequest::new(now_ms));
         prop_assert_eq!(view.schema_version, ORG_VIEW_SCHEMA_VERSION);
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
 
         if expected_fresh {
