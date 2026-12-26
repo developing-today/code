@@ -156,7 +156,7 @@ fn serve_terms_enforces_expiry_before_mode_and_namespace() {
     };
 
     assert_eq!(
-        serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, ctx).unwrap_err(),
+        serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, ctx).unwrap_err(),
         TermsServeError::Cap(ServeError::Expired)
     );
 }
@@ -174,7 +174,7 @@ fn serve_terms_refuses_live_mode_under_oneshot_grant_and_namespace_mismatch() {
         now_ms: 5_000,
     };
     assert_eq!(
-        serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, live_ctx).unwrap_err(),
+        serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, live_ctx).unwrap_err(),
         TermsServeError::LiveNotGranted
     );
 
@@ -186,7 +186,7 @@ fn serve_terms_refuses_live_mode_under_oneshot_grant_and_namespace_mismatch() {
         now_ms: 5_000,
     };
     assert_eq!(
-        serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, ns_ctx).unwrap_err(),
+        serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, ns_ctx).unwrap_err(),
         TermsServeError::ViewNamespace {
             cap: "notes".to_owned(),
             view: "foreign".to_owned(),
@@ -209,7 +209,7 @@ fn serve_terms_refuses_stale_freshness_proof_and_regressed_position_token() {
         now_ms: 5_000, // age 4000ms > 1000ms
     };
     assert!(matches!(
-        serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, stale_ctx),
+        serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, stale_ctx),
         Err(TermsServeError::Freshness(_))
     ));
 
@@ -228,7 +228,7 @@ fn serve_terms_refuses_stale_freshness_proof_and_regressed_position_token() {
         now_ms: 5_000,
     };
     assert!(matches!(
-        serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, regressed_ctx),
+        serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, regressed_ctx),
         Err(TermsServeError::Freshness(_))
     ));
 }
@@ -247,7 +247,7 @@ fn serve_terms_returns_served_read_with_position_and_complete_flag() {
         now_secs: 500,
         now_ms: 5_000,
     };
-    let served = serve_terms(&terms, &query, &snapshot, &Profile::default()Profile::INITIAL, ctx).unwrap();
+    let served = serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, ctx).unwrap();
     assert!(served.complete);
     assert_eq!(served.position.namespace, "notes");
     assert_eq!(served.position.policy_revision, 4);
