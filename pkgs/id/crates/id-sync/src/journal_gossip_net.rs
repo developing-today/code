@@ -105,7 +105,10 @@ impl GossipState {
 
     /// A state that follows exactly the verifiers' journals and checks
     /// each record with its journal's verifier.
-    pub fn verified(log: GossipLog, verifiers: impl IntoIterator<Item = JournalGossipVerifier>) -> Self {
+    pub fn verified(
+        log: GossipLog,
+        verifiers: impl IntoIterator<Item = JournalGossipVerifier>,
+    ) -> Self {
         let verifiers: BTreeMap<[u8; 32], JournalGossipVerifier> = verifiers
             .into_iter()
             .map(|verifier| (key(&verifier.chain().journal_id), verifier))
@@ -153,7 +156,9 @@ impl GossipState {
             let message = GossipMessage::decode(&bytes)?;
             tally.received += 1;
             let report = match policy {
-                Policy::Custom(accept) => peer.handle(log, message, &mut |record| accept(record))?,
+                Policy::Custom(accept) => {
+                    peer.handle(log, message, &mut |record| accept(record))?
+                }
                 Policy::Verified(verifiers) => peer.handle(log, message, &mut |record| {
                     verifiers
                         .get_mut(&key(&record.journal_id()))
@@ -430,7 +435,9 @@ mod tests {
         let (left, right) = tokio::io::duplex(1 << 16);
         let (_left_recv, mut left_send) = tokio::io::split(left);
         let (mut right_recv, mut right_send) = tokio::io::split(right);
-        write_turn(&mut left_send, &[vec![0xFF, 0xFF]]).await.unwrap();
+        write_turn(&mut left_send, &[vec![0xFF, 0xFF]])
+            .await
+            .unwrap();
         let outcome = answer_exchange(&b, &mut right_recv, &mut right_send).await;
         assert!(outcome.is_err());
     }
