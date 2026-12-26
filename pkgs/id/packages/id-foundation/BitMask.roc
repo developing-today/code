@@ -33,8 +33,8 @@ BitMask := {}.{
     is_empty = |mask| mask == 0
 
     ## True when `bit` (`0..63`) is set in `mask`.
-    has : U64, U64 -> Try(Bool, [BitOutOfRange])
-    has = |mask, bit| {
+    has_bit : U64, U64 -> Try(Bool, [BitOutOfRange])
+    has_bit = |mask, bit| {
         match bit_weight(bit) {
             Ok(weight) => Ok((mask // weight) % 2 == 1)
             Err(err) => Err(err)
@@ -150,7 +150,7 @@ expect BitMask.single(0) == Ok(1)
 expect BitMask.single(3) == Ok(8)
 expect BitMask.single(63) == Ok(9223372036854775808)
 expect BitMask.single(64) == Err(BitOutOfRange)
-expect BitMask.has(0, 64) == Err(BitOutOfRange)
+expect BitMask.has_bit(0, 64) == Err(BitOutOfRange)
 expect BitMask.set(0, 64) == Err(BitOutOfRange)
 expect BitMask.clear(0, 64) == Err(BitOutOfRange)
 expect BitMask.toggle(0, 64) == Err(BitOutOfRange)
@@ -159,9 +159,9 @@ expect {
         Ok(m1) => {
             match BitMask.set(m1, 3) {
                 Ok(m2) => {
-                    BitMask.has(m2, 1) == Ok(Bool.True)
-                        and BitMask.has(m2, 2) == Ok(Bool.False)
-                        and BitMask.has(m2, 3) == Ok(Bool.True)
+                    BitMask.has_bit(m2, 1) == Ok(Bool.True)
+                        and BitMask.has_bit(m2, 2) == Ok(Bool.False)
+                        and BitMask.has_bit(m2, 3) == Ok(Bool.True)
                         and BitMask.set(m2, 3) == Ok(m2)
                         and BitMask.clear(m2, 1) == Ok(8)
                         and BitMask.clear(m2, 2) == Ok(m2)
