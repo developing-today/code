@@ -833,15 +833,10 @@ restore_body = |text| {
 ## the snapshot publishes the same records (#32066). Older snapshots without
 ## it restore as before, and a refused one still restores the fresh game.
 snapshot : Model -> Str
-snapshot = |model| RocJson.with_field(snapshot_body(model), "message", RocJson.String(model.message))
+snapshot = |model| HistorySave.with_note(snapshot_body(model), "message", model.message)
 
 restore : Str -> Model
-restore = |text| {
-    model = restore_body(text)
-    kept = { ..model, message: RocJson.string_field_or(text, "message", model.message) }
-    # A refused snapshot restores the fresh game as it is.
-    if snapshot(kept) == text { kept } else { model }
-}
+restore = |text| HistorySave.keep_note(text, "message", restore_body(text), |m| m.message, |m, note| { ..m, message: note }, snapshot)
 
 
 # --- small helpers -------------------------------------------------------------------
