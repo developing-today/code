@@ -112,7 +112,7 @@ proptest! {
             prop_assert_eq!(listing.content_address, expected_addr);
             prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
             prop_assert_eq!(listing.operator(), Some(&facts.facts.operator));
-            prop_assert_eq!(listing.facts, ListingFacts::Verified(facts.clone()));
+            prop_assert_eq!(&listing.facts, &ListingFacts::Verified(facts.clone()));
         }
     }
 
@@ -138,7 +138,7 @@ proptest! {
         prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
 
         let direct = verify_listing(&ann, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -228,6 +228,6 @@ proptest! {
         );
         let listed_app = verify_listing(&app_ok, None, ListingSource::Registry, now).unwrap();
         prop_assert_eq!(listed_app.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listed_app.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listed_app.facts, &ListingFacts::Unbound);
     }
 }
