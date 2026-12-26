@@ -239,13 +239,17 @@ proptest! {
         let cand_2 = signed_candidate(171, 2, 2);
         let digest_1 = *cand_1.candidate_id().unwrap().digest();
 
-        // Invalid group IDs (empty, whitespace, or > MAX_GROUP_ID_BYTES) must fail.
+        // Invalid group IDs (empty, containing a control character, or
+        // > MAX_GROUP_ID_BYTES) must fail. The production contract in
+        // `checked_group_id` (name_lens.rs) rejects exactly empty,
+        // oversized, or control-bearing IDs; a plain space is a valid
+        // visible-label character, so the invalid case uses a tab.
         prop_assert!(matches!(
             GroupCuration::sign("", digest_1, rank_a, &group_key),
             Err(NameLensError::Invalid(_))
         ));
         prop_assert!(matches!(
-            GroupCuration::sign("bad group", digest_1, rank_a, &group_key),
+            GroupCuration::sign("bad\tgroup", digest_1, rank_a, &group_key),
             Err(NameLensError::Invalid(_))
         ));
         let oversized = "g".repeat(MAX_GROUP_ID_BYTES + 1);
