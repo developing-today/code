@@ -334,9 +334,10 @@ function validateStartHeader(body) {
     }
   }
   const isPool = isPoolApp(raw.appId);
-  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? true);
+  const privateArchive = raw.consent?.privateArchive ?? true;
+  const publicGraph = isPool ? false : (privateArchive && raw.consent?.publicGraph !== false);
   const consent = {
-    privateArchive: raw.consent?.privateArchive ?? true,
+    privateArchive,
     publicGraph,
     ...(raw.consent?.replicate === true && publicGraph ? { replicate: true } : {}),
   };
