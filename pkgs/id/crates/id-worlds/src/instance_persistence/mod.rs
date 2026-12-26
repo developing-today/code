@@ -997,7 +997,10 @@ mod proptests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<HostedBackupPushReceipt>(push_val)
             .expect_err("HostedBackupPushReceipt must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let pull_err = serde_json::from_str::<HostedBackupPullReceipt>(
             r#"{"unexpected_extra":true,"backup_id":"backup-01","output_path":"/tmp/backup.idbundle","verification":{}}"#,
