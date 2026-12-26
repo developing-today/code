@@ -1119,7 +1119,7 @@ step_boulders = |model| {
     # Resolve lower boulders first so an upper boulder sees the lower
     # boulder's new position before deciding whether its destination is free.
     ordered = List.sort_with(model.boulders, |a, b|
-        if a.y > b.y { LT } else if a.y < b.y { GT }
+        if a.y < b.y { LT } else if a.y > b.y { GT }
         else if a.x < b.x { LT } else if a.x > b.x { GT } else { EQ }
     )
     res = List.fold(ordered, {
