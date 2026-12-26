@@ -105,7 +105,7 @@ power-cost 655360 # measured 556819 bytes, 2026-12-25
 print-fit 589824 # measured 494114 bytes, 2026-12-25
 qotd 589824 # measured 502564 bytes, 2026-12-25
 race-pace-splits 524288 # measured 467269 bytes, 2026-12-25
-rain-harvest-calc 720896 # measured 614786 bytes, 2026-12-25
+rain-harvest-calc 917504 # measured 785543 bytes, 2026-12-26
 reading-pace 655360 # measured 544261 bytes, 2026-12-26
 recipe-scaler 589824 # measured 490050 bytes, 2026-12-25
 regex-glob-test 655360 # measured 562189 bytes, 2026-12-25
@@ -145,7 +145,7 @@ wireguard-planner 720896 # measured 623118 bytes, 2026-12-25
 awg-wire-drop 458752 # measured 411146 bytes, 2026-12-25
 boids-flock 524288 # measured 422356 bytes, 2026-12-25
 calc-graph 589824 # measured 488652 bytes, 2026-12-26
-mortgage-refinance 524288 # measured 433054 bytes, 2026-12-25
+mortgage-refinance 720896 # measured 597565 bytes, 2026-12-26
 sokoban 917504 # measured 794110 bytes, 2026-12-25
 sonar-hunt 524288 # measured 443936 bytes, 2026-12-25
 unit-price 655360 # measured 578201 bytes, 2026-12-26

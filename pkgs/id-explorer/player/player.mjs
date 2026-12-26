@@ -48,6 +48,7 @@ import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diag
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -452,7 +453,7 @@ let intervals = [];
 const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
-const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel","graph.get"]);
 
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
@@ -2273,11 +2274,60 @@ function schedule(id,at) {
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
 
+// The hashing module loads only for an app that reads the graph.
+let graphReader;
+const graphAnswers = [];
+function askGraph(args) {
+  graphReader ??= import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
+    digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
+  }));
+  return graphReader.then(read => read(args));
+}
+// Hand each request to the graph and carry on. The recorder keeps the exact
+// answer with the run, so replaying or checking it needs no graph at all.
+function readGraph() {
+  const session = runSession;
+  if (graphAnswers.length) queueMicrotask(deliverGraph);
+  let left = 16;
+  const calls = session.issueEffects(r => r.cap === "graph.get" &&
+    Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
+  for (const call of calls) {
+    const { args } = call.request;
+    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
+      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    ).then(answer => {
+      graphAnswers.push({ session, call, ...answer });
+      deliverGraph();
+    });
+  }
+}
+function deliverGraph() {
+  // Hold answers while a replay or an older save is on screen.
+  if (replayActive || restoring) return;
+  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+    // The app may have restarted or withdrawn its request since it asked.
+    if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
+    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
+    if (!asked) continue;
+    update(() => {
+      const before = suppressAppHook;
+      suppressAppHook = true;
+      try {
+        if (value) call.resolve(value);
+        else call.reject({ error });
+      } finally {
+        suppressAppHook = before;
+      }
+    }, false, false, "graph");
+  }
+}
+
 // Only local clocks are fulfilled, and only when declared in the package.
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
   if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
   const supported = ["time.now", "schedule.at", "schedule.cancel"];
+  if (meta.permissions?.includes("graph.get")) readGraph();
   if (!supported.some(cap => meta.permissions?.includes(cap))) return;
   const answered = new Set();
   const permitted = r => supported.includes(r.cap) &&
@@ -4070,6 +4120,7 @@ async function start() {
       syncClocks();
       if (!active && app && !locked && document.body.dataset.state === "ready") {
         paint(true);
+        deliverGraph();
         const pendingAlarms = [...deferredAlarms];
         deferredAlarms.clear();
         for (const alarmId of pendingAlarms) {

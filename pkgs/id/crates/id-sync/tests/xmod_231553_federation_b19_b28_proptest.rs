@@ -4,6 +4,12 @@
 //! Slice modules are included by path following the federation registry
 //! convention (`9110-02`) used by `tests/federation_b19.rs` and
 //! `tests/federation_b28.rs`.
+//!
+//! ABI drift audit boundary (Refs #20792, Refs #20785): pure-Rust property
+//! test suite with zero FFI exports, host shims, or Roc platform bindings;
+//! audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` with no ABI drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
