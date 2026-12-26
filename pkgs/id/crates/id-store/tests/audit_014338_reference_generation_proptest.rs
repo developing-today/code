@@ -48,19 +48,19 @@ proptest! {
         let mut last_fence = auth.fence_tombstone(&canonical, tick).expect("fence g0");
         prop_assert_eq!(
             auth.phase(&canonical, last_fence.generation).expect("phase"),
-            GenerationPhase::Tombstoned
+            Some(GenerationPhase::Tombstoned)
         );
         prop_assert!(matches!(
             auth.ordinary_put(&canonical),
             Err(GenerationError::Tombstoned { .. })
-        ));
+        ), "expected Tombstoned");
 
         for commit in steps {
             let allocated = auth.begin_resurrection(&canonical).expect("begin resurrection");
             prop_assert!(seen_keys.insert(allocated), "physical key was reused");
             prop_assert_eq!(
                 auth.phase(&canonical, allocated.generation).expect("phase"),
-                GenerationPhase::Allocated
+                Some(GenerationPhase::Allocated)
             );
             prop_assert!(!auth.key_retrievable(&allocated));
 
@@ -163,14 +163,14 @@ proptest! {
                 auth.delete_object(&k0, &fence0, early_tick, grace_ticks),
                 Err(GenerationError::GraceNotElapsed { generation: 0, eligible_at_tick })
                     if eligible_at_tick == eligible
-            ));
+            ), "expected GraceNotElapsed");
         }
 
         // Once grace elapses, deleting g0 succeeds and leaves resurrected g1 live & retrievable.
         auth.delete_object(&k0, &fence0, eligible, grace_ticks).expect("delete g0");
-        prop_assert_eq!(auth.phase(&canonical, 0).expect("p0"), GenerationPhase::Deleted);
+        prop_assert_eq!(auth.phase(&canonical, 0).expect("p0"), Some(GenerationPhase::Deleted));
         prop_assert!(!auth.key_retrievable(&k0));
-        prop_assert_eq!(auth.phase(&canonical, 1).expect("p1"), GenerationPhase::Live);
+        prop_assert_eq!(auth.phase(&canonical, 1).expect("p1"), Some(GenerationPhase::Live));
         prop_assert!(auth.key_retrievable(&k1));
         prop_assert!(auth.is_retrievable(&canonical));
     }
