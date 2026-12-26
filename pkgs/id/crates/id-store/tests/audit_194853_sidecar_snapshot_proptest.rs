@@ -95,7 +95,8 @@ proptest! {
 
         let sid = env.snapshot_id().unwrap();
         let fname = snapshot_file_name(&sid);
-        prop_assert!(fname.starts_with(&format!("{}.", HEAD_FILE_NAME)));
+        let head_prefix = format!("{}.", HEAD_FILE_NAME);
+        prop_assert!(fname.starts_with(&head_prefix));
         prop_assert_eq!(fname.len(), HEAD_FILE_NAME.len() + 1 + 64);
 
         // Flipping a signature bit must fail with BadSignature.
