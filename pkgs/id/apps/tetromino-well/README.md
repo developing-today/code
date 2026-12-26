@@ -8,10 +8,17 @@ Pure multi-platform Roc app targeting `roc-world`, `roc-web-wasm`, `roc-stdio`, 
 
 From `app.toml` and `game/Game.roc`:
 
-- **App metadata**: `id = "tetromino-well"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tetromino-well"`)
+- **App metadata**: `id = "tetromino-well"`, `name = "Tetromino Well"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tetromino-well"`)
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tetromino-well-web.wasm"`
 - **Manifest purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
 - **Runtime `wants` envelope**: `Game.program.wants` returns `{}` (zero host capability requests; `id.tetromino-well/v1:` graph triples are emitted inline in `records` and the `graph` view)
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1064-1065` implements `wants = |_m| "{}"` (all graph triples are emitted inline via `records` and the `graph` view without host capability requests).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Controls
 

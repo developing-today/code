@@ -145,7 +145,7 @@ impl Plan {
     }
 
     /// Documents supplied by the app, never paths to read on its behalf.
-    /// To stage all content including generated nodes, use [Self::payloads].
+    /// To stage all content including generated nodes, use [`Self::payloads`].
     pub fn documents(&self) -> impl Iterator<Item = &[u8]> {
         self.operations.iter().filter_map(|op| match op {
             Operation::Document { text, .. } => Some(text.as_bytes()),
@@ -154,7 +154,7 @@ impl Plan {
     }
 
     /// Source payloads in operation order, including generated node documents.
-    /// Call [Self::build] before staging to validate the complete proposal.
+    /// Call [`Self::build`] before staging to validate the complete proposal.
     pub fn payloads(&self) -> impl Iterator<Item = Result<Cow<'_, [u8]>>> {
         self.operations.iter().filter_map(|op| match op {
             Operation::Document { text, .. } => Some(Ok(Cow::Borrowed(text.as_bytes()))),

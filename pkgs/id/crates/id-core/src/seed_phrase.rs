@@ -353,7 +353,7 @@ mod tests {
             }
 
             /// Oracle: a valid phrase carrying fewer than 32 bytes decodes
-            /// as entropy but is never an identity key — decode_key rejects
+            /// as entropy but is never an identity key — `decode_key` rejects
             /// every generated sub-key-length phrase.
             #[test]
             fn a_short_phrase_is_never_a_key(

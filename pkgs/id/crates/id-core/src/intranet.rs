@@ -62,7 +62,7 @@ use crate::residency::{DenyReason, Plane};
 ///
 /// Ordered by the design's strength table: source IP is
 /// weak (spoofable at the edge), overlay membership is medium, mTLS
-/// and IdP assertions are strong (cryptographic identity).
+/// and identity-provider assertions are strong (cryptographic identity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkMechanism {
@@ -72,7 +72,7 @@ pub enum NetworkMechanism {
     OverlayMembership,
     /// mTLS client identity. Strong.
     MtlsIdentity,
-    /// Signed assertion from a trusted org IdP. Strong.
+    /// Signed assertion from a trusted org identity provider. Strong.
     IdpAssertion,
 }
 
@@ -93,13 +93,13 @@ impl NetworkMechanism {
     }
 }
 
-/// An org IdP assertion as network evidence: who issued it and how
+/// An org identity-provider assertion as network evidence: who issued it and how
 /// strongly the identity was established. The assertion's contents
 /// are not carried here — the boundary judges issuer and assurance.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdpAssertionEvidence {
-    /// The issuing IdP, matched against the declaration's issuers.
+    /// The issuing identity provider, matched against the declaration's issuers.
     pub issuer: String,
     /// How strongly the asserted identity was established.
     pub assurance: AssuranceLevel,
@@ -120,9 +120,9 @@ pub struct NetworkEvidence {
     pub overlay_peer: Option<String>,
     /// The mTLS client identity, when one was presented.
     pub mtls_identity: Option<String>,
-    /// The org IdP assertion, when one was presented.
+    /// The org identity-provider assertion, when one was presented.
     pub idp_assertion: Option<IdpAssertionEvidence>,
-    /// Whether the boundary itself could be evaluated (IdP up, VPN
+    /// Whether the boundary itself could be evaluated (identity provider up, VPN
     /// up, list source reachable). False is the degraded case
     /// (§6.5), decided by the declaration's degraded outcome, never
     /// by the predicate.
@@ -306,9 +306,9 @@ pub struct IntranetDeclaration {
     pub overlay_peers: BTreeSet<String>,
     /// Declared mTLS client identities.
     pub mtls_identities: BTreeSet<String>,
-    /// Trusted IdP issuers for assertion evidence.
+    /// Trusted identity-provider issuers for assertion evidence.
     pub idp_issuers: BTreeSet<String>,
-    /// Minimum assurance an IdP assertion must carry.
+    /// Minimum assurance an identity-provider assertion must carry.
     pub idp_min_assurance: AssuranceLevel,
     /// What a failed predicate does (the boundary's configured
     /// failure behaviour, §2.4).

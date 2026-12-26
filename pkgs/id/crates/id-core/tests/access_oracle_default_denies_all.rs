@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: default policy fails closed.
+//! `AccessPolicy` oracle: default policy fails closed.
 //!
 //! Refs #10192
 
