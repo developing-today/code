@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26T20:13:28Z, base d48a93739a57): pure safe Rust
+//! `cap_class`/`cap_diff`/`cap_notice` property tests; zero FFI exports,
+//! host shims, or Roc platform bindings. No drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+//!
 //! Cross-module property-based test suite: `cap_class` x `cap_diff` x `cap_notice`.
 //!
 //! Verifies fail-closed `CLASS_UNKNOWN` resolution, `cap_diff::compare` subsumption
