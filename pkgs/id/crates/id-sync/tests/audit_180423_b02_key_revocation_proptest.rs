@@ -162,13 +162,16 @@ proptest! {
             })
             .unwrap();
         prop_assert_eq!(escalated, vec!["r-before".to_string()]);
-        prop_assert!(matches!(
-            reg.find_record("r-before").unwrap().status,
-            RecordStatus::Quarantined {
-                cause: AffectCause::AdmittedUnderRevocation,
-                ..
-            }
-        ));
+        prop_assert!(
+            matches!(
+                reg.find_record("r-before").unwrap().status,
+                RecordStatus::Quarantined {
+                    cause: AffectCause::AdmittedUnderRevocation,
+                    ..
+                }
+            ),
+            "r-before must be quarantined with cause AdmittedUnderRevocation"
+        );
     }
 
     #[test]
