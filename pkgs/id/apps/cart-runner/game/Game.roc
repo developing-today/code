@@ -132,8 +132,19 @@ push_history : List(Str), Str -> List(Str)
 push_history = |hist, item|
     if List.len(hist) >= max_history_len { hist } else { List.append(hist, item) }
 
+canonical_input : Str -> Str
+canonical_input = |raw|
+    if raw == "W" or raw == "UP" or raw == "JUMP" or raw == "Jump" or raw == "[JUMP]" or raw == "[Jump]" { "jump" }
+    else if raw == "S" or raw == "DOWN" or raw == "SLIDE" or raw == "Slide" or raw == "[SLIDE]" or raw == "[Slide]" { "slide" }
+    else if raw == "R" or raw == "RESET" or raw == "Reset" or raw == "RST" or raw == "RESTART" or raw == "NEXT" or raw == "[RESET]" or raw == "[RST]" { "reset" }
+    else if raw == "HELP" or raw == "Help" or raw == "[HELP]" { "help" }
+    else if raw == "PAUSE" or raw == "Pause" { "pause" }
+    else if raw == "RESUME" or raw == "Resume" or raw == "[RESUME]" { "resume" }
+    else { raw }
+
 input : Model, Str -> Model
-input = |model, event|
+input = |model, raw_event| {
+    event = canonical_input(raw_event)
     if event == "reset" or event == "restart" or event == "r" or event == "next" {
         run_total = model.score + model.coins * 10
         best = if run_total > model.best_score { run_total } else { model.best_score }
@@ -161,6 +172,7 @@ input = |model, event|
     } else {
         model
     }
+}
 
 tick : Model -> Model
 tick = |model|
@@ -759,4 +771,16 @@ expect {
         and Str.contains(view(ph), "PAUSED")
         and view(ph) != view(p0)
         and Str.contains(view(init(42)), "Controls:W/S/P/?/R")
+}
+
+# Oracle: advertised uppercase keys and button labels canonicalise.
+expect {
+    m0 = init(42)
+    input(m0, "W") == input(m0, "jump") and
+        input(m0, "[JUMP]") == input(m0, "jump") and
+        input(m0, "S") == input(m0, "slide") and
+        input(m0, "[SLIDE]") == input(m0, "slide") and
+        input(m0, "R") == input(m0, "reset") and
+        input(m0, "[RESET]") == input(m0, "reset") and
+        input(m0, "UP") == input(m0, "jump")
 }
