@@ -1487,3 +1487,76 @@ expect {
     r1 = update(b5, 1, "challenge")
     r1.challenge_active and r1.challenge_set == 2 and r1.challenge_round == 1 and r1.challenge_score == 0 and r1.challenge_banked == 600
 }
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    a5.challenge_score == 550
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    a5.challenge_score == 500
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    !a5.challenge_active
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    n1 = update(a5, 1, "next")
+    n1.challenge_set == 2 and n1.challenge_banked == 550
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    n1 = update(a5, 1, "next")
+    b1 = update(n1, 1, "answer 5")
+    b2 = update(b1, 1, "answer 4")
+    b3 = update(b2, 1, "answer 5")
+    b4 = update(b3, 1, "answer 15")
+    b5 = update(b4, 1, "answer 6")
+    b5.challenge_score == 550
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    a1 = update(c1, 1, "answer 4")
+    a2 = update(a1, 1, "answer 3")
+    a3 = update(a2, 1, "answer 3")
+    a4 = update(a3, 1, "answer 10")
+    a5 = update(a4, 1, "answer 7")
+    n1 = update(a5, 1, "next")
+    b1 = update(n1, 1, "answer 5")
+    b2 = update(b1, 1, "answer 4")
+    b3 = update(b2, 1, "answer 5")
+    b4 = update(b3, 1, "answer 15")
+    b5 = update(b4, 1, "answer 6")
+    b5.challenge_active
+}
