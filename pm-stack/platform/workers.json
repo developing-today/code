@@ -92,7 +92,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "1166b3aeddb2adfd4712b24d1090f6e7809310b3"
+      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
     },
     {
       "name": "mcpx",
