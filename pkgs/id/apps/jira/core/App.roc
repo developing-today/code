@@ -1597,3 +1597,47 @@ expect {
     g3 = stdio_update(g2, "hint")
     restore(snapshot(g3)).ch_score == 70.I64 and restore(snapshot(g3)).ch_round == 2.U64 and restore(snapshot(g3)).ch_hints == 1.U64
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Ok(_) => "ok"
+        Err(_) => "err"
+    } == "ok"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Ok(doc) => RocJson.has_key(doc, "challenge")
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Ok(doc) => RocJson.get_string_or(RocJson.get_or_null(doc, "challenge"), "state", "missing")
+        Err(_) => "decode-err"
+    } == "playing"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Ok(doc) => RocJson.get_string_or(doc, "outcome", "missing")
+        Err(_) => "decode-err"
+    } == "challenge-playing"
+}
