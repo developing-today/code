@@ -814,3 +814,23 @@ expect points({ ..init(0), phase: "won", difficulty: 1 }) == 2220
     and points({ ..init(0), phase: "won", difficulty: 3 }) == 3220
     and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
     and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
+
+expect update(init(0), 1, "[Break]") == update(init(0), 1, "x")
+expect update(init(0), 1, "BREAK") == update(init(0), 1, "x")
+expect update(init(0), 1, "Step") == update(init(0), 1, "n")
+expect Str.contains(update(init(0), 1, "Step").note, "Tick 1")
+expect update(init(0), 1, "Burn").phase == "lost"
+expect update(play(init(0), "d"), 1, "[RESET]") == init(0)
+expect update(init(0), 1, "S") == update(init(0), 1, "Down")
+expect update(init(0), 1, "^").path == "w"
+expect update(init(0), 1, ">").path == "d"
+expect restore("WF1102") == init(0)
+expect restore("WF1102ax") == play(init(0), "ax")
+expect restore("WF2:137:3:0:g").phase == "lost"
+expect snapshot(restore("WF2:137:3:0:g")) == "WF2:137:3:0:g"
+expect restore("WF2:0:2:601:") == init(0)
+expect restore("WF2:9000:2:0:") == init(0)
+expect restore("WF2:0:2:0:") == init(0)
+expect restore("WF2:137:3:0:z") == init(0)
+expect restore("WF2:137:4:0:") == init(0)
+expect restore("WF2:137:3:0:v") == init(0)
