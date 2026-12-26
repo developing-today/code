@@ -429,7 +429,8 @@ apply = |model, command| match command {
     Reset => {
         fresh = puzzle_model(model.seed, model.puzzle, model.level, model.bank)
         next = { ..fresh, history: model.history, message: "Reset: same puzzle at level ${model.level.to_str()}, bank ${model.bank.to_str()} kept${if model.won { " (unbanked score given up)" } else { "" }}." }
-        if next == model { { model: model, tape: "" } } else { { model: next, tape: "reset" } }
+        same_puzzle = { ..next, message: model.message, history: model.history } == model
+        if same_puzzle { { model: next, tape: "" } } else { { model: next, tape: "reset" } }
     }
     NewPuzzle => {
         banked = if model.won { score(model) } else { 0 }
@@ -923,6 +924,21 @@ expect {
         { key: "hash", value: RocJson.String("1") },
     ]), "{}")
     m.history == ["sea B2", "dot B2", "undo", "new", "sea D4", "dot E5"] and hash(m) == 2933067739660071260 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
+}
+
+# Reset after a notice changes only the message, so it must not add another
+# replay-tape command or break the snapshot round trip.
+expect {
+    reset_after_notice = play(1766560007919, ["reset", "help", "reset"])
+    reset_after_notice.history == []
+    and snapshot(restore(snapshot(reset_after_notice))) == snapshot(reset_after_notice)
+}
+
+# A wide host seed and a replay that crosses resets must keep its full tape.
+expect {
+    m = play(1766560007919, ["new", "new", "new", "hint", "undo", "new", "sea B3", "reset", "reset"])
+    saved = snapshot(m)
+    snapshot(restore(saved)) == saved
 }
 
 # Rejected commands change nothing but the message: a visible notice,
