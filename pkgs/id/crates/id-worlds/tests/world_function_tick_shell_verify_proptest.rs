@@ -1,3 +1,4 @@
+#![cfg(feature = "sandbox-exec")]
 //! Property-based invariants for `world_function_tick` and `shell_listing::verification`.
 
 use std::collections::BTreeSet;
