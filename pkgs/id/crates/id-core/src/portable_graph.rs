@@ -34,7 +34,7 @@ pub const MAX_HEADER: usize = 8 << 20;
 /// exactly (JavaScript's `Number.MAX_SAFE_INTEGER`).
 ///
 /// A reference can describe a
-/// file of any such size; a full pack still carries at most [MAX_PACK].
+/// file of any such size; a full pack still carries at most [`MAX_PACK`].
 pub const MAX_PAYLOAD: u64 = (1 << 53) - 1;
 /// Maximum total bytes of distinct payloads in a full pack.
 pub const MAX_PACK: u64 = 4 << 30;

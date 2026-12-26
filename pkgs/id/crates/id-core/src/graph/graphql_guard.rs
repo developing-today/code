@@ -6,7 +6,7 @@
 //! check this module performs on a parsed document, before any resolver
 //! runs:
 //!
-//! - **AST DoS caps.** Depth, total field count and complexity are
+//! - **AST denial-of-service caps.** Depth, total field count and complexity are
 //!   bounded by operator [`GraphqlCaps`] a request cannot raise. A
 //!   field marked as a list multiplies the cost of its subtree by
 //!   [`LIST_FACTOR`], so a shallow document cannot hide an expensive
