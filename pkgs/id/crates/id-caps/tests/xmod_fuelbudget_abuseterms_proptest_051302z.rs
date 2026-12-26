@@ -78,7 +78,10 @@ proptest! {
         };
         prop_assert_eq!(root_bal.available + child_bal.available, root_budget);
 
-        // Widening effect classes on split must fail with Widening.
+        // Adding an effect class outside the parent grant on split fails
+        // with EffectNotAllowed: `split` checks the effect-subset rule
+        // before the executor/expiry widening rule (fuel_budget.rs), and
+        // production's own split tests expect EffectNotAllowed there.
         let widen = ledger.split(
             BudgetGrant {
                 grant_id: "widen".to_owned(),
@@ -92,7 +95,27 @@ proptest! {
             1,
             now_ms,
         );
-        prop_assert_eq!(widen, Err(BudgetRefusal::Widening));
+        prop_assert_eq!(
+            widen,
+            Err(BudgetRefusal::EffectNotAllowed("http.out".to_owned()))
+        );
+
+        // A true widening — dropping the parent grant's executor while
+        // keeping its effect classes — fails with Widening.
+        let widen_executor = ledger.split(
+            BudgetGrant {
+                grant_id: "widen-executor".to_owned(),
+                parent: Some("child".to_owned()),
+                payer: "acct:alice".to_owned(),
+                executor: None,
+                effect_classes: effects(&["kv.read"]),
+                expires_at_ms: 7_000,
+                revoked: false,
+            },
+            1,
+            now_ms,
+        );
+        prop_assert_eq!(widen_executor, Err(BudgetRefusal::Widening));
 
         let trap_charge = max_guest / 2;
         let quote = FuelQuote {
