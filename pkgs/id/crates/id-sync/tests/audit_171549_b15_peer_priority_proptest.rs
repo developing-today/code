@@ -249,7 +249,7 @@ proptest! {
         prop_assert_eq!(outcome.stopped, Some(StopReason::Exhausted));
         prop_assert_eq!(outcome.result_count(), expected_union.len());
         prop_assert_eq!(outcome.absent_at, expected_absent);
-        prop_assert_eq!(outcome.failed_at, expected_failed);
+        prop_assert_eq!(outcome.failed_at.clone(), expected_failed);
         prop_assert!(outcome.pending.is_none());
         prop_assert!(outcome.not_asked.is_empty());
         prop_assert_eq!(outcome.has_gaps(), !outcome.failed_at.is_empty());
@@ -316,7 +316,7 @@ proptest! {
         prop_assert_eq!(StopReason::Deadline.as_str(), "deadline");
         let out_deadline = timed_out.outcome();
         prop_assert!(out_deadline.pending.is_none());
-        prop_assert_eq!(out_deadline.failed_at, vec!["p0".to_owned()]);
+        prop_assert_eq!(out_deadline.failed_at.clone(), vec!["p0".to_owned()]);
         prop_assert_eq!(out_deadline.not_asked.len(), peer_count - 1);
         prop_assert!(out_deadline.has_gaps());
         prop_assert_eq!(SkipReason::Disabled.as_str(), "disabled");
