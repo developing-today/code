@@ -150,7 +150,11 @@ proptest! {
 
             run_session(&hub, &mut io).await;
 
-            prop_assert!(!io.authorized);
+            // Serving the manifest verifies the named capability first,
+            // which marks the transport authorized (the same pattern as
+            // the `info`/`metrics` queries); the session itself stays in
+            // the query phase and never joins.
+            prop_assert!(io.authorized);
             prop_assert!(!io.outbound.is_empty());
             let reply: serde_json::Value = serde_json::from_str(&io.outbound[0])
                 .map_err(|err| TestCaseError::fail(format!("invalid manifest json: {err}")))?;

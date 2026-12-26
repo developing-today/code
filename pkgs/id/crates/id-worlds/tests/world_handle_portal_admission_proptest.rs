@@ -80,8 +80,8 @@ proptest! {
             let mut expected_revoked = PortalGrants::default();
             expected_revoked.grant(&peer);
             prop_assert!(expected_revoked.revoke(&peer));
-            prop_assert_eq!(revoked, expected_revoked);
             prop_assert_eq!(revoked.state(&peer), Some(PortalGrantState::Revoked));
+            prop_assert_eq!(revoked, expected_revoked);
             Ok(())
         })?;
     }
