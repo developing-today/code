@@ -670,11 +670,18 @@ test("M3 remediation: tombstones_count deduplicates, limit=01 rejected, oversize
     assert.equal((await res.json()).error, "invalid_cursor");
   }
 
-  // Double-encoded path traversal characters rejected with 400.
+  // Double- and arbitrary-depth-encoded path traversal characters rejected with 400.
   assert.equal(hasUnsafePathChars(`https://git.security.cab/${REPO}/refs%252f..`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/${REPO}/refs%25252f`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/${REPO}/refs%2525252E`), true);
   assert.equal(hasUnsafePathChars(`https://git.security.cab/a%252eb/code`), true);
   assert.equal(hasUnsafePathChars(`https://git.security.cab/a%255cb/code`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/a%25255cb/code`), true);
   assert.equal(hasUnsafePathChars(`https://git.security.cab/a%2500b/code`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/a%252500b/code`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/${REPO}/refs?q=%25252f`), false);
   const dblRes = await callApi(`/api/v1/${REPO}/refs%252fmain`, r2);
   assert.equal(dblRes.status, 400);
+  const tripleRes = await callApi(`/api/v1/${REPO}/refs%25252fmain`, r2);
+  assert.equal(tripleRes.status, 400);
 });

@@ -201,13 +201,7 @@ export function hasUnsafePathChars(rawUrl) {
   const rawPath = rawUrl.slice(pathStart, pathEnd);
   if (rawPath.includes("\\") || rawPath.includes("\0")) return true;
   if (/(?:^|\/)\.\.(?:\/|$)/.test(rawPath)) return true;
-  if (
-    /%2e/i.test(rawPath) ||
-    /%2f/i.test(rawPath) ||
-    /%5c/i.test(rawPath) ||
-    /%00/i.test(rawPath) ||
-    /%25(?:2e|2f|5c|00)/i.test(rawPath)
-  ) {
+  if (/%(?:25)*(?:2e|2f|5c|00)/i.test(rawPath)) {
     return true;
   }
   return false;

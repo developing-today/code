@@ -188,14 +188,14 @@ export function selectPack(doc, parsed) {
  * ineligible fork/untrusted/non-public refs are excluded from the advertisement.
  */
 export function buildAdvertisement(doc) {
-  const tombstones = buildTombstoneSet(doc);
-  const headTombstoned = Boolean(doc?.head_ref && tombstones.has(doc.head_ref));
   const refs = eligibleRefs(doc);
-  const caps = headTombstoned || !doc?.head_ref
+  const eligibleByRef = new Set(refs.map((ref) => ref.name));
+  const headEligible = Boolean(doc?.head_ref && eligibleByRef.has(doc.head_ref));
+  const caps = !headEligible
     ? "ofs-delta agent=fleet-git-rehost/1.0"
     : `ofs-delta symref=HEAD:${doc.head_ref} agent=fleet-git-rehost/1.0`;
   let out = pktLine("# service=git-upload-pack\n") + FLUSH;
-  if (!headTombstoned && typeof doc?.head === "string" && doc.head) {
+  if (headEligible && typeof doc?.head === "string" && doc.head) {
     out += pktLine(`${doc.head} HEAD\0${caps}\n`);
     for (const ref of refs) {
       out += pktLine(`${ref.oid} ${ref.name}\n`);

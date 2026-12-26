@@ -471,7 +471,7 @@ test("property: randomized ref eligibility and tombstone isolation invariants (5
       const expected =
         !hardDenied &&
         (ref.eligible === true || !(ref.fork === true || ref.is_fork === true));
-      const inAdv = advText.includes(` ${ref.name}\n`);
+      const inAdv = advText.includes(` ${ref.name}\n`) || advText.includes(` ${ref.name}\0`);
       assert.equal(inAdv, expected, `trial ${trial}: advertisement mismatch for ${ref.name}`);
       if (!expected) {
         assert.equal(known.has(ref.oid), false, `trial ${trial}: ineligible oid leaked into knownOids`);
@@ -572,4 +572,35 @@ test("M3 remediation: conjunctive base_oids, isEligibleRef precedence, tombstone
   );
   assert.equal(bombRes.status, 400);
   assert.match(await bombRes.text(), /too large/);
+});
+
+test("buildAdvertisement suppresses HEAD and symref=HEAD when head_ref is ineligible or missing", () => {
+  // Oracle: HEAD line and symref=HEAD are emitted only when doc.head_ref is
+  // present in eligibleRefs(doc), not merely absent from tombstones.
+  const cases = [
+    { label: "untrusted head_ref", headRefEntry: { name: "refs/heads/main", oid: OID_MAIN, untrusted: true } },
+    { label: "private head_ref", headRefEntry: { name: "refs/heads/main", oid: OID_MAIN, visibility: "private" } },
+    { label: "internal head_ref", headRefEntry: { name: "refs/heads/main", oid: OID_MAIN, visibility: "internal" } },
+    { label: "restricted head_ref", headRefEntry: { name: "refs/heads/main", oid: OID_MAIN, visibility: "restricted" } },
+    { label: "eligible:false head_ref", headRefEntry: { name: "refs/heads/main", oid: OID_MAIN, eligible: false } },
+    { label: "absent head_ref", headRefEntry: null },
+  ];
+  for (const tc of cases) {
+    const refs = tc.headRefEntry
+      ? [tc.headRefEntry, { name: "refs/heads/other", oid: OID_PR_SAME }]
+      : [{ name: "refs/heads/other", oid: OID_PR_SAME }];
+    const adv = parsePktLines(
+      buildAdvertisement({
+        head: OID_MAIN,
+        head_ref: "refs/heads/main",
+        refs,
+      }),
+    )
+      .filter((l) => l !== null)
+      .join("");
+    assert.equal(adv.includes(" HEAD\0"), false, `${tc.label}: HEAD line leaked`);
+    assert.equal(adv.includes("symref=HEAD:"), false, `${tc.label}: symref=HEAD leaked`);
+    assert.equal(adv.includes(OID_MAIN), false, `${tc.label}: ineligible head oid leaked`);
+    assert.equal(adv.includes(OID_PR_SAME), true, `${tc.label}: eligible other ref missing`);
+  }
 });
