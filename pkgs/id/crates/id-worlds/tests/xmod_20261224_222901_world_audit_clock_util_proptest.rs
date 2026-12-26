@@ -56,7 +56,7 @@ proptest! {
         prop_assert!(log.to_jsonl().is_empty());
 
         let grants = replay_grants(&[]);
-        prop_assert!(grants.allowed.is_empty());
+        prop_assert!(grants.granted.is_empty());
         prop_assert!(grants.ceiling.is_none());
 
         let otlp = export_otlp_json(&[]);
