@@ -1,7 +1,7 @@
 # RFC 9789: MPLS Network Actions (MNAs) Framework
 
 - **Batch / Track**: `21513-b695` / Track E (`E919-E921`)
-- **Primary Source**: RFC 9789 -- *MPLS Network Actions (MNAs) Framework* (L. Andersson, S. Bryant, M. Bocci, T. Li; IETF MPLS WG; July 2025; Informational; later updated by RFC 9994)
+- **Primary Source**: RFC 9789 -- _MPLS Network Actions (MNAs) Framework_ (L. Andersson, S. Bryant, M. Bocci, T. Li; IETF MPLS WG; July 2025; Informational; later updated by RFC 9994)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9789/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -41,14 +41,14 @@ RFC 9789 establishes the architectural framework for **MPLS Network Action (MNA)
 
 ## 3. Encoding Design Space and Mandatory Action Specification
 
-| Dimension | Framework Options & Trade-Offs |
-| --- | --- |
-| MNA Label (NSI) | Reuse existing bSPL (must prove backward compatibility or retire per RFC 7274), allocate new bSPL, allocate new eSPL (must justify extra LSE overhead per RFC 9613 Req 9), or operator user-defined label (high coordination overhead). |
-| First LSE TC/TTL | Retain standard 3-bit TC + 8-bit TTL (requires extra LSEs for NAIs) vs repurpose those 11 bits for MNA fields. |
-| NAS Length | Per-LSE continuation/last bit (1 bit/LSE, arbitrary NAS length, good for short NAS) vs fixed-size Length field (bounded max length, minimizes hardware branching). |
-| Scope Encoding | Explicit per-action scope vs implicit per-NAS scope (per-NAS scope lets non-matching nodes skip the entire NAS after inspecting only the start). |
-| NAI Encoding | Bit catalogs (compact when many of the first N actions are active; supports optional bit-remapping) vs fixed-width opcodes (compact when 1-2 actions are active out of a large action space). |
-| PSD First Nibble | Must coordinate with RFC 9790 Post-Stack First Nibble rules (`0x0` PW/DetNet CW, `0x1` ACH, `0x4`/`0x6` legacy IP ECMP heuristics, `0x5` BIER). |
+| Dimension        | Framework Options & Trade-Offs                                                                                                                                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MNA Label (NSI)  | Reuse existing bSPL (must prove backward compatibility or retire per RFC 7274), allocate new bSPL, allocate new eSPL (must justify extra LSE overhead per RFC 9613 Req 9), or operator user-defined label (high coordination overhead). |
+| First LSE TC/TTL | Retain standard 3-bit TC + 8-bit TTL (requires extra LSEs for NAIs) vs repurpose those 11 bits for MNA fields.                                                                                                                          |
+| NAS Length       | Per-LSE continuation/last bit (1 bit/LSE, arbitrary NAS length, good for short NAS) vs fixed-size Length field (bounded max length, minimizes hardware branching).                                                                      |
+| Scope Encoding   | Explicit per-action scope vs implicit per-NAS scope (per-NAS scope lets non-matching nodes skip the entire NAS after inspecting only the start).                                                                                        |
+| NAI Encoding     | Bit catalogs (compact when many of the first N actions are active; supports optional bit-remapping) vs fixed-width opcodes (compact when 1-2 actions are active out of a large action space).                                           |
+| PSD First Nibble | Must coordinate with RFC 9790 Post-Stack First Nibble rules (`0x0` PW/DetNet CW, `0x1` ACH, `0x4`/`0x6` legacy IP ECMP heuristics, `0x5` BIER).                                                                                         |
 
 ### Mandatory Elements for Defining Any Network Action (Section 5)
 

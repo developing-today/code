@@ -29,14 +29,14 @@ Both CHD v5 and RVZ are structurally friendly to HTTP `Range` streaming from imm
 
 ## 3. Format Comparison & Trade-Offs
 
-| Dimension | MAME CHD v5 (`cdlz`/`cdzl`/`cdfl`/`zstd`) | Dolphin RVZ (`zstd:5`, `128 KiB`) | Legacy `7z` / `ZIP` Solid Archive |
-| :--- | :--- | :--- | :--- |
-| **Target Media** | Arcade HDDs, CD-ROM, GD-ROM, DVD, LaserDisc | GameCube & Wii optical discs only | Arbitrary files (cartridge ROMs, raw ISOs) |
-| **Random Access** | Direct `O(1)` hunk table lookup | Direct chunk/group table lookup | Poor (`7z` solid blocks require linear decompress) |
-| **Audio & Padding** | FLAC (`cdfl`) for CD-DA; `zstd`/LZMA for data | Lossless PRNG seed packing (`68`-byte seed) + decrypted Wii partition Zstd | Generic dictionary compression; cannot invert Wii crypto or GC PRNG junk |
-| **Lossless Round-Trip** | Bit-exact logical/raw image; caveat: CUE/multi-BIN layout metadata differs in cue-sheet formatting | Bit-exact ISO SHA-1 round-trip verified across `dolphin-tool`, `rom-weaver`, and `rom-converto` | Exact byte archive of input files |
-| **Compression Ratio** | ~40–60% on CD/Saturn/PS1/Dreamcast; ~10% smaller than CISO on PSP/DVD | Up to ~90% on GameCube/Wii (1.46 GB GC ISO often ~100–160 MB real payload) | Highest for cold storage, unusable for direct mount |
-| **Emulator Support** | Broad (MAME, RetroArch/`libchdr`, PCSX2, DuckStation, Flycast, PPSSPP `1.17+`, RetroAchievements) | Dolphin (`5.0-12188+`), `rom-weaver`, `rom-converto`, `bodgit/rvz` | Requires full extraction for optical media |
+| Dimension               | MAME CHD v5 (`cdlz`/`cdzl`/`cdfl`/`zstd`)                                                          | Dolphin RVZ (`zstd:5`, `128 KiB`)                                                               | Legacy `7z` / `ZIP` Solid Archive                                        |
+| :---------------------- | :------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| **Target Media**        | Arcade HDDs, CD-ROM, GD-ROM, DVD, LaserDisc                                                        | GameCube & Wii optical discs only                                                               | Arbitrary files (cartridge ROMs, raw ISOs)                               |
+| **Random Access**       | Direct `O(1)` hunk table lookup                                                                    | Direct chunk/group table lookup                                                                 | Poor (`7z` solid blocks require linear decompress)                       |
+| **Audio & Padding**     | FLAC (`cdfl`) for CD-DA; `zstd`/LZMA for data                                                      | Lossless PRNG seed packing (`68`-byte seed) + decrypted Wii partition Zstd                      | Generic dictionary compression; cannot invert Wii crypto or GC PRNG junk |
+| **Lossless Round-Trip** | Bit-exact logical/raw image; caveat: CUE/multi-BIN layout metadata differs in cue-sheet formatting | Bit-exact ISO SHA-1 round-trip verified across `dolphin-tool`, `rom-weaver`, and `rom-converto` | Exact byte archive of input files                                        |
+| **Compression Ratio**   | ~40–60% on CD/Saturn/PS1/Dreamcast; ~10% smaller than CISO on PSP/DVD                              | Up to ~90% on GameCube/Wii (1.46 GB GC ISO often ~100–160 MB real payload)                      | Highest for cold storage, unusable for direct mount                      |
+| **Emulator Support**    | Broad (MAME, RetroArch/`libchdr`, PCSX2, DuckStation, Flycast, PPSSPP `1.17+`, RetroAchievements)  | Dolphin (`5.0-12188+`), `rom-weaver`, `rom-converto`, `bodgit/rvz`                              | Requires full extraction for optical media                               |
 
 ## 4. Benchmarks, Performance & Failure Modes
 

@@ -1,7 +1,7 @@
 # RFC 9811 Living Specification: HTTP Transfer for the Certificate Management Protocol (CMP)
 
 - **Batch / Track**: `21513-b700` / Track I (`I925-I927`)
-- **Primary Source**: [RFC 9811](https://www.rfc-editor.org/info/rfc9811/) -- *Internet X.509 Public Key Infrastructure -- HTTP Transfer for the Certificate Management Protocol (CMP)* (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. von Oheimb, M. Ounsworth, J. Gray; LAMPS WG, SEC Area; DOI `10.17487/RFC9811`)
+- **Primary Source**: [RFC 9811](https://www.rfc-editor.org/info/rfc9811/) -- _Internet X.509 Public Key Infrastructure -- HTTP Transfer for the Certificate Management Protocol (CMP)_ (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. von Oheimb, M. Ounsworth, J. Gray; LAMPS WG, SEC Area; DOI `10.17487/RFC9811`)
 - **Obsoletes**: RFC 6712; together with [RFC 9810](https://www.rfc-editor.org/info/rfc9810/), obsoletes RFC 9480
 - **Normative Dependencies**: RFC 9810 (CMP), RFC 9110 (HTTP Semantics), RFC 9112 (HTTP/1.1), RFC 8615 (Well-Known URIs), ITU-T X.690 (DER)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
@@ -41,15 +41,15 @@ https://www.example.com/.well-known/cmp/p/<name>/<operation>
 
 CAs MAY push four announcement `PKIBody` tags via HTTP `POST` to directory/repository listeners using the same `/.well-known/cmp` URI scheme: `[15]` CA Key Update Announcement, `[16]` Certificate Announcement, `[17]` Revocation Announcement, and `[18]` CRL Announcement.
 
-| HTTP Response | Meaning for Pushed Announcement | Body |
-| --- | --- | --- |
-| `201 Created` | Stored or already present | Empty |
-| `202 Accepted` | Accepted for deferred processing; sender may retry after backoff | Empty |
-| `4xx` / `5xx` | Delivery or processing failure | Error status |
+| HTTP Response  | Meaning for Pushed Announcement                                  | Body         |
+| -------------- | ---------------------------------------------------------------- | ------------ |
+| `201 Created`  | Stored or already present                                        | Empty        |
+| `202 Accepted` | Accepted for deferred processing; sender may retry after backoff | Empty        |
+| `4xx` / `5xx`  | Delivery or processing failure                                   | Error status |
 
 ## 3. IANA Updates, Security, and Platform Mapping
 
-- **IANA Registry Reference Updates**: `application/pkixcmp` in *Media Types* and *CoAP Content-Formats*, `cmp` in *Well-Known URIs*, and `p` in *CMP Well-Known URI Path Segments* now all reference RFC 9811.
+- **IANA Registry Reference Updates**: `application/pkixcmp` in _Media Types_ and _CoAP Content-Formats_, `cmp` in _Well-Known URIs_, and `p` in _CMP Well-Known URI Path Segments_ now all reference RFC 9811.
 - **Security Considerations**:
   - Terminate idle HTTP connections after appropriate timeouts to mitigate connection-exhaustion DoS.
   - Do not allow HTTP-layer headers or status metadata to mutate CMP transaction state; CMP carries its own integrity/authentication, while HTTPS/TLS (RFC 9110 / RFC 8446) or IPsec (RFC 7296) is recommended to protect metadata confidentiality and authenticate the RA/CA before the first CMP message.
