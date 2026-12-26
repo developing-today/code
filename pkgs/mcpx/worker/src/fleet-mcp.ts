@@ -148,7 +148,7 @@ export function isForbiddenFleetTool(toolName: string): boolean {
 }
 
 export function isFleetToolName(toolName: unknown): toolName is string {
-  return typeof toolName === "string" && toolName.startsWith("fleet.");
+  return typeof toolName === "string" && toolName.trim().toLowerCase().startsWith("fleet.");
 }
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
@@ -218,6 +218,29 @@ export function isFleetToolPermitted(token: TokenRecord, toolName: string): bool
   if (!scopes.has(requiredScope)) return false;
   const caps = fleetCapabilitiesFromToken(token);
   return caps.some((cap) => capabilityCovers(cap, toolName));
+}
+
+function collectPacketRepos(node: unknown, out: string[], depth = 0): string | null {
+  if (!isRecord(node)) return null;
+  if (depth > 16) return "packet nesting depth exceeds limit";
+  for (const key of ["repo", "implementation_repo"] as const) {
+    const raw = node[key];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw !== "string") {
+      return `packet ${key} must be a repository string`;
+    }
+    const trimmed = raw.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  if (isRecord(node["payload"])) {
+    const err = collectPacketRepos(node["payload"], out, depth + 1);
+    if (err) return err;
+  }
+  if (isRecord(node["packet"])) {
+    const err = collectPacketRepos(node["packet"], out, depth + 1);
+    if (err) return err;
+  }
+  return null;
 }
 
 export function authorizeFleetToolCall(
@@ -297,15 +320,18 @@ export function authorizeFleetToolCall(
     validatedRepo = candidate;
   }
 
-  // Prevent smuggling a different repository inside fleet.queue.enqueue packet payloads.
+  // Prevent smuggling a different repository inside fleet.queue.enqueue packet payloads
+  // (including payload.implementation_repo and nested payload.packet.* fields).
   if (trimmedTool === "fleet.queue.enqueue" && isRecord(args["packet"])) {
-    const packet = args["packet"];
     const nestedRepos: string[] = [];
-    if (typeof packet["repo"] === "string" && packet["repo"].trim()) {
-      nestedRepos.push(packet["repo"].trim());
-    }
-    if (isRecord(packet["payload"]) && typeof packet["payload"]["repo"] === "string" && packet["payload"]["repo"].trim()) {
-      nestedRepos.push(packet["payload"]["repo"].trim());
+    const invalidNested = collectPacketRepos(args["packet"], nestedRepos);
+    if (invalidNested) {
+      return {
+        ok: false,
+        status: 403,
+        error: "forbidden_capability",
+        message: invalidNested,
+      };
     }
     for (const nestedRepo of nestedRepos) {
       if (nestedRepo !== validatedRepo || !allowedRepos.includes(nestedRepo)) {
@@ -403,7 +429,10 @@ function sanitizeJsonValue(value: unknown, secrets: readonly (string | null | un
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = sanitizeJsonValue(v, secrets);
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const scrubbedKey = scrubSecrets(k, secrets);
+      if (scrubbedKey === "__proto__" || scrubbedKey === "constructor" || scrubbedKey === "prototype") continue;
+      out[scrubbedKey] = sanitizeJsonValue(v, secrets);
     }
     return out;
   }

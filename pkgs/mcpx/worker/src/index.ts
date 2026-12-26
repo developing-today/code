@@ -133,15 +133,18 @@ function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[
   const seen = new Set<string>();
   // Authorized fleet.* schemas take precedence over any identically named bridge entry.
   for (const tool of fleetTools) {
-    if (!seen.has(tool.name)) {
-      seen.add(tool.name);
-      out.push(tool);
-    }
+    if (typeof tool?.name !== "string") continue;
+    const normalized = tool.name.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(tool);
   }
   for (const tool of bridgeTools) {
-    if (tool.name.startsWith("fleet.")) continue;
-    if (!seen.has(tool.name)) {
-      seen.add(tool.name);
+    if (typeof tool?.name !== "string") continue;
+    const normalized = tool.name.trim().toLowerCase();
+    if (!normalized || normalized.startsWith("fleet.")) continue;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
       out.push(tool);
     }
   }
