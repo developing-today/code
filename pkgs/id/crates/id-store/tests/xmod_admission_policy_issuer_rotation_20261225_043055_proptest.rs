@@ -150,11 +150,11 @@ proptest! {
 
         let mut valid = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(issuer_key.as_bytes())),
             hash_of(currency_tag),
             from_gen,
             prev,
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             None,
         );
 
@@ -165,7 +165,7 @@ proptest! {
         );
 
         valid
-            .prove_successor(&successor_key)
+            .prove_successor(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes()))
             .map_err(|err| TestCaseError::fail(format!("prove_successor failed: {err}")))?;
         prop_assert_eq!(check_rotation(ISSUER_ROTATION_KIND, &valid), Ok(()));
 
@@ -178,11 +178,11 @@ proptest! {
         // Saturated u64::MAX generation is non-consecutive.
         let saturated = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(issuer_key.as_bytes())),
             hash_of(currency_tag),
             u64::MAX,
             Some(hash_of(prev_tag)),
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             None,
         );
         prop_assert_eq!(
@@ -193,7 +193,7 @@ proptest! {
         // Predecessor presence mismatch: gen 0 with predecessor, or gen > 0 without predecessor.
         let bad_pred = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(issuer_key.as_bytes())),
             hash_of(currency_tag),
             from_gen,
             if from_gen == 0 {
@@ -201,7 +201,7 @@ proptest! {
             } else {
                 None
             },
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             None,
         );
         let expected_pred_err = if from_gen == 0 {
@@ -217,11 +217,11 @@ proptest! {
         // Routine rotation cannot carry asserted_compromise_from.
         let bad_routine = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&issuer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(issuer_key.as_bytes())),
             hash_of(currency_tag),
             from_gen,
             prev,
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             Some(hash_of(prev_tag)),
         );
         prop_assert_eq!(
@@ -253,14 +253,14 @@ proptest! {
 
         let mut rot = IssuerRotation::unsigned(
             mode,
-            issuer_id(&issuer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(issuer_key.as_bytes())),
             hash_of(currency_tag),
             0,
             None,
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             compromise,
         );
-        rot.prove_successor(&successor_key)
+        rot.prove_successor(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes()))
             .map_err(|err| TestCaseError::fail(format!("prove_successor failed: {err}")))?;
 
         let json = serde_json::to_string(&rot)
@@ -369,7 +369,7 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("replay run failed: {err}")))?;
 
-        prop_assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }));
+        prop_assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }), "expected AlreadyCommitted on replay");
         prop_assert_eq!(commit_count.load(Ordering::SeqCst), 1);
     }
 
@@ -393,10 +393,10 @@ proptest! {
             hash_of(currency_tag),
             0,
             None,
-            issuer_id(&successor_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes())),
             None,
         );
-        rot.prove_successor(&successor_key)
+        rot.prove_successor(&p2panda_core::SigningKey::from_bytes(successor_key.as_bytes()))
             .map_err(|err| TestCaseError::fail(format!("prove_successor failed: {err}")))?;
 
         let payload = serde_json::to_vec(&(history, rot.clone()))
@@ -433,6 +433,6 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("pipeline run failed: {err}")))?;
 
-        prop_assert!(matches!(outcome, PipelineOutcome::Committed { policy_epoch: 7, .. }));
+        prop_assert!(matches!(outcome, PipelineOutcome::Committed { policy_epoch: 7, .. }), "expected Committed at epoch 7");
     }
 }

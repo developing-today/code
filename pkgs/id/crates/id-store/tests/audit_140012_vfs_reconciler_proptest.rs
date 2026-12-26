@@ -62,7 +62,7 @@ fn build_records(steps: &[Step]) -> Vec<FoldRecord> {
                 let kind = if *stale {
                     TombstoneKind::Stale
                 } else {
-                    TombstoneKind::Deleted
+                    TombstoneKind::Delete
                 };
                 let target = located(*slot, 0, 1_700_000_000_000, false);
                 records.push(producer.tombstone(kind, &target));
@@ -186,7 +186,7 @@ proptest! {
                 &key(),
             )
             .unwrap();
-            prop_assert!(matches!(tampered.audit, AuditOutcome::Divergence { .. }));
+            prop_assert!(matches!(tampered.audit, AuditOutcome::Divergence { .. }), "expected Divergence for the tampered record");
             prop_assert_eq!(store.load(), before_tamper);
         }
     }
@@ -212,7 +212,7 @@ proptest! {
         let kind = if stale {
             TombstoneKind::Stale
         } else {
-            TombstoneKind::Deleted
+            TombstoneKind::Delete
         };
         let late = Producer::tombstone_at(0, 0, kind, &located(slot, 0, 1_700_000_000_000, false));
         publish(&mut bucket, &layout, &late).unwrap();
