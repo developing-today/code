@@ -1658,3 +1658,26 @@ expect {
     w10 = play(cleared, ["rect 28 8 35 8", "tick 10"])
     w10.progress == 8
 }
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    saved.progress == 4 and saved.score == 100
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    cleared.progress == 0 and cleared.score == 0
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    reloaded = update(saved, 0, "blueprint load start")
+    reloaded.progress == 0 and reloaded.score == 0
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    reloaded = update(saved, 0, "blueprint load start")
+    reloaded.ticks_left == saved.ticks_left
+}
