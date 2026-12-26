@@ -246,7 +246,7 @@ proptest! {
         if now >= expires_at {
             prop_assert_eq!(served, Err(CeilingServeError::Expired));
         } else if snap_seq > ceiling_seq {
-            prop_assert_eq!(served, Err(CeilingServeError::AboveCeiling));
+            prop_assert_eq!(served.clone(), Err(CeilingServeError::AboveCeiling));
             if let Err(err) = served {
                 prop_assert!(err.is_cap_refusal());
                 prop_assert!(err.is_frontier_refusal());
