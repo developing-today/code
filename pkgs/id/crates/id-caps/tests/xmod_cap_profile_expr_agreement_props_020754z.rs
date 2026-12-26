@@ -152,9 +152,12 @@ proptest! {
             tampered.world_id.push_str("-tampered");
             prop_assert!(tampered.verify_integrity().is_err());
 
-            // Identical agreement diff produces zero grant changes and auto-approves under SilentNarrowingPolicy.
+            // Identical agreement diff is equivalent: `cap_diffs` carries one
+            // `Unchanged` entry per granted cap (cap_agreement.rs
+            // `diff_grant_maps`), so equivalence — not emptiness — is the
+            // current contract, and it auto-approves under SilentNarrowingPolicy.
             let diff = diff_agreements(&ag1, &ag2, Some(&PROVIDER_REGISTRY));
-            prop_assert!(diff.cap_diffs.is_empty());
+            prop_assert!(diff.is_equivalent());
             let decision = evaluate_approval_policy(
                 &ag1,
                 &ag2,
