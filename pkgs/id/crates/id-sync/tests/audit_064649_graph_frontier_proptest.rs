@@ -58,6 +58,11 @@ fn group_op(
         document: None,
         removes: None,
         note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
         thread: None,
     };
     let event = sign(key, seq, backlink, Some(&body), ext).expect("sign group op");
@@ -131,7 +136,7 @@ proptest! {
         prop_assert!(frontier.is_authorized(&pkey_hex(&bob), &group_str));
         prop_assert!(!frontier.is_authorized(&pkey_hex(&stranger), &group_str));
         // Whitespace around group hash is trimmed safely.
-        prop_assert!(cloned.is_authorized(&pkey_hex(&alice), &format!("  {group_str}\n")));
+        prop_assert!(cloned.is_authorized(&pkey_hex(&alice), &format!("  {}\n", group_str)));
 
         // Remove Bob and confirm cloned frontier immediately reflects revocation.
         let remove = GroupAction::Remove {
@@ -139,7 +144,7 @@ proptest! {
         };
         let (rem_ev, rem_body) = group_op(&alice, 1, Some(group), vec![group], Some(group), &remove);
         shared
-            .write(|s| s.ingest_with_body(&rem_ev.bytes, Some(&rem_body), 0))
+            .write(|s| Ok(s.ingest_with_body(&rem_ev.bytes, Some(&rem_body), 0)?))
             .expect("ingest remove");
 
         prop_assert_eq!(cloned.roster_len(&group_str), Some(1));
