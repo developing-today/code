@@ -97,7 +97,7 @@ fn idempotent_replay_preserves_sequence_and_pending_submissions_stay_hidden_from
         .expect("outsider queued");
     assert!(matches!(pending_outcome, SubmitOutcome::Pending(_)));
 
-    let entries = server.read("user/log").expect("read succeeds");
+    let entries = server.read("user/log", None, None).expect("read succeeds");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].seq, 0);
     assert_eq!(entries[0].hash, member_hash);
