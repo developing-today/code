@@ -940,6 +940,10 @@ expect restore(snapshot(update(init(0), 1, "pulley 100 300 1500 500"))) == updat
 expect restore("") == init(0) and restore("belt 1") == init(0) and snapshot(init(0)) == ""
 expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
+expect {
+    unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
+    snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
+}
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
 ## round 1 is a 180 mm pulley driving 240 mm at 600 RPM, so the output is
