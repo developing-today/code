@@ -29,8 +29,7 @@ enum Op {
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
-        (0_u8..16, 0_u64..100, 0_u64..40)
-            .prop_map(|(id, now, ttl)| Op::Insert { id, now, ttl }),
+        (0_u8..16, 0_u64..100, 0_u64..40).prop_map(|(id, now, ttl)| Op::Insert { id, now, ttl }),
         (0_u8..16, 0_u64..140).prop_map(|(id, now)| Op::Contains { id, now }),
         (0_u64..140).prop_map(|now| Op::Prune { now }),
         Just(Op::Clear),
@@ -41,7 +40,9 @@ fn assert_accounting_invariants(cache: &NegativeResolutionCache) {
     assert_eq!(cache.budget_bytes(), MAX_NEGATIVE_CACHE_BYTES);
     assert!(cache.payload_bytes() <= cache.budget_bytes());
     assert_eq!(
-        cache.payload_bytes().saturating_add(cache.remaining_budget_bytes()),
+        cache
+            .payload_bytes()
+            .saturating_add(cache.remaining_budget_bytes()),
         cache.budget_bytes()
     );
     assert_eq!(cache.is_empty(), cache.entry_count() == 0);
