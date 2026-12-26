@@ -4,7 +4,7 @@
 //! serialization shape, pinned hub views, admin token verification, jurisdiction
 //! admission, and per-account storage charge/release arithmetic.
 
-use id_worlds::groups::Isolation;
+use id_worlds::world::Isolation;
 use id_worlds::world::{WorldCore, WorldHandle, WorldLimits};
 use id_worlds::world_hub::{
     CrossAccess, DEFAULT_WORLD_NAME, HubLimits, MAX_WORLD_NAME_BYTES, ResolveError, WorldHub,
