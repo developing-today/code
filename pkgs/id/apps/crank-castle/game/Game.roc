@@ -1178,8 +1178,8 @@ restore_cc3 = |text, bytes, hints, debt, abandons, seed, level| {
                                                 } else {
                                                     # Both orders are already in the tape. Solo may have
                                                     # been enabled after earlier two-player beats.
-                                                    replayed = List.fold(p4.tail, init_run(mode, undos, retries, seed, level, Bool.True, debt, abandons), |prior, b| send_raw(prior, b))
-                                                    candidate = { ..replayed, hints }
+                                                    replayed = List.fold(p4.tail, init_run(mode, undos, retries, seed, level, Bool.False, debt, abandons), |prior, b| send_raw(prior, b))
+                                                    candidate = { ..replayed, solo: Bool.True, hints }
                                                     if snapshot_base(candidate) == text { candidate } else { init(0) }
                                                 }
                                         }
