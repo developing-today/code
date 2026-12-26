@@ -19,6 +19,7 @@ import runtime.ConcurrencyCap
 import runtime.DeadLetterCap
 import runtime.WarmupRamp
 import runtime.BatchFlush
+import runtime.IdleTimeout
 
 Consumer := {}.{}
 
@@ -189,3 +190,10 @@ expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
 expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
 
 expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
+
+expect {
+    match IdleTimeout.init(30000, 5000) {
+        Ok(cfg) => IdleTimeout.is_expired(cfg, IdleTimeout.start(1000), 31000)
+        Err(_) => Bool.False
+    }
+}

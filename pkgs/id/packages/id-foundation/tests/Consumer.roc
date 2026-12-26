@@ -21,6 +21,7 @@ import foundation.Align
 import foundation.HistogramBucket
 import foundation.Stride
 import foundation.AspectRatio
+import foundation.BitMask
 
 Consumer := {}.{}
 
@@ -193,3 +194,5 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect BitMask.single(64) == Err(BitOutOfRange)
