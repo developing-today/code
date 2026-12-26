@@ -65,7 +65,7 @@ proptest! {
             prop_assert_eq!(reg.active_revocations_at(at), usize::from(expected_covers));
             prop_assert_eq!(reg.is_peer_blocked_at("peer-a", at), expected_covers);
         } else {
-            prop_assert!(matches!(res, Err(RevocationError::InvertedInterval { .. })));
+            prop_assert!(matches!(res, Err(RevocationError::InvertedInterval { .. })), "expected InvertedInterval");
             prop_assert!(reg.revocations().is_empty());
         }
     }
@@ -197,7 +197,7 @@ proptest! {
         prop_assert!(matches!(
             early_rec.status,
             RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-        ));
+        ), "expected Flagged for the early record");
 
         let late_rec = reg.find_record("rec-late").unwrap();
         prop_assert!(!late_rec.status.is_releasable());
@@ -205,7 +205,7 @@ proptest! {
         prop_assert!(matches!(
             late_rec.status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-        ));
+        ), "expected Quarantined for the late record");
 
         // Second earlier revocation at t_mid escalates rec-mid from Flagged -> Quarantined.
         let affected_2 = reg
