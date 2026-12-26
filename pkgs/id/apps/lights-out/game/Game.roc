@@ -698,3 +698,58 @@ expect {
     and restored_unfinished.lights == unfinished_lights
     and update(restored_unfinished, 0, "retry") == g
 }
+
+probe_move : U64 -> Str
+probe_move = |s| {
+    g = init(s)
+    cell = if g.solution == [0] { 1 } else { 0 }
+    "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+}
+
+expect probe_move(0) == "press 1 1"
+expect probe_move(0) == "press 1 2"
+expect probe_move(0) == "press 1.2 2"
+expect (init(0)).solution == [0]
+expect List.len((init(0)).solution) == 1
+expect probe_move(1) == "press 1 1"
+expect probe_move(1) == "press 1 2"
+expect probe_move(1) == "press 1.2 2"
+expect probe_move(2) == "press 1 1"
+expect probe_move(2) == "press 1 2"
+expect probe_move(2) == "press 1.2 2"
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    restore(snapshot(spent)) == spent
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    restore(snapshot(spent)) == spent
+}
