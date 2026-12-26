@@ -110,10 +110,10 @@ proptest! {
             unreachable!();
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), expected_id);
-        prop_assert_eq!(forwarded.envelope, inbound.envelope);
+        prop_assert_eq!(&forwarded.envelope, &inbound.envelope);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
-        prop_assert_eq!(forwarded.hops[0].previous_hop, None);
+        prop_assert_eq!(&forwarded.hops[0].previous_hop, &None);
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);
 
@@ -185,8 +185,9 @@ proptest! {
         let mut zero_cap_gate = RelayGate::with_max_hops(&relay_key, frontier.clone(), 0);
         prop_assert_eq!(zero_cap_gate.max_hops(), 0);
         let msg0 = signed_msg(&origin_key, "g", 0, b"a".to_vec(), 1_000);
+        let zero_decision = zero_cap_gate.decide(&msg0, 2_000);
         prop_assert_eq!(
-            zero_cap_gate.decide(&msg0, 2_000).refusal(),
+            zero_decision.refusal(),
             Some(&GateRefusal::CapReached)
         );
         prop_assert_eq!(zero_cap_gate.forwarded(), 0);
