@@ -37,11 +37,11 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   randomized delay (`Persistent=true`) on the laptop (after the 00:00
   fetch, 02:15 mirror sync, and 02:30 Drive bundles via
   `github-backup-drive.timer`, which replaced the retired 01:30
-  `github-backup-r2.timer` in `nixos/home/github-backup.nix`; before
+  `github-backup-r2.timer` in [`nixos/home/github-backup.nix`](../../../nixos/home/github-backup.nix); before
   the 04:10 freshness probe). Registry row in
-  `doc/fleet-schedule-registry.md` (recorded as installed-but-disabled
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (recorded as installed-but-disabled
   2026-12-05 until the local mirror plan covers all four fleet repos;
-  note that `../systemd/install-units.sh` still enables the legacy
+  note that [`../systemd/install-units.sh`](../systemd/install-units.sh) still enables the legacy
   seven `github-backup-*` timers unconditionally, including the retired
   `github-backup-r2.timer`).
 - **Credentials**: the publisher uses a dedicated Object Read & Write
@@ -97,8 +97,8 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
 ## Scheduled CI
 
 The rehost Worker's `node --test` suites run in GitHub Actions via
-`.github/workflows/github-backup-tests.yml` (inventoried in
-`doc/fleet-schedule-registry.md` Surface 4) daily at 04:47 UTC
+[`.github/workflows/github-backup-tests.yml`](../../../.github/workflows/github-backup-tests.yml) (inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) daily at 04:47 UTC
 (`47 4 * * *`) and on `workflow_dispatch` with a 20-minute timeout on
 Node 24 (no `push` or `pull_request` triggers). The workflow asserts
 both suite files exist before running them:
@@ -106,5 +106,5 @@ both suite files exist before running them:
 - `infra/github-backup/rehost/worker/test/protocol.test.mjs`
 - `infra/github-backup/rehost/worker/test/version.test.mjs`
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
 whenever this schedule or entrypoint changes.

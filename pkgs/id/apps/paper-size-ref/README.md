@@ -12,12 +12,13 @@ Enter `play` for a 6-round multiple-choice quiz drawn from this app's own size d
 
 From `app.toml` and `core/App.roc`:
 
-- **App ID / Name / Route**: `paper-size-ref` / `Paper, Photo & Ring Size Reference` / `/paper-size-ref`
-- **Mode & Surface**: `mode = "adapter"`, `default_surface = "semantic"`, `line_mode = true`
+- **App ID / Name / Version / Route**: `paper-size-ref` / `Paper, Photo & Ring Size Reference` / `version = "0.1.0"` / `/paper-size-ref`
+- **Genres & Program**: `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`
+- **Mode & Surface**: `[interfaces.web] mode = "adapter"`, `default_surface = "semantic"`, `line_mode = true`
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web bundle**: `web/paper-size-ref-web.wasm`
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`
-- **Wants & Records**: `wants = |_model| "{}"` (no host capabilities requested); `records = |model| Panel.records(panel(model))`
+- **Wants & Records**: `wants = |_model| "{}"` (`core/App.roc:33`, no host capabilities requested); `records = |model| Panel.records(panel(model))`
 - **Commands & Input limit**: `paper <size>`, `photo <size>`, `ring <us-size>`, `play`, `answer <1-4>` (or bare `1`–`4` while playing), `hint` (30 points per campaign level, shortfall on capped debt), `undo` (hides a paid hint only), `next`, `quit` (forfeits a running quiz as a recorded loss plus debt; returns to the utility from a finished quiz), `help`, `example` (`paper A4`, locked mid-quiz like the other reference lookups), and `reset` (restarts the campaign on a rotated attempt, keeping the reference lookup, campaign, seed, and debt; resetting a running quiz forfeits it). Commands and size names are case-insensitive in any mixture of cases. Single-line input is capped at `400` UTF-8 bytes (`Commands.read(raw, 400)`); longer lines return `"ERROR: Use at most 400 UTF-8 bytes. Enter help for an example."`.
 - **Snapshot & Restore**: seed-0 utility-only models snapshot as the plain-text command string (`Str.join_with(model.words, " ")`), and legacy `"paper "` / `"photo "` / `"ring "` snapshots restore game-off. Otherwise `snapshot` emits a `quiz3|...` record carrying the words, message, full game state (including undo state), and the seed, which `restore` round-trips exactly; clean, debt-free, first-attempt models keep that byte-identical `quiz3` form, while attempt/debt/losses/hint-bought ride in additive fields appended after the seed in a `quiz4|...` record. Legacy `quiz2|...` records (no seed field) still restore with seed 0, and legacy `quiz3|...` records with attempt/debt/losses zero. Restore validates the record before trusting it — exact part count, canonical numbers (no leading zeros)/booleans, a real reference lookup, exact score caps, lives/streak/round consistency, canonical cleared undo state, debt/attempt bounds, and a message consistent with the phase and grade — and anything forged or malformed falls back to `init(0)`.
 
