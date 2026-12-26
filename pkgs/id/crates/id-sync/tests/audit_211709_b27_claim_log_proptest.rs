@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &unbound_wire),
             Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        ), "expected UnboundKey");
 
         // Valid claim appends cleanly.
         prop_assert_eq!(log.append(&registry, &claim_wire), Ok(claim_id));

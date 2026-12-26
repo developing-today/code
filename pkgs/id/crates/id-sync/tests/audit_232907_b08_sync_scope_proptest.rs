@@ -320,7 +320,8 @@ proptest! {
         let expected_pending = fwd.push_content.len()
             + fwd.push_tombstones.len()
             + fwd.pull_content.len()
-            + fwd.pull_tombstones.len();
+            + fwd.pull_tombstones.len()
+            + fwd.retire_local.len();
         prop_assert_eq!(fwd.pending_transfer_count(), expected_pending);
 
         // Excluded records must never cross in either direction.
