@@ -84,8 +84,9 @@ junk input cannot lock a forest.
 ## Manifest & Runtime
 
 Declared in `app.toml` (`id = "wildfire-spread"`,
-`version = "0.1.0"`, `[program] kind = "roc-world"`,
-`source = "program/"`):
+`name = "Wildfire Spread"`, `version = "0.1.0"`,
+`primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`,
+`[program] kind = "roc-world"`, `source = "program/"`):
 
 - **Route:** `/wildfire-spread` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`,
@@ -93,7 +94,7 @@ Declared in `app.toml` (`id = "wildfire-spread"`,
 - **Surface & input:** `default_surface = "text"`,
   `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-  (`wants` emits `{}` in `game/Game.roc`; 41 inline `expect` checks)
+  (`wants = |_m| "{}"` at `game/Game.roc:461`; 41 inline `expect` checks)
 
 ## Test
 
