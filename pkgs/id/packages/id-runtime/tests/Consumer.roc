@@ -22,6 +22,9 @@ import runtime.BatchFlush
 import runtime.IdleTimeout
 import runtime.ThrottleGate
 import runtime.DrainGate
+import runtime.BulkheadPool
+import runtime.CircuitWindow
+import runtime.EpochBarrier
 
 Consumer := {}.{}
 
@@ -201,3 +204,8 @@ expect ThrottleGate.init(0) == Err(InvalidInterval)
 
 ## DrainGate: one public behaviour each, through the package.
 expect DrainGate.init(0) == Err(InvalidCapacity)
+
+## BulkheadPool, CircuitWindow, EpochBarrier: one public behaviour each, through the package.
+expect BulkheadPool.init(0, 4) == Err(InvalidCapacity)
+expect CircuitWindow.init(0, 1, 1) == Err(InvalidConfig)
+expect EpochBarrier.init(1, 0) == Err(InvalidQuorum)

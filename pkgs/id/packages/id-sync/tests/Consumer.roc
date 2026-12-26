@@ -23,6 +23,9 @@ import sync.ReplicaLag
 import sync.AckTracker
 import sync.ChunkProgress
 import sync.DeliveryWindow
+import sync.CausalWindow
+import sync.CreditFlow
+import sync.FrontierClock
 
 Consumer := {}.{}
 
@@ -485,3 +488,8 @@ expect ChunkProgress.init(1024, 0) == Err(InvalidChunkSize)
 
 ## DeliveryWindow: one public behaviour each, through the package.
 expect DeliveryWindow.init(1, 0) == Err(InvalidWindowSize)
+
+## CausalWindow, CreditFlow, FrontierClock: one public behaviour each, through the package.
+expect CausalWindow.init(0, 0) == Err(InvalidWindow)
+expect CreditFlow.init(0, 4) == Err(InvalidCap)
+expect FrontierClock.init(5, 8, 6) == Err(InvalidFrontier)
