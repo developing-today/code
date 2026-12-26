@@ -472,10 +472,10 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("bad_set insert_root failed: {err}")))?;
 
         let save_res = store.save(owner, &bad_set);
-        prop_assert!(matches!(save_res, Err(GrantStoreError::ForeignRoot { .. })));
+        prop_assert!(matches!(save_res, Err(GrantStoreError::ForeignRoot { .. })), "expected ForeignRoot on save");
 
         let update_res = store.update(owner, |set| set.insert_root(foreign_grant));
-        prop_assert!(matches!(update_res, Err(GrantStoreError::ForeignRoot { .. })));
+        prop_assert!(matches!(update_res, Err(GrantStoreError::ForeignRoot { .. })), "expected ForeignRoot on update");
 
         let after = store
             .load(owner)
