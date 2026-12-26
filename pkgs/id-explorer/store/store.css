@@ -161,7 +161,15 @@ nav [aria-pressed="true"] {
 #shelf button:focus-visible,
 .mood-chip:focus-visible,
 .genre-chip:focus-visible,
+.topic-chip:focus-visible,
+.tag-chip:focus-visible,
+.mechanic-chip:focus-visible,
+.active-filter-pill:focus-visible,
 #directory-genre:focus-visible,
+#directory-topic:focus-visible,
+#directory-tag:focus-visible,
+#list-topic:focus-visible,
+#list-tag:focus-visible,
 #publisher button:focus-visible,
 #clear-filters:focus-visible {
   outline: 3px solid var(--id-warm, #ffd58a);
@@ -1324,12 +1332,46 @@ dialog::backdrop {
 .directory-filters {
   flex-wrap: wrap;
 }
-#directory-genre {
-  flex: 1 1 160px;
+#directory-genre,
+#directory-topic,
+#directory-tag {
+  flex: 1 1 150px;
   min-height: 44px;
   font-size: 1rem;
 }
-.genre-chip {
+.taxonomy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+#list-topic,
+#list-tag {
+  min-height: 36px;
+  font-size: 0.9rem;
+}
+.active-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.active-filter-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  background: rgba(120, 240, 189, 0.16);
+  color: var(--id-accent, #78f0bd);
+  border: 1px solid rgba(120, 240, 189, 0.5);
+  cursor: pointer;
+}
+.genre-chip,
+.topic-chip,
+.tag-chip,
+.mechanic-chip {
   min-height: 32px;
   padding: 4px 10px;
   border-radius: 999px;
@@ -1341,18 +1383,39 @@ dialog::backdrop {
   color: var(--accent);
   border: 1px solid var(--id-border, #2a4063);
 }
+.topic-chip {
+  color: var(--id-warm, #ffce88);
+  border-color: rgba(255, 206, 136, 0.35);
+}
+.tag-chip {
+  color: var(--id-text, #dbe7f7);
+  background: rgba(22, 38, 61, 0.75);
+}
+.mechanic-chip {
+  color: var(--id-muted, #a9bdd8);
+  border-style: dashed;
+}
 @media (hover: hover) {
-  .genre-chip:hover:not(:disabled) {
+  .genre-chip:hover:not(:disabled),
+  .topic-chip:hover:not(:disabled),
+  .tag-chip:hover:not(:disabled),
+  .mechanic-chip:hover:not(:disabled) {
     background: var(--id-raised, #173431);
     border-color: var(--accent);
   }
 }
-.genre-chip[aria-pressed="true"] {
+.genre-chip[aria-pressed="true"],
+.topic-chip[aria-pressed="true"],
+.tag-chip[aria-pressed="true"],
+.mechanic-chip[aria-pressed="true"] {
   background: var(--id-raised, #173431);
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.genre-chip[aria-pressed="true"]:focus-visible {
+.genre-chip[aria-pressed="true"]:focus-visible,
+.topic-chip[aria-pressed="true"]:focus-visible,
+.tag-chip[aria-pressed="true"]:focus-visible,
+.mechanic-chip[aria-pressed="true"]:focus-visible {
   box-shadow:
     0 0 0 2px var(--id-bg, #0b111c),
     inset 0 0 0 1px var(--accent);
@@ -1393,7 +1456,10 @@ dialog::backdrop {
   .tools nav button[aria-pressed="true"],
   #shelf [aria-pressed="true"],
   .mood-chip[aria-pressed="true"],
-  .genre-chip[aria-pressed="true"] {
+  .genre-chip[aria-pressed="true"],
+  .topic-chip[aria-pressed="true"],
+  .tag-chip[aria-pressed="true"],
+  .mechanic-chip[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -1401,7 +1467,15 @@ dialog::backdrop {
   #shelf button:focus-visible,
   .mood-chip:focus-visible,
   .genre-chip:focus-visible,
+  .topic-chip:focus-visible,
+  .tag-chip:focus-visible,
+  .mechanic-chip:focus-visible,
+  .active-filter-pill:focus-visible,
   #directory-genre:focus-visible,
+  #directory-topic:focus-visible,
+  #directory-tag:focus-visible,
+  #list-topic:focus-visible,
+  #list-tag:focus-visible,
   #publisher button:focus-visible,
   #clear-filters:focus-visible {
     outline: 3px solid Highlight;

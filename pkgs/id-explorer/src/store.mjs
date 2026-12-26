@@ -6,21 +6,17 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { GENRE_CATALOG } from "../store/publish.mjs";
 
-export const GENRE_CATALOG = Object.freeze([
-  "action", "action-roguelike", "adventure", "arcade", "automation",
-  "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
-  "calculator", "card", "collaboration", "cybersecurity", "deckbuilder",
-  "dev-tool", "dice", "dungeon-crawler", "economy", "everyday-tool",
-  "falling-sand", "fighting", "indie", "logic", "maze",
-  "mmorpg", "music", "platform", "precision-platformer", "productivity",
-  "programming", "push-your-luck", "puzzle", "replay-overlay", "roguelike",
-  "rpg", "sandbox", "simulation", "social", "strategy",
-  "survivors-like", "tabletop", "tactics", "utility",
-]);
+export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
 const GENRE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const SEED_HOST_NOISE_TAGS = new Set([
+  "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
+  "terminal-text", "semantic-ui", "canvas-screen",
+  "roc-stdio", "roc-web-wasm", "roc-world",
+]);
 
 export function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
@@ -109,21 +105,36 @@ function ensureSeedGenres(item) {
   const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre(item);
   const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
   const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
+  const topics = Array.isArray(item.topics) ? [...new Set(item.topics.filter(isValidGenreSlug))] : [];
+  const hosts = Array.isArray(item.hosts) ? [...new Set(item.hosts.filter(isValidGenreSlug))] : [];
+  const tags = Array.isArray(item.tags)
+    ? [...new Set(item.tags.filter(t => isValidGenreSlug(t) && !SEED_HOST_NOISE_TAGS.has(t)))]
+    : [...new Set([...genres, ...topics].filter(t => !SEED_HOST_NOISE_TAGS.has(t)))];
   const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
     ? item.cabinetIcon
     : genreFallbackIcon(primaryGenre);
   // The browser renderer may provide a touch board even for a text guest.
   const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
-  return { ...item, primaryGenre, genres, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
+  return { ...item, primaryGenre, genres, topics, hosts, tags, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
 const SEED_META_FIELDS = [
-  "category", "primaryGenre", "genres", "tags", "playStyle", "era", "players",
+  "category", "primaryGenre", "genres", "topics", "hosts", "tags", "playStyle", "era", "players",
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot",
 ];
+
+const WEB_SEED_TAXONOMY = new Map([
+  ["flight", { category: "simulation", topics: ["simulations", "science"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "flocking", "replay"] }],
+  ["crew-calls", { category: "social", topics: ["communication", "time"], hosts: ["html"], tags: ["social", "scheduling", "calendar", "time-zones"] }],
+  ["signal-loom", { category: "game", topics: ["puzzles"], hosts: ["html"], tags: ["puzzle", "logic", "daily", "game"] }],
+  ["table-workshop", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["csv", "spreadsheet", "export", "offline-first"] }],
+  ["peers", { category: "tool", topics: ["dev", "productivity"], hosts: ["html"], tags: ["diff", "sync", "backup", "dev-tool"] }],
+  ["graph", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["graph", "notes", "research", "id-graph"] }],
+  ["web-wasm", { category: "tool", topics: ["dev"], hosts: ["wasm"], tags: ["platform", "dev-tool", "runtime"] }],
+]);
 
 const courses = [
   ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
@@ -152,11 +163,13 @@ const seeds = [
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
+  const webTax = WEB_SEED_TAXONOMY.get(id);
   const meta = courses.some(([key])=>key===id) ? {
-    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],playStyle:"real-time",
-    tags:["racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
+    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],
+    topics:["arcade"],hosts:["canvas-screen"],playStyle:"real-time",
+    tags:["arcade","game","racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
     players:"1",mechanics:["steering","time-trial"],hasProgression:true,
-  } : {};
+  } : (webTax ? { ...webTax } : {});
   if (pkgMeta) {
     for (const field of SEED_META_FIELDS) {
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
@@ -820,6 +833,20 @@ export function discoverManifest(rawManifest, hints = {}) {
     genres = [primaryGenre];
   } else if (genres !== undefined) {
     primaryGenre = genres[0];
+  }
+  if (app.topics !== undefined) {
+    check(Array.isArray(app.topics) && app.topics.length >= 1 && app.topics.length <= 8, "Invalid app.topics");
+    for (const t of app.topics) {
+      check(typeof t === "string" && isValidGenreSlug(t), "Invalid app.topics entry");
+    }
+    check(new Set(app.topics).size === app.topics.length, "Duplicate topic in app.topics");
+  }
+  if (app.tags !== undefined) {
+    check(Array.isArray(app.tags) && app.tags.length >= 1 && app.tags.length <= 16, "Invalid app.tags");
+    for (const t of app.tags) {
+      check(typeof t === "string" && isValidGenreSlug(t) && !SEED_HOST_NOISE_TAGS.has(t), "Invalid app.tags entry");
+    }
+    check(new Set(app.tags).size === app.tags.length, "Duplicate tag in app.tags");
   }
   let wasmBundle = null;
   if (platforms.wasm_bundle !== undefined) {

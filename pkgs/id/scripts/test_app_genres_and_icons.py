@@ -420,6 +420,78 @@ class AppGenresAndIconsTest(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 2, f"enrich_app_metadata.py {combo} must exit 2")
 
+    def test_oracle_manifest_first_tags_topics_and_host_noise_separation(self) -> None:
+        manifest = {
+            "app": {
+                "name": "Brew Lab",
+                "description": "Custom coffee brew calculator",
+                "primary_genre": "calculator",
+                "genres": ["calculator", "everyday-tool"],
+                "topics": ["cooking", "science"],
+                "tags": ["pour-over", "barista"],
+                "mechanics": ["brew-timer"],
+            },
+            "platforms": {
+                "default_surface": "semantic",
+                "supported": ["roc-web-wasm", "roc-stdio", "roc-world"],
+                "permissions": [],
+            },
+        }
+        entry = enrich.classify_app("zzz-brew-lab", manifest, None)
+        self.assertEqual(entry["topics"], ["cooking", "science"])
+        self.assertIn("pour-over", entry["tags"])
+        self.assertIn("barista", entry["tags"])
+        self.assertIn("brew-timer", entry["mechanics"])
+        self.assertEqual(entry["hosts"], ["cli", "semantic-ui", "wasm", "world"])
+        self.assertTrue(set(entry["tags"]).isdisjoint(enrich.HOST_NOISE_TAGS))
+
+        # Invalid or host-noise manifest tags/topics fail closed.
+        for bad_app in (
+            {"name": "BadT1", "topics": []},
+            {"name": "BadT2", "topics": ["NOT_VALID"]},
+            {"name": "BadT3", "tags": ["cli"]},
+            {"name": "BadT4", "tags": ["wasm"]},
+            {"name": "BadT5", "tags": ["world"]},
+            {"name": "BadT6", "tags": ["semantic-ui"]},
+            {"name": "BadT7", "tags": ["valid", "BAD"]},
+        ):
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_app}"):
+                enrich.classify_app("zzz-bad-tax", {"app": bad_app, "platforms": {}}, None)
+
+    def test_oracle_all_metadata_has_clean_tags_hosts_and_utility_topics(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        packaged = json.loads(PACKAGED_JSON.read_text(encoding="utf-8"))
+        utility_topics: set[str] = set()
+        for app_id, row in meta.items():
+            self.assertIsInstance(row.get("topics"), list, f"{app_id}: missing topics")
+            self.assertIsInstance(row.get("hosts"), list, f"{app_id}: missing hosts")
+            self.assertTrue(row["hosts"], f"{app_id}: empty hosts")
+            self.assertTrue(
+                set(row["tags"]).isdisjoint(enrich.HOST_NOISE_TAGS),
+                f"{app_id}: host noise leaked into tags: {set(row['tags']) & enrich.HOST_NOISE_TAGS}",
+            )
+            if row["category"] in ("utility", "tool"):
+                self.assertGreaterEqual(len(row["topics"]), 1, f"{app_id}: utility/tool missing topics")
+                utility_topics.update(row["topics"])
+        self.assertGreaterEqual(len(utility_topics), 12)
+        for row in packaged:
+            self.assertTrue(set(row["tags"]).isdisjoint(catalog.HOST_NOISE_TAGS), row["id"])
+            self.assertIsInstance(row.get("topics"), list, row["id"])
+            self.assertIsInstance(row.get("hosts"), list, row["id"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            icon_dir = Path(tmp) / "cabinet-icons"
+            (icon_dir / "genres").mkdir(parents=True)
+            (icon_dir / "demo.svg").write_text("<svg/>", encoding="utf-8")
+            (icon_dir / "genres" / "arcade.svg").write_text("<svg/>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                catalog.validate_catalog_metadata(
+                    "demo",
+                    {"primaryGenre": "arcade", "genres": ["arcade"], "tags": ["cli"]},
+                    icon_dir,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
+

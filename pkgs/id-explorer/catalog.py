@@ -9,10 +9,17 @@ import tomllib
 from pathlib import Path
 
 GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+HOST_NOISE_TAGS = frozenset({
+    "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
+    "terminal-text", "semantic-ui", "canvas-screen",
+    "roc-stdio", "roc-web-wasm", "roc-world",
+})
 METADATA_FIELDS = (
     "category",
     "primaryGenre",
     "genres",
+    "topics",
+    "hosts",
     "tags",
     "playStyle",
     "era",
@@ -66,6 +73,20 @@ def validate_catalog_metadata(
         raise ValueError(
             f"primaryGenre {primary!r} != genres[0] {genres[0]!r} for {app_id}"
         )
+    for field in ("topics", "hosts", "tags"):
+        if field in meta and meta[field] is not None:
+            values = meta[field]
+            if not isinstance(values, list):
+                raise ValueError(f"invalid {field} list for {app_id}")
+            seen_vals: set[str] = set()
+            for slug in values:
+                if not isinstance(slug, str) or not GENRE_SLUG_RE.fullmatch(slug):
+                    raise ValueError(f"invalid {field} slug {slug!r} for {app_id}")
+                if slug in seen_vals:
+                    raise ValueError(f"duplicate {field} slug {slug!r} for {app_id}")
+                if field == "tags" and slug in HOST_NOISE_TAGS:
+                    raise ValueError(f"host noise slug {slug!r} not allowed in tags for {app_id}")
+                seen_vals.add(slug)
     icon_file = icon_dir / f"{app_id}.svg"
     if icon_dir.is_dir() and not icon_file.is_file():
         raise ValueError(f"missing cabinet icon SVG for {app_id}: {icon_file}")
