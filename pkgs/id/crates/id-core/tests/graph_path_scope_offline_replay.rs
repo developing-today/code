@@ -112,8 +112,8 @@ fn invisible_mode_satisfies_paired_world_non_interference() {
 
     let s1 = ScopedSource::new(&world_clean, &policy, HiddenHops::Invisible);
     let s2 = ScopedSource::new(&world_with_secrets, &policy, HiddenHops::Invisible);
-    let r1 = resolve(&s1, &req);
-    let r2 = resolve(&s2, &req);
+    let r1 = resolve(&req, &s1);
+    let r2 = resolve(&req, &s2);
 
     assert_eq!(r1, r2);
     assert!(s1.stubs().is_empty());
@@ -142,7 +142,7 @@ fn hidden_objects_never_trigger_fan_out_failure_or_extra_lookups() {
     .unwrap();
 
     let scoped = ScopedSource::new(&store, &policy, HiddenHops::Invisible);
-    let resp = resolve(&scoped, &req);
+    let resp = resolve(&req, &scoped);
     assert_eq!(resp.lookups, 1);
     assert_eq!(
         resp.outcomes,
@@ -170,7 +170,7 @@ fn opaque_stubs_count_withheld_objects_without_exposing_values() {
     .unwrap();
 
     let scoped = ScopedSource::new(&store, &policy, HiddenHops::OpaqueStubs);
-    let resp = resolve(&scoped, &req);
+    let resp = resolve(&req, &scoped);
 
     // Only Bob's name is returned; hidden_1 is never traversed as a next hop.
     assert_eq!(resp.outcomes, vec![PathOutcome::Values(vec![term("Bob")])]);
@@ -201,7 +201,7 @@ fn policy_narrowing_between_replays_drops_newly_denied_graphs() {
     .unwrap();
 
     let broad = SetPolicy(BTreeSet::from([PUBLIC_GRAPH, TEAM_GRAPH]));
-    let r_broad = resolve(&ScopedSource::new(&store, &broad, HiddenHops::Invisible), &req);
+    let r_broad = resolve(&req, &ScopedSource::new(&store, &broad, HiddenHops::Invisible));
     assert_eq!(
         r_broad.outcomes,
         vec![PathOutcome::Values(vec![
@@ -211,7 +211,7 @@ fn policy_narrowing_between_replays_drops_newly_denied_graphs() {
     );
 
     let narrow = SetPolicy(BTreeSet::from([PUBLIC_GRAPH]));
-    let r_narrow = resolve(&ScopedSource::new(&store, &narrow, HiddenHops::Invisible), &req);
+    let r_narrow = resolve(&req, &ScopedSource::new(&store, &narrow, HiddenHops::Invisible));
     assert_eq!(
         r_narrow.outcomes,
         vec![PathOutcome::Values(vec![term("public_room")])]

@@ -69,7 +69,8 @@ fn mutual_concession_reaches_agreed_and_is_idempotent_across_replays() {
         ResultClaim {
             agreement: ag_hash,
             outcome: "player_a_wins".to_owned(),
-            transcript_hash: hash_of("transcript-1"),
+            final_state_hash: hash_of("transcript-1"),
+            frontiers: Vec::new(),
         },
     );
     let claim_b = signed(
@@ -80,7 +81,8 @@ fn mutual_concession_reaches_agreed_and_is_idempotent_across_replays() {
         ResultClaim {
             agreement: ag_hash,
             outcome: "player_a_wins".to_owned(),
-            transcript_hash: hash_of("transcript-1"),
+            final_state_hash: hash_of("transcript-1"),
+            frontiers: Vec::new(),
         },
     );
 
@@ -113,7 +115,8 @@ fn verified_fork_proof_on_player_chain_voids_match_deterministically() {
         ResultClaim {
             agreement: ag_hash,
             outcome: "player_a_wins".to_owned(),
-            transcript_hash: hash_of("transcript-forked"),
+            final_state_hash: hash_of("transcript-forked"),
+            frontiers: Vec::new(),
         },
     );
     let claim_b = signed(
@@ -124,7 +127,8 @@ fn verified_fork_proof_on_player_chain_voids_match_deterministically() {
         ResultClaim {
             agreement: ag_hash,
             outcome: "player_a_wins".to_owned(),
-            transcript_hash: hash_of("transcript-forked"),
+            final_state_hash: hash_of("transcript-forked"),
+            frontiers: Vec::new(),
         },
     );
 
