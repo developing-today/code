@@ -78,6 +78,7 @@ pub struct HolderEntry {
 /// `None` for a node-wide aggregate. `truncated` signals that `hashes`
 /// contains only the first [`HOLDER_ANNOUNCEMENT_CAP`] entries.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HolderAnnouncement {
     /// The announcing node's identity.
     pub node_id: EndpointId,
@@ -692,5 +693,15 @@ mod tests {
         );
         let hs = t.holders(None, &h(3));
         assert_eq!(hs[0].endpoint, b);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_holder_announcement() {
+        let ann = HolderAnnouncement::new(node(8), None, [h(1)], 1_700_000_000);
+        let mut val = serde_json::to_value(&ann).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<HolderAnnouncement>(val).is_err());
     }
 }

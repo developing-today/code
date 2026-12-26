@@ -68,6 +68,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The B32 envelope as it crosses the wire: every field, unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireEnvelope {
     /// The claimed signer identity.
     pub signer: String,
@@ -405,6 +406,7 @@ impl From<WireExclusion> for Exclusion {
 
 /// What one side of an exchange would send, as it crosses the wire.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireOffer {
     /// Versions to send, ascending.
     pub send: Vec<EventId>,
@@ -501,6 +503,7 @@ fn assemble_inventory(
 /// Frame 1, initiator to responder: who is calling, on what link,
 /// holding what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Hello {
     /// The initiator replica's name: the source label on what it sends.
     pub name: String,
@@ -523,6 +526,7 @@ pub struct Hello {
 /// Frame 2, responder to initiator: the same, from the other side,
 /// plus the responder's ids for the diverged objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HelloReply {
     /// The responder replica's name.
     pub name: String,
@@ -537,6 +541,7 @@ pub struct HelloReply {
 /// Frame 3, initiator to responder: the initiator's ids for the
 /// diverged objects, and the envelopes its offer sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClientTransfer {
     /// The initiator's version ids for the diverged objects.
     pub ids: IdList,
@@ -547,6 +552,7 @@ pub struct ClientTransfer {
 /// Frame 4, responder to initiator: what the initiator's envelopes
 /// came to, the responder's offer, and the envelopes it sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServerTransfer {
     /// The responder's result for each sent version, in send order.
     pub outcomes: Vec<(EventId, WireOutcomeResult)>,
@@ -955,5 +961,68 @@ impl ProtocolHandler for ExchangeProtocol {
             let _ = tokio::time::timeout(TIMEOUT, self.session(&mut send, &mut recv)).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn test_wire_offer_and_envelope_json_roundtrip_and_rejects_unknown_fields() {
+        let offer = WireOffer::default();
+        let mut offer_val = serde_json::to_value(&offer).unwrap();
+        let offer_rt: WireOffer = serde_json::from_value(offer_val.clone()).unwrap();
+        assert_eq!(offer_rt, offer);
+
+        offer_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_offer = serde_json::from_value::<WireOffer>(offer_val).unwrap_err();
+        assert!(
+            err_offer.to_string().contains("unknown field"),
+            "unexpected WireOffer error: {err_offer}"
+        );
+
+        let env = WireEnvelope {
+            signer: "replica-a".to_owned(),
+            verifying_key: [7u8; 32],
+            signature: None,
+            scope: "scope-a".to_owned(),
+            payload: vec![1, 2, 3],
+        };
+        let mut env_val = serde_json::to_value(&env).unwrap();
+        let env_rt: WireEnvelope = serde_json::from_value(env_val.clone()).unwrap();
+        assert_eq!(env_rt, env);
+
+        env_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_env = serde_json::from_value::<WireEnvelope>(env_val).unwrap_err();
+        assert!(
+            err_env.to_string().contains("unknown field"),
+            "unexpected WireEnvelope error: {err_env}"
+        );
+    }
+
+    #[test]
+    fn test_exchange_net_wire_frames_reject_unknown_fields() {
+        let injected = r#"{"injected":true}"#;
+        for err in [
+            serde_json::from_str::<WireEnvelope>(injected).unwrap_err(),
+            serde_json::from_str::<WireOffer>(injected).unwrap_err(),
+            serde_json::from_str::<Hello>(injected).unwrap_err(),
+            serde_json::from_str::<HelloReply>(injected).unwrap_err(),
+            serde_json::from_str::<ClientTransfer>(injected).unwrap_err(),
+            serde_json::from_str::<ServerTransfer>(injected).unwrap_err(),
+        ] {
+            assert!(
+                err.to_string().contains("unknown field"),
+                "unexpected error: {err}"
+            );
+        }
     }
 }

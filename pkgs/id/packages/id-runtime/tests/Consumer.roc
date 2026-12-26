@@ -21,6 +21,7 @@ import runtime.WarmupRamp
 import runtime.BatchFlush
 import runtime.IdleTimeout
 import runtime.ThrottleGate
+import runtime.DrainGate
 
 Consumer := {}.{}
 
@@ -197,3 +198,6 @@ expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
 
 ## ThrottleGate: one public behaviour each, through the package.
 expect ThrottleGate.init(0) == Err(InvalidInterval)
+
+## DrainGate: one public behaviour each, through the package.
+expect DrainGate.init(0) == Err(InvalidCapacity)

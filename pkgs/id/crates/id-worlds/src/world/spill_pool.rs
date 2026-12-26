@@ -30,6 +30,7 @@ pub enum FailoverCause {
 
 /// The grantor's latest view of one configured pool member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PoolMember {
     /// Authenticated node identity, as established by the host adapter.
     pub identity: String,
@@ -150,6 +151,7 @@ impl PoolMember {
 /// Grantor-side roster. Only explicitly configured identities can be
 /// observed or selected; observations never grant authority by themselves.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpillPool {
     members: BTreeMap<String, PoolMember>,
 }
@@ -1341,5 +1343,38 @@ mod tests {
         assert_eq!(plan.successor(), Some("node-b"));
         assert_eq!(plan.grant_epoch(), Some(3));
         assert_eq!(plan.pre_grant_tip(), 12);
+    }
+
+    #[test]
+    fn spill_pool_serde_types_reject_unknown_fields() {
+        let member = PoolMember::configured("node-a");
+        let mut member_val = serde_json::to_value(&member).expect("serialize PoolMember");
+        assert_eq!(
+            serde_json::from_value::<PoolMember>(member_val.clone())
+                .expect("roundtrip PoolMember"),
+            member
+        );
+        member_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<PoolMember>(member_val)
+            .expect_err("PoolMember must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let mut pool = SpillPool::default();
+        eligible_member(&mut pool, "node-b", 12, 0);
+        let mut pool_val = serde_json::to_value(&pool).expect("serialize SpillPool");
+        assert_eq!(
+            serde_json::from_value::<SpillPool>(pool_val.clone()).expect("roundtrip SpillPool"),
+            pool
+        );
+        pool_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<SpillPool>(pool_val)
+            .expect_err("SpillPool must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
     }
 }

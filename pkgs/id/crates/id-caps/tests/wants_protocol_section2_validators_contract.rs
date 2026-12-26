@@ -82,8 +82,11 @@ fn validate_schedule_recurrence_enforces_pairing_horizon_and_count_bounds() {
     // Exact valid boundaries: interval in 1..=MAX_SCHEDULE_HORIZON_MS, count in 2..=MAX_SCHEDULE_RECURRENCES.
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
 
     // Out-of-range interval or count values are rejected.
