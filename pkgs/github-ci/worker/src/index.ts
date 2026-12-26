@@ -344,7 +344,13 @@ export default {
           deleted,
         });
         await finishDelivery("processed");
-        return json({ ok: true, repo: repoName, event: eventType, ref: normalizedRef?.refName ?? rawRef, ref_type: refType });
+        return json({
+          ok: true,
+          repo: repoName,
+          event: eventType,
+          ref: normalizedRef?.refName ?? rawRef,
+          ref_type: refType,
+        });
       }
 
       // -------------------------------------------------- installation ---
@@ -357,7 +363,7 @@ export default {
         const action = String(payload.action ?? "");
         const account =
           typeof installation.account === "object" && installation.account !== null
-            ? ((installation.account as Record<string, unknown>).login as string | undefined) ?? null
+            ? (((installation.account as Record<string, unknown>).login as string | undefined) ?? null)
             : null;
         const repoSelection =
           typeof installation.repository_selection === "string" ? installation.repository_selection : null;

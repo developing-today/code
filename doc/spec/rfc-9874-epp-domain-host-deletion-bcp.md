@@ -43,18 +43,18 @@ All other practices analyzed in Section 5 are **NOT RECOMMENDED**.
 
 ## 3. Explicitly Prohibited and Discouraged Practices (Section 5)
 
-| Practice | Section | Status | Key Risk / Reason |
-| --- | --- | --- | --- |
-| Rename to external, presumed non-existent host | 5.1.3.1 | **MUST NOT** | Attackers register the parent domain and hijack dependent domains |
-| Rename to non-authoritative / public recursive host | 5.1.3.3 | **MUST NOT** | Produces `SERVFAIL` and triggers aggressive resolver requery storms (RFC 9520) |
-| Rename to non-DNS pseudo-TLD (e.g., `.alt`) | 5.1.4.1 | **MUST NOT** | Violates RFC 9476 (non-DNS namespace), risks collisions and non-DNS hijacking |
-| Rename to `AS112.ARPA` / `EMPTY.AS112.ARPA` | 5.1.3.2 | **NOT RECOMMENDED** | Misuses AS112 reverse-lookup sinkhole (RFC 7535), triggers IDS/firewall alerts (RFC 6305), enables local hijack |
-| Implicit deletion without restore / notice | 5.2.1.1 | **NOT RECOMMENDED** | Unrecoverable delegation removal and registry load spikes |
-| Community sacrificial service / generic reserved TLD | 5.1.4.2, 5.1.4.4 | **NOT RECOMMENDED** | Ambiguous semantics or unestablished shared infrastructure |
+| Practice                                             | Section          | Status              | Key Risk / Reason                                                                                               |
+| ---------------------------------------------------- | ---------------- | ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Rename to external, presumed non-existent host       | 5.1.3.1          | **MUST NOT**        | Attackers register the parent domain and hijack dependent domains                                               |
+| Rename to non-authoritative / public recursive host  | 5.1.3.3          | **MUST NOT**        | Produces `SERVFAIL` and triggers aggressive resolver requery storms (RFC 9520)                                  |
+| Rename to non-DNS pseudo-TLD (e.g., `.alt`)          | 5.1.4.1          | **MUST NOT**        | Violates RFC 9476 (non-DNS namespace), risks collisions and non-DNS hijacking                                   |
+| Rename to `AS112.ARPA` / `EMPTY.AS112.ARPA`          | 5.1.3.2          | **NOT RECOMMENDED** | Misuses AS112 reverse-lookup sinkhole (RFC 7535), triggers IDS/firewall alerts (RFC 6305), enables local hijack |
+| Implicit deletion without restore / notice           | 5.2.1.1          | **NOT RECOMMENDED** | Unrecoverable delegation removal and registry load spikes                                                       |
+| Community sacrificial service / generic reserved TLD | 5.1.4.2, 5.1.4.4 | **NOT RECOMMENDED** | Ambiguous semantics or unestablished shared infrastructure                                                      |
 
 ## 4. Security Considerations (Section 8)
 
 - **DNSSEC Protection:** Dependent domains can reduce hijacking exposure by signing zones with DNSSEC and using redundant name servers across multiple superordinate domains.
-- **Automated DS / CDS / CDNSKEY / CSYNC Risk:** If a victim domain does not use DNSSEC and an attacker takes over a single sacrificial name server, automated DS provisioning that fails to verify CDS/CDNSKEY consistency across *all* authoritative name servers can allow the attacker to publish DS records and take complete control of the victim domain. With CSYNC, an attacker can also rewrite NS records to remove legitimate name servers.
+- **Automated DS / CDS / CDNSKEY / CSYNC Risk:** If a victim domain does not use DNSSEC and an attacker takes over a single sacrificial name server, automated DS provisioning that fails to verify CDS/CDNSKEY consistency across _all_ authoritative name servers can allow the attacker to publish DS records and take complete control of the victim domain. With CSYNC, an attacker can also rewrite NS records to remove legitimate name servers.
 - **Proactive Scanning:** EPP clients can periodically scan sponsored domains for associations with sacrificial name servers and alert registrants.
 - **IANA Considerations (Section 7):** RFC 9874 has no IANA actions.

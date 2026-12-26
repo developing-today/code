@@ -71,10 +71,10 @@ Cache-Group-Invalidation: "eurovision-results", "australia"
 
 Registered in the **Hypertext Transfer Protocol (HTTP) Field Name Registry**:
 
-| Field Name | Status | Reference |
-| --- | --- | --- |
-| `Cache-Groups` | permanent | RFC 9875 |
-| `Cache-Group-Invalidation` | permanent | RFC 9875 |
+| Field Name                 | Status    | Reference |
+| -------------------------- | --------- | --------- |
+| `Cache-Groups`             | permanent | RFC 9875  |
+| `Cache-Group-Invalidation` | permanent | RFC 9875  |
 
 ## 5. Security Considerations (Section 5)
 
