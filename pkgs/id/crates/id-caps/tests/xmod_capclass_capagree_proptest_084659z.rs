@@ -113,11 +113,15 @@ proptest! {
         prop_assert!(self_diff.is_strictly_narrower_or_equal());
 
         // Cross-check disclosure_message_set against cap_class::resolve_cap_class.
+        // Current contract (cap_diff.rs `message_set`): the set carries
+        // maximal capability *class ids*, not message text, and a class
+        // drops out when a broader granted class subsumes it — so each
+        // disclosing granted cap's class must be *covered by* the set.
         let disclosures = ag_a.disclosure_message_set(&PROVIDER_REGISTRY);
         for cap in &caps_a {
             let cls = PROVIDER_REGISTRY.class_for_name(cap);
             if cls.disclosing() {
-                prop_assert!(disclosures.contains(cls.message.unwrap()));
+                prop_assert!(id_caps::cap_diff::covered_by(&disclosures, cls.id));
             }
         }
 
