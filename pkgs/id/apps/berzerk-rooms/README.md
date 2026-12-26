@@ -10,7 +10,7 @@ Every robot you get rid of earns 50 points, leaving a room with no robots left a
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `berzerk-rooms` (`id = "berzerk-rooms"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/berzerk-rooms"`):
+`app.toml` declares the runtime contract for `berzerk-rooms` (`id = "berzerk-rooms"`, `name = "Berzerk Rooms"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/berzerk-rooms"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
