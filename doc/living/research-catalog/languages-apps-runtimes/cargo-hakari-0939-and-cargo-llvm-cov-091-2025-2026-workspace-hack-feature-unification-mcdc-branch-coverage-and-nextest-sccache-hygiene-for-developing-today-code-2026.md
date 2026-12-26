@@ -22,11 +22,13 @@ A frequent misconception is that Cargo's `[workspace.dependencies]` replaces `wo
 ### 2.2 `hakari` Fixpoint Algorithm & CI Contract
 
 `hakari` (`0.18.0`, Rayon-parallelized) runs three steps:
+
 1. Simulates Cargo builds via `guppy` for every workspace package across configured host platforms under no-features, default-features, and all-features (`resolver = "2"` recommended).
 2. Collects every dependency built with `>= 2` distinct feature sets into the `workspace-hack` map and iterates to a fixpoint (excluding structural cycles).
 3. Serializes strictly between `### BEGIN HAKARI SECTION` and `### END HAKARI SECTION` inside `workspace-hack/Cargo.toml` (requires a checked-in `Cargo.lock` and LF line endings).
 
 CI verification uses two read-only commands:
+
 - `cargo hakari generate --diff` (fails if `workspace-hack/Cargo.toml` is stale)
 - `cargo hakari manage-deps --dry-run` (fails if a new workspace crate forgot to depend on `workspace-hack`), plus `cargo hakari verify` to catch any residual multi-feature builds.
 
@@ -53,12 +55,12 @@ CI verification uses two read-only commands:
 
 ## 4. Comparison Matrix: Rust Workspace Build & Coverage Tools (Late 2026)
 
-| Tool (Late-2026 Version) | Primary Problem Solved | Stable vs. Nightly | Cross-Compile / Wasm / Android Fit | CI / Nix / `sccache` Impact |
-| :--- | :--- | :--- | :--- | :--- |
-| **`cargo-hakari` `0.9.39`** (`hakari 0.18.0`) | Eliminates transitive feature-set rebuilds across multi-crate workspaces | Stable (`Rust 2024`) | Host-only simulation; exclude Wasm/Android-only crates from unification | Increases `sccache` hit rate across CI jobs; adds `generate --diff` check |
-| **`cargo-hack` `0.6.48` + `cargo-machete`** | Verifies feature powersets & prunes unused deps (inverse of `hakari`) | Stable | Full target support | Essential counterbalance so `workspace-hack` does not mask missing per-crate features |
-| **`cargo-llvm-cov` `0.9.1`** | Source-based line/region/branch/MC/DC coverage + `nextest` | Stable (line/region); Nightly (branch, doctest, MC/DC) | Linux/macOS/Windows MSVC+gnullvm; host-side unit/FFI coverage | Uses isolated `target/llvm-cov-target`; keep separate from normal `sccache` budget |
-| **`cargo-nextest` `0.9.152`** | Process-isolated parallel test runner, sharding, Perfetto export | Stable | Native host + cross-runner | Pairs directly with `cargo llvm-cov nextest` for fast sharded coverage |
+| Tool (Late-2026 Version)                      | Primary Problem Solved                                                   | Stable vs. Nightly                                     | Cross-Compile / Wasm / Android Fit                                      | CI / Nix / `sccache` Impact                                                           |
+| :-------------------------------------------- | :----------------------------------------------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| **`cargo-hakari` `0.9.39`** (`hakari 0.18.0`) | Eliminates transitive feature-set rebuilds across multi-crate workspaces | Stable (`Rust 2024`)                                   | Host-only simulation; exclude Wasm/Android-only crates from unification | Increases `sccache` hit rate across CI jobs; adds `generate --diff` check             |
+| **`cargo-hack` `0.6.48` + `cargo-machete`**   | Verifies feature powersets & prunes unused deps (inverse of `hakari`)    | Stable                                                 | Full target support                                                     | Essential counterbalance so `workspace-hack` does not mask missing per-crate features |
+| **`cargo-llvm-cov` `0.9.1`**                  | Source-based line/region/branch/MC/DC coverage + `nextest`               | Stable (line/region); Nightly (branch, doctest, MC/DC) | Linux/macOS/Windows MSVC+gnullvm; host-side unit/FFI coverage           | Uses isolated `target/llvm-cov-target`; keep separate from normal `sccache` budget    |
+| **`cargo-nextest` `0.9.152`**                 | Process-isolated parallel test runner, sharding, Perfetto export         | Stable                                                 | Native host + cross-runner                                              | Pairs directly with `cargo llvm-cov nextest` for fast sharded coverage                |
 
 ## 5. Concrete Recommendations for `developing-today/code`
 
@@ -76,12 +78,12 @@ CI verification uses two read-only commands:
 
 ## 7. Primary Sources (Verified 2026-12-26)
 
-| Source | Verified Details | URL |
-| :--- | :--- | :--- |
-| Lib.rs `cargo-hakari` | `0.9.39` (Sep 19, 2026), Rust 2024, `generate --diff`, `manage-deps --dry-run`, `verify`, `Cargo.lock` requirement | https://lib.rs/crates/cargo-hakari |
-| Lib.rs `hakari` | `0.18.0` (Sep 19, 2026), `guppy` + Rayon fixpoint algorithm, structural excludes, unimplemented cross-compile simulation | https://lib.rs/crates/hakari |
-| `guppy-rs/guppy` Repository | Cargo dependency graph engine powering `hakari` | https://github.com/guppy-rs/guppy |
-| `taiki-e/cargo-llvm-cov` Repository | `-C instrument-coverage`, `nextest`, `show-env`, `trybuild`, C/C++, AFL, `rustc 1.87+`, Windows target caveats (`#111098`, `#150123`) | https://github.com/taiki-e/cargo-llvm-cov |
-| CheckOps `cargo-llvm-cov` Summary | `0.9.1` (Sep 6, 2026), MIT/Apache-2.0, `llvm-tools-preview`, output formats | https://checkops.com/tools/cargo-llvm-cov |
-| Rust 2026 Project Goal: MC/DC Coverage | `-Zcoverage-options=mcdc` via `cargo llvm-cov` for certification evidence | https://goals.rust-lang.org/2026/mcdc-coverage-support.html |
-| r/rust Workspace-Hack vs `[workspace.dependencies]` | Transitive indirect dependency feature unification & `panic=abort` proc-macro boundary | https://www.reddit.com/r/rust/comments/1m7yo0b/what_is_the_difference_between_the_cargo/ |
+| Source                                              | Verified Details                                                                                                                      | URL                                                                                      |
+| :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------- |
+| Lib.rs `cargo-hakari`                               | `0.9.39` (Sep 19, 2026), Rust 2024, `generate --diff`, `manage-deps --dry-run`, `verify`, `Cargo.lock` requirement                    | https://lib.rs/crates/cargo-hakari                                                       |
+| Lib.rs `hakari`                                     | `0.18.0` (Sep 19, 2026), `guppy` + Rayon fixpoint algorithm, structural excludes, unimplemented cross-compile simulation              | https://lib.rs/crates/hakari                                                             |
+| `guppy-rs/guppy` Repository                         | Cargo dependency graph engine powering `hakari`                                                                                       | https://github.com/guppy-rs/guppy                                                        |
+| `taiki-e/cargo-llvm-cov` Repository                 | `-C instrument-coverage`, `nextest`, `show-env`, `trybuild`, C/C++, AFL, `rustc 1.87+`, Windows target caveats (`#111098`, `#150123`) | https://github.com/taiki-e/cargo-llvm-cov                                                |
+| CheckOps `cargo-llvm-cov` Summary                   | `0.9.1` (Sep 6, 2026), MIT/Apache-2.0, `llvm-tools-preview`, output formats                                                           | https://checkops.com/tools/cargo-llvm-cov                                                |
+| Rust 2026 Project Goal: MC/DC Coverage              | `-Zcoverage-options=mcdc` via `cargo llvm-cov` for certification evidence                                                             | https://goals.rust-lang.org/2026/mcdc-coverage-support.html                              |
+| r/rust Workspace-Hack vs `[workspace.dependencies]` | Transitive indirect dependency feature unification & `panic=abort` proc-macro boundary                                                | https://www.reddit.com/r/rust/comments/1m7yo0b/what_is_the_difference_between_the_cargo/ |

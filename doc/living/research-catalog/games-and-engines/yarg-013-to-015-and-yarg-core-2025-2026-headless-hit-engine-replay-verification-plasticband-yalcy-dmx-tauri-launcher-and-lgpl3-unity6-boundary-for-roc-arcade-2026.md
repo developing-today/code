@@ -39,11 +39,11 @@ For **ROC Arcade (`#28437`)**, YARG is an illuminating case study in **splitting
 
 ## 3. Comparison Matrix: Open-Source Rhythm Arcade Engines (Late 2026)
 
-| Engine (Late-2026 State) | Core / Renderer Architecture | License Boundary | Input & Cabinet Hardware | Replay / Score Verification | Key Lesson for ROC Arcade (`#28437`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **YARG `v0.15.0` + `YARG.Core`** | Decoupled C# `YARG.Core` + Unity `6000.3.5f2` shell | LGPL-3.0 (core/game/YALCY), custom `YARG License v1.0` (Tauri launcher) | `PlasticBand` (`hidapi`/`libudev`), MIDI e-kits, **`YALCY`** DMX/Hue/Stage Kit | Built-in headless replay verification in `YARG.Core` + `NUnit` | Separate pure headless hit/replay core from renderer; emit semantic events for cabinet lighting |
-| **`osu!lazer` (`2026.1222.0`)** | .NET 10 + `osu!framework` (SDL3, 4-thread pipeline, custom ruleset DLLs) | MIT (`osu!`/`osu!framework`), proprietary **BASS** audio lib boundary | High-rate polling, VRR, tablet/keyboard/touch, Android + desktop | Online score submission + ruleset-level replay playback | Dedicated input/audio/update/draw threads & pluggable ruleset ABI |
-| **`ITGmania` `1.0`–`1.3`** | Monolithic C++ StepMania fork (WASAPI / OpenGL) | **GPLv3** | `hidapi` arcade pad lights, `SyncBias`, dance cabinet I/O | `StepParity` analysis & Groovestats online scoring | Sub-millisecond audio calibration (`SyncBias`) & cabinet light-driver ergonomics |
+| Engine (Late-2026 State)         | Core / Renderer Architecture                                             | License Boundary                                                        | Input & Cabinet Hardware                                                       | Replay / Score Verification                                    | Key Lesson for ROC Arcade (`#28437`)                                                            |
+| :------------------------------- | :----------------------------------------------------------------------- | :---------------------------------------------------------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **YARG `v0.15.0` + `YARG.Core`** | Decoupled C# `YARG.Core` + Unity `6000.3.5f2` shell                      | LGPL-3.0 (core/game/YALCY), custom `YARG License v1.0` (Tauri launcher) | `PlasticBand` (`hidapi`/`libudev`), MIDI e-kits, **`YALCY`** DMX/Hue/Stage Kit | Built-in headless replay verification in `YARG.Core` + `NUnit` | Separate pure headless hit/replay core from renderer; emit semantic events for cabinet lighting |
+| **`osu!lazer` (`2026.1222.0`)**  | .NET 10 + `osu!framework` (SDL3, 4-thread pipeline, custom ruleset DLLs) | MIT (`osu!`/`osu!framework`), proprietary **BASS** audio lib boundary   | High-rate polling, VRR, tablet/keyboard/touch, Android + desktop               | Online score submission + ruleset-level replay playback        | Dedicated input/audio/update/draw threads & pluggable ruleset ABI                               |
+| **`ITGmania` `1.0`–`1.3`**       | Monolithic C++ StepMania fork (WASAPI / OpenGL)                          | **GPLv3**                                                               | `hidapi` arcade pad lights, `SyncBias`, dance cabinet I/O                      | `StepParity` analysis & Groovestats online scoring             | Sub-millisecond audio calibration (`SyncBias`) & cabinet light-driver ergonomics                |
 
 ## 4. Concrete Recommendations for ROC Arcade (`#28437`)
 
@@ -62,11 +62,11 @@ For **ROC Arcade (`#28437`)**, YARG is an illuminating case study in **splitting
 
 ## 6. Primary Sources (Verified 2026-12-26)
 
-| Source | Verified Details | URL |
-| :--- | :--- | :--- |
-| `YARC-Official/YARG` Repository | Unity `6000.3.5f2`, Blender, Git LFS, Linux `libhidapi-hidraw0`/`libudev1`, LGPL-3.0 | https://github.com/YARC-Official/YARG |
-| `YARC-Official/YARG` Releases | `v0.13.2` (Dec 24, 2025) & YARC Launcher release distribution | https://github.com/YARC-Official/YARG/releases |
-| `YARC-Official/YARG.Core` Repository | Headless C# engine, chart parser (`DryWetMidi`, BSD-3-Clause `Moonscraper`), replay verification, `PlasticBand`, `NUnit`, LGPL-3.0 | https://github.com/YARC-Official/YARG.Core |
-| `YARC-Official` Organization & Repos | `YARC-Launcher` (Rust+Tauri+TS), `YALCY` (LGPL-3.0), `YARG-BleedingEdge`, `releases.yarg.in` (MIT), `Official-Setlist-Public` | https://github.com/YARC-Official , https://github.com/orgs/YARC-Official/repositories |
-| YARG Wiki — Yet Another Rhythm Game | `v0.15.0` (Stable) / `b4445` (Nightly), project history, Jul 4, 2023 `YARG.Core` split | https://wiki.yarg.in/wiki/Yet_Another_Rhythm_Game |
-| YARG Wiki — Yet Another Rhythm Company | `YARG License v1.0` for YARC Launcher, `YALCY` Stage Kit / DMX / Philips Hue scope | https://wiki.yarg.in/wiki/Yet_Another_Rhythm_Company |
+| Source                                 | Verified Details                                                                                                                   | URL                                                                                   |
+| :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| `YARC-Official/YARG` Repository        | Unity `6000.3.5f2`, Blender, Git LFS, Linux `libhidapi-hidraw0`/`libudev1`, LGPL-3.0                                               | https://github.com/YARC-Official/YARG                                                 |
+| `YARC-Official/YARG` Releases          | `v0.13.2` (Dec 24, 2025) & YARC Launcher release distribution                                                                      | https://github.com/YARC-Official/YARG/releases                                        |
+| `YARC-Official/YARG.Core` Repository   | Headless C# engine, chart parser (`DryWetMidi`, BSD-3-Clause `Moonscraper`), replay verification, `PlasticBand`, `NUnit`, LGPL-3.0 | https://github.com/YARC-Official/YARG.Core                                            |
+| `YARC-Official` Organization & Repos   | `YARC-Launcher` (Rust+Tauri+TS), `YALCY` (LGPL-3.0), `YARG-BleedingEdge`, `releases.yarg.in` (MIT), `Official-Setlist-Public`      | https://github.com/YARC-Official , https://github.com/orgs/YARC-Official/repositories |
+| YARG Wiki — Yet Another Rhythm Game    | `v0.15.0` (Stable) / `b4445` (Nightly), project history, Jul 4, 2023 `YARG.Core` split                                             | https://wiki.yarg.in/wiki/Yet_Another_Rhythm_Game                                     |
+| YARG Wiki — Yet Another Rhythm Company | `YARG License v1.0` for YARC Launcher, `YALCY` Stage Kit / DMX / Philips Hue scope                                                 | https://wiki.yarg.in/wiki/Yet_Another_Rhythm_Company                                  |

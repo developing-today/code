@@ -15,13 +15,13 @@ RFC 9948 is an April 1 Independent Submission humor document building on RFC 896
 
 ## 2. Schedule of Punishments (Section 3)
 
-| Punishment | Triggering Infractions |
-| --- | --- |
-| The Raised Eyebrow | Lesser infractions: bad grammar, dangling participles, and inconsistent terminology. |
-| The Frown | Dire infractions: using a codepoint from an IANA-managed namespace without registering it, state tables with dead ends, or ABNF describing syntax unparseable by any parsing technology known in 1993. |
-| The Shaking of the Head | Complexity swept under the carpet: invoking case-folding without a Unicode considerations section or marking critical protocol parts as "implementation defined". |
-| The Finger Wag | Infractions described in RFC 4041 ("Requirements for Morality Sections in Routing Area Drafts"). |
-| The Head-in-Hand Gesture | Mythical punishment rumored to have been invoked by the first greybeard to fully understand HTML/HTTP; too grave for common cases. |
+| Punishment               | Triggering Infractions                                                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The Raised Eyebrow       | Lesser infractions: bad grammar, dangling participles, and inconsistent terminology.                                                                                                                   |
+| The Frown                | Dire infractions: using a codepoint from an IANA-managed namespace without registering it, state tables with dead ends, or ABNF describing syntax unparseable by any parsing technology known in 1993. |
+| The Shaking of the Head  | Complexity swept under the carpet: invoking case-folding without a Unicode considerations section or marking critical protocol parts as "implementation defined".                                      |
+| The Finger Wag           | Infractions described in RFC 4041 ("Requirements for Morality Sections in Routing Area Drafts").                                                                                                       |
+| The Head-in-Hand Gesture | Mythical punishment rumored to have been invoked by the first greybeard to fully understand HTML/HTTP; too grave for common cases.                                                                     |
 
 ## 3. Percussive Persuasion Utterances (Section 4)
 

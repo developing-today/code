@@ -14,6 +14,7 @@
 TEAPv1 (EAP Method Type `55`) is a Standards Track two-phase tunnel-based EAP method that uses TLS 1.2 or TLS 1.3 (TLS 1.0/1.1 deprecated per RFC 8996) to establish a protected tunnel (Phase 1) and then executes zero or more sequential Inner Methods and TLV exchanges inside the tunnel (Phase 2).
 
 RFC 9930 obsoletes RFC 7170 and consolidates all TEAP specifications from RFC 7170 and RFC 9427:
+
 - **TLS 1.3 derivations:** When TLS 1.3 is negotiated, cryptographic derivations from RFC 9427 MUST be used instead of RFC 9930's TLS 1.2 derivations.
 - **PAC Deprecated:** Protected Access Credentials (`PAC TLV`, Type 11) are deprecated and their IANA sub-registries closed; session resumption uses TLS `NewSessionTicket` (RFC 9190 / RFC 5077).
 - **Inner resumption forbidden (updates RFC 9427):** Implementations MUST NOT permit session resumption for inner EAP methods (such as inner EAP-TLS); resumption must rely on the outer TLS session.
@@ -21,6 +22,7 @@ RFC 9930 obsoletes RFC 7170 and consolidates all TEAP specifications from RFC 71
 ## 2. Two-Phase Protocol Architecture (Sections 2-3)
 
 ### 2.1 Phase 1: Tunnel Establishment
+
 - Outer EAP Identity SHOULD be an anonymous NAI (RFC 7542).
 - Server initiates with TEAP/Start (`S=1`, `Ver=1`, optional `Authority-ID` Outer TLV). Outer TLVs (`Authority-ID`, `Identity-Type`, `Vendor-Specific`) MUST be optional and are permitted ONLY in the first server-to-peer and first peer-to-server messages.
 - Mandatory-to-implement TLS 1.2 cipher suites: `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` and `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` (plus RFC 9325 Sec 4.2 for TLS 1.2 and RFC 8446 Sec 9.1 for TLS 1.3). Null-confidentiality cipher suites MUST NOT be used; TLS-PSK is NOT RECOMMENDED; TLS renegotiation indication (RFC 5746) MUST be supported; TLS restarts MUST NOT be permitted.
@@ -28,6 +30,7 @@ RFC 9930 obsoletes RFC 7170 and consolidates all TEAP specifications from RFC 71
 - With TLS 1.3, sending client certificates in Phase 1 is RECOMMENDED to reduce round trips. If the server agrees to resume a session, Phase 2 is bypassed.
 
 ### 2.2 Phase 2: Tunneled Authentication and Protected Termination
+
 - Runs immediately after a full Phase 1 handshake, even if mutual auth occurred in Phase 1.
 - Implementations MUST support at least two sequential Inner Methods (e.g., machine + user auth in any order). Parallel Inner Methods are prohibited; tunneled EAP methods (PEAP, EAP-TTLS, EAP-FAST) MUST NOT be used as inner methods.
 - **Inner EAP (`EAP-Payload TLV`):** Each inner EAP run uses an independent EAP state machine starting with `EAP-Request/Identity`, but NEVER ends with inner EAP Success/Failure -- completion is signaled via `Intermediate-Result TLV` + `Crypto-Binding TLV`.

@@ -66,7 +66,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
+      "lastDeployedCommit": "766442599646597a6c869cff6fde474b5e8b8c03"
     },
     {
       "name": "decision-events",
@@ -92,7 +92,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
+      "lastDeployedCommit": "766442599646597a6c869cff6fde474b5e8b8c03"
     },
     {
       "name": "mcpx",
@@ -415,7 +415,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
+      "lastDeployedCommit": "b7eb0b15fc4bd5af1cac791d94506fe9b97e007c"
     },
     {
       "name": "cf-container-hello",

@@ -23,6 +23,7 @@ related_items:
 ## 1. Executive Summary
 
 Evaluating **`Godot 4.5.2` / `4.6` / `4.7`** as a real-world frame-pacing and mobile-GPU reference shell for ROC Arcade (`#28437`) surfaces two decisive lessons for our native `wgpu`/SDL3 hosts:
+
 1. **Desktop Driver Pragmatism**: In **`Godot 4.6`** (Jan 2026), Godot switched new Windows projects' default RenderingDevice backend from Vulkan to **Direct3D 12** (`d3d12`) specifically because of recurring third-party Windows Vulkan driver instability ([Godot 4.6 dev 5](https://godotengine.org/article/dev-snapshot-godot-4-6-dev-5/), [Godot Forum — 4.6 Vulkan/D3D12](https://forum.godotengine.org/t/version-4-6-problem-with-vulkan/133967)). On Linux, Godot added **Wayland `fifo_v1`** (`GH-101454`) and **Wayland game embedding** (`GH-107435`) to fix compositor frame pacing and window suspension ([Companion `r2`](./godot-45-to-47-vulkan-mobile-jolt-wayland-and-dpitexture-2026.md)).
 2. **Android `Vulkan Mobile` vs. OpenGL ES 3 Fallback**: Real-world Google Play crash spikes on **Mali and Adreno** Vulkan drivers forced urgent backports in **`Godot 4.5.2`** (Mar 19, 2026; 218 fixes from 107 contributors) and **`4.6.x`** ([Godot 4.5.2 Release](https://godotengine.org/article/maintenance-release-godot-4-5-2/), [Godot 4.6 Release Summary](https://lightforgecreative.com/blog/godot-4-6-released)). For ROC Arcade, **Vulkan cannot be a single-point-of-failure on Android or Windows**: our host shell must support clean runtime fallback (`D3D12` on Windows, `Metal` on macOS/iOS, `Vulkan` + `GLES3` fallback on Android, and `Wayland fifo_v1` on Linux).
 
@@ -35,13 +36,13 @@ Evaluating **`Godot 4.5.2` / `4.6` / `4.7`** as a real-world frame-pacing and mo
 
 ## 3. Host Shell Benchmark Matrix: Godot `4.6`/`4.7` vs. Native `wgpu` / `SDL3`
 
-| Dimension | Godot `4.6`/`4.7` Reference Shell | Native `wgpu` + `winit` / `SDL3` ROC Arcade Host | Benchmark Takeaway for `#28437` |
-| :--- | :--- | :--- | :--- |
-| Linux Wayland pacing | `wp_fifo_v1` (`GH-101454`) + Wayland game embedding (`GH-107435`) | `SDL3` / `wgpu` surface `Fifo` / `Mailbox` present modes (must verify compositor `fifo_v1` support) | Test input-to-photon latency across `Fifo` vs. `Mailbox` on Sway/KDE/GNOME Wayland |
-| Windows GPU backend | `D3D12` default (`4.6+`), Vulkan optional | `wgpu` / `SDL_gpu` defaults to `D3D12` on Windows | Validates our choice of `D3D12` default on Windows; never force Vulkan on Windows |
-| Android GPU strategy | `Vulkan Mobile` (with `4.5.2+` Mali/Adreno fixes) + `Compatibility` (GLES3) fallback | `wgpu` Vulkan + GLES3 fallback or `SDL_gpu` Vulkan + GLES3 | Budget Mali/Adreno devices still require automatic GLES3 fallback on Vulkan init/device-lost |
-| Android XR readiness | Built-in OpenXR + Android XR Editor (`GH-112776`, minSdk 24) | Requires explicit OpenXR crate (`openxr`) + stereographic render target | Use Godot 4.6/4.7 as a fast XR prototyping harness before hand-rolling OpenXR in ROC Arcade |
-| Support lifecycle | Short active window (`N` + brief `N-1`; `4.4` EOL after `4.6.1`) | Owned directly in `developing-today/code` Nix flake | Pinning a thin `SDL3`/`wgpu` shell avoids engine-wide upgrade churn for 298 games |
+| Dimension            | Godot `4.6`/`4.7` Reference Shell                                                    | Native `wgpu` + `winit` / `SDL3` ROC Arcade Host                                                    | Benchmark Takeaway for `#28437`                                                              |
+| :------------------- | :----------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| Linux Wayland pacing | `wp_fifo_v1` (`GH-101454`) + Wayland game embedding (`GH-107435`)                    | `SDL3` / `wgpu` surface `Fifo` / `Mailbox` present modes (must verify compositor `fifo_v1` support) | Test input-to-photon latency across `Fifo` vs. `Mailbox` on Sway/KDE/GNOME Wayland           |
+| Windows GPU backend  | `D3D12` default (`4.6+`), Vulkan optional                                            | `wgpu` / `SDL_gpu` defaults to `D3D12` on Windows                                                   | Validates our choice of `D3D12` default on Windows; never force Vulkan on Windows            |
+| Android GPU strategy | `Vulkan Mobile` (with `4.5.2+` Mali/Adreno fixes) + `Compatibility` (GLES3) fallback | `wgpu` Vulkan + GLES3 fallback or `SDL_gpu` Vulkan + GLES3                                          | Budget Mali/Adreno devices still require automatic GLES3 fallback on Vulkan init/device-lost |
+| Android XR readiness | Built-in OpenXR + Android XR Editor (`GH-112776`, minSdk 24)                         | Requires explicit OpenXR crate (`openxr`) + stereographic render target                             | Use Godot 4.6/4.7 as a fast XR prototyping harness before hand-rolling OpenXR in ROC Arcade  |
+| Support lifecycle    | Short active window (`N` + brief `N-1`; `4.4` EOL after `4.6.1`)                     | Owned directly in `developing-today/code` Nix flake                                                 | Pinning a thin `SDL3`/`wgpu` shell avoids engine-wide upgrade churn for 298 games            |
 
 ## 4. Failure Modes & Latency Analysis
 

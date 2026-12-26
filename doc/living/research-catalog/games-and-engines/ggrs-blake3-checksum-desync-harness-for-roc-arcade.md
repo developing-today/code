@@ -46,13 +46,13 @@ Re-simulating 4–8 frames inside a single 16.67 ms display tick causes hideous 
 
 ## Harness Design Matrix
 
-| Component | Implementation Choice | Target Budget / Setting | Failure Mode Prevented |
-| :--- | :--- | :--- | :--- |
-| Session Mode (CI) | `GGRS` `SyncTestSession` (`SessionBuilder`) | `check_distance = 8`, 3,600 ticks (`60 Hz`) | Un-snapshotted state, leaky global timers, broken `LoadGameState` |
-| Live Netplay Desync | `GGRS` `P2PSession` (`DesyncDetection::On { interval: 10 }`) | Checksum exchange every 10 frames (`~167 ms`) over `Iroh` / WebRTC | Silent live-match divergence between desktop, Android, and browser peers |
-| Snapshot Encoding | Canonical `postcard` (flat struct, no `HashMap` / no padding) | `< 64 KiB` per frame (mirroring `WASM-4` RAM discipline) | Heap churn, GC pauses, and >2 ms/frame rollback spikes |
-| State Hashing | `BLAKE3` (`blake3::hash(&bytes)` → `u128`) | `< 50 µs` for 64 KiB state on x86_64/ARM64/`wasm32` | Slow SHA-256 hashing eating into 8-frame re-simulation budget |
-| Audio Handling | Frame-keyed `SfxEvent` ring buffer + rollback suppression | Suppress during `LoadGameState` catch-up; short cross-fade on cancel | Machine-gun doubled SFX during 4–8 frame rollbacks |
+| Component           | Implementation Choice                                         | Target Budget / Setting                                              | Failure Mode Prevented                                                   |
+| :------------------ | :------------------------------------------------------------ | :------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| Session Mode (CI)   | `GGRS` `SyncTestSession` (`SessionBuilder`)                   | `check_distance = 8`, 3,600 ticks (`60 Hz`)                          | Un-snapshotted state, leaky global timers, broken `LoadGameState`        |
+| Live Netplay Desync | `GGRS` `P2PSession` (`DesyncDetection::On { interval: 10 }`)  | Checksum exchange every 10 frames (`~167 ms`) over `Iroh` / WebRTC   | Silent live-match divergence between desktop, Android, and browser peers |
+| Snapshot Encoding   | Canonical `postcard` (flat struct, no `HashMap` / no padding) | `< 64 KiB` per frame (mirroring `WASM-4` RAM discipline)             | Heap churn, GC pauses, and >2 ms/frame rollback spikes                   |
+| State Hashing       | `BLAKE3` (`blake3::hash(&bytes)` → `u128`)                    | `< 50 µs` for 64 KiB state on x86_64/ARM64/`wasm32`                  | Slow SHA-256 hashing eating into 8-frame re-simulation budget            |
+| Audio Handling      | Frame-keyed `SfxEvent` ring buffer + rollback suppression     | Suppress during `LoadGameState` catch-up; short cross-fade on cancel | Machine-gun doubled SFX during 4–8 frame rollbacks                       |
 
 ## Failure Modes & Cross-Platform / Wasm / Android Implications
 

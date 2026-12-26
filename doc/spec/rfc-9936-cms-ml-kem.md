@@ -24,27 +24,27 @@ The specification covers the three FIPS 203 parameter sets -- `ML-KEM-512`, `ML-
 
 When conveying ML-KEM in `KEMRecipientInfo` (RFC 9629):
 
-| Field | Requirement |
-| --- | --- |
-| `version` | MUST be `0`. |
-| `rid` | Identifies the recipient's ML-KEM certificate/public key (`IssuerAndSerialNumber` or `SubjectKeyIdentifier`). |
-| `kem` | MUST be `id-alg-ml-kem-512` (`2.16.840.1.101.3.4.4.1`), `id-alg-ml-kem-768` (`2.16.840.1.101.3.4.4.2`), or `id-alg-ml-kem-1024` (`2.16.840.1.101.3.4.4.3`); `parameters` MUST be absent. |
-| `kemct` | OCTET STRING holding the ML-KEM ciphertext `c`. |
-| `kdf` | MUST support HKDF with SHA-256 (`id-alg-hkdf-with-sha256`, `1.2.840.113549.1.9.16.3.28`, RFC 8619); `parameters` MUST be absent. HKDF `salt` is the zero-length octet string `""`, and output length `L` MUST match the KEK key size (Section 2.2.1). |
-| `kekLength` | Length in octets of the derived Key-Encryption Key (KEK), matching the selected `wrap` algorithm. |
-| `ukm` | OPTIONAL user keying material; ML-KEM imposes no special requirement. |
-| `wrap` | MUST support `id-aes128-wrap` (`2.16.840.1.101.3.4.1.5`, RFC 3394 / RFC 3565) for `ML-KEM-512`, and `id-aes256-wrap` (`2.16.840.1.101.3.4.1.45`) for `ML-KEM-768` and `ML-KEM-1024`. |
-| `encryptedKey` | Content-encryption or message-authentication key wrapped with the derived KEK. |
+| Field          | Requirement                                                                                                                                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`      | MUST be `0`.                                                                                                                                                                                                                                          |
+| `rid`          | Identifies the recipient's ML-KEM certificate/public key (`IssuerAndSerialNumber` or `SubjectKeyIdentifier`).                                                                                                                                         |
+| `kem`          | MUST be `id-alg-ml-kem-512` (`2.16.840.1.101.3.4.4.1`), `id-alg-ml-kem-768` (`2.16.840.1.101.3.4.4.2`), or `id-alg-ml-kem-1024` (`2.16.840.1.101.3.4.4.3`); `parameters` MUST be absent.                                                              |
+| `kemct`        | OCTET STRING holding the ML-KEM ciphertext `c`.                                                                                                                                                                                                       |
+| `kdf`          | MUST support HKDF with SHA-256 (`id-alg-hkdf-with-sha256`, `1.2.840.113549.1.9.16.3.28`, RFC 8619); `parameters` MUST be absent. HKDF `salt` is the zero-length octet string `""`, and output length `L` MUST match the KEK key size (Section 2.2.1). |
+| `kekLength`    | Length in octets of the derived Key-Encryption Key (KEK), matching the selected `wrap` algorithm.                                                                                                                                                     |
+| `ukm`          | OPTIONAL user keying material; ML-KEM imposes no special requirement.                                                                                                                                                                                 |
+| `wrap`         | MUST support `id-aes128-wrap` (`2.16.840.1.101.3.4.1.5`, RFC 3394 / RFC 3565) for `ML-KEM-512`, and `id-aes256-wrap` (`2.16.840.1.101.3.4.1.45`) for `ML-KEM-768` and `ML-KEM-1024`.                                                                  |
+| `encryptedKey` | Content-encryption or message-authentication key wrapped with the derived KEK.                                                                                                                                                                        |
 
 ## 4. Parameter Sets, Security Levels, and Artifact Sizes
 
 Component security levels (Section 2.2, Table 1) and byte sizes (Appendix B, Table 2):
 
-| Parameter Set | OID | NIST Category | Recommended KDF / Wrap | `ek` (bytes) | `dk` (bytes) | `ct` (bytes) | `ss` (bytes) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `ML-KEM-512` | `2.16.840.1.101.3.4.4.1` | Level 1 (128-bit) | HKDF-SHA-256 / AES-128-Wrap | 800 | 1632 | 768 | 32 |
-| `ML-KEM-768` | `2.16.840.1.101.3.4.4.2` | Level 3 (192-bit) | HKDF-SHA-256 / AES-256-Wrap | 1184 | 2400 | 1088 | 32 |
-| `ML-KEM-1024` | `2.16.840.1.101.3.4.4.3` | Level 5 (256-bit) | HKDF-SHA-256 / AES-256-Wrap | 1568 | 3168 | 1568 | 32 |
+| Parameter Set | OID                      | NIST Category     | Recommended KDF / Wrap      | `ek` (bytes) | `dk` (bytes) | `ct` (bytes) | `ss` (bytes) |
+| ------------- | ------------------------ | ----------------- | --------------------------- | ------------ | ------------ | ------------ | ------------ |
+| `ML-KEM-512`  | `2.16.840.1.101.3.4.4.1` | Level 1 (128-bit) | HKDF-SHA-256 / AES-128-Wrap | 800          | 1632         | 768          | 32           |
+| `ML-KEM-768`  | `2.16.840.1.101.3.4.4.2` | Level 3 (192-bit) | HKDF-SHA-256 / AES-256-Wrap | 1184         | 2400         | 1088         | 32           |
+| `ML-KEM-1024` | `2.16.840.1.101.3.4.4.3` | Level 5 (256-bit) | HKDF-SHA-256 / AES-256-Wrap | 1568         | 3168         | 1568         | 32           |
 
 ## 5. S/MIME Capabilities (Section 2.4)
 
