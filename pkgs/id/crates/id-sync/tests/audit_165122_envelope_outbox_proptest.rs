@@ -121,9 +121,10 @@ proptest! {
             prop_assert!(e.next_at > cur_now);
             prop_assert!(!e.is_due(cur_now));
             prop_assert!(e.is_due(e.next_at));
+            let next_at = e.next_at;
             // Once attempted, withdraw must be refused.
             prop_assert!(outbox.withdraw(&id).is_err());
-            cur_now = e.next_at;
+            cur_now = next_at;
         }
 
         // Final retry hits MAX_ATTEMPTS -> Finish::GaveUp.
