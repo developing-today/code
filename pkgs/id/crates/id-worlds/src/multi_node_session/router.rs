@@ -750,8 +750,7 @@ mod serde_tests {
             admitted_join_caps: admitted,
         };
         let mut value = serde_json::to_value(&record).unwrap();
-        let round_tripped: WorldAuthorityRecord =
-            serde_json::from_value(value.clone()).unwrap();
+        let round_tripped: WorldAuthorityRecord = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_tripped, record);
 
         value
@@ -776,8 +775,7 @@ mod serde_tests {
             resume_count: 1,
         };
         let mut value = serde_json::to_value(&link).unwrap();
-        let round_tripped: ParticipantWorldLink =
-            serde_json::from_value(value.clone()).unwrap();
+        let round_tripped: ParticipantWorldLink = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_tripped, link);
 
         value
@@ -816,8 +814,7 @@ mod serde_tests {
     fn multi_node_session_router_rejects_unknown_fields() {
         let router = MultiNodeSessionRouter::default();
         let mut value = serde_json::to_value(&router).unwrap();
-        let round_tripped: MultiNodeSessionRouter =
-            serde_json::from_value(value.clone()).unwrap();
+        let round_tripped: MultiNodeSessionRouter = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_tripped, router);
 
         value

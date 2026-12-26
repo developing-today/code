@@ -28,7 +28,12 @@ use crate::recovery::{AnnexEntry, AnnexRecord, Seen};
 /// A record the relay carries: a recovery annex record or a keyset
 /// chain record (such as a guardian-set change or a recovery rotation).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "record", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "record",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum RelayedRecord {
     /// A request, approval or cancellation.
     Annex(AnnexRecord),
