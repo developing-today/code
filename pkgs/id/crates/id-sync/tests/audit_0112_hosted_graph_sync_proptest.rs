@@ -271,6 +271,8 @@ fn custody_record_rejects_invalid_wire_state_and_enums_round_trip() {
         refused: Vec::new(),
         pending_remaining: 0,
         offline_deferred: false,
+        hosted_heads: Vec::new(),
+        custody_records: Vec::new(),
     };
     let wire = serde_json::to_vec(&outcome).unwrap();
     let back: SyncOutcome = serde_json::from_slice(&wire).unwrap();
