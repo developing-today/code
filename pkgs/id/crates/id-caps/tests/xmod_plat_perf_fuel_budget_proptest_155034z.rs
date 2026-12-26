@@ -145,10 +145,13 @@ proptest! {
 
         // Wrong host profile is refused cleanly.
         let wrong_host = assess_update_budget(&signed_decl, Some(&signed_ev), "other-host", required_ups);
-        prop_assert!(matches!(
-            wrong_host,
-            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                wrong_host,
+                PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch { .. })
+            ),
+            "expected HostProfileMismatch refusal"
+        );
 
         // Sampling floor rejects undersampled verified sidecars.
         let floor = PerformanceSamplingFloor {
