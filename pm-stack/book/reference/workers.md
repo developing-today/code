@@ -96,16 +96,16 @@ The detailed entries and cross-book references below retain that survey’s scop
 ## `lab-ops-hub`
 
 - **What it is:** The lab ops hub Worker (`pkgs/lab-ops-hub/wrangler.jsonc`).
-- **Inputs and shape:** Two Durable Objects, `LiveRoom` and `CrawlerContainer`; a D1 database, `labops-db`; an R2 bucket, `labops-files`.
+- **Inputs and shape:** Two Durable Objects, `LiveRoom` and `CrawlerContainerV2` (migration `v2`, superseding `CrawlerContainer`); a D1 database, `labops-db`; an R2 bucket, `labops-files`; a KV namespace, `CACHE`; a queue, `labops-jobs`; Workers AI (`AI`); Workers Assets (`public/`); and a daily cron (`23 4 * * *`, #17373).
 - **Behaviour:** The hub combines live-room state and a crawler container behind one Worker.
 - **Failure shapes:** None recorded in the survey.
 
 ## `cf-container-hello`
 
 - **What it is:** The Cloudflare Containers hello and probe Worker (`pkgs/cf-container-hello/wrangler.jsonc`).
-- **Inputs and shape:** Two container classes: `HelloContainer` and `CrawlerProbe`.
+- **Inputs and shape:** Three container classes (Durable Objects): `HelloContainer`, `CrawlerProbe`, and `HelloLite` (migration `v2`, `instance_type: "lite"`, binding `HELLO_LITE`).
 - **Behaviour:** A hello and probe surface for Cloudflare Containers: it exists to exercise the container platform, not to serve product traffic.
-- **Failure shapes:** None recorded in the survey.
+- **Failure shapes:** Container-forwarding routes (`/`, `/name/<name>`, `/lite`, `/probe`) fail closed with `503` when `API_TOKEN` is unset and `401` on missing or invalid auth (#955); `/worker-marker` and `/version` remain public.
 
 ## `muse-agent-handoff`
 
