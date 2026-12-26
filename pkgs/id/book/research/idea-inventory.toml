@@ -1946,12 +1946,12 @@ issues = [22198, 2279, 2381]
 [[idea]]
 id = "IDEA-0136"
 title = "Missing inventories as separate ledgers"
-statement = "REPL-only commands, web UI routes outside the hosted worker, all Rust public types, argument flags and a physical-device test matrix are outside the current ledger and each needs its own inventory."
+statement = "The separate static REPL ledger enumerates 19 named dispatch families, aliases and six explicitly node-targeted families at a pinned dispatcher revision. Web UI routes outside hosted-worker, Rust public types, CLI flags and a physical-device matrix still need separate inventories; no runtime or full-coverage claim is made."
 area = "identity"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/research/surface-coverage.md"]
 depends_on = "extraction script conventions"
 unblocks = "honest coverage claims"
