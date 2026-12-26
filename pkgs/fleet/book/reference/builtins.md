@@ -240,4 +240,17 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 
 Exit codes: 0 ok (including a declined non-GitHub query and the `store` / `erase` no-ops) · 2 usage error · 3 no token source could be resolved (the provider errors are named on stderr, value-free — the same unresolved exit shape as the `gh` domain).
 
+## fleet --on
+
+Root-level remote execution dispatch (`main.rs`, design #10393 D4, slice S3):
+
+```text
+Usage: fleet --on <target> <command...>
+       fleet --on=<target> <command...>
+```
+
+Checks the `remote` domain capability before dispatching to `remote::run_on`. If `remote` is unavailable in the current build or disabled by config, `fleet --on` prints the standard unavailability stub on stderr and exits `69` (`EX_UNAVAILABLE`). Full targeting rules and flags live in [fleet remote](remote.md).
+
+Note on version channels: `fleet --version` and `fleet -V` emit both the crate version and the `Derived version:` line baked at build time from `FLEET_DERIVED_VERSION` (alongside `FLEET_SOURCE_REV`).
+
 Next: the queue domain itself, starting with [fleet queue: core verbs](queue-core.md).
