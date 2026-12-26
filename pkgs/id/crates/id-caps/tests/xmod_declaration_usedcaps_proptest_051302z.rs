@@ -68,12 +68,12 @@ proptest! {
         version in 1_u64..100_u64,
     ) {
         let va = ContractVersion {
-            major: major_a,
-            minor: minor_a,
+            major: major_a.into(),
+            minor: minor_a.into(),
         };
         let vb = ContractVersion {
-            major: major_b,
-            minor: minor_b,
+            major: major_b.into(),
+            minor: minor_b.into(),
         };
         prop_assert_eq!(va.compatible_with(&vb), major_a == major_b);
 
@@ -150,7 +150,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(parsed_subject, subject);
-        prop_assert_eq!(parsed_used, used);
+        prop_assert_eq!(parsed_used, used.clone());
 
         let mut declared = BTreeSet::new();
         if decl_time {
