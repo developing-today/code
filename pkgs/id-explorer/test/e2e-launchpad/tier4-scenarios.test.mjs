@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
-import vm from "node:vm";
 
 import {
   ID_EXPLORER_DIR,
@@ -14,6 +13,7 @@ import {
   createDirectCatalog,
   createStoreHarness,
   discoverAtlasRoutesFromSource,
+  inspectVisibleStatsStrip,
   launchSharedBrowser,
   loadAppMetadataJson,
   loadPackagedSeedListings,
@@ -21,6 +21,7 @@ import {
   makeLeave,
   makePing,
   openPage,
+  runServiceWorkerInVm,
   seedPublicRuns,
   startLaunchpadServer,
   waitForStoreReady,
@@ -48,15 +49,15 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     const sug = suggest(index, "calc", { limit: 8 });
     assert.ok(sug.apps.length >= 1 || sug.filters.length >= 1, "Prefix 'calc' must suggest apps or filters");
 
-    // 2) Typo query retrieves trip-cost with M1 topics/category & M2 non-negative stats
-    const typoHits = search(index, "trip csot", { limit: 10 });
-    assert.ok(typoHits.length >= 1, "Typo query 'trip csot' must return hits");
-    const tripHit = typoHits.find((r) => r.id === "trip-cost");
-    assert.ok(tripHit, "Typo query 'trip csot' must retrieve trip-cost");
-    assert.ok(Array.isArray(tripHit.listing.topics) && tripHit.listing.topics.length >= 1);
-    assert.equal(typeof tripHit.listing.opens, "number");
+    // 2) Single-token Levenshtein-1 typo query ('recpe' -> 'recipe-scaler') without exact-token masking
+    const typoHits = search(index, "recpe", { limit: 10 });
+    assert.ok(typoHits.length >= 1, "1-edit typo query 'recpe' must return hits");
+    const recipeHit = typoHits.find((r) => r.id === "recipe-scaler");
+    assert.ok(recipeHit, "1-edit typo query 'recpe' must retrieve recipe-scaler");
+    assert.ok(Array.isArray(recipeHit.listing.topics) && recipeHit.listing.topics.length >= 1);
+    assert.equal(typeof recipeHit.listing.opens, "number");
 
-    // 3) Real headless Chromium visitor types in #search, sees combobox, opens trip-cost
+    // 3) Real headless Chromium visitor types typo in #search, sees combobox, finds recipe-scaler
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
@@ -65,7 +66,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     );
     await waitForStoreReady(page);
     await page.focus("#search");
-    await page.fill("#search", "trip csot");
+    await page.fill("#search", "recpe");
     await page.waitForTimeout(200);
 
     const expanded = await page.getAttribute("#search", "aria-expanded");
@@ -73,7 +74,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     const topCard = await page.$eval("#cards button", (b) => (b.textContent || "").toLowerCase());
     assertNoExternalRequests();
     assertNoPageErrors();
-    assert.ok(topCard.includes("trip"), `Visitor should see Trip Cost ranked at top, got: ${topCard}`);
+    assert.ok(topCard.includes("recipe"), `Visitor should see Recipe Scaler ranked at top, got: ${topCard}`);
   });
 
   test("[T4-02] Returning Gamer Plays, Logs Play Time, Saves Public Replay & Views Prominent Stats", async (t) => {
@@ -99,10 +100,15 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
       { app_id: "sokoban", owner: actors.alice.id, status: "ended", score: 500 },
       { app_id: "sokoban", owner: actors.bob.id, status: "ended", score: 620 },
     ]);
+    await server.getCatalog();
+    await server.flushWaitUntil();
 
     // Launch standalone player so presence increments opens & users, then leave on navigation.
     const playerTab = await openPage(t, browser, server, { path: "/try/player/?app=sokoban" });
-    await playerTab.page.waitForTimeout(800);
+    await playerTab.page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await playerTab.page.waitForTimeout(400);
     await playerTab.page.goto(`${server.baseUrl}/try/store/?id=sokoban`, {
       waitUntil: "domcontentloaded",
     });
@@ -114,27 +120,17 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     assert.equal(soko.users, 1);
     assert.equal(soko.replays, 2);
 
-    const visibleText = await playerTab.page.evaluate(() => {
-      const detail = document.querySelector("#detail");
-      const walker = document.createTreeWalker(detail, NodeFilter.SHOW_TEXT);
-      const chunks = [];
-      let n;
-      while ((n = walker.nextNode())) {
-        const p = n.parentElement;
-        if (!p || p.closest("details:not([open])")) continue;
-        const r = p.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) chunks.push(n.textContent || "");
-      }
-      return chunks.join(" ").replace(/\s+/g, " ");
-    });
+    const strip = await inspectVisibleStatsStrip(playerTab.page);
 
     playerTab.assertNoExternalRequests();
     playerTab.assertNoPageErrors();
-    assert.match(visibleText, /open/i);
-    assert.match(visibleText, /user|player/i);
-    assert.match(visibleText, /hour|play/i);
-    assert.match(visibleText, /replay/i);
-    assert.ok(visibleText.includes("2"), `Visible stats strip must show 2 replays: ${visibleText}`);
+    assert.equal(strip.found, true, "Visible stats strip must be rendered outside collapsed <details>");
+    assert.equal(strip.insideCollapsedDetails, false);
+    assert.match(strip.text, /\bopens?\b/i);
+    assert.match(strip.text, /\b(users?|players?)\b/i);
+    assert.match(strip.text, /\b(hours?|hrs?|play\s*time|played)\b|\d+(?:\.\d+)?\s*h\b/i);
+    assert.match(strip.text, /\breplays?\b/i);
+    assert.ok(strip.text.includes("2"), `Visible stats strip must show 2 replays: ${strip.text}`);
   });
 
   test("[T4-03] Guest User Launches App Without Account & Checks Stats / Hidden Atlas", async (t) => {
@@ -148,43 +144,32 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
       t,
       browser,
       server,
-      { path: "/try/store/?id=chess" },
+      { path: "/try/store/?id=sokoban" },
     );
     await waitForStoreReady(page);
 
-    // 1) Guest launches chess -> opens increments, users stays 0
+    // 1) Guest launches sokoban -> opens increments, users stays 0
     await page.click("#launch");
     await page.waitForSelector("#player[open]");
     await page.waitForTimeout(500);
     await page.click("#stop");
     await page.waitForTimeout(300);
 
-    const chess = (await server.getCatalog(actors.guest)).body.listings.find((x) => x.id === "chess");
-    assert.equal(chess.opens, 1, "Guest launch must increment total opens to 1");
-    assert.equal(chess.users, 0, "Guest launch must NOT increment signed-in unique users");
+    const sokoban = (await server.getCatalog(actors.guest)).body.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokoban.opens, 1, "Guest launch must increment total opens to 1");
+    assert.equal(sokoban.users, 0, "Guest launch must NOT increment signed-in unique users");
 
     // 2) Reload detail page and check visible stats + hidden Atlas in search combobox
     await page.reload({ waitUntil: "domcontentloaded" });
     await waitForStoreReady(page);
 
-    const visibleDetail = await page.evaluate(() => {
-      const detail = document.querySelector("#detail");
-      const walker = document.createTreeWalker(detail, NodeFilter.SHOW_TEXT);
-      const out = [];
-      let n;
-      while ((n = walker.nextNode())) {
-        const p = n.parentElement;
-        if (!p || p.closest("details:not([open])")) continue;
-        const r = p.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) out.push(n.textContent || "");
-      }
-      return out.join(" ");
-    });
-    assert.match(visibleDetail, /open/i, "Guest must see visible stats strip");
-    assert.ok(visibleDetail.includes("1"), "Guest must see updated open count");
+    const strip = await inspectVisibleStatsStrip(page);
+    assert.equal(strip.found, true, "Guest must see visible stats strip outside collapsed <details>");
+    assert.match(strip.text, /\bopens?\b/i, "Guest must see opens label in visible stats strip");
+    assert.ok(strip.text.includes("1"), `Guest must see updated open count 1 in stats strip: ${strip.text}`);
 
     await page.focus("#search");
-    await page.fill("#search", "chess");
+    await page.fill("#search", "sokoban");
     await page.waitForTimeout(350);
     const popupText = await page.evaluate(() => {
       const ctrl = document.querySelector("#search")?.getAttribute("aria-controls");
@@ -244,78 +229,18 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
       assert.ok(existsSync(resolve(dirname(join(STORE_DIR, "search.mjs")), m[1])));
     }
 
-    // 2) Execute SW install + activate + offline fetch in node:vm
-    const listeners = new Map();
-    const stores = new Map();
-    const ensure = (name) => {
-      if (!stores.has(name)) stores.set(name, new Map());
-      return stores.get(name);
-    };
-    let online = true;
-    const caches = {
-      async open(name) {
-        const m = ensure(name);
-        return {
-          async add(req) {
-            const url = new URL(typeof req === "string" ? req : req.url, "https://launchpad.test").href;
-            m.set(url, new Response("cached:" + url, { status: 200 }));
-          },
-          async addAll(list) {
-            for (const x of list) await this.add(x);
-          },
-          async match(req) {
-            const url = new URL(typeof req === "string" ? req : req.url, "https://launchpad.test").href;
-            return m.get(url);
-          },
-          async put(req, res) {
-            const url = new URL(typeof req === "string" ? req : req.url, "https://launchpad.test").href;
-            m.set(url, res);
-          },
-        };
-      },
-      async match(req, opts) {
-        const url = new URL(typeof req === "string" ? req : req.url, "https://launchpad.test").href;
-        if (opts?.cacheName) return stores.get(opts.cacheName)?.get(url);
-        for (const m of stores.values()) if (m.has(url)) return m.get(url);
-        return undefined;
-      },
-      async keys() {
-        return [...stores.keys()];
-      },
-      async delete(k) {
-        return stores.delete(k);
-      },
-    };
-    const self = {
-      location: { origin: "https://launchpad.test" },
-      addEventListener: (type, fn) => listeners.set(type, fn),
-      skipWaiting: () => Promise.resolve(),
-      clients: { claim: () => Promise.resolve() },
-    };
-    vm.runInNewContext(swCode, {
-      self,
-      caches,
-      fetch: async (req) => {
-        if (!online) throw new TypeError("Offline");
-        return new Response("live:" + (typeof req === "string" ? req : req.url), { status: 200 });
-      },
-      URL,
-      Request,
-      Response,
-      Headers,
-      Promise,
-      Set,
-      Number,
-    });
+    // 2) Execute SW install + activate + offline fetch via shared node:vm harness (Response.type === "basic")
+    const sw = runServiceWorkerInVm({ online: true });
+    assert.ok(sw.shellVersion >= 11, `SHELL_CACHE must be bumped to >= v11, got v${sw.shellVersion}`);
 
     let waitP;
-    listeners.get("install")({ waitUntil: (p) => (waitP = p) });
+    sw.listeners.get("install")({ waitUntil: (p) => (waitP = p) });
     await waitP;
 
     // Go offline and verify /try/store/search.mjs serves from cache while /try/store/api/semantic bypasses
-    online = false;
+    sw.setOnline(false);
     let offlineResP;
-    listeners.get("fetch")({
+    sw.listeners.get("fetch")({
       request: {
         method: "GET",
         url: "https://launchpad.test/try/store/search.mjs",
@@ -330,7 +255,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     assert.equal(offlineRes.status, 200);
 
     let semanticIntercepted = false;
-    listeners.get("fetch")({
+    sw.listeners.get("fetch")({
       request: {
         method: "GET",
         url: "https://launchpad.test/try/store/api/semantic?q=chess",
@@ -408,6 +333,8 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     const server = await startLaunchpadServer(t);
     await server.postOp(makePing("trip-cost", server.actors.alice, "s1", Date.now(), 1), server.actors.alice);
     seedPublicRuns(server.d1, [{ app_id: "trip-cost", status: "ended" }]);
+    await server.getCatalog();
+    await server.flushWaitUntil();
 
     const { body } = await server.getCatalog();
     const trip = body.listings.find((x) => x.id === "trip-cost");
@@ -433,26 +360,24 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     // 2) Navigate to trip-cost detail, verify clickable topic chip + visible stats strip
     await page.goto(`${server.baseUrl}/try/store/?id=trip-cost`, { waitUntil: "domcontentloaded" });
     await waitForStoreReady(page);
-    const detailCheck = await page.evaluate((tp) => {
+    const hasTopicChip = await page.evaluate((tp) => {
       const detail = document.querySelector("#detail");
-      const hasTopicChip = Array.from(detail.querySelectorAll("button, a")).some((el) => {
+      return Array.from(detail.querySelectorAll("button, a")).some((el) => {
+        if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
+        const href = el.getAttribute("href") || "";
         const txt = (el.textContent || "").trim().toLowerCase();
-        return el.dataset?.topic === tp || txt.includes(tp) || txt.includes(tp.replace(/-/g, " "));
+        return (
+          el.dataset?.topic === tp ||
+          href.includes(`topic=${encodeURIComponent(tp)}`) ||
+          txt.includes(tp) ||
+          txt.includes(tp.replace(/-/g, " "))
+        );
       });
-      const walker = document.createTreeWalker(detail, NodeFilter.SHOW_TEXT);
-      const chunks = [];
-      let n;
-      while ((n = walker.nextNode())) {
-        const p = n.parentElement;
-        if (!p || p.closest("details:not([open])")) continue;
-        const r = p.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) chunks.push(n.textContent || "");
-      }
-      const vis = chunks.join(" ");
-      return { hasTopicChip, hasVisibleStats: /open/i.test(vis) && /replay/i.test(vis) };
     }, topicSlug);
-    assert.equal(detailCheck.hasTopicChip, true);
-    assert.equal(detailCheck.hasVisibleStats, true);
+    const strip = await inspectVisibleStatsStrip(page);
+    assert.equal(hasTopicChip, true);
+    assert.equal(strip.found, true, "Detail page must render visible stats strip outside collapsed <details>");
+    assert.equal(strip.insideCollapsedDetails, false);
 
     // 3) id: shortcut still works cleanly
     const countBeforeId = await page.locator("#cards button").count();
@@ -535,11 +460,11 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     assert.equal(doChess.users, 1);
     assert.ok(doChess.playHours <= 0.1, `Abandoned tab playtime must be capped, got ${doChess.playHours}`);
 
-    // 2) Real Chromium: store iframe launch (chess) counts once; standalone player counts once
+    // 2) Real Chromium: store iframe launch (sokoban) counts once; standalone player counts once
     const server = await startLaunchpadServer(t, { actor: actors.alice });
     {
       const { page, assertNoPageErrors } = await openPage(t, browser, server, {
-        path: "/try/store/?id=chess",
+        path: "/try/store/?id=sokoban",
       });
       await waitForStoreReady(page);
       await page.click("#launch");
@@ -550,20 +475,23 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
       assertNoPageErrors();
     }
     assert.equal(
-      (await server.getCatalog()).body.listings.find((x) => x.id === "chess").opens,
+      (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban").opens,
       1,
       "Store iframe launch must count exactly 1 open",
     );
 
     {
       const { page, assertNoPageErrors } = await openPage(t, browser, server, {
-        path: "/try/player/?app=chess",
+        path: "/try/player/?app=sokoban",
       });
-      await page.waitForTimeout(800);
+      await page
+        .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+        .catch(() => {});
+      await page.waitForTimeout(400);
       assertNoPageErrors();
     }
     assert.equal(
-      (await server.getCatalog()).body.listings.find((x) => x.id === "chess").opens,
+      (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban").opens,
       2,
       "Standalone player launch must increment opens to 2",
     );

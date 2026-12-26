@@ -6,6 +6,7 @@ import {
   createActors,
   createDirectCatalog,
   createStoreHarness,
+  inspectVisibleStatsStrip,
   launchSharedBrowser,
   makeLeave,
   makePing,
@@ -14,33 +15,6 @@ import {
   startLaunchpadServer,
   waitForStoreReady,
 } from "./harness.mjs";
-
-async function inspectVisibleStatsStrip(page) {
-  return page.evaluate(() => {
-    const detail = document.querySelector("#detail");
-    if (!detail) return { found: false, text: "", height: 0 };
-    const candidates = Array.from(detail.querySelectorAll("dl, ul, div, section, aside, p")).filter((el) => {
-      if (el.closest("details:not([open])")) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return false;
-      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (txt.length === 0 || txt.length > 400) return false;
-      const hits = [
-        /\bopens?\b/i.test(txt),
-        /\busers?\b/i.test(txt),
-        /\b(hours?|play\s*time|played)\b/i.test(txt),
-        /\breplays?\b/i.test(txt),
-      ].filter(Boolean).length;
-      return /\d/.test(txt) && hits >= 3;
-    });
-    const best = candidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
-    return {
-      found: Boolean(best),
-      text: best ? (best.textContent || "").replace(/\s+/g, " ").trim() : "",
-      height: best ? best.getBoundingClientRect().height : 0,
-    };
-  });
-}
 
 describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10)", () => {
   let browser;
@@ -89,6 +63,8 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
         score: 100 + i,
       })),
     );
+    await server.getCatalog();
+    await server.flushWaitUntil();
 
     const { page, assertNoPageErrors } = await openPage(t, browser, server, {
       path: "/try/store/?id=chess",
@@ -119,7 +95,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     assertNoPageErrors();
     assert.equal(strip.found, true, "Guest session must see visible stats strip outside collapsed <details>");
     assert.match(strip.text, /\bopens?\b/i);
-    assert.match(strip.text, /\busers?\b/i);
+    assert.match(strip.text, /\b(users?|players?)\b/i);
     assert.match(strip.text, /\breplays?\b/i);
   });
 
@@ -249,7 +225,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     const actors = createActors();
     const server = await startLaunchpadServer(t, { actor: actors.guest });
     const { page, assertNoPageErrors } = await openPage(t, browser, server, {
-      path: "/try/store/?id=chess",
+      path: "/try/store/?id=sokoban",
     });
     await waitForStoreReady(page);
 
@@ -262,11 +238,11 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     }
 
     const { body } = await server.getCatalog(actors.guest);
-    const chess = body.listings.find((x) => x.id === "chess");
     const sokoban = body.listings.find((x) => x.id === "sokoban");
+    const tripCost = body.listings.find((x) => x.id === "trip-cost");
     assertNoPageErrors();
-    assert.equal(chess.opens, 2, `Two guest launches of chess should yield opens === 2, got ${chess.opens}`);
-    assert.equal(sokoban.opens, 0, "Guest launch of chess must not modify sokoban.opens");
+    assert.equal(sokoban.opens, 2, `Two guest launches of sokoban should yield opens === 2, got ${sokoban.opens}`);
+    assert.equal(tripCost.opens, 0, "Guest launch of sokoban must not modify trip-cost.opens");
   });
 
   // ---------------------------------------------------------------------------
@@ -436,7 +412,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     const actors = createActors();
     const server = await startLaunchpadServer(t, { actor: actors.guest });
     const { page, assertNoPageErrors } = await openPage(t, browser, server, {
-      path: "/try/store/?id=chess",
+      path: "/try/store/?id=sokoban",
     });
     await waitForStoreReady(page);
 
@@ -445,10 +421,10 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     await page.waitForTimeout(450);
 
     const { body } = await server.getCatalog(actors.guest);
-    const chess = body.listings.find((x) => x.id === "chess");
+    const sokoban = body.listings.find((x) => x.id === "sokoban");
     assertNoPageErrors();
-    assert.equal(chess.opens, 1, "Guest launch must increment opens to 1");
-    assert.equal(chess.users, 0, "Guest launch must NOT pollute signed-in unique users");
+    assert.equal(sokoban.opens, 1, "Guest launch must increment opens to 1");
+    assert.equal(sokoban.users, 0, "Guest launch must NOT pollute signed-in unique users");
   });
 
   test("[F09][T2] publishing a listing with forged users: 500 strips users and initializes to 0", async (t) => {
@@ -521,22 +497,25 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
   // ---------------------------------------------------------------------------
   // Feature #10 Boundaries (5 tests)
   // ---------------------------------------------------------------------------
-  test("[F10][T2] standalone /try/player/?app=chess as guest increments opens once without polluting unique users", async (t) => {
+  test("[F10][T2] standalone /try/player/?app=sokoban as guest increments opens once without polluting unique users", async (t) => {
     const actors = createActors();
     const server = await startLaunchpadServer(t, { actor: actors.guest });
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
       server,
-      { path: "/try/player/?app=chess" },
+      { path: "/try/player/?app=sokoban" },
     );
-    await page.waitForTimeout(800);
+    await page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(400);
 
-    const chess = (await server.getCatalog(actors.guest)).body.listings.find((x) => x.id === "chess");
+    const sokoban = (await server.getCatalog(actors.guest)).body.listings.find((x) => x.id === "sokoban");
     assertNoExternalRequests();
     assertNoPageErrors();
-    assert.equal(chess.opens, 1, "Standalone guest player must increment opens to 1");
-    assert.equal(chess.users, 0, "Standalone guest player must not pollute signed-in users");
+    assert.equal(sokoban.opens, 1, "Standalone guest player must increment opens to 1");
+    assert.equal(sokoban.users, 0, "Standalone guest player must not pollute signed-in users");
   });
 
   test("[F10][T2] standalone /try/player/ with unknown ?app=nonexistent-xyz does not send bogus presence or crash", async (t) => {
@@ -557,22 +536,33 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
     assert.equal(bogusPosts.length, 0, "Unknown ?app= must not emit bogus presence ping");
   });
 
-  test("[F10][T2] standalone /try/player/?app=chess handles 503 /try/store/api gracefully without crashing player boot", async (t) => {
+  test("[F10][T2] standalone /try/player/?app=sokoban handles 503 /try/store/api gracefully without crashing player boot", async (t) => {
     const server = await startLaunchpadServer(t, {
       apiOverride: async () => Response.json({ error: "Store unavailable" }, { status: 503 }),
     });
-    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
+    const { page, consoleErrors, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
       server,
-      { path: "/try/player/?app=chess" },
+      { path: "/try/player/?app=sokoban" },
     );
-    await page.waitForTimeout(700);
+    await page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
 
-    const title = await page.textContent("#title");
+    const bootState = await page.evaluate(() => ({
+      state: document.body.dataset.state,
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+    }));
+    const moduleErrors = consoleErrors.filter((m) => /Failed to load module script/i.test(m));
+
     assertNoExternalRequests();
     assertNoPageErrors();
-    assert.ok(title && title.trim().length > 0, "Player must stay functional when store API returns 503");
+    assert.deepEqual(moduleErrors, [], `Player must load with zero module errors: ${moduleErrors.join(" | ")}`);
+    assert.equal(bootState.state, "ready", `Player must reach state='ready' despite 503 store API (got '${bootState.state}')`);
+    assert.notEqual(bootState.title, "Launchpad player", "#title must reflect loaded app, not static HTML fallback");
+    assert.match(bootState.title, /sokoban/i, `Expected #title to match Sokoban, got "${bootState.title}"`);
   });
 
   test("[F10][T2] closing /try/store/ player modal (#stop) sends leave and drops active to 0 while keeping opens === 1", async (t) => {
@@ -581,20 +571,20 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
       t,
       browser,
       server,
-      { path: "/try/store/?id=chess" },
+      { path: "/try/store/?id=sokoban" },
     );
     await waitForStoreReady(page);
 
     await page.click("#launch");
     await page.waitForSelector("#player[open]");
     await page.waitForTimeout(600);
-    const during = (await server.getCatalog()).body.listings.find((x) => x.id === "chess");
+    const during = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");
     assert.equal(during.active, 1);
     assert.equal(during.opens, 1);
 
     await page.click("#stop");
     await page.waitForTimeout(400);
-    const afterStop = (await server.getCatalog()).body.listings.find((x) => x.id === "chess");
+    const afterStop = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(afterStop.active, 0);
@@ -609,11 +599,16 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
       server,
       { path: "/try/player/?app=trip-cost" },
     );
-    await page.waitForTimeout(800);
+    await page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(400);
 
+    const playerState = await page.evaluate(() => document.body.dataset.state);
     const trip = (await server.getCatalog()).body.listings.find((x) => x.id === "trip-cost");
     assertNoExternalRequests();
     assertNoPageErrors();
+    assert.equal(playerState, "ready", "Standalone /try/player/?app=trip-cost must boot to state='ready'");
     assert.equal(trip.opens, 1, "Standalone utility player must send presence and increment opens to 1");
     assert.equal(trip.active, 1);
   });

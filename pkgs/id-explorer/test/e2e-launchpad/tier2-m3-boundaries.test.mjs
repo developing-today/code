@@ -361,14 +361,22 @@ describe("Tier 2 — M3 Boundaries, Corner Cases & Robustness (Features #11–#1
     assert.equal(hideRes.status, 200);
 
     const res = await h.getSemantic("quantumhiddenkeyword98765", { limit: 20, actor: h.actors.bob });
-    assertSemanticRouteContract(res);
-    if (res.status === 200) {
-      assert.equal(
-        res.body.results.some((r) => r.id === hiddenId),
-        false,
-        "Hidden listing must never leak into /try/store/api/semantic",
-      );
-    }
+    assert.equal(
+      "listings" in (res.body ?? {}),
+      false,
+      "GET /try/store/api/semantic must NEVER fall through to catalog { listings } dump",
+    );
+    assert.equal(
+      res.status,
+      200,
+      `With env.AI configured, GET /try/store/api/semantic must return HTTP 200 (not ${res.status})`,
+    );
+    assert.ok(Array.isArray(res.body?.results), "Semantic response must include results array");
+    assert.equal(
+      res.body.results.some((r) => r.id === hiddenId),
+      false,
+      "Hidden listing must never leak into /try/store/api/semantic",
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -450,21 +458,34 @@ describe("Tier 2 — M3 Boundaries, Corner Cases & Robustness (Features #11–#1
     const h = createStoreHarness(t, {
       atlasDoorUrl: "https://atlas-door.internal",
       atlasDoorToken: "secret-token",
-      atlasFetch: async (_url, init) => {
+      atlasFetch: async (url, init) => {
+        const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
         const parsed = init?.body ? JSON.parse(String(init.body)) : {};
-        seenUsers.push(parsed.launchpad_user);
+        const launchpadUser =
+          parsed.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
+        seenUsers.push(launchpadUser);
         return Response.json({ groups: [] });
       },
     });
 
-    for (const spoof of ["admin", "../other", h.actors.bob.id, "__proto__"]) {
+    const spoofValues = ["admin", "../other", h.actors.bob.id, "__proto__"];
+    for (const spoof of spoofValues) {
       const res = await h.probeAtlas("test", {
         actor: h.actors.alice,
         bodyExtra: { launchpad_user: spoof },
       });
       assert.equal("listings" in (res.body ?? {}), false);
-      assert.notEqual(res.status, 500);
+      assert.equal(
+        res.status,
+        200,
+        `Authenticated Atlas proxy with door URL/token must return HTTP 200 for spoof=${spoof}, got ${res.status}`,
+      );
     }
+    assert.equal(
+      seenUsers.length,
+      spoofValues.length,
+      `Expected ${spoofValues.length} upstream Atlas calls, captured ${seenUsers.length}`,
+    );
     for (const seen of seenUsers) {
       assert.equal(
         seen,

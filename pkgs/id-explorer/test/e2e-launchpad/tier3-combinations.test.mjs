@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
-import vm from "node:vm";
 
 import {
   ID_EXPLORER_DIR,
@@ -13,94 +12,17 @@ import {
   createFakeAi,
   createStoreHarness,
   discoverAtlasRoutesFromSource,
+  inspectVisibleStatsStrip,
   launchSharedBrowser,
   loadSearchModule,
   makeLeave,
   makePing,
   openPage,
+  runServiceWorkerInVm,
   seedPublicRuns,
   startLaunchpadServer,
   waitForStoreReady,
 } from "./harness.mjs";
-
-function runServiceWorkerInVm({ online = true } = {}) {
-  const swCode = readFileSync(join(STORE_DIR, "sw.js"), "utf8");
-  const verMatch = swCode.match(/SHELL_CACHE\s*=\s*["'](id-launchpad-shell-v(\d+))["']/);
-  const shellCacheName = verMatch?.[1] ?? "id-launchpad-shell-v10";
-  const shellVersion = Number(verMatch?.[2] ?? 0);
-
-  const listeners = new Map();
-  const stores = new Map();
-  const ensure = (name) => {
-    if (!stores.has(name)) stores.set(name, new Map());
-    return stores.get(name);
-  };
-  const caches = {
-    async open(name) {
-      const m = ensure(name);
-      return {
-        async add(req) {
-          const url = typeof req === "string" ? req : req.url;
-          m.set(new URL(url, "https://launchpad.test").href, new Response("cached:" + url, { status: 200 }));
-        },
-        async addAll(list) {
-          for (const item of list) await this.add(item);
-        },
-        async match(req) {
-          const raw = typeof req === "string" ? req : req.url;
-          return m.get(new URL(raw, "https://launchpad.test").href) ?? m.get(raw) ?? undefined;
-        },
-        async put(req, res) {
-          const raw = typeof req === "string" ? req : req.url;
-          m.set(new URL(raw, "https://launchpad.test").href, res);
-        },
-      };
-    },
-    async match(req, opts) {
-      const raw = typeof req === "string" ? req : req.url;
-      const href = new URL(raw, "https://launchpad.test").href;
-      if (opts?.cacheName) return stores.get(opts.cacheName)?.get(href);
-      for (const m of stores.values()) {
-        if (m.has(href)) return m.get(href);
-      }
-      return undefined;
-    },
-    async keys() {
-      return [...stores.keys()];
-    },
-    async delete(k) {
-      return stores.delete(k);
-    },
-  };
-
-  const mockFetch = async (req) => {
-    const url = typeof req === "string" ? req : req.url;
-    if (!online) throw new TypeError("Offline");
-    return new Response("live:" + url, { status: 200 });
-  };
-
-  const self = {
-    location: { origin: "https://launchpad.test" },
-    addEventListener: (type, fn) => listeners.set(type, fn),
-    skipWaiting: () => Promise.resolve(),
-    clients: { claim: () => Promise.resolve() },
-  };
-
-  vm.runInNewContext(swCode, {
-    self,
-    caches,
-    fetch: mockFetch,
-    URL,
-    Request,
-    Response,
-    Headers,
-    Promise,
-    Set,
-    Number,
-  });
-
-  return { swCode, shellCacheName, shellVersion, listeners, stores };
-}
 
 describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)", () => {
   let browser;
@@ -247,6 +169,8 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
     const server = await startLaunchpadServer(t);
     await server.postOp(makePing("trip-cost", server.actors.alice, "s1", Date.now(), 1), server.actors.alice);
     seedPublicRuns(server.d1, [{ app_id: "trip-cost", status: "ended" }]);
+    await server.getCatalog();
+    await server.flushWaitUntil();
 
     const { body } = await server.getCatalog();
     const trip = body.listings.find((x) => x.id === "trip-cost");
@@ -265,29 +189,28 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
       const detail = document.querySelector("#detail");
       const interactive = Array.from(detail.querySelectorAll("button, a"));
       const hasTopicChip = interactive.some((el) => {
+        if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
+        const href = el.getAttribute("href") || "";
         const txt = (el.textContent || "").trim().toLowerCase();
-        return topics.some((tp) => el.dataset?.topic === tp || txt.includes(tp) || txt.includes(tp.replace(/-/g, " ")));
+        return topics.some(
+          (tp) =>
+            el.dataset?.topic === tp ||
+            href.includes(`topic=${encodeURIComponent(tp)}`) ||
+            txt.includes(tp) ||
+            txt.includes(tp.replace(/-/g, " ")),
+        );
       });
-      const walker = document.createTreeWalker(detail, NodeFilter.SHOW_TEXT);
-      const visibleChunks = [];
-      let n;
-      while ((n = walker.nextNode())) {
-        const p = n.parentElement;
-        if (!p || p.closest("details:not([open])")) continue;
-        const r = p.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) visibleChunks.push(n.textContent || "");
-      }
-      const visText = visibleChunks.join(" ");
-      const hasStats = /open/i.test(visText) && /user|player/i.test(visText) && /replay/i.test(visText);
       const inlineStyles = document.querySelectorAll("style").length;
       const roleButtons = document.querySelectorAll('[role="button"]').length;
-      return { hasTopicChip, hasStats, inlineStyles, roleButtons };
+      return { hasTopicChip, inlineStyles, roleButtons };
     }, trip.topics);
+    const strip = await inspectVisibleStatsStrip(page);
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(audit.hasTopicChip, true, "#detail must render clickable M1 topic chip");
-    assert.equal(audit.hasStats, true, "#detail must render visible M2 stats outside collapsed <details>");
+    assert.equal(strip.found, true, "#detail must render visible M2 stats strip outside collapsed <details>");
+    assert.equal(strip.insideCollapsedDetails, false);
     assert.equal(audit.inlineStyles, 0);
     assert.equal(audit.roleButtons, 0);
   });
@@ -366,10 +289,13 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
 
     const sem = await h.getSemantic("stealthnebula777", { limit: 10, actor: h.actors.bob });
     assert.equal("listings" in (sem.body ?? {}), false);
-    assert.ok(sem.status === 503 || (sem.status === 200 && Array.isArray(sem.body.results)));
-    if (sem.status === 200) {
-      assert.equal(sem.body.results.some((r) => r.id === hiddenId), false);
-    }
+    assert.equal(
+      sem.status,
+      200,
+      `With env.AI configured, /try/store/api/semantic must return HTTP 200 (not ${sem.status})`,
+    );
+    assert.ok(Array.isArray(sem.body?.results), "Semantic response must contain results array");
+    assert.equal(sem.body.results.some((r) => r.id === hiddenId), false);
   });
 
   test("[T3-11] M1 x M3: Deep links (?topic= / ?tag= / ?q=) compose with search and reject poisoned slugs", async (t) => {
@@ -503,8 +429,12 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
     const h = createStoreHarness(t, {
       atlasDoorUrl: "https://atlas-door.internal",
       atlasDoorToken: "super-secret-door-token",
-      atlasFetch: async (_url, init) => {
-        upstreamCalls.push(init?.body ? JSON.parse(String(init.body)) : {});
+      atlasFetch: async (url, init) => {
+        const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
+        const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+        const launchpadUser =
+          parsed.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
+        upstreamCalls.push({ ...parsed, launchpad_user: launchpadUser });
         return Response.json({ groups: [] });
       },
     });
@@ -518,9 +448,13 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
       bodyExtra: { launchpad_user: h.actors.bob.id },
     });
     assert.equal("listings" in (authRes.body ?? {}), false);
-    if (upstreamCalls.length > 0) {
-      assert.equal(upstreamCalls[0].launchpad_user, h.actors.alice.id);
-    }
+    assert.equal(
+      authRes.status,
+      200,
+      `Authenticated Atlas proxy must return HTTP 200 when configured, got ${authRes.status}`,
+    );
+    assert.ok(upstreamCalls.length >= 1, "Authenticated Atlas proxy must call upstream door");
+    assert.equal(upstreamCalls[0].launchpad_user, h.actors.alice.id);
 
     const clientSrc = readFileSync(join(STORE_DIR, "store.mjs"), "utf8");
     assert.doesNotMatch(clientSrc, /ATLAS_DOOR_TOKEN/);
@@ -529,7 +463,23 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
   test("[T3-16] M2 x Presence: Store iframe (immersive & non-immersive) counts once; standalone player counts once", async (t) => {
     const server = await startLaunchpadServer(t);
 
-    // 1) Store iframe non-immersive (trip-cost) -> opens === 1
+    // 1) Store iframe immersive (sokoban) -> opens === 1
+    {
+      const { page, assertNoPageErrors } = await openPage(t, browser, server, {
+        path: "/try/store/?id=sokoban",
+      });
+      await waitForStoreReady(page);
+      await page.click("#launch");
+      await page.waitForSelector("#player[open]");
+      await page.waitForTimeout(800);
+      await page.click("#stop");
+      await page.waitForTimeout(250);
+      assertNoPageErrors();
+    }
+    const sokoAfterStore = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokoAfterStore.opens, 1, "Immersive store iframe must count sokoban exactly once (no double count)");
+
+    // 2) Store iframe non-immersive (trip-cost) -> opens === 1
     {
       const { page, assertNoPageErrors } = await openPage(t, browser, server, {
         path: "/try/store/?id=trip-cost",
@@ -543,14 +493,17 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
       assertNoPageErrors();
     }
     const tripAfterStore = (await server.getCatalog()).body.listings.find((x) => x.id === "trip-cost");
-    assert.equal(tripAfterStore.opens, 1, "Store iframe must count trip-cost exactly once (no double count)");
+    assert.equal(tripAfterStore.opens, 1, "Non-immersive store iframe must count trip-cost exactly once (no double count)");
 
-    // 2) Standalone /try/player/?app=trip-cost -> increments opens to 2
+    // 3) Standalone /try/player/?app=trip-cost -> increments opens to 2
     {
       const { page, assertNoPageErrors } = await openPage(t, browser, server, {
         path: "/try/player/?app=trip-cost",
       });
-      await page.waitForTimeout(800);
+      await page
+        .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+        .catch(() => {});
+      await page.waitForTimeout(400);
       assertNoPageErrors();
     }
     const tripAfterStandalone = (await server.getCatalog()).body.listings.find((x) => x.id === "trip-cost");

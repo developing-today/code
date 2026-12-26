@@ -220,7 +220,7 @@ describe("Tier 2 — M1 Boundaries, Corner Cases & Robustness (Features #1–#4)
       server,
       { path: "/try/store/?category=nonexistent-cat-xyz" },
     );
-    await waitForStoreReady(page);
+    await waitForStoreReady(page, { allowEmpty: true });
     assertNoExternalRequests();
     assertNoPageErrors();
     const bodyText = await page.textContent("body");
@@ -236,7 +236,7 @@ describe("Tier 2 — M1 Boundaries, Corner Cases & Robustness (Features #1–#4)
         server,
         { path: `/try/store/?category=${encodeURIComponent(bad)}` },
       );
-      await waitForStoreReady(page);
+      await waitForStoreReady(page, { allowEmpty: true });
       const polluted = await page.evaluate(() => ({}.polluted !== undefined));
       assertNoExternalRequests();
       assertNoPageErrors();
@@ -331,7 +331,7 @@ describe("Tier 2 — M1 Boundaries, Corner Cases & Robustness (Features #1–#4)
       server,
       { path: "/try/store/?tag=__proto__&topic=../bad" },
     );
-    await waitForStoreReady(page);
+    await waitForStoreReady(page, { allowEmpty: true });
 
     const polluted = await page.evaluate(() => ({}.polluted !== undefined));
     assertNoExternalRequests();
@@ -354,7 +354,7 @@ describe("Tier 2 — M1 Boundaries, Corner Cases & Robustness (Features #1–#4)
       server,
       { path: "/try/store/?tag=nonexistent-slug-99999" },
     );
-    await waitForStoreReady(page);
+    await waitForStoreReady(page, { allowEmpty: true });
     const bodyText = await page.textContent("body");
     assertNoExternalRequests();
     assertNoPageErrors();
@@ -456,7 +456,7 @@ describe("Tier 2 — M1 Boundaries, Corner Cases & Robustness (Features #1–#4)
       server,
       { path: "/try/store/?tag=%3Cscript%3Ewindow.__xss%3D1%3C%2Fscript%3E" },
     );
-    await waitForStoreReady(page);
+    await waitForStoreReady(page, { allowEmpty: true });
 
     const xssCheck = await page.evaluate(() => ({
       executed: Boolean(window.__xss),

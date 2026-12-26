@@ -5,6 +5,7 @@ import http from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 
 import { Catalog } from "../../src/catalog.mjs";
 import { runsPublicSchemaSql } from "../../src/runs.mjs";
@@ -373,31 +374,32 @@ export function createMockAssets(overrides = {}) {
   };
 }
 
-let cachedAtlasProbeMeta;
 export function discoverAtlasRoutesFromSource() {
-  if (cachedAtlasProbeMeta) return cachedAtlasProbeMeta;
   const srcStore = readFileSync(join(ID_EXPLORER_DIR, "src/store.mjs"), "utf8");
   const srcPublic = readFileSync(join(ID_EXPLORER_DIR, "src/public.ts"), "utf8");
   const clientStore = readFileSync(join(STORE_DIR, "store.mjs"), "utf8");
-  const routeRe = /["'`](\/try\/store\/(?:api\/)?atlas[^"'`?\s]*)["'`]/g;
+  const searchPath = join(STORE_DIR, "search.mjs");
+  const clientSearch = existsSync(searchPath) ? readFileSync(searchPath, "utf8") : "";
+  const routeRe = /["'`](\/try\/store\/(?:api\/)?atlas[a-z0-9/_-]*)/gi;
   const found = new Set();
-  for (const text of [srcStore, srcPublic, clientStore]) {
+  for (const text of [srcStore, srcPublic, clientStore, clientSearch]) {
     for (const m of text.matchAll(routeRe)) {
       found.add(m[1]);
     }
   }
   const clientRoutes = new Set();
-  for (const m of clientStore.matchAll(routeRe)) clientRoutes.add(m[1]);
+  for (const text of [clientStore, clientSearch]) {
+    for (const m of text.matchAll(routeRe)) clientRoutes.add(m[1]);
+  }
   const serverRoutes = new Set();
   for (const text of [srcStore, srcPublic]) {
     for (const m of text.matchAll(routeRe)) serverRoutes.add(m[1]);
   }
-  cachedAtlasProbeMeta = {
+  return {
     all: [...found],
     client: [...clientRoutes],
     server: [...serverRoutes],
   };
-  return cachedAtlasProbeMeta;
 }
 
 export function createStoreHarness(t, opts = {}) {
@@ -407,15 +409,16 @@ export function createStoreHarness(t, opts = {}) {
   const assets = opts.assets ?? createMockAssets(opts.assetOverrides);
   const actors = createActors();
   const waitUntilPromises = [];
+  const waitUntil = (p) => {
+    waitUntilPromises.push(Promise.resolve(p));
+  };
   const defaultEnv = {
     GRAPH: d1,
     AI: opts.ai ?? undefined,
     ATLAS_DOOR_URL: opts.atlasDoorUrl ?? undefined,
     ATLAS_DOOR_TOKEN: opts.atlasDoorToken ?? undefined,
     fetch: opts.atlasFetch ?? undefined,
-    waitUntil(p) {
-      waitUntilPromises.push(Promise.resolve(p));
-    },
+    waitUntil,
     ...(opts.env ?? {}),
   };
 
@@ -434,7 +437,39 @@ export function createStoreHarness(t, opts = {}) {
     }
     const req = new Request(reqUrl, reqInit);
     const effectiveEnv = env ? { ...defaultEnv, ...env } : defaultEnv;
-    return storeResponse(req, storage, actor, assets, r2, effectiveEnv);
+    const ctx = { waitUntil };
+    const atlasFetchFn = effectiveEnv.fetch;
+    const atlasOrigin = effectiveEnv.ATLAS_DOOR_URL
+      ? new URL(effectiveEnv.ATLAS_DOOR_URL).origin
+      : null;
+    const origFetch = globalThis.fetch;
+    if (typeof atlasFetchFn === "function") {
+      globalThis.fetch = async (input, init) => {
+        const targetUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input?.url;
+        if (atlasOrigin && targetUrl) {
+          try {
+            if (new URL(targetUrl).origin === atlasOrigin) {
+              return atlasFetchFn(input, init);
+            }
+          } catch {
+            // fall through to offline block
+          }
+        }
+        throw new TypeError(`Offline test harness blocked outbound fetch to ${targetUrl}`);
+      };
+    }
+    try {
+      return await storeResponse(req, storage, actor, assets, r2, effectiveEnv, ctx);
+    } finally {
+      if (typeof atlasFetchFn === "function") {
+        globalThis.fetch = origFetch;
+      }
+    }
   }
 
   async function parseJson(res) {
@@ -717,12 +752,32 @@ function safeDiskPath(baseDir, relPath) {
   return full;
 }
 
+const STATIC_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png|wasm|json|webmanifest|ftl|md|txt)$/i;
+const AUX_API_PREFIXES = [
+  "/try/graph/api",
+  "/try/player/profile",
+  "/try/player/progress",
+  "/try/community/profiles",
+  "/try/community/circles",
+  "/try/runs",
+  "/try/league/api",
+  "/try/store/saves",
+];
+const ATLAS_PATH_RE = /^\/try\/store\/(?:api\/)?atlas(?:\/|-|$)/;
+const HAVEN_PORT_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480"></svg>';
+const RIVER_MJS_PATH = join(ID_ROOT, "examples/roc-kit-live/web/river.mjs");
+
 export async function startLaunchpadServer(t, opts = {}) {
   const storage = opts.storage ?? createCatalogStorage(t);
   const d1 = opts.d1 !== undefined ? opts.d1 : createD1Database(t);
   const r2 = opts.r2 ?? createR2Mock();
   const assets = opts.assets ?? createMockAssets(opts.assetOverrides);
   const actors = createActors();
+  const waitUntilPromises = [];
+  const waitUntil = (p) => {
+    waitUntilPromises.push(Promise.resolve(p));
+  };
 
   let currentActor = opts.actor ?? actors.alice;
   let currentEnv = {
@@ -731,9 +786,7 @@ export async function startLaunchpadServer(t, opts = {}) {
     ATLAS_DOOR_URL: opts.atlasDoorUrl ?? undefined,
     ATLAS_DOOR_TOKEN: opts.atlasDoorToken ?? undefined,
     fetch: opts.atlasFetch ?? undefined,
-    waitUntil(p) {
-      Promise.resolve(p).catch(() => {});
-    },
+    waitUntil,
     ...(opts.env ?? {}),
   };
   let apiOverride = opts.apiOverride ?? null;
@@ -755,11 +808,11 @@ export async function startLaunchpadServer(t, opts = {}) {
       const pathname = url.pathname;
 
       // Record API and Atlas calls for opaque-box verification.
+      const isAtlasPath = ATLAS_PATH_RE.test(pathname);
       const isApiCall =
         pathname === "/try/store/api" ||
         pathname.startsWith("/try/store/api/") ||
-        pathname === "/try/store/atlas" ||
-        pathname.startsWith("/try/store/atlas/");
+        isAtlasPath;
 
       if (isApiCall) {
         const rawBuf = req.method === "GET" || req.method === "HEAD" ? null : await readBody(req);
@@ -790,7 +843,7 @@ export async function startLaunchpadServer(t, opts = {}) {
             return;
           }
         }
-        if ((pathname === "/try/store/atlas" || pathname === "/try/store/api/atlas") && atlasOverride) {
+        if (isAtlasPath && atlasOverride) {
           const overrideRes = await atlasOverride(url, entry);
           if (overrideRes) {
             const payload = await overrideRes.arrayBuffer();
@@ -822,35 +875,39 @@ export async function startLaunchpadServer(t, opts = {}) {
           headers: reqHeaders,
           body: rawBuf && rawBuf.length > 0 ? rawBuf : undefined,
         });
-        const webRes = await storeResponse(webReq, storage, currentActor, assets, r2, currentEnv);
+        const webRes = await storeResponse(
+          webReq,
+          storage,
+          currentActor,
+          assets,
+          r2,
+          currentEnv,
+          { waitUntil },
+        );
         const buf = Buffer.from(await webRes.arrayBuffer());
         res.writeHead(webRes.status, Object.fromEntries(webRes.headers.entries()));
         res.end(buf);
         return;
       }
 
-      // Clean offline stubs for auxiliary platform endpoints called by store/player chrome.
-      if (pathname === "/try/store/auth" || pathname.startsWith("/try/store/auth/")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, guest: Boolean(currentActor.guest), actor: currentActor }));
-        return;
-      }
-      if (
-        pathname.startsWith("/try/graph/api") ||
-        pathname.startsWith("/try/player/profile") ||
-        pathname.startsWith("/try/player/progress") ||
-        pathname.startsWith("/try/community/profiles") ||
-        pathname.startsWith("/try/community/circles") ||
-        pathname.startsWith("/try/runs") ||
-        pathname.startsWith("/try/league/api") ||
-        pathname.startsWith("/try/store/saves")
-      ) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, items: [], runs: [], profiles: {}, circles: [] }));
-        return;
+      // Clean offline stubs for auxiliary platform API endpoints (never hijacking static assets).
+      if (!STATIC_ASSET_EXT_RE.test(pathname)) {
+        if (pathname === "/try/store/auth" || pathname.startsWith("/try/store/auth/")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, guest: Boolean(currentActor.guest), actor: currentActor }));
+          return;
+        }
+        const isAuxApi = AUX_API_PREFIXES.some(
+          (p) => pathname === p || pathname.startsWith(p + "/"),
+        );
+        if (isAuxApi) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, items: [], runs: [], profiles: {}, circles: [] }));
+          return;
+        }
       }
 
-      // Virtualized build-time store/player assets
+      // Virtualized build-time store/player/showcase assets (zero baseline 404 console noise).
       if (pathname === "/try/store/runtime.mjs") {
         res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
         res.end(LAUNCHPAD_RUNTIME_STUB);
@@ -866,14 +923,33 @@ export async function startLaunchpadServer(t, opts = {}) {
         res.end(getPlayerCatalogJson());
         return;
       }
+      if (pathname === "/try/player/club/openings.mjs") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+        res.end("export const scenes = {}; export default {};");
+        return;
+      }
+      if (pathname === "/try/live/river.mjs") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+        res.end(
+          existsSync(RIVER_MJS_PATH)
+            ? readFileSync(RIVER_MJS_PATH)
+            : "export function draw() {}",
+        );
+        return;
+      }
+      if (/^\/try\/haven\/port-\d+\.svg$/.test(pathname)) {
+        res.writeHead(200, { "content-type": "image/svg+xml" });
+        res.end(HAVEN_PORT_SVG);
+        return;
+      }
       if (pathname.startsWith("/try/player/apps/") && pathname.endsWith(".wasm")) {
         res.writeHead(200, { "content-type": "application/wasm" });
         res.end(SYNTHETIC_APP_WASM);
         return;
       }
       if (pathname === "/try/super/cabinet-host.html") {
-        const appParam = url.searchParams.get("app") || "chess";
-        const safeApp = /^[a-z0-9-]+$/.test(appParam) ? appParam : "chess";
+        const appParam = url.searchParams.get("app") || "sokoban";
+        const safeApp = /^[a-z0-9-]+$/.test(appParam) ? appParam : "sokoban";
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(
           `<!doctype html><html><head><meta charset="utf-8"><title>Super Cabinet Host</title></head><body>` +
@@ -947,6 +1023,13 @@ export async function startLaunchpadServer(t, opts = {}) {
 
   if (t) registerCleanup(t, close);
 
+  async function flushWaitUntil() {
+    while (waitUntilPromises.length > 0) {
+      const batch = waitUntilPromises.splice(0);
+      await Promise.allSettled(batch);
+    }
+  }
+
   return {
     baseUrl,
     port: addr.port,
@@ -975,7 +1058,7 @@ export async function startLaunchpadServer(t, opts = {}) {
     },
     async getCatalog(actor = currentActor) {
       const req = new Request(`${baseUrl}/try/store/api`, { method: "GET" });
-      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv);
+      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv, { waitUntil });
       return { status: webRes.status, body: await webRes.json() };
     },
     async postOp(opBody, actor = currentActor) {
@@ -984,9 +1067,10 @@ export async function startLaunchpadServer(t, opts = {}) {
         headers: { origin: baseUrl, "content-type": "application/json" },
         body: JSON.stringify(opBody),
       });
-      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv);
+      const webRes = await storeResponse(req, storage, actor, assets, r2, currentEnv, { waitUntil });
       return { status: webRes.status, body: await webRes.json() };
     },
+    flushWaitUntil,
     close,
   };
 }
@@ -1104,24 +1188,172 @@ export async function openPage(t, browser, server, opts = {}) {
     },
     assertNoPageErrors() {
       assert.deepEqual(pageErrors, [], `Unexpected pageerror(s): ${pageErrors.join(" | ")}`);
+      const moduleErrors = consoleErrors.filter((msg) => /Failed to load module script/i.test(msg));
+      assert.deepEqual(
+        moduleErrors,
+        [],
+        `Unexpected module load console error(s): ${moduleErrors.join(" | ")}`,
+      );
     },
   };
 }
 
-export async function waitForStoreReady(page, timeout = 15_000) {
+export async function waitForStoreReady(page, timeoutOrOpts = 15_000) {
+  const opts =
+    typeof timeoutOrOpts === "number"
+      ? { timeout: timeoutOrOpts, allowEmpty: false }
+      : { timeout: 15_000, allowEmpty: false, ...timeoutOrOpts };
   await page.waitForFunction(
-    () => {
+    (allowEmpty) => {
       const notice = document.querySelector("#notice");
       const allApps = document.querySelector("#all-apps");
       const cards = document.querySelector("#cards");
-      return (
+      return Boolean(
         allApps &&
-        !allApps.disabled &&
-        cards &&
-        cards.children.length > 0 &&
-        (!notice || !/opening the store/i.test(notice.textContent || ""))
+          !allApps.disabled &&
+          cards &&
+          (allowEmpty || cards.children.length > 0) &&
+          (!notice || !/opening the store/i.test(notice.textContent || "")),
       );
     },
-    { timeout },
+    opts.allowEmpty,
+    { timeout: opts.timeout },
   );
+}
+
+export async function inspectVisibleStatsStrip(page) {
+  return page.evaluate(() => {
+    const detail = document.querySelector("#detail");
+    if (!detail) {
+      return { found: false, text: "", rect: null, height: 0, insideCollapsedDetails: null };
+    }
+    const candidates = Array.from(
+      detail.querySelectorAll("dl, ul, ol, div, section, aside, p, table, header, figure"),
+    ).filter((el) => {
+      if (el.closest("details:not([open])")) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+      // Compact stats container (not the entire article prose) containing numeric stats & labels.
+      if (txt.length === 0 || txt.length > 600) return false;
+      const hasOpens = /\bopens?\b/i.test(txt);
+      const hasUsers = /\b(users?|players?)\b/i.test(txt);
+      const hasHours = /\b(hours?|hrs?|play\s*time|played)\b|\d+(?:\.\d+)?\s*h\b/i.test(txt);
+      const hasReplays = /\breplays?\b/i.test(txt);
+      const hasDigit = /\d/.test(txt);
+      return hasDigit && [hasOpens, hasUsers, hasHours, hasReplays].filter(Boolean).length >= 3;
+    });
+    const best = candidates.sort(
+      (a, b) => (a.textContent || "").length - (b.textContent || "").length,
+    )[0];
+    const rect = best ? best.getBoundingClientRect().toJSON() : null;
+    return {
+      found: Boolean(best),
+      text: best ? (best.textContent || "").replace(/\s+/g, " ").trim() : "",
+      rect,
+      height: rect ? rect.height : 0,
+      insideCollapsedDetails: best ? Boolean(best.closest("details:not([open])")) : null,
+    };
+  });
+}
+
+function makeBasicResponse(body, init = { status: 200 }) {
+  const res = new Response(body, init);
+  Object.defineProperty(res, "type", { value: "basic", configurable: true });
+  const origClone = res.clone.bind(res);
+  res.clone = () => {
+    const cloned = origClone();
+    Object.defineProperty(cloned, "type", { value: "basic", configurable: true });
+    return cloned;
+  };
+  return res;
+}
+
+export function runServiceWorkerInVm({ online: initialOnline = true, swCode: customSwCode } = {}) {
+  let isOnline = initialOnline;
+  const swCode = customSwCode ?? readFileSync(join(STORE_DIR, "sw.js"), "utf8");
+  const verMatch = swCode.match(/SHELL_CACHE\s*=\s*["'](id-launchpad-shell-v(\d+))["']/);
+  const shellCacheName = verMatch?.[1] ?? "id-launchpad-shell-v10";
+  const shellVersion = Number(verMatch?.[2] ?? 0);
+
+  const listeners = new Map();
+  const stores = new Map();
+  const ensure = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name);
+  };
+  const caches = {
+    async open(name) {
+      const m = ensure(name);
+      return {
+        async add(req) {
+          const url = typeof req === "string" ? req : req.url;
+          m.set(new URL(url, "https://launchpad.test").href, makeBasicResponse("cached:" + url, { status: 200 }));
+        },
+        async addAll(list) {
+          for (const item of list) await this.add(item);
+        },
+        async match(req) {
+          const raw = typeof req === "string" ? req : req.url;
+          return m.get(new URL(raw, "https://launchpad.test").href) ?? m.get(raw) ?? undefined;
+        },
+        async put(req, res) {
+          const raw = typeof req === "string" ? req : req.url;
+          m.set(new URL(raw, "https://launchpad.test").href, res);
+        },
+      };
+    },
+    async match(req, opts) {
+      const raw = typeof req === "string" ? req : req.url;
+      const href = new URL(raw, "https://launchpad.test").href;
+      if (opts?.cacheName) return stores.get(opts.cacheName)?.get(href);
+      for (const m of stores.values()) {
+        if (m.has(href)) return m.get(href);
+      }
+      return undefined;
+    },
+    async keys() {
+      return [...stores.keys()];
+    },
+    async delete(k) {
+      return stores.delete(k);
+    },
+  };
+
+  const mockFetch = async (req) => {
+    const url = typeof req === "string" ? req : req.url;
+    if (!isOnline) throw new TypeError("Offline");
+    return makeBasicResponse("live:" + url, { status: 200 });
+  };
+
+  const self = {
+    location: { origin: "https://launchpad.test" },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    skipWaiting: () => Promise.resolve(),
+    clients: { claim: () => Promise.resolve() },
+  };
+
+  vm.runInNewContext(swCode, {
+    self,
+    caches,
+    fetch: mockFetch,
+    URL,
+    Request,
+    Response,
+    Headers,
+    Promise,
+    Set,
+    Number,
+  });
+
+  return {
+    swCode,
+    shellCacheName,
+    shellVersion,
+    listeners,
+    stores,
+    setOnline(val) {
+      isOnline = Boolean(val);
+    },
+  };
 }

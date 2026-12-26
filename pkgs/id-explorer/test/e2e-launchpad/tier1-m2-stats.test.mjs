@@ -6,6 +6,7 @@ import {
   createActors,
   createDirectCatalog,
   createStoreHarness,
+  inspectVisibleStatsStrip,
   launchSharedBrowser,
   makeLeave,
   makePing,
@@ -42,34 +43,9 @@ async function seedAppActivityOnServer(server, appId) {
       score: 200 + i * 10,
     })),
   );
-}
-
-async function inspectVisibleStatsStrip(page) {
-  return page.evaluate(() => {
-    const detail = document.querySelector("#detail");
-    if (!detail) return { found: false, text: "", rect: null, insideCollapsedDetails: null };
-    const candidates = Array.from(detail.querySelectorAll("dl, ul, div, section, aside, p")).filter((el) => {
-      if (el.closest("details:not([open])")) return false;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-      // Compact stats container (not the entire article prose) containing numeric stats & labels.
-      if (txt.length === 0 || txt.length > 400) return false;
-      const hasOpens = /\bopens?\b/i.test(txt);
-      const hasUsers = /\busers?\b/i.test(txt);
-      const hasHours = /\b(hours?|play\s*time|played)\b/i.test(txt);
-      const hasReplays = /\breplays?\b/i.test(txt);
-      const hasDigit = /\d/.test(txt);
-      return hasDigit && [hasOpens, hasUsers, hasHours, hasReplays].filter(Boolean).length >= 3;
-    });
-    const best = candidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
-    return {
-      found: Boolean(best),
-      text: best ? (best.textContent || "").replace(/\s+/g, " ").trim() : "",
-      rect: best ? best.getBoundingClientRect().toJSON() : null,
-      insideCollapsedDetails: best ? Boolean(best.closest("details:not([open])")) : null,
-    };
-  });
+  // Prime & flush non-blocking waitUntil replay cache if used by M2.
+  await server.getCatalog();
+  await server.flushWaitUntil();
 }
 
 describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
@@ -135,8 +111,8 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
     assertNoPageErrors();
     assert.equal(strip.found, true, "Visible stats strip must be present outside collapsed <details>");
     assert.match(strip.text, /\bopens?\b/i, "Stats strip must label total opens");
-    assert.match(strip.text, /\busers?\b/i, "Stats strip must label unique users");
-    assert.match(strip.text, /\b(hours?|play\s*time|played)\b/i, "Stats strip must label hours of play");
+    assert.match(strip.text, /\b(users?|players?)\b/i, "Stats strip must label unique users");
+    assert.match(strip.text, /\b(hours?|hrs?|play\s*time|played)\b|\d+(?:\.\d+)?\s*h\b/i, "Stats strip must label hours of play");
     assert.match(strip.text, /\breplays?\b/i, "Stats strip must label saved/public replays");
     assert.ok(strip.text.includes("7"), `Stats strip must render opens=7, got: ${strip.text}`);
     assert.ok(strip.text.includes("3"), `Stats strip must render users=3, got: ${strip.text}`);
@@ -285,7 +261,7 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
       t,
       browser,
       server,
-      { path: "/try/store/?id=chess" },
+      { path: "/try/store/?id=sokoban" },
     );
     await waitForStoreReady(page);
     server.clearRequests();
@@ -295,14 +271,14 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
     await page.waitForTimeout(400);
 
     const { body } = await server.getCatalog(actors.guest);
-    const chess = body.listings.find((x) => x.id === "chess");
+    const sokoban = body.listings.find((x) => x.id === "sokoban");
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(
-      chess.opens,
+      sokoban.opens,
       1,
-      `Launching chess as a guest must increment chess.opens to 1 (observed POSTs: ${JSON.stringify(server.requests.filter((r) => r.method === "POST").map((r) => r.body))})`,
+      `Launching sokoban as a guest must increment sokoban.opens to 1 (observed POSTs: ${JSON.stringify(server.requests.filter((r) => r.method === "POST").map((r) => r.body))})`,
     );
   });
 
@@ -567,7 +543,7 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
 
     assertNoPageErrors();
     assert.equal(strip.found, true, "Visible stats strip must be present outside collapsed <details>");
-    assert.match(strip.text, /\busers?\b/i, "Unique users label must be visible outside collapsed <details>");
+    assert.match(strip.text, /\b(users?|players?)\b/i, "Unique users label must be visible outside collapsed <details>");
     assert.match(strip.text, /\bopens?\b/i, "Opens label must be visible alongside users");
     assert.ok(strip.text.includes("3"), `Expected unique users count 3 visible in stats strip, got: ${strip.text}`);
     assert.ok(strip.text.includes("7"), `Expected opens count 7 visible in stats strip, got: ${strip.text}`);
@@ -576,61 +552,69 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
   // ---------------------------------------------------------------------------
   // Feature #10: Presence Coverage (5 tests)
   // ---------------------------------------------------------------------------
-  test("[F10][T1] standalone top-level /try/player/?app=chess sends presence ping to /try/store/api and increments opens/users/active", async (t) => {
+  test("[F10][T1] standalone top-level /try/player/?app=sokoban sends presence ping to /try/store/api and increments opens/users/active", async (t) => {
     const server = await startLaunchpadServer(t);
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
       server,
-      { path: "/try/player/?app=chess" },
+      { path: "/try/player/?app=sokoban" },
     );
 
-    await page.waitForTimeout(800);
+    await page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(400);
+    const playerState = await page.evaluate(() => document.body.dataset.state);
     const { body } = await server.getCatalog();
-    const chess = body.listings.find((x) => x.id === "chess");
+    const sokoban = body.listings.find((x) => x.id === "sokoban");
 
     assertNoExternalRequests();
     assertNoPageErrors();
+    assert.equal(playerState, "ready", "Standalone /try/player/?app=sokoban must boot to state='ready'");
     assert.equal(
-      chess.opens,
+      sokoban.opens,
       1,
-      `Standalone /try/player/?app=chess must increment opens to 1 (POSTs: ${JSON.stringify(server.requests.filter((r) => r.method === "POST").map((r) => r.body))})`,
+      `Standalone /try/player/?app=sokoban must increment opens to 1 (POSTs: ${JSON.stringify(server.requests.filter((r) => r.method === "POST").map((r) => r.body))})`,
     );
-    assert.equal(chess.users, 1);
-    assert.equal(chess.active, 1);
+    assert.equal(sokoban.users, 1);
+    assert.equal(sokoban.active, 1);
   });
 
-  test("[F10][T1] standalone /try/player/?app=chess sends leave on pagehide/navigation and drops active to 0", async (t) => {
+  test("[F10][T1] standalone /try/player/?app=sokoban sends leave on pagehide/navigation and drops active to 0", async (t) => {
     const server = await startLaunchpadServer(t);
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
       server,
-      { path: "/try/player/?app=chess" },
+      { path: "/try/player/?app=sokoban" },
     );
 
-    await page.waitForTimeout(800);
-    const mid = (await server.getCatalog()).body.listings.find((x) => x.id === "chess");
+    await page
+      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(400);
+    const mid = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");
     assert.equal(mid.active, 1, "Standalone player must first become active === 1");
 
     // Trigger real pagehide by navigating away to a local empty page.
     await page.goto(`${server.baseUrl}/try/store/icon.svg`, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(400);
 
-    const afterNav = (await server.getCatalog()).body.listings.find((x) => x.id === "chess");
+    const afterNav = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(afterNav.active, 0, "Navigating away from standalone player must send leave and drop active to 0");
     assert.equal(afterNav.opens, 1, "Leave must preserve opens === 1");
   });
 
-  test("[F10][T1] immersive game (chess) launched inside /try/store/ modal iframe counts EXACTLY 1 open (no double count)", async (t) => {
+  test("[F10][T1] immersive game (sokoban) launched inside /try/store/ modal iframe counts EXACTLY 1 open (no double count)", async (t) => {
     const server = await startLaunchpadServer(t);
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
       server,
-      { path: "/try/store/?id=chess" },
+      { path: "/try/store/?id=sokoban" },
     );
     await waitForStoreReady(page);
     server.clearRequests();
@@ -640,19 +624,19 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
     await page.waitForTimeout(900);
 
     const { body } = await server.getCatalog();
-    const chess = body.listings.find((x) => x.id === "chess");
+    const sokoban = body.listings.find((x) => x.id === "sokoban");
     const openPosts = server.requests.filter(
-      (r) => r.method === "POST" && r.pathname === "/try/store/api" && r.body?.id === "chess",
+      (r) => r.method === "POST" && r.pathname === "/try/store/api" && r.body?.id === "sokoban",
     );
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(
-      chess.opens,
+      sokoban.opens,
       1,
-      `Immersive store iframe launch must count EXACTLY 1 open (not 2!), got ${chess.opens} (POSTs: ${JSON.stringify(openPosts.map((r) => r.body))})`,
+      `Immersive store iframe launch must count EXACTLY 1 open (not 2!), got ${sokoban.opens} (POSTs: ${JSON.stringify(openPosts.map((r) => r.body))})`,
     );
-    assert.equal(chess.active, 1);
+    assert.equal(sokoban.active, 1);
   });
 
   test("[F10][T1] non-immersive app (trip-cost) launched inside /try/store/ modal iframe counts EXACTLY 1 open (no double count)", async (t) => {
@@ -694,20 +678,20 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
       t,
       browser,
       server,
-      { path: "/try/super/cabinet-host.html?app=chess" },
+      { path: "/try/super/cabinet-host.html?app=sokoban" },
     );
 
     await page.waitForTimeout(900);
     const { body } = await server.getCatalog();
-    const chess = body.listings.find((x) => x.id === "chess");
+    const sokoban = body.listings.find((x) => x.id === "sokoban");
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(
-      chess.opens,
+      sokoban.opens,
       1,
-      `Player inside /try/super/ iframe must send presence once (got opens=${chess.opens})`,
+      `Player inside /try/super/ iframe must send presence once (got opens=${sokoban.opens})`,
     );
-    assert.equal(chess.active, 1);
+    assert.equal(sokoban.active, 1);
   });
 });

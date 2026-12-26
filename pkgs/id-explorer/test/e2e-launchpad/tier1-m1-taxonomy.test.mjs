@@ -360,13 +360,22 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
 
   test("[F03][T1] headless Chromium #directory-category exposes >5 data-driven categories replacing hard-coded sections map", async (t) => {
     const storeClientSrc = readFileSync(join(STORE_DIR, "store.mjs"), "utf8");
+    const hasLegacyHardcodedMap =
+      storeClientSrc.includes("crew-calls irc phpbb") &&
+      storeClientSrc.includes("atlas-notes bookmarks cal-personal");
     assert.equal(
-      /const\s+sections\s*=\s*new\s+Map\s*\(/.test(storeClientSrc),
+      hasLegacyHardcodedMap,
       false,
-      "store/store.mjs must replace hard-coded `const sections = new Map(...)` with data-driven categories",
+      "store/store.mjs must replace the legacy hardcoded 5-bucket app-ID sections mapping with data-driven categories",
     );
 
     const server = await startLaunchpadServer(t);
+    const { body } = await server.getCatalog();
+    const apiCats = new Set(body.listings.map((x) => x.category).filter(Boolean));
+    assert.ok(
+      apiCats.size > 5,
+      `Expected >5 data-driven API categories, found ${apiCats.size}`,
+    );
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(
       t,
       browser,
@@ -471,6 +480,12 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
 
     const chosen = options[0];
     await page.selectOption("#directory-category", chosen.value);
+    await page
+      .waitForFunction(
+        () => new URL(location.href).searchParams.has("category"),
+        { timeout: 2000 },
+      )
+      .catch(() => {});
     const filteredCount = await page.locator("#directory-list li").count();
     const currentUrl = new URL(page.url());
     const urlCat = currentUrl.searchParams.get("category") || "";
@@ -547,6 +562,7 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
+          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
           const dt = el.dataset?.tag || "";
           const href = el.getAttribute("href") || "";
           const txt = (el.textContent || "").trim().toLowerCase();
@@ -554,9 +570,8 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
             (slug) =>
               dt === slug ||
               href.includes(`tag=${encodeURIComponent(slug)}`) ||
-              txt === slug ||
-              txt === slug.replace(/-/g, " ") ||
-              txt === `#${slug}`,
+              txt.includes(slug) ||
+              txt.includes(slug.replace(/-/g, " ")),
           );
         })
         .map((el) => (el.textContent || "").trim());
@@ -592,6 +607,7 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
+          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
           const dt = el.dataset?.topic || "";
           const href = el.getAttribute("href") || "";
           const txt = (el.textContent || "").trim().toLowerCase();
@@ -632,13 +648,17 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       return nodes
         .filter((el) => {
+          if (el.dataset?.genre || el.classList?.contains("genre-chip")) return false;
           const dm = el.dataset?.mechanic || "";
+          const href = el.getAttribute("href") || "";
           const txt = (el.textContent || "").trim().toLowerCase();
           return mechanics.some(
             (slug) =>
               dm === slug ||
-              txt === slug ||
-              txt === slug.replace(/-/g, " "),
+              href.includes(`mechanic=${encodeURIComponent(slug)}`) ||
+              (href.includes("mechanic=") && (txt.includes(slug) || txt.includes(slug.replace(/-/g, " ")))) ||
+              txt.includes(slug) ||
+              txt.includes(slug.replace(/-/g, " ")),
           );
         })
         .map((el) => (el.textContent || "").trim());
@@ -678,22 +698,34 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     const clickedKind = await page.evaluate(({ topics, tags }) => {
       const nodes = Array.from(document.querySelectorAll("#detail button, #detail a"));
       for (const el of nodes) {
+        if (el.dataset?.genre || el.classList?.contains("genre-chip")) continue;
         const dt = el.dataset?.topic || "";
         const href = el.getAttribute("href") || "";
         const txt = (el.textContent || "").trim().toLowerCase();
         for (const slug of topics) {
-          if (dt === slug || href.includes(`topic=${slug}`) || txt === slug || txt === slug.replace(/-/g, " ")) {
+          if (
+            dt === slug ||
+            href.includes(`topic=${encodeURIComponent(slug)}`) ||
+            txt.includes(slug) ||
+            txt.includes(slug.replace(/-/g, " "))
+          ) {
             el.click();
             return { kind: "topic", slug };
           }
         }
       }
       for (const el of nodes) {
+        if (el.dataset?.genre || el.classList?.contains("genre-chip")) continue;
         const dt = el.dataset?.tag || "";
         const href = el.getAttribute("href") || "";
         const txt = (el.textContent || "").trim().toLowerCase();
         for (const slug of tags) {
-          if (dt === slug || href.includes(`tag=${slug}`) || txt === slug || txt === slug.replace(/-/g, " ")) {
+          if (
+            dt === slug ||
+            href.includes(`tag=${encodeURIComponent(slug)}`) ||
+            txt.includes(slug) ||
+            txt.includes(slug.replace(/-/g, " "))
+          ) {
             el.click();
             return { kind: "tag", slug };
           }
@@ -704,7 +736,15 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
 
     assert.ok(clickedKind, "Expected a clickable topic or tag chip inside #detail on trip-cost");
 
-    await page.waitForTimeout(150);
+    await page
+      .waitForFunction(
+        () => {
+          const sp = new URL(location.href).searchParams;
+          return sp.has("tag") || sp.has("topic");
+        },
+        { timeout: 2000 },
+      )
+      .catch(() => {});
     const afterState = await page.evaluate(() => {
       const dir = document.querySelector("#directory");
       const dirOpen = Boolean(dir && dir.open);

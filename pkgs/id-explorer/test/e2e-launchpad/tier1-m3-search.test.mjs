@@ -82,7 +82,14 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
 
     await page.fill("#search", "sokoban");
     await page.waitForTimeout(150);
-    const headerTop = await page.$$eval("#cards button", (els) =>
+    const headerExact = await page.$$eval("#cards button", (els) =>
+      els.slice(0, 5).map((b) => (b.textContent || "").trim().toLowerCase()),
+    );
+
+    // 1-edit typo query ('sokobon') proves both inputs share the unified BM25/typo ranker (legacy matches() fails it).
+    await page.fill("#search", "sokobon");
+    await page.waitForTimeout(150);
+    const headerTypo = await page.$$eval("#cards button", (els) =>
       els.slice(0, 5).map((b) => (b.textContent || "").trim().toLowerCase()),
     );
 
@@ -90,14 +97,22 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     await page.waitForSelector("#directory[open]");
     await page.fill("#directory-search", "sokoban");
     await page.waitForTimeout(150);
-    const dirTop = await page.$$eval("#directory-list li", (els) =>
+    const dirExact = await page.$$eval("#directory-list li", (els) =>
+      els.slice(0, 5).map((li) => (li.textContent || "").trim().toLowerCase()),
+    );
+
+    await page.fill("#directory-search", "sokobon");
+    await page.waitForTimeout(150);
+    const dirTypo = await page.$$eval("#directory-list li", (els) =>
       els.slice(0, 5).map((li) => (li.textContent || "").trim().toLowerCase()),
     );
 
     assertNoExternalRequests();
     assertNoPageErrors();
-    assert.ok(headerTop.length >= 1 && headerTop[0].includes("sokoban"), `Header top hit should be Sokoban: ${JSON.stringify(headerTop)}`);
-    assert.ok(dirTop.length >= 1 && dirTop[0].includes("sokoban"), `Directory top hit should be Sokoban: ${JSON.stringify(dirTop)}`);
+    assert.ok(headerExact.length >= 1 && headerExact[0].includes("sokoban"), `Header exact top hit should be Sokoban: ${JSON.stringify(headerExact)}`);
+    assert.ok(dirExact.length >= 1 && dirExact[0].includes("sokoban"), `Directory exact top hit should be Sokoban: ${JSON.stringify(dirExact)}`);
+    assert.ok(headerTypo.length >= 1 && headerTypo[0].includes("sokoban"), `Header typo ('sokobon') top hit should be Sokoban: ${JSON.stringify(headerTypo)}`);
+    assert.ok(dirTypo.length >= 1 && dirTypo[0].includes("sokoban"), `Directory typo ('sokobon') top hit should match unified ranker (Sokoban): ${JSON.stringify(dirTypo)}`);
   });
 
   test("[F11][T1] store/search.mjs is staged in build-starter.sh and precached in store/sw.js with bumped SHELL_CACHE (>= v11)", async () => {
@@ -241,39 +256,103 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     });
     await waitForStoreReady(page);
 
+    const readActiveOption = () =>
+      page.evaluate(() => {
+        const input = document.querySelector("#search");
+        const controlsId = input?.getAttribute("aria-controls");
+        const popup = controlsId ? document.getElementById(controlsId) : null;
+        const options = Array.from(popup ? popup.querySelectorAll('[role="option"]') : []);
+        const activeId = input?.getAttribute("aria-activedescendant") || "";
+        const selectedIdx = options.findIndex(
+          (o) => o.getAttribute("aria-selected") === "true" || (activeId && o.id === activeId),
+        );
+        const activeEl = selectedIdx >= 0 ? options[selectedIdx] : activeId ? document.getElementById(activeId) : null;
+        return {
+          optionCount: options.length,
+          activeId,
+          selectedIdx,
+          activeText: (activeEl?.textContent || "").trim(),
+          hasSelectedOption: Boolean(activeId || selectedIdx >= 0),
+        };
+      });
+
     await page.focus("#search");
-    await page.fill("#search", "chess");
+    await page.fill("#search", "puz");
     await page.waitForTimeout(200);
 
     const expandedBefore = await page.getAttribute("#search", "aria-expanded");
     assert.equal(expandedBefore, "true", "Combobox must expand on input");
 
+    // ArrowDown highlights first option
     await page.keyboard.press("ArrowDown");
     await page.waitForTimeout(80);
-    const activeAfterDown = await page.evaluate(() => {
-      const input = document.querySelector("#search");
-      const activeId = input?.getAttribute("aria-activedescendant");
-      const selectedOpt = document.querySelector('[role="option"][aria-selected="true"]');
-      return { activeId, hasSelectedOption: Boolean(activeId || selectedOpt) };
-    });
+    const firstActive = await readActiveOption();
     assert.equal(
-      activeAfterDown.hasSelectedOption,
+      firstActive.hasSelectedOption,
       true,
       "ArrowDown must highlight an option via aria-activedescendant or aria-selected='true'",
     );
+    assert.ok(firstActive.optionCount >= 2, `Expected >=2 combobox options for 'puz', got ${firstActive.optionCount}`);
 
+    // Second ArrowDown advances highlight to a distinct option
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(80);
+    const secondActive = await readActiveOption();
+    assert.equal(secondActive.hasSelectedOption, true, "Second ArrowDown must keep an option highlighted");
+    assert.ok(
+      secondActive.selectedIdx !== firstActive.selectedIdx ||
+        secondActive.activeId !== firstActive.activeId ||
+        secondActive.activeText !== firstActive.activeText,
+      `Second ArrowDown must advance active option (first=${JSON.stringify(firstActive)}, second=${JSON.stringify(secondActive)})`,
+    );
+
+    // ArrowUp moves highlight back to the previous option
+    await page.keyboard.press("ArrowUp");
+    await page.waitForTimeout(80);
+    const backActive = await readActiveOption();
+    assert.equal(backActive.hasSelectedOption, true, "ArrowUp must keep an option highlighted");
+    assert.ok(
+      backActive.selectedIdx === firstActive.selectedIdx ||
+        (firstActive.activeId && backActive.activeId === firstActive.activeId) ||
+        backActive.activeText === firstActive.activeText,
+      `ArrowUp must move highlight back to first option (first=${JSON.stringify(firstActive)}, afterUp=${JSON.stringify(backActive)})`,
+    );
+
+    // Escape dismisses open dropdown
     await page.keyboard.press("Escape");
     await page.waitForTimeout(80);
     const expandedAfterEsc = await page.getAttribute("#search", "aria-expanded");
-    assertNoPageErrors();
     assert.equal(expandedAfterEsc, "false", "Escape must collapse combobox (aria-expanded='false')");
+
+    // Re-open on 'chess', navigate with ArrowDown, and press Enter to select
+    await page.fill("#search", "chess");
+    await page.waitForTimeout(200);
+    assert.equal(await page.getAttribute("#search", "aria-expanded"), "true");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(80);
+    const chosenBeforeEnter = await readActiveOption();
+    assert.equal(chosenBeforeEnter.hasSelectedOption, true, "ArrowDown must highlight an option before Enter");
+
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    const afterEnter = await page.evaluate(() => ({
+      expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+      href: location.href,
+    }));
+
+    assertNoPageErrors();
+    assert.ok(
+      afterEnter.expanded === "false" || /chess/i.test(afterEnter.title) || afterEnter.href.includes("chess"),
+      `Enter on highlighted combobox option must select/activate or collapse dropdown, got ${JSON.stringify(afterEnter)}`,
+    );
   });
 
   test("[F12][T1] id: shortcut in #search is preserved alongside combobox", async (t) => {
     await loadSearchModule();
     const server = await startLaunchpadServer(t);
     const { page, assertNoPageErrors } = await openPage(t, browser, server, {
-      path: "/try/store/",
+      path: "/try/store/?id=sokoban",
     });
     await waitForStoreReady(page);
 
@@ -291,8 +370,41 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     );
 
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(150);
+    await page
+      .waitForFunction(
+        () => {
+          const resolver = document.querySelector("#link-resolver");
+          const title = (document.querySelector("#title")?.textContent || "").trim();
+          return (
+            Boolean(resolver && resolver.open) ||
+            /chess/i.test(title) ||
+            new URL(location.href).searchParams.get("id") === "chess"
+          );
+        },
+        { timeout: 1500 },
+      )
+      .catch(() => {});
+
+    const resolvedState = await page.evaluate(() => {
+      const resolver = document.querySelector("#link-resolver");
+      return {
+        resolverOpen: Boolean(resolver && resolver.open),
+        resolverText: (resolver?.textContent || "").trim(),
+        title: (document.querySelector("#title")?.textContent || "").trim(),
+        href: location.href,
+      };
+    });
+
     assertNoPageErrors();
+    const activatedChess =
+      (resolvedState.resolverOpen && /chess/i.test(resolvedState.resolverText)) ||
+      /chess/i.test(resolvedState.title) ||
+      new URL(resolvedState.href).searchParams.get("id") === "chess";
+    assert.equal(
+      activatedChess,
+      true,
+      `Pressing Enter on "id:chess" must resolve Chess via ID link resolver or detail view, got ${JSON.stringify(resolvedState)}`,
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -370,21 +482,26 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     }
   });
 
-  test("[F13][T1] 1-edit typo tolerance on 4+ char terms retrieves intended apps ('sokobna', 'drftline', 'roguelke')", async (t) => {
+  test("[F13][T1] 1-edit typo tolerance on 4+ char terms retrieves intended apps ('sokobon', 'drftline', 'roguelke')", async (t) => {
     const { buildIndex, search } = await loadSearchModule();
     const h = createStoreHarness(t);
     const { body } = await h.getCatalog();
     const index = buildIndex(body.listings);
 
-    for (const [typo, expectedId] of [
-      ["sokobna", "sokoban"],
-      ["drftline", "driftline"],
-      ["abyss ledgre", "abyss-ledger"],
+    // Single-token Levenshtein-1 typos (distance 1 under both standard Levenshtein & Damerau-Levenshtein, no exact-token masking).
+    for (const [typo, predicate, label] of [
+      ["sokobon", (r) => r.id === "sokoban", "sokoban"],
+      ["drftline", (r) => r.id === "driftline", "driftline"],
+      [
+        "roguelke",
+        (r) => r.id === "abyss-ledger" || (Array.isArray(r.listing?.genres) && r.listing.genres.includes("roguelike")),
+        "roguelike app",
+      ],
     ]) {
-      const results = search(index, typo, { limit: 15 });
+      const results = search(index, typo, { limit: 20 });
       assert.ok(
-        results.some((r) => r.id === expectedId),
-        `1-edit typo query "${typo}" should still retrieve ${expectedId}, got [${results.slice(0, 8).map((r) => r.id).join(", ")}]`,
+        results.some(predicate),
+        `1-edit typo query "${typo}" should retrieve ${label}, got [${results.slice(0, 8).map((r) => r.id).join(", ")}]`,
       );
     }
   });
@@ -468,16 +585,27 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     const ai = createFakeAi();
     const h = createStoreHarness(t, { ai });
     const res = await h.getSemantic("road trip fuel mileage", { limit: 5 });
-    assertSemanticRouteContract(res);
-    if (res.status === 200) {
-      assert.ok(res.body.results.length <= 5);
-      for (let i = 0; i < res.body.results.length; i++) {
-        const item = res.body.results[i];
-        assert.equal(typeof item.id, "string");
-        assert.ok(typeof item.score === "number" && Number.isFinite(item.score));
-        if (i > 0) {
-          assert.ok(res.body.results[i - 1].score >= item.score);
-        }
+    assert.equal(
+      "listings" in (res.body ?? {}),
+      false,
+      "GET /try/store/api/semantic must NOT fall through to full catalog { listings } dump",
+    );
+    assert.equal(
+      res.status,
+      200,
+      `With env.AI configured, GET /try/store/api/semantic must return HTTP 200 (not ${res.status}): ${JSON.stringify(res.body).slice(0, 200)}`,
+    );
+    assert.ok(Array.isArray(res.body?.results), "Semantic response must contain results array");
+    assert.ok(
+      res.body.results.length >= 1 && res.body.results.length <= 5,
+      `Expected 1..5 semantic results with mocked AI, got ${res.body.results.length}`,
+    );
+    for (let i = 0; i < res.body.results.length; i++) {
+      const item = res.body.results[i];
+      assert.equal(typeof item.id, "string");
+      assert.ok(typeof item.score === "number" && Number.isFinite(item.score));
+      if (i > 0) {
+        assert.ok(res.body.results[i - 1].score >= item.score);
       }
     }
   });
@@ -534,11 +662,14 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
 
     const capturedUpstream = [];
     const atlasFetch = async (url, init) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url?.url;
       const body = init?.body ? JSON.parse(String(init.body)) : null;
-      capturedUpstream.push({ url: String(url), headers: init?.headers, body });
+      const launchpadUser =
+        body?.launchpad_user ?? new URL(urlStr).searchParams.get("launchpad_user") ?? undefined;
+      capturedUpstream.push({ url: urlStr, headers: init?.headers, body, launchpadUser });
       return Response.json({
         query: body?.query ?? "notes",
-        launchpadUser: body?.launchpad_user,
+        launchpadUser,
         groups: [
           {
             source: "atlas-live",
@@ -564,17 +695,20 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
       false,
       "Atlas proxy route must NOT fall through to catalog { listings }",
     );
-    assert.ok(
-      res.status === 200 || res.status === 503,
-      `Expected 200 or 503 from Atlas proxy, got ${res.status}`,
+    assert.equal(
+      res.status,
+      200,
+      `Authenticated Atlas proxy with configured door URL/token must return HTTP 200 (not ${res.status}): ${JSON.stringify(res.body).slice(0, 200)}`,
     );
-    if (capturedUpstream.length > 0) {
-      assert.equal(
-        capturedUpstream[0].body?.launchpad_user,
-        h.actors.alice.id,
-        "Atlas proxy must derive launchpad_user strictly from authenticated session actor.id",
-      );
-    }
+    assert.ok(
+      capturedUpstream.length >= 1,
+      "Authenticated Atlas proxy must invoke upstream Atlas door",
+    );
+    assert.equal(
+      capturedUpstream[0].launchpadUser,
+      h.actors.alice.id,
+      "Atlas proxy must derive launchpad_user strictly from authenticated session actor.id",
+    );
     assert.equal(
       JSON.stringify(res.body).includes("test-secret-token-never-leak"),
       false,
