@@ -65,7 +65,7 @@ The view declares a state-aware button row whose labels work verbatim typed: `Bu
 
 ## Verification
 
-From the repository root (remote CI is the supported verification path; `roc test` runs the 43 inline `expect` tests in `game/Game.roc`):
+From the repository root (remote CI is the supported verification path; `roc test` runs the 52 inline `expect` tests in `game/Game.roc`):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/diplomacy-at-dawn/game/main.roc
