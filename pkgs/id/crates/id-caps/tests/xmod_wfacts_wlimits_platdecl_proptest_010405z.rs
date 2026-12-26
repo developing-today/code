@@ -59,9 +59,9 @@ proptest! {
         prop_assert_eq!(signed_plat.verify_and_validate(None), Ok(()));
         prop_assert_eq!(
             validate_platform_declaration(&platform, Some(epoch)),
-            Err(PlatformRefusal::NonAdvancingEpoch {
+            Err(PlatformRefusal::EpochNotForward {
                 previous: epoch,
-                got: epoch,
+                offered: epoch,
             })
         );
 
@@ -105,14 +105,14 @@ proptest! {
 
         let val = validate_world_facts(&facts, &platform, None);
         if use_unknown_cap {
-            prop_assert!(matches!(val, Err(WorldFactsRefusal::UnrecognizedCapability(_))));
+            prop_assert!(matches!(val, Err(WorldFactsRefusal::UnknownCapability(_))));
         } else {
             prop_assert_eq!(val, Ok(()));
             // Same epoch must be refused as non-advancing.
             prop_assert!(matches!(
                 validate_world_facts(&facts, &platform, Some(epoch)),
-                Err(WorldFactsRefusal::NonAdvancingEpoch { .. })
-            ), "expected WorldFactsRefusal::NonAdvancingEpoch");
+                Err(WorldFactsRefusal::EpochNotForward { .. })
+            ), "expected WorldFactsRefusal::EpochNotForward");
         }
     }
 
