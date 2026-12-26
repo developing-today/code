@@ -1291,8 +1291,8 @@ expect {
 }
 expect {
     a_grade = update(update(update(update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "3")
-    b_grade = update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "1"))
-    c_grade = update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "2"), 1, "1"), 1, "1"), 1, "1"))
+    b_grade = update(update(update(update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "1")
+    c_grade = update(update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "2"), 1, "1"), 1, "1"), 1, "1")
     d_grade = update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "1"), 1, "1"), 1, "1")
     f_grade = update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "1"), 1, "1")
     a_grade.game_phase == 2 and game_grade(a_grade) == "A" and game_grade(b_grade) == "B" and game_grade(c_grade) == "C" and game_grade(d_grade) == "D" and game_grade(f_grade) == "F"
