@@ -3688,13 +3688,13 @@ unblocks = "hosted / multi-world fairness; IDEA-0627"
 [[idea]]
 id = "IDEA-0260"
 title = "id world dev authoring loop"
-statement = "A dedicated world dev loop lets authors build, run and iterate on a world locally against the real seams before publishing."
+statement = "The staged local id world dev loop ships disposable compilation, transactional watches, a replay promotion gate, deterministic fuzzing and an authoring guide. This is evidence of the local authoring workflow, not a cross-host latency or hosted publishing guarantee."
 area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-11-01_design_id558.md"]
+status = "landed"
+sources = ["doc/2026-11-01_design_id558.md", "pkgs/id/crates/id-worlds/src/world_dev.rs", "https://github.com/developing-today/code/issues/5541", "https://github.com/developing-today/code/pull/10672"]
 depends_on = "Compile service; world fixtures"
 unblocks = "World authoring adoption"
 issues = [22319]
