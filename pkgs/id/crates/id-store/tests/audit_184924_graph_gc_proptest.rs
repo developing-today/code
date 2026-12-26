@@ -120,7 +120,7 @@ proptest! {
 
         // Mutating the index invalidates the earlier plan's fence with StaleFence.
         idx.retain_until(&obj_b, mark_tick.saturating_add(min_age).saturating_add(10));
-        prop_assert!(matches!(idx.execute(&ready_plan), Err(GcError::StaleFence { .. })));
+        prop_assert!(matches!(idx.execute(&ready_plan), Err(GcError::StaleFence { .. })), "expected StaleFence");
 
         // Resurrection via add_reference clears tombstone and marks Referenced.
         idx.add_reference(obj_a, ref_a, size_a, mark_tick.saturating_add(min_age));
@@ -156,7 +156,7 @@ proptest! {
         // Backward peer epoch regression must fail closed.
         if retraction_epoch > 1 {
             let reg_err = barrier.record_peer_frontier_ack(&peer, retraction_epoch - 2).unwrap_err();
-            prop_assert!(matches!(reg_err, BlobGcBarrierError::PeerEpochRegression { .. }));
+            prop_assert!(matches!(reg_err, BlobGcBarrierError::PeerEpochRegression { .. }), "expected PeerEpochRegression");
         }
 
         // Once peer catches up to retraction_epoch and grace has elapsed, pins are empty.
@@ -204,7 +204,7 @@ proptest! {
         // Mutating barrier invalidates the plan with StaleSweepPlan.
         barrier.add_explicit_pin(b_retain, "extra-pin").unwrap();
         let stale = execute_planned_blob_gc_sweep(&store, &mut barrier, &plan).unwrap_err();
-        prop_assert!(matches!(stale, BlobGcError::StaleSweepPlan { .. }));
+        prop_assert!(matches!(stale, BlobGcError::StaleSweepPlan { .. }), "expected StaleSweepPlan");
 
         // Fresh sweep deletes b_collect without freeing the shared payload.
         let report = execute_blob_gc_sweep(&store, &mut barrier, now).unwrap();
