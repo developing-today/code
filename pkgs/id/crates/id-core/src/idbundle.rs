@@ -809,11 +809,10 @@ where
             .try_into()
             .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
     ) as usize;
-    let media_type_len = u32::from_le_bytes(
-        lens[4..8]
-            .try_into()
-            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
-    ) as u64;
+    let media_type_len =
+        u64::from(u32::from_le_bytes(lens[4..8].try_into().map_err(|_| {
+            IdBundleError::DecodeError("entry media type length".into())
+        })?));
     let framed_length = u64::from_le_bytes(
         lens[8..16]
             .try_into()

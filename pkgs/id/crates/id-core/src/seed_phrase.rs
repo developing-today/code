@@ -49,9 +49,9 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
     let digest = Sha256::digest(entropy);
     let mut bits = BitWriter::default();
     for byte in entropy {
-        bits.push(*byte as u32, 8);
+        bits.push(u32::from(*byte), 8);
     }
-    bits.push((digest[0] >> (8 - checksum_bits)) as u32, checksum_bits);
+    bits.push(u32::from(digest[0] >> (8 - checksum_bits)), checksum_bits);
     let word_count = bits.len() / 11;
     let mut phrase = String::new();
     for i in 0..word_count {
@@ -99,7 +99,7 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
         *byte = bits.byte(i);
     }
     let checksum_bits = total_bits - entropy_bits;
-    let expected = (Sha256::digest(&entropy[..])[0] >> (8 - checksum_bits)) as u32;
+    let expected = u32::from(Sha256::digest(&entropy[..])[0] >> (8 - checksum_bits));
     let actual = bits.bits(entropy_bits, checksum_bits);
     if actual != expected {
         bail!("seed phrase checksum mismatch: a word is wrong or out of order");
@@ -169,7 +169,7 @@ impl BitWriter {
         for i in 0..count {
             let pos = start + i;
             let bit = (self.bytes[pos / 8] >> (7 - (pos % 8))) & 1;
-            value = (value << 1) | bit as u32;
+            value = (value << 1) | u32::from(bit);
         }
         value
     }
