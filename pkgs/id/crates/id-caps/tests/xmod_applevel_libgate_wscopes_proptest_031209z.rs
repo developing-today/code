@@ -227,12 +227,18 @@ proptest! {
         prop_assert!(a.contains(a.intersect(b)));
         prop_assert!(a.difference(b).intersect(b).is_empty());
 
-        // Attenuation succeeds iff `a.contains(b)`.
-        if a.contains(b) {
-            prop_assert_eq!(a.attenuate(b), Some(b));
+        // Attenuation succeeds iff the holder may delegate at all, the
+        // request keeps `JOIN`, and the holder's implied set covers it
+        // (world_scopes.rs `WorldScopes::attenuate`).
+        let expected_attenuate = if a.contains(WorldScopes::DELEGATE)
+            && b.contains(WorldScopes::JOIN)
+            && a.implied().contains(b)
+        {
+            Some(b)
         } else {
-            prop_assert_eq!(a.attenuate(b), None);
-        }
+            None
+        };
+        prop_assert_eq!(a.attenuate(b), expected_attenuate);
 
         // Named round-trip preserves exact scope bits.
         let names: Vec<&str> = a.names().collect();
