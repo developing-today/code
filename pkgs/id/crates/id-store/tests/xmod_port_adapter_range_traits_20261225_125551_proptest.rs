@@ -278,7 +278,7 @@ proptest! {
             Ok(()) => prop_assert!(is_registered),
             Err(PortError::UnenforceableWritePolicy { policy, port }) => {
                 prop_assert!(!is_registered);
-                prop_assert_eq!(policy, probe);
+                prop_assert_eq!(&policy, &probe);
                 prop_assert_eq!(port, PortKind::RecordStore);
             }
             Err(other) => prop_assert!(false, "unexpected error: {other:?}"),
@@ -343,7 +343,7 @@ proptest! {
         let store_b = store_a.clone();
 
         // Ingest first item individually, rest via ingest_batch.
-        let first_res = store_a.ingest(&payloads[0], now_ms).expect("ingest first");
+        let first_res = store_a.ingest(&payloads[0], None, now_ms).expect("ingest first");
         let first_id = match first_res {
             Ingest::Accepted { id, .. } => *id.as_bytes(),
             other => {
@@ -369,7 +369,7 @@ proptest! {
         );
         prop_assert_eq!(store_b.range_body(&first_id).expect("range_body"), None);
 
-        let count_via_read = store_b.read(|s| s.ingest_count).expect("read count");
+        let count_via_read = store_b.read(|s| Ok(s.ingest_count)).expect("read count");
         prop_assert_eq!(count_via_read, payloads.len());
 
         // ChainLog serde round-trip.
@@ -400,7 +400,7 @@ proptest! {
                 .is_ok();
 
         if gate_ok {
-            let ingested = store.ingest(&payload, 42).expect("gated ingest ok");
+            let ingested = store.ingest(&payload, None, 42).expect("gated ingest ok");
             let id = match ingested {
                 Ingest::Accepted { id, .. } => *id.as_bytes(),
                 other => {
@@ -423,7 +423,7 @@ proptest! {
                 turso.resolve_outcome(CommitOutcome::Unknown, Some(observed)),
                 CommitOutcome::NotCommitted
             );
-            prop_assert_eq!(store.read(|s| s.ingest_count).expect("read"), 0);
+            prop_assert_eq!(store.read(|s| Ok(s.ingest_count)).expect("read"), 0);
         }
     }
 }
