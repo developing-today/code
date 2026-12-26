@@ -1903,17 +1903,20 @@ snapshot = |m| {
 # aliased / notice-only lines; new tapes hold canonical lines). A command
 # update() could never have logged - wipe, tick, empty, pipe, or a pure
 # no-op - marks the snapshot forged.
-replay_step : { m : Model, ok : Bool }, Str -> { m : Model, ok : Bool }
-replay_step = |acc, cmd| {
-    lowered = to_lower_ascii(trim_ascii(cmd))
-    if !acc.ok or Str.is_empty(trim_ascii(cmd)) or has_pipe(cmd) or lowered == "tick" or lowered == "wipe" {
-        { ..acc, ok: Bool.False }
-    } else {
-        next = apply_command(acc.m, cmd)
-        if next == acc.m {
-            { ..acc, ok: Bool.False }
+replay_step : [Live(Model), Forged(Model)], Str -> [Live(Model), Forged(Model)]
+replay_step = |acc, cmd| match acc {
+    Forged(_) => acc
+    Live(m) => {
+        lowered = to_lower_ascii(trim_ascii(cmd))
+        if Str.is_empty(trim_ascii(cmd)) or has_pipe(cmd) or lowered == "tick" or lowered == "wipe" {
+            Forged(m)
         } else {
-            { m: { ..next, log: List.append(acc.m.log, cmd), show_records: Bool.False }, ok: Bool.True }
+            next = apply_command(m, cmd)
+            if next == m {
+                Forged(m)
+            } else {
+                Live({ ..next, log: List.append(m.log, cmd), show_records: Bool.False })
+            }
         }
     }
 }
@@ -1929,8 +1932,11 @@ restore = |raw| {
                 match U64.from_str(seed_str) {
                     Err(_) => init(0)
                     Ok(seed) => {
-                        replayed = List.fold(cmds, { m: init(seed), ok: Bool.True }, replay_step)
-                        if replayed.ok and snapshot(replayed.m) == raw { replayed.m } else { init(0) }
+                        replayed = List.fold(cmds, Live(init(seed)), replay_step)
+                        match replayed {
+                            Live(m) => if snapshot(m) == raw { m } else { init(0) }
+                            Forged(_) => init(0)
+                        }
                     }
                 }
             }
