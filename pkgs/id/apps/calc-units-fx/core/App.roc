@@ -1683,7 +1683,7 @@ game_lines = |model| {
     } else if model.game_level > 0 {
         [game_status_text(model), "Type play for the 6-round conversion challenge."]
     } else {
-        ["Type play for the 6-round conversion challenge."]
+        [game_status_text(model), "Type play for the 6-round conversion challenge."]
     }
 }
 
