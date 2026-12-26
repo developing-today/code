@@ -75,8 +75,8 @@ proptest! {
         prop_assert_eq!(decode_key_hex(&hex.to_ascii_uppercase()), Some(key_bytes));
         prop_assert_eq!(decode_key_hex("not-hex"), None);
 
-        let expr_and = LockExpr::All(vec![LockExpr::Const(a_val), LockExpr::Const(b_val)]);
-        let expr_or = LockExpr::Any(vec![LockExpr::Const(a_val), LockExpr::Const(b_val)]);
+        let expr_and = LockExpr::AllOf(vec![LockExpr::Const(a_val), LockExpr::Const(b_val)]);
+        let expr_or = LockExpr::AnyOf(vec![LockExpr::Const(a_val), LockExpr::Const(b_val)]);
         let expr_not = LockExpr::Not(Box::new(LockExpr::Const(a_val)));
 
         prop_assert!(validate_lock(&expr_and).is_ok());
@@ -115,7 +115,7 @@ proptest! {
         prop_assert!(!parcel_id_valid(&"x".repeat(MAX_PARCEL_ID_BYTES + 1)));
 
         prop_assert!(control_purpose(&world_id, &parent_id).contains(&parent_id));
-        prop_assert!(domain_ref(&world_id, &parent_id).contains(&world_id));
+        prop_assert!(domain_ref(&parent_id).contains(&parent_id));
 
         let parent = ParcelRecord {
             id: parent_id.clone(),
@@ -129,7 +129,7 @@ proptest! {
             rooms: BTreeSet::from([room_a.clone()]),
             policy: ParcelPolicy::default(),
         };
-        let map = ParcelMap::from_records(vec![parent.clone(), valid_child]);
+        let map = ParcelMap::new(vec![parent.clone(), valid_child]);
         prop_assert!(map.is_ok());
 
         // Child claiming a room outside its parent must be rejected.
@@ -139,7 +139,7 @@ proptest! {
             rooms: BTreeSet::from([room_a, room_b]),
             policy: ParcelPolicy::default(),
         };
-        prop_assert!(ParcelMap::from_records(vec![parent, invalid_child]).is_err());
+        prop_assert!(ParcelMap::new(vec![parent, invalid_child]).is_err());
     }
 
     #[test]
