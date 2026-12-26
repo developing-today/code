@@ -212,7 +212,7 @@ proptest! {
             prop_assert_eq!(store.get("events", k).expect("get"), Some(v.clone()));
         }
 
-        let scanned = store.scan_prefix("events", &prefix).expect("scan_prefix");
+        let scanned = store.scan_prefix("events", &prefix, usize::MAX).expect("scan_prefix");
         let expected_scan: Vec<(Vec<u8>, Vec<u8>)> = model
             .iter()
             .filter(|(k, _)| k.starts_with(&prefix))
@@ -288,11 +288,11 @@ proptest! {
         prop_assert!(matches!(
             store.put("groups", b"k", b"v"),
             Err(TursoError::WrongKind { wanted: TableKind::Single, actual: TableKind::Multi, .. })
-        ));
+        ), "expected WrongKind Single-over-Multi");
         prop_assert!(matches!(
             store.multi_put("events", b"k", b"v"),
             Err(TursoError::WrongKind { wanted: TableKind::Multi, actual: TableKind::Single, .. })
-        ));
+        ), "expected WrongKind Multi-over-Single");
 
         store.close().expect("close");
         prop_assert!(matches!(store.get("events", b"k"), Err(TursoError::Closed)));
