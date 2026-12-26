@@ -10,7 +10,12 @@
 // The rotation mirrors the native fleet gh semantics (#8887, design
 // §1): installation tokens are tried in order, and a rate-limit or
 // permission refusal fails over to the next installation; any other
-// failure surfaces. Tokens are minted per installation from an App
+// failure surfaces. Repo-scoped reads also fail over on 404 (#32398):
+// repository visibility is per-installation (the production rotation
+// spans two orgs), so one installation's 404 is not an answer for a
+// repo another installation can see — only an all-installations 404
+// is final, and list reads surface it as an error, never a silent
+// empty page. Tokens are minted per installation from an App
 // JWT (RS256, WebCrypto) exchanged at GitHub's access_tokens
 // endpoint, and cached until shortly before expiry. The App's
 // private key is configuration referenced by name only (see
@@ -1176,6 +1181,12 @@ export interface AppRotationOptions {
 }
 
 const GITHUB_API = "https://api.github.com";
+/** GitHub 403s any request without a User-Agent ("Request forbidden
+ * by administrative rules"), and the Workers runtime's fetch sends
+ * none — the #32398 live proof's token exchanges all failed 403
+ * until this header was set on every GitHub call (the bridge door
+ * already sends the same value, src/bridge.ts). */
+const GITHUB_USER_AGENT = "fleet-hosted";
 /** App JWTs may live at most 10 minutes; mint at 9, backdate iat a
  * minute for clock drift (GitHub's documented practice). */
 const APP_JWT_TTL_SECONDS = 540;
@@ -1229,7 +1240,15 @@ export class AppRotationGitHubWriter
 
   constructor(config: GitHubAppConfig, fetchFn?: FetchFn, now?: () => number, options: AppRotationOptions = {}) {
     this.config = config;
-    this.fetchFn = fetchFn ?? ((url, init) => fetch(url, init));
+    // Every GitHub call from this writer carries the User-Agent
+    // (see GITHUB_USER_AGENT): wrap the injected/default fetch once
+    // here so no call site can forget it.
+    const baseFetch = fetchFn ?? ((url, init) => fetch(url, init));
+    this.fetchFn = (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+      return baseFetch(url, { ...init, headers });
+    };
     this.now = now ?? (() => Date.now());
     this.cache = options.cache ?? new MemoryEtagCache();
     this.sleepFn = options.sleepFn ?? null;
@@ -1387,10 +1406,14 @@ export class AppRotationGitHubWriter
 
   /** A GET through the rotation, under the same failover rule as
    * the writes. Returns the response on the first installation that
-   * answers non-failover (200, 404, or a real failure, which
-   * surfaces); throws when every installation refuses failover-style. */
+   * answers non-failover (200, or a real failure, which surfaces);
+   * a 404 fails over to the next installation (#32398: visibility is
+   * per-installation) and only the last installation's 404 is
+   * returned when every installation answers 404; throws when every
+   * installation refuses failover-style. */
   private async getThroughRotation(url: string): Promise<Response> {
     let lastStatus = 0;
+    let lastNotFound: Response | null = null;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
       if (typeof token !== "string") {
@@ -1405,7 +1428,12 @@ export class AppRotationGitHubWriter
           "x-github-api-version": "2022-11-28",
         },
       });
-      if (res.status === 200 || res.status === 404) return res;
+      if (res.status === 200) return res;
+      if (res.status === 404) {
+        lastNotFound = res;
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
+      }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
       if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
@@ -1417,6 +1445,7 @@ export class AppRotationGitHubWriter
         `GitHub read failed (HTTP ${res.status}) and is not a rotation failover case`,
       );
     }
+    if (lastNotFound) return lastNotFound;
     throw new FailClosed(
       502,
       "github_read_failed",
@@ -1989,6 +2018,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     let sawRateLimit = false;
     let shortestRetryMs: number | null = null;
+    // #32398: a 404 from one installation is recorded, not returned —
+    // repository visibility is per-installation, so the rotation
+    // continues; only an all-installations 404 is the final answer.
+    let notFound: { status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta } | null = null;
 
     for (const installationId of this.orderedInstallations()) {
       const token = await this.installationToken(installationId);
@@ -2049,7 +2082,7 @@ export class AppRotationGitHubWriter
         };
       }
       if (res.status === 404) {
-        return {
+        notFound = {
           status: 404,
           bodyText: "",
           linkHeader: null,
@@ -2061,12 +2094,15 @@ export class AppRotationGitHubWriter
             rateLimit: rl ?? this.lastRateLimit,
           },
         };
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
       // IC-3 / F23: MCP reads rotate ONLY on rate-limit refusals (429, or 403
-      // with rate-limit markers). Hard 401/403 (including "Resource not
-      // accessible by integration") and 422 fail closed without rotating.
+      // with rate-limit markers) and on repo-scoped 404s (#32398). Hard
+      // 401/403 (including "Resource not accessible by integration") and
+      // 422 fail closed without rotating.
       if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
         sawRateLimit = true;
         const retryMs = this.recordCooldown(installationId, res.headers);
@@ -2085,6 +2121,11 @@ export class AppRotationGitHubWriter
       );
     }
 
+    // #32398: every installation answered 404 (none rate-limited into
+    // silence) — that IS a definitive answer, so it beats the stale
+    // fallback; callers surface it (item reads as null, list reads
+    // as repo_not_visible), never as live data.
+    if (notFound && !sawRateLimit) return notFound;
     if (allowStaleFallback && cached) {
       return {
         status: 200,
@@ -2182,7 +2223,14 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/branches?per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: a list endpoint 404s only when NO configured
+      // installation can see the repo (an empty repo answers 200
+      // with []). That is an error, never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (branches list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {
@@ -2215,7 +2263,13 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/pulls?state=${state}&per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (pulls list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {
@@ -2318,7 +2372,13 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/issues?state=${state}&per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (issues list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {

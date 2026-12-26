@@ -53,6 +53,7 @@ pub mod feed_cursor;
 pub mod graphql_guard;
 pub mod journal;
 pub mod journal_batch;
+pub mod journal_archive;
 pub mod journal_gossip;
 pub mod journal_gossip_verify;
 pub mod journal_handover;

@@ -52,6 +52,23 @@ HistorySave := {}.{
         noted = set_note(restored, RocJson.string_field_or(text, key, note_of(restored)))
         if save_of(noted) == text { noted } else { restored }
     }
+
+    ## A save with a list of lines kept beside it under `key`, such as the
+    ## audio cues of the last frame, for the same reason as `with_note`.
+    with_list : Str, Str, List(Str) -> Str
+    with_list = |save, key, lines| RocJson.with_field(save, key, RocJson.from_strings(lines))
+
+    ## Put back the lines `with_list` kept, under the same rule as
+    ## `keep_note`: only a text that is exactly the save of the listed game
+    ## keeps them, and an older save keeps the replayed lines.
+    keep_list = |text, key, restored, lines_of, set_lines, save_of| {
+        kept = match RocJson.decode(text) {
+            Ok(doc) => RocJson.get_strings_or(doc, key, lines_of(restored))
+            Err(_) => lines_of(restored)
+        }
+        listed = set_lines(restored, kept)
+        if save_of(listed) == text { listed } else { restored }
+    }
 }
 
 encode : RocJson -> Str
