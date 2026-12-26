@@ -204,7 +204,7 @@ proptest! {
         let (_adm, acc_receipt) = issuer
             .accept(
                 &mut gate,
-                IngressPath::Direct,
+                IngressPath::Remote,
                 &env,
                 make_ctx(next_id, now, now, now + 500),
             )
