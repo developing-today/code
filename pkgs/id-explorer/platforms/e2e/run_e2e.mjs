@@ -803,7 +803,11 @@ export async function runE2eSuite({
     for (const fileName of testFiles) {
       if (signal?.aborted) break;
       const absFile = path.join(tierPath, fileName);
-      const childEnv = { ...process.env, E2E_REPO_ROOT: report.repoRoot };
+      const childEnv = {
+        ...process.env,
+        PYTHONDONTWRITEBYTECODE: "1",
+        E2E_REPO_ROOT: report.repoRoot,
+      };
       delete childEnv.NODE_TEST_CONTEXT;
       const res = await runNodeTestFile(absFile, {
         cwd: report.repoRoot,
