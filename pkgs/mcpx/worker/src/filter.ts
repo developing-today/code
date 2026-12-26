@@ -176,6 +176,16 @@ export function authorizeFilterSelector(url: URL, authz: CapabilityAuthz): Selec
     };
   }
 
+  const rawNsValues = url.searchParams.getAll("ns");
+  if (rawNsValues.length > 1) {
+    return {
+      ok: false,
+      status: 403,
+      error: "insufficient_scope",
+      reason: 'duplicate or conflicting "ns" query parameters are not permitted',
+    };
+  }
+
   const requested = resolveFilterSelector(url);
 
   // No `ns` param -> conservative discovery-only (never widens).

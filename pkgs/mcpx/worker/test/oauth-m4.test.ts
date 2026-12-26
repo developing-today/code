@@ -493,6 +493,61 @@ describe("F20: server-side capability enforcement", () => {
     if (!denied.ok) expect(denied.status).toBe(401);
   });
 
+  it("oracle(regression): rejects duplicate/conflicting ?ns= query params (including ?ns=foo&ns=*) with 403", async () => {
+    const { env } = makeTestEnv();
+    const { bridgeCalls } = stubFetch();
+    const { tokenRes } = await authorizeAndExchange(env, {
+      scope: "mcpx",
+      capabilities: "ns:foo,mcpx:bridge:*",
+    });
+    const { access_token } = (await tokenRes.json()) as { access_token: string };
+
+    for (const path of ["/mcp?ns=foo&ns=*", "/mcp?ns=*&ns=foo", "/mcp?ns=foo&ns=foo", "/mcp?ns=foo&ns=bar"]) {
+      const res = await worker.fetch(mcpPost(path, access_token), env);
+      expect(res.status, path).toBe(403);
+      expect(((await res.json()) as { error: string }).error).toBe("insufficient_scope");
+    }
+    expect(bridgeCalls).toHaveLength(0);
+  });
+
+  it("oracle(RFC 6750): accepts case-insensitive Bearer authorization scheme in authenticateAccessToken", async () => {
+    const { env } = makeTestEnv();
+    const { bridgeCalls } = stubFetch();
+    const { tokenRes } = await authorizeAndExchange(env, {
+      scope: "mcpx",
+      capabilities: "ns:codedb",
+    });
+    const { access_token } = (await tokenRes.json()) as { access_token: string };
+
+    for (const scheme of ["bearer", "BEARER", "BeArEr"]) {
+      const req = new Request("https://mcpx.security.cab/mcp?ns=codedb", {
+        method: "POST",
+        headers: {
+          authorization: `${scheme} ${access_token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      const res = await worker.fetch(req, env);
+      expect(res.status, scheme).toBe(200);
+    }
+    expect(bridgeCalls).toHaveLength(3);
+
+    const malformed = await authenticateAccessToken(
+      new Request(RESOURCE, { headers: { authorization: "Basic abc123" } }),
+      env,
+    );
+    expect(malformed.ok).toBe(false);
+    if (!malformed.ok) expect(malformed.status).toBe(401);
+
+    const blankBearer = await authenticateAccessToken(
+      new Request(RESOURCE, { headers: { authorization: "bearer    " } }),
+      env,
+    );
+    expect(blankBearer.ok).toBe(false);
+    if (!blankBearer.ok) expect(blankBearer.status).toBe(401);
+  });
+
   it("oracle(fail-closed): rejects expired tokens and revoked agents with 401", async () => {
     const { env, kv } = makeTestEnv();
     stubFetch();
