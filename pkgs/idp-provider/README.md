@@ -290,3 +290,10 @@ harness behind step 3's proof record on #13409.
   `workflow_dispatch` (`#25156`).
 - Both workflows are main-tier scheduled/dispatch only with no `push` or
   `pull_request` triggers per `.github/ci-policy.md`.
+- **Weekly Cargo fresh-resolution audit**:
+  `.github/workflows/cargo-fresh-resolution.yml` (`cargo fresh-resolution drift`)
+  verifies `pkgs/idp-provider/Cargo.toml` against its committed lockfile and
+  fresh SemVer resolution every Monday at `05:23 UTC` (`cron: "23 5 * * 1"`)
+  and via `workflow_dispatch` (`#24809`).
+- See `doc/fleet-schedule-registry.md` (Surface 4) for the fleet-wide
+  scheduled workflow inventory.
