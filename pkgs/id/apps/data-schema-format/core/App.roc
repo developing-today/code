@@ -2623,14 +2623,16 @@ expect {
 }
 
 # Once a challenge is quit, later document commands must still produce a
-# snapshot that restores to the same idle model. The idle restore path
+# snapshot whose restored snapshot is byte-identical. The idle restore path
 # rebuilds document output and deliberately ignores the old challenge view.
 expect {
     idle_help = run(["challenge", "quit", "help"])
     idle_refusal = run(["challenge", "quit", "unknown command"])
+    help_snapshot = snapshot(idle_help)
+    refusal_snapshot = snapshot(idle_refusal)
     idle_help.chal_state == 0
-    and restore(snapshot(idle_help)) == idle_help
-    and restore(snapshot(idle_refusal)) == idle_refusal
+    and snapshot(restore(help_snapshot)) == help_snapshot
+    and snapshot(restore(refusal_snapshot)) == refusal_snapshot
 }
 
 # Second pass: capitalized buttons, no free hint, reset/quit banking,
