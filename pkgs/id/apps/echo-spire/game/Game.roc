@@ -2377,3 +2377,267 @@ expect {
         restore("ES3|5|1|5|0|0|0|hint") == init(0) and
         legacy_es2.hints_used == 1 and legacy_es2.debt == 5
 }
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), seed: rematched.seed } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), room_id: rematched.room_id } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), px: rematched.px } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), py: rematched.py } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), facing_dx: rematched.facing_dx } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), facing_dy: rematched.facing_dy } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), dashes: rematched.dashes } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), collected: rematched.collected } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), attempt_tick: rematched.attempt_tick } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), current_frames: rematched.current_frames } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), room_timelines: rematched.room_timelines } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), best_ticks: rematched.best_ticks } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), cleared_rooms: rematched.cleared_rooms } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), attempts: rematched.attempts } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), deaths: rematched.deaths } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), run: rematched.run } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), aborts: rematched.aborts } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), hints_used: rematched.hints_used } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), debt: rematched.debt } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), restarts: rematched.restarts } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), phase: rematched.phase } == rematched
+}
+
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    { ..restore(snapshot(rematched)), notice: rematched.notice } == rematched
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), seed: wiped.seed } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), room_id: wiped.room_id } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), px: wiped.px } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), py: wiped.py } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), facing_dx: wiped.facing_dx } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), facing_dy: wiped.facing_dy } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), dashes: wiped.dashes } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), collected: wiped.collected } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), attempt_tick: wiped.attempt_tick } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), current_frames: wiped.current_frames } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), room_timelines: wiped.room_timelines } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), best_ticks: wiped.best_ticks } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), cleared_rooms: wiped.cleared_rooms } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), attempts: wiped.attempts } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), deaths: wiped.deaths } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), run: wiped.run } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), aborts: wiped.aborts } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), hints_used: wiped.hints_used } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), debt: wiped.debt } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), restarts: wiped.restarts } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), phase: wiped.phase } == wiped
+}
+
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    { ..restore(snapshot(wiped)), notice: wiped.notice } == wiped
+}
