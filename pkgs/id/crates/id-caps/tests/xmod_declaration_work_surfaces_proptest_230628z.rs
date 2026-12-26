@@ -81,7 +81,11 @@ proptest! {
     #[test]
     fn work_surfaces_board_and_item_creation_invariants(
         board_name in "[a-z][a-z0-9-]{1,12}",
-        title in "[a-zA-Z0-9 _-]{1,40}",
+        // First char alphanumeric: `create_item` validates the title
+        // (trimmed non-empty, work_surfaces.rs `check_text`) before the
+        // unknown-blocker check, so a whitespace-only generated title
+        // would mask the UnknownItem case and can never be created.
+        title in "[a-zA-Z0-9][a-zA-Z0-9 _-]{0,39}",
         priority in arb_priority(),
         agent_key in any::<[u8; 32]>(),
         now in 1_000u64..=10_000_000u64,
