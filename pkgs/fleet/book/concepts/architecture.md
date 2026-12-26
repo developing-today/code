@@ -21,9 +21,9 @@ Source: https://github.com/developing-today/code/blob/main/pkgs/fleet/Cargo.toml
 | `fleet-secrets`       | The secret resolver library: the broker-first, Bitwarden-fallback chain, by name only. Every domain that needs a secret resolves it through this crate; no domain shells out to `bws` or reads a token file on its own.                                                                                                                                                                                                                                                                                                             |
 | `fleet-proxy-proto`   | The session-broker wire protocol: 8-byte big-endian length-prefixed JSON frames, the hello/capability handshake, and the protocol version window (current and previous major, plus legacy proto 0).                                                                                                                                                                                                                                                                                                                                 |
 | `fleet-proxy`         | The session proxy: the broker (`serve`), the client (`connect`, `init`, `ssh`, `get`/`put`/`copy`), raw splice, tunnels, and shims. The client half is in every variant; only the broker half is feature-gated.                                                                                                                                                                                                                                                                                                                     |
-| `fleet-queue`         | The queue domain end to end: the client (45 verbs), the queue broker, the secrets broker, the Turso queue store, packet validation, the GitHub fallback queue, placement, the creation outbox, and merge-intent stacks. Its features split the surfaces: `client`, `queue-broker`, `secrets-broker`.                                                                                                                                                                                                                                |
+| `fleet-queue`         | The queue domain end to end: the client (45 verbs), the queue broker, the secrets broker, the queue store (`TursoBackend` speaking Hrana/libSQL to Cloudflare D1 `fleet-queue` via `d1-gateway`), packet validation, the GitHub fallback queue, placement, the creation outbox, and merge-intent stacks. Its features split the surfaces: `client`, `queue-broker`, `secrets-broker`.                                                                                                                                      |
 | `fleet-dispatch`      | The `dispatch` domain: a single-file thin client over the pm-dispatch HTTP service.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `fleet-dispatch-test` | The `dispatch-test` domain: scan/submit/status over GitHub and its Turso jobs store.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `fleet-dispatch-test` | The `dispatch-test` domain: scan/submit/status over GitHub and its Cloudflare D1 jobs store (`fleet-dispatch-jobs` via `d1-gateway` over Hrana/libSQL, #14840).                                                                                                                                                                                                                                                                                                                                                                   |
 | `fleet-laptop-agent`  | The `laptop-agent` client: verbs, transport legs, and the connection ladder for the laptop-agent daemon.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `fleet-search`        | The `search` domain: the Atlas client surface, and — behind its `serve` feature — the Atlas search service itself, consuming the `atlas-core`/`atlas-embed`/`atlas-proto` crates from `pkgs/atlas-search` by relative path.                                                                                                                                                                                                                                                                                                         |
 | `fleet-bridge`        | The `bridge` domain: the mailbox client for the message bridge (send/agents/log for central; hello/inbox/post/ack/health for agents).                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -84,20 +84,27 @@ to return or panic takes the whole process down and the external supervisor
 [Proxy, sessions and recovery](proxy.md) for the proxy's own serve
 behaviour.
 
-## The Turso store
+## The queue and dispatch-jobs stores (Cloudflare D1 via `d1-gateway`)
 
-The queue's only backend is a dedicated Turso (libSQL) database named
-`fleet-queue`. The queue broker is the only process that talks to it; clients
-never touch the database. Because libSQL is single-writer, a claim is one
-conditional UPDATE whose WHERE clause re-checks claimability against the
-picked row — the equivalent of `FOR UPDATE SKIP LOCKED`; a competing claim
-that loses matches no row and is answered as "no claim". The schema (tasks,
-leases, lanes, workers, checkpoints, the lane ledger, events, the creation
-outbox, merge intents) is detailed in
-[The queue: tasks, lanes and leases](queue.md#the-turso-store).
+The queue's primary store is Cloudflare D1 database `fleet-queue`
+(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by `queue-broker` over the
+Hrana/libSQL HTTP pipeline protocol (`TursoBackend`) through `d1-gateway`.
+Its default URL is `DEFAULT_TURSO_URL` = `https://d1-gateway.developing-today.workers.dev/db/fleet-queue`
+with legacy secret name `turso.fleet-queue-rw-token`; the former live Turso
+`fleet-queue` database was deleted on 2026-12-24. Native clients never touch
+the database directly — they talk to `queue-broker`, or to the peer
+`fleet-hosted` Worker door bound to the same D1 database via `QUEUE_D1`.
+Because D1/SQLite is single-writer, a claim is one conditional UPDATE whose
+WHERE clause re-checks claimability against the picked row — the equivalent of
+`FOR UPDATE SKIP LOCKED`; a competing claim that loses matches no row and is
+answered as "no claim". The schema — tasks, leases, lanes, workers,
+checkpoints, the lane ledger, events, the creation outbox, and merge intents —
+is detailed in [The queue: tasks, lanes and leases](queue.md).
 
-`dispatch-test` keeps a second, separate Turso database for its job rows;
-see [Dispatch and dispatch-test](dispatch.md).
+`dispatch-test` keeps a second, separate Cloudflare D1 database,
+`fleet-dispatch-jobs` (`0beba01a-cb88-45eb-b0f6-7d69e961d04f`), also reached
+via `d1-gateway` over Hrana/libSQL (`#14840`); see
+[Dispatch and dispatch-test](dispatch.md).
 
 ## The session proxy
 
@@ -124,7 +131,7 @@ pools, the Cloudflare leg versus the tailnet fallback, recovery — are in
    as the `X-Agent-Token` header.
 3. The broker authenticates from headers alone (a wrong or missing token is
    401, an oversized body 413, before any body byte is read), then runs the
-   claim against the Turso store: expire lapsed leases, pick the
+   claim against the D1 `fleet-queue` store (via `d1-gateway`): expire lapsed leases, pick the
    highest-priority due row, stamp worker/lane/session/model, set the lease,
    write the `claimed` event — in one conditional update.
 4. The client checks the claimed task's issue against the GitHub fallback

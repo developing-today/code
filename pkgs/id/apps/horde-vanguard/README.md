@@ -152,3 +152,14 @@ From the repository root inside the `pkgs/id` Nix development shell (with `roc` 
 roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 49 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:2347-2348` returns `wants = |_m| "{}"` unconditionally (graph records are emitted only passively in `records()` JSON as `graph_records`). See the companion `EXPOSITION.md` / `PROPOSED_ISSUES.md` for manifest-vs-`wants` reconciliation tracking.

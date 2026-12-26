@@ -69,3 +69,15 @@ help/challenge/shift views for default-controls, text-box, and Quake
 terminal surfaces; keyboard/text commands are unchanged. Challenge state
 is in the snapshot as additive `chal_*` fields (legacy snapshots restore
 with it idle).
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/lounge-web.wasm"`).
+  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "impure"`, `permissions = ["players", "time.tick:5000", "chat.say", "time.now"]`.
+  - `wants` (`core/App.roc:849-862`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching `app.toml` with zero runtime ABI drift.
