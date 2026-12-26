@@ -128,7 +128,7 @@ proptest! {
 
         let (got_ev, got_bytes) = graph.get(&p_id, false).unwrap();
         prop_assert_eq!(got_ev.trust, Trust::Pinned);
-        prop_assert_eq!(got_bytes, p_bytes);
+        prop_assert_eq!(&got_bytes, &p_bytes);
 
         let (u_bytes, u_id) = build_envelope(kind, None, &payload, None, false);
         let ev_unsigned = graph.put(&u_bytes, Some(&u_id)).unwrap();
