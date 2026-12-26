@@ -805,6 +805,10 @@ export async function callFleetTool(
     throw new FailClosed(400, "invalid_args", "source and cursor are only supported by mirrored repository reads");
   }
 
+  if (Object.hasOwn(argsRaw, "cursor") && !toolName.endsWith(".list")) {
+    throw new FailClosed(400, "invalid_args", "cursor applies only to mirrored list results");
+  }
+
   const repoRaw = typeof argsRaw["repo"] === "string" ? argsRaw["repo"].trim() : undefined;
   if (tool.requiresRepo) {
     if (!repoRaw) {
@@ -1134,7 +1138,7 @@ async function executeTool(
         };
       }, async () => {
         const mirror = await rehost.getPull(repo!, number);
-        if (!mirror.available || !mirror.pull) return null;
+        if (!mirror.available || !mirror.pull || mirror.pull.number !== number) return null;
         return {
           ok: true,
           tool: tool.name,
