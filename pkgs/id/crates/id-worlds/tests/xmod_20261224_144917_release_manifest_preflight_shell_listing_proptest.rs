@@ -166,9 +166,7 @@ proptest! {
         let publisher = SigningKey::from_bytes(&key_seed);
         let bundle = publish_listing(&listing, bundle_version, &publisher)
             .map_err(|err| TestCaseError::fail(format!("publish_listing failed: {err}")))?;
-        let encoded = bundle
-            .encode()
-            .map_err(|err| TestCaseError::fail(format!("bundle encode failed: {err}")))?;
+        let encoded = bundle.to_bytes();
         let signed = read_listing(&encoded)
             .map_err(|err| TestCaseError::fail(format!("read_listing failed: {err}")))?;
         prop_assert_eq!(&signed.listing, &listing);

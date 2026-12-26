@@ -159,14 +159,12 @@ proptest! {
 
         let deny_replay = SpillDeny::ReplayPending {
             replayed_position: pos,
-            target_position: pos.saturating_add(lag),
+            required_position: pos.saturating_add(lag),
         };
         prop_assert!(deny_replay.is_replay_pending());
         prop_assert_eq!(deny_replay.replay_lag(), Some(lag));
 
-        let decision = SpillDecision::Deny {
-            reasons: vec![deny_replay],
-        };
+        let decision = SpillDecision::Deny(vec![deny_replay]);
         prop_assert!(decision.is_deny());
         prop_assert!(!decision.is_allow());
         prop_assert!(decision.has_replay_pending());
