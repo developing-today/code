@@ -31,13 +31,7 @@ import type { Json, JsonObject } from "./queue-validate.ts";
 import { NO_DEP_PROBE } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 
-export const FLEET_SCOPES = [
-  "fleet:read",
-  "fleet:queue",
-  "fleet:test",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-] as const;
+export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
@@ -62,7 +56,8 @@ export interface FleetToolDef {
 export const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.enrollment.status",
-    description: "Report agent identity, granted scopes/repos, GitHub rate-limit budget, #32234 replica freshness, and read-only mirror mode.",
+    description:
+      "Report agent identity, granted scopes/repos, GitHub rate-limit budget, #32234 replica freshness, and read-only mirror mode.",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -513,7 +508,7 @@ export function resolveEffectiveCaller(
   let defaultSeat = ctx.serviceLabel ?? ctx.lane ?? ctx.kind;
 
   if (ctx.kind === "service") {
-    const policy = ctx.serviceLabel ? config.mcpServicePolicies.get(ctx.serviceLabel) ?? null : null;
+    const policy = ctx.serviceLabel ? (config.mcpServicePolicies.get(ctx.serviceLabel) ?? null) : null;
     if (policy) {
       base = policy;
     } else if (bodyCaller !== undefined) {
@@ -768,11 +763,7 @@ export async function callFleetTool(
   let idempotencyKey: string | undefined;
   if (rawIdemKey !== undefined) {
     if (typeof rawIdemKey !== "string" || rawIdemKey.trim() === "" || rawIdemKey.trim().length > 128) {
-      throw new FailClosed(
-        400,
-        "missing_idempotency_key",
-        "idempotency_key must be a non-empty string (<= 128 chars)",
-      );
+      throw new FailClosed(400, "missing_idempotency_key", "idempotency_key must be a non-empty string (<= 128 chars)");
     }
     idempotencyKey = rawIdemKey.trim();
   }
@@ -809,11 +800,7 @@ export async function callFleetTool(
       );
     }
     if (claim.kind === "in_progress") {
-      throw new FailClosed(
-        409,
-        "idempotency_in_progress",
-        `idempotency_key ${idempotencyKey} is currently executing`,
-      );
+      throw new FailClosed(409, "idempotency_in_progress", `idempotency_key ${idempotencyKey} is currently executing`);
     }
     if (claim.kind === "replay") {
       const cachedBody = claim.record.resultJson ? (JSON.parse(claim.record.resultJson) as McpToolEnvelope) : null;

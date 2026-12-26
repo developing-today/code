@@ -10,20 +10,39 @@ from pathlib import Path
 
 GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MAX_SLUG_LEN = 32
-RESERVED_PROTO_SLUGS = frozenset({
-    "__proto__",
-    "constructor",
-    "prototype",
-    "tostring",
-    "valueof",
-    "hasownproperty",
-})
-HOST_NOISE_TAGS = frozenset({
-    "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
-    "terminal-text", "semantic-ui", "canvas-screen",
-    "roc-stdio", "roc-web-wasm", "roc-world",
-    "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
-})
+RESERVED_PROTO_SLUGS = frozenset(
+    {
+        "__proto__",
+        "constructor",
+        "prototype",
+        "tostring",
+        "valueof",
+        "hasownproperty",
+    }
+)
+HOST_NOISE_TAGS = frozenset(
+    {
+        "cli",
+        "wasm",
+        "world",
+        "html",
+        "gopher",
+        "gemini",
+        "telnet",
+        "ssh",
+        "terminal-text",
+        "semantic-ui",
+        "canvas-screen",
+        "roc-stdio",
+        "roc-web-wasm",
+        "roc-world",
+        "roc-html",
+        "roc-gopher",
+        "roc-gemini",
+        "roc-telnet",
+        "roc-ssh",
+    }
+)
 METADATA_FIELDS = (
     "category",
     "primaryGenre",
@@ -94,7 +113,12 @@ def validate_catalog_metadata(
         raise ValueError(
             f"primaryGenre {primary!r} != genres[0] {genres[0]!r} for {app_id}"
         )
-    for field, max_items in (("topics", 8), ("hosts", 16), ("tags", 32), ("mechanics", 16)):
+    for field, max_items in (
+        ("topics", 8),
+        ("hosts", 16),
+        ("tags", 32),
+        ("mechanics", 16),
+    ):
         if field in meta and meta[field] is not None:
             values = meta[field]
             if not isinstance(values, list):
@@ -108,12 +132,16 @@ def validate_catalog_metadata(
                 if slug in seen_vals:
                     raise ValueError(f"duplicate {field} slug {slug!r} for {app_id}")
                 if field in ("tags", "mechanics") and slug in HOST_NOISE_TAGS:
-                    raise ValueError(f"host noise slug {slug!r} not allowed in {field} for {app_id}")
+                    raise ValueError(
+                        f"host noise slug {slug!r} not allowed in {field} for {app_id}"
+                    )
                 seen_vals.add(slug)
     if meta.get("category") in ("utility", "tool"):
         topics = meta.get("topics")
         if not isinstance(topics, list) or not topics:
-            raise ValueError(f"utility/tool entry must declare at least one topic for {app_id}")
+            raise ValueError(
+                f"utility/tool entry must declare at least one topic for {app_id}"
+            )
     icon_file = icon_dir / f"{app_id}.svg"
     if icon_dir.is_dir() and not icon_file.is_file():
         raise ValueError(f"missing cabinet icon SVG for {app_id}: {icon_file}")

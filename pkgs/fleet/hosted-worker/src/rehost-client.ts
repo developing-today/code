@@ -271,7 +271,14 @@ export class HttpRehostClient implements RehostClient {
 
   async getStatus(repo: string): Promise<RehostStatusResult> {
     if (!validRepo(repo)) {
-      return { available: false, stale: true, read_only: true, offline_mode: true, status: null, error: "invalid_repo" };
+      return {
+        available: false,
+        stale: true,
+        read_only: true,
+        offline_mode: true,
+        status: null,
+        error: "invalid_repo",
+      };
     }
     const [owner, name] = repo.split("/");
     const result = await this.fetchJson(`/api/v1/${encodeURIComponent(owner!)}/${encodeURIComponent(name!)}/status`);
@@ -464,7 +471,10 @@ export class HttpRehostClient implements RehostClient {
     const source = body["source"] === "pulls_manifest" ? "pulls_manifest" : "unavailable";
     const generatedAt = strOrNull(body["generated_at"]);
     const stale =
-      source !== "pulls_manifest" || body["stale"] !== false || !generatedAt || !Number.isFinite(Date.parse(generatedAt));
+      source !== "pulls_manifest" ||
+      body["stale"] !== false ||
+      !generatedAt ||
+      !Number.isFinite(Date.parse(generatedAt));
     return {
       available: source === "pulls_manifest",
       stale,

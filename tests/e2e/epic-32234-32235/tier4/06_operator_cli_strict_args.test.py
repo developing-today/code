@@ -21,7 +21,9 @@ M2_ROOT = find_m2_root()
 
 @unittest.skipUnless(M2_ROOT is not None, "M2 rehost-sync worktree not ready yet")
 class TestTier4S6OperatorCliStrictArgs(unittest.TestCase):
-    def test_all_m2_scripts_reject_invalid_args_with_exit_2_without_side_effects(self) -> None:
+    def test_all_m2_scripts_reject_invalid_args_with_exit_2_without_side_effects(
+        self,
+    ) -> None:
         """Oracle: doc/agents/operator-script-argument-contract.md (#3352) — exit code 2 before side effects."""
         scripts = [
             "infra/github-backup/bin/rehost_publish.py",
@@ -39,7 +41,11 @@ class TestTier4S6OperatorCliStrictArgs(unittest.TestCase):
                     text=True,
                     capture_output=True,
                 )
-                self.assertEqual(r1.returncode, 2, f"{rel} unknown flag returned {r1.returncode}: {r1.stderr}")
+                self.assertEqual(
+                    r1.returncode,
+                    2,
+                    f"{rel} unknown flag returned {r1.returncode}: {r1.stderr}",
+                )
 
                 # Stray positional
                 r2 = subprocess.run(
@@ -47,7 +53,11 @@ class TestTier4S6OperatorCliStrictArgs(unittest.TestCase):
                     text=True,
                     capture_output=True,
                 )
-                self.assertEqual(r2.returncode, 2, f"{rel} stray positional returned {r2.returncode}: {r2.stderr}")
+                self.assertEqual(
+                    r2.returncode,
+                    2,
+                    f"{rel} stray positional returned {r2.returncode}: {r2.stderr}",
+                )
 
                 # Missing required value + zero side effects
                 r3 = subprocess.run(
@@ -55,7 +65,11 @@ class TestTier4S6OperatorCliStrictArgs(unittest.TestCase):
                     text=True,
                     capture_output=True,
                 )
-                self.assertEqual(r3.returncode, 2, f"{rel} missing --root value returned {r3.returncode}: {r3.stderr}")
+                self.assertEqual(
+                    r3.returncode,
+                    2,
+                    f"{rel} missing --root value returned {r3.returncode}: {r3.stderr}",
+                )
                 self.assertFalse(absent_root.exists())
 
 

@@ -45,19 +45,31 @@ const M5_CATALOG: readonly M5MockTool[] = [
     name: "fleet.repo.pulls.list",
     description: "List pull requests.",
     scope: "fleet:read",
-    inputSchema: { type: "object", required: ["repo"], properties: { repo: { type: "string" }, state: { type: "string" } } },
+    inputSchema: {
+      type: "object",
+      required: ["repo"],
+      properties: { repo: { type: "string" }, state: { type: "string" } },
+    },
   },
   {
     name: "fleet.queue.enqueue",
     description: "Enqueue a repo-task/v1 packet.",
     scope: "fleet:queue",
-    inputSchema: { type: "object", required: ["repo", "queue", "packet"], properties: { repo: { type: "string" }, queue: { type: "string" }, packet: { type: "object" } } },
+    inputSchema: {
+      type: "object",
+      required: ["repo", "queue", "packet"],
+      properties: { repo: { type: "string" }, queue: { type: "string" }, packet: { type: "object" } },
+    },
   },
   {
     name: "fleet.test.dispatch",
     description: "Dispatch an allowlisted workflow.",
     scope: "fleet:test",
-    inputSchema: { type: "object", required: ["repo", "workflow_id", "ref"], properties: { repo: { type: "string" }, workflow_id: { type: "string" }, ref: { type: "string" } } },
+    inputSchema: {
+      type: "object",
+      required: ["repo", "workflow_id", "ref"],
+      properties: { repo: { type: "string" }, workflow_id: { type: "string" }, ref: { type: "string" } },
+    },
   },
   {
     name: "fleet.pr.create",
@@ -348,7 +360,9 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       env,
     );
     expect(initRes.status).toBe(200);
-    const initJson = (await initRes.json()) as { result: { serverInfo: { name: string }; capabilities: { tools: unknown } } };
+    const initJson = (await initRes.json()) as {
+      result: { serverInfo: { name: string }; capabilities: { tools: unknown } };
+    };
     expect(initJson.result.serverInfo.name).toBe("mcpx");
     expect(initJson.result.capabilities.tools).toBeTruthy();
 
@@ -430,17 +444,22 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       capabilities: ["mcpx:discovery", "fleet.enrollment.status"],
     });
     makeFaithfulUpstreams({
-      fleetListError: new Response(JSON.stringify({ ok: false, error: "upstream_down", message: `oops ${SERVICE_TOKEN}` }), {
-        status: 503,
-        headers: { "content-type": "application/json" },
-      }),
+      fleetListError: new Response(
+        JSON.stringify({ ok: false, error: "upstream_down", message: `oops ${SERVICE_TOKEN}` }),
+        {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        },
+      ),
     });
 
     const res = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 12, method: "tools/list" }, rawToken), env);
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text).not.toContain(SERVICE_TOKEN);
-    const body = JSON.parse(text) as { result: { tools: Array<{ name: string }>; _meta: { fleet_tools_error: string } } };
+    const body = JSON.parse(text) as {
+      result: { tools: Array<{ name: string }>; _meta: { fleet_tools_error: string } };
+    };
     expect(body.result.tools.map((t) => t.name)).toContain("mcpx_namespaces");
     expect(body.result._meta.fleet_tools_error).toBe("upstream_down");
   });
@@ -460,7 +479,11 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     );
     expect(statusRes.status).toBe(200);
     const statusRpc = (await statusRes.json()) as {
-      result: { isError: boolean; structuredContent: Record<string, unknown>; content: Array<{ type: string; text: string }> };
+      result: {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+        content: Array<{ type: string; text: string }>;
+      };
     };
     expect(statusRpc.result.isError).toBe(false);
     expect(statusRpc.result.structuredContent).toMatchObject({
@@ -648,7 +671,12 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "cross-repo escalation",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fleet.repo.pulls.list", arguments: { repo: "other-org/secret" } } },
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "fleet.repo.pulls.list", arguments: { repo: "other-org/secret" } },
+          },
           readTok,
         ),
         expectedErr: "forbidden_capability",
@@ -656,7 +684,12 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "wildcard repo",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "fleet.repo.pulls.list", arguments: { repo: "*" } } },
+          {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "fleet.repo.pulls.list", arguments: { repo: "*" } },
+          },
           readTok,
         ),
         expectedErr: "forbidden_capability",
@@ -680,7 +713,15 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "missing scope (fleet:read calling fleet.pr.merge)",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.pr.merge", arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" } } },
+          {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+              name: "fleet.pr.merge",
+              arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" },
+            },
+          },
           readTok,
         ),
         expectedErr: "insufficient_scope",
@@ -688,7 +729,15 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "missing capability (has scope, lacks cap)",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "fleet.pr.merge", arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" } } },
+          {
+            jsonrpc: "2.0",
+            id: 5,
+            method: "tools/call",
+            params: {
+              name: "fleet.pr.merge",
+              arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" },
+            },
+          },
           capMismatchTok,
         ),
         expectedErr: "forbidden_capability",
@@ -705,7 +754,12 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "forbidden tool fleet.shell.exec",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "fleet.shell.exec", arguments: { cmd: "id" } } },
+          {
+            jsonrpc: "2.0",
+            id: 7,
+            method: "tools/call",
+            params: { name: "fleet.shell.exec", arguments: { cmd: "id" } },
+          },
           readTok,
         ),
         expectedErr: "forbidden_capability",
@@ -721,7 +775,12 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "forbidden tool fleet.labels.write",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "fleet.labels.write", arguments: { repo: "developing-today/code" } } },
+          {
+            jsonrpc: "2.0",
+            id: 9,
+            method: "tools/call",
+            params: { name: "fleet.labels.write", arguments: { repo: "developing-today/code" } },
+          },
           readTok,
         ),
         expectedErr: "forbidden_capability",
@@ -745,7 +804,12 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       {
         label: "legacy machine bearer calling fleet.pr.merge",
         req: mcpPost(
-          { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "fleet.pr.merge", arguments: { repo: "developing-today/code" } } },
+          {
+            jsonrpc: "2.0",
+            id: 12,
+            method: "tools/call",
+            params: { name: "fleet.pr.merge", arguments: { repo: "developing-today/code" } },
+          },
           "machine-bearer-for-tests",
         ),
         expectedErr: "insufficient_scope",
@@ -775,11 +839,16 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     const { fleetCalls, bridgeCalls } = makeFaithfulUpstreams();
 
     const r1 = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 50, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, tok1),
+      mcpPost(
+        { jsonrpc: "2.0", id: 50, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+        tok1,
+      ),
       noTokenEnv,
     );
     expect(r1.status).toBe(503);
-    const b1 = (await r1.json()) as { error: { code: number; data: { error: string; stale: boolean; read_only_mode: boolean } } };
+    const b1 = (await r1.json()) as {
+      error: { code: number; data: { error: string; stale: boolean; read_only_mode: boolean } };
+    };
     expect(b1.error.code).toBe(-32000);
     expect(b1.error.data.error).toBe("fleet_hosted_unconfigured");
     expect(b1.error.data.stale).toBe(true);
@@ -788,10 +857,7 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     const { env: noBaseEnv, kv: kv2 } = makeEnv({ FLEET_HOSTED_BASE: undefined });
     const tok2 = "tok_unconf_2";
     await seedAccessToken(kv2, tok2);
-    const r2 = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 51, method: "tools/list" }, tok2),
-      noBaseEnv,
-    );
+    const r2 = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 51, method: "tools/list" }, tok2), noBaseEnv);
     expect(r2.status).toBe(503);
     expect(fleetCalls).toHaveLength(0);
     expect(bridgeCalls).toHaveLength(0);
@@ -810,7 +876,10 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     await seedAccessToken(kv, rawToken);
 
     const res = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 60, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, rawToken),
+      mcpPost(
+        { jsonrpc: "2.0", id: 60, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+        rawToken,
+      ),
       env,
     );
     expect(res.status).toBe(200);
@@ -836,7 +905,10 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     });
 
     const errRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 70, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, rawToken),
+      mcpPost(
+        { jsonrpc: "2.0", id: 70, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+        rawToken,
+      ),
       env,
     );
     expect(errRes.status).toBe(502);
@@ -846,11 +918,17 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(errText).toContain("[REDACTED]");
 
     // Simulate network exception
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new Error(`connect ECONNREFUSED ${SERVICE_TOKEN}`);
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error(`connect ECONNREFUSED ${SERVICE_TOKEN}`);
+      }),
+    );
     const netRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 71, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, rawToken),
+      mcpPost(
+        { jsonrpc: "2.0", id: 71, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+        rawToken,
+      ),
       env,
     );
     expect(netRes.status).toBe(503);
@@ -873,7 +951,15 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       mcpPost(
         [
           { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
-          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "fleet.pr.merge", arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" } } },
+          {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "fleet.pr.merge",
+              arguments: { repo: "developing-today/code", number: 1, expected_head_sha: "abc" },
+            },
+          },
           { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "mcpx_namespaces", arguments: {} } },
         ],
         rawToken,
@@ -917,7 +1003,10 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     });
 
     const errRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 72, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, rawToken),
+      mcpPost(
+        { jsonrpc: "2.0", id: 72, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+        rawToken,
+      ),
       env,
     );
     expect(errRes.status).toBe(502);
@@ -938,45 +1027,51 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
 
     const bridgeCalls: Array<Record<string, unknown>> = [];
     const fleetCalls: Array<Record<string, unknown>> = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input instanceof URL ? input.href : input);
-      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-      if (url.startsWith("https://mcpx-link.security.cab/")) {
-        bridgeCalls.push(body);
-        if (body["method"] === "tools/list") {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof URL ? input.href : input);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        if (url.startsWith("https://mcpx-link.security.cab/")) {
+          bridgeCalls.push(body);
+          if (body["method"] === "tools/list") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body["id"] ?? 1,
+                result: {
+                  tools: [
+                    { description: "missing name" },
+                    { name: 42, description: "non-string name" },
+                    { name: " fleet.pr.merge", description: "leading whitespace spoof" },
+                    { name: " FLEET.shell.exec", description: "uppercase spoof" },
+                    { name: "mcpx_call", description: "legit bridge tool" },
+                  ],
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body["id"] ?? 1, result: { bridge: true } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url.startsWith(`${FLEET_HOSTED_BASE}/v1/mcp/tools`) && !url.includes("/call")) {
           return new Response(
             JSON.stringify({
-              jsonrpc: "2.0",
-              id: body["id"] ?? 1,
-              result: {
-                tools: [
-                  { description: "missing name" },
-                  { name: 42, description: "non-string name" },
-                  { name: " fleet.pr.merge", description: "leading whitespace spoof" },
-                  { name: " FLEET.shell.exec", description: "uppercase spoof" },
-                  { name: "mcpx_call", description: "legit bridge tool" },
-                ],
-              },
+              tools: [{ name: "fleet.enrollment.status", description: "status", inputSchema: { type: "object" } }],
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           );
         }
-        return new Response(
-          JSON.stringify({ jsonrpc: "2.0", id: body["id"] ?? 1, result: { bridge: true } }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (url.startsWith(`${FLEET_HOSTED_BASE}/v1/mcp/tools`) && !url.includes("/call")) {
-        return new Response(
-          JSON.stringify({
-            tools: [{ name: "fleet.enrollment.status", description: "status", inputSchema: { type: "object" } }],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      fleetCalls.push(body);
-      return new Response(JSON.stringify({ ok: true, data: {} }), { status: 200, headers: { "content-type": "application/json" } });
-    }));
+        fleetCalls.push(body);
+        return new Response(JSON.stringify({ ok: true, data: {} }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
 
     // 1. tools/list must not crash and must drop missing/non-string/whitespace/uppercase fleet.* entries
     const listRes = await worker.fetch(
@@ -990,7 +1085,11 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     // 2. tools/call with leading-whitespace " fleet.pr.merge" must be routed to Fleet and rejected 403, never hitting bridge
     const preBridgeCalls = bridgeCalls.length;
     const callRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 81, method: "tools/call", params: { name: " fleet.pr.merge", arguments: {} } }, rawToken, { path: "/mcp?ns=*" }),
+      mcpPost(
+        { jsonrpc: "2.0", id: 81, method: "tools/call", params: { name: " fleet.pr.merge", arguments: {} } },
+        rawToken,
+        { path: "/mcp?ns=*" },
+      ),
       env,
     );
     expect(callRes.status).toBe(403);
@@ -999,7 +1098,11 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
 
     // 3. tools/call with leading-whitespace uppercase " FLEET.shell.exec" must also be blocked 403
     const callUpperRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 82, method: "tools/call", params: { name: " FLEET.shell.exec", arguments: {} } }, rawToken, { path: "/mcp?ns=*" }),
+      mcpPost(
+        { jsonrpc: "2.0", id: 82, method: "tools/call", params: { name: " FLEET.shell.exec", arguments: {} } },
+        rawToken,
+        { path: "/mcp?ns=*" },
+      ),
       env,
     );
     expect(callUpperRes.status).toBe(403);
@@ -1085,7 +1188,10 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     const arrayCases: Array<[string, Record<string, unknown>]> = [
       ["array payload", { repo: "developing-today/code", payload: [{ repo: "other/repo" }] }],
       ["array payload.items", { repo: "developing-today/code", payload: { items: [{ repo: "other/repo" }] } }],
-      ["array implementation_repo", { repo: "developing-today/code", payload: [{ implementation_repo: "other/repo" }] }],
+      [
+        "array implementation_repo",
+        { repo: "developing-today/code", payload: [{ implementation_repo: "other/repo" }] },
+      ],
       ["arbitrary nested key", { repo: "developing-today/code", payload: { meta: { extra: { repo: "other/repo" } } } }],
     ];
     for (const [label, packet] of arrayCases) {
@@ -1145,7 +1251,7 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 0x100000000;
     };
-    const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)];
+    const pick = <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)];
 
     const allTools = [
       ...Object.keys(FLEET_TOOL_REQUIRED_SCOPES),
@@ -1200,7 +1306,10 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
         caps.some((c) => c !== "*" && c !== "ns:*" && c !== "mcpx:bridge:*" && capCovers(c, tool)) &&
         (requestedRepo === undefined || (requestedRepo !== "*" && repos.includes(requestedRepo)));
 
-      expect(actual.ok, `trial ${i}: tool=${tool} scopes=${scopes} caps=${caps} repos=${repos} reqRepo=${requestedRepo}`).toBe(expectedOk);
+      expect(
+        actual.ok,
+        `trial ${i}: tool=${tool} scopes=${scopes} caps=${caps} repos=${repos} reqRepo=${requestedRepo}`,
+      ).toBe(expectedOk);
       if (!actual.ok) {
         expect(actual.status).toBe(403);
       }
