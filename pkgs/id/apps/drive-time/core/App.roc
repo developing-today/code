@@ -1393,3 +1393,95 @@ expect {
     and Str.contains(Str.join_with(lines(skipped), "\n"), "Challenge Score: -125")
     and Str.contains(lost.message, "Round 6 lost - Grade F")
 }
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    reset7.runs == 0
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    reset7.runs == 2
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    reset7.debt == 0
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    reset7.debt == 25
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    snapshot(reset7) == "session 7 0 0"
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    snapshot(reset7) == "session 7 2 25"
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    Str.contains(Str.join_with(lines(hinted7), "\n"), "Challenge Score: -25")
+}
+
+expect {
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    Str.contains(reset7.message, "debt 25 carried")
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    forged.runs == 9999
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    forged.debt == 100000
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    forged.debt == 99999
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    forged.runs == 99999
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    Str.contains(Str.join_with(lines(forged), "\n"), "Challenge Score: 150")
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    Str.contains(Str.join_with(lines(forged), "\n"), "Streak: 1")
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    Str.contains(Str.join_with(lines(forged), "\n"), "Won - Grade S")
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    snapshot(forged) == "challenge 0 1 0 150 1 3 0 won S 99999 100000"
+}
+
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    snapshot(forged) == "challenge 0 1 0 150 1 3 0 won S 9999 99999"
+}
