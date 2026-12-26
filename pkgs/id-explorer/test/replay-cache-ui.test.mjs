@@ -386,6 +386,7 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
+    cpSync("graph", join(stage, "graph"), { recursive: true });
     mkdirSync(join(stage, "platforms"), { recursive: true });
     for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
       cpSync(join("platforms", file), join(stage, "platforms", file));

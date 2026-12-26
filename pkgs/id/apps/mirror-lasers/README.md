@@ -41,11 +41,21 @@ From the repository root, through Fleet:
 nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/mirror-lasers/test-web.mjs
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 ```
 
-All rules and records live in `game/Game.roc`; the world, web, and stdio files
-are thin adapters over the same deterministic program.
+Build outputs and verification:
+
+- `program/build.sh` builds `program/mirror-lasers.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/mirror-lasers-web.wasm` with the same WASM pipeline and checks `wasm_size_budget mirror-lasers mirror-lasers-web.wasm`.
+- `test-web.mjs` instantiates `web/mirror-lasers-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` and verifies the seed-0 route, deterministic replay, checkpoint resume, tampered-snapshot rejection, and completion records/view (zero ANSI ESC bytes).
+- `stdio/build.sh` builds `stdio/mirror-lasers-stdio` (`--target=x64musl`).
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
+
+All rules and records live in `game/Game.roc`; `program/main.roc` and
+`web/main.roc` export `Game.program`, while `stdio/main.roc` exports
+`Game.stdio_program` as thin adapters over the same deterministic program.
 
 ## Platforms & Capabilities
 

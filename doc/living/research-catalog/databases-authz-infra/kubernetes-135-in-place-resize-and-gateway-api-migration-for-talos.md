@@ -26,23 +26,23 @@ For our immutable bare-metal **`Talos Linux`** clusters (which already run pure 
 
 In-Place Pod Resize decouples desired container resources from observed runtime allocation via a dedicated **`resize` subresource** ([Kubernetes 1.35 GA Blog](https://kubernetes.io/blog/2025/12/19/kubernetes-v1-35-in-place-pod-resize-ga/)):
 
-| Field / Mechanism | Semantics | Operational Guarantee |
-| :--- | :--- | :--- |
-| `spec.containers[*].resources` | Mutable **desired** CPU and memory requests/limits (patched via `/resize` subresource) | Separates RBAC for resizing from full pod-spec mutation |
-| `status.containerStatuses[*].resources` | **Actual** resources currently enforced on the running container's cgroup | Source of truth for observability and autoscaler feedback loops |
-| `resizePolicy` (`NotRequired` vs. `RestartContainer`) | Per-resource restart policy on the container spec | Allows CPU/memory to resize live (`NotRequired`) for Rust/Go native binaries while forcing restart for runtimes that ignore live cgroup changes |
-| **Memory Limit Decrease (New in `1.35`)** | Kubelet permits shrinking memory limits if current usage `<` desired limit | **Best-effort OOM check** (not guaranteed against sudden allocation spikes during resize) |
-| **Priority-Ordered Deferred Resizes** | When a node lacks headroom, pending resizes retry in strict order: `PriorityClass` -> `QoS` class -> longest duration deferred | Prevents low-priority batch pods from starving game-server or `id` control-plane resizes |
-| **Pod-Level Resources Resize** | Alpha behind feature gate in `1.35` | Keeps multi-container pods bounded as a unit |
+| Field / Mechanism                                     | Semantics                                                                                                                      | Operational Guarantee                                                                                                                           |
+| :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spec.containers[*].resources`                        | Mutable **desired** CPU and memory requests/limits (patched via `/resize` subresource)                                         | Separates RBAC for resizing from full pod-spec mutation                                                                                         |
+| `status.containerStatuses[*].resources`               | **Actual** resources currently enforced on the running container's cgroup                                                      | Source of truth for observability and autoscaler feedback loops                                                                                 |
+| `resizePolicy` (`NotRequired` vs. `RestartContainer`) | Per-resource restart policy on the container spec                                                                              | Allows CPU/memory to resize live (`NotRequired`) for Rust/Go native binaries while forcing restart for runtimes that ignore live cgroup changes |
+| **Memory Limit Decrease (New in `1.35`)**             | Kubelet permits shrinking memory limits if current usage `<` desired limit                                                     | **Best-effort OOM check** (not guaranteed against sudden allocation spikes during resize)                                                       |
+| **Priority-Ordered Deferred Resizes**                 | When a node lacks headroom, pending resizes retry in strict order: `PriorityClass` -> `QoS` class -> longest duration deferred | Prevents low-priority batch pods from starving game-server or `id` control-plane resizes                                                        |
+| **Pod-Level Resources Resize**                        | Alpha behind feature gate in `1.35`                                                                                            | Keeps multi-container pods bounded as a unit                                                                                                    |
 
 ### 2.2 Gateway API Cutover on Talos (`ingress-nginx` Retirement)
 
 SIG Network and the Security Response Committee exhausted efforts to sustain `ingress-nginx` and abandoned `InGate`, moving `ingress-nginx` to retirement and recommending **Gateway API** ([Ingress NGINX Retirement Blog](https://v1-35.docs.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)):
 
-| Option on Talos Linux | Data Plane | Best Fit on `Fleet` Homelab | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| **Cilium Gateway API** | eBPF + embedded Envoy inside Cilium CNI | Clusters already running Cilium CNI with `kube-proxy` replacement; minimal extra operator footprint | Couples Gateway API upgrades to Cilium CNI upgrade cadence |
-| **Envoy Gateway** | Standalone Envoy Proxy fleet managed by CNCF Envoy Gateway controller | Multi-tenant L7 routing, independent proxy scaling, rich `HTTPRoute` / `GRPCRoute` / `TLSRoute` / `BackendTrafficPolicy` features | Adds a separate controller + proxy Deployment tier to operate |
+| Option on Talos Linux  | Data Plane                                                            | Best Fit on `Fleet` Homelab                                                                                                       | Trade-Off                                                     |
+| :--------------------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| **Cilium Gateway API** | eBPF + embedded Envoy inside Cilium CNI                               | Clusters already running Cilium CNI with `kube-proxy` replacement; minimal extra operator footprint                               | Couples Gateway API upgrades to Cilium CNI upgrade cadence    |
+| **Envoy Gateway**      | Standalone Envoy Proxy fleet managed by CNCF Envoy Gateway controller | Multi-tenant L7 routing, independent proxy scaling, rich `HTTPRoute` / `GRPCRoute` / `TLSRoute` / `BackendTrafficPolicy` features | Adds a separate controller + proxy Deployment tier to operate |
 
 ## 3. History & Evolution
 

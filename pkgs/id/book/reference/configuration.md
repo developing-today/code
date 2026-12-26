@@ -6,7 +6,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 | Surface                          | Form                                    | Who reads it                                       |
 | -------------------------------- | --------------------------------------- | -------------------------------------------------- |
-| Environment variables            | Process environment, 122 named variables | The `id` binary, its crates, benches and tests     |
+| Environment variables            | Process environment, 124 named variables | The `id` binary, its crates, benches and tests     |
 | The `id-config` v1 document      | JSON, parsed in memory                  | The `id-config` crate; no file location, no loader |
 | The server-config file           | TOML, operator-chosen path              | `id serve --server-config <path>`                  |
 | Embedded `defaults.json`         | JSON, compiled into the binary          | Serve/peers discovery and web bindings             |

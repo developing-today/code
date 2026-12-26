@@ -27,31 +27,49 @@ case-insensitive.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `set <row> <col> <1-9>`, `clear <row> <col>`                                                                             |
 | stdio, text | `row <row> <pattern>`: set a whole row with digits and `.` for empty; clue cells must show their clue or `.`             |
-| stdio, text | `reset` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` selects any size)     |
+| stdio, text | `hint`: a board-derived hint for 25 points (see below); `undo` takes back the last entry, including a hint (refunded)     |
+| stdio, text | `give up` (or `giveup`) ends the game; `next` then — or after a win — deals the following seed one size larger (5→6→7→7) |
+| stdio, text | `reset`/`restart` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` = any size)  |
 | web, world  | Primary click counts a cell up (empty, 1 to 9, empty); secondary counts down. Pointer `x` is the column and `y` the row. |
+
+The view opens with the goal and the score — 500 to start, +10 per settled
+cell, +250 for solving, −1 per move, −25 per hint — and ends with a
+declared button row (`[Hint] [Undo] [Reset] [Give Up]` while playing,
+`[Next] [Undo] [Reset]` once the game ends), so the host's default-controls
+deck, the text box and the terminal all send the same commands. A hint is
+derived from the board alone, never from the stored solution: it names a
+doomed region if one exists, else a forced cell (a region that must grow
+but has exactly one empty neighbour, so that neighbour must take its
+number), else the growing region with the fewest ways to grow. A hint
+already on screen is not charged again, and the next real move clears it.
 
 The view shows clues in parentheses and draws borders between cells whose
 numbers differ, so finished regions appear as outlined shapes. Cells in a
 region that can never be completed by filling empties alone — already larger
 than its number, or smaller and sealed in by filled cells — are marked
-`!n!` and counted as `conflicts` in the status line, so a doomed region is
-visible at a glance instead of only at a full, wrong grid. `undo` takes
-back the last move (including after a win). Illegal moves
-(out of range, malformed, a clue cell, a cell already holding that value,
-or any move after the win) leave the state unchanged.
+`!n!`, counted as `conflicts` in the status line, and called out on a
+`DANGER:` line, so a doomed region is visible at a glance instead of only
+at a full, wrong grid. `undo` takes back the last move (including after a
+win or giving up). Illegal moves (out of range, malformed, a clue cell, a
+cell already holding that value, `next` before the game ends, or any move
+after the win or giving up) leave the state unchanged.
 
 ## State, Wants, Records, and Snapshots
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"fillomino"`), `seed`, `size`,
   `clues`, `cells`, `settled` (cells in finished regions), `conflicts` (cells in regions that
-  can no longer be completed), `moves`, `won`,
+  can no longer be completed), `moves` (board moves only), `hints`, `score`,
+  `gave_up`, `won`,
   and `app_result` (`app_id: "fillomino"`, `result_kind: "completion"`,
   `players: ["player"]`, `outcome` in `"won" | "in_progress"`, `summary`).
   The solution never appears.
 - **`snapshot` / `restore`**: Encodes version-1 JSON
   `{"version": 1, "seed": <u64>, "size_pref": 0|5|6|7, "history": [<canonical moves>], "cells": [<row strings>], "won": <bool>}`.
-  `restore` validates `version == 1`, numeric `seed` and `size_pref`
+  The format is unchanged by hints and giving up: those are recorded as
+  `hint` / `giveup` history entries and re-derived on replay, so snapshots
+  written before they existed restore exactly as before. `restore`
+  validates `version == 1`, numeric `seed` and `size_pref`
   (`0`, `5`, `6`, or `7`), re-deals and replays every move (requiring history
   length to increment on each move), verifies `cells` and `won` match the
   replay, and falls back to `init(0)` on any failure.
@@ -77,7 +95,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/fillomino/stdio/build.sh
 node pkgs/id/apps/fillomino/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 35 inline `expect`
+- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 42 inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
   outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,

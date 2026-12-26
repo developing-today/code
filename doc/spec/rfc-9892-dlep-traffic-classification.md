@@ -32,6 +32,7 @@ Modems SHOULD include Traffic Classification Data Items in **Session Initializat
 ### 2.2 Router State Replacement
 
 On receiving a Traffic Classification Data Item, a router MUST look up the TID:
+
 - If unknown, initialize a new classification set for that TID.
 - If already present, **replace** the existing set for that TID.
 - In both cases, update any associated data-plane state (e.g., RFC 9893 credit window mappings).

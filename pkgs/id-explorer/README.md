@@ -186,12 +186,29 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
-| `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
+| `?blob=FILE_ID`                                  | Verified content download by file descriptor ID or content ID                            |
+| `?name=OWNER/PATH`, `&version=1.2`               | The object a name points at now, or at a version. Says which rule chose it               |
+| `?name=OWNER/PATH&history=1`                     | Every binding of a name, newest first                                                    |
+| `?names=ID`                                      | Names that point at this object now                                                      |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
 | `?node=ID&direction=both`                        | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
 | `?subject=ID`                                    | Typed properties, including properties of links                                          |
 | `?member=ID`                                     | Collections containing the object                                                        |
 | `?pack=ROOT&full=0`                              | Canonical references. Use `full=1` to require all source bytes                           |
+
+### Names and app reads
+
+A name is `<your public ID>/<path>`, for example `u-…/art/hero`. POST
+`?names=1` with `{"name", "target", "version"}` to point it at an object that
+is already in the graph. The version is optional and has up to three numbers.
+The highest version wins, then the newest binding. Nothing is overwritten, so
+old versions and past targets stay readable. Only the owner can move a name.
+
+An app that declares the `graph.get` permission can request `{"ref"}` or
+`{"name", "version"}`. The player checks the bytes against their hash, keeps
+them in the browser and records the answer in the run. A replay uses that
+record and never asks again. Answers are limited to 44 KiB for now. See the
+[plan](../../doc/2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md).
 
 ### Publishing and operations
 
