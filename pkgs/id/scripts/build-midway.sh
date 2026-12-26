@@ -95,6 +95,12 @@ web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs 
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
 esac
+# Guildhall Frontier's world program is too large for the dev backend (one
+# function past WebAssembly's limit) and builds in about 14 minutes with
+# LLVM at the size setting (#32247).
+if [[ $target == program && $id == guildhall-frontier ]]; then
+  compiler=(--opt=size)
+fi
 # Reduce the large dev module without the full -Os pipeline.
 if [[ ($target == web || $target == program) && ($id == abyss-ledger || $id == bloodline-ascent) ]]; then
   passes+=(--precompute --optimize-instructions --simplify-locals --vacuum --coalesce-locals --reorder-locals --remove-unused-module-elements)

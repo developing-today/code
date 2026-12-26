@@ -90,12 +90,9 @@ def app_errors(app_dir: Path) -> list[str]:
     return errors
 
 
-# Targets the pinned Roc nightly cannot build yet (#32247): Guildhall
-# Frontier's world program stalls LLVM, and the dev backend emits one
-# function past WebAssembly's size limit. Take it off with its build.sh.
-UNBUILT = {
-    ("guildhall-frontier", "program"),
-}
+# Targets the pinned Roc nightly cannot build yet, each with its issue.
+# A target comes off this list with its build.sh. Empty since #32247.
+UNBUILT: set[tuple[str, str]] = set()
 
 
 def check(apps_dir: Path) -> tuple[int, list[str]]:
