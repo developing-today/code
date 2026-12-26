@@ -12,7 +12,7 @@
 
 RFC 9864 establishes the requirement that algorithm identifiers in JSON Object
 Signing and Encryption (JOSE) and CBOR Object Signing and Encryption (COSE)
-MUST be *fully-specified* rather than *polymorphic*.
+MUST be _fully-specified_ rather than _polymorphic_.
 
 - **Fully-specified algorithm identifier:** Unambiguously determines all
   cryptographic parameters (elliptic curve, hash function, signature/encryption
@@ -35,15 +35,15 @@ RFC 9864 registers seven fully-specified ECDSA algorithm identifiers in the
 IANA COSE Algorithms registry, pairing each elliptic curve explicitly with its
 hash function:
 
-| Name | Value | Elliptic Curve | Hash Function | Recommended |
-| --- | --- | --- | --- | --- |
-| `ESP256` | `-9` | P-256 (`secp256r1`) | SHA-256 | Yes |
-| `ESP384` | `-51` | P-384 (`secp384r1`) | SHA-384 | Yes |
-| `ESP512` | `-52` | P-521 (`secp521r1`) | SHA-512 | Yes |
-| `ESB256` | `-265` | BrainpoolP256r1 | SHA-256 | No |
-| `ESB320` | `-266` | BrainpoolP320r1 | SHA-384 | No |
-| `ESB384` | `-267` | BrainpoolP384r1 | SHA-384 | No |
-| `ESB512` | `-268` | BrainpoolP512r1 | SHA-512 | No |
+| Name     | Value  | Elliptic Curve      | Hash Function | Recommended |
+| -------- | ------ | ------------------- | ------------- | ----------- |
+| `ESP256` | `-9`   | P-256 (`secp256r1`) | SHA-256       | Yes         |
+| `ESP384` | `-51`  | P-384 (`secp384r1`) | SHA-384       | Yes         |
+| `ESP512` | `-52`  | P-521 (`secp521r1`) | SHA-512       | Yes         |
+| `ESB256` | `-265` | BrainpoolP256r1     | SHA-256       | No          |
+| `ESB320` | `-266` | BrainpoolP320r1     | SHA-384       | No          |
+| `ESB384` | `-267` | BrainpoolP384r1     | SHA-384       | No          |
+| `ESB512` | `-268` | BrainpoolP512r1     | SHA-512       | No          |
 
 Implementations validating a COSE ECDSA signature with one of these identifiers
 MUST verify that the verification key curve matches the curve fixed by the
@@ -54,10 +54,10 @@ algorithm identifier and reject mismatches.
 RFC 9864 registers explicit EdDSA algorithm identifiers for both JOSE and COSE
 referencing RFC 8032:
 
-| Name | COSE Value | Reference | JOSE Implementation Requirements | COSE Recommended |
-| --- | --- | --- | --- | --- |
-| `Ed25519` | `-19` | RFC 8032 Section 5.1 | Optional | Yes |
-| `Ed448` | `-53` | RFC 8032 Section 5.2 | Optional | Yes |
+| Name      | COSE Value | Reference            | JOSE Implementation Requirements | COSE Recommended |
+| --------- | ---------- | -------------------- | -------------------------------- | ---------------- |
+| `Ed25519` | `-19`      | RFC 8032 Section 5.1 | Optional                         | Yes              |
+| `Ed448`   | `-53`      | RFC 8032 Section 5.2 | Optional                         | Yes              |
 
 ## 3. Fully-Specified Encryption Algorithms (Section 3)
 
@@ -121,10 +121,10 @@ in their governing RFCs.
 ## 7. Implementation Checklist
 
 - [ ] Register and dispatch COSE `ESP256` (`-9`), `ESP384` (`-51`), `ESP512`
-  (`-52`), `ESB256` (`-265`), `ESB320` (`-266`), `ESB384` (`-267`), `ESB512`
-  (`-268`), `Ed25519` (`-19`), and `Ed448` (`-53`).
+      (`-52`), `ESB256` (`-265`), `ESB320` (`-266`), `ESB384` (`-267`), `ESB512`
+      (`-268`), `Ed25519` (`-19`), and `Ed448` (`-53`).
 - [ ] Support JOSE `Ed25519` and `Ed448` alongside legacy `EdDSA` only where
-  backward compatibility is explicitly configured.
+      backward compatibility is explicitly configured.
 - [ ] Enforce curve-to-algorithm equality before cryptographic verification.
 - [ ] Emit deprecation warnings or policy blocks for polymorphic identifiers
-  in new token/message issuance paths.
+      in new token/message issuance paths.

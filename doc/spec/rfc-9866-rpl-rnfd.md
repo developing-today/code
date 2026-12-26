@@ -27,12 +27,12 @@ Every node participating in a DODAG Version assumes one of two roles:
 
 Each node maintains a Local Observation of Root State (**LORS**):
 
-| LORS State | Valid Roles | Semantics |
-| --- | --- | --- |
-| `UP` | Sentinel, Acceptor | Root is believed operational. |
-| `SUSPECTED DOWN` | Sentinel only | Sentinel suspects root failure based on local link monitoring; contributes to `PositiveCFRC`. |
-| `LOCALLY DOWN` | Sentinel only | Sentinel concludes root is locally unreachable; contributes to `NegativeCFRC` (as well as `PositiveCFRC`). |
-| `GLOBALLY DOWN` | Sentinel, Acceptor | Consensus reached that root has crashed. Terminal state for the current DODAG Version; node MUST advertise `INFINITE_RANK` and detach from its preferred parent until a new DODAG Version is observed. |
+| LORS State       | Valid Roles        | Semantics                                                                                                                                                                                              |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UP`             | Sentinel, Acceptor | Root is believed operational.                                                                                                                                                                          |
+| `SUSPECTED DOWN` | Sentinel only      | Sentinel suspects root failure based on local link monitoring; contributes to `PositiveCFRC`.                                                                                                          |
+| `LOCALLY DOWN`   | Sentinel only      | Sentinel concludes root is locally unreachable; contributes to `NegativeCFRC` (as well as `PositiveCFRC`).                                                                                             |
+| `GLOBALLY DOWN`  | Sentinel, Acceptor | Consensus reached that root has crashed. Terminal state for the current DODAG Version; node MUST advertise `INFINITE_RANK` and detach from its preferred parent until a new DODAG Version is observed. |
 
 ## 3. Conflict-Free Replicated Counters (CFRCs) (Section 3.2, Sections 4.1-4.2)
 
@@ -81,11 +81,11 @@ DIO and DIS messages:
 
 ## 5. Default Parameters and Operational Rules (Sections 5.4-5.8)
 
-| Parameter | Default Value | Purpose |
-| --- | --- | --- |
-| `RNFD_CONSENSUS_THRESHOLD` | `0.51` | Ratio of `NegativeCFRC` to `PositiveCFRC` triggering `GLOBALLY DOWN`. |
-| `RNFD_SUSPICION_GROWTH_THRESHOLD` | `0.12` | Threshold controlling suspicion/dissemination acceleration. |
-| `RNFD_CFRC_SATURATION_THRESHOLD` | `0.63` | Bit-fill fraction above which a CFRC is considered saturated. |
+| Parameter                         | Default Value | Purpose                                                               |
+| --------------------------------- | ------------- | --------------------------------------------------------------------- |
+| `RNFD_CONSENSUS_THRESHOLD`        | `0.51`        | Ratio of `NegativeCFRC` to `PositiveCFRC` triggering `GLOBALLY DOWN`. |
+| `RNFD_SUSPICION_GROWTH_THRESHOLD` | `0.12`        | Threshold controlling suspicion/dissemination acceleration.           |
+| `RNFD_CFRC_SATURATION_THRESHOLD`  | `0.63`        | Bit-fill fraction above which a CFRC is considered saturated.         |
 
 ### 5.1 DODAG Version Progression and Array Sizing (Sections 5.4-5.6)
 
@@ -121,10 +121,10 @@ RFC 9866 analyzes two virtual root deployment architectures:
 
 - [ ] Parse and serialize RPL Control Message Option `0x0E` in DIO/DIS.
 - [ ] Enforce even `Option Length`, treat `0` as disabled, and compute `LT` as
-  largest prime `< 8 * (Option Length / 2)`.
+      largest prime `< 8 * (Option Length / 2)`.
 - [ ] Implement `PositiveCFRC` / `NegativeCFRC` bitwise-OR merge and linear
-  counting cardinality estimator `ceil(-LT * ln(L0 / LT))`.
+      counting cardinality estimator `ceil(-LT * ln(L0 / LT))`.
 - [ ] Implement Sentinel/Acceptor LORS transitions (`UP`, `SUSPECTED DOWN`,
-  `LOCALLY DOWN`, `GLOBALLY DOWN` with `INFINITE_RANK` and parent detachment).
+      `LOCALLY DOWN`, `GLOBALLY DOWN` with `INFINITE_RANK` and parent detachment).
 - [ ] Apply default thresholds (`0.51`, `0.12`, `0.63`) and root recovery via
-  DODAG Version increment.
+      DODAG Version increment.

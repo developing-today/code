@@ -537,6 +537,9 @@ jobs:
       - name: Build the same apps' browser modules
         # web/world parity compares each app's browser module with its world
         # program, so this shard builds the web modules of the same apps.
+        # Bundle size is the web-catalog job's gate, not this one's.
+        env:
+          ROC_WASM_BUDGET_BYTES: "99999999"
         run: |
           nix develop ./pkgs/id --command bash -c '
             failed=()
@@ -617,10 +620,9 @@ jobs:
         run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs --shard ${{ matrix.shard }}/4
 
       - name: Run this shard's per-app web tests
-        # Reported, not yet gating: about 40% of these tests drifted from
-        # their games while nothing ran them. Remove continue-on-error once
-        # the drift tracked in #32261 is fixed.
-        continue-on-error: true
+        # Each app's test-web.mjs checks its wasm build against an
+        # independent model of its rules; when a game changes, its test
+        # changes with it (#32261).
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
   web-wasm:

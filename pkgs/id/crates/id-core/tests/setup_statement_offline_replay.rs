@@ -57,7 +57,10 @@ fn genesis_record_round_trip_and_strict_canonical_decode() {
 
     // Unknown critical field in genesis record must be rejected.
     let unknown_field_map = Value::Map(vec![
-        (Value::Text("version".to_owned()), Value::UInt(GENESIS_RECORD_VERSION)),
+        (
+            Value::Text("version".to_owned()),
+            Value::UInt(GENESIS_RECORD_VERSION),
+        ),
         (Value::Text("extra".to_owned()), Value::UInt(1)),
     ]);
     let unknown_bytes = encode_canonical(&unknown_field_map).expect("encode map");
@@ -73,8 +76,14 @@ fn genesis_record_round_trip_and_strict_canonical_decode() {
             Value::UInt(GENESIS_RECORD_VERSION + 1),
         ),
         (Value::Text("setup".to_owned()), Value::Bytes(vec![])),
-        (Value::Text("setup_hash".to_owned()), Value::Bytes(vec![0; 32])),
-        (Value::Text("setup_sig".to_owned()), Value::Bytes(vec![0; 64])),
+        (
+            Value::Text("setup_hash".to_owned()),
+            Value::Bytes(vec![0; 32]),
+        ),
+        (
+            Value::Text("setup_sig".to_owned()),
+            Value::Bytes(vec![0; 64]),
+        ),
         (Value::Text("recovery_set".to_owned()), Value::Bytes(vec![])),
         (
             Value::Text("recovery_set_sig".to_owned()),
@@ -121,9 +130,7 @@ fn setup_hash_and_domain_separated_signature_tamper_rejected() {
 
     // Signing raw setup_hash without SETUP_DOMAIN prefix fails check 2.
     let mut undomained = artefacts.clone();
-    undomained.setup.signature = identity_key
-        .sign(&undomained.setup.setup_hash)
-        .to_bytes();
+    undomained.setup.signature = identity_key.sign(&undomained.setup.setup_hash).to_bytes();
     assert_eq!(
         undomained.verify(),
         Err(SetupCheckFailure::BadSetupSignature)
@@ -247,7 +254,10 @@ fn genesis_index_idempotent_replay_and_second_genesis_equivocation_rejected() {
 
     // Admitting a different valid genesis for the same identity is refused.
     assert_eq!(
-        index.admit(&second_equivocating.setup, &second_equivocating.recovery_set),
+        index.admit(
+            &second_equivocating.setup,
+            &second_equivocating.recovery_set
+        ),
         Err(GenesisRejection::SecondGenesis {
             existing: admitted.setup_hash,
         })
@@ -277,7 +287,10 @@ fn advisory_day_granularity_and_unknown_ceremony_or_custody_rejected() {
             Value::Text("version".to_owned()),
             Value::UInt(SETUP_STATEMENT_VERSION),
         ),
-        (Value::Text("identity".to_owned()), Value::Bytes(vec![0x66; 32])),
+        (
+            Value::Text("identity".to_owned()),
+            Value::Bytes(vec![0x66; 32]),
+        ),
         (
             Value::Text("ceremony".to_owned()),
             Value::Text("native-setup-v2".to_owned()),

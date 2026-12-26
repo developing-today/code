@@ -715,7 +715,7 @@ neither runs on `push` or `pull_request`):
 
 - **Console nightly checks (`.github/workflows/pm-console-nightly.yml`):** runs
   daily at 07:17 UTC (`17 7 * * *`) with a 20-minute timeout (`cancel-in-progress:
-  false`) to run the console's type-check and test suite against `main`.
+false`) to run the console's type-check and test suite against `main`.
 - **Android offline check (`.github/workflows/pm-console-android-offline.yml`):**
   runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout
   (`cancel-in-progress: false`) to verify the offline Android flow on an emulator

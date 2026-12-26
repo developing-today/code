@@ -37,13 +37,13 @@ Perceus inserts drop operations as soon as a value's last use finishes and pairs
 
 ### 3.3 Koka Algebraic Effects vs. Roc Platform-Managed Effects
 
-| Dimension | Koka (`v3.2.9` Algebraic Effects) | Roc (Platform / Host + Pure App) |
-| :-------- | :-------------------------------- | :------------------------------- |
-| **Effect Boundary** | First-class user-definable effect rows & composable handlers anywhere in application code | Strict split: pure Roc application code communicates with an external Rust/C **platform host** via typed `Task` / host primitives |
-| **Control-Flow Power** | Supports arbitrary non-linear/multi-shot resumptions (backtracking, coroutines, probabilistic search) | Deterministic, single-shot host-managed execution (simpler mental model for games & services) |
-| **Memory Model** | Perceus RC + `fip`/`fbip` static reuse analysis | Reference counting + in-place mutation optimization (inspired by Perceus/FBIP, without user-facing `fip` annotations) |
-| **Deterministic Simulation / Testing** | Swap any effect handler (`clock`, `rng`, `net`) inline in pure tests | Swap the platform host (e.g., headless deterministic CI host vs. native/Wasm host) |
-| **Production Readiness** | Research language (`v3.2.9`); lacks package manager, mature parallel work-stealing runtime, and native Wasm backend | Active systems/app ecosystem with Rust host interop, Wasm, and native targets |
+| Dimension                              | Koka (`v3.2.9` Algebraic Effects)                                                                                   | Roc (Platform / Host + Pure App)                                                                                                  |
+| :------------------------------------- | :------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **Effect Boundary**                    | First-class user-definable effect rows & composable handlers anywhere in application code                           | Strict split: pure Roc application code communicates with an external Rust/C **platform host** via typed `Task` / host primitives |
+| **Control-Flow Power**                 | Supports arbitrary non-linear/multi-shot resumptions (backtracking, coroutines, probabilistic search)               | Deterministic, single-shot host-managed execution (simpler mental model for games & services)                                     |
+| **Memory Model**                       | Perceus RC + `fip`/`fbip` static reuse analysis                                                                     | Reference counting + in-place mutation optimization (inspired by Perceus/FBIP, without user-facing `fip` annotations)             |
+| **Deterministic Simulation / Testing** | Swap any effect handler (`clock`, `rng`, `net`) inline in pure tests                                                | Swap the platform host (e.g., headless deterministic CI host vs. native/Wasm host)                                                |
+| **Production Readiness**               | Research language (`v3.2.9`); lacks package manager, mature parallel work-stealing runtime, and native Wasm backend | Active systems/app ecosystem with Rust host interop, Wasm, and native targets                                                     |
 
 ## 4. Trade-Offs, Failure Modes & Cross-Platform Implications
 

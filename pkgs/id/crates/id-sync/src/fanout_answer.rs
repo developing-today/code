@@ -716,9 +716,10 @@ mod serde_tests {
         let round_tripped: ProvenanceEntry = serde_json::from_value(val.clone()).unwrap();
         assert_eq!(round_tripped, entry);
 
-        val.as_object_mut()
-            .unwrap()
-            .insert("injected_grant_override".to_owned(), serde_json::json!(true));
+        val.as_object_mut().unwrap().insert(
+            "injected_grant_override".to_owned(),
+            serde_json::json!(true),
+        );
         assert!(serde_json::from_value::<ProvenanceEntry>(val).is_err());
     }
 
@@ -735,10 +736,10 @@ mod serde_tests {
         assert_eq!(round_tripped, answer);
 
         let mut outer = val.clone();
-        outer
-            .as_object_mut()
-            .unwrap()
-            .insert("forged_completeness_override".to_owned(), serde_json::json!("complete"));
+        outer.as_object_mut().unwrap().insert(
+            "forged_completeness_override".to_owned(),
+            serde_json::json!("complete"),
+        );
         assert!(serde_json::from_value::<FanoutAnswer<String>>(outer).is_err());
 
         val["provenance"][0]

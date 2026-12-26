@@ -63,16 +63,16 @@ When both sides negotiate the extension:
 
 ## 5. EPP Command Mapping (Section 5)
 
-| EPP Command | Request Extension | Response Extension | Notes |
-| --- | --- | --- | --- |
-| `<check>` | None | None | Unchanged from RFC 5730/5733 |
-| `<info>` | None | `<addlEmail:addlEmail>` | Returned alongside `<resData>`; `<addlEmail:email/>` when unset |
-| `<transfer>` (query) | None | None | Unchanged |
-| `<create>` | `<addlEmail:addlEmail>` | None | Client includes `<addlEmail:email>` (with optional `primary="true"`) to set alternate email |
-| `<delete>` | None | None | Unchanged |
-| `<renew>` | None | None | Unchanged |
-| `<transfer>` (transform) | None | None | Unchanged |
-| `<update>` | `<addlEmail:addlEmail>` | None | Sets or unsets (`<addlEmail:email/>`) alternate email; server **MUST** return EPP error code `2201` if alternate email cannot be applied |
+| EPP Command              | Request Extension       | Response Extension      | Notes                                                                                                                                    |
+| ------------------------ | ----------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `<check>`                | None                    | None                    | Unchanged from RFC 5730/5733                                                                                                             |
+| `<info>`                 | None                    | `<addlEmail:addlEmail>` | Returned alongside `<resData>`; `<addlEmail:email/>` when unset                                                                          |
+| `<transfer>` (query)     | None                    | None                    | Unchanged                                                                                                                                |
+| `<create>`               | `<addlEmail:addlEmail>` | None                    | Client includes `<addlEmail:email>` (with optional `primary="true"`) to set alternate email                                              |
+| `<delete>`               | None                    | None                    | Unchanged                                                                                                                                |
+| `<renew>`                | None                    | None                    | Unchanged                                                                                                                                |
+| `<transfer>` (transform) | None                    | None                    | Unchanged                                                                                                                                |
+| `<update>`               | `<addlEmail:addlEmail>` | None                    | Sets or unsets (`<addlEmail:email/>`) alternate email; server **MUST** return EPP error code `2201` if alternate email cannot be applied |
 
 ## 6. Formal XML Schema Summary (Section 6)
 

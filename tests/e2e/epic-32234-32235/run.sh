@@ -35,64 +35,64 @@ TIER_SEEN=0
 
 while (($# > 0)); do
   case "$1" in
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --tier)
-      if (($# < 2)) || [[ -z "${2:-}" ]]; then
-        echo "usage error: --tier requires a value (1|2|3|4|all)" >&2
-        exit 2
-      fi
-      if ((TIER_SEEN == 1)); then
-        echo "usage error: --tier specified more than once" >&2
-        exit 2
-      fi
-      TIER="$2"
-      TIER_SEEN=1
-      shift 2
-      ;;
-    --tier=*)
-      val="${1#--tier=}"
-      if [[ -z "$val" ]]; then
-        echo "usage error: --tier= requires a value (1|2|3|4|all)" >&2
-        exit 2
-      fi
-      if ((TIER_SEEN == 1)); then
-        echo "usage error: --tier specified more than once" >&2
-        exit 2
-      fi
-      TIER="$val"
-      TIER_SEEN=1
-      shift
-      ;;
-    --*)
-      echo "usage error: unknown option: $1" >&2
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --tier)
+    if (($# < 2)) || [[ -z ${2:-} ]]; then
+      echo "usage error: --tier requires a value (1|2|3|4|all)" >&2
       exit 2
-      ;;
-    -*)
-      echo "usage error: unknown flag: $1" >&2
+    fi
+    if ((TIER_SEEN == 1)); then
+      echo "usage error: --tier specified more than once" >&2
       exit 2
-      ;;
-    *)
-      echo "usage error: unexpected positional argument: $1" >&2
+    fi
+    TIER="$2"
+    TIER_SEEN=1
+    shift 2
+    ;;
+  --tier=*)
+    val="${1#--tier=}"
+    if [[ -z $val ]]; then
+      echo "usage error: --tier= requires a value (1|2|3|4|all)" >&2
       exit 2
-      ;;
+    fi
+    if ((TIER_SEEN == 1)); then
+      echo "usage error: --tier specified more than once" >&2
+      exit 2
+    fi
+    TIER="$val"
+    TIER_SEEN=1
+    shift
+    ;;
+  --*)
+    echo "usage error: unknown option: $1" >&2
+    exit 2
+    ;;
+  -*)
+    echo "usage error: unknown flag: $1" >&2
+    exit 2
+    ;;
+  *)
+    echo "usage error: unexpected positional argument: $1" >&2
+    exit 2
+    ;;
   esac
 done
 
 case "$TIER" in
-  1|2|3|4|all) ;;
-  *)
-    echo "usage error: invalid --tier value '$TIER' (expected 1|2|3|4|all)" >&2
-    exit 2
-    ;;
+1 | 2 | 3 | 4 | all) ;;
+*)
+  echo "usage error: invalid --tier value '$TIER' (expected 1|2|3|4|all)" >&2
+  exit 2
+  ;;
 esac
 
 SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export REPO_ROOT="${REPO_ROOT:-$(cd "$SUITE_DIR/../../.." && pwd)}"
 
-if [[ "$TIER" == "all" ]]; then
+if [[ $TIER == "all" ]]; then
   TIERS=(1 2 3 4)
 else
   TIERS=("$TIER")
@@ -108,7 +108,7 @@ for t in "${TIERS[@]}"; do
 
   mjs_files=()
   while IFS= read -r f; do
-    [[ -n "$f" ]] && mjs_files+=("$f")
+    [[ -n $f ]] && mjs_files+=("$f")
   done < <(find "$dir" -maxdepth 1 -name '*.test.mjs' | sort)
 
   if ((${#mjs_files[@]} > 0)); then
@@ -120,7 +120,7 @@ for t in "${TIERS[@]}"; do
 
   py_files=()
   while IFS= read -r f; do
-    [[ -n "$f" ]] && py_files+=("$f")
+    [[ -n $f ]] && py_files+=("$f")
   done < <(find "$dir" -maxdepth 1 -name '*.test.py' | sort)
 
   if ((${#py_files[@]} > 0)); then
