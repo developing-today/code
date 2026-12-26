@@ -185,12 +185,10 @@ proptest! {
         prop_assert_eq!(store.events().len(), 4);
 
         // JSON export round-trips back to the stored WorldProfile.
+        // (to_json returns a serde_json::Value directly on current main.)
         let exported = store.to_json();
-        prop_assert!(exported.is_ok());
-        if let Ok(json_text) = exported {
-            let parsed: Result<WorldProfile, _> = serde_json::from_str(&json_text);
-            prop_assert_eq!(parsed.ok(), Some(candidate));
-        }
+        let parsed: Result<WorldProfile, _> = serde_json::from_value(exported);
+        prop_assert_eq!(parsed.ok(), Some(candidate));
 
         // Strict deny_unknown_fields rejects unexpected keys in JSON.
         let mut extra = BTreeMap::new();
