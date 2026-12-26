@@ -108,7 +108,7 @@ proptest! {
         for bad in &invalid_cases {
             let err = PathRef::new(bad).err().expect("invalid path rejected");
             prop_assert_eq!(err.class(), "invalid_path_ref");
-            prop_assert!(matches!(err, LinkError::InvalidPathRef { .. }));
+            prop_assert!(matches!(err, LinkError::InvalidPathRef { .. }), "expected InvalidPathRef");
         }
     }
 
@@ -154,7 +154,7 @@ proptest! {
         // Open vocabulary: non-conforming relations are still preserved verbatim on round-trip.
         let link = RelatedLink::new(custom_rel.clone(), target);
         let decoded = RelatedLink::from_value(&link.to_value()).expect("roundtrip custom relation");
-        prop_assert_eq!(decoded, link);
+        prop_assert_eq!(&decoded, &link);
 
         let mut view = BTreeMap::new();
         set_view_links(&mut view, std::slice::from_ref(&decoded)).expect("set view links");
@@ -275,7 +275,7 @@ proptest! {
         prop_assert!(matches!(
             view_err,
             LinkError::Field { field: "related_links", .. }
-        ));
+        ), "expected Field related_links");
 
         // 4. resolve_link / resolve_links preserve order and target verbatim, distinguishing Dangling.
         let resolved_targets: Vec<LinkTarget> = links
