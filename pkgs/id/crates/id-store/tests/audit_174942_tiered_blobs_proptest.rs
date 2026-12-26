@@ -36,10 +36,10 @@ impl BlobBackend for MemLocal {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct MemRemote {
-    objects: Mutex<BTreeMap<String, Vec<u8>>>,
-    down: AtomicBool,
+    objects: std::sync::Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    down: std::sync::Arc<AtomicBool>,
 }
 
 impl MemRemote {
@@ -139,7 +139,8 @@ proptest! {
     fn write_back_queues_pending_survives_outage_and_flushes_cleanly(
         blobs in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..128), 1..10),
     ) {
-        let tiers = TieredBlobs::new(MemLocal::default(), MemRemote::default(), WritePolicy::WriteBack);
+        let remote = MemRemote::default();
+        let tiers = TieredBlobs::new(MemLocal::default(), remote.clone(), WritePolicy::WriteBack);
         let mut unique_hashes = std::collections::BTreeSet::new();
 
         run_async(async {
@@ -154,20 +155,20 @@ proptest! {
         prop_assert_eq!(tiers.stats().uploaded, 0);
 
         // Flush while remote is down uploads 0 and retains all pending hashes.
-        tiers.remote.down.store(true, Ordering::SeqCst);
+        remote.down.store(true, Ordering::SeqCst);
         let uploaded_down = run_async(tiers.flush()).unwrap();
         prop_assert_eq!(uploaded_down, 0);
         prop_assert_eq!(tiers.pending().len(), unique_hashes.len());
 
         // Flush after recovery uploads every unique pending hash once.
-        tiers.remote.down.store(false, Ordering::SeqCst);
+        remote.down.store(false, Ordering::SeqCst);
         let uploaded_up = run_async(tiers.flush()).unwrap();
         prop_assert_eq!(uploaded_up, unique_hashes.len());
         prop_assert!(tiers.pending().is_empty());
         prop_assert_eq!(tiers.stats().uploaded, unique_hashes.len() as u64);
 
         for hash in &unique_hashes {
-            prop_assert!(tiers.remote.contains_key(&tier2_key(hash.as_bytes())));
+            prop_assert!(remote.contains_key(&tier2_key(hash.as_bytes())));
         }
     }
 
@@ -177,24 +178,25 @@ proptest! {
         down_blob in prop::collection::vec(any::<u8>(), 0..128),
     ) {
         prop_assume!(Hash::new(&up_blob) != Hash::new(&down_blob));
-        let tiers = TieredBlobs::new(MemLocal::default(), MemRemote::default(), WritePolicy::WriteThrough);
+        let remote = MemRemote::default();
+        let tiers = TieredBlobs::new(MemLocal::default(), remote.clone(), WritePolicy::WriteThrough);
 
         let up_hash = run_async(tiers.commit(up_blob.clone())).unwrap();
         prop_assert!(tiers.pending().is_empty());
         prop_assert_eq!(tiers.stats().uploaded, 1);
-        prop_assert!(tiers.remote.contains_key(&tier2_key(up_hash.as_bytes())));
+        prop_assert!(remote.contains_key(&tier2_key(up_hash.as_bytes())));
 
-        tiers.remote.down.store(true, Ordering::SeqCst);
+        remote.down.store(true, Ordering::SeqCst);
         let down_res = run_async(tiers.commit(down_blob.clone()));
         prop_assert!(down_res.is_err());
         let down_hash = Hash::new(&down_blob);
         prop_assert_eq!(tiers.pending(), vec![down_hash]);
 
-        tiers.remote.down.store(false, Ordering::SeqCst);
+        remote.down.store(false, Ordering::SeqCst);
         let flushed = run_async(tiers.flush()).unwrap();
         prop_assert_eq!(flushed, 1);
         prop_assert!(tiers.pending().is_empty());
         prop_assert_eq!(tiers.stats().uploaded, 2);
-        prop_assert!(tiers.remote.contains_key(&tier2_key(down_hash.as_bytes())));
+        prop_assert!(remote.contains_key(&tier2_key(down_hash.as_bytes())));
     }
 }
