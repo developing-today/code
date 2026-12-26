@@ -1054,6 +1054,7 @@ export function createSearchCombobox({
   const CAPTURE_OPTS = { capture: true };
 
   let isOpen = false;
+  let userDismissed = false;
   let activeIndex = -1;
   let options = [];
   let optionNodes = [];
@@ -1135,12 +1136,14 @@ export function createSearchCombobox({
     }
   }
 
-  function close() {
+  function close({ dismissed = true } = {}) {
     cancelAtlas();
     clearBlurTimer();
     clearOutsidePointerPending();
+    if (dismissed) userDismissed = true;
     if (atlasStatus === "loading") {
       atlasStatus = "hidden";
+      atlasQuery = "";
     }
     isOpen = false;
     setActive(-1);
@@ -1152,6 +1155,7 @@ export function createSearchCombobox({
   function open() {
     clearBlurTimer();
     clearOutsidePointerPending();
+    userDismissed = false;
     isOpen = true;
     listbox.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -1163,7 +1167,7 @@ export function createSearchCombobox({
       options = [];
       optionNodes = [];
       listbox.replaceChildren();
-      close();
+      close({ dismissed: false });
       announce("");
       return;
     }
@@ -1185,7 +1189,7 @@ export function createSearchCombobox({
       options = [];
       optionNodes = [];
       listbox.replaceChildren();
-      close();
+      close({ dismissed: false });
       announce("No suggestions");
       return;
     }
@@ -1367,13 +1371,15 @@ export function createSearchCombobox({
 
   function handleInput() {
     clearBlurTimer();
+    userDismissed = false;
     const raw = String(input.value ?? "");
     const trimmed = raw.trim();
     lastRenderedQuery = trimmed;
     if (isIdShortcut(trimmed)) {
       cancelAtlas();
       atlasStatus = "hidden";
-      close();
+      atlasQuery = "";
+      close({ dismissed: false });
       return;
     }
     onQueryChange?.(trimmed);
@@ -1409,6 +1415,9 @@ export function createSearchCombobox({
         return;
       }
       if (!isOpen && trimmed && !isIdShortcut(trimmed)) {
+        userDismissed = false;
+        lastRenderedQuery = trimmed;
+        if (atlasQuery !== trimmed) scheduleAtlas(trimmed);
         renderDropdown(trimmed);
         if (isOpen && options.length > 0) {
           event.preventDefault();
@@ -1444,8 +1453,11 @@ export function createSearchCombobox({
   function handleFocus() {
     clearBlurTimer();
     clearOutsidePointerPending();
+    userDismissed = false;
     const trimmed = String(input.value ?? "").trim();
     if (trimmed && !isIdShortcut(trimmed) && !isOpen) {
+      lastRenderedQuery = trimmed;
+      if (atlasQuery !== trimmed) scheduleAtlas(trimmed);
       renderDropdown(trimmed);
     }
   }
@@ -1547,16 +1559,16 @@ export function createSearchCombobox({
 
   return {
     open,
-    close,
+    close: () => close(),
     refresh() {
       const trimmed = String(input.value ?? "").trim();
-      if (isOpen || (trimmed && trimmed === lastRenderedQuery && doc?.activeElement === input)) {
+      if (isOpen || (!userDismissed && trimmed && trimmed === lastRenderedQuery && doc?.activeElement === input)) {
         renderDropdown(trimmed);
       } else {
         options = [];
         optionNodes = [];
         listbox.replaceChildren();
-        close();
+        close({ dismissed: userDismissed });
       }
     },
     isOpen: () => isOpen,

@@ -616,7 +616,7 @@ test("oracle: behavioral runtime check of Atlas fallback URL guard, in-flow clic
   const harness = new Function(
     "deps",
     `
-    let { activeGenre, activeMood } = deps;
+    let { activeGenre, activeMood, tab = "all", publisher = "" } = deps;
     const {
       $, document, location, window, matchesGenreFilter, matchesMood,
       syncGenreUrl, parseGenreParam, browse, renderDirectory, openDirectory,
@@ -927,7 +927,7 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   const harness = new Function(
     "deps",
     `
-    let { activeGenre, activeMood, activeTopic, activeTag, activeMechanic } = deps;
+    let { activeGenre, activeMood, activeTopic, activeTag, activeMechanic, tab = "saved", publisher = "alice" } = deps;
     const {
       $, document, location, window, matchesGenreFilter, matchesMood,
       matchesTopicFilter, matchesTagFilter, matchesMechanicFilter,
@@ -938,7 +938,7 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
     } = deps;
     ${helpersSrc}
     return {
-      getState: () => ({ activeGenre, activeMood, activeTopic, activeTag, activeMechanic }),
+      getState: () => ({ activeGenre, activeMood, activeTopic, activeTag, activeMechanic, tab, publisher }),
       clearIncompatibleAppFilters,
       applyComboboxFilter,
     };
@@ -998,6 +998,8 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
     activeTopic: "",
     activeTag: "",
     activeMechanic: "",
+    tab: "saved",
+    publisher: "alice",
   });
   assert.equal(mockDirTopic.value, "");
   assert.equal(mockListTopic.value, "");
@@ -1005,20 +1007,25 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   assert.equal(mockListTag.value, "");
   assert.equal(taxonomySyncs, 1);
 
-  // applyComboboxFilter activates M1 topic, tag, and mechanic filters directly
-  harness.applyComboboxFilter({ kind: "topic", value: "cooking" }, false);
-  assert.equal(harness.getState().activeTopic, "cooking");
-  assert.equal(mockDirTopic.value, "cooking");
-  assert.equal(mockListTopic.value, "cooking");
-  assert.equal(mockSearchInput.value, "");
-
+  // applyComboboxFilter in directory keeps main tab/publisher untouched, while header resets them to all/""
   harness.applyComboboxFilter({ kind: "tag", value: "coffee" }, true);
   assert.equal(harness.getState().activeTag, "coffee");
+  assert.equal(harness.getState().tab, "saved");
+  assert.equal(harness.getState().publisher, "alice");
   assert.equal(mockDirTag.value, "coffee");
   assert.equal(mockListTag.value, "coffee");
   assert.equal(mockDirSearchInput.value, "");
   assert.equal(renderDirCalls, 1);
   assert.equal(dirAddrCalls, 1);
+
+  // applyComboboxFilter in header activates M1 topic filter and resets tab/publisher to global scope
+  harness.applyComboboxFilter({ kind: "topic", value: "cooking" }, false);
+  assert.equal(harness.getState().activeTopic, "cooking");
+  assert.equal(harness.getState().tab, "all");
+  assert.equal(harness.getState().publisher, "");
+  assert.equal(mockDirTopic.value, "cooking");
+  assert.equal(mockListTopic.value, "cooking");
+  assert.equal(mockSearchInput.value, "");
 
   harness.applyComboboxFilter({ kind: "mechanic", value: "deckbuilder" }, true);
   assert.equal(harness.getState().activeMechanic, "deckbuilder");

@@ -108,7 +108,7 @@ function collectText(node) {
   return parts.join(" ");
 }
 
-describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13 + T5-FE-01..T5-FE-13)", () => {
+describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13 + T5-FE-01..T5-FE-15)", () => {
   let browser;
 
   before(async () => {
@@ -2780,5 +2780,429 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
 
     assertNoExtChip();
     assertNoErrChip();
+  });
+
+  test("[T5-FE-14] Live Chromium combobox Escape/bare-Enter dismissal durability against async semantic & watchReads refresh + interrupted Atlas refocus recovery", async (t) => {
+    const actors = createActors();
+
+    // 1. Guest session: non-lexical "xyzzynonlex" still auto-opens when semantic arrives,
+    //    while explicit Escape on "chess" stays closed when semantic arrives.
+    const guestServer = await startLaunchpadServer(t, {
+      actor: actors.guest,
+      semanticOverride: async () =>
+        Response.json({
+          results: [
+            { id: "chess", score: 0.99 },
+            { id: "checkers", score: 0.91 },
+          ],
+        }),
+    });
+    const {
+      page: guestPage,
+      assertNoExternalRequests: assertNoGuestExt,
+      assertNoPageErrors: assertNoGuestErr,
+    } = await openPage(t, browser, guestServer, { path: "/try/store/" });
+    await waitForStoreReady(guestPage);
+
+    await guestPage.focus("#search");
+    await guestPage.fill("#search", "xyzzynonlex");
+    const guestBeforeSemantic = await guestPage.evaluate(() => Boolean(document.querySelector("#search-listbox")?.hidden));
+    assert.equal(guestBeforeSemantic, true, "guest non-lexical query must start with listbox hidden before semantic arrives");
+    await guestPage.waitForFunction(
+      () => {
+        const lb = document.querySelector("#search-listbox");
+        return Boolean(lb && !lb.hidden && lb.querySelectorAll(".search-option-app").length >= 1);
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await guestPage.fill("#search", "chess");
+    await guestPage.waitForFunction(
+      () => {
+        const lb = document.querySelector("#search-listbox");
+        return Boolean(lb && !lb.hidden && lb.querySelectorAll('[role="option"]').length >= 1);
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    await guestPage.keyboard.press("Escape");
+    const guestAfterEsc = await guestPage.evaluate(() => ({
+      hidden: Boolean(document.querySelector("#search-listbox")?.hidden),
+      expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
+    }));
+    assert.deepEqual(guestAfterEsc, { hidden: true, expanded: "false" });
+    await guestPage.waitForTimeout(450);
+    const guestAfterSemantic = await guestPage.evaluate(() => ({
+      hidden: Boolean(document.querySelector("#search-listbox")?.hidden),
+      expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
+    }));
+    assert.deepEqual(
+      guestAfterSemantic,
+      { hidden: true, expanded: "false" },
+      "guest dismissed #search-listbox must stay hidden after async semantic search arrives",
+    );
+    assertNoGuestExt();
+    assertNoGuestErr();
+
+    // 2. Signed-in session: Escape & bare Enter durability against semantic + watchReads,
+    //    ArrowDown intentional reopen, and interrupted Atlas refocus recovery.
+    let atlasCalls = 0;
+    const server = await startLaunchpadServer(t, {
+      actor: actors.alice,
+      semanticOverride: async () =>
+        Response.json({
+          results: [
+            { id: "chess", score: 0.99 },
+            { id: "checkers", score: 0.91 },
+          ],
+        }),
+      atlasOverride: async (url) => {
+        atlasCalls += 1;
+        return Response.json({
+          source: "atlas-live",
+          results: [
+            {
+              title: `Atlas Design Note (${url.searchParams.get("q") || ""})`,
+              snippet: "Recovered after interrupted Atlas debounce",
+              url: "/try/store/?id=chess",
+              source: "atlas-live",
+              score: 0.95,
+            },
+          ],
+        });
+      },
+    });
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+      path: "/try/store/",
+    });
+    await waitForStoreReady(page);
+
+    // 2a. Header #search Escape stays dismissed across semantic search arrival
+    await page.focus("#search");
+    await page.fill("#search", "chess");
+    await page.waitForFunction(
+      () => !document.querySelector("#search-listbox")?.hidden,
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(450);
+    const headerAfterSemantic = await page.evaluate(() => ({
+      hidden: Boolean(document.querySelector("#search-listbox")?.hidden),
+      expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
+      activeId: document.activeElement?.id || "",
+    }));
+    assert.deepEqual(
+      headerAfterSemantic,
+      { hidden: true, expanded: "false", activeId: "search" },
+      "signed-in dismissed #search-listbox must stay hidden after semantic search arrives",
+    );
+
+    // 2b. watchReads background refresh via visibilitychange does NOT reopen dismissed #search-listbox
+    const getsBeforeWatch = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "GET",
+    ).length;
+    const watchResPromise = page.waitForResponse(
+      (res) => new URL(res.url()).pathname === "/try/store/api" && res.request().method() === "GET",
+      { timeout: 7_000 },
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await watchResPromise;
+    await page.waitForTimeout(150);
+    const getsAfterWatch = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "GET",
+    ).length;
+    assert.ok(getsAfterWatch > getsBeforeWatch, "visibilitychange should trigger watchReads GET /try/store/api");
+    const headerAfterWatch = await page.evaluate(() => ({
+      hidden: Boolean(document.querySelector("#search-listbox")?.hidden),
+      expanded: document.querySelector("#search")?.getAttribute("aria-expanded"),
+      activeId: document.activeElement?.id || "",
+    }));
+    assert.deepEqual(
+      headerAfterWatch,
+      { hidden: true, expanded: "false", activeId: "search" },
+      "watchReads refresh must NOT pop dismissed #search-listbox back open",
+    );
+
+    // 2c. Directory #directory-search Escape stays dismissed (while #directory stays open)
+    await page.click("#all-apps");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.focus("#directory-search");
+    await page.fill("#directory-search", "chess");
+    await page.waitForFunction(
+      () => !document.querySelector("#directory-search-listbox")?.hidden,
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(450);
+    const dirAfterEsc = await page.evaluate(() => ({
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+      hidden: Boolean(document.querySelector("#directory-search-listbox")?.hidden),
+      expanded: document.querySelector("#directory-search")?.getAttribute("aria-expanded"),
+    }));
+    assert.deepEqual(
+      dirAfterEsc,
+      { dirOpen: true, hidden: true, expanded: "false" },
+      "#directory-search-listbox dismissed via Escape must stay hidden after semantic arrival",
+    );
+
+    // 2d. Directory #directory-search bare Enter stays dismissed, then ArrowDown intentionally reopens
+    await page.fill("#directory-search", "checkers");
+    await page.waitForFunction(
+      () => !document.querySelector("#directory-search-listbox")?.hidden,
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(450);
+    const dirAfterEnter = await page.evaluate(() => ({
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+      hidden: Boolean(document.querySelector("#directory-search-listbox")?.hidden),
+      expanded: document.querySelector("#directory-search")?.getAttribute("aria-expanded"),
+    }));
+    assert.deepEqual(
+      dirAfterEnter,
+      { dirOpen: true, hidden: true, expanded: "false" },
+      "#directory-search-listbox dismissed via bare Enter must stay hidden after semantic arrival",
+    );
+
+    await page.keyboard.press("ArrowDown");
+    const dirAfterArrowDown = await page.evaluate(() => {
+      const lb = document.querySelector("#directory-search-listbox");
+      const firstOpt = lb?.querySelector('[role="option"]');
+      return {
+        hidden: Boolean(lb?.hidden),
+        expanded: document.querySelector("#directory-search")?.getAttribute("aria-expanded"),
+        activeDesc: document.querySelector("#directory-search")?.getAttribute("aria-activedescendant") || "",
+        firstOptId: firstOpt?.id || "",
+      };
+    });
+    assert.equal(dirAfterArrowDown.hidden, false, "ArrowDown must intentionally reopen #directory-search-listbox");
+    assert.equal(dirAfterArrowDown.expanded, "true");
+    assert.ok(dirAfterArrowDown.firstOptId.length > 0);
+    assert.equal(dirAfterArrowDown.activeDesc, dirAfterArrowDown.firstOptId);
+
+    await page.click("#directory-close");
+    await page.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+
+    // 2e. Interrupted Atlas refocus recovery ("design" -> Escape at 100ms -> 0 Atlas calls -> blur -> refocus -> Atlas loads)
+    atlasCalls = 0;
+    await page.focus("#search");
+    await page.fill("#search", "design");
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(450);
+    assert.equal(atlasCalls, 0, "Escape before 400ms Atlas debounce must cancel Atlas fetch (0 calls)");
+    assert.equal(
+      await page.evaluate(() => Boolean(document.querySelector("#search-listbox")?.hidden)),
+      true,
+      "interrupted #search-listbox must stay hidden",
+    );
+
+    await page.focus("#platform");
+    await page.focus("#search");
+    await page.waitForSelector("#search-listbox .search-option-atlas", { timeout: 5_000 });
+    const atlasRecovered = await page.evaluate(() => ({
+      hidden: Boolean(document.querySelector("#search-listbox")?.hidden),
+      atlasText: (document.querySelector("#search-listbox .search-option-atlas")?.textContent || "").trim(),
+    }));
+    assert.equal(atlasCalls, 1, "refocusing #search after interrupted Atlas must schedule and fetch Atlas once");
+    assert.equal(atlasRecovered.hidden, false);
+    assert.match(atlasRecovered.atlasText, /Atlas Design Note \(design\)/);
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+  });
+
+  test("[T5-FE-15] Live Chromium header #search combobox Filter selection from scoped tabs (Library, Platforms) & publisher view resets tab and publisher", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+      path: "/try/store/",
+    });
+    await waitForStoreReady(page);
+
+    // 1. From Library tab (saved, 0 bookmarks) -> select Topic: Finance from header #search-listbox
+    await page.click('button[data-tab="saved"]');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('button[data-tab="saved"]')?.getAttribute("aria-pressed") === "true" &&
+        document.querySelectorAll("#cards button").length === 0,
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await page.focus("#search");
+    await page.fill("#search", "finance");
+    const financeOpt = page.locator("#search-listbox .search-option-filter", { hasText: /Topic:\s*Finance/i }).first();
+    await financeOpt.waitFor({ state: "visible", timeout: 5_000 });
+    await financeOpt.click();
+
+    await page.waitForFunction(
+      () =>
+        document.querySelector('button[data-tab="all"]')?.getAttribute("aria-pressed") === "true" &&
+        document.querySelectorAll("#cards button").length >= 5,
+      undefined,
+      { timeout: 5_000 },
+    );
+    const afterLibraryFilter = await page.evaluate(() => ({
+      allPressed: document.querySelector('button[data-tab="all"]')?.getAttribute("aria-pressed"),
+      savedPressed: document.querySelector('button[data-tab="saved"]')?.getAttribute("aria-pressed"),
+      cardCount: document.querySelectorAll("#cards button").length,
+      pillsText: (document.querySelector("#active-taxonomy-pills")?.textContent || "").trim(),
+      urlTopic: new URL(location.href).searchParams.get("topic"),
+      searchVal: document.querySelector("#search")?.value ?? "",
+    }));
+    assert.equal(afterLibraryFilter.allPressed, "true");
+    assert.equal(afterLibraryFilter.savedPressed, "false");
+    assert.ok(afterLibraryFilter.cardCount >= 5, `expected >=5 Finance cards, got ${afterLibraryFilter.cardCount}`);
+    assert.ok(
+      afterLibraryFilter.pillsText.includes("Topic: Finance ×"),
+      `expected #active-taxonomy-pills to show 'Topic: Finance ×' (got "${afterLibraryFilter.pillsText}")`,
+    );
+    assert.equal(afterLibraryFilter.urlTopic, "finance");
+    assert.equal(afterLibraryFilter.searchVal, "");
+
+    // 2. Clear previous topic pill, switch to Platforms tab -> select Genre: Board from header #search-listbox
+    await page.locator("#active-taxonomy-pills button", { hasText: /Topic:\s*Finance/i }).click();
+    await page.waitForFunction(
+      () => new URL(location.href).searchParams.get("topic") === null,
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await page.click('button[data-tab="platform"]');
+    await page.waitForFunction(
+      () => document.querySelector('button[data-tab="platform"]')?.getAttribute("aria-pressed") === "true",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await page.focus("#search");
+    await page.fill("#search", "board");
+    const boardOpt = page.locator("#search-listbox .search-option-filter", { hasText: /Genre:\s*Board/i }).first();
+    await boardOpt.waitFor({ state: "visible", timeout: 5_000 });
+    await boardOpt.click();
+
+    await page.waitForFunction(
+      () =>
+        document.querySelector('button[data-tab="all"]')?.getAttribute("aria-pressed") === "true" &&
+        document.querySelectorAll("#cards button").length >= 5 &&
+        Boolean(document.querySelector('#cards button[data-id="chess"]')),
+      undefined,
+      { timeout: 5_000 },
+    );
+    const afterPlatformFilter = await page.evaluate(() => ({
+      allPressed: document.querySelector('button[data-tab="all"]')?.getAttribute("aria-pressed"),
+      platformPressed: document.querySelector('button[data-tab="platform"]')?.getAttribute("aria-pressed"),
+      cardCount: document.querySelectorAll("#cards button").length,
+      hasChess: Boolean(document.querySelector('#cards button[data-id="chess"]')),
+      urlGenre: new URL(location.href).searchParams.get("genre"),
+    }));
+    assert.equal(afterPlatformFilter.allPressed, "true");
+    assert.equal(afterPlatformFilter.platformPressed, "false");
+    assert.ok(afterPlatformFilter.cardCount >= 5);
+    assert.equal(afterPlatformFilter.hasChess, true);
+    assert.equal(afterPlatformFilter.urlGenre, "board");
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+
+    // 3. From publisher view (#view-publisher on a single-app non-finance publisher) -> select Topic: Finance
+    const scopedListing = {
+      id: "pub-scoped-arcade",
+      namespace: "pub-non-finance",
+      name: "pub-scoped-arcade",
+      title: "Scoped Arcade Release",
+      version: "1.0.0",
+      kind: "app",
+      category: "arcade-action",
+      primaryGenre: "arcade",
+      genres: ["arcade"],
+      topics: [],
+      tags: ["arcade"],
+      mechanics: [],
+      platforms: ["Web"],
+      required: [],
+      optional: [],
+      description: "Single non-finance publisher release.",
+      shards: 1,
+      active: 0,
+      peak: 0,
+      users: 0,
+      downloads: 0,
+      opens: 0,
+      playHours: 0,
+      replays: 0,
+    };
+
+    const { page: pubPage, assertNoExternalRequests: assertNoPubExt, assertNoPageErrors: assertNoPubErr } =
+      await openPage(t, browser, server);
+    await pubPage.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...realCatalog,
+            listings: [scopedListing, ...realCatalog.listings],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await pubPage.goto(server.baseUrl + "/try/store/?id=pub-scoped-arcade", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(pubPage);
+
+    await pubPage.click("#view-publisher");
+    await pubPage.waitForFunction(
+      () =>
+        !document.querySelector("#publisher")?.hidden &&
+        document.querySelectorAll("#cards button").length === 1 &&
+        new URL(location.href).searchParams.get("publisher") === "pub-non-finance",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await pubPage.focus("#search");
+    await pubPage.fill("#search", "finance");
+    const pubFinanceOpt = pubPage
+      .locator("#search-listbox .search-option-filter", { hasText: /Topic:\s*Finance/i })
+      .first();
+    await pubFinanceOpt.waitFor({ state: "visible", timeout: 5_000 });
+    await pubFinanceOpt.click();
+
+    await pubPage.waitForFunction(
+      () =>
+        Boolean(document.querySelector("#publisher")?.hidden) &&
+        document.querySelectorAll("#cards button").length >= 5,
+      undefined,
+      { timeout: 5_000 },
+    );
+    const afterPubFilter = await pubPage.evaluate(() => ({
+      publisherBannerHidden: Boolean(document.querySelector("#publisher")?.hidden),
+      allPressed: document.querySelector('button[data-tab="all"]')?.getAttribute("aria-pressed"),
+      cardCount: document.querySelectorAll("#cards button").length,
+      urlPublisher: new URL(location.href).searchParams.get("publisher"),
+      urlTopic: new URL(location.href).searchParams.get("topic"),
+    }));
+    assert.equal(afterPubFilter.publisherBannerHidden, true, "#publisher banner must hide after header combobox filter selection");
+    assert.equal(afterPubFilter.allPressed, "true");
+    assert.ok(afterPubFilter.cardCount >= 5, `expected >=5 Finance cards after clearing publisher, got ${afterPubFilter.cardCount}`);
+    assert.equal(afterPubFilter.urlPublisher, null);
+    assert.equal(afterPubFilter.urlTopic, "finance");
+
+    assertNoPubExt();
+    assertNoPubErr();
   });
 });

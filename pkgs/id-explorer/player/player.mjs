@@ -3242,6 +3242,7 @@ function lockSession() {
   table?.cancel();
   rhythmView?.dispose();
   progress?.lock();
+  playerPresence?.stop();
   // The public reader can still refresh and check its own viewer. Conceal
   // local work and prevent edits in this tab until a new owner is loaded.
   const area = $("local-workspace") || document.querySelector("main");

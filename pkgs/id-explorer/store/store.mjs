@@ -1045,6 +1045,10 @@ function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
 function applyComboboxFilter(filter, inDirectory) {
   if (!filter?.kind || !filter?.value) return;
   cancelSemanticSearch(inDirectory ? "directory" : "header");
+  if (!inDirectory) {
+    tab = "all";
+    publisher = "";
+  }
   if (filter.kind === "genre") {
     activeGenre = parseGenreParam("?genre=" + encodeURIComponent(filter.value));
     if ($("#directory-genre")) $("#directory-genre").value = activeGenre;
