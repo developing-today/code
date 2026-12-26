@@ -403,7 +403,12 @@ for (const seed of [2, 44]) {
 // Input that changes nothing, new games and forged snapshots.
 {
   const game = await WebWasmApp.instantiate(bytes, 4n);
-  const start = JSON.stringify(game.records());
+  // A refused input explains itself in the notice and changes nothing else.
+  const settled = () => {
+    const { notice, ...rest } = game.records();
+    return JSON.stringify(rest);
+  };
+  const start = settled();
   for (const bad of [
     "dance",
     "new x",
@@ -417,7 +422,7 @@ for (const seed of [2, 44]) {
     "{bad",
   ])
     game.update(1, bad);
-  assert.equal(JSON.stringify(game.records()), start);
+  assert.equal(settled(), start);
   game.update(1, "new 8");
   same(game, new Table(8), "new 8");
   game.update(1, "launch");
