@@ -108,7 +108,7 @@ function collectText(node) {
   return parts.join(" ");
 }
 
-describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13 + T5-FE-01..T5-FE-15)", () => {
+describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13 + T5-FE-01..T5-FE-17)", () => {
   let browser;
 
   before(async () => {
@@ -3204,5 +3204,298 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
 
     assertNoPubExt();
     assertNoPubErr();
+  });
+
+  test("[T5-FE-16] Live Chromium #directory-list .directory-preview from #view-publisher resets publisher (#games and @pure without TypeError)", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+
+    const communityListing = {
+      id: "pub-preview-test",
+      namespace: "pub-preview-ns",
+      name: "pub-preview-test",
+      title: "Pub Preview Test",
+      version: "1.0.0",
+      kind: "app",
+      category: "arcade-action",
+      primaryGenre: "arcade",
+      genres: ["arcade"],
+      topics: [],
+      tags: ["arcade"],
+      mechanics: [],
+      platforms: ["Web"],
+      required: [],
+      optional: [],
+      description: "Single community listing without @pure session modes.",
+      shards: 1,
+      active: 0,
+      peak: 0,
+      users: 0,
+      downloads: 0,
+      opens: 0,
+      playHours: 0,
+      replays: 0,
+    };
+
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server);
+    await page.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...realCatalog,
+            listings: [communityListing, ...realCatalog.listings],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(server.baseUrl + "/try/store/?id=pub-preview-test", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page);
+
+    // Scope to publisher view (single listing, no @pure modes)
+    await page.click("#view-publisher");
+    await page.waitForFunction(
+      () =>
+        !document.querySelector("#publisher")?.hidden &&
+        document.querySelectorAll("#cards button").length === 1 &&
+        new URL(location.href).searchParams.get("publisher") === "pub-preview-ns",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    // Sub-case A: #games -> search "chess" -> click a.directory-preview for Chess
+    await page.click("#games");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.fill("#directory-search", "chess");
+    const chessPreview = page
+      .locator('#directory-list li.game-entry a.directory-preview[aria-label*="Chess"]')
+      .first();
+    await chessPreview.waitFor({ state: "visible", timeout: 5_000 });
+    await chessPreview.click();
+
+    await page.waitForFunction(
+      () =>
+        !document.querySelector("#directory")?.open &&
+        Boolean(document.querySelector("#publisher")?.hidden) &&
+        (document.querySelector("#title")?.textContent || "").trim() === "Chess",
+      undefined,
+      { timeout: 5_000 },
+    );
+    const subCaseA = await page.evaluate(() => ({
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+      publisherHidden: Boolean(document.querySelector("#publisher")?.hidden),
+      urlPublisher: new URL(location.href).searchParams.get("publisher"),
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+      activeElementId: document.activeElement?.id || "",
+      cardsCount: document.querySelectorAll("#cards button").length,
+    }));
+    assert.equal(subCaseA.dirOpen, false, "#directory must close after clicking .directory-preview");
+    assert.equal(subCaseA.publisherHidden, true, "#publisher banner must hide after .directory-preview click");
+    assert.equal(subCaseA.urlPublisher, null, "?publisher URL param must be cleared");
+    assert.equal(subCaseA.title, "Chess");
+    assert.equal(subCaseA.activeElementId, "title", "#title must receive focus after preview navigation");
+    assert.ok(subCaseA.cardsCount > 10, `expected >10 catalog cards after clearing publisher, got ${subCaseA.cardsCount}`);
+
+    // Sub-case B: Re-enter #view-publisher on pub-preview-test -> #all-apps -> #directory-mode="@pure" -> click first .directory-preview
+    await page.goto(server.baseUrl + "/try/store/?id=pub-preview-test", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page);
+    await page.click("#view-publisher");
+    await page.waitForFunction(
+      () =>
+        !document.querySelector("#publisher")?.hidden &&
+        document.querySelectorAll("#cards button").length === 1 &&
+        new URL(location.href).searchParams.get("publisher") === "pub-preview-ns",
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await page.click("#all-apps");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.selectOption("#directory-mode", "@pure");
+    const firstPurePreview = page.locator("#directory-list li.game-entry a.directory-preview").first();
+    await firstPurePreview.waitFor({ state: "visible", timeout: 5_000 });
+    const previewLabel = (await firstPurePreview.getAttribute("aria-label")) || "";
+    const expectedPureTitle = previewLabel.replace(/^Preview\s+/i, "").trim();
+    assert.ok(expectedPureTitle.length > 0, `expected non-empty preview aria-label, got "${previewLabel}"`);
+
+    await firstPurePreview.click();
+    await page.waitForFunction(
+      (expected) =>
+        !document.querySelector("#directory")?.open &&
+        Boolean(document.querySelector("#publisher")?.hidden) &&
+        (document.querySelector("#title")?.textContent || "").trim() === expected,
+      expectedPureTitle,
+      { timeout: 5_000 },
+    );
+    const subCaseB = await page.evaluate(() => ({
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+      publisherHidden: Boolean(document.querySelector("#publisher")?.hidden),
+      urlPublisher: new URL(location.href).searchParams.get("publisher"),
+      platform: document.querySelector("#platform")?.value || "",
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+      activeElementId: document.activeElement?.id || "",
+      cardsCount: document.querySelectorAll("#cards button").length,
+    }));
+    assert.equal(subCaseB.dirOpen, false);
+    assert.equal(subCaseB.publisherHidden, true, "#publisher must hide on @pure .directory-preview click");
+    assert.equal(subCaseB.urlPublisher, null, "?publisher URL param must clear on @pure .directory-preview click");
+    assert.equal(subCaseB.platform, "@pure", "#platform must reflect @pure mode");
+    assert.equal(subCaseB.title, expectedPureTitle, "#title must match previewed @pure app");
+    assert.equal(subCaseB.activeElementId, "title");
+    assert.ok(subCaseB.cardsCount >= 1, `expected >=1 @pure card, got ${subCaseB.cardsCount}`);
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+  });
+
+  test("[T5-FE-17] Live Chromium standalone /try/player/?app=sokoban account-switch lockSession() presence teardown & &iroh=override guard", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+
+    // 1. Open standalone /try/player/?app=sokoban as alice -> verify 1 opening ping and 0 leave
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+      path: "/try/player/?app=sokoban",
+    });
+    await page.waitForFunction(
+      () => document.body?.dataset?.state === "ready",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await page.waitForFunction(() => true);
+    // Poll briefly for the async /try/player/profile -> opening ping round-trip
+    for (let i = 0; i < 30; i += 1) {
+      const pings = server.requests.filter(
+        (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "sokoban",
+      );
+      if (pings.length >= 1) break;
+      await page.waitForTimeout(50);
+    }
+
+    const pingsBefore = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "sokoban",
+    );
+    const leavesBefore = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "leave" && r.body?.id === "sokoban",
+    );
+    assert.equal(pingsBefore.length, 1, "expected exactly 1 opening ping for alice");
+    assert.equal(pingsBefore[0].body?.owner, actors.alice.id, "opening ping owner must be alice");
+    assert.equal(leavesBefore.length, 0, "expected 0 leave calls before account switch");
+
+    const { body: catBefore } = await server.getCatalog(actors.alice);
+    const sokobanBefore = catBefore.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokobanBefore.active, 1, "sokoban active should be 1 after opening ping");
+    assert.equal(sokobanBefore.opens, 1);
+    assert.equal(sokobanBefore.users, 1);
+
+    // 2. Switch server actor to bob and trigger watchOwner() via focus -> lockSession() stops presence & emits leave for alice
+    server.setActor(actors.bob);
+    const leaveResponsePromise = page.waitForResponse(
+      (res) =>
+        new URL(res.url()).pathname === "/try/store/api" &&
+        res.request().method() === "POST" &&
+        (res.request().postData() || "").includes('"op":"leave"'),
+      { timeout: 10_000 },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForFunction(
+      () => document.body?.dataset?.state === "locked",
+      undefined,
+      { timeout: 10_000 },
+    );
+    const leaveRes = await leaveResponsePromise;
+    await page.waitForTimeout(150);
+
+    const leavesAfter = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "leave" && r.body?.id === "sokoban",
+    );
+    const pingsAfter = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "sokoban",
+    );
+    const bobPings = pingsAfter.filter((r) => r.body?.owner === actors.bob.id || r.actor?.id === actors.bob.id);
+    assert.equal(leavesAfter.length, 1, "lockSession() must emit exactly 1 leave for prior owner");
+    assert.equal(leavesAfter[0].body?.owner, actors.alice.id, "leave owner must be prior owner alice");
+    assert.equal(leavesAfter[0].body?.lease?.revision, 2, "leave lease revision must advance to 2");
+    assert.equal(leaveRes.status(), 409, "server owner-mismatch fence must reject bob sending leave on alice's lease with 409");
+    assert.equal(pingsAfter.length, 1, "locked session must not emit any further ping calls");
+    assert.equal(bobPings.length, 0, "0 ping calls must occur for bob");
+
+    // Subsequent pagehide on locked tab must be idempotent (0 duplicate leaves)
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await page.waitForTimeout(200);
+    const leavesAfterPagehide = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "leave" && r.body?.id === "sokoban",
+    );
+    assert.equal(leavesAfterPagehide.length, 1, "pagehide after lockSession() must not emit duplicate leave");
+
+    // Catalog stats must remain unpolluted by bob
+    const { body: catAfterLock } = await server.getCatalog(actors.bob);
+    const sokobanAfterLock = catAfterLock.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokobanAfterLock.opens, 1, "bob account switch must not increment opens");
+    assert.equal(sokobanAfterLock.users, 1, "bob account switch must not increment unique users");
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+
+    // 3. Verify same-owner normal leave drops active to 0 cleanly when alice closes her own standalone player
+    const serverSameOwner = await startLaunchpadServer(t, { actor: actors.alice });
+    const {
+      page: alicePage,
+      assertNoExternalRequests: assertNoAliceExt,
+      assertNoPageErrors: assertNoAliceErr,
+    } = await openPage(t, browser, serverSameOwner, {
+      path: "/try/player/?app=sokoban",
+    });
+    await alicePage.waitForFunction(
+      () => document.body?.dataset?.state === "ready",
+      undefined,
+      { timeout: 10_000 },
+    );
+    for (let i = 0; i < 30; i += 1) {
+      const pings = serverSameOwner.requests.filter(
+        (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "sokoban",
+      );
+      if (pings.length >= 1) break;
+      await alicePage.waitForTimeout(50);
+    }
+    await alicePage.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    for (let i = 0; i < 30; i += 1) {
+      const leaves = serverSameOwner.requests.filter(
+        (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "leave" && r.body?.id === "sokoban",
+      );
+      if (leaves.length >= 1) break;
+      await alicePage.waitForTimeout(50);
+    }
+    const { body: catAfterLeave } = await serverSameOwner.getCatalog(actors.alice);
+    const sokobanAfterLeave = catAfterLeave.listings.find((x) => x.id === "sokoban");
+    assert.equal(sokobanAfterLeave.active, 0, "same-owner leave must drop sokoban active to 0");
+    assertNoAliceExt();
+    assertNoAliceErr();
+
+    // 4. Verify /try/player/?app=sokoban&iroh=override sends 0 presence POSTs (hasOverride fail-closed guard)
+    serverSameOwner.clearRequests();
+    const {
+      page: overridePage,
+      assertNoExternalRequests: assertNoOverrideExt,
+      assertNoPageErrors: assertNoOverrideErr,
+    } = await openPage(t, browser, serverSameOwner, {
+      path: "/try/player/?app=sokoban&iroh=override",
+    });
+    await overridePage.waitForFunction(
+      () => document.body?.dataset?.state === "ready",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await overridePage.waitForTimeout(350);
+    const overridePosts = serverSameOwner.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST",
+    );
+    assert.equal(overridePosts.length, 0, "&iroh=override must send 0 presence POSTs (hasOverride fail-closed guard)");
+    assertNoOverrideExt();
+    assertNoOverrideErr();
   });
 });

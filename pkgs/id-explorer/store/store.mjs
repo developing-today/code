@@ -2157,13 +2157,17 @@ function renderDirectory() {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         directory.close();
+        publisher = "";
         tab = "all";
         clearIncompatibleAppFilters(x);
         $("#search").value = "";
         $("#platform").value = mode;
         browse(x.id);
-        $("#title").tabIndex = -1;
-        $("#title").focus({preventScroll:true});
+        const heading = $("#title");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({preventScroll:true});
+        }
         $("#detail").scrollIntoView({block:"start"});
       };
       item.classList.add("game-entry");
