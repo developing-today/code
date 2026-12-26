@@ -136,8 +136,11 @@ proptest! {
 
         let mut state = TelnetClientState::default();
         let parsed = parse_iac_stream(&stream, &mut state);
-        prop_assert_eq!(state.width, width);
-        prop_assert_eq!(state.height, height);
+        // NAWS dimensions are clamped on current main (width to 240,
+        // height to 100; see `world_telnet`'s own
+        // `naws_subnegotiation_clamps_dimensions_and_ignores_zero` proptest).
+        prop_assert_eq!(state.width, width.min(240));
+        prop_assert_eq!(state.height, height.min(100));
         prop_assert_eq!(state.ttype.as_deref(), Some(ttype.as_str()));
 
         let mut expected = vec![IAC];

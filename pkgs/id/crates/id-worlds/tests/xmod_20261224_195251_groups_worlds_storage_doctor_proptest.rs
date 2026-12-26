@@ -285,8 +285,13 @@ proptest! {
         let expected_fails = severities.iter().filter(|&&s| s == Severity::Fail).count();
         prop_assert_eq!(report.failure_count(), expected_fails);
         prop_assert_eq!(report.has_failures(), expected_fails > 0);
-        prop_assert_eq!(report.healthy(), expected_fails == 0);
-        prop_assert_eq!(report.exit_result().is_ok(), report.healthy());
+        // `healthy()` is strict on current main: every finding must be `Ok`
+        // (a warning makes the report unhealthy), while the exit decision
+        // only fails on `Fail` findings — see the `DoctorReport::healthy`
+        // doc and the warn-only unit test in `world_doctor`.
+        let expected_healthy = severities.iter().all(|&s| s == Severity::Ok);
+        prop_assert_eq!(report.healthy(), expected_healthy);
+        prop_assert_eq!(report.exit_result().is_ok(), expected_fails == 0);
 
         let text = report.render_text();
         for f in &report.findings {

@@ -133,19 +133,77 @@ proptest! {
         after in prop_oneof![0_u64..32_u64, Just(u64::MAX)],
         limit in prop_oneof![0_usize..64_usize, Just(MAX_TRANSPARENCY_PAGE + 100), Just(usize::MAX)],
     ) {
+        // `from_entries` validates a per-record state machine on current
+        // main (see `TransparencyList::check_next`): a removal/refusal must
+        // not already be hidden, and a reinstatement must reverse that
+        // record's latest hiding decision with the same reason and record.
+        // Walk the generated actions through that machine, converting an
+        // action that the machine would refuse into the valid transition
+        // for the record's current state, so the list under test is always
+        // well formed while still mixing all three actions.
+        let mut hiding: std::collections::BTreeMap<
+            String,
+            (u64, ReasonClass, ProgramIdentity),
+        > = std::collections::BTreeMap::new();
         let mut entries = Vec::with_capacity(specs.len());
         for (idx, (author_seed, hash_tag, action, reason)) in specs.into_iter().enumerate() {
             let seq = u64::try_from(idx).unwrap_or(0).saturating_add(1);
             let (_, record) = make_identity(author_seed, "prog", 1, [hash_tag; 32]);
-            entries.push(TransparencyEntry {
-                sequence: seq,
-                at: seq.saturating_mul(10),
-                action,
-                record,
-                reason,
-                reverses: None,
-                note: None,
-            });
+            let entry = match (action, hiding.remove(&record.content_hash)) {
+                (AdmissionAction::Reinstated, Some((rev_seq, rev_reason, rev_record))) => {
+                    TransparencyEntry {
+                        sequence: seq,
+                        at: seq.saturating_mul(10),
+                        action,
+                        record: rev_record,
+                        reason: rev_reason,
+                        reverses: Some(rev_seq),
+                        note: None,
+                    }
+                }
+                (AdmissionAction::Reinstated, None) => {
+                    hiding.insert(
+                        record.content_hash.clone(),
+                        (seq, reason, record.clone()),
+                    );
+                    TransparencyEntry {
+                        sequence: seq,
+                        at: seq.saturating_mul(10),
+                        action: AdmissionAction::Removed,
+                        record,
+                        reason,
+                        reverses: None,
+                        note: None,
+                    }
+                }
+                (_, Some((rev_seq, rev_reason, rev_record))) => {
+                    TransparencyEntry {
+                        sequence: seq,
+                        at: seq.saturating_mul(10),
+                        action: AdmissionAction::Reinstated,
+                        record: rev_record,
+                        reason: rev_reason,
+                        reverses: Some(rev_seq),
+                        note: None,
+                    }
+                }
+                (hide_action, None) => {
+                    hiding.insert(
+                        record.content_hash.clone(),
+                        (seq, reason, record.clone()),
+                    );
+                    TransparencyEntry {
+                        sequence: seq,
+                        at: seq.saturating_mul(10),
+                        action: hide_action,
+                        record,
+                        reason,
+                        reverses: None,
+                        note: None,
+                    }
+                }
+            };
+            entries.push(entry);
         }
 
         let list = TransparencyList::from_entries(entries.clone())

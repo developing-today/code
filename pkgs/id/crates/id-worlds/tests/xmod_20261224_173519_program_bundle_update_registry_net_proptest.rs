@@ -230,7 +230,16 @@ proptest! {
         let b_inst = make_bundle(&name_a, v1, b"inst".to_vec(), None, &author)?;
         let b_older = make_bundle(&name_a, v1 - 1, b"older".to_vec(), None, &author)?;
         let b_other_name = make_bundle(&name_b, v1 + 1, b"other-name".to_vec(), None, &author)?;
-        let b_newer_blank = make_bundle(&name_a, v1 + 1, b"newer".to_vec(), Some("   "), &author)?;
+        // Current manifest validation refuses a present-but-blank changelog
+        // at export ("changelog must not be empty when present"), so the
+        // blank-changelog bundle can no longer be constructed; the
+        // `NO_CHANGELOG` fallback is exercised through the absent-changelog
+        // bundle instead.
+        prop_assert!(
+            make_bundle(&name_a, v1 + 1, b"newer".to_vec(), Some("   "), &author).is_err(),
+            "whitespace-only changelog should be refused at export"
+        );
+        let b_newer_blank = make_bundle(&name_a, v1 + 1, b"newer".to_vec(), None, &author)?;
 
         let installed = b_inst.provenance();
         prop_assert!(

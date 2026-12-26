@@ -85,8 +85,25 @@ proptest! {
         let validated = validate_journal_file(&journal_path);
         prop_assert_eq!(validated.is_ok(), in_window);
 
+        // `run_doctor` also checks the platform directory, which fails when
+        // no directory is supplied; give it a synthetic complete platform
+        // (the same shape as `world_doctor`'s own `healthy_inputs`) so the
+        // report-level assertions below isolate the journal finding.
+        let platform_dir = tempfile::tempdir()
+            .map_err(|e| TestCaseError::fail(format!("platform tempdir failed: {e}")))?;
+        std::fs::create_dir_all(platform_dir.path().join("targets/wasm32"))
+            .map_err(|e| TestCaseError::fail(format!("platform mkdir failed: {e}")))?;
+        std::fs::write(platform_dir.path().join("platform.roc"), "platform")
+            .map_err(|e| TestCaseError::fail(format!("platform.roc write failed: {e}")))?;
+        std::fs::write(
+            platform_dir.path().join("targets/wasm32/host.wasm"),
+            "wasm",
+        )
+        .map_err(|e| TestCaseError::fail(format!("host.wasm write failed: {e}")))?;
+
         let report = run_doctor(&DoctorInputs {
             roc_resolved: Some(Ok("/usr/bin/roc".to_owned())),
+            platform_dir: Some(platform_dir.path().to_path_buf()),
             journal: Some(journal_path),
             now_ms: Some(1_795_000_000_000),
             ..DoctorInputs::default()

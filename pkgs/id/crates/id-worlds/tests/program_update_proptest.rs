@@ -115,10 +115,28 @@ proptest! {
             prop_assert!(false, "installed bundle should export");
             return Ok(());
         };
+        // Current manifest validation refuses a present-but-blank changelog
+        // at export (`check_discovery`: "changelog must not be empty when
+        // present"), so a whitespace-only changelog can never reach
+        // `decide_update` on a real bundle; the `NO_CHANGELOG` fallback is
+        // exercised through the absent-changelog case instead (matching
+        // `program_update`'s own in-module proptest, where the blank mode
+        // maps to `None`).
+        if let Some(text) = changelog_opt.as_deref() {
+            if text.trim().is_empty() {
+                prop_assert!(
+                    make_bundle(&name, v_installed + v_delta, Some(text), &key).is_err(),
+                    "whitespace-only changelog should be refused at export"
+                );
+            }
+        }
+        let export_changelog = changelog_opt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
         let Ok(cand_bundle) = make_bundle(
             &name,
             v_installed + v_delta,
-            changelog_opt.as_deref(),
+            export_changelog,
             &key,
         ) else {
             prop_assert!(false, "candidate bundle should export");

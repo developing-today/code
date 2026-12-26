@@ -125,7 +125,7 @@ proptest! {
         anchor in any::<[u8; 32]>(),
         first_seq in 1u64..1_000,
         frames in prop::collection::vec(prop::collection::vec(any::<u8>(), 1..64), 1..6),
-        torn_tail in prop::collection::vec(any::<u8>(), 0..16),
+        torn_len in 0usize..16,
     ) {
         // State transition determinism and seq sensitivity.
         let s1 = advance_state(&anchor, first_seq, &frames[0]);
@@ -159,7 +159,20 @@ proptest! {
         prop_assert_eq!(ring.next_seq(), first_seq + frames.len() as u64);
         drop(ring);
 
-        // Append torn trailing bytes to simulate a mid-write crash.
+        // Append a torn final record to simulate a mid-write crash: a
+        // truncated prefix of the would-be next record (its sequence and a
+        // plausible frame length, then partial bytes). Arbitrary garbage
+        // bytes are NOT a torn write on current main — `recover` fails
+        // closed with `Tampered` when the tail cannot be a prefix of a
+        // valid record (an impossible declared length), matching
+        // `capture_bridge`'s own recovery tests, whose torn tail is a
+        // plausible partial record.
+        let next_seq = first_seq + frames.len() as u64;
+        let mut torn_tail = Vec::new();
+        torn_tail.extend_from_slice(&next_seq.to_le_bytes());
+        torn_tail.extend_from_slice(&42u32.to_le_bytes());
+        torn_tail.extend_from_slice(&[0xA5; 42 + 32]);
+        torn_tail.truncate(torn_len);
         if !torn_tail.is_empty() {
             let mut file = OpenOptions::new()
                 .append(true)

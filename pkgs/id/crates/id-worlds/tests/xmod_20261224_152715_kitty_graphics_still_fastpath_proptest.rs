@@ -53,7 +53,11 @@ proptest! {
         let mut gate = GraphicsGate::new(true);
         let first_q = gate.query(class);
         prop_assert!(first_q.is_some());
-        prop_assert_eq!(gate.query(class), None);
+        // Re-querying is not one-shot on current main: `GraphicsGate::query`
+        // re-sends the class query and closes that class until a matching
+        // answer is recorded (see `test_requery_pauses_only_the_selected_payload_class`
+        // in `kitty_graphics`); it returns the query again, not `None`.
+        prop_assert_eq!(gate.query(class), first_q);
         prop_assert!(!gate.accepts(class));
 
         let Some(image_id) = NonZeroU32::new(id_raw) else {
@@ -266,7 +270,10 @@ proptest! {
         prop_assert!(pq.starts_with("\x1b_G"));
         prop_assert!(pq.ends_with("\x1b\\"));
 
-        let reply = format!("\x1b_Gi={image_id},U=1,C=1;OK\x1b\\");
+        // A placeholder feature reply must carry the `e=T` query marker the
+        // query itself sent (`encode_placeholder_query`); without it
+        // `parse_placeholder_reply` returns `None` on current main.
+        let reply = format!("\x1b_Gi={image_id},e=T,U=1,C=1;OK\x1b\\");
         let parsed = parse_placeholder_reply(reply.as_bytes(), image_id);
         prop_assert!(parsed.is_some());
         if let Some(support) = parsed {

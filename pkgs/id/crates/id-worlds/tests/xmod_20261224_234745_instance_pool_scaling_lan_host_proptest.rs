@@ -16,7 +16,19 @@ use id_worlds::instance_pool::{
 };
 use id_worlds::world::ReplicaFreshness;
 use id_worlds::world::spill_controller::sign_cursor_proof;
+use id_worlds::world::spill_pool::READER_OBSERVATION_CYCLES;
 use proptest::prelude::*;
+
+/// A real iroh endpoint ticket, built the way `instance_pool`'s own
+/// production tests build one: `Shape2Ticket::sign` parses the embedded
+/// endpoint ticket on current main, so a placeholder string is refused
+/// ("invalid endpoint ticket: invalid symbol at 0").
+fn sample_endpoint_ticket(seed: u8) -> String {
+    let secret = iroh_base::SecretKey::from_bytes(&[seed; 32]);
+    let sock = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 77)), 4433);
+    let addr = iroh::EndpointAddr::from_parts(secret.public(), [iroh::TransportAddr::Ip(sock)]);
+    id_sync::lan_ticket::endpoint_ticket_for_addr(addr)
+}
 
 fn test_registration(
     app_id: &str,
@@ -287,16 +299,23 @@ proptest! {
         prop_assert!(pool.register_peer_cursor_proof(good_proof).is_ok());
 
         let journal_tip = replayed_position.saturating_add(extra_lag);
-        let _ = pool.observe_spill_peer(
-            "peer-a",
-            1,
-            true,
-            true,
-            true,
-            replayed_position,
-            journal_tip,
-            1,
-        );
+        // Eligibility on current main also requires the reader-join
+        // observation window: `READER_OBSERVATION_CYCLES` consecutive
+        // within-bound observations (see `PoolMember::eligible` and
+        // `instance_pool`'s own `make_eligible_peer` test helper). A single
+        // observation never makes a peer eligible.
+        for cycle in 1..=u64::from(READER_OBSERVATION_CYCLES) {
+            let _ = pool.observe_spill_peer(
+                "peer-a",
+                cycle,
+                true,
+                true,
+                true,
+                replayed_position,
+                journal_tip,
+                1,
+            );
+        }
         let status = pool.spill_peer_status(journal_tip);
         prop_assert_eq!(status.len(), 1);
         if let Some((peer, eligible)) = status.first() {
@@ -329,7 +348,7 @@ proptest! {
             world_id: String::from("   "),
             journal_schema: String::from("id.journal/v1"),
             capabilities: caps.clone(),
-            endpoint_ticket: String::from("endpoint-ticket-test"),
+            endpoint_ticket: sample_endpoint_ticket(key_seed),
             home_relay_urls: Vec::new(),
             lan_addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9001)],
             facts_hash: [0x22; 32],
@@ -358,7 +377,7 @@ proptest! {
             world_id: world_id.clone(),
             journal_schema: String::from("id.journal/v1"),
             capabilities: caps.clone(),
-            endpoint_ticket: String::from("endpoint-ticket-test"),
+            endpoint_ticket: sample_endpoint_ticket(key_seed),
             home_relay_urls: Vec::new(),
             lan_addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9001)],
             facts_hash: [0x22; 32],
