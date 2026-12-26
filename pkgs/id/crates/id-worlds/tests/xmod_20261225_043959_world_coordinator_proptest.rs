@@ -203,9 +203,9 @@ proptest! {
         let Ok(completion) = coord.complete(&handoff_id) else {
             return Err(TestCaseError::fail("expected completion to succeed"));
         };
-        prop_assert_eq!(completion.entity_ref, entity_ref);
-        prop_assert_eq!(completion.source_region, source_region);
-        prop_assert_eq!(completion.target_region, target_region);
+        prop_assert_eq!(completion.entity_ref, entity_ref.clone());
+        prop_assert_eq!(completion.source_region, source_region.clone());
+        prop_assert_eq!(completion.target_region, target_region.clone());
         prop_assert_eq!(completion.new_owner_epoch, owner_epoch + 1);
         prop_assert_eq!(completion.new_region_map_epoch, region_map_epoch + 1);
         prop_assert_eq!(completion.payload_digest, digest);
