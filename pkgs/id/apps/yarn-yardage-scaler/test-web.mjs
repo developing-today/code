@@ -28,7 +28,7 @@ assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Worked example: 7 skeins, 1050 m purchased, 350 g, gauge risk flagged.
 app.update(1, route[0]);
-assert.deepEqual(app.records().lines.filter(isAnswer), [
+assert.deepEqual(app.records().lines, [
   "Buy 7 skeins",
   "Purchased yardage: 1050 m",
   "Total project weight: 350 g",
@@ -41,7 +41,7 @@ app.update(1, route[1]);
 const snap = app.snapshot();
 const rec = app.records();
 assert.equal(rec.ok, true);
-assert.deepEqual(rec.lines.filter(isAnswer), [
+assert.deepEqual(rec.lines, [
   "Buy 5 skeins",
   "Purchased yardage: 500 m",
   "Total project weight: 200 g",

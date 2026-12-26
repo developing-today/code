@@ -369,8 +369,11 @@ hint_mark = |m, enforce| if enforce and m.hints >= hint_cap {
 
 ## Spending past the press budget without solving closes the facade.
 ## A winning press counts even when it spends the last of the budget.
-after_press : Model, Bool -> Model
-after_press = |m, enforce| if enforce and m.phase == "in_progress" and m.marks > press_budget(m) { { ..m, phase: "lost" } } else { m }
+## The closure is for crossing the budget in live play: a model a
+## legacy tape restored already past the budget is not closed by its
+## next press — it can be finished, banking nothing per clean_win.
+after_press : U64, Model, Bool -> Model
+after_press = |before_marks, m, enforce| if enforce and m.phase == "in_progress" and m.marks > press_budget(m) and before_marks <= press_budget(m) { { ..m, phase: "lost" } } else { m }
 
 ## Every surface speaks the same commands: the declared button labels, the
 ## words a text or terminal player types, capitals, arrows and WASD all land
@@ -451,9 +454,9 @@ update_mode = |m, raw, enforce| {
     else if m.phase != "in_progress" { { ..m, msg: "NOTICE: this facade is closed. Reset retries it, Next deals another." } }
     else if key == "v" { capped(level_model(m)) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
-    else if key == "x" { capped(after_press(mark(m, key), enforce)) }
+    else if key == "x" { capped(after_press(m.marks, mark(m, key), enforce)) }
     else if key == "z" { capped(mark(m, key)) }
-    else if key == "h" { capped(after_press(hint_mark(m, enforce), enforce)) }
+    else if key == "h" { capped(after_press(m.marks, hint_mark(m, enforce), enforce)) }
     else { m }
 }
 
@@ -769,11 +772,11 @@ expect {
 }
 # The seed deals different facades, seed 0 keeps its legacy deal, and a
 # forged tape claiming banked points outright restores to a fresh game.
-expect init(0).truth != init(1).truth and init(0).tenants != init(1).tenants and restore("WT1002bbbb") == init(0) and restore("WT1002nnnn") == play(init(0), "nnnn")
+expect init(0).truth != init(1).truth and init(0).tenants != init(1).tenants and restore("WT1102bbbb") == init(0) and restore("WT1102nnnn") == play(init(0), "nnnn")
 # Legacy tapes past the hint cap restore exactly, but a legacy finish
 # past the press budget scores nothing, banks nothing, escalates nothing.
 expect {
-    legacy_hints = restore("WT1002hhhhhhhh")
-    legacy_finish = play(restore("WT1002xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
-    legacy_hints.phase == "won" and legacy_hints.marks == 24 and legacy_hints.hints == 8 and snapshot(legacy_hints) == "WT1002hhhhhhhh" and legacy_finish.phase == "won" and legacy_finish.marks == 38 and points(legacy_finish) == 0 and grade(legacy_finish) == "F" and update(legacy_finish, 1, "next").banked == 0 and update(legacy_finish, 1, "next").difficulty == 2
+    legacy_hints = restore("WT1102hhhhhhhh")
+    legacy_finish = play(restore("WT1102xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
+    legacy_hints.phase == "won" and legacy_hints.marks == 24 and legacy_hints.hints == 8 and snapshot(legacy_hints) == "WT1102hhhhhhhh" and legacy_finish.phase == "won" and legacy_finish.marks == 38 and points(legacy_finish) == 0 and grade(legacy_finish) == "F" and update(legacy_finish, 1, "next").banked == 0 and update(legacy_finish, 1, "next").difficulty == 2
 }

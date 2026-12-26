@@ -1602,14 +1602,14 @@ expect {
 ## win change nothing but the message: only a planner command that
 ## succeeds clears the finished campaign into the next rotation.
 expect {
-    based = enter(init(0), ["subnet 10.6.0.0/24", "peer a"])
-    refused = update(based, 1, "subnet 10.6.0.2/30")
+    based = enter(init(0), ["subnet 10.6.0.0/24", "peer a", "peer b", "peer c"])
+    refused = update(based, 1, "subnet 10.6.0.4/30")
     won = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 51820", "answer 65534"])
     junked = update(won, 1, "subnet x")
     malformed = update(won, 1, "config now")
     planned = update(won, 1, "subnet 10.6.0.0/24")
     !refused.ok and refused.peers == based.peers and refused.subnet == based.subnet
-        and Str.contains(refused.message, "not a peer address in 10.6.0.2/30")
+        and Str.contains(refused.message, "not a peer address in 10.6.0.4/30")
         and restore(snapshot(based)) == based
         and !junked.ok and junked.game_status == 2 and junked.game_score == 1930 and junked.game_seed == 0 and junked.game_cycle == 0
         and !malformed.ok and malformed.game_status == 2 and Str.contains(malformed.message, "NOTICE:")
