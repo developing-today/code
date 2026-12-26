@@ -127,11 +127,11 @@ proptest! {
             1,
         );
         let reg_err = verify_listing(&unlisted, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(&reg_err, &ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
 
         // Unbound app listing succeeds.
@@ -160,7 +160,7 @@ proptest! {
             3,
         );
         let app_err = verify_listing(&app_bound, Some(&record), ListingSource::Direct, now).unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(&app_err, &ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
     }
 
@@ -192,12 +192,12 @@ proptest! {
 
         // FactsMissing
         let missing = verify_listing(&bound_ann, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(&missing, &ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // FactsMismatch (wrong digest)
         let mismatch = verify_listing(&bound_ann, Some(&other_epoch), ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(&mismatch, &ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         // FactsMismatch (supplied when unbound)
@@ -223,7 +223,7 @@ proptest! {
         )
         .signature;
         let sig_err = verify_listing(&bound_ann, Some(&bad_sig_record), ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(sig_err, ListingRefusal::FactsSignature);
+        prop_assert_eq!(&sig_err, &ListingRefusal::FactsSignature);
         prop_assert_eq!(sig_err.code(), "listing.facts_signature");
 
         // Expired announcement -> ListingRefusal::Announcement(_)
