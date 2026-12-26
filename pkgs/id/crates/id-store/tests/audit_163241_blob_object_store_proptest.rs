@@ -83,9 +83,12 @@ proptest! {
         store.pin_content(&cid, "pin-1").unwrap();
         prop_assert_eq!(store.list_pins_for_content(&cid).unwrap().len(), 1);
 
-        // Deletion must be refused while pinned.
+        // Deletion must be refused while pinned. The blob-deletion
+        // refusal is `BlobPinned` (blob_object_store.rs
+        // `delete_unpinned_blob` docs and `ensure_blob_unpinned_in_txn`);
+        // `ContentPinned` is the refusal for orphan-payload deletion.
         let err = store.delete_unpinned_blob(&opened.id).unwrap_err();
-        prop_assert!(matches!(err, BlobObjectStoreError::ContentPinned { .. }), "expected ContentPinned");
+        prop_assert!(matches!(err, BlobObjectStoreError::BlobPinned { .. }), "expected BlobPinned");
         prop_assert!(store.has_object(&opened.id).unwrap());
         prop_assert!(store.has_payload(&cid).unwrap());
 
