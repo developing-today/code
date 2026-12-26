@@ -507,7 +507,7 @@ challenge_variant = |model| {
 }
 
 current_question : Model -> { prompt : Str, answer : U64, step : Str }
-current_question = |model| challenge_question(challenge_variant(model), model.challenge_round)"
+current_question = |model| challenge_question(challenge_variant(model), model.challenge_round)
 
 ## Ballots in a challenge prompt are 0-based pick lists here, exactly as
 ## `cast` stores them; the prompt shows them 1-based.
