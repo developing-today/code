@@ -11,7 +11,7 @@
 //   AC5: Preserved id.vm-save/v1 keys, /try/system/<id>/ routes, directory layout, and HTML landmarks.
 
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   copyFileSync,
   cpSync,
@@ -36,7 +36,6 @@ import {
   launchHeadlessChrome,
   oracleName,
   repoPath,
-  runCli,
 } from "../helpers/env.mjs";
 import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
 
@@ -104,13 +103,15 @@ const VALID_CONFORMANCE_21467 = Object.freeze({
  * so Tier 1 runs never write __pycache__/*.pyc into the repository/worktree.
  */
 function runPythonIsolated(args, opts = {}) {
-  return runCli("python3", ["-I", "-B", ...args], {
+  return execFileAsync("python3", ["-I", "-B", ...args], {
+    cwd: getRepoRoot(),
+    timeout: 30000,
     ...opts,
     env: { ...process.env, ...(opts.env || {}), PYTHONDONTWRITEBYTECODE: "1" },
   });
 }
 
-function parseFantasyConsoleTomls() {
+async function parseFantasyConsoleTomls() {
   const script = [
     "import json, pathlib, sys, tomllib",
     "d = pathlib.Path(sys.argv[1])",
@@ -119,7 +120,7 @@ function parseFantasyConsoleTomls() {
     "    out[p.stem] = tomllib.loads(p.read_text('utf-8'))",
     "print(json.dumps(out))",
   ].join("\n");
-  const res = runPythonIsolated(["-c", script, repoPath("pkgs/id/platforms/fantasy-console")]);
+  const res = await runPythonIsolated(["-c", script, repoPath("pkgs/id/platforms/fantasy-console")]);
   assert.equal(res.status, 0, `Failed parsing fantasy-console/*.toml: ${res.stderr}`);
   return JSON.parse(res.stdout);
 }
@@ -138,7 +139,7 @@ const BROWSER_MIME_TYPES = Object.freeze({
   ".webmanifest": "application/manifest+json; charset=utf-8",
 });
 
-// Minimal valid W3C WASM-4 cartridge binary (imports env.memory 1..1 page and exports
+// Minimal valid 66-byte W3C WASM-4 cartridge binary (imports env.memory 1..1 page and exports
 // start() & update()) served for /try/platforms/trail.wasm only when built/try/platforms/trail.wasm
 // has not been pre-staged. Loaded natively by Chromium WebAssembly.instantiate (zero JS shims).
 const MINIMAL_WASM4_TRAIL_CARTRIDGE = new Uint8Array([
@@ -152,18 +153,265 @@ const MINIMAL_WASM4_TRAIL_CARTRIDGE = new Uint8Array([
   0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b,
 ]);
 
-function execFileAsync(cmd, args, opts = {}) {
-  return new Promise((resolve) => {
-    execFile(
-      cmd,
-      args,
-      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...opts },
-      (error, stdout, stderr) => {
-        const status = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-        resolve({ status, stdout: stdout ?? "", stderr: stderr ?? "", error: error ?? null });
-      },
-    );
+const ACTIVE_TMP_DIRS = new Set();
+const ACTIVE_ASYNC_CLEANUPS = new Set();
+const ACTIVE_ABORT_CONTROLLERS = new Set();
+const ACTIVE_CHILD_PROCS = new Set();
+let terminationObserved = false;
+let signalShutdownInFlight = false;
+
+function removeTrackedTmpDir(dirPath) {
+  if (!dirPath) return;
+  try {
+    rmSync(dirPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  } catch {
+    // Best-effort cleanup during teardown; keep tracked for exit retry if still present.
+  }
+  if (!existsSync(dirPath)) {
+    ACTIVE_TMP_DIRS.delete(dirPath);
+  }
+}
+
+function removeAllTrackedTmpDirs() {
+  for (const dirPath of [...ACTIVE_TMP_DIRS]) {
+    removeTrackedTmpDir(dirPath);
+  }
+}
+
+function isChildPgrpAlive(pid) {
+  if (typeof pid !== "number" || pid <= 0) return false;
+  try {
+    process.kill(process.platform !== "win32" ? -pid : pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function killChildPgrp(pid, sig) {
+  if (typeof pid !== "number" || pid <= 0) return;
+  if (process.platform !== "win32") {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch (err) {
+      if (err?.code === "ESRCH") return;
+    }
+  }
+  try {
+    process.kill(pid, sig);
+  } catch {
+    // Already exited.
+  }
+}
+
+async function terminateChildPgrp(pid, graceMs = 350) {
+  if (typeof pid !== "number" || pid <= 0) return;
+  killChildPgrp(pid, "SIGTERM");
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline && isChildPgrpAlive(pid)) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  if (isChildPgrpAlive(pid)) {
+    killChildPgrp(pid, "SIGKILL");
+    const killDeadline = Date.now() + 250;
+    while (Date.now() < killDeadline && isChildPgrpAlive(pid)) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}
+
+async function terminateActiveChildProcs() {
+  const procs = [...ACTIVE_CHILD_PROCS];
+  if (procs.length === 0) return;
+  const waits = procs.map(async (proc) => {
+    const pid = proc.pid;
+    await terminateChildPgrp(pid, 350);
+    ACTIVE_CHILD_PROCS.delete(proc);
   });
+  await Promise.race([
+    Promise.allSettled(waits),
+    new Promise((resolve) => setTimeout(resolve, 1200)),
+  ]);
+}
+
+process.on("exit", () => {
+  for (const proc of [...ACTIVE_CHILD_PROCS]) {
+    killChildPgrp(proc.pid, "SIGKILL");
+  }
+  removeAllTrackedTmpDirs();
+});
+
+for (const sig of ["SIGTERM", "SIGINT"]) {
+  process.on(sig, () => {
+    terminationObserved = true;
+    if (signalShutdownInFlight) return;
+    signalShutdownInFlight = true;
+    const exitCode = sig === "SIGINT" ? 130 : 143;
+    const watchdog = setTimeout(() => {
+      for (const proc of [...ACTIVE_CHILD_PROCS]) {
+        killChildPgrp(proc.pid, "SIGKILL");
+      }
+      removeAllTrackedTmpDirs();
+      process.exit(exitCode);
+    }, 2800);
+    watchdog.unref();
+    for (const ac of [...ACTIVE_ABORT_CONTROLLERS]) {
+      try {
+        ac.abort(new Error(`Terminated by ${sig}`));
+      } catch {
+        // Ignore abort errors during shutdown.
+      }
+    }
+    const cleanups = [...ACTIVE_ASYNC_CLEANUPS].map((fn) =>
+      Promise.resolve()
+        .then(() => fn())
+        .catch(() => {}),
+    );
+    Promise.allSettled([terminateActiveChildProcs(), ...cleanups]).finally(() => {
+      clearTimeout(watchdog);
+      removeAllTrackedTmpDirs();
+      process.exit(exitCode);
+    });
+  });
+}
+
+function execFileAsync(cmd, args, opts = {}) {
+  const { cwd, env, timeout = 60000, signal = null } = opts;
+  if (terminationObserved || signal?.aborted) {
+    return Promise.resolve({ status: 1, stdout: "", stderr: "aborted", error: new Error("aborted") });
+  }
+  return new Promise((resolve) => {
+    const proc = spawn(cmd, args, {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+    const procPid = proc.pid;
+    ACTIVE_CHILD_PROCS.add(proc);
+
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let settled = false;
+    let killPromise = null;
+
+    proc.stdout?.on("data", (chunk) => stdoutChunks.push(chunk));
+    proc.stderr?.on("data", (chunk) => stderrChunks.push(chunk));
+
+    const triggerStop = () => {
+      if (!killPromise && typeof procPid === "number" && procPid > 0) {
+        killPromise = terminateChildPgrp(procPid, 350);
+      }
+    };
+
+    const timeoutTimer =
+      timeout > 0
+        ? setTimeout(() => {
+            triggerStop();
+          }, timeout)
+        : null;
+    timeoutTimer?.unref();
+
+    const onAbort = () => {
+      triggerStop();
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
+    const finish = async (code, sig, err = null) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      if (killPromise) {
+        await killPromise;
+      } else if (typeof procPid === "number" && procPid > 0 && isChildPgrpAlive(procPid)) {
+        await terminateChildPgrp(procPid, 200);
+      }
+      ACTIVE_CHILD_PROCS.delete(proc);
+      const status = typeof code === "number" ? code : 1;
+      resolve({
+        status,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        error: err ?? (sig ? new Error(`Terminated by ${sig}`) : null),
+      });
+    };
+
+    proc.once("error", (err) => {
+      void finish(1, null, err);
+    });
+    proc.once("close", (code, sig) => {
+      void finish(code, sig, null);
+    });
+  });
+}
+
+function isLexicallyWithin(baseDir, candidate) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedCand = path.resolve(candidate);
+  return resolvedCand === resolvedBase || resolvedCand.startsWith(resolvedBase + path.sep);
+}
+
+function isContainedRegularFile(baseDir, candidate, fallbackAllowedRoot = null, allowedRepoRoot = null) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedCand = path.resolve(candidate);
+  if (!isLexicallyWithin(resolvedBase, resolvedCand)) {
+    return false;
+  }
+  try {
+    if (!statSync(resolvedCand).isFile()) return false;
+    const realBase = realpathSync(resolvedBase);
+    const realCand = realpathSync(resolvedCand);
+    const realFallback =
+      fallbackAllowedRoot && existsSync(fallbackAllowedRoot)
+        ? realpathSync(fallbackAllowedRoot)
+        : null;
+    const realRepoRoot =
+      allowedRepoRoot && existsSync(allowedRepoRoot)
+        ? realpathSync(allowedRepoRoot)
+        : null;
+
+    const baseContained =
+      !realRepoRoot ||
+      isLexicallyWithin(realRepoRoot, realBase) ||
+      (realFallback !== null && isLexicallyWithin(realFallback, realBase));
+
+    if (baseContained && isLexicallyWithin(realBase, realCand)) {
+      return true;
+    }
+    if (realFallback !== null && isLexicallyWithin(realFallback, realCand)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedExplorerRelFile(relFile) {
+  const normalized = path.posix
+    .normalize(String(relFile || "").replace(/\/+/g, "/"))
+    .replace(/^\/+/, "");
+  const lower = normalized.toLowerCase();
+  return (
+    lower.startsWith("src/") ||
+    lower.startsWith("test/") ||
+    lower === ".git" ||
+    lower.startsWith(".git/") ||
+    lower.includes("/.git/") ||
+    lower === "package.json" ||
+    lower === "wrangler.toml" ||
+    lower === "super/shop-server.mjs" ||
+    lower === "super/places-server.mjs" ||
+    lower === "super/world.mjs"
+  );
 }
 
 /**
@@ -172,21 +420,37 @@ function execFileAsync(cmd, args, opts = {}) {
  * ephemeral `/tmp` build directory (always deleted in `finally`, zero worktree mutations,
  * zero JS shims).
  */
-async function resolveOrBuildLaunchpadWasm(root) {
+async function resolveOrBuildLaunchpadWasm(root, signal = null) {
   const stagedCandidates = [
-    "pkgs/id-explorer/built/try/store/launchpad.wasm",
-    "pkgs/id-explorer/built/try/player/apps/launchpad-web.wasm",
-    "pkgs/id/apps/launchpad/web/launchpad-web.wasm",
+    {
+      baseRel: "pkgs/id-explorer/built/try/store",
+      fileRel: "pkgs/id-explorer/built/try/store/launchpad.wasm",
+    },
+    {
+      baseRel: "pkgs/id-explorer/built/try/player/apps",
+      fileRel: "pkgs/id-explorer/built/try/player/apps/launchpad-web.wasm",
+    },
+    {
+      baseRel: "pkgs/id/apps/launchpad/web",
+      fileRel: "pkgs/id/apps/launchpad/web/launchpad-web.wasm",
+    },
   ];
-  for (const rel of stagedCandidates) {
-    const candidate = path.join(root, rel);
-    if (existsSync(candidate)) {
+  for (const { baseRel, fileRel } of stagedCandidates) {
+    const baseDir = path.resolve(root, baseRel);
+    const candidate = path.resolve(root, fileRel);
+    const fallbackDir = path.resolve(HARNESS_REPO_ROOT, baseRel);
+    if (isContainedRegularFile(baseDir, candidate, fallbackDir, root)) {
       return readFileSync(candidate);
     }
   }
 
+  if (terminationObserved || signal?.aborted) {
+    throw new Error("launchpad.wasm build aborted before start");
+  }
+
   const idRoot = path.join(root, "pkgs/id");
   const tmpBuildDir = mkdtempSync(path.join(os.tmpdir(), "e2e-32083-wasm-"));
+  ACTIVE_TMP_DIRS.add(tmpBuildDir);
   try {
     mkdirSync(path.join(tmpBuildDir, "examples/roc-web-wasm/targets/wasm32"), { recursive: true });
     mkdirSync(path.join(tmpBuildDir, "apps/launchpad/web"), { recursive: true });
@@ -221,13 +485,17 @@ async function resolveOrBuildLaunchpadWasm(root) {
         path.join(tmpBuildDir, "zig-cache"),
         `-femit-bin=${hostObj}`,
       ],
-      { cwd: tmpBuildDir, timeout: 60000 },
+      { cwd: tmpBuildDir, timeout: 60000, ...(signal ? { signal } : {}) },
     );
     assert.equal(
       zigRes.status,
       0,
       `zig build-obj of roc-web-wasm host.wasm failed (exit ${zigRes.status}): ${zigRes.stderr}`,
     );
+
+    if (signal?.aborted) {
+      throw new Error("launchpad.wasm build aborted after zig build-obj");
+    }
 
     const outWasm = path.join(tmpBuildDir, "launchpad.wasm");
     const rocRes = await execFileAsync(
@@ -241,7 +509,7 @@ async function resolveOrBuildLaunchpadWasm(root) {
         "--wasm-memory=8454144",
         `--output=${outWasm}`,
       ],
-      { cwd: tmpBuildDir, timeout: 60000 },
+      { cwd: tmpBuildDir, timeout: 60000, ...(signal ? { signal } : {}) },
     );
     assert.equal(
       rocRes.status,
@@ -251,32 +519,7 @@ async function resolveOrBuildLaunchpadWasm(root) {
     assert.equal(existsSync(outWasm), true, "roc build did not emit launchpad.wasm");
     return readFileSync(outWasm);
   } finally {
-    rmSync(tmpBuildDir, { recursive: true, force: true });
-  }
-}
-
-function isContainedRegularFile(baseDir, candidate, fallbackAllowedRoot = null) {
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedCand = path.resolve(candidate);
-  if (resolvedCand !== resolvedBase && !resolvedCand.startsWith(resolvedBase + path.sep)) {
-    return false;
-  }
-  try {
-    if (!statSync(resolvedCand).isFile()) return false;
-    const realBase = realpathSync(resolvedBase);
-    const realCand = realpathSync(resolvedCand);
-    if (realCand === realBase || realCand.startsWith(realBase + path.sep)) {
-      return true;
-    }
-    if (fallbackAllowedRoot && existsSync(fallbackAllowedRoot)) {
-      const realFallback = realpathSync(fallbackAllowedRoot);
-      if (realCand === realFallback || realCand.startsWith(realFallback + path.sep)) {
-        return true;
-      }
-    }
-    return false;
-  } catch {
-    return false;
+    removeTrackedTmpDir(tmpBuildDir);
   }
 }
 
@@ -290,6 +533,16 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
   const explorerRoot = path.resolve(root, "pkgs/id-explorer");
   const webRuntimeRoot = path.resolve(root, "pkgs/id/examples/roc-web-wasm/web");
   const flockViewRoot = path.resolve(root, "pkgs/id/examples/flock-view");
+  const studyExamplesRoot = path.resolve(root, "pkgs/id/apps/study/examples");
+  const idExamplesRoot = path.resolve(root, "pkgs/id/examples");
+  const builtPlatformsRoot = path.resolve(explorerRoot, "built/try/platforms");
+
+  const harnessExplorerRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id-explorer");
+  const harnessWebRuntimeRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web");
+  const harnessFlockViewRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id/examples/flock-view");
+  const harnessStudyExamplesRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id/apps/study/examples");
+  const harnessIdExamplesRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id/examples");
+  const harnessBuiltPlatformsRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id-explorer/built/try/platforms");
 
   const { storeActor, storeResponse } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
   const { catalogDb } = await importRepoModule("pkgs/id-explorer/test/catalog-db.mjs");
@@ -383,7 +636,7 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
         // Real roc-web-wasm runtime JS assets served verbatim from pkgs/id/examples/roc-web-wasm/web/.
         if (virtualRuntimeFiles.has(pathname)) {
           const target = path.join(webRuntimeRoot, virtualRuntimeFiles.get(pathname));
-          if (isContainedRegularFile(webRuntimeRoot, target, HARNESS_REPO_ROOT)) {
+          if (isContainedRegularFile(webRuntimeRoot, target, harnessWebRuntimeRoot, root)) {
             serveFile(res, target, "text/javascript; charset=utf-8");
             return;
           }
@@ -399,8 +652,11 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
         // Real staged guest WASM binaries when prebuilt on disk.
         if (stagedGuestWasms.has(pathname)) {
           for (const rel of stagedGuestWasms.get(pathname)) {
+            const relDir = path.dirname(rel);
+            const baseDir = path.resolve(root, relDir);
             const candidate = path.resolve(root, rel);
-            if (isContainedRegularFile(root, candidate, HARNESS_REPO_ROOT)) {
+            const fallbackDir = path.resolve(HARNESS_REPO_ROOT, relDir);
+            if (isContainedRegularFile(baseDir, candidate, fallbackDir, root)) {
               serveFile(res, candidate, "application/wasm");
               return;
             }
@@ -409,15 +665,15 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
 
         // Real Study deck JSON and real counter WASM modules from pkgs/id/.
         if (pathname === "/try/platforms/si-prefixes.json") {
-          const deckPath = path.resolve(root, "pkgs/id/apps/study/examples/si-prefixes.json");
-          if (existsSync(deckPath)) {
+          const deckPath = path.resolve(studyExamplesRoot, "si-prefixes.json");
+          if (isContainedRegularFile(studyExamplesRoot, deckPath, harnessStudyExamplesRoot, root)) {
             serveFile(res, deckPath, "application/json; charset=utf-8");
             return;
           }
         }
         if (counterWasms.has(pathname)) {
           const wasmPath = path.resolve(root, counterWasms.get(pathname));
-          if (existsSync(wasmPath)) {
+          if (isContainedRegularFile(idExamplesRoot, wasmPath, harnessIdExamplesRoot, root)) {
             serveFile(res, wasmPath, "application/wasm");
             return;
           }
@@ -425,8 +681,8 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
 
         // Real staged WASM-4 trail.wasm if present, else minimal valid W3C WASM-4 fixture module.
         if (pathname === "/try/platforms/trail.wasm") {
-          const stagedTrail = path.resolve(explorerRoot, "built/try/platforms/trail.wasm");
-          if (isContainedRegularFile(explorerRoot, stagedTrail, HARNESS_REPO_ROOT)) {
+          const stagedTrail = path.resolve(builtPlatformsRoot, "trail.wasm");
+          if (isContainedRegularFile(builtPlatformsRoot, stagedTrail, harnessBuiltPlatformsRoot, root)) {
             serveFile(res, stagedTrail, "application/wasm");
           } else {
             res.writeHead(200, { "Content-Type": "application/wasm", "Cache-Control": "no-store" });
@@ -440,7 +696,7 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
           const rel = pathname.slice("/try/platforms/flight/flock-view/".length);
           if (!rel.includes("\0") && !rel.includes("\\") && !/(?:^|\/)\.\.(?:\/|$)/.test(rel)) {
             const target = path.resolve(flockViewRoot, rel || "live.html");
-            if (isContainedRegularFile(flockViewRoot, target, HARNESS_REPO_ROOT)) {
+            if (isContainedRegularFile(flockViewRoot, target, harnessFlockViewRoot, root)) {
               serveFile(res, target);
               return;
             }
@@ -472,9 +728,14 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
           res.end("Forbidden");
           return;
         }
+        if (isBlockedExplorerRelFile(relFile)) {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end(`Not found: ${pathname}`);
+          return;
+        }
 
         const direct = path.resolve(explorerRoot, relFile);
-        if (isContainedRegularFile(explorerRoot, direct, HARNESS_REPO_ROOT)) {
+        if (isContainedRegularFile(explorerRoot, direct, harnessExplorerRoot, root)) {
           serveFile(res, direct);
           return;
         }
@@ -520,11 +781,11 @@ test(
     "ORA-TAX-32083",
     "18 fantasy-console TOML declarations pass check_declarations.py as cartridge-machine and enforce strict #21467 promotion gate",
   ),
-  () => {
+  async () => {
     const checkerPath = repoPath("pkgs/id/platforms/fantasy-console/check_declarations.py");
 
     // 1. Authoritative CLI execution.
-    const cli = runPythonIsolated([checkerPath]);
+    const cli = await runPythonIsolated([checkerPath]);
     assert.equal(
       cli.status,
       0,
@@ -543,12 +804,12 @@ test(
     }
 
     // 2. #3352 strict CLI argument contract refusal.
-    const stray = runPythonIsolated([checkerPath, "--unexpected"]);
+    const stray = await runPythonIsolated([checkerPath, "--unexpected"]);
     assert.equal(stray.status, 2, `Expected exit 2 on stray arg, got ${stray.status}`);
     assert.match(stray.stderr, /usage:/i);
 
     // 3. Parse all 19 *.toml files = minimal-profile.toml + exact 18 cartridge-machine TOMLs.
-    const parsed = parseFantasyConsoleTomls();
+    const parsed = await parseFantasyConsoleTomls();
     const stems = Object.keys(parsed).sort();
     assert.equal(stems.length, 19, `Expected 19 *.toml files, found ${stems.length}: ${stems.join(", ")}`);
     assert.ok(Object.hasOwn(parsed, "minimal-profile"), "Missing minimal-profile.toml");
@@ -609,6 +870,7 @@ test(
 
     // 4. Negative & positive #21467 promotion gate checks via ephemeral mkdtempSync copy.
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-32083-decls-"));
+    ACTIVE_TMP_DIRS.add(tmpDir);
     try {
       const declRoot = repoPath("pkgs/id/platforms/fantasy-console");
       for (const file of ["wasm4.toml", "chip8.toml", "minimal-profile.toml"]) {
@@ -618,7 +880,7 @@ test(
       const candidatePath = path.join(tmpDir, "candidate.toml");
       const baseCandidate = baseWasm4.replace('name = "wasm-4"', 'name = "promoted-candidate"');
 
-      const invokeRunChecks = () => {
+      const invokeRunChecks = async () => {
         const py = [
           "import importlib.util, json, pathlib, sys",
           "sys.dont_write_bytecode = True",
@@ -628,7 +890,7 @@ test(
           "names, errs = mod.run_checks(declarations_dir=pathlib.Path(sys.argv[2]), id_root=pathlib.Path(sys.argv[3]))",
           "print(json.dumps({'names': names, 'errs': errs}))",
         ].join("\n");
-        const res = runPythonIsolated(["-c", py, checkerPath, tmpDir, repoPath("pkgs/id")]);
+        const res = await runPythonIsolated(["-c", py, checkerPath, tmpDir, repoPath("pkgs/id")]);
         assert.equal(res.status, 0, `run_checks harness failed: ${res.stderr}`);
         return JSON.parse(res.stdout);
       };
@@ -639,7 +901,7 @@ test(
         baseCandidate.replace(/^kind = "cartridge-machine"$/m, 'kind = "platform"'),
         "utf8",
       );
-      const legacyRes = invokeRunChecks();
+      const legacyRes = await invokeRunChecks();
       assert.ok(
         legacyRes.errs.some((e) => /legacy kind 'platform' is rejected/i.test(e)),
         `Expected legacy kind='platform' rejection, got: ${JSON.stringify(legacyRes.errs)}`,
@@ -651,7 +913,7 @@ test(
         .replace(/^roc_app_platform = false$/m, "roc_app_platform = true")
         .replace(/^tier = "cartridge-runtime"$/m, 'tier = "id-roc-catalog"');
       writeFileSync(candidatePath, promotedHeader, "utf8");
-      const missingConfRes = invokeRunChecks();
+      const missingConfRes = await invokeRunChecks();
       assert.ok(
         missingConfRes.errs.some((e) => /requires a \[conformance\] table/i.test(e)),
         `Expected missing [conformance] rejection, got: ${JSON.stringify(missingConfRes.errs)}`,
@@ -674,7 +936,7 @@ test(
         "",
       ].join("\n");
       writeFileSync(candidatePath, promotedHeader + tieConformance, "utf8");
-      const tieRes = invokeRunChecks();
+      const tieRes = await invokeRunChecks();
       assert.ok(
         tieRes.errs.some((e) => /strict catalog majority/i.test(e)),
         `Expected 50/100 tie rejection, got: ${JSON.stringify(tieRes.errs)}`,
@@ -697,7 +959,7 @@ test(
         "",
       ].join("\n");
       writeFileSync(candidatePath, promotedHeader + placeholderConformance, "utf8");
-      const placeholderRes = invokeRunChecks();
+      const placeholderRes = await invokeRunChecks();
       assert.ok(
         placeholderRes.errs.some((e) => /evidence_ref/i.test(e)),
         `Expected placeholder evidence_ref rejection, got: ${JSON.stringify(placeholderRes.errs)}`,
@@ -709,14 +971,14 @@ test(
         'evidence_ref = "issue #21467 platform_conformance_kit"',
       );
       writeFileSync(candidatePath, promotedHeader + validConformance, "utf8");
-      const validRes = invokeRunChecks();
+      const validRes = await invokeRunChecks();
       assert.deepEqual(
         validRes.errs,
         [],
         `Expected valid #21467 promotion to pass, got errors: ${JSON.stringify(validRes.errs)}`,
       );
     } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
+      removeTrackedTmpDir(tmpDir);
     }
   },
 );
@@ -763,7 +1025,7 @@ test(
     assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
     assert.equal(defaultRegistry.listByRuntimeKind("fixture-subset").length, 0);
 
-    const parsedTomls = parseFantasyConsoleTomls();
+    const parsedTomls = await parseFantasyConsoleTomls();
 
     for (const sys of systems) {
       assert.equal(sys.runtimeKind, "cartridge-machine", `${sys.systemId}: runtimeKind`);
@@ -1267,8 +1529,8 @@ test(
     "ORA-TAX-32083",
     "Launchpad discoverCatalog, live Chromium Store/Platform UI labels, system.mjs badges, and super/cabinet.mjs enforce #32083 honesty",
   ),
-  { timeout: 60000 },
-  async () => {
+  { timeout: 90000 },
+  async (t) => {
     const { discoverCatalog } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
     const { formatRuntimeClassification } = await importRepoModule("pkgs/id-explorer/system/system.mjs");
     const { cabinetURL, genreScreenMotif, resolvePrimaryGenre } = await importRepoModule(
@@ -1332,20 +1594,82 @@ test(
     let browser = null;
     let context = null;
     let page = null;
+    let chromePromise = null;
+    let browserClosePromise = null;
+    const testAbort = new AbortController();
+    ACTIVE_ABORT_CONTROLLERS.add(testAbort);
+
+    const closeBrowserOnce = async () => {
+      const b = browser;
+      browser = null;
+      if (b) {
+        const p = b.close().catch(() => {});
+        browserClosePromise = browserClosePromise
+          ? Promise.allSettled([browserClosePromise, p])
+          : p;
+      }
+      if (browserClosePromise) {
+        await browserClosePromise;
+      }
+    };
+
+    const cleanupResources = async () => {
+      if (chromePromise && !browser && !browserClosePromise) {
+        await Promise.race([
+          chromePromise.catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
+      const p = page;
+      page = null;
+      if (p) await p.close().catch(() => {});
+      const c = context;
+      context = null;
+      if (c) await c.close().catch(() => {});
+      await closeBrowserOnce();
+      const s = server;
+      server = null;
+      if (s) await s.close().catch(() => {});
+    };
+
+    ACTIVE_ASYNC_CLEANUPS.add(cleanupResources);
+    const onTestAbort = () => {
+      testAbort.abort(t.signal.reason || new Error("Test 6 timed out"));
+      void cleanupResources();
+    };
+    if (t.signal.aborted) {
+      onTestAbort();
+    } else {
+      t.signal.addEventListener("abort", onTestAbort, { once: true });
+    }
 
     try {
-      const [wasmSettled, chromeSettled] = await Promise.allSettled([
-        resolveOrBuildLaunchpadWasm(root),
-        launchHeadlessChrome(),
-      ]);
-      if (chromeSettled.status === "fulfilled") {
-        browser = chromeSettled.value.browser;
+      if (terminationObserved || testAbort.signal.aborted) {
+        throw testAbort.signal.reason || new Error("Test 6 aborted before launch");
       }
+      chromePromise = launchHeadlessChrome({
+        handleSIGTERM: false,
+        handleSIGINT: false,
+        handleSIGHUP: false,
+      }).then(async (res) => {
+        browser = res.browser;
+        if (terminationObserved || testAbort.signal.aborted) {
+          await closeBrowserOnce();
+        }
+        return res;
+      });
+      const [wasmSettled, chromeSettled] = await Promise.allSettled([
+        resolveOrBuildLaunchpadWasm(root, testAbort.signal),
+        chromePromise,
+      ]);
       if (wasmSettled.status === "rejected") {
         throw wasmSettled.reason;
       }
       if (chromeSettled.status === "rejected") {
         throw chromeSettled.reason;
+      }
+      if (testAbort.signal.aborted) {
+        throw testAbort.signal.reason || new Error("Test 6 aborted");
       }
 
       server = await startIssue32083ExplorerServer(root, wasmSettled.value);
@@ -1373,7 +1697,8 @@ test(
             { timeout: 5000 },
           );
         }
-        return page.locator("#detail details.specs dl.facts").first().evaluate((dl) => {
+        const specsText = await specs.innerText();
+        const facts = await page.locator("#detail details.specs dl.facts").first().evaluate((dl) => {
           const rows = {};
           for (const div of dl.querySelectorAll(":scope > div")) {
             const dt = div.querySelector("dt")?.textContent?.trim();
@@ -1382,6 +1707,7 @@ test(
           }
           return rows;
         });
+        return { facts, specsText };
       };
 
       const selectCardAndWait = async (id) => {
@@ -1414,8 +1740,8 @@ test(
       const platformTab = page.locator('[data-tab="platform"]');
       const machineTab = page.locator('[data-tab="machine"]');
 
-      // Start on default All tab: verify all 5 fixture-subset card captions & #detail drawers
-      // (roc-egui and flock-roc) without triggering redundant full-catalog re-renders.
+      // Start on default All tab: verify all 5 fixture-subset card captions AND #detail drawers
+      // (flock-roc, roc-egui, roc-iced, rust-world, zig-sdk) including opened details.specs.
       for (const fixId of EXPECTED_5_FIXTURE_SUBSETS) {
         const cardText = await page.locator(`#cards button[data-id="${fixId}"]`).innerText();
         assert.match(cardText, /Fixture preview/i, `${fixId} card must say Fixture preview`);
@@ -1431,7 +1757,7 @@ test(
         );
       }
 
-      for (const fixId of ["roc-egui", "flock-roc"]) {
+      for (const fixId of EXPECTED_5_FIXTURE_SUBSETS) {
         await selectCardAndWait(fixId);
         const detailText = await page.locator("#detail").innerText();
         assert.match(detailText, /Fixture preview/i, `${fixId} #detail must show Fixture preview`);
@@ -1439,6 +1765,11 @@ test(
           detailText,
           /Browser platform/i,
           `${fixId} #detail must not claim Browser platform`,
+        );
+        assert.doesNotMatch(
+          detailText,
+          /Platform previews?\b/i,
+          `${fixId} #detail must not claim Platform preview(s)`,
         );
         assert.ok(
           detailText.includes(disclosureSentence),
@@ -1454,8 +1785,28 @@ test(
           "Fixture preview",
           `${fixId} launchGuide edition must be Fixture preview`,
         );
+        assert.equal(
+          await page.locator("#detail #visit-super").count(),
+          0,
+          `${fixId} #detail must not render broken #visit-super link`,
+        );
 
-        const compat = await readCompatFacts();
+        const { facts: compat, specsText } = await readCompatFacts();
+        assert.match(
+          specsText,
+          /Fixture preview target/i,
+          `${fixId} details.specs must label Fixture preview target`,
+        );
+        assert.doesNotMatch(
+          specsText,
+          /Browser platform/i,
+          `${fixId} details.specs must not claim Browser platform`,
+        );
+        assert.doesNotMatch(
+          specsText,
+          /Platform previews?\b/i,
+          `${fixId} details.specs must not claim Platform preview(s)`,
+        );
         assert.equal(
           compat["Classification"],
           "Fixture / SDK preview",
@@ -1465,6 +1816,11 @@ test(
           compat["ID/Roc app platform"],
           "No (requires #21467 conformance)",
           `${fixId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
+        );
+        assert.ok(
+          typeof compat["Compatibility scope"] === "string" &&
+            compat["Compatibility scope"].trim().length >= 10,
+          `${fixId} Compatibility table must include non-empty Compatibility scope`,
         );
       }
 
@@ -1549,6 +1905,20 @@ test(
         "Store @example filter must list strictly the 9 genuine ID/Roc platforms",
       );
 
+      const machineOptionLabel = await page
+        .locator('#platform option[value="@machine"]')
+        .evaluate((el) => (el.label || el.textContent || "").trim());
+      assert.match(
+        machineOptionLabel,
+        /Cartridge machines/i,
+        `Store #platform option[value="@machine"] label must say Cartridge machines, got: ${machineOptionLabel}`,
+      );
+      assert.doesNotMatch(
+        machineOptionLabel,
+        /Browser platform|Platform previews?\b/i,
+        `Store #platform option[value="@machine"] label must not claim Browser platform or Platform preview(s): ${machineOptionLabel}`,
+      );
+
       await page.selectOption("#platform", "@machine");
       assert.deepEqual(
         await readCardIds(),
@@ -1565,6 +1935,20 @@ test(
         "Store Platforms tab must list strictly the 9 genuine ID/Roc platforms",
       );
 
+      for (const platId of EXPECTED_9_STORE_PLATFORMS) {
+        const cardText = await page.locator(`#cards button[data-id="${platId}"]`).innerText();
+        assert.match(
+          cardText,
+          /Browser platform/i,
+          `${platId} card on Platforms tab must say Browser platform`,
+        );
+        assert.doesNotMatch(
+          cardText,
+          /Cartridge machine|Fixture preview/i,
+          `${platId} card on Platforms tab must not say Cartridge machine or Fixture preview`,
+        );
+      }
+
       // Genuine ID/Roc platform sanity check (roc-world).
       await selectCardAndWait("roc-world");
       const rocWorldDetail = await page.locator("#detail").innerText();
@@ -1578,7 +1962,7 @@ test(
         "Browser platform",
         "roc-world launchGuide edition must be Browser platform",
       );
-      const rocWorldCompat = await readCompatFacts();
+      const { facts: rocWorldCompat } = await readCompatFacts();
       assert.equal(
         rocWorldCompat["ID/Roc app platform"],
         undefined,
@@ -1592,6 +1976,11 @@ test(
         [...EXPECTED_2_CARTRIDGE_PREVIEWS],
         "Store Cartridge machines tab must list strictly chip-8 and wasm-4",
       );
+
+      const expectedStoreConsoleHrefs = {
+        "chip-8": "/try/system/chip8/",
+        "wasm-4": "/try/system/wasm4/",
+      };
 
       for (const machineId of EXPECTED_2_CARTRIDGE_PREVIEWS) {
         const cardText = await page.locator(`#cards button[data-id="${machineId}"]`).innerText();
@@ -1619,6 +2008,11 @@ test(
           /Browser platform/i,
           `${machineId} #detail must not claim Browser platform`,
         );
+        assert.doesNotMatch(
+          detailText,
+          /Platform previews?\b/i,
+          `${machineId} #detail must not claim Platform preview(s)`,
+        );
         assert.ok(
           detailText.includes(disclosureSentence),
           `${machineId} #detail missing #21467 non-platform disclosure`,
@@ -1634,7 +2028,40 @@ test(
           `${machineId} launchGuide edition must be Cartridge machine runtime`,
         );
 
-        const compat = await readCompatFacts();
+        const consoleHref = expectedStoreConsoleHrefs[machineId];
+        const consoleLink = page.locator(`#detail .launch-guide a[href="${consoleHref}"]`);
+        assert.equal(
+          await consoleLink.count(),
+          1,
+          `${machineId} #detail .launch-guide missing console link ${consoleHref}`,
+        );
+        assert.equal(
+          await consoleLink.isVisible(),
+          true,
+          `${machineId} #detail .launch-guide console link ${consoleHref} must be visible`,
+        );
+        assert.equal(
+          await page.locator("#detail #visit-super").count(),
+          0,
+          `${machineId} #detail must not render broken #visit-super link`,
+        );
+
+        const { facts: compat, specsText } = await readCompatFacts();
+        assert.match(
+          specsText,
+          /Cartridge machine target/i,
+          `${machineId} details.specs must label Cartridge machine target`,
+        );
+        assert.doesNotMatch(
+          specsText,
+          /Browser platform/i,
+          `${machineId} details.specs must not claim Browser platform`,
+        );
+        assert.doesNotMatch(
+          specsText,
+          /Platform previews?\b/i,
+          `${machineId} details.specs must not claim Platform preview(s)`,
+        );
         assert.equal(
           compat["Classification"],
           "Cartridge machine runtime",
@@ -1645,9 +2072,15 @@ test(
           "No (requires #21467 conformance)",
           `${machineId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
         );
+        assert.ok(
+          typeof compat["Compatibility scope"] === "string" &&
+            compat["Compatibility scope"].trim().length >= 10,
+          `${machineId} Compatibility table must include non-empty Compatibility scope`,
+        );
       }
 
-      // 2b. Live /try/platforms/?id=... behavioral assertions across all 8 representative IDs.
+      // 2b. Live /try/platforms/?id=... behavioral assertions across representative IDs
+      //     (cartridge machines, guest SDKs, desktop previews, genuine ID/Roc platforms, and flock-roc).
       const previewExpectations = [
         {
           id: "chip-8",
@@ -1705,6 +2138,22 @@ test(
           rocAppPlatform: "true",
           clsMatchRe: /^ID\/Roc app platform\b/,
           expectReady: true,
+        },
+        {
+          id: "roc-html",
+          targetRe: /Semantic HTML\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
+        {
+          id: "roc-stdio",
+          targetRe: /Linux x86-64\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
         },
       ];
 
@@ -1829,10 +2278,10 @@ test(
         `Unexpected browser pageerror(s) during Store/Platforms verification: ${pageErrors.join("; ")}`,
       );
     } finally {
-      if (page) await page.close().catch(() => {});
-      if (context) await context.close().catch(() => {});
-      if (browser) await browser.close().catch(() => {});
-      if (server) await server.close();
+      t.signal.removeEventListener("abort", onTestAbort);
+      ACTIVE_ABORT_CONTROLLERS.delete(testAbort);
+      ACTIVE_ASYNC_CLEANUPS.delete(cleanupResources);
+      await cleanupResources();
     }
 
     // 3. system/system.mjs formatRuntimeClassification across all 20 systems.

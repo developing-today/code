@@ -14,8 +14,8 @@ import { parseTapOutput, runE2eSuite } from "./run_e2e.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER_PATH = path.join(HERE, "run_e2e.mjs");
 
-function runRunner(args) {
-  return runCli(process.execPath, [RUNNER_PATH, ...args]);
+function runRunner(args, opts = {}) {
+  return runCli(process.execPath, [RUNNER_PATH, ...args], opts);
 }
 
 test(oracleName("ORA-CLI-3352", "--help prints usage to stdout and exits 0 with no side effects"), () => {
@@ -92,7 +92,7 @@ test(oracleName("ORA-CLI-3352", "rejects nonexistent --repo-root before writing 
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "fails closed on skipped and todo tests and emits valid id.vm-e2e-report/v1 JSON"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "fails closed on skipped and todo tests and emits valid id.vm-e2e-report/v1 JSON"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-antiskip-"));
   try {
     const fakeE2e = path.join(tmpDir, "e2e");
@@ -110,7 +110,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on skipped and todo tests and 
       "utf8",
     );
 
-    const report = runE2eSuite({
+    const report = await runE2eSuite({
       tier: "1",
       repoRoot: tmpDir,
       e2eDir: fakeE2e,
@@ -132,7 +132,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on skipped and todo tests and 
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "returns exitCode 0 when all leaf tests pass and honors E2E_REPO_ROOT redirection"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "returns exitCode 0 when all leaf tests pass and honors E2E_REPO_ROOT redirection"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-green-"));
   try {
     const fakeE2e = path.join(tmpDir, "e2e");
@@ -152,7 +152,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "returns exitCode 0 when all leaf tests pass
       "utf8",
     );
 
-    const report = runE2eSuite({
+    const report = await runE2eSuite({
       tier: "2",
       repoRoot: targetRepo,
       e2eDir: fakeE2e,
@@ -173,12 +173,12 @@ test(oracleName("ORA-CLI-ANTISKIP", "returns exitCode 0 when all leaf tests pass
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "fails closed when selected tier directory has 0 test files or TAP reports process crash"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "fails closed when selected tier directory has 0 test files or TAP reports process crash"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-empty-"));
   try {
     const fakeE2e = path.join(tmpDir, "e2e");
     mkdirSync(path.join(fakeE2e, "tier3"), { recursive: true });
-    const report = runE2eSuite({
+    const report = await runE2eSuite({
       tier: "3",
       repoRoot: tmpDir,
       e2eDir: fakeE2e,
@@ -202,26 +202,33 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed when selected tier directory h
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "CLI --json <tmpPath> writes valid id.vm-e2e-report/v1 matching summary and tier totals"), () => {
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-jsoncli-"));
-  try {
-    const outFile = path.join(tmpDir, "report.json");
-    const res = runRunner(["--tier", "1", "--json", outFile]);
-    assert.ok(res.status === 0 || res.status === 1, `expected exit 0 or 1, got ${res.status}`);
-    const parsed = JSON.parse(readFileSync(outFile, "utf8"));
-    assert.equal(parsed.schema, "id.vm-e2e-report/v1");
-    assert.equal(parsed.selectedTier, "1");
-    assert.equal(parsed.exitCode, res.status);
-    assert.ok(parsed.summary.total > 0);
-    assert.equal(parsed.summary.total, parsed.tiers.tier1.total);
-    assert.equal(parsed.summary.passed, parsed.tiers.tier1.passed);
-    assert.equal(parsed.summary.failed, parsed.tiers.tier1.failed);
-    assert.equal(parsed.summary.skipped, 0);
-    assert.equal(parsed.summary.todo, 0);
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
+test(
+  oracleName("ORA-CLI-ANTISKIP", "CLI --json <tmpPath> writes valid id.vm-e2e-report/v1 matching summary and tier totals"),
+  { timeout: 180000 },
+  () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-jsoncli-"));
+    try {
+      const outFile = path.join(tmpDir, "report.json");
+      const res = runRunner(["--tier", "1", "--json", outFile], { timeoutMs: 150000 });
+      assert.ok(
+        res.status === 0 || res.status === 1,
+        `expected exit 0 or 1, got ${res.status} (signal=${res.signal} error=${res.error?.code ?? "none"})`,
+      );
+      const parsed = JSON.parse(readFileSync(outFile, "utf8"));
+      assert.equal(parsed.schema, "id.vm-e2e-report/v1");
+      assert.equal(parsed.selectedTier, "1");
+      assert.equal(parsed.exitCode, res.status);
+      assert.ok(parsed.summary.total > 0);
+      assert.equal(parsed.summary.total, parsed.tiers.tier1.total);
+      assert.equal(parsed.summary.passed, parsed.tiers.tier1.passed);
+      assert.equal(parsed.summary.failed, parsed.tiers.tier1.failed);
+      assert.equal(parsed.summary.skipped, 0);
+      assert.equal(parsed.summary.todo, 0);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test(oracleName("ORA-CLI-3352", "rejects combining --help with --tier, --json, or --repo-root with exit 2 before side effects"), () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-helpcombo-"));
@@ -262,7 +269,7 @@ test(oracleName("ORA-CLI-3352", "rejects --json pointing to an existing director
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "fails closed on describe.skip, describe({skip}), suite.skip, nested describe.skip, and describe.todo"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "fails closed on describe.skip, describe({skip}), suite.skip, nested describe.skip, and describe.todo"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-suiteskip-"));
   try {
     const cases = [
@@ -321,7 +328,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on describe.skip, describe({sk
       mkdirSync(tier1, { recursive: true });
       writeFileSync(path.join(tier1, "01-case.test.mjs"), item.code, "utf8");
 
-      const report = runE2eSuite({
+      const report = await runE2eSuite({
         tier: "1",
         repoRoot: tmpDir,
         e2eDir: fakeE2e,
@@ -344,7 +351,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on describe.skip, describe({sk
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "fails closed on throwing suite after() and before() hooks with true root-cause error message"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "fails closed on throwing suite after() and before() hooks with true root-cause error message"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-hooks-"));
   try {
     // after() throws inside describe()
@@ -361,7 +368,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on throwing suite after() and 
       ].join("\n"),
       "utf8",
     );
-    const afterRep = runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: afterE2e, quiet: true });
+    const afterRep = await runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: afterE2e, quiet: true });
     assert.equal(afterRep.exitCode, 1, "throwing after() hook MUST fail closed");
     assert.equal(afterRep.summary.passed, 1);
     assert.equal(afterRep.summary.failed, 1);
@@ -384,7 +391,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on throwing suite after() and 
       ].join("\n"),
       "utf8",
     );
-    const beforeRep = runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: beforeE2e, quiet: true });
+    const beforeRep = await runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: beforeE2e, quiet: true });
     assert.equal(beforeRep.exitCode, 1, "throwing before() hook MUST fail closed");
     assert.ok(beforeRep.summary.failed >= 1);
     assert.ok(
@@ -396,7 +403,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "fails closed on throwing suite after() and 
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "nested t.test() counts leaf tests accurately without double-counting parent containers or subtestsFailed"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "nested t.test() counts leaf tests accurately without double-counting parent containers or subtestsFailed"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-nested-"));
   try {
     // Passing nested t.test(): 1 parent + 2 leaves => total=2, passed=2
@@ -413,7 +420,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "nested t.test() counts leaf tests accuratel
       ].join("\n"),
       "utf8",
     );
-    const passRep = runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: passE2e, quiet: true });
+    const passRep = await runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: passE2e, quiet: true });
     assert.equal(passRep.exitCode, 0);
     assert.equal(passRep.summary.total, 2, "must count 2 leaves, not 3");
     assert.equal(passRep.summary.passed, 2);
@@ -434,7 +441,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "nested t.test() counts leaf tests accuratel
       ].join("\n"),
       "utf8",
     );
-    const failRep = runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: failE2e, quiet: true });
+    const failRep = await runE2eSuite({ tier: "1", repoRoot: tmpDir, e2eDir: failE2e, quiet: true });
     assert.equal(failRep.exitCode, 1);
     assert.equal(failRep.summary.total, 2, "must count 2 leaves, not 3");
     assert.equal(failRep.summary.passed, 1);
@@ -447,7 +454,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "nested t.test() counts leaf tests accuratel
   }
 });
 
-test(oracleName("ORA-CLI-ANTISKIP", "per-file zero-test fail-closed guard fails overall exitCode even when a sibling file passes"), () => {
+test(oracleName("ORA-CLI-ANTISKIP", "per-file zero-test fail-closed guard fails overall exitCode even when a sibling file passes"), async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-emptyfile-"));
   try {
     const fakeE2e = path.join(tmpDir, "e2e");
@@ -469,7 +476,7 @@ test(oracleName("ORA-CLI-ANTISKIP", "per-file zero-test fail-closed guard fails 
       "utf8",
     );
 
-    const report = runE2eSuite({
+    const report = await runE2eSuite({
       tier: "1",
       repoRoot: tmpDir,
       e2eDir: fakeE2e,

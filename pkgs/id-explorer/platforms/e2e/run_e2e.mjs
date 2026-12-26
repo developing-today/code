@@ -35,7 +35,7 @@
  *   2  CLI usage error (#3352)
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -487,14 +487,175 @@ export function parseTapOutput(tapText, { tier, file, absFile = null, exitStatus
   };
 }
 
+const MAX_CHILD_OUTPUT_BYTES = 32 * 1024 * 1024;
+const CHILD_KILL_GRACE_MS = 4500;
+
+function isProcessGroupAlive(pid) {
+  if (typeof pid !== "number" || pid <= 0) return false;
+  try {
+    process.kill(process.platform !== "win32" ? -pid : pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function sendSignalToProcessGroup(pid, sig) {
+  if (typeof pid !== "number" || pid <= 0) return;
+  if (process.platform !== "win32") {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch (err) {
+      if (err?.code === "ESRCH") return;
+    }
+  }
+  try {
+    process.kill(pid, sig);
+  } catch {
+    // Process already exited.
+  }
+}
+
+async function terminateProcessGroup(pid, graceMs = CHILD_KILL_GRACE_MS) {
+  if (typeof pid !== "number" || pid <= 0) return;
+  // Phase 1: Signal the direct node --test child first so it forwards SIGTERM cleanly to
+  // the test worker (allowing Playwright browser.close() and build teardown to remove temp dirs
+  // without raw-killing Chromium mid-cleanup).
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // Leader already exited.
+  }
+  const phase1Ms = Math.min(3000, Math.floor(graceMs * 0.7));
+  const phase1Deadline = Date.now() + phase1Ms;
+  while (Date.now() < phase1Deadline && isProcessGroupAlive(pid)) {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  // Phase 2: Sweep the entire process group with SIGTERM (unblocks sync subprocesses like python3).
+  if (isProcessGroupAlive(pid)) {
+    sendSignalToProcessGroup(pid, "SIGTERM");
+    const phase2Deadline = Date.now() + Math.max(800, graceMs - phase1Ms);
+    while (Date.now() < phase2Deadline && isProcessGroupAlive(pid)) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
+  // Phase 3: Hard SIGKILL guarantee on any uncooperative survivors in the process group.
+  if (isProcessGroupAlive(pid)) {
+    sendSignalToProcessGroup(pid, "SIGKILL");
+    const killDeadline = Date.now() + 300;
+    while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
+function runNodeTestFile(absFile, { cwd, env, signal = null }) {
+  if (signal?.aborted) {
+    return Promise.resolve({ status: null, signal: "SIGTERM", stdout: "", stderr: "" });
+  }
+  return new Promise((resolve) => {
+    const child = spawn(
+      process.execPath,
+      ["--test-reporter=tap", absFile],
+      {
+        cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      },
+    );
+
+    const childPid = child.pid;
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let terminatePromise = null;
+
+    const appendChunk = (chunks, chunk, currentBytes) => {
+      if (currentBytes >= MAX_CHILD_OUTPUT_BYTES) return currentBytes;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const remaining = MAX_CHILD_OUTPUT_BYTES - currentBytes;
+      if (buf.length <= remaining) {
+        chunks.push(buf);
+        return currentBytes + buf.length;
+      }
+      chunks.push(buf.subarray(0, remaining));
+      return MAX_CHILD_OUTPUT_BYTES;
+    };
+
+    child.stdout?.on("data", (chunk) => {
+      stdoutBytes = appendChunk(stdoutChunks, chunk, stdoutBytes);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderrBytes = appendChunk(stderrChunks, chunk, stderrBytes);
+    });
+
+    const onAbort = () => {
+      if (!terminatePromise && typeof childPid === "number" && childPid > 0) {
+        terminatePromise = terminateProcessGroup(childPid).finally(() => {
+          if (!settled) {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            void finish(child.exitCode, child.signalCode, null);
+          }
+        });
+      }
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
+    const finish = async (code, sig, err = null) => {
+      if (settled) return;
+      settled = true;
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+      if (terminatePromise) {
+        await terminatePromise;
+      } else if (signal?.aborted && typeof childPid === "number" && childPid > 0) {
+        await terminateProcessGroup(childPid);
+      }
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      let stderr = Buffer.concat(stderrChunks).toString("utf8");
+      if (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        stderr = stderr ? `${stderr}\n${msg}` : msg;
+      }
+      resolve({
+        status: typeof code === "number" ? code : null,
+        signal: sig ?? null,
+        stdout,
+        stderr,
+      });
+    };
+
+    child.once("error", (err) => {
+      void finish(null, null, err);
+    });
+    child.once("close", (code, sig) => {
+      void finish(code, sig, null);
+    });
+  });
+}
+
 /**
  * Discover and execute selected tier(s), returning structured id.vm-e2e-report/v1 payload.
  */
-export function runE2eSuite({
+export async function runE2eSuite({
   tier,
   repoRoot = DEFAULT_REPO_ROOT,
   e2eDir = E2E_DIR,
   quiet = false,
+  signal = null,
 }) {
   const tierKeys = tier === "all" ? ["tier1", "tier2", "tier3", "tier4"] : [`tier${tier}`];
 
@@ -516,6 +677,7 @@ export function runE2eSuite({
   };
 
   for (const tierKey of tierKeys) {
+    if (signal?.aborted) break;
     const tierPath = path.join(e2eDir, tierKey);
     const tierStats = {
       files: 0,
@@ -560,19 +722,16 @@ export function runE2eSuite({
     }
 
     for (const fileName of testFiles) {
+      if (signal?.aborted) break;
       const absFile = path.join(tierPath, fileName);
       const childEnv = { ...process.env, E2E_REPO_ROOT: report.repoRoot };
       delete childEnv.NODE_TEST_CONTEXT;
-      const res = spawnSync(
-        process.execPath,
-        ["--test", "--test-concurrency=1", "--test-reporter=tap", absFile],
-        {
-          cwd: report.repoRoot,
-          env: childEnv,
-          encoding: "utf8",
-          maxBuffer: 32 * 1024 * 1024,
-        },
-      );
+      const res = await runNodeTestFile(absFile, {
+        cwd: report.repoRoot,
+        env: childEnv,
+        signal,
+      });
+      if (signal?.aborted) break;
 
       const parsed = parseTapOutput(res.stdout, {
         tier: tierKey,
@@ -614,6 +773,7 @@ export function runE2eSuite({
   }
 
   const allGreen =
+    !signal?.aborted &&
     report.summary.total > 0 &&
     report.summary.failed === 0 &&
     report.summary.skipped === 0 &&
@@ -623,7 +783,7 @@ export function runE2eSuite({
 
   report.exitCode = allGreen ? 0 : 1;
 
-  if (!quiet) {
+  if (!quiet && !signal?.aborted) {
     process.stdout.write(
       `\nE2E Summary (--tier ${tier}): total=${report.summary.total} passed=${report.summary.passed} failed=${report.summary.failed} skipped=${report.summary.skipped} todo=${report.summary.todo} cancelled=${report.summary.cancelled} exit=${report.exitCode}\n`,
     );
@@ -640,7 +800,7 @@ export function runE2eSuite({
   return report;
 }
 
-function main(argv) {
+async function main(argv) {
   let opts;
   try {
     opts = parseCliArgs(argv);
@@ -655,12 +815,38 @@ function main(argv) {
     process.exit(0);
   }
 
-  const report = runE2eSuite({
-    tier: opts.tier,
-    repoRoot: opts.repoRoot,
-    e2eDir: E2E_DIR,
-    quiet: false,
-  });
+  const shutdownController = new AbortController();
+  let receivedSignal = null;
+  const onSigterm = () => {
+    if (receivedSignal) return;
+    receivedSignal = "SIGTERM";
+    shutdownController.abort("SIGTERM");
+  };
+  const onSigint = () => {
+    if (receivedSignal) return;
+    receivedSignal = "SIGINT";
+    shutdownController.abort("SIGINT");
+  };
+  process.on("SIGTERM", onSigterm);
+  process.on("SIGINT", onSigint);
+
+  let report;
+  try {
+    report = await runE2eSuite({
+      tier: opts.tier,
+      repoRoot: opts.repoRoot,
+      e2eDir: E2E_DIR,
+      quiet: false,
+      signal: shutdownController.signal,
+    });
+  } finally {
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGINT", onSigint);
+  }
+
+  if (receivedSignal) {
+    process.exit(receivedSignal === "SIGINT" ? 130 : 143);
+  }
 
   if (opts.jsonPath) {
     const outPath = path.resolve(opts.jsonPath);
@@ -672,5 +858,9 @@ function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
-  main(process.argv.slice(2));
+  main(process.argv.slice(2)).catch((err) => {
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    process.stderr.write(`runner error: ${msg}\n`);
+    process.exit(1);
+  });
 }
