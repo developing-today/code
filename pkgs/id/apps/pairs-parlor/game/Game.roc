@@ -727,3 +727,44 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect restore("P2AAAxAM") == play(init(0), "x")
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 16
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 15
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 14
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.turn == 13
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.rose == 0
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.teal == 6
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.teal == 5
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.teal == 4
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.player == "teal"
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.player == "rose"
+}
