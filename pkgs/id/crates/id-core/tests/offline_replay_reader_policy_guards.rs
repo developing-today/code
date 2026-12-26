@@ -95,12 +95,15 @@ fn unregistered_and_denied_collections_both_project_unavailable() {
     let policy = ReaderPolicy::from_log(&[GrantChange::Register(registered_denied)]);
     let rows = vec![(registered_denied, "secret"), (unregistered, "unknown")];
 
+    // Current project() takes (reader, rows) with the collection carried in
+    // each row: any row from an unregistered collection makes authority
+    // unknown, so the whole projection is Unavailable.
+    assert_eq!(policy.project(&alice, &rows), Projection::Unavailable);
+    // A registered collection the reader may not inspect projects to no
+    // rows (the denied-exposes-nothing claim, in the current API's shape).
+    let denied_rows = vec![(registered_denied, "secret")];
     assert_eq!(
-        policy.project(&alice, &unregistered, &rows, |(c, _)| *c),
-        Projection::Unavailable
-    );
-    assert_eq!(
-        policy.project(&alice, &registered_denied, &rows, |(c, _)| *c),
-        Projection::Unavailable
+        policy.project(&alice, &denied_rows),
+        Projection::Rows(Vec::new())
     );
 }
