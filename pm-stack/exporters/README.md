@@ -119,6 +119,7 @@ Run them:
 ```bash
 cd pm-stack/aggregator && bun test ../exporters/test/
 ```
+
 ## Schedule Registry & Nightly CI
 
 - **Laptop timer (Surface 2b):** `pm-quota-watchdog.timer` (`OnCalendar=*:3/15`,

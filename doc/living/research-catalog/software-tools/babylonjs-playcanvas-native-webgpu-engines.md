@@ -30,14 +30,14 @@ While Rust (`Bevy`) and C++ (`Godot`, `Unity`) engines ship multi-megabyte WebAs
 
 ## 3. Side-by-Side Comparison: Bundle Weight, WebGPU & Wasm Core Fit
 
-| Dimension | Babylon.js `v9.0` | PlayCanvas Engine `v2` | Rust `Bevy` / C++ `Godot` Wasm Export |
-| :--- | :--- | :--- | :--- |
-| License | Apache 2.0 | MIT | MIT / Apache 2.0 (Bevy); MIT (Godot) |
-| WebGPU activation | Explicit `WebGPUEngine` + `await initAsync()` | Explicit `createGraphicsDevice(..., { deviceTypes: [pc.DEVICETYPE_WEBGPU] })` with auto WebGL 2 fallback | Engine-bundled `wgpu` / WebGPU export target |
-| Bundle footprint (published baselines) | ~2.3 MB full bundle; shrinks to ~700 KB with ES6 tree-shaking (doc sample) | Modular `AppBase` + selective `componentSystems` registration (leaner core than monolithic Babylon) | Typically ~5–15 MB compressed Wasm baseline + compile/heap warmup |
-| Built-in subsystems | Havok physics, GUI, Inspector, Node Material Editor, WebXR | Ammo.js physics, CameraFrame HDR/SSAO/TAA, Basis/KTX2, Gaussian Splatting, `Null` headless device | Full native ECS/scene engine compiled to Wasm |
-| Headless CI rendering/testing | Requires browser/headless Chromium | Native `Null` graphics device runs in Node.js without a GPU | Native headless binary (no browser needed) |
-| Best fit for ROC Arcade | Rich 3D scenes needing integrated GUI + Havok physics | Thin WebGPU/WebGL 2 renderer shell hosting a pure Roc/Wasm sim core | Native desktop/mobile flagship builds |
+| Dimension                              | Babylon.js `v9.0`                                                          | PlayCanvas Engine `v2`                                                                                   | Rust `Bevy` / C++ `Godot` Wasm Export                             |
+| :------------------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| License                                | Apache 2.0                                                                 | MIT                                                                                                      | MIT / Apache 2.0 (Bevy); MIT (Godot)                              |
+| WebGPU activation                      | Explicit `WebGPUEngine` + `await initAsync()`                              | Explicit `createGraphicsDevice(..., { deviceTypes: [pc.DEVICETYPE_WEBGPU] })` with auto WebGL 2 fallback | Engine-bundled `wgpu` / WebGPU export target                      |
+| Bundle footprint (published baselines) | ~2.3 MB full bundle; shrinks to ~700 KB with ES6 tree-shaking (doc sample) | Modular `AppBase` + selective `componentSystems` registration (leaner core than monolithic Babylon)      | Typically ~5–15 MB compressed Wasm baseline + compile/heap warmup |
+| Built-in subsystems                    | Havok physics, GUI, Inspector, Node Material Editor, WebXR                 | Ammo.js physics, CameraFrame HDR/SSAO/TAA, Basis/KTX2, Gaussian Splatting, `Null` headless device        | Full native ECS/scene engine compiled to Wasm                     |
+| Headless CI rendering/testing          | Requires browser/headless Chromium                                         | Native `Null` graphics device runs in Node.js without a GPU                                              | Native headless binary (no browser needed)                        |
+| Best fit for ROC Arcade                | Rich 3D scenes needing integrated GUI + Havok physics                      | Thin WebGPU/WebGL 2 renderer shell hosting a pure Roc/Wasm sim core                                      | Native desktop/mobile flagship builds                             |
 
 ## 4. Browser WebGPU Reach, Trade-Offs & Failure Modes
 

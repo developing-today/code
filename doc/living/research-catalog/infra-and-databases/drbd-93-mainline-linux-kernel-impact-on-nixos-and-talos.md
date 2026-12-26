@@ -33,12 +33,12 @@ Mainline Linux has shipped the stagnant 2-node **`DRBD 8.4.11`** driver for eigh
 
 ## NixOS vs Talos Linux Operational Matrix (Dec 2026)
 
-| Dimension | NixOS (`nixos-unstable` / Flakes) | `Talos Linux` (`siderolabs/talos`) | Zero-DKMS Mainline Impact Once Merged |
-| :--- | :--- | :--- | :--- |
-| Current `DRBD 9.3` Delivery | Out-of-tree kernel module (`drbd-9.3.4` in `nixos-unstable`) pinned to `boot.kernelPackages` | Out-of-tree system extension via `siderolabs/extensions` / Image Factory schematic | Built directly into stock kernel; zero out-of-tree build failures on minor kernel bumps |
-| Kernel Upgrade Risk | Kernel bumps (e.g., `6.12` → `6.18` / `7.x`) can break out-of-tree module compilation until nixpkgs patches catch up | Extension image digest must match exact Talos version (`v1.14.x` / Linux `7.3.10`) | Atomic kernel upgrades with guaranteed `DRBD 9.3` ABI compatibility |
-| High-Speed NVMe Replication | `9.3.1`+ compound pages + `128 MiB` buffers + `8 GiB/s` resync ceiling saturate 10GbE/25GbE links | Same kernel datapath; pairs with `LINSTOR` CSI and Talos `PCRLockStatus` TPM volume gating | Identical in-tree performance without custom kernel overlay maintenance |
-| Multi-Node Quorum & Split-Brain | Requires `DRBD 9` (`8.4` is strictly 2-node); 3+ nodes or diskless tie-breaker needed for quorum | Native 3-node Talos control-plane/worker quorum with `LINSTOR` + `drbd-reactor` | Eliminates accidental fallback to 2-node in-tree `8.4.11` |
+| Dimension                       | NixOS (`nixos-unstable` / Flakes)                                                                                    | `Talos Linux` (`siderolabs/talos`)                                                         | Zero-DKMS Mainline Impact Once Merged                                                   |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| Current `DRBD 9.3` Delivery     | Out-of-tree kernel module (`drbd-9.3.4` in `nixos-unstable`) pinned to `boot.kernelPackages`                         | Out-of-tree system extension via `siderolabs/extensions` / Image Factory schematic         | Built directly into stock kernel; zero out-of-tree build failures on minor kernel bumps |
+| Kernel Upgrade Risk             | Kernel bumps (e.g., `6.12` → `6.18` / `7.x`) can break out-of-tree module compilation until nixpkgs patches catch up | Extension image digest must match exact Talos version (`v1.14.x` / Linux `7.3.10`)         | Atomic kernel upgrades with guaranteed `DRBD 9.3` ABI compatibility                     |
+| High-Speed NVMe Replication     | `9.3.1`+ compound pages + `128 MiB` buffers + `8 GiB/s` resync ceiling saturate 10GbE/25GbE links                    | Same kernel datapath; pairs with `LINSTOR` CSI and Talos `PCRLockStatus` TPM volume gating | Identical in-tree performance without custom kernel overlay maintenance                 |
+| Multi-Node Quorum & Split-Brain | Requires `DRBD 9` (`8.4` is strictly 2-node); 3+ nodes or diskless tie-breaker needed for quorum                     | Native 3-node Talos control-plane/worker quorum with `LINSTOR` + `drbd-reactor`            | Eliminates accidental fallback to 2-node in-tree `8.4.11`                               |
 
 ## Failure Modes, Trade-Offs & Benchmarks
 

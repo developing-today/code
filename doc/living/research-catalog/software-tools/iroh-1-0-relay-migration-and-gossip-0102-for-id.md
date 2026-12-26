@@ -24,15 +24,15 @@ Alongside tracking the `iroh-docs` bump to unblock `iroh-gossip 0.102+`, deployi
 
 ## Live `pkgs/id/Cargo.toml` Dependency Audit (`41a965303950`)
 
-| Crate | Pinned Version in `pkgs/id/Cargo.toml` | Status vs `Iroh 1.0` / Dec 31, 2026 Sunset | Blocking Constraint / Action |
-| :--- | :--- | :--- | :--- |
-| `iroh` | `"1"` | Safe — on `1.x` public relay protocol | None for Dec 31, 2026 sunset |
-| `iroh-base` | `"1"` | Safe — `1.x` aligned | None |
-| `iroh-tickets` | `"1"` | Safe — `1.x` aligned | None |
-| `iroh-mdns-address-lookup` | `"0.6"` | Safe — `1.x` local discovery | None |
-| `iroh-blobs` | `"0.103"` | Safe — `1.x` aligned | None |
-| `iroh-docs` | `"0.101"` | Pins `iroh-gossip ^0.101.0` | Blocks `iroh-gossip 0.102+` upgrade until `iroh-docs` releases `0.102+` |
-| `iroh-gossip` | `"0.101"` (`features = ["net"]`) | **Behind `0.102.0`** — missing `#192` & `#207` fixes | Upgrade immediately when `iroh-docs` bumps or decouple gossip from `iroh-docs` |
+| Crate                      | Pinned Version in `pkgs/id/Cargo.toml` | Status vs `Iroh 1.0` / Dec 31, 2026 Sunset           | Blocking Constraint / Action                                                   |
+| :------------------------- | :------------------------------------- | :--------------------------------------------------- | :----------------------------------------------------------------------------- |
+| `iroh`                     | `"1"`                                  | Safe — on `1.x` public relay protocol                | None for Dec 31, 2026 sunset                                                   |
+| `iroh-base`                | `"1"`                                  | Safe — `1.x` aligned                                 | None                                                                           |
+| `iroh-tickets`             | `"1"`                                  | Safe — `1.x` aligned                                 | None                                                                           |
+| `iroh-mdns-address-lookup` | `"0.6"`                                | Safe — `1.x` local discovery                         | None                                                                           |
+| `iroh-blobs`               | `"0.103"`                              | Safe — `1.x` aligned                                 | None                                                                           |
+| `iroh-docs`                | `"0.101"`                              | Pins `iroh-gossip ^0.101.0`                          | Blocks `iroh-gossip 0.102+` upgrade until `iroh-docs` releases `0.102+`        |
+| `iroh-gossip`              | `"0.101"` (`features = ["net"]`)       | **Behind `0.102.0`** — missing `#192` & `#207` fixes | Upgrade immediately when `iroh-docs` bumps or decouple gossip from `iroh-docs` |
 
 ## Architecture, Protocol Mechanics & 1.0 Changes
 

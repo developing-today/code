@@ -15,31 +15,36 @@ For **`developing-today/code`** (`id` Android/desktop/web, `Launchpad`, and `ROC
 
 ## 2. 2025–2026 Evolution & Verified Release Timeline
 
-| Date | Crate / Milestone | Verified Change | Significance |
-| --- | --- | --- | --- |
-| May 9, 2025 | [`vello_cpu` `0.0.1`](https://lib.rs/crates/vello_cpu), [Linebender May 2025](https://linebender.org/blog/tmil-17/) | Initial `vello_cpu` release; `vello#1008` (`no_std`), `vello#1011` (native WebGL backend for `vello_hybrid`), `vello#937` (bitmap & COLR glyphs) | Established `no_std` CPU rendering and WebGL2-compatible hybrid path |
-| Aug 22, 2025 | [Servo Blog](https://servo.org/blog/2025/08/22/this-month-in-servo/) | Servo added experimental `vello_cpu` Canvas 2D backend (`--pref dom_canvas_vello_cpu_enabled`) | Independent browser-engine validation of `vello_cpu` correctness |
-| Dec 2025 – Jan 2026 | [Linebender Dec 2025 (`tmil-24`)](https://linebender.org/blog/tmil-24/) | `vello#1294` (`u8` vs `f32` pipelines), `vello#1327` (opaque image overdraw elimination, ~30% speedup on flower benchmark), `vello#1325` (lower wide-tile memory), `fearless_simd` native vector backing (`#159`) | Separated speed-optimized `u8` runtime path from high-precision `f32` snapshot path |
-| Jul 29 – Oct 2, 2026 | `vello_cpu` `0.1.0` → `0.3.0`; `vello_hybrid` renamed `vello_gpu` (`2026-10-02`) | Stabilized `vello_common` / `vello_cpu` / `vello_gpu` + `glifo` glyph atlas crate over `skrifa` | Consolidated shared Rust UI stack (`taffy` + `parley`/`fontique`/`harfrust`/`skrifa` + `kurbo`/`peniko`) |
-| Nov 11 – Dec 7, 2026 | [`vello_cpu` `0.4.0` → `0.5.0`](https://lib.rs/crates/vello_cpu), [`anyrender_vello_cpu` `0.19.0`](https://docs.rs/crate/anyrender_vello_cpu/latest) | Rust 2024 edition (`MSRV 1.89`); 14 releases (5 breaking); active adoption by Dioxus/Blitz (`anyrender`), Slint (`renderer-vello`), and `egui` `0.37+` (`epaint`) | Rapid convergence as the default pure-Rust 2D rasterizer below Rust UI frameworks |
+| Date                 | Crate / Milestone                                                                                                                                    | Verified Change                                                                                                                                                                                                   | Significance                                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| May 9, 2025          | [`vello_cpu` `0.0.1`](https://lib.rs/crates/vello_cpu), [Linebender May 2025](https://linebender.org/blog/tmil-17/)                                  | Initial `vello_cpu` release; `vello#1008` (`no_std`), `vello#1011` (native WebGL backend for `vello_hybrid`), `vello#937` (bitmap & COLR glyphs)                                                                  | Established `no_std` CPU rendering and WebGL2-compatible hybrid path                                     |
+| Aug 22, 2025         | [Servo Blog](https://servo.org/blog/2025/08/22/this-month-in-servo/)                                                                                 | Servo added experimental `vello_cpu` Canvas 2D backend (`--pref dom_canvas_vello_cpu_enabled`)                                                                                                                    | Independent browser-engine validation of `vello_cpu` correctness                                         |
+| Dec 2025 – Jan 2026  | [Linebender Dec 2025 (`tmil-24`)](https://linebender.org/blog/tmil-24/)                                                                              | `vello#1294` (`u8` vs `f32` pipelines), `vello#1327` (opaque image overdraw elimination, ~30% speedup on flower benchmark), `vello#1325` (lower wide-tile memory), `fearless_simd` native vector backing (`#159`) | Separated speed-optimized `u8` runtime path from high-precision `f32` snapshot path                      |
+| Jul 29 – Oct 2, 2026 | `vello_cpu` `0.1.0` → `0.3.0`; `vello_hybrid` renamed `vello_gpu` (`2026-10-02`)                                                                     | Stabilized `vello_common` / `vello_cpu` / `vello_gpu` + `glifo` glyph atlas crate over `skrifa`                                                                                                                   | Consolidated shared Rust UI stack (`taffy` + `parley`/`fontique`/`harfrust`/`skrifa` + `kurbo`/`peniko`) |
+| Nov 11 – Dec 7, 2026 | [`vello_cpu` `0.4.0` → `0.5.0`](https://lib.rs/crates/vello_cpu), [`anyrender_vello_cpu` `0.19.0`](https://docs.rs/crate/anyrender_vello_cpu/latest) | Rust 2024 edition (`MSRV 1.89`); 14 releases (5 breaking); active adoption by Dioxus/Blitz (`anyrender`), Slint (`renderer-vello`), and `egui` `0.37+` (`epaint`)                                                 | Rapid convergence as the default pure-Rust 2D rasterizer below Rust UI frameworks                        |
 
 ## 3. Core Architecture & Design Trade-Offs
 
 ### 3.1 The Sparse Strips Pipeline (`vello_common` → `vello_cpu` / `vello_gpu`)
-Originating from Laurenz Stampfl's 2025 ETH Zürich master's thesis (*High-performance 2D graphics rendering on the CPU using sparse strips*), the pipeline splits 2D rendering into two cleanly decoupled phases ([Infinite Canvas Lesson 35](https://infinitecanvas.cc/guide/lesson-035)):
+
+Originating from Laurenz Stampfl's 2025 ETH Zürich master's thesis (_High-performance 2D graphics rendering on the CPU using sparse strips_), the pipeline splits 2D rendering into two cleanly decoupled phases ([Infinite Canvas Lesson 35](https://infinitecanvas.cc/guide/lesson-035)):
+
 1. **CPU Path Flattening & 4×N Strip Tiling (`vello_common`):** `kurbo::BezPath` curves are flattened and packed into compact 4-pixel-tall horizontal `Strip` spans (`x`, `width` as a multiple of 4, `alpha_idx`, and `fill_gap` flag indicating solid interior spans between edges).
 2. **Backend Fine Rasterization & Compositing:**
    - **`vello_cpu` (`0.5.0`):** Rasterizes and composites strips entirely on the CPU via **`fearless_simd`** (explicit NEON on `aarch64`, SSE4.2/AVX2 on `x86_64`, and **WASM SIMD128**). Exposes two compile-time and runtime selectable pipelines: **`u8_pipeline`** (`RenderMode::OptimizeSpeed`, preferred for interactive apps) and **`f32_pipeline`** (`RenderMode::OptimizeQuality`, slower but higher numerical precision for golden test snapshots). Disabling one pipeline trims binary size.
    - **`vello_gpu` (formerly `vello_hybrid`):** Uploads the tiny strip buffer to the GPU and executes rasterization, image sampling, gradients, clip masks, and blurred rounded rects in standard vertex + fragment shaders over `wgpu` or **WebGL2**—avoiding compute shaders entirely.
 
 ### 3.2 Feature Flags, `no_std`, and Binary Footprint
+
 From [`vello_cpu` `0.5.0`](https://lib.rs/crates/vello_cpu):
+
 - `std` (default) vs. `libm` (`no_std` math fallback; `std` overrides `libm`).
 - `png` (default, implies `std`), `text` (default, `glyph_run`), `multithreading` (optional, implies `std`).
 - `u8_pipeline` (default) and `f32_pipeline` (at least one required).
 - **Pure 2D scope:** Like compute Vello, Sparse Strips is strictly a 2D renderer—viewport culling, dirty-rect invalidation, and spatial indexing remain the host framework's responsibility (e.g., Xilem, Blitz, Slint).
 
 ### 3.3 Failure Modes & Known Limitations (Verified in `0.5.0`)
+
 - **Filter-graph panics:** Complex filter graphs are **not supported and will panic** in `vello_cpu` `0.5.0`; in `multithreading` mode, **even simple filters are currently unsupported** ([`vello_cpu` README](https://lib.rs/crates/vello_cpu)).
 - **Evolving API & breaking cadence:** 5 breaking releases across 14 versions (`0.0.1`–`0.5.0`); `Resources` lifecycle and experimental glyph caching APIs are still unstable, and MSRV bumps (currently Rust `1.89`, Rust 2024 edition) may happen even in patch releases.
 - **Performance headroom:** Upstream notes remaining optimization headroom specifically on `x86_64` and multi-threaded scaling, whereas `aarch64` NEON and WASM SIMD128 already show strong performance.
