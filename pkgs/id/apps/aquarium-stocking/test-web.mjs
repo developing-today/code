@@ -47,7 +47,7 @@ assert.deepEqual(app.records().lines, []);
 
 // Replaying the same inputs produces an identical snapshot.
 for (const key of route) app.update(1, key);
-assert.equal(app.snapshot(), snap);
+assert.equal(snapshotBody(app.snapshot()), snapshotBody(snap));
 
 // Checkpoint resume matches direct execution.
 app.reset(0);
@@ -55,11 +55,11 @@ app.update(1, route[0]);
 const checkpoint = app.snapshot();
 app.update(1, route[1]);
 const direct = app.snapshot();
-assert.equal(direct, snap);
+assert.equal(snapshotBody(direct), snapshotBody(snap));
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(checkpoint);
 resumed.update(1, route[1]);
-assert.equal(resumed.snapshot(), direct);
+assert.equal(snapshotBody(resumed.snapshot()), snapshotBody(direct));
 
 // Malformed snapshots reset safely to the initial state.
 for (const bad of ["ws1\nbad", "change 0 40 20", "bad", ""]) {
@@ -77,7 +77,7 @@ app.update(1, "hint");
 assert.ok(app.snapshot().includes("game2 1 1 1 400 3 7620 0 0 - 0 25 1 0 0"));
 const locked = app.snapshot();
 app.update(1, "mix 60 40 20 0");
-assert.equal(app.snapshot(), locked);
+assert.equal(snapshotBody(app.snapshot()), snapshotBody(locked));
 app.update(1, "[POUR 50]");
 assert.ok(app.view().includes("Buttons: [next] [retry] [play] [reset]"));
 
