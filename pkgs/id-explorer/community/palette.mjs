@@ -78,7 +78,11 @@ function buildItems(query) {
     },
   ];
 
-  const recentItems = (recents() || []).map((entry, idx) => ({
+  let recentRows = [];
+  try {
+    recentRows = recents(localStorage) || [];
+  } catch {}
+  const recentItems = recentRows.map((entry, idx) => ({
     id: "recent-" + idx,
     title: entry.path.replace(/^\/try\/player\/\?app=/, "").replace(/^\/try\//, "") || "Recent app",
     meta: "Recent",
@@ -88,11 +92,33 @@ function buildItems(query) {
   const appItems = (cachedCatalog || []).map((item) => {
     const launch = item.launch ? normalizeSafeUrl(item.launch) : null;
     const href = launch || "/try/player/?app=" + encodeURIComponent(item.id);
+    const meta =
+      item.kind === "platform"
+        ? "Platform"
+        : item.kind === "cartridge-machine"
+          ? "Cartridge machine"
+          : item.kind === "fixture-subset"
+            ? "Fixture preview"
+            : "App";
     return {
       id: "app-" + item.id,
       title: item.title || item.name || item.id,
-      search: [item.id, item.name, item.title, item.description, item.audience].filter(Boolean).join(" ").toLowerCase(),
-      meta: item.kind === "platform" ? "Platform" : "App",
+      search: [
+        item.id,
+        item.name,
+        item.title,
+        meta,
+        item.kind,
+        item.runtimeKind,
+        item.machineTarget,
+        item.upstreamName,
+        item.description,
+        item.audience,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+      meta,
       href,
     };
   });
@@ -103,7 +129,7 @@ function buildItems(query) {
   for (const item of combined) {
     const dedupeKey = item.href || item.id;
     if (seen.has(dedupeKey)) continue;
-    const hay = (item.search || (item.title + " " + item.meta)).toLowerCase();
+    const hay = (item.search ? item.search + " " + item.meta : item.title + " " + item.meta).toLowerCase();
     if (q && !q.split(/\s+/).every((part) => hay.includes(part))) continue;
     seen.add(dedupeKey);
     filtered.push(item);

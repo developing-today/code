@@ -7,6 +7,7 @@
 ## 1. Protocol Architecture and Cryptographic Dependencies
 
 OPAQUE is an Augmented (Asymmetric) PAKE protocol composing three primitives:
+
 1. **Prime-order OPRF** (`modeOPRF = 0x00`, RFC 9497): `Blind`, `BlindEvaluate`, `Finalize`, `DeriveKeyPair`.
 2. **Envelope Key Recovery**: Derives client AKE keypair deterministically from `randomized_password = Extract("", concat(oprf_output, Stretch(oprf_output)))` using a random-key robust MAC (e.g., HMAC; never GMAC).
 3. **3-Message AKE (OPAQUE-3DH)**: Provides mutual authentication, Key Compromise Impersonation (KCI) resistance, and active forward secrecy without disclosing the password to the server (even during registration).
@@ -44,11 +45,11 @@ All nonces and seeds default to `Nn = Nseed = 32` bytes. Wire structs use TLS 1.
 
 ## 4. Recommended 128-Bit Configurations (Section 7)
 
-| Profile | OPRF / Group | KDF / MAC / Hash | Key Stretching Function (KSF) |
-| --- | --- | --- | --- |
+| Profile                 | OPRF / Group                           | KDF / MAC / Hash                            | Key Stretching Function (KSF)                           |
+| ----------------------- | -------------------------------------- | ------------------------------------------- | ------------------------------------------------------- |
 | Ristretto255 + Argon2id | `ristretto255-SHA512` / `ristretto255` | `HKDF-SHA-512` / `HMAC-SHA-512` / `SHA-512` | `Argon2id(S=0^16, p=4, T=Nh, m=2^21, t=1, v=0x13, y=2)` |
-| P-256 + Argon2id | `P256-SHA256` / `P-256` | `HKDF-SHA-256` / `HMAC-SHA-256` / `SHA-256` | `Argon2id(S=0^16, p=4, T=Nh, m=2^21, t=1, v=0x13, y=2)` |
-| P-256 + scrypt | `P256-SHA256` / `P-256` | `HKDF-SHA-256` / `HMAC-SHA-256` / `SHA-256` | `scrypt(S=0^16, N=32768, r=8, p=1, dkLen=32)` |
+| P-256 + Argon2id        | `P256-SHA256` / `P-256`                | `HKDF-SHA-256` / `HMAC-SHA-256` / `SHA-256` | `Argon2id(S=0^16, p=4, T=Nh, m=2^21, t=1, v=0x13, y=2)` |
+| P-256 + scrypt          | `P256-SHA256` / `P-256`                | `HKDF-SHA-256` / `HMAC-SHA-256` / `SHA-256` | `scrypt(S=0^16, N=32768, r=8, p=1, dkLen=32)`           |
 
 ## 5. Security Safeguards and Test Vectors
 

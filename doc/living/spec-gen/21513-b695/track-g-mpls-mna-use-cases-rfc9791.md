@@ -1,7 +1,7 @@
 # RFC 9791: Use Cases for MPLS Network Action Indicators and Ancillary Data
 
 - **Batch / Track**: `21513-b695` / Track G (`G919-G921`)
-- **Primary Source**: RFC 9791 -- *Use Cases for MPLS Network Action Indicators and Ancillary Data* (T. Saad, K. Makhijani, H. Song, G. Mirsky; IETF MPLS WG; July 2025; Informational)
+- **Primary Source**: RFC 9791 -- _Use Cases for MPLS Network Action Indicators and Ancillary Data_ (T. Saad, K. Makhijani, H. Song, G. Mirsky; IETF MPLS WG; July 2025; Informational)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9791/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -11,14 +11,14 @@ Allocating a dedicated Base Special-Purpose Label (bSPL, RFC 3032) per forwardin
 
 ## 2. Core MNA Use Cases (Section 2)
 
-| Section | Use Case | Problem Solved & MNA Data / Action Role | Key References |
-| --- | --- | --- | --- |
-| 2.1 | No Further Fast Reroute (NFFRR) | Prevents multi-FRR forwarding loops (until TTL expiry) when a packet already redirected by Fast Reroute hits a second FRR event on another LSR; MNA marks redirected packets to suppress further FRR. | RFC 4090, RFC 5286, RFC 7490, TI-LFA |
-| 2.2.1 | In Situ OAM (IOAM) | Supports HbH and I2E telemetry across all 5 IOAM Option-Types: Pre-allocated Trace, Incremental Trace, Edge-to-Edge, Proof-of-Transit, and Direct Export (DEX, where trigger packets export telemetry out-of-band without carrying collected data in-packet). | RFC 9197, RFC 9326 |
-| 2.2.2 | Alternate Marking Method (AMM) | Hybrid packet-loss and packet-delay measurement over MPLS as an MNA alternative to the Synonymous Flow Label (SFL) framework. | RFC 7799, RFC 8957, RFC 9341, RFC 9342 |
-| 2.3 | Network Slicing (NRP Selector) | Carries an **NRP Selector** mapping packets onto an RFC 9543 Network Resource Partition (NRP) Policy so shared-link LSRs enforce per-slice next-hop selection, scheduling, and drop policies. | RFC 9543, `draft-ietf-teas-ns-ip-mpls` |
-| 2.4 | NSH-Based Service Function Chaining | Extends label-stack NSH emulation (RFC 8595) to carry fixed or variable-length NSH Context Headers (e.g., Flow ID from RFC 9263 for SFF/SF load balancing). | RFC 8300, RFC 8595, RFC 9263 |
-| 2.5 | Network Programming (`FUNC::ARGs`) | Encodes a function pointer and arguments inside the MPLS transport header to provide the MPLS equivalent of SRv6 `FUNC::ARG` network programming. | RFC 8986 |
+| Section | Use Case                            | Problem Solved & MNA Data / Action Role                                                                                                                                                                                                                       | Key References                         |
+| ------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 2.1     | No Further Fast Reroute (NFFRR)     | Prevents multi-FRR forwarding loops (until TTL expiry) when a packet already redirected by Fast Reroute hits a second FRR event on another LSR; MNA marks redirected packets to suppress further FRR.                                                         | RFC 4090, RFC 5286, RFC 7490, TI-LFA   |
+| 2.2.1   | In Situ OAM (IOAM)                  | Supports HbH and I2E telemetry across all 5 IOAM Option-Types: Pre-allocated Trace, Incremental Trace, Edge-to-Edge, Proof-of-Transit, and Direct Export (DEX, where trigger packets export telemetry out-of-band without carrying collected data in-packet). | RFC 9197, RFC 9326                     |
+| 2.2.2   | Alternate Marking Method (AMM)      | Hybrid packet-loss and packet-delay measurement over MPLS as an MNA alternative to the Synonymous Flow Label (SFL) framework.                                                                                                                                 | RFC 7799, RFC 8957, RFC 9341, RFC 9342 |
+| 2.3     | Network Slicing (NRP Selector)      | Carries an **NRP Selector** mapping packets onto an RFC 9543 Network Resource Partition (NRP) Policy so shared-link LSRs enforce per-slice next-hop selection, scheduling, and drop policies.                                                                 | RFC 9543, `draft-ietf-teas-ns-ip-mpls` |
+| 2.4     | NSH-Based Service Function Chaining | Extends label-stack NSH emulation (RFC 8595) to carry fixed or variable-length NSH Context Headers (e.g., Flow ID from RFC 9263 for SFF/SF load balancing).                                                                                                   | RFC 8300, RFC 8595, RFC 9263           |
+| 2.5     | Network Programming (`FUNC::ARGs`)  | Encodes a function pointer and arguments inside the MPLS transport header to provide the MPLS equivalent of SRv6 `FUNC::ARG` network programming.                                                                                                             | RFC 8986                               |
 
 ## 3. Coexistence Requirements (Sections 3 and 4)
 

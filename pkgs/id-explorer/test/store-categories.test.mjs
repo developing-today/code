@@ -25,6 +25,8 @@ function loadStoreCategorizer() {
   function category(x) {
     if (x.namespace && x.namespace !== "id") return "Community";
     if (x.kind === "platform") return "Platforms";
+    if (x.kind === "cartridge-machine") return "Cartridge machines";
+    if (x.kind === "fixture-subset") return "Examples & Fixtures";
     const mapped = sections.get(x.id);
     if (mapped) return mapped;
     if (x.category === "game" || x.category === "simulation") return "Games";
@@ -72,6 +74,7 @@ test("Examples & Fixtures holds verified reference/first-slice apps and excludes
   assert.equal(sections.get("driftline"), "Games", "Expected live game driftline under Games");
 
   const valid = new Set([
+    "Cartridge machines",
     "Community",
     "Examples & Fixtures",
     "Files & graphs",
@@ -86,4 +89,8 @@ test("Examples & Fixtures holds verified reference/first-slice apps and excludes
     const cat = category(entry);
     assert.ok(valid.has(cat), `Unexpected category "${cat}" for ${entry.id}`);
   }
+  assert.equal(category({ id: "chip-8", namespace: "id", kind: "cartridge-machine" }), "Cartridge machines");
+  assert.equal(category({ id: "wasm-4", namespace: "id", kind: "cartridge-machine" }), "Cartridge machines");
+  assert.equal(category({ id: "flock-roc", namespace: "id", kind: "fixture-subset" }), "Examples & Fixtures");
+  assert.equal(category({ id: "roc-world", namespace: "id", kind: "platform" }), "Platforms");
 });

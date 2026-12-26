@@ -8,14 +8,15 @@
 
 RFC 9803 extends the EPP Domain Name Mapping (RFC 5731) and Host Mapping (RFC 5732) so registrars can query and provision per-RRTYPE DNS TTL values at the parent zone cut.
 
-| Artifact | URI | IANA Status |
-| --- | --- | --- |
-| XML Namespace | `urn:ietf:params:xml:ns:epp:ttl-1.0` | Registered (Active) |
-| XML Schema | `urn:ietf:params:xml:schema:epp:ttl-1.0` | Registered (Active) |
+| Artifact      | URI                                      | IANA Status         |
+| ------------- | ---------------------------------------- | ------------------- |
+| XML Namespace | `urn:ietf:params:xml:ns:epp:ttl-1.0`     | Registered (Active) |
+| XML Schema    | `urn:ietf:params:xml:schema:epp:ttl-1.0` | Registered (Active) |
 
 ## 2. `<ttl:ttl>` Element Schema and Constraints
 
 Each `<ttl:ttl>` element carries either:
+
 - A non-negative integer in `0..2147483647` (seconds), or
 - Empty content (instructing the server to revert the RRTYPE to the server default TTL).
 
@@ -28,6 +29,7 @@ Each `<ttl:ttl>` element carries either:
 ### 2.2 Response-Only Policy Attributes
 
 Response `<ttl:ttl>` elements may carry `min`, `default`, and `max` integer attributes satisfying:
+
 - `min < max`
 - `min <= default <= max`
 - `min`, `default`, and `max` MUST NOT appear in client `<create>` or `<update>` commands.
@@ -36,17 +38,17 @@ Response `<ttl:ttl>` elements may carry `min`, `default`, and `max` integer attr
 
 Clients control response verbosity using `<ttl:info policy="false|true"/>` (XML boolean `0`, `1`, `false`, `true`):
 
-| Mode | Trigger | Server Response Behavior |
-| --- | --- | --- |
-| Default Mode | `policy="false"` or `<ttl:info>` omitted | Returns only non-default TTLs; omits `min`, `default`, and `max` |
-| Policy Mode | `policy="true"` | Returns all supported RRTYPEs along with `min`, `default`, and `max` policy bounds |
+| Mode         | Trigger                                  | Server Response Behavior                                                           |
+| ------------ | ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| Default Mode | `policy="false"` or `<ttl:info>` omitted | Returns only non-default TTLs; omits `min`, `default`, and `max`                   |
+| Policy Mode  | `policy="true"`                          | Returns all supported RRTYPEs along with `min`, `default`, and `max` policy bounds |
 
 ### Command Validation Error Codes
 
-| EPP Result Code | Meaning | Trigger Condition |
-| --- | --- | --- |
-| `2004` | Parameter value range error | TTL value in `<create>` or `<update>` falls outside server `min..max` policy bounds |
-| `2306` | Parameter value policy | Unsupported or inapplicable RRTYPE (including `A` or `AAAA` on a domain object when the server uses the host-object model) |
+| EPP Result Code | Meaning                     | Trigger Condition                                                                                                          |
+| --------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `2004`          | Parameter value range error | TTL value in `<create>` or `<update>` falls outside server `min..max` policy bounds                                        |
+| `2306`          | Parameter value policy      | Unsupported or inapplicable RRTYPE (including `A` or `AAAA` on a domain object when the server uses the host-object model) |
 
 Out-of-band server-side TTL changes or automatic policy resets MAY be communicated to clients using the EPP Change Poll Extension (RFC 8590).
 

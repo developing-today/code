@@ -7,11 +7,13 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -103,6 +105,12 @@ class MainActivity : Activity() {
     // #31492: whether this session lets the world nudge the phone with
     // client.notify re-sync hints; off for every new session.
     private var notifyToggle: CheckBox? = null
+    // #32203: the folder this session lets the world read files from,
+    // picked with the system folder picker and kept in memory only.
+    private var readToggle: CheckBox? = null
+    private var readFolder: Uri? = null
+    private var pickingFolder = false
+    private var shownFileRead: String? = null
     // #32081: the host's public world directory, listed under the world field.
     private var directoryList: LinearLayout? = null
     private var directoryPoller: Runnable? = null
@@ -468,6 +476,16 @@ class MainActivity : Activity() {
             contentDescription = "Let this world send re-sync hints while the app is open"
             setOnCheckedChangeListener { _, checked -> setNotify(checked, status) }
         }
+        readToggle = CheckBox(this).apply {
+            text = "Let this world read files from a folder I pick"
+            isChecked = false
+            contentDescription = "Let this world read files from a folder you pick, for this session"
+            setOnCheckedChangeListener { _, checked -> setFileRead(checked, status) }
+        }
+        val readDisclosure = TextView(this).apply {
+            text = "What the world reads becomes part of its history, for everyone who can see it."
+            setPadding(12, 0, 12, 8)
+        }
         val chatRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
@@ -540,6 +558,8 @@ class MainActivity : Activity() {
             addView(putBlob, LinearLayout.LayoutParams(-2, -2))
             addView(blobView, LinearLayout.LayoutParams(-1, -2))
             addView(notifyToggle, LinearLayout.LayoutParams(-1, -2))
+            addView(readToggle, LinearLayout.LayoutParams(-1, -2))
+            addView(readDisclosure, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -583,6 +603,15 @@ class MainActivity : Activity() {
                 toggle.setOnCheckedChangeListener { _, checked -> setNotify(checked, status) }
             }
         }
+        val folder = saved?.getString(STATE_READ_FOLDER)
+        if (folder != null) {
+            readFolder = Uri.parse(folder)
+            readToggle?.let { toggle ->
+                toggle.setOnCheckedChangeListener(null)
+                toggle.isChecked = true
+                toggle.setOnCheckedChangeListener { _, checked -> setFileRead(checked, status) }
+            }
+        }
         poll(kept, status, surface)
     }
 
@@ -603,6 +632,7 @@ class MainActivity : Activity() {
         if (isChangingConfigurations) {
             activeSession?.let { outState.putLong(STATE_SESSION, it) }
             outState.putBoolean(STATE_NOTIFY, notifyToggle?.isChecked == true)
+            readFolder?.let { outState.putString(STATE_READ_FOLDER, it.toString()) }
         }
     }
 
@@ -768,6 +798,7 @@ class MainActivity : Activity() {
         showDocuments(null, statusView)
         showDocument(null)
         resetNotifyToggle()
+        resetFileReadToggle()
         poll(sessionId, status, surface)
     }
 
@@ -812,6 +843,7 @@ class MainActivity : Activity() {
                             showDocuments(snapshot.optJSONObject("documents"), status)
                             showDocument(snapshot.optJSONObject("document"))
                             showBlob(snapshot.optJSONObject("blob"))
+                            answerFileRead(sessionId, snapshot.optJSONObject("file_read"))
                             offerShared(snapshot.optJSONObject("shared"))
                         }
                         "connecting" -> status.text = "Connecting to world host…"
@@ -855,6 +887,7 @@ class MainActivity : Activity() {
         showDocuments(null, statusView)
         showDocument(null)
         resetNotifyToggle()
+        resetFileReadToggle()
     }
 
     /** Show the world's last chat lines, `who: text`, newest last. */
@@ -1084,6 +1117,10 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICK_FOLDER) {
+            folderPicked(resultCode, data)
+            return
+        }
         if (requestCode != REQUEST_PICK_BLOB) return
         pickingBlob = false
         if (resultCode != RESULT_OK) return
@@ -1146,6 +1183,148 @@ class MainActivity : Activity() {
             return
         }
         native.nativeSetNotify(sessionId, allowed)
+    }
+
+    /**
+     * Let the world read files from a folder the user picks, or stop it
+     * (#32203). Turning it on opens the system folder picker; the grant
+     * starts only once a folder comes back, and lasts for this session.
+     */
+    private fun setFileRead(allowed: Boolean, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            if (allowed) {
+                status.text = "Connect to a live app before letting it read your files."
+                resetFileReadToggle()
+            }
+            return
+        }
+        if (!allowed) {
+            readFolder = null
+            shownFileRead = null
+            native.nativeSetFileRead(sessionId, false)
+            return
+        }
+        try {
+            pickingFolder = true
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_PICK_FOLDER)
+        } catch (error: android.content.ActivityNotFoundException) {
+            pickingFolder = false
+            status.text = "This phone has no folder picker."
+            resetFileReadToggle()
+        }
+    }
+
+    private fun folderPicked(resultCode: Int, data: Intent?) {
+        pickingFolder = false
+        val tree = data?.data
+        val native = bridge
+        val sessionId = activeSession
+        if (resultCode != RESULT_OK || tree == null || native == null || sessionId == null) {
+            resetFileReadToggle()
+            return
+        }
+        readFolder = tree
+        native.nativeSetFileRead(sessionId, true)
+    }
+
+    /**
+     * Answer the world's open read from the picked folder (#32203), off the
+     * UI thread. Each name is looked up among the children of the one
+     * before it, so a path cannot leave the folder.
+     */
+    private fun answerFileRead(sessionId: Long, read: JSONObject?) {
+        val nonce = read?.optString("nonce").orEmpty()
+        if (read == null || nonce.isEmpty()) {
+            shownFileRead = null
+            return
+        }
+        if (nonce == shownFileRead) return
+        shownFileRead = nonce
+        val native = bridge ?: return
+        val tree = readFolder
+        val names = read.optJSONArray("names") ?: JSONArray()
+        val path = (0 until names.length()).map { names.optString(it) }
+        Thread {
+            val (bytes, refusal) = if (tree == null || path.isEmpty()) {
+                null to "file_read_not_found"
+            } else {
+                readFromFolder(tree, path)
+            }
+            native.nativeFileReply(sessionId, nonce, bytes, refusal)
+        }.start()
+    }
+
+    private fun readFromFolder(tree: Uri, names: List<String>): Pair<ByteArray?, String?> = try {
+        var documentId = DocumentsContract.getTreeDocumentId(tree)
+        var mime = DocumentsContract.Document.MIME_TYPE_DIR
+        var missing = false
+        for (name in names) {
+            if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
+                missing = true
+                break
+            }
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
+            val columns = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            )
+            val match = contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+                var found: Pair<String, String>? = null
+                while (found == null && cursor.moveToNext()) {
+                    if (cursor.getString(1) == name) {
+                        found = cursor.getString(0) to (cursor.getString(2) ?: "")
+                    }
+                }
+                found
+            }
+            if (match == null) {
+                missing = true
+                break
+            }
+            documentId = match.first
+            mime = match.second
+        }
+        when {
+            missing -> null to "file_read_not_found"
+            mime == DocumentsContract.Document.MIME_TYPE_DIR -> null to "file_read_not_a_file"
+            else -> {
+                val file = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+                // One byte past the limit, so a larger file is refused whole.
+                val bytes = contentResolver.openInputStream(file)?.use { stream ->
+                    val buffer = ByteArray(MAX_FILE_READ_BYTES + 1)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val count = stream.read(buffer, read, buffer.size - read)
+                        if (count < 0) break
+                        read += count
+                    }
+                    buffer.copyOf(read)
+                }
+                when {
+                    bytes == null -> null to "file_read_io"
+                    bytes.size > MAX_FILE_READ_BYTES -> null to "result_too_large"
+                    else -> bytes to null
+                }
+            }
+        }
+    } catch (error: Exception) {
+        null to "file_read_io"
+    }
+
+    /** Show file reads off without sending anything: a new session starts with them off. */
+    private fun resetFileReadToggle() {
+        readFolder = null
+        shownFileRead = null
+        val toggle = readToggle ?: return
+        if (!toggle.isChecked) return
+        toggle.setOnCheckedChangeListener(null)
+        toggle.isChecked = false
+        val status = statusView
+        toggle.setOnCheckedChangeListener { _, checked -> if (status != null) setFileRead(checked, status) }
     }
 
     /** Show the toggle off without sending anything: a new session starts with nudges off. */
@@ -1512,7 +1691,7 @@ class MainActivity : Activity() {
         }
         // The file picker is in front: keep the session for the file it
         // returns (#32029). Leaving the app any other way still stops it.
-        if ((pickingBlob || sharing) && !isFinishing) {
+        if ((pickingBlob || pickingFolder || sharing) && !isFinishing) {
             super.onStop()
             return
         }
@@ -1544,6 +1723,9 @@ class MainActivity : Activity() {
     internal companion object {
         private const val LOG_TAG = "IdRemote"
         private const val REQUEST_PICK_BLOB = 4201
+        private const val REQUEST_PICK_FOLDER = 4202
+        // The registry's MAX_CLIENT_FILE_READ_BYTES (#32203).
+        private const val MAX_FILE_READ_BYTES = 32_768
         private const val DIRECTORY_POLL_MS = 300L
         // A shared capability lasts a day (#32141).
         private const val SHARE_HOURS = 24
@@ -1622,6 +1804,7 @@ class MainActivity : Activity() {
         private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
         private const val STATE_SESSION = "remoteKeptSession"
         private const val STATE_NOTIFY = "remoteKeptNotify"
+        private const val STATE_READ_FOLDER = "remoteKeptReadFolder"
         private const val CAPABILITY_HINT = "Join capability"
 
         internal fun canStartConnection(address: String, capability: String): Boolean =

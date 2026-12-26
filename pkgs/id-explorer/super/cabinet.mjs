@@ -24,6 +24,8 @@ const CATEGORY_GENRE_MAP=Object.freeze({
   social:'social',
   simulation:'simulation',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
 })
 
 export const GENRE_SCREEN_MOTIFS=Object.freeze([
@@ -81,6 +83,8 @@ const GENRE_MOTIF_MAP=Object.freeze({
   calculator:'utility',
   'everyday-tool':'utility',
   platform:'platform',
+  'cartridge-machine':'programming',
+  'fixture-subset':'simulation',
   default:'arcade',
 })
 

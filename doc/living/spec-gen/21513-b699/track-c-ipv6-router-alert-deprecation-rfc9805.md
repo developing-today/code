@@ -19,14 +19,14 @@ RFC 9805 updates RFC 2711 to formally deprecate the IPv6 Router Alert option (ca
 
 ## 3. Exhaustive Grandfathered Protocol List (Appendix A)
 
-| Protocol | References | Application / Deployment Status |
-| --- | --- | --- |
-| Multicast Listener Discovery v2 (MLDv2) | RFC 9777 | IPv6 Multicast (widespread deployment; future non-RA version out of scope) |
-| Multicast Router Discovery (MRD) | RFC 4286 | IPv6 Multicast (widespread deployment; future non-RA version out of scope) |
-| Pragmatic General Multicast (PGM) | RFC 3208 | IPv6 Multicast (experimental; no known IPv6 implementations) |
-| MPLS Ping | RFC 7506, RFC 8029, RFC 9570 | MPLS OAM (Router Alert usage already deprecated; no known IPv6 implementations) |
-| RSVP (IPv4 and IPv6) | RFC 3175, RFC 5946, RFC 6016, RFC 6401 | Intserv (RFC 1633) and MPLS (RFC 3031) (limited deployment) |
-| Next Steps in Signaling (NSIS) | RFC 5979, RFC 5971, RFC 4080 | NSIS (experimental; not widely deployed) |
+| Protocol                                | References                             | Application / Deployment Status                                                 |
+| --------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
+| Multicast Listener Discovery v2 (MLDv2) | RFC 9777                               | IPv6 Multicast (widespread deployment; future non-RA version out of scope)      |
+| Multicast Router Discovery (MRD)        | RFC 4286                               | IPv6 Multicast (widespread deployment; future non-RA version out of scope)      |
+| Pragmatic General Multicast (PGM)       | RFC 3208                               | IPv6 Multicast (experimental; no known IPv6 implementations)                    |
+| MPLS Ping                               | RFC 7506, RFC 8029, RFC 9570           | MPLS OAM (Router Alert usage already deprecated; no known IPv6 implementations) |
+| RSVP (IPv4 and IPv6)                    | RFC 3175, RFC 5946, RFC 6016, RFC 6401 | Intserv (RFC 1633) and MPLS (RFC 3031) (limited deployment)                     |
+| Next Steps in Signaling (NSIS)          | RFC 5979, RFC 5971, RFC 4080           | NSIS (experimental; not widely deployed)                                        |
 
 ## 4. IANA Registry Updates
 

@@ -35,7 +35,7 @@ function output(message, records) {
 }
 async function get(file) {
   const response = await fetch(file);
-  if (!response.ok) throw new Error("Platform asset missing ("+response.status+").");
+  if (!response.ok) throw new Error("Runtime asset missing ("+response.status+").");
   return response;
 }
 
@@ -155,6 +155,12 @@ async function webGuest(p) {
     a.href = withTarget("/try/player/?app=chip8");
     a.textContent = "Full debugger →";
     $("#actions").append(a);
+    if (p.consoleRoute) {
+      const consoleLink = document.createElement("a");
+      consoleLink.href = withTarget(p.consoleRoute);
+      consoleLink.textContent = "Full CHIP-8 console →";
+      $("#actions").append(consoleLink);
+    }
   }
   draw();
 }
@@ -198,15 +204,61 @@ async function trail(p) {
     event.preventDefault();
     step(keys[key]);
   });
+  if (p.consoleRoute) {
+    const consoleLink = document.createElement("a");
+    consoleLink.href = withTarget(p.consoleRoute);
+    consoleLink.textContent = "Full WASM-4 console →";
+    $("#actions").append(consoleLink);
+  }
   instance.exports.start();
   step(0);
 }
 
 async function main() {
-  if (!profile) throw new Error("Choose an available platform in Launchpad.");
+  if (!profile) throw new Error("Choose an available platform or runtime in Launchpad.");
   if (profile.launch) return location.replace(withTarget(profile.launch));
   document.title = $("#title").textContent = profile.title;
-  $("#target").textContent = profile.target+" · Local session";
+  const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
+  const isCartridgeMachine = profile.kind === "cartridge-machine";
+  const isGuestSdk = profile.previewRole === "guest-sdk";
+  const isDesktopPreview = profile.previewRole === "desktop-preview";
+  $("#target").textContent = isCartridgeMachine
+    ? profile.target+" · Cartridge machine preview"
+    : isGuestSdk
+      ? profile.target+" · Guest SDK preview"
+      : isDesktopPreview
+        ? profile.target+" · Desktop preview"
+        : !isRocPlatform
+          ? profile.target+" · Fixture preview"
+          : profile.target+" · Local session";
+  const clsEl = $("#classification");
+  if (clsEl) {
+    clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
+    clsEl.dataset.rocAppPlatform = String(Boolean(isRocPlatform));
+    const stripDuplicateNonPlatformClause = (scope) => {
+      const trimmed = String(scope || "")
+        .trim()
+        .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+        .trim();
+      return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
+    };
+    if (isCartridgeMachine) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
+      clsEl.textContent =
+        "Cartridge machine ("+(profile.compatibilityTier || "cartridge-runtime")+
+        ") · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
+    } else if (!isRocPlatform) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
+      clsEl.textContent =
+        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
+        " · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
+    } else {
+      clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");
+    }
+    clsEl.hidden = false;
+  }
   $("#instructions").textContent = profile.instructions;
   $("#source").href = "https://github.com/developing-today/code/tree/main/pkgs/id/"+profile.path;
   $("#source").hidden = false;
@@ -220,6 +272,6 @@ async function main() {
   document.body.dataset.ready = profile.id;
 }
 main().catch(error=>{
-  $("#title").textContent = "Unable to load platform";
+  $("#title").textContent = "Unable to load preview";
   $("#error").textContent = error.message;
 });
