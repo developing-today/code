@@ -69,5 +69,10 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/diplomacy-at-dawn/game/mai
 nix develop ./pkgs/id --command roc check pkgs/id/apps/diplomacy-at-dawn/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/diplomacy-at-dawn/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/diplomacy-at-dawn/stdio/main.roc
+bash pkgs/id/apps/diplomacy-at-dawn/program/build.sh
+bash pkgs/id/apps/diplomacy-at-dawn/web/build.sh
+bash pkgs/id/apps/diplomacy-at-dawn/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app diplomacy-at-dawn
 ```
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.

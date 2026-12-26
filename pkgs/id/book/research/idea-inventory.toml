@@ -4396,8 +4396,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2039.md", "pkgs/id/crates/id-events/src/attestation.rs:3"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2039.md", "pkgs/id/crates/id-events/src/attestation/v1/reducer.rs", "https://github.com/developing-today/code/pull/25618", "https://github.com/developing-today/code/pull/25699"]
+# A synthetic v1 fixture preserves finality and late-objection disposition
+# with reordered receipts. The v0 audit CLI is separate; live adjudication,
+# public score publication and replay acceptance are not established here.
 depends_on = "world journals, replay/verify; Signed events; #2056 epic review round; IDEA-0616, IDEA-0624"
 unblocks = "competitive games, bot battles; Playable posts; competitive games in worlds; production game/match attestation"
 issues = [22368]
