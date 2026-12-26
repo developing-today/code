@@ -5165,3 +5165,38 @@ fn test_top_level_join_accepts_connection_options() {
         "--json without --command-mode must be a clap error"
     );
 }
+
+#[test]
+fn test_cli_parse_serve_journal_gossip() {
+    let journal = "ab".repeat(32);
+    match parse_on_big_stack([
+        "id",
+        "serve",
+        "--journal-gossip-store",
+        "/journals.redb",
+        "--journal-gossip-journal",
+        journal.as_str(),
+        "--journal-gossip-journal",
+        journal.as_str(),
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(
+                args.journal_gossip_store.as_deref(),
+                Some(std::path::Path::new("/journals.redb"))
+            );
+            assert_eq!(args.journal_gossip_journals.len(), 2);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        try_parse_on_big_stack(["id", "serve", "--journal-gossip-store", "/journals.redb"])
+            .is_err(),
+        "a gossip store needs at least one journal"
+    );
+    assert!(
+        try_parse_on_big_stack(["id", "serve", "--journal-gossip-journal", journal.as_str()]).is_err(),
+        "a gossiped journal needs a store"
+    );
+}
