@@ -1305,13 +1305,13 @@ export async function readVisiblePopupText(page) {
       }
       return false;
     };
-    if (isHidden(popup, popup.parentElement)) return "";
+    if (isHidden(popup, null)) return "";
     const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
     const parts = [];
     let node;
     while ((node = walker.nextNode())) {
       const p = node.parentElement;
-      if (!p || isHidden(p, popup.parentElement)) continue;
+      if (!p || isHidden(p, popup)) continue;
       const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
       if (chunk) parts.push(chunk);
     }
