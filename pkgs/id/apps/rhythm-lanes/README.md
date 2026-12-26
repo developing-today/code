@@ -30,12 +30,12 @@ The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows
 
 ## Manifest, build, and test (`app.toml`)
 
-- **App ID & version:** `id = "rhythm-lanes"`, `version = "0.1.0"`.
+- **App & Program:** `id = "rhythm-lanes"` (`name = "Rhythm Lanes"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`).
 - **Route & bundle:** `[interfaces.web]` serves `/rhythm-lanes` (`mode = "adapter"`)
   using `wasm_bundle = "web/rhythm-lanes-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
   with `default_surface = "text"` and `line_mode = false`.
-- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
 - **Build scripts:** `program/build.sh` (`roc-world`), `web/build.sh` (`roc-web-wasm`),
   and `stdio/build.sh` (`roc-stdio`).
 

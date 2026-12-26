@@ -52,11 +52,24 @@ const RATE_WINDOW_MS: u64 = 60_000;
 ///
 /// When the shell contract rejects the frame.
 pub fn offer_frame(allowed: bool) -> Result<Value> {
-    let providers: Vec<&str> = if allowed {
-        vec![CLIENT_NOTIFY]
-    } else {
-        Vec::new()
-    };
+    offer_providers_frame(allowed, false)
+}
+
+/// The `provider_offer` frame for both providers the app can run:
+/// `client.notify` while the user allows hints, and `client.file.read`
+/// while a folder is picked for reads (#32203).
+///
+/// # Errors
+///
+/// When the shell contract rejects the frame.
+pub fn offer_providers_frame(notify: bool, file_read: bool) -> Result<Value> {
+    let mut providers: Vec<&str> = Vec::new();
+    if notify {
+        providers.push(CLIENT_NOTIFY);
+    }
+    if file_read {
+        providers.push(crate::file_read::CLIENT_FILE_READ);
+    }
     let frame = json!({"type": "provider_offer", "providers": providers});
     let kind = crate::check_client_frame(&frame)?;
     ensure!(

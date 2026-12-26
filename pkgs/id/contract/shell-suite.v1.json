@@ -80,7 +80,7 @@
           "view",
           "worlds"
         ],
-        "providers": ["client.notify"],
+        "providers": ["client.file.read", "client.notify"],
         "sends": [
           "attenuate",
           "blob_put",

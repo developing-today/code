@@ -18,11 +18,19 @@
       </div>
       <div class="switcher-select-wrap">
         <label for="system-select">System</label>
-        <select id="system-select" name="system" aria-label="Switch system console"></select>
+        <select
+          id="system-select"
+          name="system"
+          aria-label="Switch system console"
+        ></select>
       </div>
     </header>
 
-    <nav class="system-switcher" aria-label="System console switcher" data-system-switcher></nav>
+    <nav
+      class="system-switcher"
+      aria-label="System console switcher"
+      data-system-switcher
+    ></nav>
 
     <main id="main-content" class="console-main" tabindex="-1">
       <section class="stage-card" aria-label="Console display and controls">
@@ -38,17 +46,37 @@
             <p id="compatibility-meta" class="compatibility-meta"></p>
             <p id="compatibility-scope" class="compatibility-scope"></p>
           </div>
-          <p id="console-status" class="status-banner" role="status" aria-live="polite">
+          <p
+            id="console-status"
+            class="status-banner"
+            role="status"
+            aria-live="polite"
+          >
             Initializing console…
           </p>
         </div>
 
         <div class="viewport-wrap">
-          <canvas id="vm-screen" width="160" height="160" aria-label="System framebuffer"></canvas>
-          <pre id="vm-text" class="vm-text" role="log" aria-live="polite" hidden></pre>
+          <canvas
+            id="vm-screen"
+            width="160"
+            height="160"
+            aria-label="System framebuffer"
+          ></canvas>
+          <pre
+            id="vm-text"
+            class="vm-text"
+            role="log"
+            aria-live="polite"
+            hidden
+          ></pre>
         </div>
 
-        <div class="control-bar" role="toolbar" aria-label="Console execution controls">
+        <div
+          class="control-bar"
+          role="toolbar"
+          aria-label="Console execution controls"
+        >
           <button type="button" id="btn-run">Run</button>
           <button type="button" id="btn-pause">Pause</button>
           <button type="button" id="btn-step">Step</button>
@@ -58,9 +86,20 @@
           <button type="button" id="btn-eject">Eject</button>
         </div>
 
-        <form id="text-input-form" class="text-input-form" hidden aria-label="Interactive text command">
+        <form
+          id="text-input-form"
+          class="text-input-form"
+          hidden
+          aria-label="Interactive text command"
+        >
           <label for="text-command">Command</label>
-          <input id="text-command" name="command" type="text" autocomplete="off" placeholder="look" />
+          <input
+            id="text-command"
+            name="command"
+            type="text"
+            autocomplete="off"
+            placeholder="look"
+          />
           <button type="submit">Send</button>
         </form>
 

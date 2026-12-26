@@ -1,7 +1,7 @@
 # RFC 9814 Living Specification: Use of SLH-DSA in Cryptographic Message Syntax (CMS)
 
 - **Batch / Track**: `21513-b701` / Track C (`C928-C930`)
-- **Primary Source**: [RFC 9814](https://www.rfc-editor.org/info/rfc9814/) -- *Use of the SLH-DSA Signature Algorithm in the Cryptographic Message Syntax (CMS)* (IETF Standards Track, Proposed Standard, July 2025; R. Housley, S. Fluhrer, P. Kampanakis, B. Westerbaan; LAMPS WG, SEC Area; DOI `10.17487/RFC9814`)
+- **Primary Source**: [RFC 9814](https://www.rfc-editor.org/info/rfc9814/) -- _Use of the SLH-DSA Signature Algorithm in the Cryptographic Message Syntax (CMS)_ (IETF Standards Track, Proposed Standard, July 2025; R. Housley, S. Fluhrer, P. Kampanakis, B. Westerbaan; LAMPS WG, SEC Area; DOI `10.17487/RFC9814`)
 - **Normative Base**: NIST FIPS 205 (SLH-DSA), CMS (RFC 5652 / STD 70), X.509 (RFC 5280), RFC 5958, RFC 6211
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -15,11 +15,11 @@ RFC 9814 exclusively specifies **pure mode with an empty context string** (`""`)
 
 All 12 parameter sets sit under `sigAlgs ::= { joint-iso-itu-t(2) country(16) us(840) organization(1) gov(101) csor(3) 4 3 }` (`2.16.840.1.101.3.4.3`), and `AlgorithmIdentifier.parameters` MUST be **absent**:
 
-| Security Level | SHA2 Small / Fast OIDs | SHAKE Small / Fast OIDs | Paired `digestAlgorithm` (SignedAttrs) |
-| --- | --- | --- | --- |
-| 128-bit | `id-slh-dsa-sha2-128s` (`.20`), `128f` (`.21`) | `id-slh-dsa-shake-128s` (`.26`), `128f` (`.27`) | SHA-256 (SHA2) / SHAKE128-256 (SHAKE) |
-| 192-bit | `id-slh-dsa-sha2-192s` (`.22`), `192f` (`.23`) | `id-slh-dsa-shake-192s` (`.28`), `192f` (`.29`) | SHA-512 (SHA2) / SHAKE256-512 (SHAKE) |
-| 256-bit | `id-slh-dsa-sha2-256s` (`.24`), `256f` (`.25`) | `id-slh-dsa-shake-256s` (`.30`), `256f` (`.31`) | SHA-512 (SHA2) / SHAKE256-512 (SHAKE) |
+| Security Level | SHA2 Small / Fast OIDs                         | SHAKE Small / Fast OIDs                         | Paired `digestAlgorithm` (SignedAttrs) |
+| -------------- | ---------------------------------------------- | ----------------------------------------------- | -------------------------------------- |
+| 128-bit        | `id-slh-dsa-sha2-128s` (`.20`), `128f` (`.21`) | `id-slh-dsa-shake-128s` (`.26`), `128f` (`.27`) | SHA-256 (SHA2) / SHAKE128-256 (SHAKE)  |
+| 192-bit        | `id-slh-dsa-sha2-192s` (`.22`), `192f` (`.23`) | `id-slh-dsa-shake-192s` (`.28`), `192f` (`.29`) | SHA-512 (SHA2) / SHAKE256-512 (SHAKE)  |
+| 256-bit        | `id-slh-dsa-sha2-256s` (`.24`), `256f` (`.25`) | `id-slh-dsa-shake-256s` (`.30`), `256f` (`.31`) | SHA-512 (SHA2) / SHAKE256-512 (SHAKE)  |
 
 ### 2.1 Key Syntax and `SignedData` Conventions
 
@@ -32,6 +32,6 @@ All 12 parameter sets sit under `sigAlgs ::= { joint-iso-itu-t(2) country(16) us
 
 ## 3. IANA, Security, and Platform Mapping
 
-- **IANA Assignment**: Module OID `81` (`id-mod-slh-dsa-2024`) in *SMI Security for S/MIME Module Identifier* (`1.2.840.113549.1.9.16.0.81`).
+- **IANA Assignment**: Module OID `81` (`id-mod-slh-dsa-2024`) in _SMI Security for S/MIME Module Identifier_ (`1.2.840.113549.1.9.16.0.81`).
 - **Security**: Cap signing operations at `<= 2^64` per hypertree; generate each key pair independently with quality entropy (RFC 4086); note that verify-before-release is ineffective against SLH-DSA fault attacks (replicated signing is required for fault hardening).
 - **Mapping to `developing-today/code`**: Provides the exact PQC stateless signature profile for long-lived release bundles, audit receipts, and trust-root signatures in `id-caps` and `id-store`: pure-mode signing over DER-encoded signed attributes (preserving single-pass streaming verification) with explicit parameter-set matching and `CMSAlgorithmProtection`.

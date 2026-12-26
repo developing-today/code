@@ -11,7 +11,7 @@ machine and VM emulator adapters under `pkgs/id-explorer/platforms/`
 
 1. **`id-roc-platform` (`rocAppPlatform: true`) — Actual ID/Roc App Execution
    Platform:** Runs a measured strict majority (`runnableCount * 2 >
-   eligibleCount`) of ordinary eligible ID/Roc catalog apps via the general
+eligibleCount`) of ordinary eligible ID/Roc catalog apps via the general
    Plaza ABI v1 guest/presenter/host contract (`init`/`update`/`view` plus
    supported `records`/`wants`/`layout`/`snapshot`/`restore` and capabilities).
    Promotion is gated **solely** through **#21467** (`id-platform-conformance`:
@@ -32,7 +32,7 @@ machine and VM emulator adapters under `pkgs/id-explorer/platforms/`
    tiers (`cartridge-runtime`, `clean-room-subset`, `homebrew-subset`,
    `fixture-preview`, `id-roc-catalog`).
 
-*Cross-layer mapping:* JS `runtimeKind = "id-roc-platform"` corresponds to TOML
+_Cross-layer mapping:_ JS `runtimeKind = "id-roc-platform"` corresponds to TOML
 `kind = "roc-app-platform"` in `pkgs/id/platforms/fantasy-console/`
 (`"cartridge-machine"` and `"fixture-subset"` use identical names in both layers).
 

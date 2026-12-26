@@ -13,6 +13,9 @@ import interaction.SplitPane
 import interaction.DragThreshold
 import interaction.LongPress
 import interaction.DoubleTap
+import interaction.SwipeGesture
+import interaction.PinchZoom
+import interaction.HoverDelay
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -328,3 +331,20 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    match SwipeGesture.init(40, 15) {
+        Ok(cfg) => SwipeGesture.classify(cfg, 100, 100, 140, 100) == Right
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match PinchZoom.init(5000, 30000, 10000) {
+        Ok(bounds) => PinchZoom.apply_ratio(bounds, 25000, 2, 1) == Ok(30000)
+        Err(_) => Bool.False
+    }
+}
+
+## HoverDelay: one public behaviour each, through the package.
+expect HoverDelay.init(60001, 100) == Err(InvalidDelay)

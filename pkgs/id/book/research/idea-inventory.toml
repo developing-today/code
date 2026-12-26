@@ -1141,13 +1141,13 @@ issues = [22131]
 [[idea]]
 id = "IDEA-0079"
 title = "Provider discovery and negotiation protocol"
-statement = "Consumers and providers discover and negotiate each other through a designed protocol (#5899), with per-capability routing, failover and pools treated as models."
+statement = "The #5899 decision specifies scoped discovery, pre-grant narrowing terms and declaration-epoch staleness. The book distinguishes these from a built-in provider registry and from live failover or pools."
 area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "https://github.com/developing-today/code/pull/7603"]
 depends_on = "provider registry"
 unblocks = "dynamic provider markets, hosted agent services"
 issues = [22132]
@@ -1309,13 +1309,13 @@ issues = [22144]
 [[idea]]
 id = "IDEA-0091"
 title = "Comms abuse controls: blocks, rate limits, per-counterparty budgets"
-statement = "Comms abuse is controlled by typed blocks, rate limiters and count-based (never byte-based) per-counterparty caps behind a refusal contract."
+statement = "Comms abuse controls use typed refusals, message-count limits, and a separate rolling-window byte-budget layer. The shipped budget policy (#4338) supports app-wide, endpoint and directly observed IP limits, with explicit counterparty overrides for the endpoint defaults. Message quotas count messages; they do not replace byte budgets or establish that every transport enforces the same policy."
 area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
 status = "landed"
-sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md"]
+sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md", "pkgs/id/crates/id-core/src/abuse.rs"]
 depends_on = "Messaging protocol; Comms abuse investigation"
 unblocks = "Abuse primitives v1; public messaging; Messaging v1; boards moderation"
 issues = [22146]
@@ -1946,12 +1946,12 @@ issues = [22198, 2279, 2381]
 [[idea]]
 id = "IDEA-0136"
 title = "Missing inventories as separate ledgers"
-statement = "REPL-only commands, web UI routes outside the hosted worker, all Rust public types, argument flags and a physical-device test matrix are outside the current ledger and each needs its own inventory."
+statement = "The separate static REPL ledger enumerates 19 named dispatch families, aliases and six explicitly node-targeted families at a pinned dispatcher revision. Web UI routes outside hosted-worker, Rust public types, CLI flags and a physical-device matrix still need separate inventories; no runtime or full-coverage claim is made."
 area = "identity"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/research/surface-coverage.md"]
 depends_on = "extraction script conventions"
 unblocks = "honest coverage claims"
@@ -2645,15 +2645,16 @@ unblocks = "operator confidence, hosted exit path"
 [[idea]]
 id = "IDEA-0186"
 title = "Wire conflict-report expiry into the persisted federation replica"
-statement = "ConflictStore::expire is not reachable through a Replica, so report expiry is not wired into the persisted node; wiring it is later work."
+statement = "Replica expiry is wired into the persisted federation store. Expired report IDs are tombstoned, so reopen replay does not rebuild them. This is distinct from the single-node web save reservation in IDEA-0182; it does not implement a federated save lock."
 area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs:87"]
+sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs", "https://github.com/developing-today/code/pull/22359", "https://github.com/developing-today/code/issues/22967#issuecomment-8037728028"]
 depends_on = "federation record store (landed)"
 unblocks = "bounded conflict-report storage"
+issues = [22252, 22967]
 
 [[idea]]
 id = "IDEA-0187"
@@ -5542,15 +5543,16 @@ unblocks = "offline payment risk bounds"
 [[idea]]
 id = "IDEA-0395"
 title = "Exact supply-audit arithmetic"
-statement = "The reconciliation net helper saturates u128 counters at 2^127−1 before comparing, so issuer debits M+2 versus holder credits M+1 falsely report a difference of zero; compute exact wide arithmetic instead."
+statement = "The report-only supply auditor uses exact wide arithmetic for full-width ledger counters and reports non-representable totals and differences as decimal strings. The synthetic gateway regression preserves a one-unit shortage after offsetting large lifetime counters; this is not live settlement evidence."
 area = "economy"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/research/tokens.md"]
+status = "landed"
+sources = ["pkgs/id/book/research/tokens.md","pkgs/id/src/currency/reconcile.rs","https://github.com/developing-today/code/pull/13565"]
 depends_on = "currency reconcile.rs"
 unblocks = "trustworthy supply audits, market settlement"
+issues = [13542]
 
 [[idea]]
 id = "IDEA-0396"
@@ -5698,15 +5700,16 @@ unblocks = "production currency grants"
 [[idea]]
 id = "IDEA-0407"
 title = "Reconcile two library correctness findings first"
-statement = "Before new build stages, the currency supply audit and cumulative media-retention findings each need an owning issue with an independent acceptance criterion."
+statement = "Both findings have independent tracked acceptance: the supply audit preserves the exact one-unit shortage for full-width counters (#13542), and media assembly rejects a crossing frame before extending the buffer or consuming credit (#13540). These are library regressions, not evidence that all deployment stages are complete."
 area = "economy"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/research/implementation-plan.md"]
+status = "landed"
+sources = ["pkgs/id/book/research/implementation-plan.md","pkgs/id/crates/id-store/src/media.rs","https://github.com/developing-today/code/pull/13565","https://github.com/developing-today/code/pull/13604"]
 depends_on = "duplicate/owner checks"
 unblocks = "stage 1–3 build sequence"
+issues = [13542,13540]
 
 [[idea]]
 id = "IDEA-0408"

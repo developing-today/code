@@ -50,6 +50,9 @@ pub mod directory;
 /// Sharing a joined world with a friend (#32141).
 pub mod share;
 
+/// The phone answers `client.file.read` from a folder the user picks (#32203).
+pub mod file_read;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
