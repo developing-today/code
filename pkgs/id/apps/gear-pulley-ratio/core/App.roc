@@ -15,7 +15,15 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
+    status_program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
+    program = {
+        ..status_program,
+        snapshot: |model| (status_program.snapshot)({ ..model, message: snapshot_message(model.message) }),
+        restore: |text| {
+            restored = (status_program.restore)(text)
+            { ..restored, message: snapshot_message(restored.message) }
+        },
+    }
 
     stdio_program : {
         init : U64 -> Model,
@@ -949,8 +957,9 @@ expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 90
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
 expect {
     unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
-    snapshot_message(unsafe_notice.message) == "The ?"
-    and snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
+    saved = program.snapshot(unsafe_notice)
+    Str.contains(saved, "#status 1 The ?")
+    and program.snapshot(program.restore(saved)) == saved
 }
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
