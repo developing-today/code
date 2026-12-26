@@ -20,6 +20,7 @@ import sync.QuorumVote
 import sync.EpochFence
 import sync.SequenceGap
 import sync.ReplicaLag
+import sync.AckTracker
 
 Consumer := {}.{}
 
@@ -473,3 +474,6 @@ expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
 expect SequenceGap.gap_size(SequenceGap.init(10), 13) == 3
 
 expect ReplicaLag.lag_of(100, 105) == 0
+
+## AckTracker: one public behaviour each, through the package.
+expect AckTracker.init(0) == Err(InvalidWindow)
