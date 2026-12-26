@@ -39,7 +39,7 @@ The view ends with a state-aware `Buttons: [...]` row; every label works exactly
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "centipede-trail"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/centipede-trail`, `wasm_bundle = "web/centipede-trail-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`).
+Declared in `app.toml` (`id = "centipede-trail"`, `name = "Centipede Trail"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/centipede-trail"`, `wasm_bundle = "web/centipede-trail-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`).
 
 | Platform       | Entrypoint         | Build script            | Output                         |
 | -------------- | ------------------ | ----------------------- | ------------------------------ |
@@ -47,7 +47,7 @@ Declared in `app.toml` (`id = "centipede-trail"`, `version = "0.1.0"`, `primary_
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/centipede-trail-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/centipede-trail-stdio`  |
 
-Run unit tests with:
+Run the 38 inline `expect` tests in `game/Game.roc` with:
 
 ```sh
 roc test game/main.roc
