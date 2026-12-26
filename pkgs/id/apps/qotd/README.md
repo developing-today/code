@@ -33,7 +33,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 
 ## Manifest contract (`app.toml`)
 
-- **ID / Version**: `qotd` (`0.1.0`) — _Quote of the Day_
+- **ID / Version / Genres**: `id = "qotd"`, `name = "Quote of the Day"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
 - **Web interface**: `mode = "adapter"`, `route = "/qotd"`, `wasm_bundle = "web/qotd-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
@@ -45,7 +45,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 From `pkgs/id/apps/qotd` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc
+roc test core/main.roc  # 20 inline expect tests in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

@@ -14,6 +14,11 @@ import runtime.HealthGate
 import runtime.TimeoutBudget
 import runtime.Cooldown
 import runtime.HeartbeatWatch
+import runtime.HedgeTimer
+import runtime.ConcurrencyCap
+import runtime.DeadLetterCap
+import runtime.WarmupRamp
+import runtime.BatchFlush
 
 Consumer := {}.{}
 
@@ -174,3 +179,13 @@ expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
 ## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
 expect Cooldown.init(0) == Err(InvalidInterval)
 expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
+
+expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
+
+expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
+
+expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
+
+expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
+
+expect BatchFlush.init(10, 0) == Err(InvalidPolicy)

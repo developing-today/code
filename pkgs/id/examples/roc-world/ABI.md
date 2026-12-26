@@ -198,7 +198,7 @@ Core runtime providers in the v1 capability protocol include (see [`../../crates
 The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
 and `Line` names are the nine platform modules exposed to Roc source by
 `platform.roc`, not runtime request providers. The full `id-caps` production
-catalog (`PRODUCTION_CATALOG_ENTRIES`, 75 entries) registers 62 runtime
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 90 entries) registers 77 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
 (`client.file.read` and `client.notify`). The
@@ -223,3 +223,16 @@ outstanding requests after replay.
 - Capability execution and result values:
   [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
   [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).
+
+## Scope vs cartridge machine adapters (#32083)
+
+Plaza ABI v1 governs **ID/Roc app execution platforms** running ordinary
+compiled Roc/Rust/Zig catalog guests (`init`/`update`/`view`, `records`,
+`wants`, `snapshot`/`restore`). Fixed-capability **cartridge machine
+adapters** under `pkgs/id-explorer/platforms/` (Contract #3, documented in
+`pkgs/id-explorer/platforms/vm-abi-v1.md`) and their declarations under
+`pkgs/id/platforms/fantasy-console/` (`kind = "cartridge-machine"`,
+`roc_app_platform = false`) sit beside Plaza ABI v1 to execute
+machine-specific cartridges, stories, and ROMs; they are not ID/Roc app
+platforms unless separately promoted through `#21467`
+(`id-platform-conformance`).

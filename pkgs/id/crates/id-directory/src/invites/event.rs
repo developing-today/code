@@ -330,12 +330,16 @@ impl InviteEvent {
     /// Fails if an invite's depth exceeds [`MAX_SOURCE_DEPTH`] (§2) — a source
     /// invite's directly, and a child invite's too: terms are public and can be
     /// built without [`InviteBody::child_terms`], so signing enforces the cap on
-    /// both — or the encoded body exceeds [`MAX_BODY_LEN`] (§1).
+    /// both — the use cap is zero, or the encoded body exceeds [`MAX_BODY_LEN`] (§1).
     pub fn sign_terms(
         key: &SigningKey,
         ticket: &EndpointTicket,
         terms: InviteTerms,
     ) -> Result<Self> {
+        ensure!(
+            terms.uses_cap != Some(0),
+            "an invite use cap must be positive when present"
+        );
         if terms.parent_digest.is_none() {
             ensure!(
                 terms.depth_remaining <= MAX_SOURCE_DEPTH,
@@ -384,7 +388,7 @@ impl InviteEvent {
     ///
     /// Fails if the form is malformed: a v2 body over the [`MAX_BODY_LEN`] budget,
     /// an unsupported version, a body that does not decode exactly, a v2 delegation
-    /// depth over [`MAX_SOURCE_DEPTH`], a v1 length that is wrong, or a v1 role
+    /// depth over [`MAX_SOURCE_DEPTH`], a zero v2 use cap, a v1 length that is wrong, or a v1 role
     /// code this format does not define.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.starts_with(V2_MAGIC) {
@@ -418,6 +422,10 @@ impl InviteEvent {
             rest.is_empty(),
             "the invite event body has {} trailing bytes",
             rest.len()
+        );
+        ensure!(
+            body.uses_cap != Some(0),
+            "an invite use cap must be positive when present"
         );
         ensure!(
             body.depth_remaining <= MAX_SOURCE_DEPTH,
@@ -985,6 +993,55 @@ mod tests {
         assert!(capped.admits_redemption(1));
         assert!(!capped.admits_redemption(2));
         assert!(body_for(&key).admits_redemption(u32::MAX - 1));
+    }
+
+    #[test]
+    fn signing_and_v2_decoding_refuse_zero_use_caps() {
+        use iroh_base::{EndpointAddr, SecretKey, TransportAddr};
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let id = SecretKey::from_bytes(&[9; 32]).public();
+        let addr = TransportAddr::Ip("127.0.0.1:3001".parse().unwrap());
+        let ticket = EndpointTicket::new(EndpointAddr::from_parts(id, [addr]));
+        let terms = |uses_cap| InviteTerms {
+            uses_cap,
+            ..InviteTerms::source(
+                InviteSource::OpenDelegation,
+                InviteTarget::Group([4; 32]),
+                Role::Read,
+                1_800_000_000_000,
+            )
+        };
+
+        let signing_error = InviteEvent::sign_terms(&key, &ticket, terms(Some(0)))
+            .err()
+            .unwrap();
+        assert_eq!(
+            signing_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
+
+        // Recreate an invalid persisted v2 invite from an older writer.
+        let invalid = signed(
+            InviteBody {
+                uses_cap: Some(0),
+                ..body_for(&key)
+            },
+            &key,
+        );
+        assert!(invalid.verify_signature().is_ok());
+        let decode_error = InviteEvent::from_bytes(&invalid.to_bytes()).err().unwrap();
+        assert_eq!(
+            decode_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
+
+        for cap in [None, Some(1)] {
+            let event = InviteEvent::sign_terms(&key, &ticket, terms(cap)).unwrap();
+            let parsed = InviteEvent::from_bytes(&event.to_bytes()).unwrap();
+            assert_eq!(parsed.body.uses_cap, cap);
+            assert!(parsed.body.admits_redemption(0));
+        }
     }
 
     /// A lookup that answers with a fixed fetch outcome, so the redemption

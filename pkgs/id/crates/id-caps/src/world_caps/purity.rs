@@ -226,9 +226,9 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
             PurityLevel::L1Pure
         }
 
-        // L3JournalPure (18): world-local journaled host events, read-only
-        // world/device/form metadata, and deterministic fantasy-console
-        // framebuffer/input/cartridge/timer primitives.
+        // L3JournalPure (30): world-local journaled host events, read-only
+        // world/device/form metadata, and deterministic fantasy-console/retro
+        // display/input/program/step/timer primitives.
         b"time.now"
         | b"time.tick"
         | b"random.u64"
@@ -240,17 +240,29 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"form.result"
         | b"form.cancel"
         | b"display.framebuffer"
+        | b"display.text-stream"
+        | b"display.tile-text"
         | b"input.gamepad"
         | b"input.keypad"
         | b"input.pointer"
         | b"input.keyboard"
+        | b"input.controller"
+        | b"input.keyboard-text"
         | b"program.cartridge"
+        | b"program.bundle"
+        | b"program.gba"
+        | b"program.rom"
+        | b"program.story"
+        | b"program.world"
+        | b"step.frame"
+        | b"step.instruction"
+        | b"step.turn"
         | b"timer.delay"
         | b"timer.sound" => PurityLevel::L3JournalPure,
 
-        // L4GraphContained (25): mutable world/graph/workspace state, Tier 1-3
+        // L4GraphContained (28): mutable world/graph/workspace state, Tier 1-3
         // layout introspection, sandbox filesystem, clipboard, notifications,
-        // stream posts, schedules, cross-app bridges, and cartridge save disk.
+        // stream posts, schedules, cross-app bridges, and cartridge/console storage.
         b"chat.history"
         | b"chat.say"
         | b"records.read"
@@ -275,7 +287,10 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"ipc.subscribe"
         | b"layout.integrate"
         | b"portal.send"
-        | b"storage.disk" => PurityLevel::L4GraphContained,
+        | b"storage.disk"
+        | b"storage.memory-card"
+        | b"storage.snapshot"
+        | b"storage.sram" => PurityLevel::L4GraphContained,
 
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
@@ -330,15 +345,36 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"input.keypad"
         | b"input.pointer"
         | b"input.keyboard"
+        | b"input.controller"
+        | b"input.keyboard-text"
         | b"program.cartridge"
+        | b"program.bundle"
+        | b"program.gba"
+        | b"program.rom"
+        | b"program.story"
+        | b"program.world"
+        | b"step.frame"
+        | b"step.instruction"
+        | b"step.turn"
         | b"timer.delay"
         | b"timer.sound" => PurityClass::Impure(ImpurityKind::AmbientRead),
 
         // State writes: chat, kv/blob mutation, scheduling, global stream,
-        // clipboard write, sandbox write, and cartridge save disk.
-        b"chat.say" | b"kv.set" | b"kv.delete" | b"blob.put" | b"blob.delete" | b"schedule.at"
-        | b"schedule.cancel" | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write"
-        | b"storage.disk" => PurityClass::Impure(ImpurityKind::StateWrite),
+        // clipboard write, sandbox write, and cartridge/console save storage.
+        b"chat.say"
+        | b"kv.set"
+        | b"kv.delete"
+        | b"blob.put"
+        | b"blob.delete"
+        | b"schedule.at"
+        | b"schedule.cancel"
+        | b"stream.post"
+        | b"clipboard.write"
+        | b"fs.sandbox.write"
+        | b"storage.disk"
+        | b"storage.memory-card"
+        | b"storage.snapshot"
+        | b"storage.sram" => PurityClass::Impure(ImpurityKind::StateWrite),
 
         // External I/O: network, notifications, forms, speech synthesis,
         // sandboxed Python execution, and fantasy-console display/audio/netplay.
@@ -361,6 +397,8 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"exec.python"
         | b"AudioOut"
         | b"display.framebuffer"
+        | b"display.text-stream"
+        | b"display.tile-text"
         | b"audio.tone"
         | b"audio.beep"
         | b"netplay.rollback" => PurityClass::Impure(ImpurityKind::ExternalIo),

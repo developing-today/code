@@ -41,3 +41,11 @@ For a local artifact, set `SITE_PROJECT_ID` and run `npm run build` and
    gates; do not infer them from successful local tests or a Dot-only check.
 
 Real messages now flow through this Worker; keep the Site private.
+
+## Scheduled CI coverage
+
+Nightly contract testing for `pkgs/dot-bridge/site` runs via `.github/workflows/scripts-test.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It executes `bash pkgs/dot-bridge/site/scripts/test-helpers.sh`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.

@@ -20,7 +20,12 @@ fn str_set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn sample_list(id: &str, version: u64, effective_from: u64, effective_to: Option<u64>) -> ListVersion {
+fn sample_list(
+    id: &str,
+    version: u64,
+    effective_from: u64,
+    effective_to: Option<u64>,
+) -> ListVersion {
     ListVersion {
         id: id.to_owned(),
         version,
@@ -69,7 +74,11 @@ fn boundary_constructor_refuses_empty_list_scope_or_appeal_path() {
         Err(SanctionsError::EmptyListId)
     );
     assert_eq!(
-        SanctionsBoundary::new("ofac-v1".to_owned(), BTreeSet::new(), "https://a.example".to_owned()),
+        SanctionsBoundary::new(
+            "ofac-v1".to_owned(),
+            BTreeSet::new(),
+            "https://a.example".to_owned()
+        ),
         Err(SanctionsError::EmptyScope)
     );
     assert_eq!(
@@ -246,9 +255,21 @@ fn strongest_match_tiebreak_and_out_of_scope_isolation_are_deterministic() {
     // find_matches reports both the strong entity match and the weak person match.
     let found = find_matches(&list_forward, Some("CU"), &ids, &names);
     assert_eq!(found.len(), 3);
-    assert!(found.iter().any(|m| m.entry_key == "PER-200" && m.basis == MatchBasis::WeakNameOnly));
-    assert!(found.iter().any(|m| m.entry_key == "ENT-100" && m.basis == MatchBasis::StrongIdentifier));
-    assert!(found.iter().any(|m| m.entry_key == "CU" && m.basis == MatchBasis::StrongIdentifier));
+    assert!(
+        found
+            .iter()
+            .any(|m| m.entry_key == "PER-200" && m.basis == MatchBasis::WeakNameOnly)
+    );
+    assert!(
+        found
+            .iter()
+            .any(|m| m.entry_key == "ENT-100" && m.basis == MatchBasis::StrongIdentifier)
+    );
+    assert!(
+        found
+            .iter()
+            .any(|m| m.entry_key == "CU" && m.basis == MatchBasis::StrongIdentifier)
+    );
 
     // Strongest match selection is deterministic regardless of entry order in list.entries.
     let d1 = evaluate(

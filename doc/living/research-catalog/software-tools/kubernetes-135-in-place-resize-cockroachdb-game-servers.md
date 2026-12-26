@@ -25,6 +25,7 @@ related_items:
 ## Architecture, Resize Semantics & Operational Policies
 
 ### How `v1.35` In-Place Resize Works
+
 - **Desired vs. Actual Split**: `spec.containers[*].resources` holds **desired** CPU/memory (patched via the `pods/resize` subresource), while `status.containerStatuses[*].resources` reports the **actual** cgroupv2 allocation currently enforced on the running container.
 - **Deferred Resize Priority**: When a node lacks immediate unallocated capacity, Kubelet defers the resize and retries in strict priority order: **`PriorityClass` → `QoS` class (`Guaranteed` > `Burstable` > `BestEffort`) → longest-deferred duration**.
 - **Container-Level vs. Pod-Level**: GA covers container-level resources (`spec.containers[*].resources`); Pod-Level Resources in-place resize remains **Alpha** behind a feature gate in `v1.35` and is not yet supported by VPA.
@@ -33,11 +34,11 @@ related_items:
 
 In Kubernetes `v1.35`, Kubelet checks whether a container's current memory usage is below the new desired `memory.limit` before writing the lower cgroupv2 `memory.max`. However, because this check executes in userspace rather than atomically inside `runc`/`crun`, a sudden memory allocation spike between Kubelet's check and the cgroup write can still trigger a **kernel OOM-kill**.
 
-| Workload Class | CPU Resize Policy | Memory Upscale Policy | Memory Downscale Policy & Minimum Free-Memory Buffer |
-| :--- | :--- | :--- | :--- |
-| **CockroachDB (`StatefulSet`)** | `NotRequired` (live scale + Startup Boost) | `NotRequired` (live upscale; avoid WAL/cache restart tax) | **Avoid automatic shrink** or require `>= 30%` headroom above `max(cache + sql-mem + P99 RSS)` and `minAllowed` floor; CockroachDB's `--cache` and `--max-sql-memory` flags are fixed at process boot unless dynamically tuned |
-| **SpiceDB (`Deployment`)** | `NotRequired` (live scale + Startup Boost) | `NotRequired` (live upscale for dispatch cache growth) | Allow conservative shrink only with **`>= 25%` headroom** above P99 RSS + Go `GOMEMLIMIT` set to `85%` of container memory limit so Go GC reclaims heap before cgroup shrink |
-| **ROC Arcade Game Servers** | `NotRequired` (burst CPU on lobby fill & rollback ticks) | `NotRequired` (live upscale for extra rooms) | Allow shrink only **between matches / idle drain** with `>= 20%` headroom; never shrink memory mid-match during 60 Hz rollback netplay |
+| Workload Class                  | CPU Resize Policy                                        | Memory Upscale Policy                                     | Memory Downscale Policy & Minimum Free-Memory Buffer                                                                                                                                                                           |
+| :------------------------------ | :------------------------------------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CockroachDB (`StatefulSet`)** | `NotRequired` (live scale + Startup Boost)               | `NotRequired` (live upscale; avoid WAL/cache restart tax) | **Avoid automatic shrink** or require `>= 30%` headroom above `max(cache + sql-mem + P99 RSS)` and `minAllowed` floor; CockroachDB's `--cache` and `--max-sql-memory` flags are fixed at process boot unless dynamically tuned |
+| **SpiceDB (`Deployment`)**      | `NotRequired` (live scale + Startup Boost)               | `NotRequired` (live upscale for dispatch cache growth)    | Allow conservative shrink only with **`>= 25%` headroom** above P99 RSS + Go `GOMEMLIMIT` set to `85%` of container memory limit so Go GC reclaims heap before cgroup shrink                                                   |
+| **ROC Arcade Game Servers**     | `NotRequired` (burst CPU on lobby fill & rollback ticks) | `NotRequired` (live upscale for extra rooms)              | Allow shrink only **between matches / idle drain** with `>= 20%` headroom; never shrink memory mid-match during 60 Hz rollback netplay                                                                                         |
 
 ### Key Question 2: VPA Integration (`InPlaceOrRecreate`) & CPU Startup Boost (`AEP-7862`)
 
@@ -64,12 +65,12 @@ In Kubernetes `v1.35`, Kubelet checks whether a container's current memory usage
 
 ## Trade-Offs, Failure Modes & Performance Characteristics
 
-| Failure Mode | Root Cause | Mitigation |
-| :--- | :--- | :--- |
-| **TOCTOU OOM-Kill on Memory Shrink** | Allocation spike between Kubelet userspace usage check and cgroupv2 `memory.max` write | Enforce `25%–30%` headroom buffer; set runtime soft limits (`GOMEMLIMIT` for Go/SpiceDB); disable auto-shrink on CockroachDB |
+| Failure Mode                               | Root Cause                                                                                                         | Mitigation                                                                                                                                        |
+| :----------------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **TOCTOU OOM-Kill on Memory Shrink**       | Allocation spike between Kubelet userspace usage check and cgroupv2 `memory.max` write                             | Enforce `25%–30%` headroom buffer; set runtime soft limits (`GOMEMLIMIT` for Go/SpiceDB); disable auto-shrink on CockroachDB                      |
 | **Kubelet–Scheduler Race & No Preemption** | Known `v1.35` kubelet-scheduler race conditions; high-priority deferred resizes cannot preempt lower-priority pods | Keep `15%–20%` unallocated node headroom on stateful `Fleet` nodes; assign higher `PriorityClass` to databases so they win deferred-resize queues |
-| **Stale Process-Boot Memory Flags** | CockroachDB `--cache` / `--max-sql-memory` computed once at boot do not shrink when cgroup shrinks | Only shrink CockroachDB via planned rolling restart; use in-place resize strictly for CPU and emergency memory *upscaling* |
-| **VPA + HPA Thrashing** | Both controllers reacting to CPU utilization simultaneously | Restrict HPA to custom metrics (active rooms / RPS) while VPA manages container CPU/memory right-sizing |
+| **Stale Process-Boot Memory Flags**        | CockroachDB `--cache` / `--max-sql-memory` computed once at boot do not shrink when cgroup shrinks                 | Only shrink CockroachDB via planned rolling restart; use in-place resize strictly for CPU and emergency memory _upscaling_                        |
+| **VPA + HPA Thrashing**                    | Both controllers reacting to CPU utilization simultaneously                                                        | Restrict HPA to custom metrics (active rooms / RPS) while VPA manages container CPU/memory right-sizing                                           |
 
 ---
 
@@ -83,13 +84,16 @@ In Kubernetes `v1.35`, Kubelet checks whether a container's current memory usage
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Release Notes & Documentation)
+
 - Kubernetes `v1.35` ("Timbernetes", Dec 17–19, 2025) graduated In-Place Pod Resize to GA via the `resize` subresource (`spec.containers[*].resources` desired vs. `status.containerStatuses[*].resources` actual), enabled memory limit decreases with a best-effort userspace Kubelet check, added prioritized deferred resizes (`PriorityClass` → `QoS` → duration), introduced Alpha Pod-Level Resource resize, and documented known kubelet-scheduler race conditions and lack of preemption ([Kubernetes Blog — In-Place Pod Resize GA](https://kubernetes.io/blog/2025/12/19/kubernetes-v1-35-in-place-pod-resize-ga/)).
 - VPA's `InPlaceOrRecreate` mode (Beta) attempts in-place resize first and falls back to eviction/recreation if node capacity is insufficient; `Auto` mode is deprecated as an alias for `Recreate`; VPA uses an 8-day historical window by default, operates at container level only, and cannot share CPU/memory targets with HPA ([Kubernetes 1.35 VPA Guide](https://medium.com/@amit.sahastra/kubernetes-1-35-vpa-right-size-your-pods-without-restarts-1f6890da088b)).
 
 ### Vendor Claims
+
 - Kubernetes release commentary positions In-Place Pod Resize GA + CPU Startup Boost (`AEP-7862`) as eliminating restart-induced cache flushes, WAL replays, and JIT warmup loss for stateful and latency-sensitive workloads ([Kubernetes Blog — In-Place Pod Resize GA](https://kubernetes.io/blog/2025/12/19/kubernetes-v1-35-in-place-pod-resize-ga/)).
 
 ### Speculation & Open Engineering Questions
+
 - **Atomic Runtime Memory-Shrink Check**: Moving the memory-usage check from Kubelet into the container runtime (`runc`/`crun`) is tracked as upstream follow-up work; until that lands, the `25%–30%` headroom rule for `Fleet` stateful pods should remain mandatory.
 
 ---

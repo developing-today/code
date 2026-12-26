@@ -64,9 +64,7 @@ class RestoreDrillScheduleTest(unittest.TestCase):
                 self.assertIn("checksums are required", why)
 
     def test_adoption_does_not_count_a_future_drill_as_current(self):
-        ok, why = self.pol.may_adopt(
-            "w", 1001, "abc", "abc", "retired", None, now=1000
-        )
+        ok, why = self.pol.may_adopt("w", 1001, "abc", "abc", "retired", None, now=1000)
         self.assertFalse(ok)
         self.assertIn("in the future", why)
         self.assertTrue(
