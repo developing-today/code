@@ -1767,3 +1767,104 @@ proptest! {
         }
     }
 }
+
+// IDEA-0686: the gossip policy check verifies rotations in order, holds
+// back records that arrive ahead of their rotation, and promotes them once
+// the gap closes.
+#[test]
+fn gossip_verifier_orders_rotations_and_promotes_waiting_records() {
+    use crate::graph::journal_gossip::GossipRecord;
+    use crate::graph::journal_gossip_verify::{JournalGossipVerifier, Verdict};
+    use crate::graph::journal_reconcile::{WriterKeyFence, journal_scope_digest};
+
+    let writer = key_from_seed(1);
+    let (w0a, w0b) = (key_from_seed(10), key_from_seed(11));
+    let (w1a, w1b) = (key_from_seed(20), key_from_seed(21));
+    let (w2a, w2b) = (key_from_seed(30), key_from_seed(31));
+    let p0 = policy_of(5, 2, &[&w0a, &w0b]);
+    let p1 = policy_of(5, 2, &[&w1a, &w1b]);
+    let p2 = policy_of(5, 2, &[&w2a, &w2b]);
+    let genesis = make_genesis(JournalMode::StrictChain, &writer, p0.clone(), "gossip-verify");
+    let (entries, accs) = build_strict_chain(&genesis, &writer, 12);
+    let h01 = make_handover(
+        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p1.clone(),
+        &[&w1a, &w1b],
+    );
+    let h12 = make_handover(
+        &genesis,
+        1,
+        Some(h01.handover_id().unwrap()),
+        &entries[7],
+        accs[7],
+        None,
+        &p1,
+        &[&w1a, &w1b],
+        p2.clone(),
+        &[&w2a, &w2b],
+    );
+    let rival = make_handover(
+        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p2.clone(),
+        &[&w2a, &w2b],
+    );
+    let cp8 = make_checkpoint(&genesis, &writer, &entries[7], accs[7], None, &[&w2a, &w2b]);
+    let payload =
+        PrefixPrunePayload::from_checkpoint(&cp8, 2, &p2, None, Some([0xAB; 32]), "compact")
+            .unwrap();
+    let tombstone = PrefixPruneTombstone::sign(payload, 2, &p2, &[&w2a, &w2b]).unwrap();
+
+    let mut verifier = JournalGossipVerifier::new(genesis.clone()).unwrap();
+    let prune = GossipRecord::Prune(Box::new(tombstone.clone()));
+    let second = GossipRecord::Handover(Box::new(h12.clone()));
+    assert_eq!(verifier.check(&prune), Verdict::Wait);
+    assert_eq!(verifier.check(&second), Verdict::Wait);
+    assert_eq!(verifier.check(&second), Verdict::Wait);
+    assert_eq!(verifier.waiting(), 2);
+
+    let first = GossipRecord::Handover(Box::new(h01.clone()));
+    assert_eq!(verifier.check(&first), Verdict::Accept);
+    assert_eq!(verifier.chain().active_epoch, 2);
+    assert_eq!(verifier.waiting(), 0);
+    let promoted = verifier.take_promoted();
+    assert_eq!(promoted.len(), 2);
+    assert!(promoted.contains(&prune) && promoted.contains(&second));
+    assert!(verifier.take_promoted().is_empty());
+
+    // Held rotations answer again; a rival for a held epoch does not.
+    assert_eq!(verifier.check(&first), Verdict::Accept);
+    assert!(matches!(
+        verifier.check(&GossipRecord::Handover(Box::new(rival))),
+        Verdict::Reject(_)
+    ));
+
+    // A tombstone short of its quorum is rejected.
+    let mut short = tombstone;
+    short.witness_sigs.truncate(1);
+    assert!(matches!(
+        verifier.check(&GossipRecord::Prune(Box::new(short))),
+        Verdict::Reject(_)
+    ));
+
+    // A fence must name this journal's scope.
+    let scope_digest = journal_scope_digest(&genesis.genesis.scope).unwrap();
+    let fence = WriterKeyFence {
+        journal_id: genesis.id,
+        scope_digest,
+        fenced_writer_key: writer.verifying_key().to_bytes(),
+        fenced_after_seq: 4,
+    };
+    assert_eq!(
+        verifier.check(&GossipRecord::Fence(fence.clone())),
+        Verdict::Accept
+    );
+    let mut elsewhere = fence;
+    elsewhere.scope_digest = [7; 32];
+    assert!(matches!(
+        verifier.check(&GossipRecord::Fence(elsewhere)),
+        Verdict::Reject(_)
+    ));
+
+    // Another journal's records are rejected outright.
+    let other = make_genesis(JournalMode::StrictChain, &writer, p0, "another-journal");
+    let mut foreign = JournalGossipVerifier::new(other).unwrap();
+    assert!(matches!(foreign.check(&first), Verdict::Reject(_)));
+}
