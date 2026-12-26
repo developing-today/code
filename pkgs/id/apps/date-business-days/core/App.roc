@@ -875,8 +875,8 @@ restore = |text| {
 restore_challenge : Model, Str -> { ok : Bool, model : Model }
 restore_challenge = |model, part| {
     words = Str.split_on(part, " ")
-    numbers_ok = List.all(List.drop_first(words, 1), |word| digits(Str.to_utf8(word), 10).ok)
-    field = |index| digits(Str.to_utf8(Commands.arg(words, index)), 10).value
+    numbers_ok = List.all(List.drop_first(words, 1), |word| digits(Str.to_utf8(word), 20).ok)
+    field = |index| digits(Str.to_utf8(Commands.arg(words, index)), 20).value
     round = field(2)
     tries = field(5)
     status = field(6)
@@ -1084,6 +1084,9 @@ expect !update(game, 1, "RESET").ch_active and snapshot(update(game, 1, "RESET")
 large_seed : Model
 large_seed = init(1766560007919)
 expect snapshot(restore(snapshot(large_seed))) == snapshot(large_seed)
+large_active_seed : Model
+large_active_seed = update(large_seed, 1, "challenge")
+expect snapshot(restore(snapshot(large_active_seed))) == snapshot(large_active_seed)
 max_seed : Model
 max_seed = init(18446744073709551615)
 expect snapshot(restore(snapshot(max_seed))) == snapshot(max_seed)
