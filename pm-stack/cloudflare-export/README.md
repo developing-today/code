@@ -166,3 +166,8 @@ Home Manager `nixos/home/cloudflare-quota-export.nix` on `amd` and mirrored by
 [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
 **Surface 2b**. Update the registry whenever the timer cadence, randomization
 window, or deployment state changes.
+Nightly CI runs `node --test pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs`
+on Node 24 in [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+(job `test`, step `Test cloudflare-export suite`, #6084), scheduled daily at
+`17 7 * * *` (07:17 UTC) plus `workflow_dispatch` and tracked under
+**Surface 4** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
