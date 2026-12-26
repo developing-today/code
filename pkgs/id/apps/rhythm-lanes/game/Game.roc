@@ -633,7 +633,7 @@ restore = |text| {
     best = field(6)
     marks_text = Str.to_utf8(List.get(words, 7) ?? "")
     fresh = init(seed.value)
-    marks = List.map(marks_text, |b| (b - 48).to_u64())
+    marks = List.map(marks_text, |b| if b >= 48 and b <= 57 { (b - 48).to_u64() } else { 9 })
     sane_marks = List.all(marks_text, |b| b >= 48 and b <= 51) and List.len(marks) == List.len(fresh.notes)
     # Notes the clock has carried well past the line must have been
     # judged. The bound stays the legacy three ticks so every snapshot
@@ -651,7 +651,7 @@ restore = |text| {
         } else if mark == 3 {
             note.at + window_for(note) < ticks.value
         } else if mark == 1 or mark == 2 {
-            note.at <= window_for(note) or ticks.value >= note.at - window_for(note)
+            if note.at <= window_for(note) { Bool.True } else { ticks.value >= note.at - window_for(note) }
         } else {
             Bool.True
         }
