@@ -1516,6 +1516,14 @@ expect {
     (App.program.snapshot)(restored) == saved
 }
 expect {
+    header = "sg1 1 64000 0 0 6 16200 500 0 1 0 0 0 500 1 0 999 0 0 560007919 0"
+    restored_header = restore(header)
+    restored_plan = restore("plan 500.00 125.00 8")
+    combined = restore("${header}\nplan 500.00 125.00 8")
+    restored_header.ok and restored_header.game_level == 1 and
+        restored_plan.ok and combined.ok and combined.game_level == 1
+}
+expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "save 10")
     m3 = update(m2, 1, "save 10")
