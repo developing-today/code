@@ -1779,3 +1779,36 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode_bounded(snapshot(g3), 1000000) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    rebuilt = Str.concat(List.first(parts) ?? "", ",\"challenge\":{\"state\":\"playing\",\"level\":1,\"round\":2,\"score\":70,\"lives\":3,\"streak\":1,\"best\":1,\"hints\":1,\"hint_used\":1,\"seed\":0}}")
+    match RocJson.decode(rebuilt) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    List.len(parts) == 2
+}
