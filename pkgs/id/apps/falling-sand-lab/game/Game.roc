@@ -1392,7 +1392,7 @@ expect {
     saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
     cleared = update(saved, 0, "clear")
     reloaded = update(saved, 0, "blueprint load start")
-    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    won = play(cleared, ["pick wall", "rect 28 19 39 19", "pick sand", "rect 28 8 35 8", "tick 40"])
     saved.progress == 4 and saved.score == 100 and
         cleared.progress == 0 and cleared.score == 0 and
         reloaded.progress == 0 and reloaded.score == 0 and reloaded.ticks_left == saved.ticks_left and
