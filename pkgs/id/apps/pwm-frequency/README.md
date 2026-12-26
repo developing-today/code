@@ -14,12 +14,14 @@ All arithmetic is in integers: frequencies in millihertz, times in picoseconds, 
 
 Declared in `app.toml`:
 
+- **App ID / Metadata:** `id = "pwm-frequency"`, `name = "PWM Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program:** `[program] kind = "roc-world"`, `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/pwm-frequency"`, `wasm_bundle = "web/pwm-frequency-web.wasm"`
+- **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/pwm-frequency"`, `wasm_bundle = "web/pwm-frequency-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`)
 
-Build and check from `pkgs/id/apps/pwm-frequency/`:
+Build and check from `pkgs/id/apps/pwm-frequency/` (`core/App.roc` contains 52 inline `expect` tests):
 
 ```sh
 roc test core/main.roc

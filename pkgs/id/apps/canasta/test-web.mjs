@@ -276,7 +276,7 @@ function rec(m) {
     viewer: m.viewer, scores: m.scores, red_threes: m.red3,
     melds: m.melds.map(ms => ms.map(meldText)), hand_sizes: m.hands.map(h => h.length), stock: 108 - m.next,
     pile_size: m.pile.length, pile_top: m.pile.length ? cardName(m.pile[m.pile.length - 1]) : "", frozen: m.pile.some(isWild),
-    last_hand: m.last, winner: m.winner < 0 ? null : TEAMS[m.winner], message: m.message, hash: hash(m).toString(), history_length: m.history.length,
+    last_hand: m.last, winner: m.winner < 0 ? null : TEAMS[m.winner], message: m.message, hash: hash(m).toString(), history_length: m.history.length + (m.taped || 0),
   };
 }
 
@@ -335,14 +335,17 @@ const played = (text) => {
   doc.history = doc.history.filter((entry) => entry !== "invalid");
   return JSON.stringify(doc);
 };
+const invalids = (text) => JSON.parse(text).history.filter((entry) => entry === "invalid").length;
 function step(app, ref, cmd, label) {
-  const before = played(app.snapshot());
+  const raw = app.snapshot();
+  const before = played(raw);
   app.update(1, cmd);
   const next = apply(ref, cmd);
   if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
-  // A rejected command now explains itself; the reference keeps that
-  // message and nothing else from the app.
-  return next || { ...ref, message: app.records().message };
+  // A rejected command now explains itself and may tape "invalid"; the
+  // reference keeps that message and tape count and nothing else.
+  const taped = (ref.taped || 0) + invalids(app.snapshot()) - invalids(raw);
+  return next || { ...ref, message: app.records().message, taped };
 }
 
 const NOISE = ["", "fly", "pickup ZZ", "meld /", "discard", "as p5", "draw draw", "next", "meld 2C", "as spectator", "as turn", "as p1", "as p3"];
