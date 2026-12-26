@@ -698,3 +698,23 @@ expect {
     and restored_unfinished.lights == unfinished_lights
     and update(restored_unfinished, 0, "retry") == g
 }
+
+# ---- ff probes (temporary) ----
+expect { g = init(0); budget(g) == g.par + 6 }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); lost(spent) }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); !spent.won and spent.moves == budget(g) }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); presses_left(spent) == 0 and grade(spent) == "F" }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); update(spent, 0, move) == spent }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); update(spent, 0, "hint") == spent and update(spent, 0, "undo") == spent }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); update(spent, 0, "next") == spent and update(spent, 0, "retry") == g and update(spent, 0, "reset") == g }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); Str.contains(view(spent), "OUT OF PRESSES") and Str.contains(view(spent), "retry") }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); Str.contains(records(spent), "\"outcome\":\"lost\"") }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); restore(snapshot(spent)) == spent }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; !(lost(play(g, List.repeat(move, budget(g) - 1)))) }
+expect { g = init(0); clean = play(g, solving_moves(g)); clean.won and grade(clean) == "S" and clean.moves <= budget(g) }
+expect { g = init(0); hinted = play(g, List.concat(["hint"], solving_moves(g))); hinted.won and score(hinted) == 900 and grade(hinted) == "A" }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; wasted = play(g, List.concat(List.repeat(move, 4), solving_moves(g))); wasted.won and score(wasted) == 800 and grade(wasted) == "B" }
+expect { g = init(0); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; near = play(g, List.repeat(move, budget(g) - 3)); presses_left(near) == 3 and Str.contains(view(near), "Danger:") }
+expect Str.contains(view(init(0)), "grade pace")
+expect { g = init(5); cell = if g.solution == [0] { 1 } else { 0 }; move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"; spent = play(g, List.repeat(move, budget(g))); update(spent, 0, "retry") == g }
+expect { g = init(5); clean = play(g, solving_moves(g)); clean.won and grade(clean) == "S" }
