@@ -151,7 +151,7 @@ proptest! {
                     cause: AffectCause::AdmittedBeforeRevocation,
                     ..
                 }
-            ));
+            ), "expected Flagged for the early record");
             prop_assert!(early.status.is_releasable());
             prop_assert_eq!(early.status.historical_validity(), HistoricalValidity::Indeterminate);
             prop_assert_eq!(&early.signed_bytes, &payload);
@@ -166,7 +166,7 @@ proptest! {
                     cause: AffectCause::AdmittedUnderRevocation,
                     ..
                 }
-            ));
+            ), "expected Quarantined for the late record");
             prop_assert!(!late.status.is_releasable());
             prop_assert_eq!(late.status.historical_validity(), HistoricalValidity::Indeterminate);
             prop_assert_eq!(&late.signed_bytes, &payload);
