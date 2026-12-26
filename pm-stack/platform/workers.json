@@ -53,7 +53,7 @@
       "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "397111efb61f9827f15a2ff1b960e6c7d8aa5a1d"
+      "lastDeployedCommit": "d5c53d2f629df1eee7b1707d5ea46df3d3c40c01"
     },
     {
       "name": "message-bridge",
@@ -183,7 +183,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "397111efb61f9827f15a2ff1b960e6c7d8aa5a1d"
+      "lastDeployedCommit": "d5c53d2f629df1eee7b1707d5ea46df3d3c40c01"
     },
     {
       "name": "agent-inbox",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "28df34d9a5b54f10062225cfb1faa3b2eb62d0fe"
+      "lastDeployedCommit": "d5c53d2f629df1eee7b1707d5ea46df3d3c40c01"
     },
     {
       "name": "d1-gateway",
