@@ -1,4 +1,4 @@
-//! Residency oracle: missing required plane returns PlaneUnknown.
+//! Residency oracle: missing required plane returns `PlaneUnknown`.
 //!
 //! Refs #10192
 

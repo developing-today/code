@@ -3,7 +3,7 @@
 //! Covers pre-algorithm edge masking across `GraphReadPolicy` and
 //! `VisibilityScope`, staleness binding across both `authority_generation`
 //! (policy epoch) and snapshot `visible_frontier` changes, bounded reachability
-//! and unknown-node rejection, PageRank iteration ceilings and rank-mass
+//! and unknown-node rejection, `PageRank` iteration ceilings and rank-mass
 //! conservation, and empty-matrix behavior.
 //!
 //! Refs #21500.

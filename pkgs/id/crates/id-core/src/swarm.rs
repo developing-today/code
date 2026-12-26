@@ -1,4 +1,4 @@
-//! Multi-provider chunk-range retrieval scheduler — PoC (issue #2261,
+//! Multi-provider chunk-range retrieval scheduler — proof of concept (issue #2261,
 //! follow-up B of the #2050 investigation).
 //!
 //! Retrieval in `pkgs/id` is single-source today: the `get` path performs
@@ -14,7 +14,7 @@
 //!   rarest-first across the provider set, disjoint per holder, with at
 //!   most [`MAX_SOURCES`] concurrent sources.
 //! - A verified group is marked done immediately (the fetch loop persists
-//!   it to FsStore at the same moment, so partial state is resumable and
+//!   it to `FsStore` at the same moment, so partial state is resumable and
 //!   servable). A bad group is discarded, its range requeued, and the
 //!   holder deprioritised for this blob. A missing-range stream close
 //!   shrinks that holder's known ranges and requeues the range elsewhere.
@@ -28,7 +28,7 @@
 //!   [`HeldRanges`]) and optimistic (ranges unknown — every holder is a
 //!   candidate and missing-range reports teach the scheduler).
 //!
-//! PoC status: this is the review-gated proof of concept for #2261.
+//! Status: this is the review-gated proof of concept for #2261.
 //! Fixture benchmarks for the required matrix (1 vs 2 vs 4 holders,
 //! partial mix, holder leaving, optimistic mode) live in
 //! `tests/swarm_bench.rs` and are reported on the issue. The fetch-loop
@@ -146,7 +146,7 @@ pub struct Scheduler {
 impl Scheduler {
     /// Create a scheduler for a blob of `blob_size` bytes and the given
     /// `(name, held-ranges)` provider set. Hand-fed provider lists are
-    /// acceptable for the PoC (issue #2261); in production the set comes
+    /// acceptable for the proof of concept (issue #2261); in production the set comes
     /// from the #2260 provider table.
     pub fn new(blob_size: u64, holders: Vec<(String, HeldRanges)>) -> Self {
         let groups = blob_size.div_ceil(CHUNK_GROUP_BYTES);

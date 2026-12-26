@@ -1,4 +1,4 @@
-//! BlockList oracle: peer_blocked and peer_lookup dispatch.
+//! `BlockList` oracle: `peer_blocked` and `peer_lookup` dispatch.
 //!
 //! Refs #10192
 

@@ -296,7 +296,7 @@ pub struct Grant {
     pub predecessor: Option<EnvelopeId>,
 }
 
-/// Whether an IdCapChain v2 capability names a communal or owned namespace.
+/// Whether an `IdCapChain` v2 capability names a communal or owned namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NamespaceKind {
     /// A shared namespace whose authority is communal.

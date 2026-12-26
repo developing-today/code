@@ -1,7 +1,7 @@
-//! Live two-holder PoC for #2261: drive the swarm [`Scheduler`] with real
+//! Live two-holder proof of concept for #2261: drive the swarm [`Scheduler`] with real
 //! iroh-blobs range fetches over in-process endpoints.
 //!
-//! Review-gated experimental PoC only (the #2261 Adapt decision): the
+//! Review-gated experimental proof of concept only (the #2261 Adapt decision): the
 //! default `get` path is untouched. These tests prove the scheduler →
 //! transport-outcome mapping against live servers on loopback:
 //! - `two_holders_split_ranges_live`: the fetcher starts with an empty

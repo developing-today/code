@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: unreadable allow file fails closed.
+//! `AccessPolicy` oracle: unreadable allow file fails closed.
 //!
 //! Refs #10192
 

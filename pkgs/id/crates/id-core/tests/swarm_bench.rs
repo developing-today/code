@@ -1,4 +1,4 @@
-//! Benchmark-fixture driver for the #2261 swarm scheduler PoC.
+//! Benchmark-fixture driver for the #2261 swarm scheduler proof of concept.
 //!
 //! Drives [`id_core::swarm::Scheduler`] with fixture holders (no
 //! network): each holder has a per-request latency and a set of

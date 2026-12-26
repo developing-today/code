@@ -1,4 +1,4 @@
-//! Existence receipt oracle: VerifiedAck metadata accessors.
+//! Existence receipt oracle: `VerifiedAck` metadata accessors.
 //!
 //! Refs #10192
 

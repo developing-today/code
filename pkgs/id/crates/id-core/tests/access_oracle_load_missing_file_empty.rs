@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: load_allowed_nodes handles missing file.
+//! `AccessPolicy` oracle: `load_allowed_nodes` handles missing file.
 //!
 //! Refs #10192
 

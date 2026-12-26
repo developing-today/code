@@ -11,7 +11,7 @@
 //! This slice is the pure, I/O-free core of that model: [`Area`] with
 //! containment ([`Area::contains`]), point membership
 //! ([`Area::includes`]) and intersection ([`Area::intersect`]). The
-//! algebra is the one IdCapChain v2 attenuation needs: a delegated
+//! algebra is the one `IdCapChain` v2 attenuation needs: a delegated
 //! capability's area must be contained in its parent's, and the area a
 //! chain actually grants is the intersection of every link's area — an
 //! empty intersection grants nothing. This module provides the canonical

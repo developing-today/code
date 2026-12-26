@@ -3,7 +3,7 @@
 //! Validates per-namespace bare-string shorthand policy enforcement:
 //! fail-closed missing-policy refusal (never defaulting to slot 0),
 //! content-core refusal even when a server override exists, cross-server
-//! override isolation and fallback on clear, allocation/overflow DoS
+//! override isolation and fallback on clear, allocation/overflow denial-of-service
 //! resistance (`ExpansionTooLarge`), exact UTF-8 and empty-string slot
 //! expansion, and deterministic offline-replay wire roundtrips.
 

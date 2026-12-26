@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: load_allowed_nodes reads ALLOWED_NODES_FILE.
+//! `AccessPolicy` oracle: `load_allowed_nodes` reads `ALLOWED_NODES_FILE`.
 //!
 //! Refs #10192
 
