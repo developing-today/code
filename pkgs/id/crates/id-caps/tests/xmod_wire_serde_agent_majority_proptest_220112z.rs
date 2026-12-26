@@ -190,8 +190,8 @@ proptest! {
         // profile lives under the `profile` key (production's own unit
         // test reads `json["profile"]` the same way).
         let exported = store.to_json();
-        prop_assert_eq!(exported["world"], serde_json::json!("world-alpha"));
-        prop_assert_eq!(exported["version"], serde_json::json!(1));
+        prop_assert_eq!(&exported["world"], &serde_json::json!("world-alpha"));
+        prop_assert_eq!(&exported["version"], &serde_json::json!(1));
         let parsed: Result<WorldProfile, _> =
             serde_json::from_value(exported["profile"].clone());
         prop_assert_eq!(parsed.ok(), Some(candidate));
