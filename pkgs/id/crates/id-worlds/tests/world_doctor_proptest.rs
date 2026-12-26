@@ -102,13 +102,13 @@ proptest! {
         wasm_memory_bytes in prop::option::of(prop_oneof![
             Just(0u64),
             1u64..(64 * 1024),
-            (64 * 1024)..=(128 * 1024),
+            (64u64 * 1024)..=(128u64 * 1024),
         ]),
         wasm_message_bytes in prop::option::of(0u64..=5),
         native_memory_bytes in prop::option::of(prop_oneof![
             Just(0u64),
             1u64..(16 * 1024 * 1024),
-            (16 * 1024 * 1024)..=(32 * 1024 * 1024),
+            (16u64 * 1024 * 1024)..=(32u64 * 1024 * 1024),
         ]),
         native_cpu_seconds in prop::option::of(0u64..=5),
         native_call_deadline_ms in prop::option::of(0u64..=5),
