@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/aquarium-stocking-web.wasm", import.meta.url));
 const app = await WebWasmApp.instantiate(bytes);
@@ -16,7 +19,7 @@ const rec0 = app.records();
 assert.equal(rec0.app_id, "aquarium-stocking");
 assert.equal(rec0.ok, true);
 assert.deepEqual(rec0.lines, []);
-assert.equal(app.snapshot(), "");
+assert.equal(snapshotBody(app.snapshot()), "");
 assert.ok(app.view().includes("Aquarium Water-Change Calculator"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
@@ -39,7 +42,7 @@ assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset clears the calculation and workspace.
 app.update(1, "reset");
-assert.equal(app.snapshot(), "");
+assert.equal(snapshotBody(app.snapshot()), "");
 assert.deepEqual(app.records().lines, []);
 
 // Replaying the same inputs produces an identical snapshot.
@@ -61,7 +64,7 @@ assert.equal(resumed.snapshot(), direct);
 // Malformed snapshots reset safely to the initial state.
 for (const bad of ["ws1\nbad", "change 0 40 20", "bad", ""]) {
   resumed.restore(bad);
-  assert.equal(resumed.snapshot(), "", `expected reset for ${JSON.stringify(bad)}`);
+  assert.equal(snapshotBody(resumed.snapshot()), "", `expected reset for ${JSON.stringify(bad)}`);
 }
 
 // Tank Rescue: state-aware verbatim Buttons, costed hint debt, oracle lock.
