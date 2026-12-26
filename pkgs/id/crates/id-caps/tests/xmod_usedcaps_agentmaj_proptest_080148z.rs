@@ -76,7 +76,7 @@ proptest! {
             return Err(TestCaseError::fail("parse_record should round-trip to_record_string"));
         };
         prop_assert_eq!(parsed_subject, subject);
-        prop_assert_eq!(parsed_record, record);
+        prop_assert_eq!(parsed_record, record.clone());
 
         // Purity partition disjointness and completeness.
         let partition = record.partition_by_purity();
@@ -136,7 +136,7 @@ proptest! {
         prop_assert_eq!(ver, 1);
         prop_assert_eq!(store.profile().agent_majority, toggle_agent_majority);
         prop_assert_eq!(store.events().len(), 2);
-        prop_assert_eq!(store.events()[0].kind, EVENT_PROFILE_SET);
+        prop_assert_eq!(store.events()[0].kind.as_str(), EVENT_PROFILE_SET);
 
         // Visitor grant -> act -> arrive -> depart -> revoke lifecycle.
         let mut visitors = Visitors::new("studio", "owner");
