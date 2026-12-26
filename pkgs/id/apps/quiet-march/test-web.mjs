@@ -59,9 +59,11 @@ rec = game.records();
 assert.deepEqual([rec.phase, rec.winner, rec.score_a], ["finished", "A", 3]);
 assert.equal(rec.app_result.outcome, "A");
 assert.match(game.view(), /Caravan A wins the march!/);
-const done = game.snapshot();
+// A plan after the end changes no play state; it tapes "done" so its
+// message replays.
+const done = play(game.records());
 game.update(1, "3 3 0");
-assert.equal(game.snapshot(), done, "plans after the end are ignored");
+assert.equal(play(game.records()), done, "plans after the end are ignored");
 game.update(1, "reset");
 assert.equal(game.records().round, 1);
 console.log(
