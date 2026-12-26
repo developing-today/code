@@ -1941,3 +1941,39 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    restore(snapshot(pinned)).pinned
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    restore(snapshot(pinned)).ws_rev == pinned.ws_rev
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    restore(snapshot(pinned)).ws_history == pinned.ws_history
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    pinned.ws_history == ["pin"] and pinned.ws_rev == 1
+}
