@@ -736,7 +736,9 @@ decode_message = |text|
         parts = Str.split_on(text, ",")
         if List.len(parts) > 1000 or List.any(parts, |part| {
             byte = amount_at([part], 0)
-            byte == Portions.invalid or (byte < 32 and byte != 1) or byte > 126
+            # Event text can carry non-line-breaking C0 bytes (notably ESC)
+            # into notices. LF and CR stay out of the status envelope.
+            byte == Portions.invalid or byte == 10 or byte == 13 or byte > 126
         }) {
             Err(Bad)
         } else {
