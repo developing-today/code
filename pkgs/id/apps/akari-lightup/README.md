@@ -99,8 +99,7 @@ verifies `hash`, and falls back to `init(0)` on any failure.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, web adapter
-route `/akari-lightup`):
+Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/akari-lightup"`; 26 inline `expect` checks in `game/Game.roc`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/akari-lightup-web.wasm"`
