@@ -93,11 +93,12 @@ For an interrupted [field form submission](https://github.com/developing-today/c
 
 ## Journal maintenance gossip
 
-Journal maintenance records (witness handovers, prune tombstones, writer fences, and fork resolutions) synchronize between peers via three modules (`IDEA-0686`, #27653):
+Journal maintenance records (witness handovers, prune tombstones, writer fences, and fork resolutions) synchronize between peers across three library modules and `id serve` (`IDEA-0686`, #27653):
 
 - `crates/id-core/src/graph/journal_gossip_verify.rs` (#32287) provides `JournalGossipVerifier` (`MAX_WAITING = 64`, `Verdict`, `check`, `take_promoted`), which accepts a witness handover only when it extends the verified chain by one epoch, holds out-of-order rotations and tombstones until gaps close, and verifies prune quorums, writer-fence journal scope digests, and configured `ForkResolutionPolicy` approver quorums.
 - `crates/id-sync/src/journal_gossip_exchange.rs` (#32277) provides `GossipPeer` (`GossipMessage::{Summaries, Ids, Records, Want}`, `ExchangeError`, `HandleReport`), running the four-step summaries/ids/records/want exchange over `id-core::graph::journal_gossip::GossipLog` with canonical postcard framing capped before parsing (`MAX_MESSAGE_BYTES = 1 << 20`, `MAX_IDS_PER_MESSAGE = 4_096`, `MAX_JOURNALS_PER_MESSAGE = 1_024`).
 - `crates/id-sync/src/journal_gossip_net.rs` (#32298) streams those turns over `/id-journal-gossip/1` (`JOURNAL_GOSSIP_ALPN`, `MAX_TURNS = 8`, `MAX_MESSAGES_PER_TURN = 4_096`) or any ordered byte stream via `GossipState`, `JournalGossipProtocol`, `gossip_with`, `open_exchange`, `answer_exchange`, and `ExchangeTally`, publishing promoted records to the log at the end of each turn.
+- `crates/id-cli/src/commands/serve.rs` (#32369) wires `--journal-gossip-store <PATH>` and repeatable `--journal-gossip-journal <HEX>` (64-hex `raw-blake3-256` genesis IDs) to open a `GraphJournalStore`, seed each journal's handovers, tombstone, and fences into a verified `GossipState`, and register `JournalGossipProtocol` on `/id-journal-gossip/1`.
 
 ## Membership vs consensus: the SWIM/Raft boundary
 
