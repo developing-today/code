@@ -6,6 +6,9 @@ import lib.RocJson
 # when the current harbor was entered (fog = flips - base), `note` is
 # a feedback code rendered by note_text, `hints` counts paid hints and
 # `level` is the hint depth revealed on the current harbor.
+# ABI drift audit (Refs #20792, Refs #20785): `Game.program` 8-callback record
+# verified aligned with `pkgs/id/examples/roc-world/platform.roc` and Plaza
+# guest ABI v1 (`pkgs/id/examples/roc-world/ABI.md`).
 Mirror : { x : U64, y : U64, slash : Bool }
 Beam : { path : List(U64), lit : Bool }
 Model : {
