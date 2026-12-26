@@ -2,16 +2,6 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 
-status_program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
-safe_program = {
-    ..status_program,
-    snapshot: |model| (status_program.snapshot)({ ..model, message: snapshot_message(model.message) }),
-    restore: |text| {
-        restored = (status_program.restore)(text)
-        { ..restored, message: snapshot_message(restored.message) }
-    },
-}
-
 App := {}.{
     State : Model
 
@@ -25,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = safe_program
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -86,7 +76,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     words = tokenize(raw)
     head = normalize_head(Commands.arg(words, 0))
-    next = if List.len(words) == 1 and List.contains(reset_aliases, head) {
+    if List.len(words) == 1 and List.contains(reset_aliases, head) {
         reset_model(model)
     } else if List.len(words) == 1 and List.contains(help_aliases, head) {
         { ..model, ok: Bool.True, message: full_help }
@@ -102,7 +92,6 @@ update = |model, _pid, raw| {
     } else {
         Commands.dispatch(model, raw, 160, full_help, { reset: init, example, apply })
     }
-    { ..next, message: snapshot_message(next.message) }
 }
 
 ## `lines` holds the last calculator result and `command` the input that
@@ -726,19 +715,13 @@ lines = |model|
 ## gear/pulley command, or empty), so old snapshots restore unchanged. A
 ## challenge session encodes the whole state, the calculator command, the
 ## message as byte codes and the undo stack.
-snapshot_message_byte : U8 -> U8
-snapshot_message_byte = |byte| if byte >= 32 and byte <= 126 { byte } else { 63 }
-
-snapshot_message : Str -> Str
-snapshot_message = |message| Str.from_utf8_lossy(List.map(Str.to_utf8(message), snapshot_message_byte))
-
 encode_state : Model -> Str
 encode_state = |model| {
     state = model.challenge
     score_sign = if state.score < 0 { 1 } else { 0 }
     score_abs = if state.score < 0 { (0 - state.score).to_u64_wrap() } else { state.score.to_u64_wrap() }
     core = [model.seed, if model.ok { 1 } else { 0 }, state.status, state.round, score_sign, score_abs, state.streak, state.tries, if state.hint_used { 1 } else { 0 }, state.kind, state.driver, state.driven, state.input, state.answer, state.goal, state.last_guess]
-    message = Str.join_with(List.map(Str.to_utf8(snapshot_message(model.message)), |b| b.to_str()), ",")
+    message = Str.join_with(List.map(Str.to_utf8(model.message), |b| b.to_str()), ",")
     "${Str.join_with(List.map(core, |n| n.to_str()), ",")};${model.command};${message}"
 }
 
@@ -751,7 +734,7 @@ decode_message = |text|
         Ok("")
     } else {
         parts = Str.split_on(text, ",")
-        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) < 32 or amount_at([part], 0) > 126) {
+        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) > 255) {
             Err(Bad)
         } else {
             Ok(Str.from_utf8_lossy(List.map(parts, |part| amount_at([part], 0).to_u8_wrap())))
@@ -959,9 +942,7 @@ expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 90
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
 expect {
     unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
-    saved = (safe_program.snapshot)(unsafe_notice)
-    Str.contains(saved, "#status 1 The ?")
-    and (safe_program.snapshot)((safe_program.restore)(saved)) == saved
+    snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
 }
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
