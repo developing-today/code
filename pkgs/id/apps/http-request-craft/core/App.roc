@@ -2161,6 +2161,17 @@ expect {
     paid = challenge_play(restored, ["play", "guess 2"])
     abandoned.game_status == 3 and abandoned.game_debt == 15 and retried.game_status == 1 and retried.game_debt == 15 and idle_debt.game_status == 0 and idle_debt.game_debt == 15 and reset_debt.game_debt == 15 and restored.game_debt == 15 and paid.game_level == 2 and paid.game_score == 115 and paid.game_debt == 0
 }
+
+## A failed round can leave the campaign on a later level with a zero
+## streak. That reachable state must survive the byte-identical snapshot
+## oracle used by the staged catalog.
+expect {
+    failed_level_two = challenge_play(init(0), ["play", "guess 2", "guess 999999", "guess 999999", "guess 999999"])
+    failed_level_two.game_status == 1
+    and failed_level_two.game_level == 2
+    and failed_level_two.game_streak == 0
+    and snapshot(restore(snapshot(failed_level_two))) == snapshot(failed_level_two)
+}
 ## Grades run S-F and a loss keeps its grade: scoreless is F, a
 ## 495-point loss is D.
 expect {
