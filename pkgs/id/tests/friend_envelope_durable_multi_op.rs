@@ -1,5 +1,9 @@
 //! 6-op durable restart mixed replay/new/rebind oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
+//!
+//! ABI drift audit (`2026-12-26T04:04:50Z`): Rust-only durable multi-op admission test with no C FFI
+//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(
     clippy::unwrap_used,
