@@ -32,7 +32,7 @@ The survey counted 36 components under `pm-stack/` and its Nix packages. Grouped
 | Execution                 | pm-dispatch, the OpenCode claimant, scheduled jobs, and the dispatch UI layer                                                                                                                                                                                                                                     |
 | Guards and safety nets    | The Kaneo sync guard, the closure watchdog, the invariant sweeper, lane-guard, and the health hooks                                                                                                                                                                                                               |
 | Quota and usage           | The quota gatherers and exporters, provider-usage, quota-check, and the usage surfaces behind the quota page                                                                                                                                                                                                      |
-| Shared contracts          | The shared schema and the orchestration writer that writes orchestration state to the Turso `fleet-platform` store. See [The shared schema](concepts/shared-schema.md)                                                                                                                                            |
+| Shared contracts          | The shared schema and the orchestration writer that writes orchestration state to the Cloudflare D1 `fleet-platform` store via `d1-gateway` over Hrana/libSQL (formerly Turso). See [The shared schema](concepts/shared-schema.md) |
 
 The component-by-component account is [Architecture](concepts/architecture.md).
 
