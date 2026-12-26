@@ -107,3 +107,10 @@ bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```
 
 Buttons [Left] [Right] [Fire] [Pause] [Next] [Reset] / text left/right/fire/pause/next/reset/help work (same commands in the text box and the ~ terminal); tick is 500ms.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:68`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) provides a custom line-oriented `program = { init, update, view }` adapter translating `left`, `right`, `fire`, `tick`, and `next` alongside `records`/`state`, `reset`, and `quit`.
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:759-766` (`wants` returns `{"v":1,"subscribe":["time.tick:500"],"requests":[]}`).
+- **Build scripts & outputs:** `program/build.sh` builds, optimizes, strips, and validates `program/space-invaders.wasm`; `web/build.sh` builds and validates `web/space-invaders-web.wasm` (checked via `wasm_size_budget space-invaders space-invaders-web.wasm`); `stdio/build.sh` builds the native `stdio/space-invaders-stdio` binary.
