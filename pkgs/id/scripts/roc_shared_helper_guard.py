@@ -399,6 +399,15 @@ CANON = {
         "play : Model, Str -> Model\nplay = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))\n",
         "Tape.play",
     ),
+    # Text kept beside a save by hand (#32066), now HistorySave's (#32030).
+    "save_extra_model": (
+        "= |model| RocJson.with_field(snapshot_body(model), ",
+        "HistorySave.with_note or HistorySave.with_list",
+    ),
+    "save_extra_m": (
+        "= |m| RocJson.with_field(snapshot_body(m), ",
+        "HistorySave.with_note or HistorySave.with_list",
+    ),
 }
 
 # File, helper: why the copy stays.
