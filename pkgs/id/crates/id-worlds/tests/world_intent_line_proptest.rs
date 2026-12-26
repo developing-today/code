@@ -56,20 +56,20 @@ proptest! {
         let eff = &closed.effective[0];
         if delegate_wins {
             prop_assert_eq!(eff.source, IntentSource::Function);
-            prop_assert_eq!(eff.action, Some(serde_json::json!({ "move": fn_val })));
+            prop_assert_eq!(eff.action.clone(), Some(serde_json::json!({ "move": fn_val })));
             let Some(sup) = &eff.superseded else {
                 return Err(TestCaseError::fail("expected superseded human intent"));
             };
             prop_assert_eq!(sup.source, Superseded::SupersededByDelegate);
-            prop_assert_eq!(sup.action, serde_json::json!({ "move": human_val }));
+            prop_assert_eq!(sup.action.clone(), serde_json::json!({ "move": human_val }));
         } else {
             prop_assert_eq!(eff.source, IntentSource::Human);
-            prop_assert_eq!(eff.action, Some(serde_json::json!({ "move": human_val })));
+            prop_assert_eq!(eff.action.clone(), Some(serde_json::json!({ "move": human_val })));
             let Some(sup) = &eff.superseded else {
                 return Err(TestCaseError::fail("expected superseded function intent"));
             };
             prop_assert_eq!(sup.source, Superseded::SupersededByHuman);
-            prop_assert_eq!(sup.action, serde_json::json!({ "move": fn_val }));
+            prop_assert_eq!(sup.action.clone(), serde_json::json!({ "move": fn_val }));
         }
     }
 
@@ -101,7 +101,7 @@ proptest! {
         } else {
             prop_assert_eq!(eff0.source, IntentSource::FallbackHold);
         }
-        prop_assert_eq!(eff0.action, None);
+        prop_assert_eq!(eff0.action.clone(), None);
 
         // Submit an action on tick open_tick + 1.
         let t1_num = resolver.open_tick();
@@ -116,10 +116,10 @@ proptest! {
         let eff2 = &t2.effective[0];
         if use_repeat {
             prop_assert_eq!(eff2.source, IntentSource::FallbackRepeat);
-            prop_assert_eq!(eff2.action, Some(serde_json::json!({ "move": act_val })));
+            prop_assert_eq!(eff2.action.clone(), Some(serde_json::json!({ "move": act_val })));
         } else {
             prop_assert_eq!(eff2.source, IntentSource::FallbackHold);
-            prop_assert_eq!(eff2.action, None);
+            prop_assert_eq!(eff2.action.clone(), None);
         }
     }
 
@@ -264,6 +264,6 @@ proptest! {
 
         // Tabs are not verb separators (#4492): must return Message, never Help or Logs.
         prop_assert!(matches!(parse_line("/help\tme"), Some(WorldLine::Message(_))));
-        prop_assert!(matches!(parse_line(&format!("/logs\t{seconds}")), Some(WorldLine::Message(_))));
+        prop_assert!(matches!(parse_line(&format!("/logs\t{}", seconds)), Some(WorldLine::Message(_))));
     }
 }
