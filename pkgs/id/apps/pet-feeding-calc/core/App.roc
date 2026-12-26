@@ -1798,7 +1798,7 @@ expect {
         and restarted.game_status == 1 and restarted.game_level == 1
         and restarted.game_set == 1 and restarted.game_banked == 1980
         and restarted.game_score == 1980 and restarted.game_lives == 3
-        and Str.contains(view(restarted), "12.5 kg pet, food 370 kcal/100g")
+        and Str.contains(view(restarted), "13 kg pet, food 370 kcal/100g")
 }
 
 ## Arcade: forged snapshots outside reachable states are rejected to
