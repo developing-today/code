@@ -13,7 +13,7 @@ sized to stay inside the $5/mo plan's included amounts ($0 overage by design):
 | **Durable Objects** (`LiveRoom`, SQLite) | live status board: WebSocket presence + broadcast, board persisted in DO SQLite                                                                                                                                            |
 | **Containers** (`CrawlerContainerV2`)    | on-demand Python URL crawler; starts only when `/api/crawl` is called, `sleepAfter=2m` so idle minutes aren't burned. Worker-side fallback crawler with the same JSON contract if the container is unavailable             |
 | **Workers AI**                           | one-click note summarisation (`@cf/meta/llama-3.2-3b-instruct`, free-neuron allowance)                                                                                                                                     |
-| **Cron Triggers**                        | `23 4 * * *` (daily 04:23 UTC in `wrangler.jsonc`, `src/index.ts` `scheduled`): trim usage ledger (90d), refresh KV `machines:all` snapshot (`expirationTtl: 3600`); tracked in `doc/fleet-schedule-registry.md` Surface 7 |
+| **Cron Triggers**                        | `23 4 * * *` (daily 04:23 UTC in `wrangler.jsonc`, `src/index.ts` `scheduled`): trim usage ledger (90d), refresh KV `machines:all` snapshot (`expirationTtl: 3600`); tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 7 (update in the same pass on schedule changes) |
 | **Workers Assets**                       | the dashboard in `public/`                                                                                                                                                                                                 |
 | **Observability**                        | Workers Logs enabled in `wrangler.jsonc`                                                                                                                                                                                   |
 
@@ -79,11 +79,11 @@ together. The Python suite needs the pinned `idna` dependency installed
 first: `python3 -m pip install -r container/requirements.txt`. Neither
 suite needs `npm install`. CI installs that Python dependency and runs
 the same `npm test` command nightly at 07:17 UTC (`17 7 * * *`) and on
-`workflow_dispatch` (`.github/workflows/lab-ops-hub.yml`, tracked in
-`doc/fleet-schedule-registry.md` Surface 4; no `pull_request` trigger).
+`workflow_dispatch` ([`.github/workflows/lab-ops-hub.yml`](../../.github/workflows/lab-ops-hub.yml), tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4; no `pull_request` trigger — update the registry in the same pass whenever either schedule changes).
 Worker-code pushes to `main` (excluding `container/**`,
 `container-image.nix`, and `wrangler.jsonc`) also run `npm test` before
-release via `.github/workflows/lab-ops-hub-deploy.yml`.
+release via [`.github/workflows/lab-ops-hub-deploy.yml`](../../.github/workflows/lab-ops-hub-deploy.yml).
 
 ## Develop / deploy
 
