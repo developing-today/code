@@ -1123,6 +1123,20 @@ expect {
 }
 
 expect {
+    # Hints reduce the live score without changing this round's earned
+    # points. A snapshot taken after hints must preserve both counters.
+    e1 = stdio_update(stdio_init(0), "expect water 2 Drink water")
+    d1 = stdio_update(e1, "done")
+    h1 = stdio_update(d1, "hint")
+    h2 = stdio_update(h1, "hint")
+    h3 = stdio_update(h2, "hint")
+    restored = restore(snapshot(h3))
+    h3.score == 10 and h3.round_points == 15
+    and restored.score == h3.score and restored.round_points == h3.round_points
+    and snapshot(restored) == snapshot(h3)
+}
+
+expect {
     # Forged snapshots are clamped to reachable values and qstate is
     # re-derived from counters, not trusted as written.
     forged = "{\"v\":\"SD1\",\"round\":1,\"score\":999999,\"rdidits\":99,\"rnotes\":99,\"rmoves\":99,\"rpoints\":999,\"qstate\":\"playing\",\"revs\":[],\"exps\":[],\"comps\":[],\"trusted\":[\"A\"]}"
