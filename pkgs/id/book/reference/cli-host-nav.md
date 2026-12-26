@@ -83,13 +83,6 @@ id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
 ```
 
 Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
-Set the maximum number of bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host when one answers on `host.sock`, otherwise edits the host file directly as `pin` does.
-Bind a world to a jurisdiction label such as `eu` (#3898; lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and binding another label is refused. Reaches the host file as `pin` does.
-Bind a region of a coordinator world to a shard world (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and binding another shard for the same region is refused. Reaches the host file as `pin` does.
-id host disk-limit <ROOT> <WORLD> <LIMIT> [--json]
-Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host on `host.sock` when one answers; otherwise edits the host file directly.
-Bind a world to a jurisdiction label such as `eu` (lowercase ASCII letters, digits, or hyphens; #3898). The binding is permanent: repeating the same label changes nothing, and setting a different label is refused. Reaches the host file as `pin` does.
-Bind a region of a coordinator world (`<WORLD>`) to a shard world (`<SHARD>`) in the same jurisdiction (#3898). The binding is permanent: repeating it changes nothing, and binding a different shard for the same region is refused. Reaches the host file as `pin` does.
 
 ### `id host disk-limit`
 

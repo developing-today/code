@@ -1,26 +1,63 @@
-# SemVer Range Calculator
+# SemVer Range Calculator + Challenge
 
-Check an ordered list of exact versions against a single range. The result
-shows the highest match and a verdict for each input. Everything is evaluated
-locally and the app requests no additional permissions.
+Check an ordered list of exact versions against a single range, or play the
+seeded challenge. Everything is evaluated locally and the app requests no
+additional permissions.
+
+## Challenge
+
+`play` starts a round: a range and four candidates are shown, and you
+`answer VERSION` with the highest candidate matching the range — or
+`answer none` when none match. The view always shows `GOAL:`, `DANGER:`,
+score/debt/grade, and a state-aware `Buttons:` row whose labels are exactly
+the commands that work right now (during a round, one `answer …` button per
+candidate, plus `answer none`, `hint`, and `give-up`).
+
+- Wrong answers burn one attempt (3 per round early, 2 from round 4) and
+  cost 25 points. Running out of attempts loses the round and reveals the
+  answer; `retry` then deals a fresh challenge at the same round, so the
+  revealed answer cannot be farmed.
+- `hint` is capped at 2 per round and costs 30 points each (debt if your
+  score cannot cover it; winnings repay debt first). Hint debt and the hint
+  count survive `reset` and `retry` — they are never refunded.
+- Winning pays 100 points plus 25 per round beyond the first (capped at
+  250); `next` escalates to the next round. Grade (S–F) tracks wins,
+  losses, and outstanding debt.
+- While a round is playing, the calculator oracle is locked: `check`,
+  `sort`, `explain`, `diff`, `intersect`, `example`, `load`, `presets`,
+  `history`, and `save` are rejected with an `ERROR:` and consume nothing.
+- The seed varies which challenge opens the game and the order that
+  follows; seed 0 deals the standard opening round.
+- `reset` clears only the current result. Saved queries, presets, pin,
+  seed, round, challenge, attempts, hints, score, and debt are kept.
+- Verbs are case-insensitive (`PLAY`, `guess …` work); unknown commands and
+  extra words are rejected loudly with `ERROR:`/`NOTICE:` and consume no
+  attempt, hint, or points. An answer that is not a candidate is rejected
+  the same way.
+
+## Calculator
 
 ```text
-check ^1.2.3 -- 1.2.3 1.9.0 2.0.0
-check ~1.2.3 -- 1.2.2 1.2.8 1.3.0
-check 1.0 - 2.3 -- 1.0.0 2.3.9 2.4.0
+check RANGE -- VERSION...
 ```
 
-The first command selects 1.9.0. The second selects 1.2.8. Use a space before
-and after the hyphen in the third form. Single exact, caret, tilde, partial,
-trailing wildcard, and hyphen ranges are supported. Compound ranges and
-disjunctions are not supported. List 1–64 candidates in a command of up to
-2048 UTF-8 bytes.
+For example, a caret range, a tilde range, or a hyphen range (with a space
+before and after the hyphen) can stand in for `RANGE`, followed by `--` and
+the candidate versions. The result shows the highest match and a verdict for
+each input. Single exact, caret, tilde, partial, trailing wildcard, and
+hyphen ranges are supported in `check`; compound ranges and disjunctions are
+not. List 1–64 candidates in a command of up to 2048 UTF-8 bytes. `sort`,
+`explain`, `diff`, and `intersect` cover ordering, range structure, version
+comparison, and range overlap. `example` runs one sample `check`.
 
 Use `save` to store up to five queries, `load 1` through `load 5` to run
-one again, and `clear-saved` to clear them without losing the current result.
-`reset` clears both, and `example` runs the first command above. A rejected
-command preserves the previous successful results and saved queries. The
-snapshot persists the query and saved entries, not transient error text.
+one again, `save <name>` / `load <name>` / `unsave <name>` / `presets` for
+named presets, and `clear-saved` to clear saved queries without losing the
+current result. A rejected command preserves previous results and saved
+queries. Snapshots persist the query, saved entries, workspace, and game
+state; legacy plain-row and pre-game JSON snapshots still restore, and
+forged game fields (score, attempts, hints, answer) are clamped or
+recomputed on restore rather than trusted.
 
 ```sh
 cd pkgs/id
@@ -28,4 +65,4 @@ out=$(mktemp -d)
 python3 scripts/roc-kit.py build apps/semver-range --target all --output "$out"
 ```
 
-Declared in `app.toml` (`id = "semver-range"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/semver-range`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 19 inline `expect` tests.
+Declared in `app.toml` (`id = "semver-range"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/semver-range`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 27 inline `expect` tests.

@@ -63,3 +63,20 @@ The viewer is also a curator: it declares a creation grant in `app.toml` under `
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gemini-viewer-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect"]`, `[curator]` (`namespace = "gemini/captures"`, `kinds = ["gemini-page", "gemini-link"]`, `quota = 512`). Note: `core/App.roc` currently implements `wants = |_model| "{}"` (checked by an inline `expect`) using simulated capsule responses while network and curator grants are declared at the manifest/host layer.
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (19 `expect` checks via `roc test pkgs/id/apps/gemini-viewer/core/main.roc`, including challenge win/lose paths to completion, denied free hints, win-only banking with loss-retry, banked/seed snapshot survival, seed rotation, uppercase/Quake/word commands with loud invalid-input ERRs, mid-challenge viewer use, tampered-snapshot clamps, and legacy snapshot restore)
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

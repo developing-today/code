@@ -22,7 +22,7 @@ Each command accepts up to 4,096 UTF-8 bytes. Environments are capped at 8, entr
 
 ## Hosts and checks
 
-In `app.toml` (`id = "env-config-audit"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/env-config-audit"`), each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 31 inline `expect` checks in `core/App.roc`) across all eight declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), with `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/env-config-audit-web.wasm"`.
+In `app.toml` (`id = "env-config-audit"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/env-config-audit"`), each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 39 inline `expect` checks in `core/App.roc`) across all eight declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), with `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/env-config-audit-web.wasm"`.
 
 ```sh
 roc test core/main.roc

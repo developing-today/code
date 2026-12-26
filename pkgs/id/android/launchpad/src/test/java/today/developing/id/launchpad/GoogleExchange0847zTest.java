@@ -42,8 +42,8 @@ public final class GoogleExchange0847zTest {
     @Test
     public void sessionExtractsTokenFromCookieHeader() {
         assertEquals(HEX64, GoogleExchange.session("foo=bar; __Host-launchpad=" + HEX64 + "; baz=qux"));
-        assertNull(GoogleExchange.session("foo=bar"));
-        assertNull(GoogleExchange.session(null));
+        assertEquals("", GoogleExchange.session("foo=bar"));
+        assertEquals("", GoogleExchange.session(null));
     }
 
     @Test
@@ -67,9 +67,9 @@ public final class GoogleExchange0847zTest {
         JSONObject options = new JSONObject();
         options.put("androidReady", true);
         options.put("clientId", GoogleExchange.WEB_CLIENT_ID);
-        options.put("ticket", HEX64);
         options.put("nonce", ALT_HEX64);
         JSONObject data = new JSONObject();
+        data.put("ticket", HEX64);
         data.put("options", options);
 
         GoogleExchange.Challenge challenge = new GoogleExchange.Challenge(data);

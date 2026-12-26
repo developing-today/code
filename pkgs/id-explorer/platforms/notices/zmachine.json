@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "zmachine",
+  "component": "clean-room-zmachine-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://inform-fiction.org/zmachine/standards/z1point1/",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room bounded Z-machine v3/v5/v8 interpreter (pkgs/id-explorer/platforms/adapters/zmachine.mjs) and original interactive-fiction story fixtures (pkgs/id-explorer/platforms/fixtures/zmachine/) implemented from the public Z-Machine Standards Document 1.1. No GPL Frotz code and no commercial Infocom story files are included.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

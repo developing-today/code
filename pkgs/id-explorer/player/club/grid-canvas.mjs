@@ -1,6 +1,7 @@
 // Universal HiDPI 2D canvas renderer for grid/track games not covered by clubBoard or tiles.
 // Handles `slipstream-sleds` with a bespoke track canvas and extracts rectangular ASCII/JSON grids
 // for other playable puzzle/strategy boards while preserving accessible text fallback.
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
 
 const INK = "#0b1530";
 const SURFACE = "#122142";
@@ -99,25 +100,359 @@ function drawArcade(ctx,id,grid,zones,records) {
 }
 
 function roundRect(ctx, x, y, w, h, r) {
+  const rw = Math.max(0, Number.isFinite(w) ? w : 0);
+  const rh = Math.max(0, Number.isFinite(h) ? h : 0);
+  const rr = Math.max(0, Math.min(Number.isFinite(r) ? r : 0, rw / 2, rh / 2));
   ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, w, h, r);
+    ctx.roundRect(x, y, rw, rh, rr);
   } else {
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + rw - rr, y);
+    ctx.quadraticCurveTo(x + rw, y, x + rw, y + rr);
+    ctx.lineTo(x + rw, y + rh - rr);
+    ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rr, y + rh);
+    ctx.lineTo(x + rr, y + rh);
+    ctx.quadraticCurveTo(x, y + rh, x, y + rh - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
     ctx.closePath();
   }
 }
 
+function safeStr(v) {
+  if (typeof v === "string") return v;
+  if (v === null || v === undefined || typeof v === "symbol") return "";
+  try { return String(v); } catch { return ""; }
+}
+
+export function unwrapScreenText(text) {
+  const raw = safeStr(text);
+  if (raw.trimStart().startsWith("{")) {
+    try {
+      const doc = JSON.parse(raw);
+      if (doc && doc.kind === "screen" && Array.isArray(doc.rows) &&
+          doc.rows.length > 0 && doc.rows.every(r => typeof r === "string")) {
+        return { text: doc.rows.join("\n"), rows: doc.rows, screen: doc };
+      }
+    } catch {
+      // Malformed JSON: fall back safely to raw string without throwing.
+    }
+  }
+  return { text: raw, rows: null, screen: null };
+}
+
+function extractDefenderGrid(lines) {
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curWidth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\|([^|\n]{8,64})\|$/.exec(lines[i]);
+    if (m && (curLen === 0 || Math.abs(m[1].length - curWidth) <= 1)) {
+      if (curLen === 0) { curStart = i; curWidth = m[1].length; }
+      curLen++;
+    } else {
+      if (curLen >= 4 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = m ? i : -1;
+      curLen = m ? 1 : 0;
+      curWidth = m ? m[1].length : 0;
+    }
+  }
+  if (curLen >= 4 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 4) return null;
+  const bodies = lines.slice(bestStart, bestStart + bestLen).map(l => l.slice(1, -1));
+  const width = Math.max(...bodies.map(b => b.length));
+  const rows = bodies.map(b => [...b.padEnd(width, " ")]);
+  const radarLine = bestStart > 0 ? lines[bestStart - 1] : "";
+  const radarMatch = /^\[([^\]]{8,64})\]$/.exec(radarLine);
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+    radar: radarMatch ? radarMatch[1] : null,
+  };
+}
+
+function extractSonarHuntGrid(lines) {
+  const rowRe = /^\s*(\d{1,2})\s+([^\s](?:\s+[^\s]){3,})\s*$/;
+  const tokenRe = /^[~^S+*!HWC.12D?]$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curCols = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = rowRe.exec(lines[i]);
+    const toks = m ? m[2].trim().split(/\s+/) : null;
+    const ok = Boolean(toks && toks.length >= 4 && toks.every(t => tokenRe.test(t)));
+    if (ok && (curLen === 0 || toks.length === curCols)) {
+      if (curLen === 0) { curStart = i; curCols = toks.length; }
+      curLen++;
+    } else {
+      if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curCols = ok ? toks.length : 0;
+    }
+  }
+  if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 3) return null;
+  let cursor = null;
+  const rows = lines.slice(bestStart, bestStart + bestLen).map((line, r) => {
+    const m = rowRe.exec(line);
+    const toks = m[2].trim().split(/\s+/);
+    const cIdx = toks.indexOf("+");
+    if (cIdx >= 0) cursor = [cIdx, r];
+    return toks;
+  });
+  const hasHeader = bestStart > 0 && /^\s*A\s+B\s+C\b/.test(lines[bestStart - 1]);
+  return {
+    startLine: hasHeader ? bestStart - 1 : bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor,
+  };
+}
+
+function extractLunarLanderGrid(displayText, lines, records) {
+  const stripIdx = lines.findIndex(l => /^\[([\^_=V]{11,35})\]$/.test(l.trim()));
+  if (stripIdx < 0) return null;
+  const strip = /^\[([\^_=V]{11,35})\]$/.exec(lines[stripIdx].trim())[1];
+  const cols = strip.length;
+  const rowCount = 10;
+
+  const aglMatch = /Altitude\s+(-?\d+)\s+m/i.exec(displayText);
+  const vyMatch = /Vertical\s+speed\s+(-?\d+)\s+m\/s/i.exec(displayText);
+  const driftMatch = /Drift\s+(-?\d+)\s+m/i.exec(displayText);
+  const tiltMatch = /Tilt\s+(-?\d+)/i.exec(displayText);
+  const fuelMatch = /Fuel\s+(\d+)/i.exec(displayText);
+  const agl = aglMatch ? Number(aglMatch[1]) : 60;
+  const vy = vyMatch ? Number(vyMatch[1]) : 0;
+  const angle = tiltMatch ? Number(tiltMatch[1]) : (records?.angle ?? 0);
+  const fuel = fuelMatch ? Number(fuelMatch[1]) : Math.floor((records?.fuel_raw ?? 0) / 65536);
+  const thrusting = /Main\s+engine\s+ON/i.test(displayText);
+  const crashed = /Crashed!?/i.test(displayText) || records?.outcome === "crashed";
+
+  const vIndex = strip.indexOf("V");
+  const rawCx = driftMatch
+    ? Number(driftMatch[1]) + Math.floor(cols / 2)
+    : (vIndex >= 0 ? vIndex : Math.floor(cols / 2));
+  const cx = Math.max(0, Math.min(cols - 1, rawCx));
+
+  const rows = Array.from({ length: rowCount }, (_, r) =>
+    Array.from({ length: cols }, (_, c) => (r < 8 && (r * 7 + c * 13) % 29 === 0 ? "." : " ")),
+  );
+  for (let c = 0; c < cols; c++) {
+    const ch = strip[c];
+    if (ch === "^") {
+      rows[8][c] = "^";
+      rows[9][c] = "#";
+    } else if (ch === "=") {
+      rows[9][c] = "=";
+    } else if (ch === "_") {
+      rows[9][c] = "_";
+    } else {
+      const prev = c > 0 ? strip[c - 1] : "";
+      const next = c + 1 < cols ? strip[c + 1] : "";
+      if (prev === "=" || next === "=") rows[9][c] = "=";
+      else if (prev === "_" || next === "_") rows[9][c] = "_";
+      else if (prev === "^" && next === "^") {
+        rows[8][c] = "^";
+        rows[9][c] = "#";
+      } else {
+        rows[9][c] = "_";
+      }
+    }
+  }
+
+  const maxY = rows[8][cx] === "^" ? 7 : 8;
+  const clampedAgl = Math.max(0, Math.min(140, Number.isFinite(agl) ? agl : 60));
+  const ly = Math.max(0, Math.min(maxY, Math.round((1 - clampedAgl / 140) * maxY)));
+  rows[ly][cx] = crashed ? "X" : "@";
+  if (thrusting && !crashed && ly + 1 <= maxY && (rows[ly + 1][cx] === " " || rows[ly + 1][cx] === ".")) {
+    rows[ly + 1][cx] = "!";
+  }
+
+  return {
+    startLine: stripIdx,
+    endLine: stripIdx,
+    rows,
+    cursor: null,
+    telemetry: { agl, vy, angle, fuel, thrusting, crashed },
+  };
+}
+
+function extractTempestGrid(lines) {
+  const rowRe = /^\s*(?:\d+|R):\s+(.+)$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curCols = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = rowRe.exec(lines[i]);
+    const toks = m ? m[1].trim().split(/\s+/) : null;
+    const ok = Boolean(toks && toks.length >= 3 && toks.every(t => t.length === 1));
+    if (ok && (curLen === 0 || toks.length === curCols)) {
+      if (curLen === 0) { curStart = i; curCols = toks.length; }
+      curLen++;
+    } else {
+      if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curCols = ok ? toks.length : 0;
+    }
+  }
+  if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 3) return null;
+  const rows = lines.slice(bestStart, bestStart + bestLen).map(line =>
+    rowRe.exec(line)[1].trim().split(/\s+/),
+  );
+  const tokenSet = new Set(rows.flat());
+  if (tokenSet.size < 2) return null;
+  const hasHeader = bestStart > 0 && /^\s+\d(?:\s+\d)+$/.test(lines[bestStart - 1]);
+  return {
+    startLine: hasHeader ? bestStart - 1 : bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractCartRunnerGrid(lines) {
+  const groundIdx = lines.findIndex(l => /^={4,}$/.test(l.trim()));
+  if (groundIdx < 2) return null;
+  let playStart = 0;
+  while (playStart < groundIdx && /^(?:CART\b|HI\b|Controls:)/i.test(lines[playStart].trim())) {
+    playStart++;
+  }
+  if (groundIdx - playStart < 2) playStart = Math.max(0, groundIdx - 2);
+  let topContent = groundIdx;
+  for (let i = playStart; i < groundIdx; i++) {
+    if (lines[i].trim().length > 0) {
+      topContent = i;
+      break;
+    }
+  }
+  let sliceStart = Math.max(playStart, Math.min(topContent, groundIdx - 8));
+  if (groundIdx - sliceStart < 2) sliceStart = Math.max(0, groundIdx - 2);
+  const slice = lines.slice(sliceStart, groundIdx + 1);
+  if (slice.length < 3) return null;
+  const width = Math.max(3, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  return {
+    startLine: sliceStart,
+    endLine: groundIdx,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractRogueFovGrid(lines) {
+  const rowRe = /^[ #@.,>*$!?+^rgamW]{5,64}$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0;
+  const isCandidate = line => {
+    const clean = line.replace(/\r$/, "");
+    if (!rowRe.test(clean)) return false;
+    if (clean.trim().length > 0 && !/[#@.,>*$!?+^]/.test(clean) && /[a-z]{3,}/i.test(clean)) return false;
+    return true;
+  };
+  const commit = () => {
+    if (curLen >= 3 && curLen > bestLen) {
+      const joined = lines.slice(curStart, curStart + curLen).join("");
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (isCandidate(line)) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+    } else {
+      commit();
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  commit();
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(5, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
+  if (tokenSet.size < 2) return null;
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractSokobanGrid(lines) {
+  const rowRe = /^[ #@+$*.]{3,64}$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0;
+  const commit = () => {
+    if (curLen >= 3 && curLen > bestLen) {
+      const joined = lines.slice(curStart, curStart + curLen).join("");
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (rowRe.test(line) && line.trim().length >= 2) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+    } else {
+      commit();
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  commit();
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(3, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
+  if (tokenSet.size < 2) return null;
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+export function extractGameGrid(id, text, records) {
+  const unwrapped = unwrapScreenText(text);
+  const displayText = unwrapped.text;
+  const lines = displayText.replace(/\r/g, "").split("\n");
+  if (id === "sokoban") {
+    const hasRecGrid = records && typeof records === "object" &&
+      (Array.isArray(records.grid) || Array.isArray(records.cells) || Array.isArray(records.rows));
+    if (hasRecGrid) {
+      const fromRec = extractTextGrid(displayText, records);
+      if (fromRec) return fromRec;
+    }
+    return extractSokobanGrid(lines) ?? extractTextGrid(displayText, records);
+  }
+  if (id === "defender-scroll") return extractDefenderGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "sonar-hunt") return extractSonarHuntGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "lunar-lander") return extractLunarLanderGrid(displayText, lines, records);
+  if (id === "tempest-tunnel") return extractTempestGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "cart-runner") return extractCartRunnerGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "rogue-fov-dungeon") return extractRogueFovGrid(lines) ?? extractTextGrid(displayText, records);
+  return extractTextGrid(displayText, records);
+}
+
 export function extractTextGrid(text, records) {
-  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const displayText = unwrapScreenText(text).text;
+  const lines = displayText.replace(/\r/g, "").split("\n");
   if (records && typeof records === "object") {
     const rawGrid = Array.isArray(records.grid) ? records.grid
       : Array.isArray(records.cells) ? records.cells
@@ -128,7 +463,7 @@ export function extractTextGrid(text, records) {
         return {
           startLine: -1,
           endLine: -1,
-          rows: rawGrid.map(r => r.map(v => String(v))),
+          rows: rawGrid.map(r => r.map(v => safeStr(v))),
           cursor: Array.isArray(records.cursor) ? records.cursor : null,
         };
       }
@@ -456,7 +791,7 @@ export function computeExteriorVoid(rows) {
   if (!h || !maxW) return voidSet;
   const rowLen = r => (r >= 0 && r < h && Array.isArray(rows[r]) ? rows[r].length : 0);
   const isOpen = (r, c) => {
-    const ch = String(rows[r]?.[c] ?? "").trim();
+    const ch = safeStr(rows[r]?.[c]).trim();
     return !ch;
   };
   const queue = [];
@@ -494,7 +829,7 @@ export function computeExteriorVoid(rows) {
 }
 
 export function tilePalette(token, id) {
-  const raw = String(token ?? "").trim();
+  const raw = safeStr(token).trim();
   const fixed = /^\(.\)$/.test(raw);
   const selected = /^\[.\]$/.test(raw);
   const t = (fixed || selected) ? raw[1] : raw;
@@ -561,13 +896,19 @@ function drawExtractedGrid(ctx, id, grid, zones, layout = null) {
   ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, headerY, Math.max(36, boardW - 44));
 
   const voidSet = id === "sokoban" ? computeExteriorVoid(grid.rows) : null;
+  const gameType = resolveCliGameType(id, grid.rows, grid.meta);
+  const isNumericPuzzleGame = id === "binairo" || id === "minesweeper" || id === "shikaku" ||
+    id === "window-tax" || id === "lantern-logic" || id === "2048";
 
   for (let r = 0; r < rowCount; r++) {
+    const rowStr = id === "cart-runner" ? grid.rows[r].join("") : "";
+    const isCartOverlayRow = id === "cart-runner" && /[A-Za-z]{2,}/.test(rowStr);
     for (let c = 0; c < colCount; c++) {
       const token = grid.rows[r][c];
       const trimmed = String(token ?? "").trim();
       const pal = tilePalette(token, id);
       const isFixed = /^\(.\)$/.test(trimmed);
+      const isBracketed = /^\[.\]$/.test(trimmed);
       const x = left + c * cell;
       const y = top + r * cell;
       if (id === "abyss-ledger") {
@@ -580,19 +921,51 @@ function drawExtractedGrid(ctx, id, grid, zones, layout = null) {
         continue;
       }
       const pad = id === "binairo" ? Math.max(1.5, Math.min(3, cell * 0.1)) : (cell >= 16 ? 1.5 : 0.75);
-      if (!pal.empty && pal.bg !== "transparent") {
-        ctx.fillStyle = pal.bg;
-        roundRect(ctx, x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, cell - pad * 2), Math.min(4, cell * 0.2));
-        ctx.fill();
-        if (pal.wall && cell >= 10) {
-          ctx.fillStyle = "rgba(158,181,217,0.18)";
-          ctx.fillRect(x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, Math.min(3, cell * 0.15)));
+      const preserveDigits = isNumericPuzzleGame || isFixed || isBracketed || /^\d{2,}$/.test(trimmed);
+      const spriteToken = trimmed || token;
+      const sprite = (!isCartOverlayRow && cell >= 6 && !(id === "cart-runner" && /^[A-Za-z0-9]$/.test(trimmed)))
+        ? resolveCliSprite(gameType, spriteToken, { id, preserveDigits })
+        : null;
+
+      if (sprite) {
+        if (id === "sokoban") {
+          ctx.fillStyle = "rgba(11,21,48,0.45)";
+          ctx.fillRect(x, y, cell, cell);
+        } else if (id === "sonar-hunt") {
+          ctx.fillStyle = "#0e2240";
+          ctx.fillRect(x, y, cell, cell);
         }
-      } else if (id === "sokoban") {
-        // Subtle flat interior floor so rooms remain readable without giant blank tile blocks.
-        ctx.fillStyle = "rgba(11,21,48,0.45)";
-        ctx.fillRect(x, y, cell, cell);
+        drawPixelSprite(
+          ctx,
+          sprite,
+          x + pad,
+          y + pad,
+          Math.max(1, cell - pad * 2),
+          Math.max(1, cell - pad * 2),
+        );
+      } else {
+        if (!pal.empty && pal.bg !== "transparent") {
+          ctx.fillStyle = pal.bg;
+          roundRect(ctx, x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, cell - pad * 2), Math.min(4, cell * 0.2));
+          ctx.fill();
+          if (pal.wall && cell >= 10) {
+            ctx.fillStyle = "rgba(158,181,217,0.18)";
+            ctx.fillRect(x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, Math.min(3, cell * 0.15)));
+          }
+        } else if (id === "sokoban") {
+          // Subtle flat interior floor so rooms remain readable without giant blank tile blocks.
+          ctx.fillStyle = "rgba(11,21,48,0.45)";
+          ctx.fillRect(x, y, cell, cell);
+        }
+        if (pal.glyph && (cell >= 9 || !pal.empty)) {
+          ctx.fillStyle = pal.fg;
+          ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pal.glyph, x + cell / 2, y + cell / 2 + 0.5);
+        }
       }
+
       if (isFixed) {
         ctx.strokeStyle = "rgba(255,244,204,0.35)";
         ctx.lineWidth = Math.max(1, Math.min(1.5, cell * 0.06));
@@ -603,17 +976,10 @@ function drawExtractedGrid(ctx, id, grid, zones, layout = null) {
         ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
         ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
       }
-      if (id === "sokoban" && pal.crate && cell >= 12) {
+      if (id === "sokoban" && pal.crate && !sprite && cell >= 12) {
         ctx.strokeStyle = "rgba(11,21,48,0.28)";
         ctx.lineWidth = 1;
         ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
-      }
-      if (pal.glyph && (cell >= 9 || !pal.empty)) {
-        ctx.fillStyle = pal.fg;
-        ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(pal.glyph, x + cell / 2, y + cell / 2 + 0.5);
       }
       if (grid.cursor && grid.cursor[0] === c && grid.cursor[1] === r) {
         ctx.strokeStyle = GOLD;
@@ -641,92 +1007,118 @@ const FAMILY_ACCENT = {
 };
 
 function accentFor(id, family) {
-  if (family && FAMILY_ACCENT[family]) return FAMILY_ACCENT[family];
+  if (typeof family === "string" && Object.hasOwn(FAMILY_ACCENT, family)) return FAMILY_ACCENT[family];
   const palette = [SKY, MINT, GOLD, CORAL, LILAC];
   let hash = 0;
-  for (const ch of String(id || "")) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  for (const ch of safeStr(id)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return palette[hash % palette.length];
 }
 
 export function drawCoverFallback(ctx, width, height, id, game, opening) {
+  if (!ctx || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   const accent = accentFor(id, game?.family);
   ctx.fillStyle = INK;
   ctx.fillRect(0, 0, width, height);
 
   // Subtle frame & top accent header bar
   const pad = Math.max(4, Math.round(Math.min(width, height) * 0.04));
-  ctx.fillStyle = SURFACE;
-  roundRect(ctx, pad, pad, width - pad * 2, height - pad * 2, Math.max(6, Math.round(width * 0.03)));
-  ctx.fill();
-  ctx.strokeStyle = BORDER;
-  ctx.lineWidth = Math.max(1, width * 0.006);
-  ctx.stroke();
+  const innerW = Math.max(0, width - pad * 2);
+  const innerH = Math.max(0, height - pad * 2);
+  if (innerW > 0 && innerH > 0) {
+    ctx.fillStyle = SURFACE;
+    roundRect(ctx, pad, pad, innerW, innerH, Math.min(Math.max(6, Math.round(width * 0.03)), innerW / 2, innerH / 2));
+    ctx.fill();
+    ctx.strokeStyle = BORDER;
+    ctx.lineWidth = Math.max(1, width * 0.006);
+    ctx.stroke();
+  }
 
-  const barH = Math.max(5, Math.round(height * 0.07));
-  ctx.fillStyle = accent;
-  roundRect(ctx, pad, pad, width - pad * 2, barH, Math.max(4, Math.round(width * 0.02)));
-  ctx.fill();
+  const barH = Math.min(innerH, Math.max(5, Math.round(height * 0.07)));
+  if (innerW > 0 && barH > 0) {
+    ctx.fillStyle = accent;
+    roundRect(ctx, pad, pad, innerW, barH, Math.min(Math.max(4, Math.round(width * 0.02)), innerW / 2, barH / 2));
+    ctx.fill();
+  }
 
   const cx = width / 2;
-  const title = String(game?.name || id || "MIDWAY").slice(0, 26);
-  const pill = String(game?.family || game?.mode || "ARCADE").toUpperCase();
+  const title = (safeStr(game?.name) || safeStr(id) || "MIDWAY").slice(0, 26);
+  const pillSource = typeof game?.family === "string" && game.family
+    ? game.family
+    : (typeof game?.mode === "string" && game.mode ? game.mode : "ARCADE");
+  const pill = pillSource.toUpperCase();
   const titleSize = Math.max(11, Math.min(24, Math.round(width * 0.085)));
   const pillSize = Math.max(8, Math.min(13, Math.round(width * 0.042)));
 
   // Title header
-  ctx.fillStyle = IVORY;
-  ctx.font = `700 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(title, cx, pad + barH + Math.round(height * 0.14), width - pad * 4);
+  const titleMaxW = Math.max(0, width - pad * 4);
+  if (titleMaxW > 0 && innerH > 0) {
+    ctx.fillStyle = IVORY;
+    ctx.font = `700 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(title, cx, pad + barH + Math.round(height * 0.14), titleMaxW);
+  }
 
   // Stylized board/HUD preview lines from opening text, or geometric emblem if absent
   const previewTop = pad + barH + Math.round(height * 0.25);
-  const previewH = height - previewTop - pad - Math.round(height * 0.19);
-  const previewW = width - pad * 4;
-  ctx.fillStyle = "#0e1a36";
-  roundRect(ctx, pad * 2, previewTop, previewW, Math.max(24, previewH), 6);
-  ctx.fill();
+  const rawPreviewH = height - previewTop - pad - Math.round(height * 0.19);
+  const previewW = Math.max(0, width - pad * 4);
+  const previewH = Math.max(0, Math.min(Math.max(0, height - previewTop - pad), Math.max(24, rawPreviewH)));
+  if (previewW > 0 && previewH > 0) {
+    ctx.fillStyle = "#0e1a36";
+    roundRect(ctx, pad * 2, previewTop, previewW, previewH, Math.min(6, previewW / 2, previewH / 2));
+    ctx.fill();
 
-  const rawLines = typeof opening === "string"
-    ? opening.replace(/\r/g, "").split("\n").map(l => l.trimEnd()).filter(l => l.trim().length > 0).slice(0, 6)
-    : [];
-  if (rawLines.length > 0) {
-    const lineSize = Math.max(7, Math.min(12, Math.floor((previewH - 8) / Math.max(3, rawLines.length))));
-    ctx.fillStyle = MUTED;
-    ctx.font = `600 ${lineSize}px ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const step = Math.max(lineSize + 1, (previewH - 8) / rawLines.length);
-    rawLines.forEach((line, idx) => {
-      ctx.fillText(line.slice(0, 32), cx, previewTop + 4 + step * (idx + 0.5), previewW - 10);
-    });
-  } else {
-    // Crisp geometric mini-grid emblem
-    const cols = 5, rows = 3;
-    const tile = Math.max(6, Math.min(Math.floor((previewW - 24) / cols), Math.floor((previewH - 16) / rows)));
-    const gw = cols * tile, gh = rows * tile;
-    const gx = Math.round(cx - gw / 2), gy = Math.round(previewTop + (previewH - gh) / 2);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? "#1f3460" : accent + "55";
-        roundRect(ctx, gx + c * tile + 1, gy + r * tile + 1, tile - 2, tile - 2, 2);
-        ctx.fill();
+    const rawLines = typeof opening === "string"
+      ? opening.replace(/\r/g, "").split("\n").map(l => l.trimEnd()).filter(l => l.trim().length > 0).slice(0, 6)
+      : [];
+    if (rawLines.length > 0) {
+      const lineSize = Math.max(7, Math.min(12, Math.floor((previewH - 8) / Math.max(3, rawLines.length))));
+      ctx.fillStyle = MUTED;
+      ctx.font = `600 ${lineSize}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const step = Math.max(lineSize + 1, (previewH - 8) / rawLines.length);
+      const lineMaxW = Math.max(1, previewW - 10);
+      rawLines.forEach((line, idx) => {
+        ctx.fillText(line.slice(0, 32), cx, previewTop + 4 + step * (idx + 0.5), lineMaxW);
+      });
+    } else {
+      // Crisp geometric mini-grid emblem
+      const cols = 5, rows = 3;
+      const maxTile = Math.floor(Math.min(previewW / cols, previewH / rows));
+      const tile = Math.min(maxTile, Math.max(6, Math.min(Math.floor((previewW - 24) / cols), Math.floor((previewH - 16) / rows))));
+      if (tile >= 3) {
+        const gw = cols * tile, gh = rows * tile;
+        const gx = Math.round(cx - gw / 2), gy = Math.round(previewTop + (previewH - gh) / 2);
+        const tileInner = tile - 2;
+        const tileR = Math.min(2, tileInner / 2);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? "#1f3460" : accent + "55";
+            roundRect(ctx, gx + c * tile + 1, gy + r * tile + 1, tileInner, tileInner, tileR);
+            ctx.fill();
+          }
+        }
       }
     }
   }
 
   // Family/mode pill
-  const pillY = height - pad - Math.round(height * 0.095);
-  ctx.fillStyle = accent + "28";
-  const pillW = Math.min(width - pad * 6, Math.max(60, pill.length * pillSize * 0.72 + 16));
-  roundRect(ctx, cx - pillW / 2, pillY - pillSize * 0.75, pillW, pillSize * 1.5, pillSize);
-  ctx.fill();
-  ctx.fillStyle = accent;
-  ctx.font = `700 ${pillSize}px ui-monospace, monospace`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(pill, cx, pillY, pillW - 8);
+  const maxPillW = Math.max(0, width - pad * 6);
+  const pillW = Math.min(maxPillW, Math.max(60, pill.length * pillSize * 0.72 + 16));
+  const pillH = Math.min(innerH, pillSize * 1.5);
+  if (pillW > 0 && pillH > 0) {
+    const pillY = height - pad - Math.round(height * 0.095);
+    ctx.fillStyle = accent + "28";
+    roundRect(ctx, cx - pillW / 2, pillY - pillH / 2, pillW, pillH, Math.min(pillSize, pillW / 2, pillH / 2));
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.font = `700 ${pillSize}px ui-monospace, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (pillW > 8) ctx.fillText(pill, cx, pillY, pillW - 8);
+  }
 }
 
 export function createGridCanvas(id, send) {
@@ -771,10 +1163,15 @@ export function createGridCanvas(id, send) {
       if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
+        if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top) ||
+            !Number.isFinite(rect.width) || !Number.isFinite(rect.height) ||
+            rect.width <= 0 || rect.height <= 0 ||
+            !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
         const scale = Math.min(rect.width / frameW, rect.height / frameH);
+        if (!Number.isFinite(scale) || scale <= 0) return;
         const x = (event.clientX - rect.left - rect.width / 2) / scale + frameW / 2;
         const y = (event.clientY - rect.top - rect.height / 2) / scale + frameH / 2;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
         for (let i = zones.length - 1; i >= 0; i--) {
           const [zx, zy, zw, zh, cmd] = zones[i];
           if (x < zx || y < zy || x >= zx + zw || y >= zy + zh) continue;
@@ -815,9 +1212,11 @@ export function createGridCanvas(id, send) {
       if(!enabled)return true;
       if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
     }
+    const unwrapped = unwrapScreenText(text);
+    const displayText = unwrapped.text;
     const isSlipstream = id === "slipstream-sleds";
-    const arcade=arcadeGrid(id,text);
-    const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
+    const arcade=arcadeGrid(id,displayText);
+    const grid = isSlipstream ? null : arcade ?? extractGameGrid(id, displayText, records);
     if (!isSlipstream && !grid) return false;
     if (!enabled) return true;
 
@@ -841,9 +1240,12 @@ export function createGridCanvas(id, send) {
       else delete canvas.dataset.overflow;
     }
 
-    const density = pre.isConnected
-      ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
-      : Number(pre.dataset?.scale || 1);
+    const rawDensity = pre.isConnected
+      ? (typeof window !== "undefined" ? window.devicePixelRatio : 1)
+      : Number(pre.dataset?.scale);
+    const density = Number.isFinite(rawDensity) && rawDensity > 0
+      ? Math.max(1, Math.min(3, rawDensity))
+      : 1;
     const targetW = Math.round(frameW * density);
     const targetH = Math.round(frameH * density);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -860,7 +1262,7 @@ export function createGridCanvas(id, send) {
       if (arcade) {
         drawArcade(ctx,id,arcade,zones,records);
       } else if (isSlipstream) {
-        drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
+        drawSlipstreamSleds(ctx, parseSlipstreamState(displayText, records), zones);
       } else {
         drawExtractedGrid(ctx, id, grid, zones, layout);
       }
@@ -870,7 +1272,7 @@ export function createGridCanvas(id, send) {
       ctx.restore();
     }
 
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
+    const lines = displayText.replace(/\r/g, "").split("\n");
     if(arcade){
       if(id!=="tunnel-digger" && lines.at(-1)?.startsWith("WASD"))lines.pop();
       if(id==="river-crossing")lines.push("Ride logs and turtles to the gold bays. Avoid cars and water.");
@@ -934,7 +1336,8 @@ export function createGridCanvas(id, send) {
     if(id==="abyss-ledger" && records?.class && records.biome && send){
       const hud=abyssHud(records,send,headingText);
       const skill=document.querySelector('#keys [data-key="f"]');
-      if(skill)skill.textContent=abyssSkills[records.class.toLowerCase()]||"Skill";
+      const clsKey = typeof records.class === "string" ? records.class.toLowerCase() : "";
+      if(skill)skill.textContent=Object.hasOwn(abyssSkills,clsKey)?abyssSkills[clsKey]:"Skill";
       if(footer)footer.setAttribute("role","status");
       if(records.phase!=="in_progress"){
         const restart=abyssNode("button","",records.phase==="won"?"Victory · New run":"Run ended · Try again");
@@ -984,6 +1387,7 @@ const abyssIcons={
 const abyssInk={m:MINT,w:"#ffffff",k:"#08132b",g:"#d28b38",y:GOLD,b:"#7399ce",r:CORAL,l:LILAC};
 
 export function drawAbyssTile(ctx,token,x,y,size) {
+  if (!ctx || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size) || size <= 0) return;
   const block=(color,u,v,w,h)=>{
     ctx.fillStyle=color;
     ctx.fillRect(x+u*size/8,y+v*size/8,w*size/8,h*size/8);
@@ -996,9 +1400,14 @@ export function drawAbyssTile(ctx,token,x,y,size) {
     return;
   }
   block(token==="@"?"#18525a":"#172641",.2,.2,7.6,7.6);
-  abyssIcons[token]?.forEach((row,v)=>{
-    for(let u=0;u<row.length;u++) if(row[u]!==".") block(abyssInk[row[u]],u,v,1.04,1.04);
-  });
+  if (typeof token === "string" && Object.hasOwn(abyssIcons, token)) {
+    abyssIcons[token].forEach((row,v)=>{
+      for(let u=0;u<row.length;u++) {
+        const ch = row[u];
+        if(ch!=="." && Object.hasOwn(abyssInk, ch)) block(abyssInk[ch],u,v,1.04,1.04);
+      }
+    });
+  }
 }
 
 // Expose only the merchant's current stock and current inventory indices.
@@ -1153,7 +1562,8 @@ function drawPuzzle(pre,id,r,send,state,snapshot) {
     tools.append(button);
     return button;
   }
-  const mode={"sudoku":"Notes","hitori":"Keep","akari-lightup":"Mark","nonogram-picross":"Mark"}[id];
+  const puzzleModes={"sudoku":"Notes","hitori":"Keep","akari-lightup":"Mark","nonogram-picross":"Mark"};
+  const mode=typeof id==="string"&&Object.hasOwn(puzzleModes,id)?puzzleModes[id]:undefined;
   if(mode){
     const toggle=action(mode,"");
     toggle.setAttribute("aria-pressed",String(!!state.alternate));
@@ -1180,7 +1590,8 @@ function drawPuzzle(pre,id,r,send,state,snapshot) {
     }
     const i=Number(e.target.dataset.puzzleIndex);
     if (!Number.isInteger(i))return;
-    const next={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-n,ArrowDown:i+n}[e.key];
+    const nav={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-n,ArrowDown:i+n};
+    const next=typeof e.key==="string"&&Object.hasOwn(nav,e.key)?nav[e.key]:undefined;
     if (next!==undefined){
       e.preventDefault();
       grid.querySelector('[data-puzzle-index="'+next+'"]')?.focus();
@@ -1358,7 +1769,7 @@ function drawDeck(pre,id,r,send,state){
       for(const c of text){
         const peg=make("span","deck-peg",c==="."?"·":c);
         peg.dataset.peg=c;
-        peg.setAttribute("aria-label",pegNames[c]||"Empty");
+        peg.setAttribute("aria-label",typeof c==="string"&&Object.hasOwn(pegNames,c)?pegNames[c]:"Empty");
         line.append(peg);
       }
       if(label)line.setAttribute("aria-label",label);
@@ -1623,7 +2034,7 @@ function drawDeck(pre,id,r,send,state){
       if(!e.isPrimary || e.button!==0)return;
       const start=cellAt(e);
       if(!nodes[start])return;
-      grid.setPointerCapture(e.pointerId);
+      try{grid.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,at:start,id:e.pointerId,path:paths?startPath(start):null};
     };
     grid.onpointermove=e=>{
@@ -1677,7 +2088,8 @@ function drawDeck(pre,id,r,send,state){
       return;
     }
     if(hex&&e.key.toLowerCase()==="f"){e.preventDefault();choose(i,true);return}
-    const delta={ArrowRight:[0,1],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowUp:[-1,0]}[e.key];
+    const deltas={ArrowRight:[0,1],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowUp:[-1,0]};
+    const delta=typeof e.key==="string"&&Object.hasOwn(deltas,e.key)?deltas[e.key]:undefined;
     if(!delta)return;
     e.preventDefault();
     const [y,x]=coords[i],row=y+delta[0],col=Math.min(rows[row-1]?.length??0,x+delta[1]);
@@ -1700,7 +2112,7 @@ function abyssGestures(canvas,send){
     if(e.button!==0||!e.isPrimary)return;
     swiped=false;
     origin={x:e.clientX,y:e.clientY,id:e.pointerId};
-    canvas.setPointerCapture(e.pointerId);
+    try{canvas.setPointerCapture?.(e.pointerId);}catch{}
   });
   canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
   canvas.addEventListener("pointerup",e=>{
@@ -1961,8 +2373,8 @@ const islandName=i=>String.fromCharCode(65+Math.floor(i/7))+(1+i%7);
 const faceNames={p:"Circles",s:"Bamboo",m:"Characters",W:"Wind",D:"Dragon",F:"Flower",S:"Season"};
 const suitIcons={p:"●",s:"Ⅱ",m:"✳",W:"✧",D:"◆",F:"✿",S:"❄"};
 const faceLabels={We:"East",Ws:"South",Ww:"West",Wn:"North",Dr:"Red",Dg:"Green",Dw:"White"};
-const displayTile=face=>face==="??"?"":suitIcons[face[0]]+face[1].toUpperCase();
-const tileName=face=>face==="??"?"Covered tile":faceNames[face[0]]+" "+(faceLabels[face]||face[1]);
+const displayTile=face=>face==="??"||typeof face!=="string"||face.length<2?"":(Object.hasOwn(suitIcons,face[0])?suitIcons[face[0]]:"")+face[1].toUpperCase();
+const tileName=face=>face==="??"||typeof face!=="string"||face.length<2?"Covered tile":(Object.hasOwn(faceNames,face[0])?faceNames[face[0]]:"")+" "+(Object.hasOwn(faceLabels,face)?faceLabels[face]:face[1]);
 
 function drawTabletop(root,id,r,send,state){
   const pegs=id==="peg-solitaire",hashi=id==="hashi-bridges",lasers=id==="mirror-lasers",
@@ -2270,7 +2682,7 @@ function drawTabletop(root,id,r,send,state){
       pattern.append(stripe);image.append(pattern);
       for(let k=0;k<c.count;k++){
         const path=svg("path");
-        path.setAttribute("d",shapes[c.shape]);
+        path.setAttribute("d",typeof c.shape==="string"&&Object.hasOwn(shapes,c.shape)?shapes[c.shape]:"");
         path.setAttribute("transform","translate(2 "+(33+(k-(c.count-1)/2)*31)+")");
         path.setAttribute("stroke","currentColor");path.setAttribute("stroke-width",2.8);
         path.setAttribute("fill",c.fill==="striped"?"url(#"+pattern.id+")":c.fill==="solid"?"currentColor":"none");
@@ -2297,7 +2709,7 @@ function drawTabletop(root,id,r,send,state){
       if(e.button!==0||!e.isPrimary||r.won||r.over)return;
       const start=at(e);
       if(!nodes.has(start))return;
-      board.setPointerCapture(e.pointerId);
+      try{board.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,pointer:e.pointerId,moved:false};
     };
     board.onpointermove=e=>{
@@ -2337,7 +2749,8 @@ function drawTabletop(root,id,r,send,state){
     if(e.key==="Enter"||e.key===" "){
       e.preventDefault();current.focus({preventScroll:true});current.click();return;
     }
-    const vector={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    const vectors={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+    const vector=typeof e.key==="string"&&Object.hasOwn(vectors,e.key)?vectors[e.key]:undefined;
     if(!vector)return;
     e.preventDefault();
     const [vx,vy]=vector,origin=current.getBoundingClientRect();

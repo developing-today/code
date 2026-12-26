@@ -1,0 +1,83 @@
+# Uxn / Varvara cartridge machine declaration (Epic #31813, issue #31697;
+# classified as a cartridge machine under #32083).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room runtime implementing the public Uxn CPU (32 opcodes with
+# short/return/keep modes) and a bounded, default-deny subset of Varvara
+# devices: System (no expansion port), Screen, muted Audio0..3 metadata,
+# Controller, and Mouse. Console, File0/1, Datetime, and reserved device
+# pages (including networking) are default-denied. Not an ID/Roc app
+# execution platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "uxn"
+display_name = "Uxn / Varvara virtual computer"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Uxn / Varvara"
+tier = "clean-room-subset"
+guest_format = "Uxn bytecode ROM (.rom)"
+scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "stack-vm"
+word_bits = 8
+short_bits = 16
+ram_bytes = 65536
+working_stack_bytes = 256
+return_stack_bytes = 256
+instruction_step = true
+
+[components.display]
+kind = "framebuffer"
+width = 256
+height = 160
+layers = 2
+bits_per_pixel = 2
+palette_colors = 4
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "rom"
+load_address = 256
+max_bytes = 65280
+
+[components.input]
+kind = "controller"
+buttons = 8
+button_names = ["a", "b", "select", "start", "up", "down", "left", "right"]
+has_key_byte = true
+
+[components.audio]
+kind = "tone"
+channels = 4
+mode = "muted-metadata-ring"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.controller",
+  "program.rom",
+  "step.instruction",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+  "audio.tone",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard", "audio.tone"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "bounded-instruction-budget-per-frame"

@@ -65,7 +65,7 @@ app.update(1, "decode " + head + ".eyJzdWIi!iIxIn0.sig");
 assert.equal(app.records().ok, false);
 assert.equal(app.records().message, "The payload (part 2) is not base64url: it cannot contain '!' at position 9 (character " + (head.length + 10) + " of the token).");
 assert.deepEqual(app.records().lines, before);
-// Arcade challenge: lab oracle locked, hint debt, recorded quit.
+// Arcade challenge: lab oracle locked (ERROR), hint debt, recorded quit.
 app.update(1, "reset");
 app.update(1, "challenge");
 let game = app.records().challenge;
@@ -73,9 +73,11 @@ assert.equal(game.on, true);
 assert.equal(game.round, 1);
 assert.equal(game.goal, 400);
 assert.equal(game.buttons, "[hint] [quit] [help] [reset]");
+assert.equal(game.grade, "F");
+assert.equal(game.relief, false);
 app.update(1, "DECODE " + b64('{"alg":"none"}') + ".e30.");
 assert.equal(app.records().ok, false);
-assert.ok(app.records().message.startsWith("NOTICE: Lab is locked"));
+assert.ok(app.records().message.startsWith("ERROR: Lab is locked"));
 app.update(1, "hint");
 assert.equal(app.records().challenge.debt, 25);
 app.update(1, "quit");

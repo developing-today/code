@@ -551,7 +551,7 @@
   {
     "id": "basalt-borough",
     "title": "Basalt Borough",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Lead an expedition through twelve districts and endless seeded caverns. Mine basalt, build stairs and light beacons on a route to the deep chamber.",
     "service": false,
     "permissions": [],
@@ -7545,8 +7545,8 @@
   {
     "id": "mirror-market",
     "title": "Mirror Market",
-    "version": "0.1.0",
-    "description": "Trade reflections at a street market: mirror a span of stalls to swap its ends and turn its signs, until your row mirrors the north row. A fixed tutorial two trades from solved, and seeded Normal and Hard streets mixed by random trades, so each has a legal solution.",
+    "version": "0.2.0",
+    "description": "Trade reflections at a street market: mirror a span of stalls to swap its ends and turn its signs, until your row mirrors the north row, within a trade limit of twice par plus two. A fixed tutorial two trades from solved, and seeded Normal and Hard streets mixed by random trades, so each has a legal solution; hints, resets, and undone trades all count against the score.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -10384,8 +10384,8 @@
   {
     "id": "sheets",
     "title": "Sheets",
-    "version": "0.1.0",
-    "description": "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement.",
+    "version": "0.2.0",
+    "description": "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, sandbox enforcement, and a 7-round formula-puzzle challenge.",
     "service": false,
     "permissions": ["exec.python"],
     "platforms": [
@@ -10498,7 +10498,7 @@
   {
     "id": "shoe-size-convert",
     "title": "Shoe & Clothing Size Converter",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Apparel size conversion tables (US/UK/EU/JP) for shoes and clothing.",
     "service": false,
     "permissions": [],
@@ -11330,7 +11330,7 @@
   {
     "id": "stix-slice",
     "title": "Stix Slice",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays.",
     "service": false,
     "permissions": [],
@@ -12695,7 +12695,7 @@
     "id": "vector-tank",
     "title": "Vector Tank",
     "version": "0.1.0",
-    "description": "A first-person wireframe tank duel: one tank against three in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, and the host clock ticks while you wait.",
+    "description": "A first-person wireframe tank duel: one tank against three enemies at first, more and tougher in later rounds, in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, the host clock ticks while you wait, each round expires after 600 ticks, and kills, hits left, speed and accuracy earn an S-F grade.",
     "service": false,
     "permissions": ["time.tick"],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],

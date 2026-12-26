@@ -31,8 +31,8 @@ pkgs/id/apps/<game>/
 ```
 
 `build-apps.sh` automatically discovers every packaged app under
-`pkgs/id/apps/*/web/build.sh` (currently **373** apps with `web/main.roc` out of
-375 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
+`pkgs/id/apps/*/web/build.sh` (currently **377** apps with `web/main.roc` out of
+379 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
 timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds).
 Representative starter apps wired to both platforms include:
 

@@ -6,6 +6,12 @@
 //! attenuation and widening refusal, receipt-time admission invariants (validity
 //! window, revocation, deduplication, conflict, nonce monotonicity), and
 //! out-of-order `JournalBuffer` reassembly and bounds.
+//!
+//! ABI boundary note: pure Rust property-based test suite for
+//! `id_sync::canonical_envelope`. Exports no FFI symbols or Roc host shims;
+//! host ABI contracts live in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use std::collections::BTreeSet;
 

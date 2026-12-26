@@ -14,9 +14,11 @@ import lib.RocText
 ##   unnamed controls (`UNNAMED_INTERACTIVE_CONTROL`), banned presentation attrs `class=`/`style=`
 ##   (`BANNED_PRESENTATION_ATTR`), dangerous URL schemes (`DANGEROUS_URL_SCHEME`), and
 ##   contrast clamping (`< 4.5` -> `4.5`).
-## - Arcade challenge ("Link Quest", `challenge`/`play`): 6 deterministic
-##   sanitizer/sample-page questions, 3 lives, streak scoring, paid hints;
-##   idle behaviour is unchanged (see `ch_` helpers below).
+## - Arcade challenge ("Link Quest", `challenge`/`play`/`quest`): 6 sanitizer/
+##   sample-page questions (seed rotates the order; seed 0 = original order),
+##   3 lives, streak scoring, paid hints (debt at score 0, carried across
+##   off/restart/reset), verbatim state-aware `Buttons:` row; browsing and the
+##   sanitize/validate oracle are locked while a quest round is live.
 
 HtmlLink : {
     index : U64,
@@ -127,7 +129,7 @@ sample_html_for_path = |path| {
 }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     raw = sample_html_for_path("/sample")
     doc = sanitize_html(raw)
     {
@@ -139,7 +141,7 @@ init = |_seed| {
         validation: empty_validation,
         has_validation: Bool.False,
         steps: 0,
-        game: "",
+        game: ch_idle_encode(1, 0, seed),
         last_msg: "READY /sample links=${U64.to_str(List.len(doc.links))}",
     }
 }
@@ -148,33 +150,151 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 help_text : Str
-help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | challenge | help | usage | quit"
+help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | challenge | challenge seed <n> | answer <n> | hint | next | help | usage | quit"
+
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
+    cmd = canonical_cmd(split.cmd)
+    rest = split.rest
     if split.cmd == "" {
         model
-    } else if split.cmd == "challenge" or split.cmd == "play" {
-        ch_handle_start(model, split.rest)
-    } else if model.game != "" and (split.cmd == "hint" or split.cmd == "next" or split.cmd == "answer" or split.cmd == "help" or ch_is_digits(split.cmd)) {
-        ch_handle_active(model, split.cmd, split.rest)
+    } else if cmd == "" {
+        notice(model, "empty command; type help for commands")
+    } else if cmd == "challenge" {
+        ch_handle_start(model, rest)
+    } else if ch_playing(model.game) and is_tool_cmd(cmd) {
+        notice(model, "'${cmd}' is locked during Link Quest (it would reveal answers); answer the question, hint, or challenge off to browse")
+    } else if ch_active(model.game) and (cmd == "hint" or cmd == "next" or cmd == "answer" or cmd == "help" or ch_is_digits(cmd)) {
+        ch_handle_active(model, cmd, rest)
+    } else if cmd == "hint" or cmd == "next" or cmd == "answer" or ch_is_digits(cmd) {
+        notice(model, "no Link Quest is active; type challenge to play")
     } else {
-        match split.cmd {
-            "open" => cmd_open(model, split.rest)
-            "follow" => cmd_follow(model, split.rest)
-            "back" => cmd_back(model)
-            "links" => cmd_links(model)
-            "embed" => cmd_embed(model)
-            "sanitize" => cmd_sanitize(model, split.rest)
-            "validate" => cmd_validate(model, split.rest)
-            "reset" => init(0)
-            "clear" => init(0)
-            "help" => with_msg(model, help_text)
-            "usage" => with_msg(model, help_text)
-            "quit" => with_msg(model, "BYE")
-            _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
+        match cmd {
+            "open" =>
+                if rest == "" {
+                    notice(model, "open needs a path: open <path>")
+                } else if has_space_or_tab(rest) {
+                    notice(model, "open takes one path only: open <path> (extra words ignored, nothing opened)")
+                } else {
+                    cmd_open(model, rest)
+                }
+            "follow" =>
+                if rest == "" {
+                    notice(model, "follow needs a link number: follow <1..9>")
+                } else if has_space_or_tab(trim_str(rest)) {
+                    notice(model, "follow takes one link number only: follow <1..9> (extra words ignored, nothing followed)")
+                } else {
+                    cmd_follow(model, strip_brackets(trim_str(rest)))
+                }
+            "back" => no_extra(model, cmd, rest, cmd_back(model))
+            "links" => no_extra(model, cmd, rest, cmd_links(model))
+            "embed" => no_extra(model, cmd, rest, cmd_embed(model))
+            "sanitize" =>
+                if rest == "" {
+                    notice(model, "sanitize needs HTML input: sanitize <html>")
+                } else {
+                    cmd_sanitize(model, rest)
+                }
+            "validate" =>
+                if rest == "" {
+                    notice(model, "validate needs markup input: validate <markup>")
+                } else {
+                    cmd_validate(model, rest)
+                }
+            "reset" => if rest == "" { cmd_reset(model) } else { notice(model, "'reset' takes no extra words") }
+            "clear" => if rest == "" { cmd_reset(model) } else { notice(model, "'clear' takes no extra words") }
+            "help" => no_extra(model, cmd, rest, with_msg(model, help_text))
+            "usage" => no_extra(model, cmd, rest, with_msg(model, help_text))
+            "quit" => no_extra(model, cmd, rest, with_msg(model, "BYE"))
+            _ => notice(model, "unknown command '${Line.format_line(cmd)}'; type help for commands")
         }
+    }
+}
+
+# Canonicalisation: case already folded by split_command_and_rest; strip
+# surrounding brackets ("[Hint]" -> "hint") and fold aliases to the canonical
+# command before anything acts on it.
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    c = strip_brackets(raw)
+    if c == "play" or c == "quest" {
+        "challenge"
+    } else if c == "guess" {
+        "answer"
+    } else if c == "usage" {
+        "help"
+    } else {
+        c
+    }
+}
+
+strip_brackets : Str -> Str
+strip_brackets = |s| {
+    bytes = Str.to_utf8(s)
+    len = List.len(bytes)
+    start = if len > 0 and RocText.byte_at(bytes, 0) == 91 { 1 } else { 0 }
+    end = if len > start and RocText.byte_at(bytes, len - 1) == 93 { len - 1 } else { len }
+    if start == 0 and end == len {
+        s
+    } else if end <= start {
+        ""
+    } else {
+        RocText.text_of(List.sublist(bytes, { start: start, len: end - start }))
+    }
+}
+
+has_space_or_tab : Str -> Bool
+has_space_or_tab = |s| {
+    bytes = Str.to_utf8(s)
+    find_space_or_tab(bytes, 0, List.len(bytes)) < List.len(bytes)
+}
+
+notice : Model, Str -> Model
+notice = |model, msg| with_msg(model, "NOTICE: ${msg}")
+
+no_extra : Model, Str, Str, Model -> Model
+no_extra = |model, cmd, rest, acted| {
+    if rest == "" {
+        acted
+    } else {
+        notice(model, "'${cmd}' takes no extra words (nothing done)")
+    }
+}
+
+is_tool_cmd : Str -> Bool
+is_tool_cmd = |cmd| {
+    cmd == "open" or cmd == "follow" or cmd == "back" or cmd == "links"
+    or cmd == "embed" or cmd == "sanitize" or cmd == "validate"
+}
+
+# Reset/clear preserve quest setup (level/seed) and any hint debt/hints, so
+# resetting cannot wipe a debt or reroll a seed. Idle with no setup is the
+# original init(0) exactly.
+cmd_reset : Model -> Model
+cmd_reset = |model| {
+    parsed = ch_parse(model.game)
+    idle = ch_idle_parse(model.game)
+    if parsed.ok {
+        st = ch_fresh_state(parsed.st.level, parsed.st.seed, parsed.st.debt)
+        ch_start_model(model, st, "RESET (Lv${U64.to_str(st.level)} setup, seed and hint debt preserved) | ${ch_start_msg(st)}")
+    } else if idle.ok {
+        base = init(0)
+        {
+            current_path: base.current_path,
+            raw_html: base.raw_html,
+            doc: base.doc,
+            history: base.history,
+            show_links_only: base.show_links_only,
+            validation: base.validation,
+            has_validation: base.has_validation,
+            steps: model.steps + 1,
+            game: model.game,
+            last_msg: "RESET (quest setup preserved: Lv${U64.to_str(idle.level)} seed=${U64.to_str(idle.seed)}; type challenge to play)",
+        }
+    } else {
+        init(0)
     }
 }
 
@@ -359,12 +479,17 @@ with_msg = |model, msg| {
 
 # --- Link Quest arcade challenge (additive; idle behaviour unchanged) ---
 #
-# State lives in Model.game: "" = idle, otherwise
-# "ch1:<level>:<round 0..6>:<lives>:<score>:<streak>:<correct>:<hints>:<hinted 0/1>:<phase p|w|l>".
-# Questions are a deterministic fixed table (ch_question/ch_answer/ch_hint_text)
-# whose answers are verified against sample_html_for_path/sanitize_html/
-# validate_markup above. Browsing (open/follow/...) stays available mid-quest
-# and preserves the game; reset/clear return to idle via init(0).
+# State lives in Model.game: "" = idle with no setup, otherwise either
+# "ch1:<level>:<round 0..6>:<lives>:<score>:<streak>:<correct>:<hints>:<hinted 0/1>:<phase p|w|l>"
+# (additive ":<debt>:<seed>" suffix only when either is nonzero, so legacy
+# snapshots stay byte-identical) or an idle setup marker
+# "chidle:<level>:<debt>:<seed>" preserving level/debt/seed
+# across challenge off and reset. Questions are a fixed table
+# (ch_question/ch_answer/ch_hint_text) whose answers are verified against
+# sample_html_for_path/sanitize_html/validate_markup above; the seed (and
+# levels above 2) rotate the question order, seed 0 at Lv1/Lv2 is the
+# original order. While a round is live the viewer/sanitizer/validator are
+# locked (they are the answer oracle) and the page is pinned to /sample.
 
 ChState : {
     level : U64,
@@ -376,16 +501,18 @@ ChState : {
     hints : U64,
     hinted : Bool,
     phase : Str,
+    debt : U64,
+    seed : U64,
 }
 
 ch_goal_text : Str
 ch_goal_text = "GOAL: Answer 6 sanitizer questions before your 3 lives run out; correct streaks earn bonus points, hints cost points."
 
 ch_idle_state : ChState
-ch_idle_state = { level: 1, round: 0, lives: 3, score: 0, streak: 0, correct: 0, hints: 0, hinted: Bool.False, phase: "p" }
+ch_idle_state = { level: 1, round: 0, lives: 3, score: 0, streak: 0, correct: 0, hints: 0, hinted: Bool.False, phase: "p", debt: 0, seed: 0 }
 
-ch_fresh_state : U64 -> ChState
-ch_fresh_state = |level| {
+ch_fresh_state : U64, U64, U64 -> ChState
+ch_fresh_state = |level, seed, debt| {
     level: ch_clamp(level, 1, 99),
     round: 0,
     lives: 3,
@@ -395,6 +522,8 @@ ch_fresh_state = |level| {
     hints: 0,
     hinted: Bool.False,
     phase: "p",
+    debt: debt,
+    seed: seed,
 }
 
 ch_clamp : U64, U64, U64 -> U64
@@ -403,9 +532,19 @@ ch_clamp = |n, lo, hi| if n < lo { lo } else if n > hi { hi } else { n }
 ch_encode : ChState -> Str
 ch_encode = |st| {
     hinted_s = if st.hinted { "1" } else { "0" }
-    "ch1:${U64.to_str(st.level)}:${U64.to_str(st.round)}:${U64.to_str(st.lives)}:${U64.to_str(st.score)}:${U64.to_str(st.streak)}:${U64.to_str(st.correct)}:${U64.to_str(st.hints)}:${hinted_s}:${st.phase}"
+    base = "ch1:${U64.to_str(st.level)}:${U64.to_str(st.round)}:${U64.to_str(st.lives)}:${U64.to_str(st.score)}:${U64.to_str(st.streak)}:${U64.to_str(st.correct)}:${U64.to_str(st.hints)}:${hinted_s}:${st.phase}"
+    if st.debt > 0 or st.seed > 0 {
+        "${base}:${U64.to_str(st.debt)}:${U64.to_str(st.seed)}"
+    } else {
+        base
+    }
 }
 
+# Parse + normalise to a reachable state: phase is derived from round/lives
+# (never trusted), correct must equal round (each correct answer advances
+# both), streak/hints are capped by what the round allows, score is capped
+# at the maximum earnable by this round, and score/debt cannot both be
+# positive (gains pay debt first). Forged snapshots clamp, never grant.
 ch_parse : Str -> { ok : Bool, st : ChState }
 ch_parse = |game| {
     if game == "" {
@@ -413,27 +552,105 @@ ch_parse = |game| {
     } else {
         parts = ch_split_colon(Str.to_utf8(game))
         phase_raw = List.get(parts, 9) ?? ""
-        if (List.get(parts, 0) ?? "") != "ch1" or List.len(parts) != 10 or (phase_raw != "p" and phase_raw != "w" and phase_raw != "l") {
+        if (List.get(parts, 0) ?? "") != "ch1" or (List.len(parts) != 10 and List.len(parts) != 12) or (phase_raw != "p" and phase_raw != "w" and phase_raw != "l") {
             { ok: Bool.False, st: ch_idle_state }
         } else {
+            level_c = ch_clamp(ch_field_num(parts, 1), 1, 99)
             lives_c = ch_clamp(ch_field_num(parts, 3), 0, 3)
             round_raw = ch_clamp(ch_field_num(parts, 2), 0, 6)
+            round_c = if lives_c == 0 and round_raw > 5 { 5 } else { round_raw }
+            phase_c = if lives_c == 0 {
+                "l"
+            } else if round_c >= 6 {
+                "w"
+            } else {
+                "p"
+            }
+            hinted_c = phase_c == "p" and (List.get(parts, 8) ?? "") == "1"
+            hints_cap = if phase_c == "p" { round_c + 1 } else { round_c }
+            hints_raw = ch_clamp(ch_field_num(parts, 7), 0, hints_cap)
+            hints_c = if hinted_c and hints_raw == 0 { 1 } else { hints_raw }
+            streak_cap = if phase_c == "l" { 0 } else { round_c }
+            streak_raw = ch_clamp(ch_field_num(parts, 5), 0, streak_cap)
+            streak_c = if phase_c == "w" and streak_raw == 0 { 1 } else { streak_raw }
+            debt_raw = if List.len(parts) == 12 { ch_clamp(ch_field_num(parts, 10), 0, 100000) } else { 0 }
+            seed_c = if List.len(parts) == 12 { ch_field_num(parts, 11) } else { 0 }
+            score_raw = ch_clamp(ch_field_num(parts, 4), 0, ch_max_score(level_c, round_c))
+            score_c = if score_raw > debt_raw { score_raw - debt_raw } else { 0 }
+            debt_c = if debt_raw > score_raw { debt_raw - score_raw } else { 0 }
             {
                 ok: Bool.True,
                 st: {
-                    level: ch_clamp(ch_field_num(parts, 1), 1, 99),
-                    round: if phase_raw == "p" and round_raw > 5 { 5 } else { round_raw },
+                    level: level_c,
+                    round: round_c,
                     lives: lives_c,
-                    score: ch_field_num(parts, 4),
-                    streak: ch_clamp(ch_field_num(parts, 5), 0, 6),
-                    correct: ch_clamp(ch_field_num(parts, 6), 0, 6),
-                    hints: ch_clamp(ch_field_num(parts, 7), 0, 99),
-                    hinted: (List.get(parts, 8) ?? "") == "1",
-                    phase: if lives_c == 0 { "l" } else { phase_raw },
+                    score: score_c,
+                    streak: streak_c,
+                    correct: round_c,
+                    hints: hints_c,
+                    hinted: hinted_c,
+                    phase: phase_c,
+                    debt: debt_c,
+                    seed: seed_c,
                 },
             }
         }
     }
+}
+
+# Maximum score earnable after `round` correct answers at `level`:
+# sum over i<round of base(level, i) + i*25 (best-case streak bonus).
+ch_max_score : U64, U64 -> U64
+ch_max_score = |level, round| ch_max_score_loop(level, 0, round, 0)
+
+ch_max_score_loop : U64, U64, U64, U64 -> U64
+ch_max_score_loop = |level, i, round, acc| {
+    if i >= round {
+        acc
+    } else {
+        ch_max_score_loop(level, i + 1, round, acc + ch_base_points(level, i) + i * 25)
+    }
+}
+
+# Idle setup marker: preserves level/debt/seed while no quest runs (hints
+# are per-run; the debt is what survives). All-default setup encodes as ""
+# so idle snapshots stay legacy-identical.
+ch_idle_encode : U64, U64, U64 -> Str
+ch_idle_encode = |level, debt, seed| {
+    if level <= 1 and debt == 0 and seed == 0 {
+        ""
+    } else {
+        "chidle:${U64.to_str(ch_clamp(level, 1, 99))}:${U64.to_str(debt)}:${U64.to_str(seed)}"
+    }
+}
+
+ch_idle_parse : Str -> { ok : Bool, level : U64, debt : U64, seed : U64 }
+ch_idle_parse = |game| {
+    parts = ch_split_colon(Str.to_utf8(game))
+    if game == "" or (List.get(parts, 0) ?? "") != "chidle" or List.len(parts) != 4 {
+        { ok: Bool.False, level: 1, debt: 0, seed: 0 }
+    } else {
+        {
+            ok: Bool.True,
+            level: ch_clamp(ch_field_num(parts, 1), 1, 99),
+            debt: ch_clamp(ch_field_num(parts, 2), 0, 100000),
+            seed: ch_field_num(parts, 3),
+        }
+    }
+}
+
+ch_playing : Str -> Bool
+ch_playing = |game| {
+    parsed = ch_parse(game)
+    parsed.ok and parsed.st.phase == "p"
+}
+
+# Effective question-table index: seed rotates the order (seed 0 = original),
+# levels above 2 rotate further so harder runs are not identical replays.
+ch_qidx : ChState -> U64
+ch_qidx = |st| {
+    level_rot = if st.level > 2 { (st.level - 2) % 6 } else { 0 }
+    (st.round + st.seed % 6 + level_rot) % 6
 }
 
 ch_split_colon : List(U8) -> List(Str)
@@ -456,10 +673,42 @@ ch_field_num = |parts, idx| RocText.digits_u64_or(List.get(parts, idx) ?? "", 19
 ch_active : Str -> Bool
 ch_active = |game| game != "" and ch_parse(game).ok
 
-ch_restored_game : RocJson -> Str
+# Restored game string, normalised through ch_parse/ch_idle_parse so forged
+# values clamp to reachable states. `malformed` distinguishes a present but
+# unreadable game field from an absent/legacy one.
+ch_restored_game : RocJson -> { game : Str, malformed : Bool }
 ch_restored_game = |obj| {
     raw_game = RocJson.get_string_or(obj, "game", "")
-    if ch_parse(raw_game).ok { raw_game } else { "" }
+    parsed = ch_parse(raw_game)
+    idle = ch_idle_parse(raw_game)
+    if raw_game == "" {
+        { game: "", malformed: Bool.False }
+    } else if parsed.ok {
+        { game: ch_encode(parsed.st), malformed: Bool.False }
+    } else if idle.ok {
+        { game: ch_idle_encode(idle.level, idle.debt, idle.seed), malformed: Bool.False }
+    } else {
+        { game: "", malformed: Bool.True }
+    }
+}
+
+# Starting a quest pins the page to /sample and clears any validation panel,
+# so counts from a previously-open /xss page cannot answer questions.
+ch_start_model : Model, ChState, Str -> Model
+ch_start_model = |model, st, msg| {
+    raw = sample_html_for_path("/sample")
+    {
+        current_path: "/sample",
+        raw_html: raw,
+        doc: sanitize_html(raw),
+        history: model.history,
+        show_links_only: Bool.False,
+        validation: empty_validation,
+        has_validation: Bool.False,
+        steps: model.steps + 1,
+        game: ch_encode(st),
+        last_msg: msg,
+    }
 }
 
 ch_with : Model, Str, Str -> Model
@@ -540,7 +789,7 @@ ch_hint_text : U64, U64 -> Str
 ch_hint_text = |level, round| {
     if level <= 1 {
         if round == 0 {
-            "open /sample and count the [N] links: Docs, Graph, QR, Gopher, Gemini."
+            "Count the [N] links on the pinned /sample page: Docs, Graph, QR, Gopher, Gemini."
         } else if round == 1 {
             "On /sample the order is Docs [1], Graph [2], then QR."
         } else if round == 2 {
@@ -602,7 +851,8 @@ ch_hud = |game| {
         st = parsed.st
         danger = if st.phase == "p" and st.lives == 1 { " DANGER: last life!" } else { "" }
         grade_s = if st.phase == "p" { "" } else { " Grade:${ch_grade(st)}" }
-        "LINK QUEST Lv${U64.to_str(st.level)} Round ${U64.to_str(ch_round_disp(st))}/6 Lives:${U64.to_str(st.lives)} Score:${U64.to_str(st.score)} Streak:${U64.to_str(st.streak)} Correct:${U64.to_str(st.correct)}/6${grade_s}${danger}"
+        debt_s = if st.debt > 0 { " Debt:${U64.to_str(st.debt)}" } else { "" }
+        "LINK QUEST Lv${U64.to_str(st.level)} Round ${U64.to_str(ch_round_disp(st))}/6 Lives:${U64.to_str(st.lives)} Score:${U64.to_str(st.score)} Streak:${U64.to_str(st.streak)} Correct:${U64.to_str(st.correct)}/6 Hints:${U64.to_str(st.hints)}${debt_s}${grade_s}${danger}"
     }
 }
 
@@ -612,61 +862,176 @@ ch_question_line = |game| {
     if !parsed.ok {
         ""
     } else if parsed.st.phase == "w" {
-        "QUEST COMPLETE! Type next for a harder run or challenge off to exit."
+        "QUEST COMPLETE! Type next for a harder run, challenge restart for Lv1, or challenge off to exit."
     } else if parsed.st.phase == "l" {
-        "QUEST FAILED. Type next for a harder run, challenge restart to retry Lv1, or challenge off to exit."
+        "QUEST FAILED. Type next to retry this level, challenge restart for Lv1, or challenge off to exit."
     } else {
-        "Q${U64.to_str(ch_round_disp(parsed.st))}/6: ${ch_question(parsed.st.level, parsed.st.round)} (answer <n>)"
+        "Q${U64.to_str(ch_round_disp(parsed.st))}/6: ${ch_question(parsed.st.level, ch_qidx(parsed.st))} (answer <n>)"
     }
+}
+
+# Verbatim state-aware Buttons row: every label is exactly a command that
+# works when typed in this state (the default-controls deck parses these).
+buttons_line : Model -> Str
+buttons_line = |model| "Buttons: ${Str.join_with(buttons_list(model), " | ")}"
+
+buttons_list : Model -> List(Str)
+buttons_list = |model| {
+    parsed = ch_parse(model.game)
+    if parsed.ok {
+        ch_buttons_for_state(parsed.st)
+    } else {
+        follow_btn = first_safe_link(model, 0)
+        base = ["challenge", "open /sample"]
+        with_follow = if follow_btn > 0 {
+            List.append(base, "follow ${U64.to_str(follow_btn)}")
+        } else {
+            base
+        }
+        with_back = if List.is_empty(model.history) {
+            with_follow
+        } else {
+            List.append(with_follow, "back")
+        }
+        List.concat(with_back, ["links", "embed", "help", "reset"])
+    }
+}
+
+first_safe_link : Model, U64 -> U64
+first_safe_link = |model, idx| {
+    if idx >= List.len(model.doc.links) {
+        0
+    } else {
+        match List.get(model.doc.links, idx) {
+            Ok(lnk) => if lnk.blocked { first_safe_link(model, idx + 1) } else { lnk.index }
+            Err(_) => 0
+        }
+    }
+}
+
+ch_buttons_for_state : ChState -> List(Str)
+ch_buttons_for_state = |st| {
+    if st.phase == "p" {
+        List.concat(ch_answer_options(st), ["hint", "challenge help", "challenge off"])
+    } else {
+        ["next", "challenge restart", "challenge off", "help"]
+    }
+}
+
+ch_buttons_line_for_state : ChState -> Str
+ch_buttons_line_for_state = |st| "Buttons: ${Str.join_with(ch_buttons_for_state(st), " | ")}"
+
+# Four answer buttons per round (correct value plus near misses, rotated by
+# round+seed so the correct slot moves); typing any number still works.
+ch_answer_options : ChState -> List(Str)
+ch_answer_options = |st| {
+    ans = ch_answer(st.level, ch_qidx(st))
+    step = if ans >= 10 { 5 } else { 1 }
+    cands = [ans, ans + step, ans + step * 2, ans - step]
+    rot = (st.round + st.seed) % 4
+    rotated = if rot == 0 {
+        cands
+    } else if rot == 1 {
+        [ans + step, ans + step * 2, ans - step, ans]
+    } else if rot == 2 {
+        [ans + step * 2, ans - step, ans, ans + step]
+    } else {
+        [ans - step, ans, ans + step, ans + step * 2]
+    }
+    List.map(rotated, |n| "answer ${U64.to_str(n)}")
 }
 
 ch_start_msg : ChState -> Str
 ch_start_msg = |st| {
     harder = if st.level > 1 { " HARDER" } else { "" }
-    "LINK QUEST START Lv${U64.to_str(st.level)}${harder} Round 1/6 Lives:3 Score:0 Streak:0 | ${ch_goal_text} | Q1/6: ${ch_question(st.level, 0)} (answer <n>) | hint (-${U64.to_str(ch_hint_cost(st.level))}) | [Challenge] [Hint] [Next] [Help]"
+    seed_s = if st.seed > 0 { " Seed:${U64.to_str(st.seed)}" } else { "" }
+    debt_s = if st.debt > 0 { " Debt:${U64.to_str(st.debt)} (gains pay debt first)" } else { "" }
+    "LINK QUEST START Lv${U64.to_str(st.level)}${harder} Round 1/6 Lives:3 Score:0 Streak:0${seed_s}${debt_s} | ${ch_goal_text} | Q1/6: ${ch_question(st.level, ch_qidx(st))} (answer <n>) | hint (-${U64.to_str(ch_hint_cost(st.level))}, debt if score is short) | ${ch_buttons_line_for_state(st)}"
 }
 
 ch_handle_start : Model, Str -> Model
 ch_handle_start = |model, rest| {
     sub = lowercase_ascii(trim_str(rest))
     parsed = ch_parse(model.game)
+    idle = ch_idle_parse(model.game)
+    setup_level = if parsed.ok { parsed.st.level } else if idle.ok { idle.level } else { 1 }
+    setup_debt = if parsed.ok { parsed.st.debt } else if idle.ok { idle.debt } else { 0 }
+    setup_seed = if parsed.ok { parsed.st.seed } else if idle.ok { idle.seed } else { 0 }
     if sub == "off" or sub == "quit" or sub == "stop" or sub == "exit" {
         if parsed.ok {
-            ch_with(model, "", "LINK QUEST OFF Score:${U64.to_str(parsed.st.score)} Correct:${U64.to_str(parsed.st.correct)}/6")
+            marker = ch_idle_encode(parsed.st.level, parsed.st.debt, parsed.st.seed)
+            ch_with(model, marker, "LINK QUEST OFF Score:${U64.to_str(parsed.st.score)} Correct:${U64.to_str(parsed.st.correct)}/6 (Lv${U64.to_str(parsed.st.level)} setup preserved; challenge resumes it)")
         } else {
-            ch_with(model, "", "LINK QUEST OFF (already idle; type challenge to play)")
+            ch_with(model, model.game, "LINK QUEST OFF (already idle; type challenge to play)")
         }
     } else if sub == "help" {
         if parsed.ok {
             ch_with(model, model.game, ch_help_msg(parsed.st))
         } else {
-            ch_with(model, "", "LINK QUEST HELP: type challenge or play to start 6 sanitizer questions with 3 lives; answer <n> or a bare number; hint costs points; challenge off exits.")
+            ch_with(model, model.game, "LINK QUEST HELP: type challenge to start 6 sanitizer questions with 3 lives; answer <n> or a bare number; hint costs points (debt at score 0); challenge seed <n> rotates question order; challenge off exits. | ${buttons_line(model)}")
         }
     } else if sub == "restart" {
-        st = ch_fresh_state(1)
-        ch_with(model, ch_encode(st), ch_start_msg(st))
-    } else if sub == "" {
+        st = ch_fresh_state(1, setup_seed, setup_debt)
+        ch_start_model(model, st, ch_start_msg(st))
+    } else if sub == "seed" or Str.starts_with(sub, "seed ") {
+        seed_rest = trim_str(split_command_and_rest(sub).rest)
         if parsed.ok and parsed.st.phase == "p" {
-            ch_with(model, model.game, "${ch_hud(model.game)} | ${ch_question_line(model.game)} | [Challenge] [Hint] [Next] [Help]")
+            ch_with(model, model.game, "NOTICE: seed is locked during a quest round; challenge off first, then challenge seed <n>")
+        } else if !ch_is_digits(seed_rest) {
+            ch_with(model, model.game, "NOTICE: challenge seed needs one number: challenge seed <n>")
         } else {
-            st = ch_fresh_state(1)
-            ch_with(model, ch_encode(st), ch_start_msg(st))
+            new_seed = RocText.digits_u64_or(seed_rest, 19, 0)
+            if parsed.ok {
+                nxt = {
+                    level: parsed.st.level,
+                    round: parsed.st.round,
+                    lives: parsed.st.lives,
+                    score: parsed.st.score,
+                    streak: parsed.st.streak,
+                    correct: parsed.st.correct,
+                    hints: parsed.st.hints,
+                    hinted: parsed.st.hinted,
+                    phase: parsed.st.phase,
+                    debt: parsed.st.debt,
+                    seed: new_seed,
+                }
+                ch_with(model, ch_encode(nxt), "LINK QUEST SEED ${U64.to_str(new_seed)} set for the next run; type next to play it")
+            } else {
+                marker = ch_idle_encode(setup_level, setup_debt, new_seed)
+                ch_with(model, marker, "LINK QUEST SEED ${U64.to_str(new_seed)} set (question order rotates); type challenge to play")
+            }
+        }
+    } else if sub == "" {
+        if parsed.ok {
+            ch_with(model, model.game, "${ch_hud(model.game)} | ${ch_question_line(model.game)} | ${buttons_line(model)}")
+        } else {
+            st = ch_fresh_state(setup_level, setup_seed, setup_debt)
+            ch_start_model(model, st, ch_start_msg(st))
         }
     } else {
-        ch_with(model, model.game, "ERR challenge usage: challenge | challenge restart | challenge off | challenge help")
+        ch_with(model, model.game, "NOTICE: challenge usage: challenge | challenge restart | challenge off | challenge help | challenge seed <n>")
     }
 }
 
 ch_help_msg : ChState -> Str
 ch_help_msg = |st| {
-    "LINK QUEST HELP: answer <n> or bare number | hint (-${U64.to_str(ch_hint_cost(st.level))} pts, once per round) | next after finish = harder run | challenge off = exit | open/follow/browse freely, quest is preserved | [Challenge] [Hint] [Next] [Help] | ${ch_hud(ch_encode(st))} | ${ch_question_line(ch_encode(st))}"
+    next_s = if st.phase == "w" {
+        "next after a win = harder level"
+    } else if st.phase == "l" {
+        "next after a loss = retry this level"
+    } else {
+        "next unlocks when the quest finishes"
+    }
+    "LINK QUEST HELP: answer <n> or bare number | hint (-${U64.to_str(ch_hint_cost(st.level))} pts once per round, debt if score is short) | ${next_s} | challenge restart = Lv1 (debt/seed kept) | challenge off = exit (setup kept) | browsing/sanitize/validate locked while a round is live | ${ch_buttons_line_for_state(st)} | ${ch_hud(ch_encode(st))} | ${ch_question_line(ch_encode(st))}"
 }
 
 ch_handle_active : Model, Str, Str -> Model
 ch_handle_active = |model, cmd, rest| {
     parsed = ch_parse(model.game)
     if !parsed.ok {
-        ch_with(model, "", "LINK QUEST OFF (saved quest was unreadable; type challenge to play)")
+        ch_with(model, "", "NOTICE: saved quest was unreadable and discarded; type challenge to play")
+    } else if (cmd == "help" or cmd == "hint" or cmd == "next") and rest != "" {
+        ch_with(model, model.game, "NOTICE: '${cmd}' takes no extra words (nothing done) | ${ch_question_line(model.game)}")
     } else if cmd == "help" {
         ch_with(model, model.game, ch_help_msg(parsed.st))
     } else if cmd == "hint" {
@@ -681,22 +1046,26 @@ ch_handle_active = |model, cmd, rest| {
 ch_do_next : Model, ChState -> Model
 ch_do_next = |model, st| {
     if st.phase == "p" {
-        ch_with(model, model.game, "NEXT locked: finish this quest first (Round ${U64.to_str(ch_round_disp(st))}/6), or challenge off to exit | ${ch_question_line(model.game)}")
+        ch_with(model, model.game, "NOTICE: next is locked: finish this quest first (Round ${U64.to_str(ch_round_disp(st))}/6), or challenge off to exit | ${ch_question_line(model.game)}")
+    } else if st.phase == "w" {
+        nxt = ch_fresh_state(st.level + 1, st.seed, 0)
+        ch_start_model(model, nxt, ch_start_msg(nxt))
     } else {
-        nxt = ch_fresh_state(st.level + 1)
-        ch_with(model, ch_encode(nxt), ch_start_msg(nxt))
+        nxt = ch_fresh_state(st.level, st.seed, st.debt)
+        ch_start_model(model, nxt, "RETRY Lv${U64.to_str(st.level)} (same level after a loss) | ${ch_start_msg(nxt)}")
     }
 }
 
 ch_do_hint : Model, ChState -> Model
 ch_do_hint = |model, st| {
     if st.phase != "p" {
-        ch_with(model, model.game, "HINT unavailable: quest finished | ${ch_question_line(model.game)}")
+        ch_with(model, model.game, "NOTICE: hint unavailable: quest finished | ${ch_question_line(model.game)}")
     } else if st.hinted {
-        ch_with(model, model.game, "HINT (already paid) Score:${U64.to_str(st.score)}: ${ch_hint_text(st.level, st.round)} | ${ch_question_line(model.game)}")
+        ch_with(model, model.game, "HINT (already paid) Score:${U64.to_str(st.score)}: ${ch_hint_text(st.level, ch_qidx(st))} | ${ch_question_line(model.game)}")
     } else {
         cost = ch_hint_cost(st.level)
-        new_score = if st.score > cost { st.score - cost } else { 0 }
+        new_score = if st.score >= cost { st.score - cost } else { 0 }
+        new_debt = if st.score >= cost { st.debt } else { st.debt + (cost - st.score) }
         nxt = {
             level: st.level,
             round: st.round,
@@ -707,40 +1076,53 @@ ch_do_hint = |model, st| {
             hints: st.hints + 1,
             hinted: Bool.True,
             phase: st.phase,
+            debt: new_debt,
+            seed: st.seed,
         }
-        ch_with(model, ch_encode(nxt), "HINT (-${U64.to_str(cost)}) Score:${U64.to_str(new_score)}: ${ch_hint_text(st.level, st.round)} | ${ch_question_line(ch_encode(nxt))}")
+        debt_s = if new_debt > 0 { " Debt:${U64.to_str(new_debt)}" } else { "" }
+        ch_with(model, ch_encode(nxt), "HINT (-${U64.to_str(cost)}) Score:${U64.to_str(new_score)}${debt_s}: ${ch_hint_text(st.level, ch_qidx(st))} | ${ch_question_line(ch_encode(nxt))}")
     }
 }
 
 ch_do_answer : Model, ChState, Str, Str -> Model
 ch_do_answer = |model, st, cmd, rest| {
-    ans_s = if cmd == "answer" { trim_str(rest) } else { cmd }
-    if st.phase != "p" {
-        ch_with(model, model.game, "QUEST already finished Score:${U64.to_str(st.score)} Grade:${ch_grade(st)} | ${ch_question_line(model.game)}")
+    ans_raw = if cmd == "answer" { trim_str(rest) } else { cmd }
+    ans_s = strip_brackets(ans_raw)
+    if cmd != "answer" and rest != "" {
+        ch_with(model, model.game, "NOTICE: a bare answer takes no extra words: answer <n> (nothing done) | ${ch_question_line(model.game)}")
+    } else if has_space_or_tab(ans_raw) {
+        ch_with(model, model.game, "NOTICE: answer takes one number only: answer <n> (nothing done) | ${ch_question_line(model.game)}")
+    } else if st.phase != "p" {
+        ch_with(model, model.game, "NOTICE: quest already finished Score:${U64.to_str(st.score)} Grade:${ch_grade(st)} | ${ch_question_line(model.game)}")
     } else if !ch_is_digits(ans_s) {
-        ch_with(model, model.game, "ERR answer needs a number: answer <n> | ${ch_question_line(model.game)}")
+        ch_with(model, model.game, "NOTICE: answer needs a number: answer <n> | ${ch_question_line(model.game)}")
     } else {
         guess = RocText.digits_u64_or(ans_s, 19, 0)
-        wanted = ch_answer(st.level, st.round)
+        wanted = ch_answer(st.level, ch_qidx(st))
         if guess == wanted {
             gain = ch_base_points(st.level, st.round) + st.streak * 25
             new_round = st.round + 1
             won = new_round >= 6
+            new_score = if gain >= st.debt { st.score + (gain - st.debt) } else { st.score }
+            new_debt = if gain >= st.debt { 0 } else { st.debt - gain }
             nxt = {
                 level: st.level,
                 round: new_round,
                 lives: st.lives,
-                score: st.score + gain,
+                score: new_score,
                 streak: st.streak + 1,
                 correct: st.correct + 1,
                 hints: st.hints,
                 hinted: Bool.False,
                 phase: if won { "w" } else { "p" },
+                debt: new_debt,
+                seed: st.seed,
             }
+            debt_s = if new_debt > 0 { " Debt:${U64.to_str(new_debt)}" } else { "" }
             if won {
-                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} QUEST COMPLETE! WIN Score:${U64.to_str(nxt.score)} Lives:${U64.to_str(nxt.lives)} Streak:${U64.to_str(nxt.streak)} Grade:${ch_grade(nxt)} | next = harder Lv${U64.to_str(st.level + 1)} | challenge off = exit | [Challenge] [Hint] [Next] [Help]")
+                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} QUEST COMPLETE! WIN Score:${U64.to_str(nxt.score)}${debt_s} Lives:${U64.to_str(nxt.lives)} Streak:${U64.to_str(nxt.streak)} Grade:${ch_grade(nxt)} | next = harder Lv${U64.to_str(st.level + 1)} | challenge off = exit | ${ch_buttons_line_for_state(nxt)}")
             } else {
-                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} Score:${U64.to_str(nxt.score)} Streak:${U64.to_str(nxt.streak)} Lives:${U64.to_str(nxt.lives)} | ${ch_question_line(ch_encode(nxt))}")
+                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} Score:${U64.to_str(nxt.score)}${debt_s} Streak:${U64.to_str(nxt.streak)} Lives:${U64.to_str(nxt.lives)} | ${ch_question_line(ch_encode(nxt))}")
             }
         } else {
             new_lives = if st.lives > 0 { st.lives - 1 } else { 0 }
@@ -755,9 +1137,11 @@ ch_do_answer = |model, st, cmd, rest| {
                 hints: st.hints,
                 hinted: st.hinted,
                 phase: if lost { "l" } else { "p" },
+                debt: st.debt,
+                seed: st.seed,
             }
             if lost {
-                ch_with(model, ch_encode(nxt), "WRONG QUEST FAILED LOSE Lives:0 Score:${U64.to_str(nxt.score)} Grade:F Answer was ${U64.to_str(wanted)} | next = harder Lv${U64.to_str(st.level + 1)} | challenge restart = retry Lv1 | challenge off = exit")
+                ch_with(model, ch_encode(nxt), "WRONG QUEST FAILED LOSE Lives:0 Score:${U64.to_str(nxt.score)} Grade:F Answer was ${U64.to_str(wanted)} | next = retry Lv${U64.to_str(st.level)} | challenge restart = Lv1 | challenge off = exit | ${ch_buttons_line_for_state(nxt)}")
             } else {
                 danger = if new_lives == 1 { " DANGER: last life!" } else { "" }
                 ch_with(model, ch_encode(nxt), "WRONG -1 life Lives:${U64.to_str(new_lives)} Streak:0${danger} | retry: ${ch_question_line(ch_encode(nxt))}")
@@ -774,7 +1158,7 @@ ch_record_fields = |model| {
             { key: "challenge_hud", value: RocJson.String(ch_hud(model.game)) },
             { key: "challenge_goal", value: RocJson.String(ch_goal_text) },
             { key: "challenge_question", value: RocJson.String(ch_question_line(model.game)) },
-            { key: "challenge_buttons", value: RocJson.String("[Challenge] [Hint] [Next] [Help]") },
+            { key: "challenge_buttons", value: RocJson.String(buttons_line(model)) },
         ]
     } else {
         []
@@ -1635,19 +2019,53 @@ layout = |model, _width, _height| {
         [Ui.panel("Markup Validation", [Ui.text("ok=${bool_to_str(model.validation.ok)} violations=[${codes_str}]${clamp_str}")])]
     }
 
-    ch_nodes = if ch_active(model.game) {
-        [Ui.panel("Link Quest", [Ui.text(ch_hud(model.game)), Ui.text(ch_goal_text), Ui.text(ch_question_line(model.game)), Ui.text("[Challenge] [Hint] [Next] [Help]")])]
+    ch_parsed = ch_parse(model.game)
+    ch_nodes = if ch_parsed.ok {
+        [Ui.panel("Link Quest", [Ui.text(ch_hud(model.game)), Ui.text(ch_goal_text), Ui.text(ch_question_line(model.game)), Ui.text(buttons_line(model))])]
     } else {
-        []
+        [Ui.note(buttons_line(model))]
     }
-    ch_actions = if ch_active(model.game) {
+    follow_idx = first_safe_link(model, 0)
+    idle_actions = List.concat(
+        List.concat(
+            [
+                Ui.action("challenge", "challenge", "challenge"),
+                Ui.action("open_sample", "open /sample", "open /sample"),
+            ],
+            if follow_idx > 0 {
+                [Ui.action("follow_${U64.to_str(follow_idx)}", "follow ${U64.to_str(follow_idx)}", "follow ${U64.to_str(follow_idx)}")]
+            } else {
+                []
+            },
+        ),
+        List.concat(
+            if List.is_empty(model.history) { [] } else { [Ui.action("back", "back", "back")] },
+            [
+                Ui.action("links", "links", "links"),
+                Ui.action("embed", "embed", "embed"),
+                Ui.action("help", "help", "help"),
+                Ui.action("reset", "reset", "reset"),
+            ],
+        ),
+    )
+    quest_actions = if ch_parsed.ok and ch_parsed.st.phase == "p" {
+        List.concat(
+            List.map(ch_answer_options(ch_parsed.st), |c| Ui.action(c, c, c)),
+            [
+                Ui.action("hint", "hint", "hint"),
+                Ui.action("challenge_help", "challenge help", "challenge help"),
+                Ui.action("challenge_off", "challenge off", "challenge off"),
+            ],
+        )
+    } else if ch_parsed.ok {
         [
-            Ui.action("challenge", "challenge", "Challenge"),
-            Ui.action("hint", "hint", "Hint"),
-            Ui.action("next", "next", "Next"),
+            Ui.action("next", "next", "next"),
+            Ui.action("challenge_restart", "challenge restart", "challenge restart"),
+            Ui.action("challenge_off", "challenge off", "challenge off"),
+            Ui.action("help", "help", "help"),
         ]
     } else {
-        []
+        idle_actions
     }
     page_children = List.concat(
         List.concat(
@@ -1675,17 +2093,7 @@ layout = |model, _width, _height| {
     doc = Ui.doc(
         "HTML Viewer (${model.current_path})",
         Ui.document([Ui.page(model.doc.title, page_children)]),
-        List.concat(
-            [
-            Ui.action("open_sample", "open /sample", "Sample"),
-            Ui.action("follow_1", "follow 1", "Follow [1]"),
-            Ui.action("back", "back", "Back"),
-            Ui.action("embed", "embed", "Embed"),
-            Ui.action("reset", "reset", "Reset"),
-            Ui.action("help", "help", "Help"),
-            ],
-            ch_actions,
-        ),
+        quest_actions,
     )
     Ui.render_json(doc)
 }
@@ -1706,9 +2114,9 @@ stdio_view = |model| {
         ["NOSCRIPT-FALLBACK: ${model.doc.noscript_fallback}"]
     }
     ch_lines = if ch_active(model.game) {
-        [ch_hud(model.game), ch_goal_text, ch_question_line(model.game), "[Challenge] [Hint] [Next] [Help]"]
+        [ch_hud(model.game), ch_goal_text, ch_question_line(model.game), buttons_line(model)]
     } else {
-        []
+        [buttons_line(model)]
     }
     Line.format_lines(List.concat(List.concat(List.concat(header, ch_lines), body), List.concat(link_lines, fb_lines)))
 }
@@ -1752,6 +2160,7 @@ records = |model| {
             { key: "history_len", value: RocJson.Number(U64.to_str(List.len(model.history))) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "buttons", value: RocJson.String(buttons_line(model)) },
             ],
             ch_record_fields(model),
         )),
@@ -1787,16 +2196,26 @@ snapshot = |model| {
 restore : Str -> Model
 restore = |raw| {
     match RocJson.decode(raw) {
-        Err(_) => init(0)
+        Err(_) => malformed_restore("save was not readable JSON")
         Ok(obj) => {
             app_tag = RocJson.get_string_or(obj, "app", "")
             path = RocJson.get_string_or(obj, "current_path", "")
             if app_tag != "html-viewer" or path == "" {
-                init(0)
+                malformed_restore("save was for a different app or missing its path")
             } else {
-                raw_html = RocJson.get_string_or(obj, "raw_html", sample_html_for_path(path))
+                restored = ch_restored_game(obj)
+                playing = ch_playing(restored.game)
+                # A live quest round pins the page to /sample (oracle lock);
+                # legit mid-quest snapshots are already there, so their
+                # round-trip stays byte-identical.
+                eff_path = if playing { "/sample" } else { path }
+                raw_html = if playing {
+                    sample_html_for_path("/sample")
+                } else {
+                    RocJson.get_string_or(obj, "raw_html", sample_html_for_path(path))
+                }
                 {
-                    current_path: path,
+                    current_path: eff_path,
                     raw_html: raw_html,
                     doc: sanitize_html(raw_html),
                     history: json_str_list_or(obj, "history"),
@@ -1808,13 +2227,34 @@ restore = |raw| {
                         contrast_requested: RocJson.get_string_or(obj, "val_requested", ""),
                         contrast_effective: RocJson.get_string_or(obj, "val_effective", ""),
                     },
-                    has_validation: RocJson.get_bool_or(obj, "has_validation", Bool.False),
+                    has_validation: if playing { Bool.False } else { RocJson.get_bool_or(obj, "has_validation", Bool.False) },
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
-                    game: ch_restored_game(obj),
-                    last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
+                    game: restored.game,
+                    last_msg: if restored.malformed {
+                        "NOTICE: malformed quest save discarded; type challenge to play"
+                    } else {
+                        RocJson.get_string_or(obj, "last_msg", "READY")
+                    },
                 }
             }
         }
+    }
+}
+
+malformed_restore : Str -> Model
+malformed_restore = |why| {
+    base = init(0)
+    {
+        current_path: base.current_path,
+        raw_html: base.raw_html,
+        doc: base.doc,
+        history: base.history,
+        show_links_only: base.show_links_only,
+        validation: base.validation,
+        has_validation: base.has_validation,
+        steps: base.steps,
+        game: base.game,
+        last_msg: "NOTICE: malformed save ignored (${why}); fresh start on /sample",
     }
 }
 
@@ -2131,8 +2571,11 @@ expect {
     and Str.contains(view(init(0)), "\"reset\"")
 }
 
-# 8. Link Quest win path: 6 verified answers (5,3,5,2,45,6), streak scoring,
-# grade S, then next starts the harder Lv2 run; idle hint/bare number untouched
+# 8. Link Quest win path: 6 verified answers (5,3,5,2,45,6), streak scoring
+# (bases 100+150+200+250+300+350=1350, streak bonuses 0+25+50+75+100+125=375,
+# total 1725), grade S, then next starts the harder Lv2 run; idle hint/bare
+# number get a NOTICE, browsing is locked mid-quest (oracle), and challenge
+# off preserves the Lv2 setup in the snapshot
 expect {
     idle_hint = update(init(0), 1, "hint")
     idle_bare = update(init(0), 1, "5")
@@ -2147,20 +2590,25 @@ expect {
     harder = update(won, 1, "next")
     off = update(harder, 1, "challenge off")
     idle_hint.game == ""
-    and Str.contains(idle_hint.last_msg, "OK ev=hint")
-    and Str.contains(idle_bare.last_msg, "OK ev=5")
+    and Str.contains(idle_hint.last_msg, "NOTICE: no Link Quest is active")
+    and Str.contains(idle_bare.last_msg, "NOTICE: no Link Quest is active")
     and Str.contains(m0.last_msg, "LINK QUEST START Lv1")
-    and Str.contains(stdio_view(m0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(m0.last_msg, "GOAL:")
+    and Str.contains(stdio_view(m0), "Buttons: answer 5 | answer 6 | answer 7 | answer 4 | hint | challenge help | challenge off")
     and Str.contains(view(m0), "Link Quest")
+    and Str.contains(view(m0), "Buttons: answer 5")
     and Str.contains(records(m0), "challenge_hud")
     and browsed.game == m0.game
+    and browsed.current_path == "/sample"
+    and Str.contains(browsed.last_msg, "NOTICE: 'open' is locked during Link Quest")
     and Str.contains(won.last_msg, "QUEST COMPLETE! WIN")
     and Str.contains(won.last_msg, "Score:1725")
     and Str.contains(won.last_msg, "Grade:S")
     and Str.contains(harder.last_msg, "LINK QUEST START Lv2 HARDER")
     and Str.contains(update(harder, 1, "answer 6").last_msg, "CORRECT")
-    and off.game == ""
-    and !Str.contains(snapshot(off), "\"game\"")
+    and off.game == "chidle:2:0:0"
+    and Str.contains(snapshot(off), "\"game\"")
+    and Str.contains(update(off, 1, "challenge").last_msg, "LINK QUEST START Lv2")
 }
 
 # 9. Link Quest lose path: 3 wrong answers burn 3 lives (DANGER at last life)
@@ -2175,6 +2623,7 @@ expect {
     and Str.contains(lost.last_msg, "Grade:F")
     and Str.contains(lost.last_msg, "Answer was 5")
     and Str.contains(ch_hud(lost.game), "Lives:0")
+    and Str.contains(update(lost, 1, "next").last_msg, "RETRY Lv1")
     and Str.contains(update(lost, 1, "challenge restart").last_msg, "LINK QUEST START Lv1")
 }
 
@@ -2188,7 +2637,7 @@ expect {
     bad = update(hinted2, 1, "answer banana")
     Str.contains(hinted.last_msg, "HINT (-30) Score:70")
     and Str.contains(hinted2.last_msg, "HINT (already paid) Score:70")
-    and Str.contains(bad.last_msg, "ERR answer needs a number")
+    and Str.contains(bad.last_msg, "NOTICE: answer needs a number")
     and Str.contains(ch_hud(bad.game), "Lives:3")
     and Str.contains(update(bad, 1, "answer 3").last_msg, "CORRECT")
 }
@@ -2207,4 +2656,141 @@ expect {
     and legacy.current_path == "/sample"
     and !Str.contains(snapshot(legacy), "\"game\"")
     and !Str.contains(records(legacy), "challenge_hud")
+}
+
+# 12. Button-only win and lose: every pressed label appears verbatim in the
+# Buttons row of the state it is pressed in. Win score 1725 as in #8.
+# Lose: Q1 options are answer 5/6/7/4; pressing the wrong button "answer 6"
+# three times burns all 3 lives on the same round.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer 5")
+    m2 = update(m1, 1, "answer 3")
+    m3 = update(m2, 1, "answer 5")
+    m4 = update(m3, 1, "answer 2")
+    m5 = update(m4, 1, "answer 45")
+    won = update(m5, 1, "answer 6")
+    l1 = update(m0, 1, "answer 6")
+    l2 = update(l1, 1, "answer 6")
+    lost = update(l2, 1, "answer 6")
+    Str.contains(buttons_line(m0), "answer 5")
+    and Str.contains(buttons_line(m1), "answer 3")
+    and Str.contains(buttons_line(m2), "answer 5")
+    and Str.contains(buttons_line(m3), "answer 2")
+    and Str.contains(buttons_line(m4), "answer 45")
+    and Str.contains(buttons_line(m5), "answer 6")
+    and Str.contains(won.last_msg, "QUEST COMPLETE! WIN")
+    and Str.contains(won.last_msg, "Score:1725")
+    and Str.contains(won.last_msg, "Grade:S")
+    and Str.contains(buttons_line(won), "Buttons: next | challenge restart | challenge off | help")
+    and Str.contains(l2.last_msg, "DANGER: last life!")
+    and Str.contains(lost.last_msg, "QUEST FAILED LOSE")
+    and Str.contains(lost.last_msg, "Grade:F")
+}
+
+# 13. Hint debt: hinting at score 0 costs 30 as debt (never free), the next
+# gain pays it first (100-30=70), and debt survives reset and challenge
+# off/on so it cannot be wiped.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    hinted = update(m0, 1, "hint")
+    hinted2 = update(hinted, 1, "hint")
+    paid = update(hinted, 1, "answer 5")
+    reset = update(hinted, 1, "reset")
+    off = update(hinted, 1, "challenge off")
+    back_on = update(off, 1, "challenge")
+    Str.contains(hinted.last_msg, "HINT (-30) Score:0 Debt:30")
+    and Str.contains(hinted2.last_msg, "HINT (already paid) Score:0")
+    and Str.contains(paid.last_msg, "CORRECT +100 Score:70")
+    and Str.contains(ch_hud(reset.game), "Debt:30")
+    and Str.contains(ch_hud(reset.game), "Round 1/6")
+    and off.game == "chidle:1:30:0"
+    and Str.contains(ch_hud(back_on.game), "Debt:30")
+    and Str.contains(update(back_on, 1, "answer 5").last_msg, "Score:70")
+}
+
+# 14. Seed rotates question order (seed 0 = original Q1 links-on-/sample;
+# seed 1 starts at table index 1, the QR link number, answer 3; seed 2 at
+# index 2, neutralized URLs, answer 5), is locked mid-round, and survives
+# reset. challenge seed <n> sets it while idle.
+expect {
+    s1 = update(init(1), 1, "challenge")
+    s2 = update(update(init(0), 1, "challenge seed 2"), 1, "challenge")
+    locked = update(s1, 1, "challenge seed 5")
+    reset = update(s1, 1, "reset")
+    Str.contains(s1.last_msg, "Seed:1")
+    and Str.contains(s1.last_msg, "QR Tool")
+    and Str.contains(update(s1, 1, "answer 3").last_msg, "CORRECT +100")
+    and Str.contains(s2.last_msg, "neutralize")
+    and Str.contains(update(s2, 1, "answer 5").last_msg, "CORRECT +100")
+    and Str.contains(locked.last_msg, "NOTICE: seed is locked")
+    and locked.game == s1.game
+    and Str.contains(reset.last_msg, "Seed:1")
+    and Str.contains(reset.last_msg, "QR Tool")
+    and Str.contains(update(init(0), 1, "challenge seed banana").last_msg, "NOTICE: challenge seed needs one number")
+}
+
+# 15. Canonicalisation and stray words: brackets/case/aliases fold to the
+# canonical command, extra words are refused with a NOTICE and no effect,
+# unknown and idle quest commands explain themselves.
+expect {
+    m0 = update(init(0), 1, "quest")
+    hinted = update(m0, 1, "[HINT]")
+    stray_hint = update(m0, 1, "hint please")
+    guessed = update(m0, 1, "guess [5]")
+    stray_answer = update(m0, 1, "answer 5 6")
+    Str.contains(m0.last_msg, "LINK QUEST START Lv1")
+    and Str.contains(hinted.last_msg, "HINT (-30)")
+    and Str.contains(stray_hint.last_msg, "NOTICE: 'hint' takes no extra words")
+    and stray_hint.game == m0.game
+    and Str.contains(guessed.last_msg, "CORRECT +100")
+    and Str.contains(stray_answer.last_msg, "NOTICE: answer takes one number only")
+    and stray_answer.game == m0.game
+    and Str.contains(update(init(0), 1, "frobnicate").last_msg, "NOTICE: unknown command 'frobnicate'")
+    and Str.contains(update(init(0), 1, "next").last_msg, "NOTICE: no Link Quest is active")
+    and Str.contains(update(init(0), 1, "back now").last_msg, "NOTICE: 'back' takes no extra words")
+    and Str.contains(update(init(0), 1, "open").last_msg, "NOTICE: open needs a path")
+    and Str.contains(update(init(0), 1, "open /sample extra").last_msg, "NOTICE: open takes one path only")
+    and Str.contains(update(init(0), 1, "sanitize").last_msg, "NOTICE: sanitize needs HTML input")
+}
+
+# 16. Forged/malformed snapshots clamp to reachable states with feedback:
+# a forged round-0 "win" with score 999999 normalises to a fresh round
+# (score cap at round 0 is 0, correct=round=0, hints capped at 1); a forged
+# round-6 score clamps to the 1725 maximum; malformed game/save is reported.
+expect {
+    forged = restore("{\"v\":1,\"app\":\"html-viewer\",\"current_path\":\"/xss\",\"history\":[],\"steps\":9,\"last_msg\":\"READY\",\"game\":\"ch1:1:0:3:999999:6:6:99:1:w\"}")
+    forged_win = restore("{\"v\":1,\"app\":\"html-viewer\",\"current_path\":\"/sample\",\"history\":[],\"steps\":9,\"last_msg\":\"READY\",\"game\":\"ch1:1:6:3:999999:6:6:0:0:w\"}")
+    bad_game = restore("{\"v\":1,\"app\":\"html-viewer\",\"current_path\":\"/sample\",\"history\":[],\"steps\":1,\"last_msg\":\"READY\",\"game\":\"ch1:bogus\"}")
+    bad_json = restore("<<<not-json>>>")
+    forged.current_path == "/sample"
+    and Str.contains(ch_hud(forged.game), "Round 1/6")
+    and Str.contains(ch_hud(forged.game), "Score:0")
+    and Str.contains(ch_hud(forged.game), "Correct:0/6")
+    and Str.contains(ch_hud(forged.game), "Hints:1")
+    and Str.contains(ch_hud(forged_win.game), "Score:1725")
+    and Str.contains(ch_hud(forged_win.game), "Grade:S")
+    and bad_game.game == ""
+    and Str.contains(bad_game.last_msg, "NOTICE: malformed quest save discarded")
+    and Str.contains(bad_json.last_msg, "NOTICE: malformed save ignored")
+    and bad_json.current_path == "/sample"
+}
+
+# 17. Oracle lock: while a round is live, open/follow/embed/sanitize/
+# validate are refused (they would reveal counts/clamp answers), starting
+# from /xss pins the page to /sample, and challenge off unlocks browsing.
+expect {
+    from_xss = update(update(init(0), 1, "open /xss"), 1, "challenge")
+    locked_validate = update(from_xss, 1, "validate contrast=1")
+    locked_sanitize = update(from_xss, 1, "sanitize <a href=\"javascript:x\">y</a>")
+    locked_follow = update(from_xss, 1, "follow 1")
+    locked_embed = update(from_xss, 1, "embed")
+    unlocked = update(update(from_xss, 1, "challenge off"), 1, "open /xss")
+    from_xss.current_path == "/sample"
+    and Str.contains(locked_validate.last_msg, "NOTICE: 'validate' is locked during Link Quest")
+    and Str.contains(locked_sanitize.last_msg, "NOTICE: 'sanitize' is locked during Link Quest")
+    and Str.contains(locked_follow.last_msg, "NOTICE: 'follow' is locked during Link Quest")
+    and Str.contains(locked_embed.last_msg, "NOTICE: 'embed' is locked during Link Quest")
+    and locked_validate.game == from_xss.game
+    and unlocked.current_path == "/xss"
 }

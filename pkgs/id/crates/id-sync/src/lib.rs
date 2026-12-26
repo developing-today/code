@@ -50,6 +50,7 @@ pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
+pub mod namespace_front;
 pub mod namespace_refresh;
 pub mod negative_cache;
 pub mod old_bytes;
@@ -70,6 +71,7 @@ pub mod serving_limits;
 pub mod snapshot_serving;
 pub mod thin_codec;
 pub mod transfer;
+pub mod transport_negotiation;
 pub mod wire_frame;
 #[cfg(feature = "dht")]
 pub mod world_dht;

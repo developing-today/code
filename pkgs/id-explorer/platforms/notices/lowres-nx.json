@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "lowres-nx",
+  "component": "clean-room-lowres-nx-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/timoinutilis/lowres-nx",
+  "revision": "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "M0 resolved license evidence: upstream timoinutilis/lowres-nx commit 77c84f09cff9 (2020-09-05T10:32:32Z, 'Changed to zlib license') relicensed from LGPL-3.0 to zlib across LICENSE (+17/-165) and 105 source files (core/*). Tags v1.1 (9553ba19cdd8), v1.2 (12aeb1690108), and HEAD (63d5988f74e1eea2ecd6ea0445a8ce260b0a9822) are all zlib. Tag v1.0 (d45b99c63d8f) was LGPL-3.0 and is NEVER used. This clean-room offline adapter (pkgs/id-explorer/platforms/adapters/lowres-nx.mjs) and original .nx fixtures (pkgs/id-explorer/platforms/fixtures/lowres-nx/) are authored clean-room under MIT (repo NOTICE) with zero upstream C/ObjC/LGPL code.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

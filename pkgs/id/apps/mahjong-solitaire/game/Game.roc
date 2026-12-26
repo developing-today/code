@@ -27,7 +27,16 @@ import rng.Rng
 ## Every move is a pure transition. An illegal move (a removed, blocked or
 ## unknown tile, a pair that does not match, a shuffle while a pair is
 ## open, an undo with nothing to undo, malformed input, or any move after
-## the game ends) returns the state unchanged.
+## the game ends) changes nothing but the notice, which explains the
+## rejection. Commands are canonicalised (case, brackets, punctuation,
+## extra spaces and aliases) before they are applied or recorded.
+##
+## Arcade campaign: clearing a deal and typing `next` banks the deal
+## score and raises the level, which shrinks the hint and shuffle caps.
+## Hints, shuffles and undos cost score (hints and shuffles escalate),
+## `reset` re-deals the same seed at the same level for a penalty, and
+## `new <seed>` keeps the level and banked score. Nothing refunds a cost
+## already paid, so undo/redo and hint cycles cannot farm score.
 
 Model : {
     seed : U64,
@@ -38,6 +47,11 @@ Model : {
     history : List(Str),
     won : Bool,
     lost : Bool,
+    level : U64,
+    banked : U64,
+    resets : U64,
+    reseeds : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -311,8 +325,16 @@ deal = |seed| {
         Ok(dealt) => dealt.faces
         Err(_) => List.repeat(gone, tile_count)
     }
-    { seed, faces, undo: [], selected: no_tile, shuffles: 0, history: [], won: Bool.False, lost: Bool.False }
+    { seed, faces, undo: [], selected: no_tile, shuffles: 0, history: [], won: Bool.False, lost: Bool.False, level: 1, banked: 0, resets: 0, reseeds: 0, notice: "" }
 }
+
+## A deal carrying campaign state (level, banked score, reset counts).
+deal_campaign : U64, U64, U64, U64, U64 -> Model
+deal_campaign = |seed, level, banked, resets, reseeds| { ..deal(seed), level, banked, resets, reseeds }
+
+## The next deal's seed: jumps by level so a memorised deal never repeats.
+next_seed : U64, U64 -> U64
+next_seed = |seed, level| if seed > 18446744073709551615 - level * 1009 { level * 1009 } else { seed + level * 1009 }
 
 deal_state : U64 -> U64
 deal_state = |seed| Rng.step(U64.bitwise_xor(seed, 11400714819323198485))
@@ -338,58 +360,153 @@ reshuffle = |model| {
     }
 }
 
-## ---- moves -----------------------------------------------------------------------
+help_text = "Commands: select <id> (again to deselect, a matching free tile removes the pair), match <id> <id>, deselect, hint (capped, escalating cost), undo (-25), shuffle (only when no free pair matches, capped), resign, next (after a win or loss), reset (same seed and level, -200), new <seed> (keeps level and banked score), help. Buttons in the view work typed exactly, brackets included; case and aliases (h, u, sh, d, r, n, sel, m) are accepted."
 
-update : Model, U64, Str -> Model
-update = |model, _player, raw| {
-    args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "next" and List.len(args) == 1 {
-        if model.won or model.lost { deal(model.seed + 1) } else { model }
-    } else if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { deal(model.seed) }
-    } else if command == "new" and List.len(args) == 2 {
-        match U64.from_str(List.get(args, 1) ?? "") {
-            Ok(seed) => deal(seed)
-            Err(_) => model
-        }
-    } else if command == "" {
-        model
-    } else if Str.contains(raw, "{") {
-        update_pointer(model, raw)
+reject : Model, Str -> Model
+reject = |model, message| { ..model, notice: message }
+
+## Canonicalisation: lower case, and brackets or sentence punctuation
+## around a word are dropped, so "[Hint]", "hint!" and "HINT" are one
+## command. Tabs count as spaces.
+strip_word : Str -> Str
+strip_word = |token| List.fold(["[", "]", "(", ")", ".", ",", "!", ";", ":"], RocText.lowercase(token), |acc, punct| Str.join_with(Str.split_on(acc, punct), ""))
+
+words_of : Str -> List(Str)
+words_of = |raw| List.keep_if(List.map(Str.split_on(Str.join_with(Str.split_on(Str.trim(raw), "\t"), " "), " "), strip_word), |part| part != "")
+
+alias_command : Str -> Str
+alias_command = |command|
+    if command == "h" or command == "?" {
+        "help"
+    } else if command == "u" {
+        "undo"
+    } else if command == "sh" {
+        "shuffle"
+    } else if command == "d" or command == "desel" or command == "clear" {
+        "deselect"
+    } else if command == "r" or command == "restart" {
+        "reset"
+    } else if command == "n" {
+        "next"
+    } else if command == "sel" or command == "pick" or command == "tile" {
+        "select"
+    } else if command == "m" or command == "pair" {
+        "match"
+    } else if command == "giveup" or command == "give-up" or command == "quit" {
+        "resign"
     } else {
-        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+        command
+    }
+
+## The canonical form recorded in history and required in snapshots:
+## aliased command word, numbers without leading zeroes.
+normalize_number : Str -> Str
+normalize_number = |token| match U64.from_str(token) {
+    Ok(v) => v.to_str()
+    Err(_) => token
+}
+
+canonical_move : Str -> Str
+canonical_move = |raw| {
+    tokens = words_of(raw)
+    match List.first(tokens) {
+        Ok(first) => Str.join_with(List.concat([alias_command(first)], List.map(List.drop_first(tokens, 1), normalize_number)), " ")
+        Err(_) => ""
     }
 }
 
-## Apply one canonical move and record it, or return the model unchanged.
+update : Model, U64, Str -> Model
+update = |model, _player, raw|
+    if Str.contains(raw, "{") {
+        update_pointer(model, raw)
+    } else {
+        tokens = words_of(raw)
+        command = alias_command(List.get(tokens, 0) ?? "")
+        arity = List.len(tokens)
+        if arity == 0 {
+            reject(model, "Empty command. Type help for the commands, or use a button from the Buttons row.")
+        } else if command == "help" {
+            if arity == 1 { { ..model, notice: help_text } } else { reject(model, "Usage: help (no arguments).") }
+        } else if command == "next" {
+            if arity != 1 {
+                reject(model, "Usage: next (no arguments), after a win or a loss.")
+            } else if model.won {
+                level = if model.level >= 99 { 99 } else { model.level + 1 }
+                gained = if deal_gains(model) > deal_costs(model) { deal_gains(model) - deal_costs(model) } else { 0 }
+                cap = (level - 1) * 9000
+                banked = if model.banked + gained > cap { cap } else { model.banked + gained }
+                deal_campaign(next_seed(model.seed, model.level), level, banked, model.resets, model.reseeds)
+            } else if model.lost {
+                deal_campaign(next_seed(model.seed, model.level), model.level, model.banked, model.resets, model.reseeds)
+            } else {
+                reject(model, "next is only for after a win or a loss: this deal is still live. Clear it, or resign.")
+            }
+        } else if command == "reset" {
+            if arity != 1 {
+                reject(model, "Usage: reset (no arguments). It re-deals this seed at this level for -200.")
+            } else if List.is_empty(model.history) and !(model.won) and !(model.lost) {
+                reject(model, "Nothing to reset: this deal is untouched, and resetting it would only cost -200.")
+            } else {
+                deal_campaign(model.seed, model.level, model.banked, model.resets + 1, model.reseeds)
+            }
+        } else if command == "new" {
+            if arity != 2 {
+                reject(model, "Usage: new <seed>, for example new 42.")
+            } else {
+                seed_text = List.get(tokens, 1) ?? ""
+                match U64.from_str(seed_text) {
+                    Ok(seed) =>
+                        if List.is_empty(model.history) and model.level == 1 and model.banked == 0 and model.resets == 0 and model.reseeds == 0 {
+                            deal(seed)
+                        } else {
+                            deal_campaign(seed, model.level, model.banked, model.resets, model.reseeds + 1)
+                        }
+                    Err(_) => reject(model, "'${seed_text}' is not a seed: new takes one whole number, for example new 42.")
+                }
+            }
+        } else {
+            apply_move(model, canonical_move(raw))
+        }
+    }
+
+## Apply one canonical move and record it, or explain the rejection in
+## the notice and change nothing else.
 apply_move : Model, Str -> Model
-apply_move = |model, move| {
-    if model.won or model.lost {
-        model
+apply_move = |model, move|
+    if model.won {
+        reject(model, "This deal is already cleared. next banks the score and raises the level; reset replays this seed.")
+    } else if model.lost {
+        reject(model, "This deal is lost. next deals again at this level; reset replays this seed.")
     } else {
         match next_state(model, move) {
             Ok(next) => settle({ ..next, history: List.append(model.history, move) })
-            Err(_) => model
+            Err(message) => reject(model, message)
         }
     }
-}
 
 ## After a move: won when the layout is clear, lost when no free pair
-## matches and no shuffle can find an arrangement that clears.
+## matches and no shuffle is left that can clear the rest.
 settle : Model -> Model
 settle = |model| {
     clear = List.all(model.faces, |f| f == gone)
-    if clear {
-        { ..model, won: Bool.True }
+    if model.won or model.lost {
+        model
+    } else if clear {
+        { ..model, won: Bool.True, notice: "Cleared. ${model.notice}" }
     } else if has_pair(model.faces) {
         model
+    } else if model.shuffles >= shuffle_cap(model.level) {
+        { ..model, lost: Bool.True, notice: "Stuck with no shuffles left at this level. ${model.notice}" }
     } else {
         stuck_for_good = match reshuffle(model) {
             Ok(_) => Bool.False
             Err(_) => Bool.True
         }
-        { ..model, lost: stuck_for_good }
+        if stuck_for_good {
+            { ..model, lost: Bool.True, notice: "Stuck: no shuffle can clear the rest. ${model.notice}" }
+        } else {
+            model
+        }
     }
 }
 
@@ -400,64 +517,148 @@ tile_id = |text| match U64.from_str(text) {
     Err(_) => no_tile
 }
 
+parse_id : Str -> Try(U64, Str)
+parse_id = |text| match U64.from_str(text) {
+    Ok(v) => if v >= 1 and v <= tile_count { Ok(v - 1) } else { Err("Tile id ${text} is out of range: ids run 1 to 144.") }
+    Err(_) => Err("'${text}' is not a tile id: ids run 1 to 144.")
+}
+
+blocked_reason : Model, U64 -> Str
+blocked_reason = |model, i|
+    if (List.get(model.faces, i) ?? gone) == gone {
+        "Tile ${(i + 1).to_str()} is already removed."
+    } else if is_uncovered(model.faces, i) {
+        "Tile ${(i + 1).to_str()} is blocked: both long sides have a neighbour."
+    } else {
+        "Tile ${(i + 1).to_str()} is covered from above, so it cannot be taken yet."
+    }
+
 ## Remove two free matching tiles, keeping the faces before for undo.
-remove : Model, U64, U64 -> Try(Model, [Illegal])
+remove : Model, U64, U64 -> Try(Model, Str)
 remove = |model, i, j| {
     fi = List.get(model.faces, i) ?? gone
     fj = List.get(model.faces, j) ?? gone
-    if i != j and is_free(model.faces, i) and is_free(model.faces, j) and matches(fi, fj) {
-        Ok({ ..model, faces: RocList.replace_at(RocList.replace_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
+    if i == j {
+        Err("A pair needs two different tiles: ${(i + 1).to_str()} cannot match itself.")
+    } else if !(is_free(model.faces, i)) {
+        Err(blocked_reason(model, i))
+    } else if !(is_free(model.faces, j)) {
+        Err(blocked_reason(model, j))
+    } else if !(matches(fi, fj)) {
+        Err("${(i + 1).to_str()}:${face_code(fi)} does not match ${(j + 1).to_str()}:${face_code(fj)}: identical faces match, and flowers or seasons match within their family.")
     } else {
-        Err(Illegal)
+        left = List.len(List.keep_if(model.faces, |f| f != gone)) - 2
+        Ok({ ..model, faces: RocList.replace_at(RocList.replace_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile, notice: "Matched ${(i + 1).to_str()}:${face_code(fi)} with ${(j + 1).to_str()}:${face_code(fj)}. ${left.to_str()} tiles left." })
     }
 }
 
-next_state : Model, Str -> Try(Model, [Illegal])
+next_state : Model, Str -> Try(Model, Str)
 next_state = |model, move| {
     args = Str.split_on(move, " ")
     command = List.get(args, 0) ?? ""
-    if command == "select" and List.len(args) == 2 {
-        i = tile_id(List.get(args, 1) ?? "")
-        if i == no_tile or !(is_free(model.faces, i)) {
-            Err(Illegal)
-        } else if model.selected == i {
-            Ok({ ..model, selected: no_tile })
-        } else if model.selected != no_tile and matches(List.get(model.faces, model.selected) ?? gone, List.get(model.faces, i) ?? gone) {
-            remove(model, model.selected, i)
+    arity = List.len(args)
+    if command == "select" {
+        if arity != 2 {
+            Err("Usage: select <id>, for example select 144.")
         } else {
-            Ok({ ..model, selected: i })
-        }
-    } else if command == "match" and List.len(args) == 3 {
-        i = tile_id(List.get(args, 1) ?? "")
-        j = tile_id(List.get(args, 2) ?? "")
-        if i == no_tile or j == no_tile { Err(Illegal) } else { remove(model, i, j) }
-    } else if command == "hint" and List.len(args) == 1 {
-        match hint_tile(model) {
-            Ok(i) => if model.selected == i { Err(Illegal) } else { Ok({ ..model, selected: i }) }
-            Err(_) => Err(Illegal)
-        }
-    } else if command == "deselect" and List.len(args) == 1 {
-        if model.selected == no_tile { Err(Illegal) } else { Ok({ ..model, selected: no_tile }) }
-    } else if command == "undo" and List.len(args) == 1 {
-        match List.last(model.undo) {
-            Ok(before) => Ok({ ..model, faces: before, undo: List.drop_last(model.undo, 1), selected: no_tile })
-            Err(_) => Err(Illegal)
-        }
-    } else if command == "shuffle" and List.len(args) == 1 {
-        if has_pair(model.faces) {
-            Err(Illegal)
-        } else {
-            match reshuffle(model) {
-                Ok(faces) => Ok({ ..model, faces, undo: List.append(model.undo, model.faces), selected: no_tile, shuffles: model.shuffles + 1 })
-                Err(_) => Err(Illegal)
+            match parse_id(List.get(args, 1) ?? "") {
+                Err(message) => Err(message)
+                Ok(i) =>
+                    if !(is_free(model.faces, i)) {
+                        Err(blocked_reason(model, i))
+                    } else if model.selected == i {
+                        Ok({ ..model, selected: no_tile, notice: "Deselected ${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}." })
+                    } else if model.selected != no_tile and matches(List.get(model.faces, model.selected) ?? gone, List.get(model.faces, i) ?? gone) {
+                        remove(model, model.selected, i)
+                    } else if model.selected != no_tile {
+                        Ok({ ..model, selected: i, notice: "${(model.selected + 1).to_str()}:${face_code(List.get(model.faces, model.selected) ?? gone)} does not match ${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}, so the selection moved to ${(i + 1).to_str()}." })
+                    } else {
+                        Ok({ ..model, selected: i, notice: "Selected ${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}. Select a matching free tile to remove the pair, or the same tile to deselect." })
+                    }
             }
         }
+    } else if command == "match" {
+        if arity != 3 {
+            Err("Usage: match <id> <id>, for example match 1 12.")
+        } else {
+            match parse_id(List.get(args, 1) ?? "") {
+                Err(message) => Err(message)
+                Ok(i) => match parse_id(List.get(args, 2) ?? "") {
+                    Err(message) => Err(message)
+                    Ok(j) => remove(model, i, j)
+                }
+            }
+        }
+    } else if command == "hint" {
+        if arity != 1 {
+            Err("Usage: hint (no arguments). It selects one tile of a free pair, never its partner.")
+        } else if hints_used(model) >= hint_cap(model.level) {
+            Err("No hints left at level ${model.level.to_str()}: the cap is ${hint_cap(model.level).to_str()} per deal. Undo, shuffle when stuck, or resign.")
+        } else {
+            match hint_tile(model) {
+                Err(_) => Err("No free pair matches, so there is nothing to hint: shuffle or undo.")
+                Ok(i) =>
+                    if model.selected == i {
+                        Err("Tile ${(i + 1).to_str()} is already selected by the last hint; find its matching free tile in the Free list. No charge.")
+                    } else {
+                        cost = 150 + 100 * hints_used(model)
+                        left = hint_cap(model.level) - hints_used(model) - 1
+                        Ok({ ..model, selected: i, notice: "Hint (-${cost.to_str()}): tile ${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)} has a free match. ${left.to_str()} hints left this deal." })
+                    }
+            }
+        }
+    } else if command == "deselect" {
+        if arity != 1 {
+            Err("Usage: deselect (no arguments).")
+        } else if model.selected == no_tile {
+            Err("Nothing is selected, so there is nothing to deselect.")
+        } else {
+            Ok({ ..model, selected: no_tile, notice: "Deselected ${(model.selected + 1).to_str()}." })
+        }
+    } else if command == "undo" {
+        if arity != 1 {
+            Err("Usage: undo (no arguments). It takes back the last removal or shuffle for -25; hint, shuffle and reset costs are never refunded.")
+        } else {
+            match List.last(model.undo) {
+                Ok(before) => {
+                    left = List.len(List.keep_if(before, |f| f != gone))
+                    Ok({ ..model, faces: before, undo: List.drop_last(model.undo, 1), selected: no_tile, notice: "Undid the last removal or shuffle (-25). ${left.to_str()} tiles left." })
+                }
+                Err(_) => Err("Nothing to undo: no removal or shuffle has been made this deal.")
+            }
+        }
+    } else if command == "shuffle" {
+        if arity != 1 {
+            Err("Usage: shuffle (no arguments), only when no free pair matches.")
+        } else if has_pair(model.faces) {
+            Err("Shuffle is only for when stuck: ${free_pair_count(model.faces).to_str()} free pair(s) still match.")
+        } else if model.shuffles >= shuffle_cap(model.level) {
+            Err("No shuffles left at level ${model.level.to_str()}: the cap is ${shuffle_cap(model.level).to_str()} per deal. Undo or resign.")
+        } else {
+            match reshuffle(model) {
+                Ok(faces) => {
+                    cost = 50 + 50 * model.shuffles
+                    left = shuffle_cap(model.level) - model.shuffles - 1
+                    Ok({ ..model, faces, undo: List.append(model.undo, model.faces), selected: no_tile, shuffles: model.shuffles + 1, notice: "Shuffled the remaining faces (-${cost.to_str()}). ${left.to_str()} shuffles left this deal." })
+                }
+                Err(_) => Err("No arrangement of the remaining faces can clear the rest, so a shuffle cannot help: undo or resign.")
+            }
+        }
+    } else if command == "resign" {
+        if arity != 1 {
+            Err("Usage: resign (no arguments). It loses this deal; next then deals again at this level.")
+        } else {
+            left = List.len(List.keep_if(model.faces, |f| f != gone))
+            Ok({ ..model, lost: Bool.True, selected: no_tile, notice: "Resigned with ${left.to_str()} tiles left. next deals again at level ${model.level.to_str()}; reset replays this seed for -200." })
+        }
     } else {
-        Err(Illegal)
+        Err("Unknown command '${command}'. Type help for the commands.")
     }
 }
 
-## First free tile that has a free matching partner, for `hint`.
+## First free tile that has a free matching partner, for `hint`. The
+## partner is deliberately not named: finding it in the Free list is
+## the player's half of the hint.
 hint_tile : Model -> Try(U64, [Illegal])
 hint_tile = |model| {
     free = free_tiles(model.faces)
@@ -471,16 +672,56 @@ hint_tile = |model| {
 hints_used : Model -> U64
 hints_used = |model| List.count_if(model.history, |move| move == "hint")
 
-## Live arcade score: pairs removed pay, shuffles and hints cost.
-score : Model -> I64
-score = |model| {
-    removed = tile_count - List.len(List.keep_if(model.faces, |f| f != gone))
-    bonus = if model.won { 500 } else { 0 }
-    (removed / 2 * 100).to_i64_wrap() - (model.shuffles * 50).to_i64_wrap() - (hints_used(model) * 150).to_i64_wrap() + bonus
+undos_used : Model -> U64
+undos_used = |model| List.count_if(model.history, |move| move == "undo")
+
+## Escalation: higher levels allow fewer hints and shuffles per deal.
+hint_cap : U64 -> U64
+hint_cap = |level| if level >= 5 { 2 } else { 7 - level }
+
+shuffle_cap : U64 -> U64
+shuffle_cap = |level| if level >= 3 { 1 } else { 4 - level }
+
+hints_left : Model -> U64
+hints_left = |model| if hints_used(model) >= hint_cap(model.level) { 0 } else { hint_cap(model.level) - hints_used(model) }
+
+shuffles_left : Model -> U64
+shuffles_left = |model| if model.shuffles >= shuffle_cap(model.level) { 0 } else { shuffle_cap(model.level) - model.shuffles }
+
+free_pair_count : List(U64) -> U64
+free_pair_count = |faces| {
+    free = free_tiles(faces)
+    List.fold(free, 0, |total, i| total + List.count_if(free, |j| j > i and matches(List.get(faces, i) ?? gone, List.get(faces, j) ?? gone)))
 }
 
+## Live arcade score. Pairs pay 100 and clearing pays a level-scaled
+## bonus; hints cost 150, 250, ... shuffles 50, 100, ... undos 25 each,
+## and resets/reseeds 200 each. Costs are read from history and the
+## campaign counters, which undo never rewrites, so no cycle refunds.
+deal_gains : Model -> U64
+deal_gains = |model| {
+    removed = tile_count - List.len(List.keep_if(model.faces, |f| f != gone))
+    bonus = if model.won { 500 + 100 * ((if model.level > 10 { 10 } else { model.level }) - 1) } else { 0 }
+    removed / 2 * 100 + bonus
+}
+
+deal_costs : Model -> U64
+deal_costs = |model| {
+    hints = hints_used(model)
+    hint_total = if hints == 0 { 0 } else { 150 * hints + 50 * hints * (hints - 1) }
+    hint_total + 25 * model.shuffles * (model.shuffles + 1) + 25 * undos_used(model)
+}
+
+score : Model -> I64
+score = |model| model.banked.to_i64_wrap() + deal_gains(model).to_i64_wrap() - deal_costs(model).to_i64_wrap() - (200 * (model.resets + model.reseeds)).to_i64_wrap()
+
+## Projected grade for this deal: hints weigh most, then shuffles,
+## then undos. S is a clean clear with none of them.
 grade : Model -> Str
-grade = |model| if hints_used(model) == 0 { "S" } else if hints_used(model) <= 2 { "A" } else if hints_used(model) <= 5 { "B" } else { "C" }
+grade = |model| {
+    penalty = 3 * hints_used(model) + 2 * model.shuffles + undos_used(model)
+    if penalty == 0 { "S" } else if penalty <= 3 { "A" } else if penalty <= 7 { "B" } else if penalty <= 12 { "C" } else { "D" }
+}
 
 ## The topmost tile on the layout covering a half-tile cell, or 144.
 tile_at : List(U64), U64, U64 -> U64
@@ -500,19 +741,22 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
         tap = Pointer.read(event)
         button = tap.button
-        valid = tap.release and tap.is_click
-        if !valid {
+        if !(tap.release and tap.is_click) {
             model
         } else if button == "primary" {
             i = tile_at(model.faces, tap.x, tap.y)
-            if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
+            if i == no_tile {
+                reject(model, "No tile there: click a tile on the layout, or select <id> from the Free list.")
+            } else {
+                apply_move(model, "select ${(i + 1).to_str()}")
+            }
         } else if button == "secondary" {
             apply_move(model, "deselect")
         } else {
-            model
+            reject(model, "That pointer button does nothing here: primary click selects, secondary click deselects.")
         }
     }
-    Err(_) => model
+    Err(_) => reject(model, "That input was not a command or a pointer click. Type help for the commands.")
 }
 
 ## ---- views -----------------------------------------------------------------------
@@ -543,17 +787,52 @@ map_cell = |model, x, y| {
     }
 }
 
+## The declared button row: every label works typed exactly as shown,
+## brackets included, and only buttons that do something right now are
+## listed. Commands that need an id or a seed stay in the help line.
+buttons_row : Model -> Str
+buttons_row = |model| {
+    live = !(model.won) and !(model.lost)
+    specs = [
+        { label: "[hint]", show: live and has_pair(model.faces) and hints_left(model) > 0 },
+        { label: "[deselect]", show: live and model.selected != no_tile },
+        { label: "[undo]", show: live and !(List.is_empty(model.undo)) },
+        { label: "[shuffle]", show: live and !(has_pair(model.faces)) and shuffles_left(model) > 0 },
+        { label: "[resign]", show: live },
+        { label: "[next]", show: model.won or model.lost },
+        { label: "[reset]", show: !(List.is_empty(model.history)) or model.won or model.lost },
+        { label: "[help]", show: Bool.True },
+    ]
+    labels = List.map(List.keep_if(specs, |spec| spec.show), |spec| spec.label)
+    "Buttons: ${Str.join_with(labels, " ")}"
+}
+
 view : Model -> Str
 view = |model| {
     rows = List.map(RocList.range(0, 16), |y| Str.join_with(List.map(RocList.range(0, 30), |x| map_cell(model, x, y)), ""))
     left = List.len(List.keep_if(model.faces, |f| f != gone))
     free = free_tiles(model.faces)
     free_text = Str.join_with(List.map(free, |i| "${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}"), " ")
+    pairs = free_pair_count(model.faces)
+    projected = if model.won { "" } else { " projected" }
+    goal = "GOAL: clear all 144 tiles (72 pairs) at level ${model.level.to_str()} - score ${score(model).to_str()} (banked ${model.banked.to_str()}), grade ${grade(model)}${projected}; S needs no hints, shuffles or undos this deal"
+    danger =
+        if model.won {
+            "DANGER: none - deal cleared; next banks the score and raises the level (fewer hints and shuffles)"
+        } else if model.lost {
+            "DANGER: deal lost - next deals again at level ${model.level.to_str()}, reset replays this seed for -200"
+        } else if pairs == 0 {
+            "DANGER: no free pair matches - shuffle (${shuffles_left(model).to_str()} left) or undo, or the deal is lost"
+        } else if pairs == 1 {
+            "DANGER: only 1 free pair matches - taking it may strand the rest; ${hints_left(model).to_str()} hints and ${shuffles_left(model).to_str()} shuffles left"
+        } else {
+            "DANGER: ${pairs.to_str()} free pairs match; a wrong pair can strand tiles - ${hints_left(model).to_str()} hints and ${shuffles_left(model).to_str()} shuffles left this deal"
+        }
     status =
         if model.won {
             "CLEARED in ${List.len(model.history).to_str()} moves with ${model.shuffles.to_str()} shuffles - score ${score(model).to_str()} grade ${grade(model)} - next deals again"
         } else if model.lost {
-            "STUCK: no free pair matches and no shuffle can clear the rest - reset or new"
+            "STUCK: this deal is lost - next, reset or new <seed>"
         } else if has_pair(model.faces) {
             "${left.to_str()} tiles left - ${List.len(free).to_str()} free - shuffles ${model.shuffles.to_str()} - score ${score(model).to_str()}"
         } else {
@@ -565,8 +844,8 @@ view = |model| {
         } else {
             "Selected ${(model.selected + 1).to_str()}:${face_code(List.get(model.faces, model.selected) ?? gone)}"
         }
-    help = "select <id>, match <id> <id>, deselect, hint (-150), undo, shuffle (only when stuck), next after a win/loss, reset, new <seed>"
-    Str.join_with(List.concat(List.concat(["MAHJONG SOLITAIRE turtle seed=${model.seed.to_str()}"], rows), [status, selected_line, "Free: ${free_text}", help, "[Hint] [Undo] [Shuffle] [Next] [Reset]"]), "\n")
+    help = "select <id>, match <id> <id>, deselect, hint (capped, escalating cost), undo (-25), shuffle (only when stuck), resign, next after a win/loss, reset (-200), new <seed>, help"
+    Str.join_with(List.concat(List.concat(["MAHJONG SOLITAIRE turtle seed=${model.seed.to_str()} level=${model.level.to_str()}", goal, danger], rows), [status, "Notice: ${model.notice}", selected_line, "Free: ${free_text}", help, buttons_row(model)]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -600,7 +879,16 @@ records = |model| {
             { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
             { key: "can_undo", value: RocJson.Bool(!(List.is_empty(model.undo))) },
             { key: "score", value: RocJson.Number(score(model).to_str()) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+            { key: "grade", value: RocJson.String(grade(model)) },
             { key: "hints", value: RocJson.Number(hints_used(model).to_str()) },
+            { key: "hints_left", value: RocJson.Number(hints_left(model).to_str()) },
+            { key: "shuffles_left", value: RocJson.Number(shuffles_left(model).to_str()) },
+            { key: "undos", value: RocJson.Number(undos_used(model).to_str()) },
+            { key: "resets", value: RocJson.Number(model.resets.to_str()) },
+            { key: "reseeds", value: RocJson.Number(model.reseeds.to_str()) },
+            { key: "notice", value: RocJson.String(model.notice) },
             { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
             { key: "won", value: RocJson.Bool(model.won) },
             { key: "lost", value: RocJson.Bool(model.lost) },
@@ -623,9 +911,10 @@ records = |model| {
 
 ## Canonical complete state: the seed fixes the deal and the history replays
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
-## checks. Faces are not stored, so covered faces stay out of saves too.
-snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
+## checks, and the campaign fields ride along additively. Faces are not
+## stored, so covered faces stay out of saves too.
+snapshot_body : Model -> Str
+snapshot_body = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -635,31 +924,62 @@ snapshot = |model| RocJson.encode_or(
         { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(model.lost) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "resets", value: RocJson.Number(model.resets.to_str()) },
+        { key: "reseeds", value: RocJson.Number(model.reseeds.to_str()) },
     ]),
     "{}",
 )
 
-## Re-deal the seed and replay. Any move that does not apply, or a check
-## field that disagrees with the replay, restores a fresh seed-zero game.
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+## Re-deal the seed inside its campaign and replay. The campaign fields
+## are additive: a legacy snapshot without them restores as level 1
+## with nothing banked. Forged values are bounded (level 1 to 99,
+## banked no more than a clean clear of every earlier level could have
+## paid, resets and reseeds capped, history capped and required to be
+## canonical), and any move that does not apply, or a check field that
+## disagrees with the replay, restores a fresh seed-zero game. The
+## notice is re-derived by the replay, never read from the snapshot.
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
+        level = RocJson.get_number_u64_or(doc, "level", 1)
+        banked = RocJson.get_number_u64_or(doc, "banked", 0)
+        resets = RocJson.get_number_u64_or(doc, "resets", 0)
+        reseeds = RocJson.get_number_u64_or(doc, "reseeds", 0)
+        history = RocJson.get_strings_or(doc, "history", [])
+        bounded = level >= 1 and level <= 99 and banked <= (level - 1) * 9000 and resets <= 10000 and reseeds <= 10000 and List.len(history) <= 5000 and List.all(history, |move| move == canonical_move(move))
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) or !(bounded) {
             init(0)
         } else {
-            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
-            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal_campaign(RocJson.get_number_u64_or(doc, "seed", 0), level, banked, resets, reseeds)
+            replayed = List.fold(history, { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             left = List.len(List.keep_if(m.faces, |f| f != gone))
-            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
+            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.has_number_u64(doc, "selected") and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
             if consistent { m } else { init(0) }
         }
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 ## ---- helpers -------------------------------------------------------------------
 
@@ -725,10 +1045,11 @@ expect matches(4, 4) and !(matches(4, 5)) and matches(34, 37) and matches(38, 41
 expect List.all([0, 1, 2], |seed| {
     moves = plan_moves(seed)
     done = play(deal(seed), moves)
-    List.len(moves) == 72 and done.won and !(done.lost) and !(play(deal(seed), List.drop_last(moves, 1)).won) and update(done, 0, "undo") == done
+    List.len(moves) == 72 and done.won and !(done.lost) and !(play(deal(seed), List.drop_last(moves, 1)).won) and update(done, 0, "undo").faces == done.faces and update(done, 0, "undo").history == done.history and Str.contains(update(done, 0, "undo").notice, "already cleared")
 })
 
-## Illegal moves leave the state unchanged.
+## Illegal moves leave the game state unchanged and explain themselves
+## in the notice. A non-click pointer event is not a move at all.
 expect {
     g = deal(2)
     blocked = first_where(RocList.range(0, tile_count), 0, |i| !(is_free(g.faces, i)))
@@ -750,10 +1071,14 @@ expect {
             "dance",
             "new x",
             "reset",
-            "{\"type\":\"pointer\"}",
+            "next",
+            "",
         ],
-        |bad| update(g, 0, bad) == g,
-    ) and a != b
+        |bad| {
+            after = update(g, 0, bad)
+            after.faces == g.faces and after.history == g.history and after.selected == g.selected and after.shuffles == g.shuffles and after.notice != g.notice
+        },
+    ) and a != b and update(g, 0, "{\"type\":\"pointer\"}") == g
 }
 
 ## Selecting: a second matching tile removes the pair, the same tile twice
@@ -777,7 +1102,7 @@ expect {
     top = update(g, 0, Pointer.click("primary", 13, 7))
     corner = update(g, 0, Pointer.click("primary", 2, 15))
     away = update(top, 0, Pointer.click("secondary", 0, 0))
-    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)) == g and update(g, 0, Pointer.click("middle", 13, 7)) == g
+    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)).faces == g.faces and Str.contains(update(g, 0, Pointer.click("primary", 0, 0)).notice, "No tile there") and Str.contains(update(g, 0, Pointer.click("middle", 13, 7)).notice, "does nothing")
 }
 
 ## Undo takes back the last removal.
@@ -807,7 +1132,7 @@ expect {
 expect {
     g = crafted([{ i: 143, f: 5 }, { i: 139, f: 5 }, { i: 0, f: 7 }, { i: 11, f: 7 }])
     after = update(g, 0, "match 1 12")
-    after.lost and !(after.won) and update(after, 0, "shuffle") == after and update(after, 0, "undo") == after and Str.contains(view(after), "STUCK") and Str.contains(records(after), "\"outcome\":\"lost\"")
+    after.lost and !(after.won) and update(after, 0, "shuffle").faces == after.faces and Str.contains(update(after, 0, "undo").notice, "lost") and Str.contains(view(after), "STUCK") and Str.contains(view(after), "[next]") and Str.contains(records(after), "\"outcome\":\"lost\"")
 }
 
 ## Snapshot and restore round-trip at every step, and a restored game
@@ -834,9 +1159,15 @@ expect {
     g = update(deal(2), 0, List.first(plan_moves(2)) ?? "")
     restore(snapshot({ ..g, won: Bool.True })) == init(0) and restore(snapshot({ ..g, shuffles: 2 })) == init(0) and restore(snapshot({ ..g, selected: 4 })) == init(0) and restore(snapshot({ ..g, history: ["select 999"] })) == init(0)
 }
+## Reset re-deals the same seed at the same level for -200 and keeps the
+## campaign; new keeps the level and banked score once play has started,
+## but is a free setup choice on an untouched game.
 expect {
     g = deal(2)
-    update(update(g, 0, List.first(plan_moves(2)) ?? ""), 0, "reset") == g and update(g, 0, "new 9") == deal(9)
+    played = update(g, 0, List.first(plan_moves(2)) ?? "")
+    reset = update(played, 0, "reset")
+    reseeded = update(played, 0, "new 9")
+    reset.faces == g.faces and reset.seed == 2 and reset.level == 1 and reset.resets == 1 and score(reset) == -200 and restore(snapshot(reset)) == reset and reseeded.seed == 9 and reseeded.reseeds == 1 and score(reseeded) == -200 and update(g, 0, "new 9") == deal(9)
 }
 
 ## Hidden information: covered faces never show. At the deal 84 tiles are
@@ -848,9 +1179,51 @@ expect {
     uncovered == 84 and hidden == 60 and !(Str.contains(snapshot(g), "\"p1\"")) and Str.contains(view(g), "MAHJONG SOLITAIRE turtle seed=6")
 }
 
-## Arcade pass: hint selects a free pair tile, live score, next, buttons.
+## Arcade pass: hint selects one tile of a free pair (never its
+## partner), live score and grade, GOAL and DANGER lines, and a
+## state-aware Buttons row whose labels work typed exactly.
 expect {
     g = init(0)
     hinted = update(g, 0, "hint")
-    hinted.selected != no_tile and is_free(hinted.faces, hinted.selected) and hints_used(hinted) == 1 and score(hinted) == -150 and update(g, 0, "next") == g and Str.contains(view(g), "[Hint] [Undo] [Shuffle] [Next] [Reset]") and restore(snapshot(hinted)) == hinted
+    hinted.selected != no_tile and is_free(hinted.faces, hinted.selected) and hints_used(hinted) == 1 and score(hinted) == -150 and grade(hinted) == "A" and Str.contains(update(g, 0, "next").notice, "still live") and Str.contains(view(g), "GOAL: clear all 144 tiles") and Str.contains(view(g), "DANGER:") and Str.contains(view(g), "Buttons: [hint] [resign] [help]") and update(g, 0, "[hint]") == hinted and update(g, 0, " [HINT]! ") == hinted and restore(snapshot(hinted)) == hinted
+}
+
+## Canonicalisation and aliases: case, brackets, leading zeroes and
+## short forms all land on the same recorded move.
+expect {
+    g = deal(3)
+    first = List.first(plan_moves(3)) ?? ""
+    played = update(g, 0, first)
+    update(g, 0, "SEL 076") == update(g, 0, "select 76") and update(played, 0, "U") == update(played, 0, "undo") and update(g, 0, "sh").notice == update(g, 0, "shuffle").notice and Str.contains(update(g, 0, "select 999").notice, "out of range") and Str.contains(update(g, 0, "dance").notice, "Unknown command") and Str.contains(update(g, 0, "shuffle").notice, "only for when stuck")
+}
+
+## Hints escalate, are capped per deal, and are never refunded by
+## deselecting or undoing; undo/redo cycles lose score instead of
+## farming it.
+expect {
+    g = init(0)
+    twice = play(g, ["hint", "deselect", "hint"])
+    capped = play(g, ["hint", "deselect", "hint", "deselect", "hint", "deselect", "hint", "deselect", "hint", "deselect", "hint", "deselect", "hint"])
+    first = List.first(plan_moves(0)) ?? ""
+    cycled = play(g, [first, "undo", first])
+    hints_used(twice) == 2 and score(twice) == -400 and Str.contains(twice.notice, "-250") and hints_used(capped) == 6 and Str.contains(capped.notice, "No hints left") and score(capped) == -2400 and score(cycled) == 75 and undos_used(cycled) == 1
+}
+
+## Winning and typing next banks the deal score and escalates: level 2,
+## a jumped seed and a smaller hint cap. Resigning loses the deal and
+## next deals again at the same level with nothing banked.
+expect {
+    done = play(deal(0), plan_moves(0))
+    nxt = update(done, 0, "next")
+    resigned = update(deal(0), 0, "resign")
+    again = update(resigned, 0, "next")
+    done.won and score(done) == 7700 and grade(done) == "S" and nxt.level == 2 and nxt.banked == 7700 and nxt.seed == 1009 and hint_cap(nxt.level) == 5 and shuffle_cap(nxt.level) == 2 and Str.contains(view(nxt), "level=2") and resigned.lost and Str.contains(view(resigned), "[next]") and again.level == 1 and again.banked == 0 and again.seed == 1009 and !(again.lost)
+}
+
+## Snapshots: legacy saves without the campaign fields still restore,
+## and forged campaign values or non-canonical history are rejected.
+expect {
+    legacy = "{\"version\":1,\"seed\":2,\"history\":[],\"left\":144,\"selected\":144,\"shuffles\":0,\"won\":false,\"lost\":false}"
+    g = deal(2)
+    restore(legacy) == g and restore(snapshot({ ..g, level: 100 })) == init(0) and restore(snapshot({ ..g, banked: 1 })) == init(0) and restore(snapshot({ ..g, resets: 10001 })) == init(0) and restore(snapshot({ ..g, history: ["u"] })) == init(0) and restore(snapshot({ ..g, history: ["select 076"] })) == init(0)
 }

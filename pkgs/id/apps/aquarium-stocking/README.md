@@ -6,13 +6,13 @@ The calculations assume complete mixing. They are calculation aids only, not vet
 
 ## Tank Rescue (game)
 
-Goal: bring the tank's nitrate down to the target ppm before your moves or water budget run out. Each `pour <1-75>` changes that percent of the tank, moving nitrate toward the tap-water ppm — so judging the exact percent matters, and overshooting wastes water bonus.
+GOAL: bring the tank's nitrate down to the target ppm before your moves or water budget run out. Each `pour <1-75>` changes that percent of the tank, moving nitrate toward the tap-water ppm. DANGER: waste raises nitrate after each non-winning pour at higher levels, so dithering loses. Finished levels are graded S-F (clean, hint-free wins grade highest; losses grade E/F).
 
-- `play [easy|normal|hard]` — start a new run at level 1 (easy: 4 moves, +25% water; normal: 3 moves; hard: 2 moves, -15% water, double score). `reset` clears the run but keeps the chosen difficulty.
-- `pour <1-75>` — change that percent of the tank (aliases `small`/`medium`/`large`, `pour10`/`pour25`/`pour50` canonicalise to `pour 10/25/50`). Live score: points per ppm removed, plus a win bonus for level, spare moves, and spare water. Running out of moves/water above target loses the level.
-- `hint` — free: the exact winning pour, or why it cannot fit the remaining water/moves.
-- `undo` — refund the last pour (otherwise the calculator undo). `retry` — replay the level at its starting score. `next` — advance after a win; levels escalate (bigger tank, higher start ppm, dirtier tap water, tighter water budget).
-- Text/terminal views end with the button row `[play] [pour 10] [pour 25] [pour 50] [hint] [undo] [next] [reset]` (<= 78 cols). Calculator records lines are unchanged by the game; a game run appends one validated `game1 ...` line to the snapshot, and calculator-only snapshots stay byte-identical to before.
+- `play [easy|normal|hard]` — start a new run at level 1 (easy: 4 moves, +25% water; normal: 3 moves; hard: 2 moves, -15% water, double score). Non-zero seeds rotate tank/start/tap parameters per level (seed 0 is the legacy set). `reset` clears the run but keeps difficulty, seed and outstanding debt.
+- `pour <1-75>` — change that percent of the tank (aliases `small`/`medium`/`large`, `pour10`/`pour25`/`pour50` canonicalise to `pour 10/25/50`; brackets and case canonicalise too, so `[POUR 50]` works). Live score: points per ppm removed, plus a win bonus for level, spare moves, and spare water; points pay outstanding debt first. Running out of moves/water above target loses the level.
+- `hint` — costed and capped: first hint 25 debt, second 50, max 2 per level. `undo` — one per level, 15 debt, no refund of hint debt (otherwise the calculator undo). Debt survives undo, retry, `play` and `reset`, so it cannot be farmed away. `retry` — replay the level at its starting score (debt kept). `next` — after a win, escalate to a harder level; after a loss, retry the same level eased (+1 move, +20% water, max 3 eases).
+- While a round is playing, the calculator/workspace verbs are locked (they would be an exact-pour oracle); refusals are loud `ERROR:` messages that consume no move, water, score or debt. They unlock when the round ends.
+- Text/terminal views end with a state-aware `Buttons:` row whose labels are verbatim typed commands (only currently-valid, affordable commands are shown). Calculator records lines are unchanged by the game; a game run appends one reachable-state-validated `game2 ...` line to the snapshot (legacy `game1 ...` lines still restore), and calculator-only snapshots stay byte-identical to before.
 
 ## Commands
 
@@ -33,4 +33,21 @@ Goal: bring the tank's nitrate down to the target ppm before your moves or water
 - **App ID & Route:** `aquarium-stocking` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/aquarium-stocking`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`).
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Tests & Build:** `roc test core/main.roc` (28 inline `expect` tests in `core/App.roc`, including a Tank Rescue completion playthrough) and `bash web/build.sh` (from `pkgs/id/apps/aquarium-stocking/`).
+- **Tests & Build:** `roc test core/main.roc` (34 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands) and `bash web/build.sh` (from `pkgs/id/apps/aquarium-stocking/`).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

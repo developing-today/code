@@ -126,7 +126,7 @@ current = |model| match List.last(model.journal) {
 }
 
 help_text : Str
-help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | challenge (begin/play) | check (submit) | hint (clue) | next (continue) | restart (again) | reset | help. Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]"
+help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | challenge (begin/play) | check (submit) | hint (clue) | next (continue) | restart (again) | reset | help."
 
 is_single_word_command : Str -> Bool
 is_single_word_command = |command| List.any(["challenge", "begin", "play", "check", "submit", "hint", "clue", "next", "continue", "restart", "again", "help", "usage", "undo", "redo", "journal", "reset", "clear", "deg", "rad", "rpn", "alg"], |c| c == command)
@@ -141,7 +141,7 @@ update = |model, _pid, raw_ev| {
     if List.len(Str.to_utf8(line)) > max_input {
         fail(model, "ERROR line too long")
     } else if line == "" {
-        fail(model, "ERROR empty command - type help. Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
+        fail(model, "ERROR empty command - type help. ${buttons_line(model)}")
     } else if is_single_word_command(command) and rest != "" {
         fail(model, "ERROR ${command} takes no arguments - type help")
     } else {
@@ -151,7 +151,7 @@ update = |model, _pid, raw_ev| {
             "hint" | "clue" => challenge_cmd(model, "hint")
             "next" | "continue" => challenge_cmd(model, "next")
             "restart" | "again" => challenge_cmd(model, "restart")
-            "help" | "usage" => fail(model, help_text)
+            "help" | "usage" => fail(model, "${help_text} ${buttons_line(model)}")
             "undo" => undo(model)
             "redo" => redo(model)
             "journal" => fail(model, "JOURNAL ${U64.to_str(List.len(model.journal))} entries, ${U64.to_str(List.len(model.undone))} to redo")
@@ -1019,17 +1019,31 @@ with_game = |model, game, msg| { base: model.base, journal: model.journal, undon
 ## ---- challenge mode (lane TR, hardened lane XD) -------------------------
 ## A campaign is 5 escalating rounds (3 lives in rounds 1-2, then 2).
 ## `game` encodes "round:score:lives:state:baseline:hints:faults:offset:
-## hinted_round" (state 0 playing, 1 round won, 2 campaign lost, 3 campaign
-## won; empty = calculator only). Legacy 4-field games still parse, with
-## the extra fields defaulting to 0. `baseline` is the last journal id when
+## hinted_round[:debt:variant]" (state 0 playing, 1 round won, 2 campaign
+## lost, 3 campaign won; empty = calculator only). Legacy 4-field games
+## still parse, with the extra fields defaulting to 0, and a game with no
+## debt and the legacy variant encodes byte-identically to the 9-field
+## form. `debt` is unpaid hint/forfeit cost: it survives restart, loss
+## and a new campaign and is deducted from the next payout, so a hint is
+## never free. `variant` rotates the round targets (seed picks the first
+## offset/variant; each new campaign or restart rotates both, so a
+## memorised order/answer set does not replay). `baseline` is the last journal id when
 ## the round started: the finishing line must be committed after it, so a
 ## stack prepared before `challenge`/`next` cannot be submitted as-is.
 ## `offset` rotates the round order by seed, so init's seed is not ignored.
 ## Calculator lines, undo and redo never touch score/lives/hints, so they
 ## cannot refund a hint or a wrong check. Starting a round keeps the
 ## calculator stack/variables/mode/angle; only the baseline moves.
-buttons_line : Str
-buttons_line = "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]"
+## Button labels are exact typed commands (the deck sends them verbatim),
+## state-aware per phase: no dead buttons for actions that cannot run.
+buttons_line : Model -> Str
+buttons_line = |model| if model.game == "" {
+    "Buttons: [challenge] [help]"
+} else if game_state(model) == 0 {
+    "Buttons: [check]${if game_hinted_round(model) == game_round(model) or game_hints(model) >= 5 { "" } else { " [hint]" }} [${if current(model).angle == "deg" { "rad" } else { "deg" }}] [restart] [help]"
+} else {
+    "Buttons: [next] [restart] [help]"
+}
 
 game_num : Str, U64 -> U64
 game_num = |g, idx| U64.from_str(List.get(Str.split_on(g, ":"), idx) ?? "0") ?? 0
@@ -1061,8 +1075,18 @@ game_offset = |model| game_num(model.game, 7)
 game_hinted_round : Model -> U64
 game_hinted_round = |model| game_num(model.game, 8)
 
-make_game : U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Str
-make_game = |round, score, lives, state, baseline, hints, faults, offset, hinted| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${baseline.to_str()}:${hints.to_str()}:${faults.to_str()}:${offset.to_str()}:${hinted.to_str()}"
+game_debt : Model -> U64
+game_debt = |model| game_num(model.game, 9)
+
+game_variant : Model -> U64
+game_variant = |model| game_num(model.game, 10)
+
+make_game : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state, baseline, hints, faults, offset, hinted, debt, variant| if debt == 0 and variant == 0 {
+    "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${baseline.to_str()}:${hints.to_str()}:${faults.to_str()}:${offset.to_str()}:${hinted.to_str()}"
+} else {
+    "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}:${baseline.to_str()}:${hints.to_str()}:${faults.to_str()}:${offset.to_str()}:${hinted.to_str()}:${debt.to_str()}:${variant.to_str()}"
+}
 
 last_id : Model -> U64
 last_id = |model| match List.last(model.journal) {
@@ -1081,21 +1105,25 @@ grade_of = |score| if score >= 725 { "S" } else if score >= 600 { "A" } else if 
 
 challenge_line : Model -> Str
 challenge_line = |model| if model.game == "" {
-    "GOAL: clear 5 escalating rounds (3 lives, then 2; hint -25 from payout). Press [Challenge]. ${buttons_line}"
+    "GOAL: clear 5 escalating rounds (3 lives, then 2; hint -25 debt from payout, max 5 per campaign). Press [challenge]. ${buttons_line(model)}"
 } else if game_state(model) == 3 {
-    "GOAL CAMPAIGN WON score ${game_score(model).to_str()} grade ${grade_of(game_score(model))} hints ${game_hints(model).to_str()} faults ${game_faults(model).to_str()} - [Next] or [Restart] for a new campaign. ${buttons_line}"
+    "GOAL CAMPAIGN WON score ${game_score(model).to_str()} grade ${grade_of(game_score(model))} hints ${game_hints(model).to_str()} faults ${game_faults(model).to_str()}${debt_text(model)} - [next] or [restart] for a new campaign. ${buttons_line(model)}"
 } else if game_state(model) == 1 {
-    "GOAL round ${game_round(model).to_str()}/5 WON score ${game_score(model).to_str()} - [Next] for a harder round. ${buttons_line}"
+    "GOAL round ${game_round(model).to_str()}/5 WON score ${game_score(model).to_str()}${debt_text(model)} - [next] for a harder round. ${buttons_line(model)}"
 } else if game_state(model) == 2 {
-    "GOAL CAMPAIGN LOST round ${game_round(model).to_str()}/5 score ${game_score(model).to_str()} grade F - [Next] or [Restart] for a new campaign. ${buttons_line}"
+    "GOAL CAMPAIGN LOST round ${game_round(model).to_str()}/5 score ${game_score(model).to_str()} grade F${debt_text(model)} - [next] or [restart] for a new campaign. ${buttons_line(model)}"
 } else {
-    "GOAL round ${game_round(model).to_str()}/5: ${challenge_prompt(prompt_index(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life - a wrong check loses the campaign" } else { "" }} hints ${game_hints(model).to_str()} faults ${game_faults(model).to_str()} ${buttons_line}"
+    "GOAL round ${game_round(model).to_str()}/5: ${challenge_prompt(prompt_index(model), game_variant(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life - a wrong check loses the campaign" } else { "" }} hints ${game_hints(model).to_str()} faults ${game_faults(model).to_str()}${debt_text(model)} ${buttons_line(model)}"
 }
+
+debt_text : Model -> Str
+debt_text = |model| if game_debt(model) > 0 { " debt ${game_debt(model).to_str()}" } else { "" }
 
 start_campaign : Model, Str -> Model
 start_campaign = |model, label| {
-    offset = if model.game == "" { model.seed % 5 } else { game_offset(model) }
-    with_game(model, make_game(1, 0, 3, 0, last_id(model), 0, 0, offset, 0), "${label} round 1/5: ${challenge_prompt(offset)} Calculator kept; the finishing line must come after this. Then check.")
+    offset = if model.game == "" { model.seed % 5 } else { (game_offset(model) + 1) % 5 }
+    variant = if model.game == "" { (model.seed / 5) % 3 } else { (game_variant(model) + 1) % 3 }
+    with_game(model, make_game(1, 0, 3, 0, last_id(model), 0, 0, offset, 0, game_debt(model), variant), "${label} round 1/5: ${challenge_prompt(offset, variant)} Calculator kept; the finishing line must come after this. Then check.${debt_text(model)}")
 }
 
 challenge_cmd : Model, Str -> Model
@@ -1103,13 +1131,19 @@ challenge_cmd = |model, cmd| match cmd {
     "challenge" => if model.game == "" or game_state(model) == 2 or game_state(model) == 3 {
         start_campaign(model, "CHALLENGE")
     } else {
-        with_game(model, model.game, "CHALLENGE already open round ${game_round(model).to_str()}/5 score ${game_score(model).to_str()} lives ${game_lives(model).to_str()} kept - check to submit, next after a win, or restart (forfeit -50, +1 fault).")
+        with_game(model, model.game, "CHALLENGE already open round ${game_round(model).to_str()}/5 score ${game_score(model).to_str()} lives ${game_lives(model).to_str()} kept - check to submit, next after a win, or restart (forfeit banked score, +1 fault).")
     }
     "restart" => if model.game == "" or game_state(model) == 2 or game_state(model) == 3 {
         start_campaign(model, "RESTART")
     } else {
-        score = if game_score(model) >= 50 { game_score(model) - 50 } else { 0 }
-        with_game(model, make_game(1, score, 3, 0, last_id(model), game_hints(model), game_faults(model) + 1, game_offset(model), 0), "RESTART forfeit -50, +1 fault: round 1/5: ${challenge_prompt(game_offset(model))} Calculator kept; the finishing line must come after this.")
+        ## Forfeiting the banked score (plus any unpaid part of the 50
+        ## forfeit as debt) closes the win-round-1/restart farming loop;
+        ## hints, faults and debt survive, and the rounds rotate.
+        shortfall = if game_score(model) >= 50 { 0 } else { 50 - game_score(model) }
+        offset = (game_offset(model) + 1) % 5
+        variant = (game_variant(model) + 1) % 3
+        debt = if game_debt(model) + shortfall > 500 { 500 } else { game_debt(model) + shortfall }
+        with_game(model, make_game(1, 0, 3, 0, last_id(model), game_hints(model), game_faults(model) + 1, offset, 0, debt, variant), "RESTART forfeit banked score, +1 fault${if debt > 0 { ", debt ${debt.to_str()}" } else { "" }}: round 1/5: ${challenge_prompt(offset, variant)} Calculator kept; the finishing line must come after this.")
     }
     "next" => if model.game == "" or game_state(model) == 2 or game_state(model) == 3 {
         start_campaign(model, "CHALLENGE")
@@ -1117,14 +1151,17 @@ challenge_cmd = |model, cmd| match cmd {
         round = game_round(model) + 1
         lives = round_lives(round)
         idx = (round - 1 + game_offset(model)) % 5
-        with_game(model, make_game(round, game_score(model), lives, 0, last_id(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model)), "CHALLENGE round ${round.to_str()}/5: ${challenge_prompt(idx)} ${lives.to_str()} lives${if lives == 2 { " DANGER fewer lives from round 3" } else { "" }}. Calculator kept; the finishing line must come after this.")
+        with_game(model, make_game(round, game_score(model), lives, 0, last_id(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model), game_debt(model), game_variant(model)), "CHALLENGE round ${round.to_str()}/5: ${challenge_prompt(idx, game_variant(model))} ${lives.to_str()} lives${if lives == 2 { " DANGER fewer lives from round 3" } else { "" }}. Calculator kept; the finishing line must come after this.")
     } else {
-        with_game(model, model.game, "CHALLENGE still open round ${game_round(model).to_str()}/5 lives ${game_lives(model).to_str()} - no skipping; check to submit or restart (forfeit -50, +1 fault).")
+        with_game(model, model.game, "CHALLENGE still open round ${game_round(model).to_str()}/5 lives ${game_lives(model).to_str()} - no skipping; check to submit or restart (forfeit banked score, +1 fault).")
     }
-    "hint" => if model.game != "" and game_state(model) == 0 and game_hinted_round(model) == game_round(model) {
+    "hint" => if model.game != "" and game_state(model) == 0 and game_hints(model) >= 5 {
+        with_game(model, model.game, "HINT cap reached (5 per campaign, no charge) - solve it or restart.")
+    } else if model.game != "" and game_state(model) == 0 and game_hinted_round(model) == game_round(model) {
         with_game(model, model.game, "HINT already bought this round (no extra charge): ${challenge_hint(prompt_index(model))}")
     } else if model.game != "" and game_state(model) == 0 {
-        with_game(model, make_game(game_round(model), game_score(model), game_lives(model), 0, game_baseline(model), game_hints(model) + 1, game_faults(model), game_offset(model), game_round(model)), "HINT (-25 from this round's payout, once per round): ${challenge_hint(prompt_index(model))}")
+        debt = if game_debt(model) + 25 > 500 { 500 } else { game_debt(model) + 25 }
+        with_game(model, make_game(game_round(model), game_score(model), game_lives(model), 0, game_baseline(model), game_hints(model) + 1, game_faults(model), game_offset(model), game_round(model), debt, game_variant(model)), "HINT (-25 debt, paid from the next payout even after restart or loss; once per round, max 5 per campaign): ${challenge_hint(prompt_index(model))}")
     } else {
         with_game(model, model.game, "HINT: no open challenge - start with challenge first.")
     }
@@ -1132,46 +1169,48 @@ challenge_cmd = |model, cmd| match cmd {
         with_game(model, model.game, "CHECK: no open challenge - start with challenge or next.")
     } else if challenge_met(model) {
         payout_base = 100 + 25 * game_lives(model)
-        payout = if game_hinted_round(model) == game_round(model) { payout_base - 25 } else { payout_base }
+        paid = if game_debt(model) < payout_base { game_debt(model) } else { payout_base }
+        payout = payout_base - paid
+        debt = game_debt(model) - paid
         score = game_score(model) + payout
         if (game_round(model) - 1) % 5 == 4 {
-            with_game(model, make_game(game_round(model), score, game_lives(model), 3, game_baseline(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model)), "CHALLENGE WON round ${game_round(model).to_str()}/5 (+${payout.to_str()}) CAMPAIGN WON score ${score.to_str()} grade ${grade_of(score)} - next or restart for a new campaign.")
+            with_game(model, make_game(game_round(model), score, game_lives(model), 3, game_baseline(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model), debt, game_variant(model)), "CHALLENGE WON round ${game_round(model).to_str()}/5 (+${payout.to_str()}) CAMPAIGN WON score ${score.to_str()} grade ${grade_of(score)}${if debt > 0 { " debt ${debt.to_str()} carried" } else { "" }} - next or restart for a new campaign.")
         } else {
-            with_game(model, make_game(game_round(model), score, game_lives(model), 1, game_baseline(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model)), "CHALLENGE WON round ${game_round(model).to_str()}/5 (+${payout.to_str()}) score ${score.to_str()} - next for a harder round.")
+            with_game(model, make_game(game_round(model), score, game_lives(model), 1, game_baseline(model), game_hints(model), game_faults(model), game_offset(model), game_hinted_round(model), debt, game_variant(model)), "CHALLENGE WON round ${game_round(model).to_str()}/5 (+${payout.to_str()}) score ${score.to_str()}${if debt > 0 { " debt ${debt.to_str()} carried" } else { "" }} - next for a harder round.")
         }
     } else if game_lives(model) <= 1 {
-        with_game(model, make_game(game_round(model), game_score(model), 0, 2, game_baseline(model), game_hints(model), game_faults(model) + 1, game_offset(model), game_hinted_round(model)), "CHECK wrong (${challenge_feedback(model)}) CHALLENGE LOST round ${game_round(model).to_str()}/5 CAMPAIGN LOST score ${game_score(model).to_str()} grade F - next or restart for a new campaign.")
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2, game_baseline(model), game_hints(model), game_faults(model) + 1, game_offset(model), game_hinted_round(model), game_debt(model), game_variant(model)), "CHECK wrong (${challenge_feedback(model)}) CHALLENGE LOST round ${game_round(model).to_str()}/5 CAMPAIGN LOST score ${game_score(model).to_str()} grade F${debt_text(model)} - next or restart for a new campaign.")
     } else {
         lives = game_lives(model) - 1
-        with_game(model, make_game(game_round(model), game_score(model), lives, 0, game_baseline(model), game_hints(model), game_faults(model) + 1, game_offset(model), game_hinted_round(model)), "CHECK wrong (${challenge_feedback(model)}) - ${lives.to_str()} lives left${if lives == 1 { " DANGER last life" } else { "" }}. ${challenge_prompt(prompt_index(model))}")
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0, game_baseline(model), game_hints(model), game_faults(model) + 1, game_offset(model), game_hinted_round(model), game_debt(model), game_variant(model)), "CHECK wrong (${challenge_feedback(model)}) - ${lives.to_str()} lives left${if lives == 1 { " DANGER last life" } else { "" }}. ${challenge_prompt(prompt_index(model), game_variant(model))}")
     }
 }
 
-challenge_prompt : U64 -> Str
-challenge_prompt = |idx| match idx {
-    0 => "leave exactly one stack value, 5, finishing with hypot as the last word or call."
-    1 => "leave exactly one stack value, sqrt(2), finishing with sqrt as the last word or call."
-    2 => "in deg mode leave exactly one stack value, 0.5, finishing with sin as the last word or call."
-    3 => "leave exactly one stack value, 1024, finishing with ^ or pow as the last word or call."
-    _ => "leave exactly one stack value, 3, finishing with log as the last word or call."
+challenge_prompt : U64, U64 -> Str
+challenge_prompt = |idx, variant| match idx {
+    0 => "leave exactly one stack value, ${if variant == 1 { "10" } else if variant == 2 { "13" } else { "5" }}, finishing with hypot as the last word or call."
+    1 => "leave exactly one stack value, sqrt(${if variant == 1 { "3" } else if variant == 2 { "5" } else { "2" }}), finishing with sqrt as the last word or call."
+    2 => "in deg mode leave exactly one stack value, ${if variant == 1 { "0.7071067812" } else if variant == 2 { "0.8660254038" } else { "0.5" }}, finishing with sin as the last word or call."
+    3 => "leave exactly one stack value, ${if variant == 1 { "729" } else if variant == 2 { "256" } else { "1024" }}, finishing with ^ or pow as the last word or call."
+    _ => "leave exactly one stack value, ${if variant == 1 { "2" } else if variant == 2 { "4" } else { "3" }}, finishing with log as the last word or call."
 }
 
 challenge_hint : U64 -> Str
 challenge_hint = |idx| match idx {
     0 => "two nonzero legs of a right triangle, hypot last."
-    1 => "the radicand is the first prime, sqrt last."
-    2 => "deg first; the angle whose sine is one half, sin last."
-    3 => "a power of two with a two-digit exponent, ^ or pow last."
+    1 => "the radicand is a small prime, sqrt last."
+    2 => "deg first; a standard angle whose sine is the target, sin last."
+    3 => "a small whole base to a whole exponent, ^ or pow last."
     _ => "a power of ten, log last."
 }
 
-challenge_target : U64 -> Dec
-challenge_target = |idx| match idx {
-    0 => 5.0
-    1 => 1.4142135624
-    2 => 0.5
-    3 => 1024.0
-    _ => 3.0
+challenge_target : U64, U64 -> Dec
+challenge_target = |idx, variant| match idx {
+    0 => if variant == 1 { 10.0 } else if variant == 2 { 13.0 } else { 5.0 }
+    1 => if variant == 1 { 1.7320508076 } else if variant == 2 { 2.2360679775 } else { 1.4142135624 }
+    2 => if variant == 1 { 0.7071067812 } else if variant == 2 { 0.8660254038 } else { 0.5 }
+    3 => if variant == 1 { 729.0 } else if variant == 2 { 256.0 } else { 1024.0 }
+    _ => if variant == 1 { 2.0 } else if variant == 2 { 4.0 } else { 3.0 }
 }
 
 last_line : Model -> Str
@@ -1200,8 +1239,12 @@ finished_with_op = |model| {
     line = lower(Str.trim(last_line(model)))
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
     last_word = List.last(words) ?? ""
-    identity_zero = List.any(words, |w| w == "0" or w == "0.0") or Str.contains(line, "(0,") or Str.contains(line, ",0)") or Str.contains(line, ", 0)")
-    identity_one = List.any(words, |w| w == "1") or Str.contains(line, ",1)") or Str.contains(line, ", 1)") or Str.ends_with(line, "^1")
+    ## Identity operands only in operand position, so a legitimately
+    ## computed exponent/leg (2 9 1 + ^, 0 3 + 4 hypot) still counts.
+    prev_word = if List.len(words) >= 2 { List.get(words, List.len(words) - 2) ?? "" } else { "" }
+    prev2_word = if List.len(words) >= 3 { List.get(words, List.len(words) - 3) ?? "" } else { "" }
+    identity_zero = prev_word == "0" or prev_word == "0.0" or prev2_word == "0" or prev2_word == "0.0" or Str.contains(line, "(0,") or Str.contains(line, ",0)") or Str.contains(line, ", 0)")
+    identity_one = prev_word == "1" or Str.contains(line, ",1)") or Str.contains(line, ", 1)") or Str.ends_with(line, "^1")
     match prompt_index(model) {
         0 => (last_word == "hypot" or call_ends(line, "hypot")) and !identity_zero
         1 => last_word == "sqrt" or call_ends(line, "sqrt")
@@ -1215,7 +1258,7 @@ challenge_met : Model -> Bool
 challenge_met = |model| {
     idx = prompt_index(model)
     last_id(model) > game_baseline(model)
-    and top_is(model, challenge_target(idx))
+    and top_is(model, challenge_target(idx, game_variant(model)))
     and (idx != 2 or current(model).angle == "deg")
     and finished_with_op(model)
 }
@@ -1227,7 +1270,7 @@ challenge_feedback = |model| {
         "no finishing line since this round started"
     } else if List.len(current(model).stack) != 1 {
         "leave exactly one stack value"
-    } else if !(top_is(model, challenge_target(idx))) {
+    } else if !(top_is(model, challenge_target(idx, game_variant(model)))) {
         "the stack value is not the target"
     } else if idx == 2 and current(model).angle != "deg" {
         "angles must be in deg mode"
@@ -1251,17 +1294,28 @@ valid_game = |g| if g == "" {
 } else {
     parts = Str.split_on(g, ":")
     n = List.len(parts)
-    if (n != 4 and n != 9) or !(List.all(parts, numeric_field)) {
+    if (n != 4 and n != 9 and n != 11) or !(List.all(parts, numeric_field)) {
         Bool.False
     } else {
         round = game_num(g, 0)
         score = game_num(g, 1)
         lives = game_num(g, 2)
         state = game_num(g, 3)
-        round >= 1 and round <= 1000 and score <= 100000 and lives <= 3 and state <= 3
+        hinted = game_num(g, 8)
+        debt = game_num(g, 9)
+        ## Reachable-state bounds: 5 rounds, at most the perfect 800 in
+        ## 25-point steps, lives capped per round, terminal states only
+        ## where play can reach them, debt/variant in their real ranges.
+        ## (Score is not capped per round: legacy restart snapshots could
+        ## legitimately carry banked score back to round 1.)
+        round >= 1 and round <= 5 and score <= 800 and score % 25 == 0
+        and lives <= round_lives(round) and state <= 3
         and (state != 0 or lives >= 1)
+        and (state != 1 or (round <= 4 and lives >= 1))
         and (state != 2 or lives == 0)
-        and (n == 4 or (game_num(g, 5) <= 20 and game_num(g, 6) <= 100 and game_num(g, 7) <= 4 and game_num(g, 8) <= 1000))
+        and (state != 3 or (round == 5 and lives >= 1))
+        and (n == 4 or (game_num(g, 5) <= 10000 and game_num(g, 6) <= 10000 and game_num(g, 7) <= 4 and hinted <= round and (hinted != round or game_num(g, 5) >= 1)))
+        and (n != 11 or (debt <= 500 and debt % 25 == 0 and game_num(g, 10) <= 2))
     }
 }
 
@@ -1354,6 +1408,8 @@ records = |model| {
             { key: "challenge_hints", value: RocJson.Number(game_hints(model).to_str()) },
             { key: "challenge_faults", value: RocJson.Number(game_faults(model).to_str()) },
             { key: "challenge_grade", value: RocJson.String(if game_state(model) == 3 { grade_of(game_score(model)) } else if game_state(model) == 2 { "F" } else { "-" }) },
+            { key: "challenge_debt", value: RocJson.Number(game_debt(model).to_str()) },
+            { key: "challenge_variant", value: RocJson.Number(game_variant(model).to_str()) },
         ]),
     )
 }
@@ -1409,17 +1465,14 @@ restore = |text| match RocJson.decode(text) {
 
 decode_state : RocJson -> State
 decode_state = |doc| {
-    stack = List.take_first(
-        List.fold(RocJson.get_array_or(doc, "stack", []), [], |acc, v| match Dec.from_str(str_field_value(v)) {
-            Ok(d) => if abs_dec(d) > limit { acc } else { List.append(acc, d) }
-            Err(_) => acc
-        }),
-        max_stack,
-    )
+    stack = List.fold(RocJson.get_array_or(doc, "stack", []), [], |acc, v| match Dec.from_str(str_field_value(v)) {
+        Ok(d) => if abs_dec(d) > limit or List.len(acc) >= max_stack { acc } else { List.append(acc, d) }
+        Err(_) => acc
+    })
     vars = List.fold(RocJson.get_array_or(doc, "vars", []), [], |acc, v| {
         name = str_field(v, "name")
         match Dec.from_str(str_field(v, "value")) {
-            Ok(d) => if valid_name(name) and abs_dec(d) <= limit { List.append(acc, { name, value: d }) } else { acc }
+            Ok(d) => if valid_name(name) and abs_dec(d) <= limit and List.len(acc) < max_stack and !(List.any(acc, |old| old.name == name)) { List.append(acc, { name, value: d }) } else { acc }
             Err(_) => acc
         }
     })
@@ -1546,13 +1599,13 @@ expect {
     r = restore(snapshot(m))
     r.game == m.game and current(r) == current(m)
 }
-expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(view(init(0)), "Buttons: [challenge] [help]")
 expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")
 
 ## Lane XD: play a campaign win and a campaign loss to completion.
 expect {
     m = run(["challenge", "3 4 hypot", "check", "next", "clear", "2 sqrt", "check", "next", "clear", "deg", "30 sin", "check", "next", "clear", "2 10 ^", "check", "next", "clear", "1000 log", "check"])
-    game_state(m) == 3 and game_score(m) == 800 and Str.contains(m.last_msg, "CAMPAIGN WON") and Str.contains(m.last_msg, "grade S") and Str.contains(challenge_line(m), "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
+    game_state(m) == 3 and game_score(m) == 800 and Str.contains(m.last_msg, "CAMPAIGN WON") and Str.contains(m.last_msg, "grade S") and buttons_line(m) == "Buttons: [next] [restart] [help]"
 }
 expect {
     m = run(["challenge", "check", "check", "check"])
@@ -1586,7 +1639,7 @@ expect {
 }
 expect {
     m = run(["challenge", "3 4 hypot", "check", "restart"])
-    game_round(m) == 1 and game_score(m) == 125 and game_faults(m) == 1 and current(m).stack == [5.0]
+    game_round(m) == 1 and game_score(m) == 0 and game_faults(m) == 1 and current(m).stack == [5.0]
 }
 ## Silent input is now feedback; extra arguments change nothing.
 expect Str.contains(msg_of([""]), "ERROR empty command")
@@ -1604,8 +1657,8 @@ expect {
     n = update(m, 1, "next")
     m.game == "2:175:3:1" and game_round(n) == 3 and game_lives(n) == 2
 }
-expect Str.contains(view(init(0)), "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
-expect Str.contains(stdio_view(init(0)), "Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]")
+expect Str.contains(view(init(0)), "Buttons: [challenge] [help]")
+expect Str.contains(stdio_view(init(0)), "Buttons: [challenge] [help]")
 expect Str.contains(view(init(0)), "\"id\":\"restart\"")
 
 ## UX conformance oracle (sibling, unioned): help/usage preserve state.
@@ -1615,8 +1668,9 @@ expect {
     m_usage = update(m_calc, 1, "usage")
     m_after = update(m_help, 1, "1 2 +")
     m_reset = update(m_calc, 1, "reset")
-    m_help.last_msg == help_text
-    and m_usage.last_msg == help_text
+    Str.starts_with(m_help.last_msg, help_text)
+    and Str.starts_with(m_usage.last_msg, help_text)
+    and Str.contains(m_help.last_msg, "Buttons: [challenge] [help]")
     and current(m_help) == current(m_calc)
     and List.len(m_help.journal) == List.len(m_calc.journal)
     and !Str.contains(m_after.last_msg, "Commands:")
@@ -1625,3 +1679,87 @@ expect {
     and Str.contains(view(init(0)), "\"id\":\"reset\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
 }
+
+## Lane YX: state-aware verbatim buttons per phase (labels are commands).
+expect buttons_line(init(0)) == "Buttons: [challenge] [help]"
+expect buttons_line(run(["challenge"])) == "Buttons: [check] [hint] [deg] [restart] [help]"
+expect buttons_line(run(["deg", "challenge"])) == "Buttons: [check] [hint] [rad] [restart] [help]"
+expect buttons_line(run(["challenge", "hint"])) == "Buttons: [check] [deg] [restart] [help]"
+expect buttons_line(run(["challenge", "3 4 hypot", "check"])) == "Buttons: [next] [restart] [help]"
+expect buttons_line(run(["challenge", "check", "check", "check"])) == "Buttons: [next] [restart] [help]"
+## Button-label playthroughs: win and lose using only button words.
+expect {
+    m = run(["challenge", "3 4 hypot", "check", "next", "clear", "2 sqrt", "check", "next", "clear", "deg", "30 sin", "check", "next", "clear", "2 10 ^", "check", "next", "clear", "1000 log", "check"])
+    game_state(m) == 3 and game_score(m) == 800
+}
+expect game_state(run(["challenge", "check", "check", "check"])) == 2
+## Hint debt is never free: it survives restart and campaign loss and is
+## deducted from the next payout; restart forfeits banked score.
+expect {
+    m = run(["challenge", "hint", "restart"])
+    w = run(["challenge", "hint", "restart", "clear", "3 sqrt", "check"])
+    game_debt(m) == 75 and game_hints(m) == 1 and game_score(w) == 100 and game_debt(w) == 0
+}
+expect {
+    m = run(["challenge", "hint", "check", "check", "check", "next"])
+    w = update(update(m, 1, "clear"), 1, "3 sqrt")
+    game_debt(m) == 25 and game_score(update(w, 1, "check")) == 150
+}
+expect {
+    m = run(["challenge", "3 4 hypot", "check", "restart", "clear", "3 sqrt", "check", "restart"])
+    game_score(m) == 0 and game_faults(m) == 2
+}
+## Hint cap survives restart; junk and extra arguments change nothing.
+expect {
+    m = run(["challenge", "hint", "restart", "hint", "restart", "hint", "restart", "hint", "restart", "hint", "hint"])
+    game_hints(m) == 5 and Str.contains(m.last_msg, "cap reached")
+}
+expect {
+    m = run(["challenge", "hint extra"])
+    n = run(["challenge", "frob"])
+    game_hints(m) == 0 and game_debt(m) == 0 and Str.contains(m.last_msg, "takes no arguments")
+    and game_lives(n) == 3 and List.len(n.journal) == 0 and Str.contains(n.last_msg, "ERROR unknown word")
+}
+## Seed picks variant targets too (seed 0-4 legacy); new campaigns rotate.
+expect {
+    m = update(init(5), 1, "challenge")
+    w = run(["challenge"])
+    Str.contains(m.last_msg, "value, 10,") and game_variant(m) == 1 and game_variant(w) == 0
+}
+expect {
+    m = List.fold(["challenge", "6 8 hypot", "check"], init(5), |acc, line| update(acc, 1, line))
+    game_state(m) == 1 and game_score(m) == 175
+}
+expect {
+    m = List.fold(["challenge", "5 12 hypot", "check"], init(10), |acc, line| update(acc, 1, line))
+    game_state(m) == 1
+}
+## Identity operands are positional: computed exponent/leg still counts,
+## a bare identity operand still does not.
+expect {
+    m = run(["challenge", "3 4 hypot", "check", "next", "clear", "2 sqrt", "check", "next", "clear", "deg", "30 sin", "check", "next", "clear", "2 9 1 + ^", "check"])
+    game_state(m) == 1 and game_round(m) == 4
+}
+expect {
+    m = run(["challenge", "0 3 + 4 hypot", "check"])
+    game_state(m) == 1
+}
+## Forged reachable-state violations are discarded; legacy forms restore.
+expect restore("{\"game\":\"6:0:3:0:0:0:0:0:0\"}").game == ""
+expect restore("{\"game\":\"3:0:3:0:0:0:0:0:0\"}").game == ""
+expect restore("{\"game\":\"5:0:2:1:0:0:0:0:0\"}").game == ""
+expect restore("{\"game\":\"1:30:3:0\"}").game == ""
+expect restore("{\"game\":\"1:0:3:0:0:0:0:0:0:30:0\"}").game == ""
+expect restore("{\"game\":\"1:0:3:0:0:0:0:0:0:0:3\"}").game == ""
+expect restore("{\"game\":\"2:175:3:1\"}").game == "2:175:3:1"
+expect {
+    m = List.fold(["challenge", "hint"], init(5), |acc, line| update(acc, 1, line))
+    r = restore(snapshot(m))
+    r.game == m.game and game_debt(r) == 25 and game_variant(r) == 1
+}
+## Reset keeps the challenge, its debt, mode and angle.
+expect {
+    m = run(["deg", "challenge", "hint", "3 4", "reset"])
+    game_round(m) == 1 and game_debt(m) == 25 and current(m).stack == [] and current(m).angle == "deg"
+}
+expect game_debt(run(List.concat(["challenge"], List.repeat("restart", 12)))) == 500

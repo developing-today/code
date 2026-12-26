@@ -7,8 +7,8 @@ import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/pastebin-snippet-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const { createHash } = await import("node:crypto");
-const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example.";
-const MORE = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>.";
+const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example. Or challenge for the arcade game.";
+const MORE = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>. Arcade: challenge, guess <number>, hint, next, restart, quit.";
 const LIVE_MAX = 20, DRAFT_MAX = 50, TTL_MAX = 10080, WAIT_MAX = 1000000;
 const VIEW = new Set(["get", "raw", "diff", "list", "draft"]);
 const sha = lines => createHash("sha256").update(lines.join("\n"), "utf8").digest("hex");
@@ -154,13 +154,25 @@ function update(m, raw) {
     const l = next.snippets.filter(s => live(next, s)).length;
     return { ...next, message: `Minute ${next.clock}: ${plural(l, "live snippet")}, ${plural(next.snippets.length - l, "gone")}.`.replace(/1 gone|(\d+) gones/, x => x.replace("gones", "gone")) };
   }
-  return refuse(m, `${MORE}`);
+  return refuse(m, `ERROR: ${MORE}`);
 }
 const EXAMPLE = ["line fn main() {", 'line     println!("hello");', "line }", "paste lang rust ttl 60"];
 function example() { return EXAMPLE.reduce(update, init()); }
 const snapshot = m => m.log.join("\n");
 const KNOWN = new Set(["line", "paste", "get", "raw", "diff", "list", "wait", "clear", "draft"]);
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0 || !/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
+}
+function restoreBody(text) {
   if (text === "") return init();
   let m = init();
   for (const l of text.split("\n")) {
@@ -171,13 +183,20 @@ function restore(text) {
   return m;
 }
 
+// The paste desk's own lines, without the arcade's intro and button rows.
+const deskLines = () =>
+  app.records().lines.filter(
+    (line) => !line.startsWith("Arcade challenge:") && !line.startsWith("Buttons:"),
+  );
 let checks = 0;
 let ref = init();
 const same = (cmd, where) => {
   const got = app.records();
   assert.equal(got.ok, ref.ok, `${where}: ${JSON.stringify(cmd)} ok`);
   assert.equal(got.message, ref.message, `${where}: ${JSON.stringify(cmd)} message`);
-  assert.deepEqual(got.lines, lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
+  // The reference model covers the paste desk; the arcade's intro and
+  // button rows that sit beside it outside a challenge are the app's own.
+  assert.deepEqual(deskLines(), lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
   checks++;
 };
 const send = (cmd, where) => {
@@ -223,7 +242,7 @@ for (let round = 0; round < 6; round++) {
     send(cmd, `round ${round} step ${step}`);
     if (step % 25 === 24) {
       const saved = app.snapshot();
-      assert.equal(saved, snapshot(ref), `round ${round} step ${step} snapshot`);
+      assert.equal(saved.split("\n#status ")[0], snapshot(ref), `round ${round} step ${step} snapshot`);
       app.update(1, "reset");
       app.restore(saved);
       ref = restore(saved);
@@ -240,7 +259,7 @@ assert.deepEqual(app.records().lines, ["  two leading", "", "tab\there", "traili
 // Bad snapshots restore the empty pastebin.
 for (const bad of ["get beef", "help", "line a\nbogus", "paste"]) {
   app.restore(bad);
-  assert.deepEqual(app.records().lines, [], bad);
+  assert.deepEqual(deskLines(), [], bad);
   checks++;
 }
 console.log(`Pastebin web WASM matched the reference after ${checks} checks`);

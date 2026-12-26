@@ -133,3 +133,29 @@ $ echo $?
 ```
 
 The first failure is the pairing rule: `--capability` is missing. The second is the absence of a help flag: `--help` is an unknown flag to this parser.
+
+## `id-tui-shell`
+
+`id-tui-shell` (`crates/id-tui-shell/src/main.rs`, #12818) is the terminal shell for an `id` world session. Unlike `id-native-shell`, it accepts `-h` / `--help` and supports ticket-based joins and explicit module pinning (#19253):
+
+```text
+id-tui-shell (--ticket <uri> | --ticket-file <path>) [--addr <ip:port>]... [--no-relay]
+id-tui-shell --node <node-id> --capability <cap> [--world <name>]
+             [--module-hash <hash> [--release-identity <id>]]
+             [--addr <ip:port>]... [--no-relay]
+```
+
+| Flag | Argument | Meaning |
+| --- | --- | --- |
+| `--ticket` | `<uri>` | Join using a ticket URI. Cannot be combined with `--node`, `--capability`, `--world`, `--module-hash`, or `--release-identity` (only `--addr` and `--no-relay` are allowed alongside a ticket). |
+| `--ticket-file` | `<path>` | Read the ticket URI from a file (same mutual-exclusion rule as `--ticket`). |
+| `--node` | `<node-id>` | Target world host node ID (required with `--capability` when not using a ticket). |
+| `--capability` | `<cap>` | Guest capability token (required with `--node` when not using a ticket). |
+| `--world` | `<name>` | World name on the host. |
+| `--module-hash` | `<hash>` | Explicitly pin the expected active module hash when the world's active module is not a trusted signed release. |
+| `--release-identity` | `<id>` | Expected publisher identity for a signed release bundle; requires `--module-hash`. |
+| `--addr` | `<ip:port>` | Direct socket address hint for the peer; repeatable. |
+| `--no-relay` | none (switch) | Disable relay servers and dial direct addresses only. |
+| `-h`, `--help` | none (switch) | Print usage text and exit `0`. |
+
+Argument-parsing errors print the error and usage line to stderr and exit `2`; session errors exit `1`.
