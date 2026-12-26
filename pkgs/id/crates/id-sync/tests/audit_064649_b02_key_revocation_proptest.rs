@@ -87,6 +87,14 @@ proptest! {
         bytes in prop::collection::vec(any::<u8>(), 1..=64),
     ) {
         prop_assume!(key != other_key);
+        // Current B02 contract (`apply_revocation`, b02_key_revocation.rs):
+        // the retroactive sweep leaves a record admitted at or after the
+        // revocation's exclusive `until` untouched, because it was admitted
+        // after the revocation stopped applying. This property exercises
+        // the sweep/gating path, so the record must be admitted before
+        // `until` (admitted before `rev_from` it is flagged; inside the
+        // interval it is quarantined — both are reported as affected).
+        prop_assume!(admitted_at < rev_from + span);
         let mut reg = RevocationRegistry::new();
 
         // Admit a record before any revocation exists.
