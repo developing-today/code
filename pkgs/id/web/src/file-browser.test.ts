@@ -90,7 +90,7 @@ describe("file browser", () => {
     unbind();
   });
 
-  it("counts row-state DOM writes for one keyboard selection change", () => {
+  it("updates only the old and new rows during keyboard selection changes", () => {
     const rowsHtml = Array.from(
       { length: 200 },
       (_, i) => `<li class="file-item" data-name="file-${i}"><a href="/edit/${i}">file-${i}</a></li>`,
@@ -107,7 +107,7 @@ describe("file browser", () => {
     });
 
     firstRow.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(observer.takeRecords()).toHaveLength(600);
+    expect(observer.takeRecords()).toHaveLength(4);
     observer.disconnect();
     unbind();
   });
