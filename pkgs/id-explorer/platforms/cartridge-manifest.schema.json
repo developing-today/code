@@ -94,6 +94,19 @@
     "deepLink": {
       "type": "string",
       "pattern": "^/try/system/[a-z0-9]+(?:-[a-z0-9]+)*/cart/[a-z0-9]+(?:-[a-z0-9]+)*/\\?sha256=[0-9a-f]{8,64}$"
+    },
+    "runtimeKind": {
+      "type": "string",
+      "enum": ["cartridge-machine", "fixture-subset"]
+    },
+    "rocAppPlatform": {
+      "const": false
+    },
+    "compatibilityScope": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "\\S"
     }
   }
 }
