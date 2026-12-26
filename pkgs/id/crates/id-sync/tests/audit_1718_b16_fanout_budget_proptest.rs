@@ -293,7 +293,7 @@ proptest! {
         };
         prop_assert_eq!(child_grant.request_id, RequestId(req_id));
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec.clone());
+        prop_assert_eq!(&child_grant.vector, &child_vec);
         prop_assert_eq!(alloc.children().len(), 1);
 
         // Remaining peer slots = grant_slots - (child_slots + 1).
