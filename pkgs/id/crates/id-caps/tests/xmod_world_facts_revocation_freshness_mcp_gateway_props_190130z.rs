@@ -250,7 +250,7 @@ proptest! {
         let offered_epoch = facts.epoch;
         let epoch_res = validate_world_facts(&facts, &platform, Some(prev_epoch));
         prop_assert_eq!(
-            epoch_res,
+            epoch_res.clone(),
             Err(WorldFactsRefusal::EpochNotForward {
                 previous: prev_epoch,
                 offered: offered_epoch,
