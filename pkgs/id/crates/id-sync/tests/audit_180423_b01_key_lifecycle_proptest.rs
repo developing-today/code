@@ -81,7 +81,16 @@ proptest! {
         prop_assert_eq!(snap.total_generations, gens.len());
         prop_assert_eq!(snap.current_generation, Some(gens.len() as u64));
         prop_assert_eq!(snap.active_at_count, active.len());
-        prop_assert_eq!(snap.in_overlap_window, snap.active_at_count > 1);
+        // Production defines the overlap window as "a superseded
+        // generation still covers `at`" (`overlapping_count > 0`), not
+        // "more than one generation is active": a superseded generation
+        // covers the probe even before its successor's window opens.
+        let expected_overlapping = gens
+            .iter()
+            .filter(|g| g.superseded_by.is_some() && g.covers(probe))
+            .count();
+        prop_assert_eq!(snap.overlapping_count, expected_overlapping);
+        prop_assert_eq!(snap.in_overlap_window, expected_overlapping > 0);
 
         let expected_expired = gens.iter().filter(|g| g.is_expired_at(probe)).count();
         prop_assert_eq!(snap.expired_count, expected_expired);
