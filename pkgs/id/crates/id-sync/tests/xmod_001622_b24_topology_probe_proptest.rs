@@ -32,7 +32,15 @@ fn single_peer_prober(
     let peer_key = key_for(peer_seed);
     let mut peers = BTreeMap::new();
     peers.insert("peer-b".to_owned(), peer_key.verifying_key());
-    let prober = Prober::new("peer-a".to_owned(), me_key, scope.to_owned(), config, peers, now).ok()?;
+    let prober = Prober::new(
+        "peer-a".to_owned(),
+        me_key,
+        scope.to_owned(),
+        config,
+        peers,
+        now,
+    )
+    .ok()?;
     Some((prober, me_vk, peer_key))
 }
 
@@ -388,9 +396,15 @@ fn duplicate_inflight_unknown_peer_and_evidence_helpers() {
         return;
     };
 
-    assert_eq!(prober.start("missing", [1; 32], 100), Err(ProbeError::UnknownPeer));
+    assert_eq!(
+        prober.start("missing", [1; 32], 100),
+        Err(ProbeError::UnknownPeer)
+    );
     assert!(prober.start("peer-b", [2; 32], 100).is_ok());
-    assert_eq!(prober.start("peer-b", [3; 32], 101), Err(ProbeError::InFlight));
+    assert_eq!(
+        prober.start("peer-b", [3; 32], 101),
+        Err(ProbeError::InFlight)
+    );
 
     let ev = Evidence {
         status: LinkStatus::Reachable,
