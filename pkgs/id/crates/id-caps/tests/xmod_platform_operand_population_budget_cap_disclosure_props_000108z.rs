@@ -271,7 +271,7 @@ proptest! {
         prop_assert_eq!(result.integrated, vec!["accelerator".to_owned()]);
         prop_assert_eq!(result.degraded.len(), 2);
         prop_assert_eq!(result.degraded[0].component.as_str(), "stills");
-        prop_assert_eq!(result.degraded[0].why, Absence::MissingComponent);
+        prop_assert_eq!(&result.degraded[0].why, &Absence::MissingComponent);
         prop_assert_eq!(result.degraded[1].component.as_str(), "canvas");
         prop_assert_eq!(
             result.degraded[1].why,
@@ -349,7 +349,7 @@ proptest! {
                 prop_assert_eq!(err.missing[0].why, Absence::MissingComponent);
                 prop_assert_eq!(err.missing[1].component.as_str(), "canvas");
                 prop_assert_eq!(
-                    err.missing[1].why,
+                    &err.missing[1].why, &
                     Absence::MissingCapabilities(vec![missing_cap])
                 );
                 let rendered = err.to_string();
@@ -707,13 +707,15 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(no_scan.format_name(), "id.release-capability-audit.v1");
+        let release_hex = blake3::Hash::from_bytes(release).to_hex();
         prop_assert_eq!(
             no_scan.release_blake3(),
-            blake3::Hash::from_bytes(release).to_hex().as_str()
+            release_hex.as_str()
         );
+        let program_hex = blake3::Hash::from_bytes(program).to_hex();
         prop_assert_eq!(
             no_scan.program_blake3(),
-            blake3::Hash::from_bytes(program).to_hex().as_str()
+            program_hex.as_str()
         );
         prop_assert!(no_scan.analyzer_blake3().is_none());
         prop_assert!(no_scan.disclosure().is_unknown());
@@ -734,9 +736,10 @@ proptest! {
             prop_assert!(false, "matching bound scan must succeed");
             return Ok(());
         };
+        let analyzer_hex = blake3::Hash::from_bytes(analyzer).to_hex();
         prop_assert_eq!(
             with_scan.analyzer_blake3(),
-            Some(blake3::Hash::from_bytes(analyzer).to_hex().as_str())
+            Some(analyzer_hex.as_str())
         );
         prop_assert!(with_scan.disclosure().is_certified());
 
