@@ -627,7 +627,7 @@ proptest! {
             Err(DelegationError::Surface(
                 id_caps::work_surfaces::SurfaceError::Contended { .. }
             ))
-        ));
+        ), "expected Surface Contended");
     }
 
     /// Property 9: `TaskDelegation::owner_release` enforces owner-only access and

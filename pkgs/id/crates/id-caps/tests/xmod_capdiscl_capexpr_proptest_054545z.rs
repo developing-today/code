@@ -163,7 +163,7 @@ proptest! {
             validate_requirements_doc(&many_doc),
             Err(CapExprParseError::TooManyOptionalClauses { count, max })
                 if count == MAX_OPTIONAL_CLAUSES + 1 && max == MAX_OPTIONAL_CLAUSES
-        ));
+        ), "expected TooManyOptionalClauses");
     }
 
     #[test]
