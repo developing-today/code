@@ -27,14 +27,14 @@ RFC 9701 extends OAuth 2.0 Token Introspection (RFC 7662) so an Authorization Se
 
 RFC 9701 registers metadata parameters in IANA's OAuth Dynamic Client Registration (RFC 7591) and Authorization Server Metadata (RFC 8414) registries, plus the `application/token-introspection+jwt` media type and `token_introspection` JWT claim:
 
-| Registry | Parameter Name | Purpose / Default |
-| --- | --- | --- |
-| Dynamic Client Metadata | `introspection_signed_response_alg` | JWS `alg` for signing (default: `RS256`) |
-| Dynamic Client Metadata | `introspection_encrypted_response_alg` | JWE `alg` for key encryption (default: none) |
-| Dynamic Client Metadata | `introspection_encrypted_response_enc` | JWE `enc` for content encryption (default: `A128CBC-HS256`; MUST NOT be set without `_alg`) |
-| AS Metadata | `introspection_signing_alg_values_supported` | Supported JWS signing `alg` list |
-| AS Metadata | `introspection_encryption_alg_values_supported` | Supported JWE key encryption `alg` list |
-| AS Metadata | `introspection_encryption_enc_values_supported` | Supported JWE content encryption `enc` list |
+| Registry                | Parameter Name                                  | Purpose / Default                                                                           |
+| ----------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Dynamic Client Metadata | `introspection_signed_response_alg`             | JWS `alg` for signing (default: `RS256`)                                                    |
+| Dynamic Client Metadata | `introspection_encrypted_response_alg`          | JWE `alg` for key encryption (default: none)                                                |
+| Dynamic Client Metadata | `introspection_encrypted_response_enc`          | JWE `enc` for content encryption (default: `A128CBC-HS256`; MUST NOT be set without `_alg`) |
+| AS Metadata             | `introspection_signing_alg_values_supported`    | Supported JWS signing `alg` list                                                            |
+| AS Metadata             | `introspection_encryption_alg_values_supported` | Supported JWE key encryption `alg` list                                                     |
+| AS Metadata             | `introspection_encryption_enc_values_supported` | Supported JWE content encryption `enc` list                                                 |
 
 ## 4. Security and Privacy Defenses (Sections 8-9)
 

@@ -45,9 +45,7 @@ fn mint_policy_lease(
 ) -> LeaseToken {
     let grantor_pk = grantor.verifying_key().to_bytes();
     let table = LeasePolicyTable::default_policy();
-    let domain = OwnershipScope::DelegatedCapability
-        .lease_domain()
-        .unwrap();
+    let domain = OwnershipScope::DelegatedCapability.lease_domain().unwrap();
     let lease_id = LeaseId::derive_deterministic(&grantor_pk, domain, "quota-hub", nonce);
     let _ = table.policy_for_domain(domain);
     let grant = LeaseGrant {

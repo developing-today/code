@@ -10,6 +10,7 @@
 RFC 9725 standardizes a minimal, stateless-friendly HTTP signaling protocol for unidirectional WebRTC media ingestion from encoders/broadcast clients into media servers over ICE, DTLS, and SRTP.
 
 ### Single-Round-Trip Session Setup and Teardown
+
 1. **Offer (`HTTP POST`)**: The WHIP client sends an HTTP `POST` with `Content-Type: application/sdp` containing a JSEP (RFC 9429) SDP offer whose media sections are `sendonly` (or `sendrecv`, never `inactive` or `recvonly`) to the WHIP endpoint URL.
 2. **Answer (`201 Created`)**: The WHIP server returns `201 Created` with `Content-Type: application/sdp` containing a `recvonly` SDP answer, a `Location` header pointing to the newly created **WHIP session URL**, and a strong `ETag` header whenever ICE restarts are supported.
 3. **No SDP Renegotiation**: Once established, WHIP forbids adding, removing, or renegotiating `m=` media sections over the session.
@@ -19,14 +20,16 @@ RFC 9725 standardizes a minimal, stateless-friendly HTTP signaling protocol for 
 ## 2. E902: Trickle ICE, ICE Restarts, WebRTC Constraints, and Auth
 
 ### HTTP PATCH for Trickle ICE and ICE Restarts (Updates RFC 8840)
+
 Both optional Trickle ICE and ICE restarts use `HTTP PATCH` with `Content-Type: application/trickle-ice-sdpfrag` (RFC 8840):
 
-| Operation | Request Precondition | Server Response & Error Semantics |
-| :--- | :--- | :--- |
-| **Trickle ICE** | `If-Match: "<etag>"` matching current session ETag | `204 No Content` on success; `428 Precondition Required` if `If-Match` missing; `412 Precondition Failed` on stale ETag; `422 Unprocessable Content` if unsupported. |
-| **ICE Restart** | `If-Match: "*"` carrying new `ice-ufrag` and `ice-pwd` | `200 OK` with updated strong `ETag` and new server ICE candidates (updating RFC 8840). |
+| Operation       | Request Precondition                                   | Server Response & Error Semantics                                                                                                                                    |
+| :-------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trickle ICE** | `If-Match: "<etag>"` matching current session ETag     | `204 No Content` on success; `428 Precondition Required` if `If-Match` missing; `412 Precondition Failed` on stale ETag; `422 Unprocessable Content` if unsupported. |
+| **ICE Restart** | `If-Match: "*"` carrying new `ice-ufrag` and `ice-pwd` | `200 OK` with updated strong `ETag` and new server ICE candidates (updating RFC 8840).                                                                               |
 
 ### Mandatory WebRTC Profile Constraints and Extensions
+
 - **Bundling & Muxing**: `max-bundle` (RFC 9143) and `rtcp-mux-only` (RFC 8858) are mandatory.
 - **Stream Cardinality**: Single `MediaStream` (`msid`) carrying at most 1 audio track and 1 video track; partially successful SDP answers are prohibited (server rejects with `422` or `400`).
 - **DTLS & ICE Roles**: Client runs full ICE; DTLS uses `setup:actpass`, or `setup:active` for DTLS-client-only hardware/software encoders (explicitly updating RFC 8842).
@@ -36,10 +39,12 @@ Both optional Trickle ICE and ICE restarts use `HTTP PATCH` with `Content-Type: 
 ## 3. E903: Security Considerations and IANA Registrations
 
 ### Security Requirements (Section 5)
+
 - **Transport Confidentiality**: HTTPS SHALL be used for all WHIP endpoint and session URL traffic to protect SDP credentials, ICE passwords, and Bearer tokens.
 - **Abuse & Flooding Controls**: Servers must apply rate limiting and avalanche protection against `POST`, `PATCH`, and `DELETE` floods.
 - **Unguessable Session URLs**: WHIP session URLs must incorporate CSPRNG or UUID entropy (RFC 4086 / RFC 9562) to prevent IDOR-based unauthorized session termination via `DELETE`.
 
 ### IANA Registrations (Section 6)
+
 - **Link Relation Type**: Registered `ice-server` in the IANA Link Relations registry.
 - **URN Sub-Namespace**: Registered `urn:ietf:params:whip`, establishing the `WHIP URNs` and `WHIP Extension URNs` registries under Specification Required policy with Designated Expert review coordinated on `wish@ietf.org`.

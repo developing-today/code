@@ -24,11 +24,11 @@ RFC 9695 scopes the `haptics` top-level type across five primary tactile sub-mod
 
 Aligned with ISO/IEC 14496-12 (7th Edition, January 2022), RFC 9695 clarifies MIME dispatch rules when haptic tracks are multiplexed inside MP4 containers:
 
-| Container Track Composition | Required Media Type |
-| --- | --- |
-| Haptics tracks only | `haptics/mp4` |
-| Video + audio + haptics (or video + haptics) | `video/mp4` |
-| Audio + haptics (no video) | `audio/mp4` |
+| Container Track Composition                  | Required Media Type |
+| -------------------------------------------- | ------------------- |
+| Haptics tracks only                          | `haptics/mp4`       |
+| Video + audio + haptics (or video + haptics) | `video/mp4`         |
+| Audio + haptics (no video)                   | `audio/mp4`         |
 
 ### Fallback and Parameter Extensibility
 

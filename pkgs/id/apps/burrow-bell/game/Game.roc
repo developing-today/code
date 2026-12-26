@@ -45,71 +45,91 @@ level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
 help_text : Str
-help_text = "Help: WASD dig, X ring freezes the shade 5 beats, . or tick waits, V skill before digging, R/reset restarts this burrow, N/next opens the next burrow after a win or loss. Collect 3 * chimes, then return to H. Avoid ! - contact is fatal, frozen or not."
+help_text = "Help: WASD dig, [x] ring freezes the shade 5 beats, [.] or tick waits, [v] skill before digging, [r]/reset restarts this burrow (score wiped), [n]/next opens the next burrow after a win or loss. Collect 3 * chimes, then return to H. Avoid ! - contact is fatal, frozen or not. Win to raise the skill on the next burrow; a loss keeps it. Grades run S (500+ win) to F."
 
 skill_msg : U64 -> Str
 skill_msg = |difficulty|
-    if difficulty == 1 { "Skill Easy: the shade hunts 1 beat in 3, faster once chimes fall. Dig WASD to start." }
-    else if difficulty == 3 { "Skill Hard: the shade hunts 2 beats in 3, faster once chimes fall. Dig WASD to start." }
+    if difficulty == 1 { "Skill Easy: the shade hunts 1 beat in 3, faster once chimes fall. A win scores 30 less. Dig WASD to start." }
+    else if difficulty == 3 { "Skill Hard: the shade hunts 2 beats in 3, faster once chimes fall. A win scores 30 more. Dig WASD to start." }
     else { "Skill Normal: the shade hunts every other beat, faster once chimes fall. Dig WASD to start." }
 
 end_msg : Model -> Str
 end_msg = |m| {
     outcome = if m.phase == "won" { "won" } else { "lost" }
-    "That burrow is finished (${outcome}, ${score(m).to_str()} pts). [N] next burrow or [R] retry this one."
+    "That burrow is finished (${outcome}, ${score(m).to_str()} pts, grade ${grade(m)}). [n] next burrow or [r] retry this one."
 }
 
-## One canonical key per action, so the keyboard, the declared
-## button row ([W] sends "W"; typed words like Reset work too), arrow
-## keys and typed words all drive the same game. The replay path
-## only ever stores canonical keys.
+## One canonical key per action, so the keyboard, the state-aware
+## Buttons row (each bracketed label is an exact command, e.g. [s]
+## sends "s"), arrow keys and typed words all drive the same game.
+## Matching is exact: junk or extra arguments ("d east", "reset now")
+## fall through unchanged and are rejected with an ERROR, changing
+## no game state. The replay path only ever stores canonical keys.
 canonical : Str -> Str
 canonical = |key|
     if key == "W" or key == "up" or key == "ArrowUp" { "w" }
     else if key == "S" or key == "down" or key == "ArrowDown" { "s" }
     else if key == "A" or key == "left" or key == "ArrowLeft" { "a" }
     else if key == "D" or key == "right" or key == "ArrowRight" { "d" }
-    else if key == "X" or key == "ring" or key == "Ring" { "x" }
-    else if key == "V" or key == "skill" or key == "Skill" { "v" }
-    else if key == "r" or key == "R" or key == "reset" or key == "Reset" { "reset" }
-    else if key == "n" or key == "N" or key == "next" or key == "Next" { "next" }
-    else if key == "help" or key == "Help" { "?" }
-    else if key == "wait" or key == "Wait" or key == "tick" { "." }
+    else if key == "X" or key == "ring" or key == "Ring" or key == "RING" { "x" }
+    else if key == "V" or key == "skill" or key == "Skill" or key == "SKILL" { "v" }
+    else if key == "r" or key == "R" or key == "reset" or key == "Reset" or key == "RESET" { "reset" }
+    else if key == "n" or key == "N" or key == "next" or key == "Next" or key == "NEXT" { "next" }
+    else if key == "help" or key == "Help" or key == "HELP" { "?" }
+    else if key == "wait" or key == "Wait" or key == "WAIT" or key == "tick" or key == "Tick" or key == "TICK" { "." }
     else { key }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canonical(raw)
-    if key == "reset" {
-        # Restart keeps the burrow and the chosen skill; only the
-        # run itself is wiped.
-        { ..init(m.seed), difficulty: m.difficulty, msg: "Restarted burrow ${(m.seed + 1).to_str()} at ${level(m)}. Dig WASD to start; V changes skill first." }
+    if RocCap.is_beat(raw) {
+        # Clock beats are not commands: after the end they are
+        # ignored, before the first dig they only remind, and during
+        # play one beat is one wait.
+        if m.phase != "in_progress" { m }
+        else if m.turns > 0 { step(m, ".") }
+        else { { ..m, msg: "NOTICE: The clock and shade wake on your first dig - WASD to move, [v] for skill." } }
+    } else if key == "reset" {
+        # Restart keeps the burrow and the chosen skill and wipes the
+        # score, so retrying can never farm points.
+        { ..init(m.seed), difficulty: m.difficulty, msg: "Restarted burrow ${(m.seed + 1).to_str()} of 10 at ${level(m)}; score wiped. Dig WASD to start; [v] changes skill first." }
     } else if key == "?" {
         { ..m, msg: help_text }
     } else if key == "next" {
         if m.phase == "in_progress" {
-            { ..m, msg: "Finish this burrow first - N opens the next one after a win or loss. R restarts this burrow." }
+            { ..m, msg: "NOTICE: Finish this burrow first - [n] opens the next one after a win or loss. [r] restarts this burrow." }
         } else {
-            seed = (m.seed + 1) % 6
-            { ..init(seed), difficulty: m.difficulty, msg: "Next burrow ${(seed + 1).to_str()} of 6: new chime and ore layout, same ${level(m)} skill. Dig WASD to start." }
+            # Winning escalates: the next burrow is a new layout at
+            # one skill step higher (capped at Hard). Losing never
+            # escalates, so there is no death spiral to farm or fear.
+            next_seed = (m.seed + 1) % 10
+            next_difficulty = if m.phase == "won" and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+            next_note =
+                if m.phase == "won" and m.difficulty < 3 { " You won, so the skill rises - the shade hunts faster." }
+                else if m.phase == "won" { " Already Hard, the fastest shade." }
+                else { " Same skill after a loss - losing never escalates." }
+            { ..init(next_seed), difficulty: next_difficulty, msg: "Next burrow ${(next_seed + 1).to_str()} of 10: new chime and ore layout at ${level({ ..m, difficulty: next_difficulty })} skill.${next_note} Dig WASD to start." }
         }
     } else if m.phase != "in_progress" {
-        # Stray clock beats after the end are ignored; a deliberate
-        # keypress is told how to restart or move on.
-        if RocCap.is_beat(raw) { m } else { { ..m, msg: end_msg(m) } }
-    } else if m.turns > 0 and RocCap.is_beat(raw) {
-        step(m, ".")
-    } else if RocCap.is_beat(raw) {
-        { ..m, msg: "The clock and shade wake on your first dig - WASD to move, V for skill." }
+        # A real command that is dead in this state gets a NOTICE
+        # pointing at the live buttons; junk gets a loud ERROR.
+        # Neither changes any game state.
+        if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "v" or key == "." {
+            { ..m, msg: "NOTICE: ${end_msg(m)}" }
+        } else {
+            { ..m, msg: "ERROR: Unknown command - nothing changed. ${end_msg(m)}" }
+        }
     } else if key == "v" {
         if m.path == "" {
             difficulty = 1 + m.difficulty % 3
             { ..m, difficulty: difficulty, msg: skill_msg(difficulty) }
         } else {
-            { ..m, msg: "Skill is locked once digging starts - R resets this burrow, then V changes skill." }
+            { ..m, msg: "NOTICE: Skill is locked once digging starts - [r] resets this burrow, then [v] changes skill." }
         }
-    } else {
+    } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "." {
         step(m, key)
+    } else {
+        { ..m, msg: "ERROR: Unknown command - nothing changed. Use the Buttons row below, or [?] help." }
     }
 }
 
@@ -124,10 +144,13 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
-# Restore replays the path and accepts only a canonical snapshot:
-# crafted seeds, difficulties, uppercase or control keys (r/n/?/v)
-# in the path, and trailing junk all fail the equality check and
-# fall back to a fresh game instead of a half-valid state.
+# The format is unchanged from the original six burrows: seeds 0-5
+# restore byte-identically, and seeds 6-9 are additive in the same
+# digit. Restore replays the path and accepts only a canonical
+# snapshot, so forgery is bounded to states reachable by legal play:
+# crafted difficulties, uppercase or control keys (r/n/?/v) in the
+# path, rejected turns and trailing junk all fail the equality check
+# and fall back to a fresh game instead of a half-valid state.
 snapshot : Model -> Str
 snapshot = |m| "BB1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
@@ -156,7 +179,7 @@ restore = |text| {
 
 init : U64 -> Model
 init = |seed| {
-    seed: seed % 6, difficulty: 2, pos: 0, shade: 49,
+    seed: seed % 10, difficulty: 2, pos: 0, shade: 49,
     opened: List.repeat(Bool.False, 99), chimes: 0, ore: 0,
     rings: 2, frozen: 0, turns: 0, phase: "in_progress", path: "", msg: "",
 }
@@ -164,8 +187,10 @@ init = |seed| {
 stone : U64 -> Bool
 stone = |p| p == 14 or p == 25 or p == 29 or p == 30 or p == 45 or p == 46 or p == 63 or p == 73 or p == 70 or p == 81
 
-## Each seed deals its chimes to different perimeter cells, so the
-## winning route changes with the seed instead of being memorised once.
+## Each of the ten seeds deals its chimes to different perimeter
+## cells (seeds 0-5 are the original six, so legacy snapshots keep
+## their layout), so the winning route changes with the seed instead
+## of being memorised once. Every layout is winnable on Hard.
 chime_cells : Model -> List(U64)
 chime_cells = |m|
     if m.seed == 1 { [10, 90, 96] }
@@ -173,6 +198,10 @@ chime_cells = |m|
     else if m.seed == 3 { [10, 92, 98] }
     else if m.seed == 4 { [4, 88, 98] }
     else if m.seed == 5 { [10, 91, 98] }
+    else if m.seed == 6 { [6, 90, 98] }
+    else if m.seed == 7 { [4, 92, 96] }
+    else if m.seed == 8 { [10, 88, 94] }
+    else if m.seed == 9 { [6, 91, 98] }
     else { [10, 88, 98] }
 
 chime : Model, U64 -> Bool
@@ -263,9 +292,9 @@ describe = |before, after, key, ring| {
     bonus = total - chime_pts - ore_pts
     wake = if after.difficulty >= 2 { " The shade wakes: it now hunts on resting beats too." } else { " One more chime and the shade hunts every beat." }
     base =
-        if after.phase == "won" { "WIN! All 3 chimes home with ${left.to_str()} turns to spare. Score ${total.to_str()} = chimes ${chime_pts.to_str()} + ore ${ore_pts.to_str()} + bonus ${bonus.to_str()}. [N] next burrow, [R] replay." }
-        else if after.phase == "lost" and after.pos == after.shade { "Caught by the shade on turn ${after.turns.to_str()}. Score ${total.to_str()} pts. [N] next burrow, [R] retry." }
-        else if after.phase == "lost" { "Night fell on turn 52 with ${after.chimes.to_str()}/3 chimes. Score ${total.to_str()} pts. [N] next burrow, [R] retry." }
+        if after.phase == "won" { "WIN! All 3 chimes home with ${left.to_str()} turns to spare. Score ${total.to_str()} = chimes ${chime_pts.to_str()} + ore ${ore_pts.to_str()} + bonus ${bonus.to_str()}. Grade ${grade(after)}. [n] next burrow (skill rises), [r] replay." }
+        else if after.phase == "lost" and after.pos == after.shade { "Caught by the shade on turn ${after.turns.to_str()}. Score ${total.to_str()} pts, grade ${grade(after)}. [n] next burrow, [r] retry." }
+        else if after.phase == "lost" { "Night fell on turn 52 with ${after.chimes.to_str()}/3 chimes. Score ${total.to_str()} pts, grade ${grade(after)}. [n] next burrow, [r] retry." }
         else if after.chimes > before.chimes and after.chimes == 3 { "Chime 3/3 (+1 ring)! The shade now hunts EVERY beat - run home to H!" }
         else if after.chimes > before.chimes and after.chimes == 2 { "Chime 2/3 (+1 ring)!${wake}" }
         else if after.chimes > before.chimes { "Chime 1/3 (+1 ring)! Two to go - the shade wakes as chimes fall." }
@@ -278,7 +307,7 @@ describe = |before, after, key, ring| {
     warn =
         if after.phase != "in_progress" { "" }
         else if distance(after.pos, after.shade) <= 1 and after.frozen > 0 { " The shade is beside you but frozen - move away before it thaws." }
-        else if distance(after.pos, after.shade) <= 1 { " The shade is right beside you - ring it (X) or run!" }
+        else if distance(after.pos, after.shade) <= 1 { " The shade is right beside you - ring it [x] or run!" }
         else if after.pos == 0 and after.chimes < 3 { " Home, but ${(3 - after.chimes).to_str()} chime(s) still missing." }
         else if left <= 10 and after.chimes < 3 { " Night in ${left.to_str()} turns - plan the run home." }
         else if left <= 10 { " Night in ${left.to_str()} turns!" }
@@ -291,16 +320,16 @@ step = |m, key| {
     p = destination(m.pos, key)
     ring = key == "x" and m.rings > 0 and m.frozen == 0
     if key == "x" and m.frozen > 0 {
-        { ..m, msg: "Shade already frozen ${m.frozen.to_str()} more beat(s) - save the ring." }
+        { ..m, msg: "NOTICE: Shade already frozen ${m.frozen.to_str()} more beat(s) - save the ring. Nothing changed." }
     } else if key == "x" and m.rings == 0 {
-        { ..m, msg: "No rings left - earn one per chime, or every 2 ore." }
+        { ..m, msg: "NOTICE: No rings left - earn one per chime, or every 2 ore. Nothing changed." }
     } else if stone(p) {
-        { ..m, msg: "Bedrock # blocks that way - dig around it. The shade flies through it." }
+        { ..m, msg: "NOTICE: Bedrock # blocks that way - dig around it. The shade flies through it. Nothing changed." }
     } else if p == m.pos and !ring and !(key == "." and m.turns > 0) {
         msg =
-            if key == "." { "The clock and shade wake on your first dig - WASD to move, V for skill." }
-            else if key == "w" or key == "a" or key == "s" or key == "d" { "Burrow wall that way - no tunnel there. Dig another direction." }
-            else { "Unknown command - WASD dig, X ring, . wait, V skill, R reset, N next, ? help." }
+            if key == "." { "NOTICE: The clock and shade wake on your first dig - WASD to move, [v] for skill." }
+            else if key == "w" or key == "a" or key == "s" or key == "d" { "NOTICE: Burrow wall that way - no tunnel there. Dig another direction. Nothing changed." }
+            else { "ERROR: Unknown command - nothing changed. Use the Buttons row below, or [?] help." }
         { ..m, msg: msg }
     } else {
         turns = m.turns + 1
@@ -327,11 +356,32 @@ step = |m, key| {
     }
 }
 
+## 100 per chime, 40 per ore. A win adds 100, a point per turn left
+## and five per unused ring, adjusted by skill (Easy -30, Hard +30)
+## so the grade cannot be farmed on Easy. No score carries between
+## burrows: reset and next both start from zero.
 score : Model -> U64
 score = |m| {
-    bonus = if m.phase == "won" { 100 + 52 - m.turns + m.rings * 5 } else { 0 }
+    hard_adj = if m.difficulty == 3 { 30 } else { 0 }
+    easy_adj = if m.difficulty == 1 { 30 } else { 0 }
+    bonus = if m.phase == "won" { 100 + (52 - m.turns) + m.rings * 5 + hard_adj - easy_adj } else { 0 }
     100 * m.chimes + 40 * m.ore + bonus
 }
+
+## S-F grade, final at the end of a burrow and provisional (by
+## chimes taken) during one. Every grade is reachable: S/A/B are
+## wins (ore detours and speed for S), a slow Easy win is C, and
+## losses grade C/D/E/F by chimes taken, so losing well still
+## grades above losing at once but never above a win.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "won" and score(m) >= 500 { "S" }
+    else if m.phase == "won" and score(m) >= 435 { "A" }
+    else if m.phase == "won" and score(m) >= 400 { "B" }
+    else if m.chimes >= 3 { "C" }
+    else if m.chimes == 2 or score(m) >= 160 { "D" }
+    else if m.chimes == 1 or score(m) >= 80 { "E" }
+    else { "F" }
 
 tile : Model, U64 -> Str
 tile = |m, p|
@@ -359,9 +409,10 @@ shade_line = |m| {
 }
 
 next_line : Model -> Str
-next_line = |m|
+next_line = |m| {
+    rise_note = if m.phase == "won" { ", skill rises" } else { ", same skill" }
     if m.phase != "in_progress" {
-        "Next: [N] next burrow (new layout, same skill) or [R] retry this burrow."
+        "Next: [n] next burrow (new layout${rise_note}) or [r] retry this burrow."
     } else if m.chimes >= 3 {
         "Next: H home is ${place_phrase(m.pos, 0)} - shade hunts every beat, run!"
     } else if nearest_chime(m) == 99 {
@@ -369,6 +420,27 @@ next_line = |m|
     } else {
         "Next: nearest * chime is ${place_phrase(m.pos, nearest_chime(m))} (around #). Collect ${(3 - m.chimes).to_str()} more, then H."
     }
+}
+
+## The Buttons row is state-aware and verbatim: every bracketed
+## label is an exact command the parser accepts in this state, and
+## dead commands are omitted - no [v] once digging, no [n] mid-run,
+## no [x] with no rings or a frozen shade, no [.] before the first
+## dig, no move into a wall or bedrock, and only [n] [r] [?] once
+## the burrow is finished. The text box and terminal send the same
+## commands, so typing a label does exactly what tapping it does.
+buttons : Model -> Str
+buttons = |m| {
+    move_btn = |key| if destination(m.pos, key) != m.pos and !stone(destination(m.pos, key)) { "[${key}] " } else { "" }
+    if m.phase != "in_progress" {
+        "Buttons: [n] [r] [?]"
+    } else {
+        ring_btn = if m.rings > 0 and m.frozen == 0 { "[x] " } else { "" }
+        wait_btn = if m.turns > 0 { "[.] " } else { "" }
+        skill_btn = if m.path == "" { "[v] " } else { "" }
+        "Buttons: ${move_btn("w")}${move_btn("a")}${move_btn("s")}${move_btn("d")}${ring_btn}${wait_btn}${skill_btn}[r] [?]"
+    }
+}
 
 view : Model -> Str
 view = |m| {
@@ -378,8 +450,9 @@ view = |m| {
     })
     board = Str.join_with(rows, "\n")
     time_left = if m.turns >= 52 { 0 } else { 52 - m.turns }
-    feedback = if m.msg == "" { "Dig with WASD to start - clock and shade wake on your first move. V changes skill first." } else { m.msg }
-    "BURROW BELL  Burrow ${(m.seed + 1).to_str()}/6  ${level(m)}  ${score(m).to_str()} pts\nGoal: collect 3 * chimes, return to H (top left) before Time 0.\nAvoid ! shade; # bedrock blocks you, not it.\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Ore ${m.ore.to_str()}/4 (+ring every 2)  Time ${time_left.to_str()}\n${shade_line(m)}\n${next_line(m)}\n${feedback}\n[W] [A] [S] [D] dig  [X] ring  [.] wait\n[V] skill  [R] reset  [N] next  [?] help\nKeys/type: WASD, X, ., V, R/reset, N/next, ?/help, tick=wait"
+    feedback = if m.msg == "" { "Dig with WASD to start - clock and shade wake on your first move. [v] changes skill first." } else { m.msg }
+    grade_note = if m.phase == "in_progress" { " (so far)" } else { "" }
+    "BURROW BELL  Burrow ${(m.seed + 1).to_str()}/10  ${level(m)}  ${score(m).to_str()} pts  Grade ${grade(m)}${grade_note}\nGOAL: collect 3 * chimes, then return to H (top left) before Time 0.\nDANGER: ! shade hunts you and contact is fatal, frozen or not; # bedrock blocks you, not it; night falls at Time 0.\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Ore ${m.ore.to_str()}/4 (+ring every 2)  Time ${time_left.to_str()}\n${shade_line(m)}\n${next_line(m)}\n${feedback}\n${buttons(m)}"
 }
 
 # Oracles: the outside loop, rung once to slip the escalated shade on
@@ -388,7 +461,7 @@ finish : Model
 finish = play(init(0), "ssssssssddddddddddwwwxwwwwwaaaaaaaaaa")
 expect finish.phase == "won" and finish.turns == 37 and finish.rings == 4 and score(finish) == 435
 expect Str.contains(finish.msg, "WIN!") and Str.contains(finish.msg, "Score 435 = chimes 300 + ore 0 + bonus 135")
-expect Str.contains(view(finish), "Goal: collect 3") and Str.contains(view(finish), "[N] next") and Str.contains(view(finish), "Next: [N] next burrow")
+expect Str.contains(view(finish), "GOAL: collect 3") and Str.contains(view(finish), "DANGER:") and Str.contains(view(finish), "Next: [n] next burrow") and Str.contains(view(finish), "Buttons: [n] [r] [?]")
 # The same burrow is winnable on Hard (ring earlier) and Easy.
 expect play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa").phase == "won"
 expect play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa").turns == 37
@@ -434,7 +507,7 @@ expect {
 }
 expect tile(init(0), 49) == "!" and tile(play(init(0), "x"), 49) == "o"
 expect Str.contains(view(init(0)), "@ : : : : : : : : : *")
-expect Str.contains(view(init(0)), "[W] [A] [S] [D] dig") and Str.contains(view(init(0)), "[?] help")
+expect Str.contains(view(init(0)), "Buttons: [s] [d] [x] [v] [r] [?]") and Str.contains(view(init(0)), "Grade F")
 expect Str.contains(view(init(0)), "Shade: sleeping") and Str.contains(view(init(0)), "nearest * chime is 8 south")
 expect Str.contains(view(play(init(0), "d")), "Shade: hunting next beat")
 expect play(init(0), "d.").turns == 2 and restore(snapshot(play(init(0), "d."))) == play(init(0), "d.")
@@ -446,12 +519,13 @@ expect Str.contains(play(init(0), "v").msg, "Skill Hard") and Str.contains(play(
 expect play(init(0), "vvv").difficulty == 2 and play(init(0), "vvv?").turns == 0 and Str.contains(play(init(0), "vvv?").msg, "Help:")
 expect update(init(0), 0, "tick").turns == 0 and Str.contains(update(init(0), 0, "tick").msg, "first dig")
 expect update(init(0), 0, ".").turns == 0 and Str.contains(update(init(0), 0, ".").msg, "first dig")
-# Reset keeps burrow and skill; next rotates the burrow, keeps skill,
-# and the next burrow plays through to a win of its own.
+# Reset keeps burrow and skill and wipes the score; next after a win
+# rotates the burrow and raises the skill (Normal to Hard here), and
+# the next burrow still plays through to a win of its own on Hard.
 expect update(finish, 1, "reset").seed == 0 and update(finish, 1, "reset").difficulty == 2 and update(finish, 1, "reset").turns == 0
 expect snapshot(update(finish, 1, "reset")) == snapshot(init(0))
 expect update(play(init(0), "v"), 1, "reset").difficulty == 3 and update(play(init(0), "v"), 1, "r").difficulty == 3 and update(play(init(0), "dd"), 1, "r").turns == 0
-expect update(finish, 1, "next").seed == 1 and update(finish, 1, "n").seed == 1 and update(finish, 1, "n").difficulty == 2 and update(finish, 1, "Next").turns == 0
+expect update(finish, 1, "next").seed == 1 and update(finish, 1, "n").seed == 1 and update(finish, 1, "n").difficulty == 3 and update(finish, 1, "Next").turns == 0
 expect play(update(finish, 1, "next"), "ssssssddssddddddddwxwwwwwwwaaaaaaaaaa").phase == "won"
 expect play(update(finish, 1, "next"), "ssssssddssddddddddwxwwwwwwwaaaaaaaaaa").turns == 37
 expect update(play(init(5), "v"), 1, "reset").seed == 5
@@ -481,3 +555,60 @@ expect Str.contains(step({ ..init(0), pos: 15, ore: 1 }, "d").msg, "pair complet
 expect Str.contains(step({ ..init(0), pos: 9, chimes: 1 }, "d").msg, "hunts on resting beats")
 expect Str.contains(step({ ..init(0), pos: 9, chimes: 2 }, "d").msg, "EVERY beat")
 expect Str.contains(view({ ..init(0), chimes: 3, pos: 98 }), "H home is 10 west and 8 north")
+
+# Grades S-F, each played to completion. The S route detours for two
+# ore on the outside loop (41 turns, 5 rings left, 516 pts); the A is
+# the plain Normal win above; an Easy win scores 30 less (411, B)
+# and the same burrow on Hard 30 more (465, A), so Easy cannot farm
+# the top grades. Losses grade by chimes taken: C/D/E/F below.
+expect play(init(0), "ssssssssdddddwsddddxdwwadwwwwwwaaaaaaaaaa").phase == "won" and play(init(0), "ssssssssdddddwsddddxdwwadwwwwwwaaaaaaaaaa").turns == 41 and score(play(init(0), "ssssssssdddddwsddddxdwwadwwwwwwaaaaaaaaaa")) == 516 and grade(play(init(0), "ssssssssdddddwsddddxdwwadwwwwwwaaaaaaaaaa")) == "S"
+expect grade(finish) == "A" and Str.contains(finish.msg, "Grade A") and Str.contains(view(finish), "Grade A")
+expect score(play(init(0), "vvssssssssddddddddddwwwwwwwwaaaaaaaaaa")) == 411 and grade(play(init(0), "vvssssssssddddddddddwwwwwwwwaaaaaaaaaa")) == "B"
+expect score(play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa")) == 465 and grade(play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa")) == "A"
+expect play(init(0), "ssssssssddddddddddwwwxwwwww.....").phase == "lost" and play(init(0), "ssssssssddddddddddwwwxwwwww.....").chimes == 3 and grade(play(init(0), "ssssssssddddddddddwwwxwwwww.....")) == "C"
+expect {
+    two_chimes = List.fold(List.repeat("da", 20), play(init(0), "ssssssssdddddddddd"), |m, keys| play(m, keys))
+    two_chimes.phase == "lost" and two_chimes.turns == 52 and two_chimes.chimes == 2 and grade(two_chimes) == "D"
+}
+expect play(init(0), "dddddddddd............").phase == "lost" and play(init(0), "dddddddddd............").turns == 22 and play(init(0), "dddddddddd............").chimes == 1 and grade(play(init(0), "dddddddddd............")) == "E"
+expect grade(play(init(0), "xdddddss")) == "F" and score(play(init(0), "xdddddss")) == 40 and Str.contains(play(init(0), "xdddddss").msg, "grade F")
+
+# Escalation is win-only: Easy win steps up to Normal, Hard win stays
+# Hard, and a loss keeps the skill (no death spiral). Reset and next
+# both wipe the score, so neither can farm points.
+expect update(play(init(0), "vvssssssssddddddddddwwwwwwwwaaaaaaaaaa"), 1, "next").difficulty == 2 and update(play(init(0), "vvssssssssddddddddddwwwwwwwwaaaaaaaaaa"), 1, "next").seed == 1
+expect update(play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa"), 1, "next").difficulty == 3 and Str.contains(update(play(init(0), "vssssssssddddddddxddwwwwwwwwaaaaaaaaaa"), 1, "next").msg, "Already Hard")
+expect update(play(init(0), "xdddddss"), 1, "next").difficulty == 2 and update(play(init(0), "xdddddss"), 1, "next").seed == 1 and Str.contains(update(play(init(0), "xdddddss"), 1, "next").msg, "losing never escalates")
+expect Str.contains(update(finish, 1, "next").msg, "skill rises") and score(update(finish, 1, "next")) == 0
+expect score(update(finish, 1, "reset")) == 0 and score(update(play(init(0), "dddddddddd"), 1, "reset")) == 0 and update(play(init(0), "dddddddddd"), 1, "reset").chimes == 0
+
+# The Buttons row is state-aware: dead commands are omitted (skill
+# and next once digging, ring while frozen or ringless, wait before
+# the first dig, moves into wall or bedrock, everything but n/r/?
+# at the end), and every label shown is an exact accepted command.
+expect Str.contains(view(play(init(0), "d")), "Buttons: [a] [s] [d] [x] [.] [r] [?]") and !Str.contains(view(play(init(0), "d")), "[v]") and !Str.contains(view(play(init(0), "d")), "[n]")
+expect Str.contains(view(play(init(0), "x")), "Buttons: [s] [d] [.] [r] [?]")
+expect !Str.contains(view({ ..init(0), rings: 0 }), "[x]") and !Str.contains(view(finish), "[x]") and !Str.contains(view(finish), "[v]")
+expect Str.contains(view(play(init(0), "ddd")), "Buttons: [a] [d] [x] [.] [r] [?]")
+expect !Str.contains(update(init(0), 1, "s").msg, "ERROR") and !Str.contains(update(init(0), 1, "d").msg, "ERROR") and !Str.contains(update(init(0), 1, "x").msg, "ERROR")
+expect !Str.contains(update(init(0), 1, "v").msg, "ERROR") and !Str.contains(update(init(0), 1, "r").msg, "ERROR") and !Str.contains(update(init(0), 1, "?").msg, "ERROR")
+expect update(finish, 1, "n").seed == 1 and update(finish, 1, "r").turns == 0 and update(finish, 1, "?").msg == help_text
+
+# Junk and extra-argument input is a loud ERROR with zero state
+# change (snapshot, position, turns and score all stand), in play
+# and after the end; a real but dead command is a NOTICE instead.
+expect Str.contains(update(play(init(0), "dd"), 1, "d east").msg, "ERROR:") and update(play(init(0), "dd"), 1, "d east").turns == 2 and update(play(init(0), "dd"), 1, "d east").pos == 2
+expect snapshot(update(play(init(0), "dd"), 1, "d east")) == snapshot(play(init(0), "dd")) and snapshot(update(play(init(0), "dd"), 1, "reset now")) == snapshot(play(init(0), "dd"))
+expect Str.contains(update(init(0), 1, "x y").msg, "ERROR:") and update(init(0), 1, "x y").rings == 2 and update(init(0), 1, "x y").turns == 0
+expect Str.contains(update(init(0), 1, "").msg, "ERROR:") and Str.contains(update(init(0), 1, "WASD").msg, "ERROR:") and update(init(0), 1, "WASD").turns == 0
+expect Str.contains(update(finish, 1, "jump").msg, "ERROR:") and update(finish, 1, "jump").phase == "won" and update(finish, 1, "jump").turns == 37 and score(update(finish, 1, "jump")) == 435
+expect Str.contains(play(finish, "d").msg, "NOTICE:") and Str.contains(play(init(0), "a").msg, "NOTICE:") and Str.contains(play(init(0), "ddds").msg, "NOTICE:")
+expect Str.contains(play(init(0), "ddv").msg, "NOTICE:") and Str.contains(play(init(0), "n").msg, "NOTICE:") and Str.contains(play(init(0), "q").msg, "ERROR:")
+
+# Ten burrows now: seeds 6-9 are new layouts in the same snapshot
+# digit, legacy seeds restore byte-identically, and the last burrow
+# is winnable on Hard.
+expect tile(init(6), 6) == "*" and tile(init(9), 91) == "*" and tile(init(9), 88) == ":"
+expect play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa").phase == "won" and play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa").turns == 37 and score(play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa")) == 465
+expect restore("BB152") == init(5) and restore("BB162") == init(6) and restore("BB192") == init(9)
+expect snapshot(init(9)) == "BB192" and update(play(init(9), "xdddddss"), 1, "next").seed == 0

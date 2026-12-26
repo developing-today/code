@@ -114,14 +114,8 @@ hint_cost = |used| match used {
     _ => 160
 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a > b { a - b } else { 0 }
-
 net_score : Model -> U64
-net_score = |m| sub_floor(m.score, m.hint_debt)
+net_score = |m| RocNum.sub_floor(m.score, m.hint_debt)
 
 # S-F grade from best tier, goals cleared, net (post-debt) score,
 # merges, and a win bonus, minus hint/attempt penalties. A Nova win
@@ -129,9 +123,9 @@ net_score = |m| sub_floor(m.score, m.hint_debt)
 grade_points : Model -> U64
 grade_points = |m| {
     won_bonus = if m.phase == "won" or m.best_tier >= 10 { 200 } else { 0 }
-    base = m.best_tier * 70 + m.targets_cleared * 20 + min_u64(net_score(m), 1000) + min_u64(m.merges, 50) * 2 + won_bonus
-    penalty = m.hints_used * 25 + min_u64(sub_floor(m.attempt, 1), 12) * 15
-    sub_floor(base, penalty)
+    base = m.best_tier * 70 + m.targets_cleared * 20 + RocNum.min_u64(net_score(m), 1000) + RocNum.min_u64(m.merges, 50) * 2 + won_bonus
+    penalty = m.hints_used * 25 + RocNum.min_u64(RocNum.sub_floor(m.attempt, 1), 12) * 15
+    RocNum.sub_floor(base, penalty)
 }
 
 grade_letter : Model -> Str

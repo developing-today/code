@@ -1329,9 +1329,15 @@ mod tests {
         let event = parse_firehose_frame(&frame).unwrap();
         assert_eq!(event.ops.len(), 3);
         assert_eq!(event.ops[0].cid, Some(first_cid));
-        assert_eq!(event.ops[0].record_bytes.as_deref(), Some(first_bytes.as_slice()));
+        assert_eq!(
+            event.ops[0].record_bytes.as_deref(),
+            Some(first_bytes.as_slice())
+        );
         assert_eq!(event.ops[1].cid, Some(second_cid));
-        assert_eq!(event.ops[1].record_bytes.as_deref(), Some(second_bytes.as_slice()));
+        assert_eq!(
+            event.ops[1].record_bytes.as_deref(),
+            Some(second_bytes.as_slice())
+        );
         assert_eq!(event.ops[2].cid, Some(missing_cid));
         assert_eq!(event.ops[2].record_bytes, None);
     }

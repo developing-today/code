@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocText
 import lib.RocJson
 import rng.Rng
@@ -198,11 +199,9 @@ deal_round = |seed, round, level, total, streak, debt, shift, history| {
 
 ## Net score: gross points minus hint/reset debt (saturating). The target,
 ## grade and banked total all use the net score.
-net_of : U64, U64 -> U64
-net_of = |score, debt| if score >= debt { score - debt } else { 0 }
 
 net : Model -> U64
-net = |model| net_of(model.score, model.debt)
+net = |model| RocNum.sub_floor(model.score, model.debt)
 
 add_debt : U64, U64 -> U64
 add_debt = |debt, amount| if debt + amount >= debt_cap { debt_cap } else { debt + amount }
@@ -356,7 +355,7 @@ guess = |model, word| {
             score: score,
             over: over,
             history: List.append(model.history, "guess ${word}"),
-            notice: if hit and !over and net_of(score, model.debt) >= target_for(model.level) and net(model) < target_for(model.level) {
+            notice: if hit and !over and RocNum.sub_floor(score, model.debt) >= target_for(model.level) and net(model) < target_for(model.level) {
                 "${base_notice} Target reached — next banks the win, or keep playing for a better grade."
             } else {
                 base_notice
@@ -395,7 +394,7 @@ hint = |model| {
             debt: debt,
             over: turns >= limit_for(model.level),
             history: List.append(model.history, "hint"),
-            notice: "Hint ${(used + 1).to_str()}/${hint_cap.to_str()}: a ${len.to_str()}-letter word starts ${shown}${blanks} (cost 1 turn + ${hint_debt.to_str()} debt; debt now ${debt.to_str()}, net score ${net_of(model.score, debt).to_str()}).",
+            notice: "Hint ${(used + 1).to_str()}/${hint_cap.to_str()}: a ${len.to_str()}-letter word starts ${shown}${blanks} (cost 1 turn + ${hint_debt.to_str()} debt; debt now ${debt.to_str()}, net score ${RocNum.sub_floor(model.score, debt).to_str()}).",
         }
     }
 }
@@ -941,7 +940,7 @@ expect {
     hinted.debt == 6 and reset.debt == 7 and reset.rack != fixture.rack and reset.turns == 0 and
         Str.contains(records(reset), "\"hints_used\":3") and Str.contains(records(reset), "\"debt\":7") and
         refused.turns == 0 and Str.contains(refused.notice, "NOTICE: no hints left") and
-        scored.score == points(word) and net(scored) == net_of(points(word), 7) and
+        scored.score == points(word) and net(scored) == RocNum.sub_floor(points(word), 7) and
         restore(snapshot(scored)) == scored and
         net(hinted_done) == 30 and banked.total == 30 and banked.debt == 0 and banked.level == 2
 }

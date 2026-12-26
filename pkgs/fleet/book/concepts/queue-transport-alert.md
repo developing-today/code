@@ -189,6 +189,14 @@ Worker's deployment as "by hand" with Actions deployment as future
 work. The workflow exists and #12550 (deploy through trusted GitHub
 Actions) is closed; this chapter follows the repo (disagreement D32).
 
+> **Retirement note (verified on `main`):** `pkgs/queue-transport-alert/`,
+> the `queue-transport-alert-deploy` flake app, and
+> `.github/workflows/queue-transport-alert-deploy.yml` have since been
+> removed from the repository, and `queue-transport-alert` is absent from
+> `pm-stack/platform/workers.json`. `deploy/units.json` now records
+> `queue-transport-alert` under `exclusions` (`review_by: 2027-03-01`) as a
+> retired Cloudflare Worker leftover tracked for cleanup (#28196).
+
 ## Sources
 
 Package `pkgs/queue-transport-alert/worker/` (`cloudflare.config.ts`,

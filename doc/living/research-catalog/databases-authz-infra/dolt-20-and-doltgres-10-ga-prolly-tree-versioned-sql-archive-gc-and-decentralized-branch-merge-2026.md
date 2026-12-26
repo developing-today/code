@@ -13,7 +13,7 @@
 
 ## Executive Summary
 
-Across 2026, DoltHub expanded its Prolly-tree version-controlled database line from a single MySQL-compatible server into **four distinct engines** (*"Dolt in Four Flavors"* — [DoltHub Blog, Jul 16, 2026](https://www.dolthub.com/blog/2026-07-16-dolt-in-4-flavors/); [Landing Pages Update, Dec 14, 2026](https://www.dolthub.com/blog/2026-12-14-designing-our-new-database-landing-pages/)):
+Across 2026, DoltHub expanded its Prolly-tree version-controlled database line from a single MySQL-compatible server into **four distinct engines** (_"Dolt in Four Flavors"_ — [DoltHub Blog, Jul 16, 2026](https://www.dolthub.com/blog/2026-07-16-dolt-in-4-flavors/); [Landing Pages Update, Dec 14, 2026](https://www.dolthub.com/blog/2026-12-14-designing-our-new-database-landing-pages/)):
 
 1. **Dolt `2.0` (GA, May 11, 2026)** — Apache-2.0, Go + CGO MySQL-compatible server (`dolthub/dolt`). Turned **automatic garbage collection** and **dictionary-compressed archive storage** (vendor-reported 30–50% disk reduction) on by default, added **adaptive out-of-band/inline storage** for `TEXT`/`BLOB`/`GEOMETRY`/`JSON`, shipped **beta version-controlled vector indexes** (adopting MariaDB's `VECTOR` type), and claimed **8% faster overall sysbench latency than MySQL** (13% faster writes, 5% faster reads) with zero storage migration from Dolt `1.0` ([Dolt 2.0 Announcement](https://www.dolthub.com/blog/2026-05-11-dolt-2-dot-0/); [InfoQ](https://www.infoq.com/news/2026/07/dolt-version-control/)).
 2. **DoltgreSQL (`Doltgres`) `1.0` GA (Aug 6, 2026; `1.3.0+` Sep–Nov 2026)** — Apache-2.0 (`dolthub/doltgresql`), translating PostgreSQL SQL ASTs onto Dolt's shared Go/Prolly-tree engine. Reached **>99% compliance** on a 5.6M-query `sqllogictest` suite ([Doltgres 1.0 Announcement](https://www.dolthub.com/blog/2026-08-06-doltgres-1-0/); [99% SLT Report](https://www.dolthub.com/blog/2026-07-10-doltgres-99-percent-sql-logic-tests/)), pivoted on Sep 3, 2026 from loading native PostgreSQL `.so` libraries to **emulating extensions** ([Extensions Update](https://www.dolthub.com/blog/2026-09-03-doltgres-extensions-update/)), and disclosed a **critical Beta-to-`1.0` upgrade data-loss post-mortem** on Sep 4, 2026 involving out-of-band adaptive columns and automatic GC/`dolt_backup()` (fixed with mandatory startup integrity checks in **`1.3.0`**; [Post-Mortem](https://www.dolthub.com/blog/2026-09-04-postgres-data-loss-post-mortem/)).
@@ -23,6 +23,7 @@ Across 2026, DoltHub expanded its Prolly-tree version-controlled database line f
 ## 1. Architecture: Prolly Trees, Content Addressing, and the Go vs. C Split
 
 ### Prolly-Tree Storage & Three-Way Data Merge
+
 Unlike standard mutable B-trees (PostgreSQL, MySQL, SQLite) or filesystem/pageserver copy-on-write snapshots (Neon, PostgreSQL 18 CoW clones), Dolt's storage layer uses **Prolly trees** (probabilistic B-trees whose chunk boundaries are content-defined via rolling hashes, descended from Noms; [LWN.net, May 1, 2026](https://lwn.net/Articles/1068864/)). Because identical key-value ranges hash to identical immutable chunks regardless of insertion history:
 
 - **Structural sharing & O(diff) comparisons**: Two divergent branches share unchanged subtrees; computing diffs or 3-way merges skips identical subtree hashes in logarithmic time rather than scanning full tables.
@@ -31,28 +32,31 @@ Unlike standard mutable B-trees (PostgreSQL, MySQL, SQLite) or filesystem/pagese
 
 ## 2. Comparison Matrix: Dolt Family vs. Neon, Turso, and rqlite (Late 2026)
 
-| Dimension | Dolt `2.0` (MySQL) | Doltgres `1.0`+ (Postgres) | `DoltLite` Beta (SQLite) | Neon Pageserver / Turso `0.8.4` / `rqlite` |
-| --- | --- | --- | --- | --- |
-| **License & Runtime** | Apache-2.0; Go + CGO server ([`dolthub/dolt`](https://github.com/dolthub/dolt)) | Apache-2.0; Go + CGO server ([`dolthub/doltgresql`](https://github.com/dolthub/doltgresql)) | Apache-2.0 (DoltLite C) + Public Domain (SQLite) ([`dolthub/doltlite`](https://github.com/dolthub/doltlite)) | Neon: Apache-2.0 Rust; Turso: MIT Rust; `rqlite`: MIT Go |
-| **Storage & Hashing** | Prolly-tree chunk store (**SHA-512**), auto-GC, archive dict compression (30–50% smaller) | Shared with Dolt `2.0`; forward storage compat promised for `1.x` | Single-file Prolly-tree chunk store (**BLAKE3**), format v12 frozen for Beta, no compression | Neon: CoW Postgres pages; Turso: MVCC B-tree; `rqlite`: Raft-replicated SQLite |
-| **Branch & Merge** | Zero-copy branches + true 3-way schema & cell/JSON merge | Zero-copy branches + true 3-way merge (SQL-only interface; no Git CLI) | Per-connection branch on shared `BtShared`; 3-way merge; conflicts non-durable until committed | Neon: instant CoW branches (no 3-way data merge); Turso: branchable/ephemeral SQLite; `rqlite`: single linear Raft log |
-| **Performance (Vendor Claims vs. Baseline)** | **Vendor claim**: 8% faster than MySQL on sysbench (13% writes, 5% reads) | **Vendor claim**: ~2.7× slower than PostgreSQL on sysbench (~0.5 ms vs. ~0.2 ms) | **Vendor claim (`0.51`, Dec 2026)**: 0.85× SQLite in-memory reads, 1.73× writes; ~5 MB CLI | Native PG (`Neon`) and Rust SQLite MVCC (`Turso`: 4× SQLite under 8-thread 1 ms compute writes) |
-| **Wasm / Android Embedding** | Poor (large Go+CGO server binary) | Poor (large Go+CGO server binary) | **Strong**: C library (`libdoltlite`), compiles to SQLite Wasm (OPFS), Android/iOS/Rust FFI | Turso/SQLite strong on mobile/edge; Neon server-only; `rqlite` Go server |
-| **Decentralized Sync** | Push/pull/clone to DoltHub, DoltLab, self-hosted remotes | DoltHub remote landed Oct 19, 2026 | `doltlite-remotesrv` + DoltHub remote landed Nov 2, 2026 (no Hosted Dolt) | Turso Cloud / libSQL sync; Neon centralized; `rqlite` Raft cluster |
+| Dimension                                    | Dolt `2.0` (MySQL)                                                                        | Doltgres `1.0`+ (Postgres)                                                                  | `DoltLite` Beta (SQLite)                                                                                     | Neon Pageserver / Turso `0.8.4` / `rqlite`                                                                             |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| **License & Runtime**                        | Apache-2.0; Go + CGO server ([`dolthub/dolt`](https://github.com/dolthub/dolt))           | Apache-2.0; Go + CGO server ([`dolthub/doltgresql`](https://github.com/dolthub/doltgresql)) | Apache-2.0 (DoltLite C) + Public Domain (SQLite) ([`dolthub/doltlite`](https://github.com/dolthub/doltlite)) | Neon: Apache-2.0 Rust; Turso: MIT Rust; `rqlite`: MIT Go                                                               |
+| **Storage & Hashing**                        | Prolly-tree chunk store (**SHA-512**), auto-GC, archive dict compression (30–50% smaller) | Shared with Dolt `2.0`; forward storage compat promised for `1.x`                           | Single-file Prolly-tree chunk store (**BLAKE3**), format v12 frozen for Beta, no compression                 | Neon: CoW Postgres pages; Turso: MVCC B-tree; `rqlite`: Raft-replicated SQLite                                         |
+| **Branch & Merge**                           | Zero-copy branches + true 3-way schema & cell/JSON merge                                  | Zero-copy branches + true 3-way merge (SQL-only interface; no Git CLI)                      | Per-connection branch on shared `BtShared`; 3-way merge; conflicts non-durable until committed               | Neon: instant CoW branches (no 3-way data merge); Turso: branchable/ephemeral SQLite; `rqlite`: single linear Raft log |
+| **Performance (Vendor Claims vs. Baseline)** | **Vendor claim**: 8% faster than MySQL on sysbench (13% writes, 5% reads)                 | **Vendor claim**: ~2.7× slower than PostgreSQL on sysbench (~0.5 ms vs. ~0.2 ms)            | **Vendor claim (`0.51`, Dec 2026)**: 0.85× SQLite in-memory reads, 1.73× writes; ~5 MB CLI                   | Native PG (`Neon`) and Rust SQLite MVCC (`Turso`: 4× SQLite under 8-thread 1 ms compute writes)                        |
+| **Wasm / Android Embedding**                 | Poor (large Go+CGO server binary)                                                         | Poor (large Go+CGO server binary)                                                           | **Strong**: C library (`libdoltlite`), compiles to SQLite Wasm (OPFS), Android/iOS/Rust FFI                  | Turso/SQLite strong on mobile/edge; Neon server-only; `rqlite` Go server                                               |
+| **Decentralized Sync**                       | Push/pull/clone to DoltHub, DoltLab, self-hosted remotes                                  | DoltHub remote landed Oct 19, 2026                                                          | `doltlite-remotesrv` + DoltHub remote landed Nov 2, 2026 (no Hosted Dolt)                                    | Turso Cloud / libSQL sync; Neon centralized; `rqlite` Raft cluster                                                     |
 
 ## 3. Verified Failure Modes, Compatibility Gaps & Operational Guardrails
 
 ### 3.1 Doltgres Beta-to-`1.0` Data-Loss Post-Mortem (Verified, Sep 4, 2026)
+
 In August 2026, a Hosted Doltgres customer upgrading from Beta `0.57.3` to `1.2.0` suffered **unrecoverable data loss** (DoltHub's first reported unrecoverable data-loss incident in 8 years; [Post-Mortem](https://www.dolthub.com/blog/2026-09-04-postgres-data-loss-post-mortem/)):
 
 - **Root cause**: Large `TEXT`, `JSON`, and adaptively encoded key columns stored out-of-band had references missed by **automatic garbage collection** — and the same references were also missing from **`dolt_backup()`**, rendering both downgrade and logical backup restore unable to recover lost cells (repaired as `NULL`).
 - **Mitigation & hard operational rule**: Fixed in **Doltgres `1.3.0+`**, which runs a mandatory startup integrity scan refusing to boot affected stores, ships a row-rewrite admin tool, and prompted DoltHub to add volume-level (EBS) snapshot backstops. **Never rely solely on `dolt_backup()` for pre-upgrade disaster recovery**; always take an independent filesystem/LINSTOR/ZFS/EBS snapshot before major Dolt or Doltgres upgrades.
 
 ### 3.2 Doltgres `1.0`+ PostgreSQL Compatibility Boundaries (Verified, Aug–Nov 2026)
+
 - **Extension emulation pivot (Sep 3, 2026)**: After experimenting with loading native PostgreSQL `.so` shared libraries, Doltgres switched to **emulating extensions** inside its Go engine ([Extensions Update](https://www.dolthub.com/blog/2026-09-03-doltgres-extensions-update/)). **PostGIS** and **`pgcrypto`** were missing at `1.0` launch and targeted for late 2026 ([Q4 Roadmap Update, Oct 7, 2026](https://www.dolthub.com/blog/2026-10-07-roadmap-update/)).
 - **Locking, security & SQL surface**: Row-level exclusive locks (`SELECT ... FOR UPDATE`) were **not yet implemented** in Dolt/Doltgres as of Oct 2026 (targeted early 2027); Row-Level Security (RLS), full collation support, and GSSAPI were also absent at `1.0` ([Doltgres 1.0](https://www.dolthub.com/blog/2026-08-06-doltgres-1-0/); [`dolthub/doltgresql`](https://github.com/dolthub/doltgresql)). Implicit multi-statement transactions were fixed post-`1.0` (Aug 26, 2026; [Implicit Transactions](https://www.dolthub.com/blog/2026-08-26-postgres-implicit-transactions/)), multi-dimensional arrays landed Sep 24, 2026, and server-side cursors (`DECLARE`/`FETCH`/`MOVE`/`CLOSE`) landed Nov 4, 2026 ([Cursors](https://www.dolthub.com/blog/2026-11-04-doltgres-cursors/)).
 
 ### 3.3 `DoltLite` Beta Caveats (Verified, Jul–Dec 2026)
+
 - **Single-writer lock & stop-the-world GC**: Inherits SQLite's exclusive write lock (`SQLITE_BUSY` for concurrent writers; no MVCC `BEGIN CONCURRENT` like Turso `0.8.4`). Garbage collection (`VACUUM` / `SELECT dolt_gc()`) rewrites live chunks to a fresh file and atomically renames it — stop-the-world, though fast on local disks ([Storage Comparison](https://www.dolthub.com/blog/2026-07-08-dolt-doltlite-storage-comp/)).
 - **Workload regressions & cache sensitivity**: Slower than stock SQLite on `ADD COLUMN ... DEFAULT`, wide rows, uncached reads (because on-disk reads verify **BLAKE3** content addresses on every cache miss), primary-key index rewrites, and text-key fetches. Tuning `PRAGMA cache_size` (default 64 MB / ~16,000 4 KB chunks) strongly impacts read throughput ([DoltLite Gets Better, Oct 12, 2026](https://www.dolthub.com/blog/2026-10-12-doltlite-gets-better/)).
 - **Agent-engineered provenance**: `DoltLite` was built rapidly via agentic engineering (257k lines of C; ~2,000 lines changed in inherited SQLite files; 99.69% pass rate on 1,300 runnable inherited SQLite test files with 4,857 catalogued storage-coupled divergences; [DoltLite By The Numbers, Dec 8, 2026](https://www.dolthub.com/blog/2026-12-08-doltlite-by-the-numbers/)). Treat Beta as suitable for local-first prototypes and auditable agent workspaces, **not** yet for sole-source mission-critical production state without independent backups.
@@ -71,21 +75,21 @@ In August 2026, a Hosted Doltgres customer upgrading from Beta `0.57.3` to `1.2.
 
 ## References
 
-1. [DoltHub Blog — *Dolt 2.0* (May 11, 2026)](https://www.dolthub.com/blog/2026-05-11-dolt-2-dot-0/)
-2. [InfoQ — *Version Controlled SQL Database Dolt Releases 2.0 with Automatic Storage Cleanup and Compression* (Jul 18, 2026)](https://www.infoq.com/news/2026/07/dolt-version-control/)
-3. [LWN.net — *Version-controlled databases using Prolly trees* (May 1, 2026)](https://lwn.net/Articles/1068864/)
-4. [DoltHub Blog — *Doltgres 1.0* (Aug 6, 2026)](https://www.dolthub.com/blog/2026-08-06-doltgres-1-0/)
-5. [DoltHub Blog — *Doltgres Reaches 99% Compliance on SQL Logic Tests* (Jul 10, 2026)](https://www.dolthub.com/blog/2026-07-10-doltgres-99-percent-sql-logic-tests/)
-6. [DoltHub Blog — *Doltgres Now Emulates Extensions* (Sep 3, 2026)](https://www.dolthub.com/blog/2026-09-03-doltgres-extensions-update/)
-7. [DoltHub Blog — *Post-mortem: early Beta releases of Doltgres could trigger data loss on upgrade to 1.0* (Sep 4, 2026)](https://www.dolthub.com/blog/2026-09-04-postgres-data-loss-post-mortem/)
-8. [DoltHub Blog — *Q4 Roadmap Update: What's Coming Next for Dolt and Doltgres* (Oct 7, 2026)](https://www.dolthub.com/blog/2026-10-07-roadmap-update/)
-9. [DoltHub Blog — *Postgres's implicit transactions* (Aug 26, 2026)](https://www.dolthub.com/blog/2026-08-26-postgres-implicit-transactions/)
-10. [DoltHub Blog — *Doltgres Now Supports Cursors* (Nov 4, 2026)](https://www.dolthub.com/blog/2026-11-04-doltgres-cursors/)
-11. [DoltHub Blog — *Dolt in Four Flavors* (Jul 16, 2026)](https://www.dolthub.com/blog/2026-07-16-dolt-in-4-flavors/)
-12. [DoltHub Blog — *Why DoltLite?* (Apr 27, 2026)](https://www.dolthub.com/blog/2026-04-27-why-doltlite/)
-13. [DoltHub Blog — *Dolt vs DoltLite Storage Comparison* (Jul 8, 2026)](https://www.dolthub.com/blog/2026-07-08-dolt-doltlite-storage-comp/)
-14. [DoltHub Blog — *DoltLite Gets Better* (Oct 12, 2026)](https://www.dolthub.com/blog/2026-10-12-doltlite-gets-better/)
-15. [DoltHub Blog — *DoltLite By The Numbers* (Dec 8, 2026)](https://www.dolthub.com/blog/2026-12-08-doltlite-by-the-numbers/)
-16. [DoltHub Blog — *Designing Our New Database Landing Pages* (Dec 14, 2026)](https://www.dolthub.com/blog/2026-12-14-designing-our-new-database-landing-pages/)
+1. [DoltHub Blog — _Dolt 2.0_ (May 11, 2026)](https://www.dolthub.com/blog/2026-05-11-dolt-2-dot-0/)
+2. [InfoQ — _Version Controlled SQL Database Dolt Releases 2.0 with Automatic Storage Cleanup and Compression_ (Jul 18, 2026)](https://www.infoq.com/news/2026/07/dolt-version-control/)
+3. [LWN.net — _Version-controlled databases using Prolly trees_ (May 1, 2026)](https://lwn.net/Articles/1068864/)
+4. [DoltHub Blog — _Doltgres 1.0_ (Aug 6, 2026)](https://www.dolthub.com/blog/2026-08-06-doltgres-1-0/)
+5. [DoltHub Blog — _Doltgres Reaches 99% Compliance on SQL Logic Tests_ (Jul 10, 2026)](https://www.dolthub.com/blog/2026-07-10-doltgres-99-percent-sql-logic-tests/)
+6. [DoltHub Blog — _Doltgres Now Emulates Extensions_ (Sep 3, 2026)](https://www.dolthub.com/blog/2026-09-03-doltgres-extensions-update/)
+7. [DoltHub Blog — _Post-mortem: early Beta releases of Doltgres could trigger data loss on upgrade to 1.0_ (Sep 4, 2026)](https://www.dolthub.com/blog/2026-09-04-postgres-data-loss-post-mortem/)
+8. [DoltHub Blog — _Q4 Roadmap Update: What's Coming Next for Dolt and Doltgres_ (Oct 7, 2026)](https://www.dolthub.com/blog/2026-10-07-roadmap-update/)
+9. [DoltHub Blog — _Postgres's implicit transactions_ (Aug 26, 2026)](https://www.dolthub.com/blog/2026-08-26-postgres-implicit-transactions/)
+10. [DoltHub Blog — _Doltgres Now Supports Cursors_ (Nov 4, 2026)](https://www.dolthub.com/blog/2026-11-04-doltgres-cursors/)
+11. [DoltHub Blog — _Dolt in Four Flavors_ (Jul 16, 2026)](https://www.dolthub.com/blog/2026-07-16-dolt-in-4-flavors/)
+12. [DoltHub Blog — _Why DoltLite?_ (Apr 27, 2026)](https://www.dolthub.com/blog/2026-04-27-why-doltlite/)
+13. [DoltHub Blog — _Dolt vs DoltLite Storage Comparison_ (Jul 8, 2026)](https://www.dolthub.com/blog/2026-07-08-dolt-doltlite-storage-comp/)
+14. [DoltHub Blog — _DoltLite Gets Better_ (Oct 12, 2026)](https://www.dolthub.com/blog/2026-10-12-doltlite-gets-better/)
+15. [DoltHub Blog — _DoltLite By The Numbers_ (Dec 8, 2026)](https://www.dolthub.com/blog/2026-12-08-doltlite-by-the-numbers/)
+16. [DoltHub Blog — _Designing Our New Database Landing Pages_ (Dec 14, 2026)](https://www.dolthub.com/blog/2026-12-14-designing-our-new-database-landing-pages/)
 17. [GitHub — `dolthub/dolt`, `dolthub/doltgresql`, and `dolthub/doltlite`](https://github.com/dolthub/doltlite)
-18. [AgentsCamp — *Best Branching Databases for AI Agents (2026): Neon vs Dolt vs Turso vs PlanetScale* (Dec 4, 2026)](https://agentscamp.com/guides/comparisons/best-branching-databases-for-ai-agents-2026)
+18. [AgentsCamp — _Best Branching Databases for AI Agents (2026): Neon vs Dolt vs Turso vs PlanetScale_ (Dec 4, 2026)](https://agentscamp.com/guides/comparisons/best-branching-databases-for-ai-agents-2026)

@@ -74,7 +74,7 @@ test('Shell manifest oracle • include every client dependency, omit network st
     if(expected.has(url))return
     expected.add(url)
     if(bundled.has(url))return
-    const script=read(new URL(url).pathname.slice('/try/'.length).replace(/^super\//,'./').replace(/^(community|graph|player)\//,'../$1/'))
+    const script=read(new URL(url).pathname.slice('/try/'.length).replace(/^super\//,'./').replace(/^(community|graph|platforms|player)\//,'../$1/'))
     for(const [,child] of script.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.\.?\/[^'"]+?\.mjs)['"]/g))visit(child,url)
   }
   visit('main.mjs',root)

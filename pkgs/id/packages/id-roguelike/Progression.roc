@@ -1,3 +1,5 @@
+import foundation.Sat
+import foundation.JsonString
 ## Pure roguelike meta-progression, ascension/heat difficulty modifiers,
 ## and deterministic xorshift64-seeded floor/encounter generation.
 Progression := {}.{
@@ -70,8 +72,8 @@ Progression := {}.{
     earn_currency : Profile, U64 -> Profile
     earn_currency = |profile, amount| {
         ..profile,
-        currency: sat_add_u64(profile.currency, amount),
-        total_earned: sat_add_u64(profile.total_earned, amount),
+        currency: Sat.add(profile.currency, amount),
+        total_earned: Sat.add(profile.total_earned, amount),
     }
 
     ## Spend meta-currency if the balance is sufficient.
@@ -83,7 +85,7 @@ Progression := {}.{
             Ok({
                 ..profile,
                 currency: profile.currency - amount,
-                total_spent: sat_add_u64(profile.total_spent, amount),
+                total_spent: Sat.add(profile.total_spent, amount),
             })
         }
     }
@@ -134,7 +136,7 @@ Progression := {}.{
     advance_ascension : Profile, U64 -> Profile
     advance_ascension = |profile, heat_level| {
         if heat_level >= profile.max_ascension and profile.max_ascension < max_ascension_level {
-            next_level = sat_add_u64(heat_level, 1)
+            next_level = Sat.add(heat_level, 1)
             capped = if next_level > max_ascension_level { max_ascension_level } else { next_level }
             { ..profile, max_ascension: capped }
         } else {
@@ -178,9 +180,9 @@ Progression := {}.{
         match heat_modifiers(heat_level) {
             Err(AscensionOutOfRange) => Err(AscensionOutOfRange)
             Ok(mods) => {
-                depth_reward = sat_mul_u64(depth_reached, 10)
+                depth_reward = Sat.mul(depth_reached, 10)
                 clear_bonus = if cleared { 50.U64 } else { 0.U64 }
-                base_reward = sat_add_u64(depth_reward, clear_bonus)
+                base_reward = Sat.add(depth_reward, clear_bonus)
                 Ok(mul_bps_sat(base_reward, mods.score_multiplier_bps))
             }
         }
@@ -247,9 +249,9 @@ Progression := {}.{
     ## Encode a Profile as canonical JSON.
     encode_profile_json : Profile -> Str
     encode_profile_json = |profile| {
-        classes = Str.join_with(List.map(profile.unlocked_classes, json_quote), ",")
-        relics = Str.join_with(List.map(profile.unlocked_relics, json_quote), ",")
-        perks = Str.join_with(List.map(profile.unlocked_perks, json_quote), ",")
+        classes = Str.join_with(List.map(profile.unlocked_classes, JsonString.quote), ",")
+        relics = Str.join_with(List.map(profile.unlocked_relics, JsonString.quote), ",")
+        perks = Str.join_with(List.map(profile.unlocked_perks, JsonString.quote), ",")
         Str.join_with([
             "{\"schema\":\"id.roguelike.profile/v1\"",
             "\"currency\":${U64.to_str(profile.currency)}",
@@ -286,7 +288,7 @@ Progression := {}.{
             "\"seed\":${U64.to_str(plan.seed)}",
             "\"floor\":${U64.to_str(plan.floor)}",
             "\"heat_level\":${U64.to_str(plan.heat_level)}",
-            "\"biome\":${json_quote(plan.biome)}",
+            "\"biome\":${JsonString.quote(plan.biome)}",
             "\"room_count\":${U64.to_str(plan.room_count)}",
             "\"rooms\":[${rooms_json}]}",
         ], ",")
@@ -381,54 +383,11 @@ encode_room_json = |room|
         "\"room_seed\":${U64.to_str(room.room_seed)}}",
     ], ",")
 
-sat_add_u64 : U64, U64 -> U64
-sat_add_u64 = |a, b| {
-    max_u64 = 18446744073709551615.U64
-    if a > max_u64 - b { max_u64 } else { a + b }
-}
-
-sat_mul_u64 : U64, U64 -> U64
-sat_mul_u64 = |a, b| {
-    max_u64 = 18446744073709551615.U64
-    if a == 0 or b == 0 {
-        0
-    } else if a > max_u64 / b {
-        max_u64
-    } else {
-        a * b
-    }
-}
-
 mul_bps_sat : U64, U64 -> U64
 mul_bps_sat = |value, bps| {
     q = value / 10000
     r = value % 10000
-    whole = sat_mul_u64(q, bps)
+    whole = Sat.mul(q, bps)
     frac = (r * bps) / 10000
-    sat_add_u64(whole, frac)
+    Sat.add(whole, frac)
 }
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }

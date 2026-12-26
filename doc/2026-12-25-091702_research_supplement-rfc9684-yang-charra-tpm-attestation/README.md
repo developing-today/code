@@ -10,12 +10,13 @@
 
 IETF RFC 9684 standardizes two YANG 1.1 modules that operationalize Challenge-Response-Based Remote Attestation (CHARRA) over NETCONF and RESTCONF:
 
-| Module | Revision | Prefix | Namespace / Scope |
-| --- | --- | --- | --- |
-| `ietf-tpm-remote-attestation` | `2024-12-05` | `tpm` | `urn:ietf:params:xml:ns:yang:ietf-tpm-remote-attestation`; RPCs and `/rats-support-structures` state/config tree |
-| `ietf-tcg-algs` | `2024-12-05` | `taa` | Encodes TCG Algorithm Registry Table 3 (Rev 1.34) with `tpm12` and `tpm20` feature flags |
+| Module                        | Revision     | Prefix | Namespace / Scope                                                                                                |
+| ----------------------------- | ------------ | ------ | ---------------------------------------------------------------------------------------------------------------- |
+| `ietf-tpm-remote-attestation` | `2024-12-05` | `tpm`  | `urn:ietf:params:xml:ns:yang:ietf-tpm-remote-attestation`; RPCs and `/rats-support-structures` state/config tree |
+| `ietf-tcg-algs`               | `2024-12-05` | `taa`  | Encodes TCG Algorithm Registry Table 3 (Rev 1.34) with `tpm12` and `tpm20` feature flags                         |
 
 `ietf-tpm-remote-attestation` imports `ietf-yang-types`, `ietf-hardware` (RFC 8348), `ietf-keystore` (RFC 9642), and `ietf-tcg-algs`. Optional YANG `feature` flags allow implementations to advertise capabilities cleanly:
+
 - `mtpm`: Multi-TPM composite devices (e.g., chassis routers with independent supervisor and line-card TPMs).
 - `bios`: Support for BIOS/UEFI firmware measurement event logs.
 - `ima`: Support for Linux Integrity Measurement Architecture (IMA) runtime logs.
@@ -32,6 +33,7 @@ RFC 9684 defines three RPCs for challenge-response evidence collection and bound
 ## 3. Data Tree and Support Structures
 
 Under the top-level `/rats-support-structures` container, RFC 9684 models:
+
 - **`compute-nodes`**: Maps logical compute blades or line cards to hardware inventory entries (`ietf-hardware`).
 - **`tpms`**: Lists each TPM instance, its firmware/manufacturer metadata, active PCR banks, and certificate chains (Endorsement Key `EK`, Initial Attestation Key `IAK`, Local Attestation Key `LAK`) linked with `ietf-keystore`.
 - **`attester-supported-algos`**: Exposes supported TCG hash and signature algorithms so Verifiers can select compatible PCR banks before issuing a quote challenge.
@@ -42,4 +44,5 @@ Under the top-level `/rats-support-structures` container, RFC 9684 models:
 - **NACM Hardening (RFC 8341)**: RFC 9684 mandates strict Network Configuration Access Control Model (NACM) policies with a default `deny-all` posture on attestation RPCs and `/rats-support-structures`. Unrestricted access would allow unprivileged observers to fingerprint exact firmware/OS patch levels via event logs or mount CPU/bandwidth denial-of-service attacks through repeated `tpm20-challenge-response-attestation` or `log-retrieval` calls.
 
 ### Relevance to `developing-today/code`
+
 - Provides a concrete schema pattern for fleet attestation APIs: separate cryptographic quote RPCs from cursor-paginated `log-retrieval` (`last-index-number` + `log-entry-quantity`), support multi-TPM composite nodes (`mtpm`), and gate log access behind explicit least-privilege authorization.

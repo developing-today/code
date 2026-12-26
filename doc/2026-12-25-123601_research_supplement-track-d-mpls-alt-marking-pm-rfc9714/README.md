@@ -2,7 +2,7 @@
 
 - **Batch**: 21513-b679 (Track D: D898-D900)
 - **Program Refs**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Standard**: RFC 9714, *Encapsulation for MPLS Performance Measurement with the Alternate-Marking Method* (February 2025, Proposed Standard, MPLS WG / RTG Area)
+- **Primary Standard**: RFC 9714, _Encapsulation for MPLS Performance Measurement with the Alternate-Marking Method_ (February 2025, Proposed Standard, MPLS WG / RTG Area)
 - **Authors**: W. Cheng (Ed.), X. Min (Ed.), T. Zhou, J. Dai, Y. Peleg
 - **Source URL**: https://www.rfc-editor.org/info/rfc9714/
 - **DOI**: https://doi.org/10.17487/RFC9714
@@ -21,11 +21,11 @@ RFC 9714 inserts a 3-label sequence into the MPLS label stack:
 
 The 3-bit TC field of the `FL` label is repurposed for alternate-marking flags:
 
-| Bit | Name | Semantics |
-| --- | --- | --- |
-| Bit 0 | `L` (Loss) | Alternating loss-measurement color (`0` or `1`) |
-| Bit 1 | `D` (Delay) | Alternating delay-measurement color (`0` or `1`) |
-| Bit 2 | `T` (Type) | Measurement scope: `1` = edge-to-edge, `0` = hop-by-hop |
+| Bit   | Name        | Semantics                                               |
+| ----- | ----------- | ------------------------------------------------------- |
+| Bit 0 | `L` (Loss)  | Alternating loss-measurement color (`0` or `1`)         |
+| Bit 1 | `D` (Delay) | Alternating delay-measurement color (`0` or `1`)        |
+| Bit 2 | `T` (Type)  | Measurement scope: `1` = edge-to-edge, `0` = hop-by-hop |
 
 ## 3. Placement, Capabilities, and Security Controls (D900)
 

@@ -97,7 +97,8 @@ function tick(m) {
         if (!inside(1, e.y + e.dy)) e.dy = -e.dy;
         e.x += e.dx; e.y += e.dy;
       }
-      if (e.k === "S" && m.t % 30 === 0 && e.dx < 12 && alive + born.length < 20) { e.dx++; born.push({ k: "c", x: e.x, y: e.y, dx: 0, dy: 0, hp: 1 }); }
+      // A spawner counts its births in dx and stops at twelve, so it must be killed to clear the wave.
+      if (e.k === "S" && m.t % 30 === 0 && e.dx < 12 && alive + born.length < 20) { born.push({ k: "c", x: e.x, y: e.y, dx: 0, dy: 0, hp: 1 }); e.dx++; }
     }
     m.enemies.push(...born);
     if (m.queue.length > 0 && m.t % 4 === 0) {

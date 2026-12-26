@@ -54,6 +54,14 @@ word typed in a text box / terminal (`Left`, `Jump`, `Bubble`, `Restart`,
 - `Game.palette`, `Game.sprites`, `Game.sprite_manifest_json`: embedded Grove-compatible 33-color palette and 8×8 indexed pixel sprites (no external `Gallery.roc` dependency).
 - `records.scene`: compact bounded JSON snapshot of board geometry, player, boss, ghost, bubbles, and enemies.
 
+## Manifest & Wants Contract (`app.toml`)
+
+- **App:** `id = "bubble-keep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/bubble-keep"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/bubble-keep-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `time.tick:<ms>` starting at `240` ms and stepping down by `(loop - 1) * 25 + (stage - 1) * 8 + (30 if ghost_active)` to a `110` ms floor; otherwise it emits `{}`.
+
 ## Build & Test
 
 ```bash
