@@ -22,6 +22,8 @@ import foundation.HistogramBucket
 import foundation.Stride
 import foundation.AspectRatio
 import foundation.BitMask
+import foundation.GridCoord
+import foundation.ByteRange
 
 Consumer := {}.{}
 
@@ -197,3 +199,9 @@ expect {
 
 ## BitMask: one public behaviour each, through the package.
 expect BitMask.is_empty(BitMask.empty) == Bool.True
+
+## GridCoord: one public behaviour each, through the package.
+expect GridCoord.init(0, 4) == Err(InvalidGrid)
+
+## ByteRange: one public behaviour each, through the package.
+expect ByteRange.init(10, 5) == Err(InvalidRange)

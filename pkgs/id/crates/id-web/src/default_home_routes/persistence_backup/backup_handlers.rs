@@ -102,6 +102,7 @@ fn insert_bounded_backup(
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BackupCreateReq {
     backup_id: Option<String>,
 }
@@ -583,4 +584,29 @@ pub(super) async fn api_backup_restore_post(
             "pinned_instances_demoted_to_autosaved": summary.pinned_instances_demoted_to_autosaved,
         }),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn backup_create_req_accepts_known_fields_and_empty_object() {
+        let empty: BackupCreateReq = serde_json::from_str("{}").unwrap();
+        assert!(empty.backup_id.is_none());
+
+        let named: BackupCreateReq =
+            serde_json::from_str(r#"{"backup_id":"bkp-001"}"#).unwrap();
+        assert_eq!(named.backup_id.as_deref(), Some("bkp-001"));
+    }
+
+    #[test]
+    fn backup_create_req_rejects_unknown_fields() {
+        let err = serde_json::from_str::<BackupCreateReq>(
+            r#"{"backup_id":"bkp-001","overwrite":true}"#,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+    }
 }

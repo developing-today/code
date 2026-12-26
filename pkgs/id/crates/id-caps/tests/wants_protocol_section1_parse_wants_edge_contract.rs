@@ -65,7 +65,10 @@ fn malformed_tick_and_loc_watch_specs_parse_as_unknown_and_do_not_consume_interv
         .collect();
     for i in 0..MAX_LOC_WATCHES {
         let step = u64::try_from(i).map_err(|err| format!("index overflow: {err}"))?;
-        subs.push(format!("loc.watch:{}", MIN_LOC_WATCH_INTERVAL_MS + step * 1000));
+        subs.push(format!(
+            "loc.watch:{}",
+            MIN_LOC_WATCH_INTERVAL_MS + step * 1000
+        ));
     }
     subs.extend(bad_ticks.iter().map(|s| String::from(*s)));
     subs.extend(bad_locs.iter().map(|s| String::from(*s)));
@@ -104,7 +107,9 @@ fn parse_loc_watch_interval_ms_enforces_floor_canonicalization_and_bad_args_reas
         let err = parse_loc_watch_interval_ms(non_numeric);
         assert_eq!(
             err,
-            Err(CapError::bad_args_with("loc.watch interval is not a number")),
+            Err(CapError::bad_args_with(
+                "loc.watch interval is not a number"
+            )),
             "expected non-numeric loc.watch error for {non_numeric}"
         );
     }
@@ -114,7 +119,9 @@ fn parse_loc_watch_interval_ms_enforces_floor_canonicalization_and_bad_args_reas
         let err = parse_loc_watch_interval_ms(below);
         assert_eq!(
             err,
-            Err(CapError::bad_args_with("loc.watch interval below the floor")),
+            Err(CapError::bad_args_with(
+                "loc.watch interval below the floor"
+            )),
             "expected below-floor loc.watch error for {below}"
         );
     }
@@ -234,7 +241,13 @@ fn unknown_extra_keys_tolerated_unless_duplicated_and_dedup_precedes_interval_ca
     // Mixed bare "loc.watch" and explicit "loc.watch:5000" up to MAX_WANTS_ENTRIES deduplicate to 1.
     let explicit_floor = format!("loc.watch:{MIN_LOC_WATCH_INTERVAL_MS}");
     let mixed_locs: Vec<&str> = (0..MAX_WANTS_ENTRIES)
-        .map(|i| if i % 2 == 0 { "loc.watch" } else { explicit_floor.as_str() })
+        .map(|i| {
+            if i % 2 == 0 {
+                "loc.watch"
+            } else {
+                explicit_floor.as_str()
+            }
+        })
         .collect();
     let parsed_locs = parse_wants(&json!({ "subscribe": mixed_locs }).to_string())
         .map_err(|err| format!("deduped loc.watch rejected: {err}"))?;
@@ -283,6 +296,9 @@ fn unknown_subscriptions_flow_to_cap_ledger_decide_and_wants_caps_deduplicates()
     assert!(wants.subscribe.contains(&unknown));
 
     let mut ledger = CapLedger::new(BTreeSet::new(), true);
-    assert_eq!(ledger.decide(unknown.cap()), Decision::Deny(CapError::unknown()));
+    assert_eq!(
+        ledger.decide(unknown.cap()),
+        Decision::Deny(CapError::unknown())
+    );
     Ok(())
 }

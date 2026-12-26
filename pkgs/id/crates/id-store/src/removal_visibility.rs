@@ -45,6 +45,7 @@ pub enum MembershipState {
 /// An explicit hide flag: the only thing that can hide content
 /// concurrent with a removal. Recorded, never implied.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HideDirective {
     /// Who issued the hide (a stable actor identifier).
     pub issued_by: String,
@@ -63,6 +64,7 @@ pub enum Visibility {
 
 /// The persisted removal-visibility record for one content item.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RemovalVisibility {
     /// Stable identifier of the content item.
     pub content_id: String,
@@ -196,5 +198,26 @@ mod tests {
         let back: RemovalVisibility = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(back, record);
         assert_eq!(back.visibility(), Visibility::Hidden);
+    }
+
+    #[test]
+    #[expect(clippy::expect_used)]
+    fn serde_rejects_unknown_fields_on_removal_visibility() {
+        let mut record = RemovalVisibility::kept("c7", ContentKind::Document, MembershipState::Voided);
+        record.hide = Some(directive());
+
+        let mut rec_val = serde_json::to_value(&record).expect("serialise record");
+        rec_val
+            .as_object_mut()
+            .expect("record object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<RemovalVisibility>(rec_val).is_err());
+
+        let mut dir_val = serde_json::to_value(directive()).expect("serialise directive");
+        dir_val
+            .as_object_mut()
+            .expect("directive object")
+            .insert("extra_reason".to_owned(), serde_json::json!("bypass"));
+        assert!(serde_json::from_value::<HideDirective>(dir_val).is_err());
     }
 }

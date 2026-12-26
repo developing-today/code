@@ -227,7 +227,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
       checked++;
     }
     if (done(m)) {
-      assert.match(app.view(), m.phase === "won" ? /All 5 waves cleared/ : /Game over on wave \d/);
+      assert.match(app.view(), m.phase === "won" ? /All 5 waves cleared/i : /game over on wave \d/i);
       assert.deepEqual(app.wants().subscribe, []);
     }
   }

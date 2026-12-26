@@ -346,6 +346,19 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   order: this door → local aggregator → laptop; plus the
   door-only `list`, `import --store <path>`, `draft` and
   `draft-put` verbs).
+- **Feed door** (#18229, `src/feed-door.ts`, `src/feed-builder.ts`):
+  serves the published fleet-feed consumer projection via
+  `POST /v1/feed/publish`, `GET /v1/feed`, and `GET /v1/feed/health`,
+  stored in the `FEED_KV` namespace binding when declared
+  (else the local/dev fixture store). The Worker's `*/5 * * * *` cron
+  trigger (#20764) runs the hosted feed builder to regenerate
+  `decisionResolutions` and hosted sections from D1 into `FEED_KV`.
+  The door also serves `GET /v1/feed/ainventory-sources` (#17051)
+  via `src/routes/ainventory.ts` and `src/ainventory-sources.ts`, a
+  query-free read-only route over `FLEET_CONFIG_D1` (`ainventory_sources`)
+  that returns `{ route: "fleet-config-ainventory-sources", batches }` and
+  fails closed with `503 ainventory_source_store_not_configured` or
+  `503 ainventory_source_read_failed` when unconfigured or unreadable.
 
 ## What is a stub
 

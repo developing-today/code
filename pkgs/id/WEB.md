@@ -347,9 +347,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
 | `/api/hard-delete`         | POST      | Permanently delete file                                   |
 | `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled, O(1) RAM)     |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`)     |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled)               |
+| `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`, O(1) RAM) |
 | `/api/images`              | GET       | Image listing, paged                                      |
 | `/api/tags`                | GET       | Get tags for a file                                       |
 | `/api/tags`                | POST      | Set a tag                                                 |
@@ -360,9 +358,21 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/identity/name`       | POST      | Update the identity display name                          |
 | `/api/seitan/invite`       | POST      | Seitan admission: create an invite                        |
 | `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                    |
-| `/sw.js`                   | GET       | Offline-shell service worker (#13918)                     |
 | `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope         |
 | `/assets/{*path}`          | GET       | Static assets                                             |
+
+### Backup API (`IDBUNDLE/2`)
+
+Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (`verify` and `restore` cap raw `IDBUNDLE/2` HTTP uploads at 16 MiB):
+
+| Route                            | Method | Description                                                                            |
+| -------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| `/api/backup/create`             | POST   | Create a verified `IDBUNDLE/2` backup archive                                          |
+| `/api/backup/list`               | GET    | List stored backup archives                                                            |
+| `/api/backup/{backup_id}/download` | GET  | Download a stored `IDBUNDLE/2` backup archive                                          |
+| `/api/backup/{backup_id}`        | DELETE | Delete a stored backup archive                                                         |
+| `/api/backup/verify`             | POST   | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)    |
+| `/api/backup/restore`            | POST   | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
 
 ### World bridge
 

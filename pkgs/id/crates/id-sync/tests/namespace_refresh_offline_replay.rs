@@ -159,7 +159,9 @@ fn snapshot_holder_fails_closed_on_wrong_registry_digest_signature_and_size() {
     );
 
     // Digest mismatch against expected_digest or tampered blob is refused.
-    let valid = make_snapshot("reg.main", 1, &[("a", b"1")]).sign(&good_key).unwrap();
+    let valid = make_snapshot("reg.main", 1, &[("a", b"1")])
+        .sign(&good_key)
+        .unwrap();
     let wrong_expected = [0xff; 32];
     assert_eq!(
         holder.admit(&wrong_expected, &valid),

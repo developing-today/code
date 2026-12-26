@@ -47,6 +47,8 @@ For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signe
 
 Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. Only cells inside the map are written and charged to the budget; the requested off-map area is not allocated. An empty brush returns `Empty`, and an entirely off-map brush returns `Outside`. Use `fill_rectangle` if the whole rectangle must fit.
 
+`BitBoard` also exposes `symmetric_difference` (bitwise XOR), `is_subset` (`True` when every occupied cell in `left` is also occupied in `right`), `overlaps` (`True` when two boards share at least one occupied cell), `to_slots` (occupied `0..63` indices in ascending row-major order), `rotate_counter_clockwise` (counter-clockwise quarter-turn with `y` increasing downward), and `mirror_rows` (top/bottom reflection within each column).
+
 `BitBoard.occupied_bounds` returns the smallest _inclusive_ rectangle
 around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
 A single occupied cell has equal left/right and top/bottom edges. The
@@ -84,7 +86,7 @@ A successful budget report is not a guarantee that replay succeeds.
 
 ## Exported Module Surface
 
-- **`BitBoard`**: `empty`, `from_mask`, `to_mask`, `slot`, `contains`, `insert`, `remove`, `toggle` (`Outside`), `union`, `intersect`, `difference`, `count`, `occupied_bounds` (`Empty`), `rotate_clockwise`, `mirror_columns`, `step`, `neighbors`, `neighbors_eight`, `reachable_within`, `shortest_steps`, `shortest_goals`, `shortest_first_moves`, `shortest_route` (`Outside`/`Unreachable`), `shortest_path`.
+- **`BitBoard`**: `empty`, `from_mask`, `to_mask`, `slot`, `contains`, `insert`, `remove`, `toggle` (`Outside`), `union`, `intersect`, `difference`, `symmetric_difference`, `is_subset`, `overlaps`, `to_slots`, `count`, `occupied_bounds` (`Empty`), `rotate_clockwise`, `rotate_counter_clockwise`, `mirror_columns`, `mirror_rows`, `step`, `neighbors`, `neighbors_eight`, `reachable_within`, `shortest_steps`, `shortest_goals`, `shortest_first_moves`, `shortest_route` (`Outside`/`Unreachable`), `shortest_path`.
 - **`Fixed`**: `scale`, `zero`, `one`, `half`, `neg_one`, `from_raw`, `to_raw`, `from_int`, `to_int`, `floor_int`, `ceil_int`, `round_int_even`, `is_zero`, `is_positive`, `is_negative`, `frac`, `add`, `sub`, `negate`, `abs`, `sign`, `min`, `max`, `clamp` (`InvalidRange`), `mul`, `sum_products`, `difference_products`, `div` (`Overflow`/`DivideByZero`), `sqrt` (`NegativeInput`/`Overflow`), `hypot`, `lerp` (`Overflow`).
 - **`DenseGrid`**: `filled`, `from_cells`, `dimensions`, `len`, `contains`, `count_if`, `values`, `get`, `replace`, `set`, `update` (`Outside`), `set_cells`, `changed_cells`, `window`, `clipped_window`, `clipped_window_signed`, `get_wrapped`, `wrapped_window`, `get_wrapped_signed`, `wrapped_window_signed`, `paste`, `paste_clipped`, `fill_rectangle`, `fill_rectangle_clipped`, `copy_within`, `rotate_clockwise`, `rotate_counterclockwise`, `rotate_half_turn`, `transpose`, `flip_horizontal`, `flip_vertical`.
 - **`SparseSet`**: `empty` (`InvalidLimits`), `max_key_limit`, `key_limit`, `capacity`, `len`, `is_empty`, `is_full`, `remaining_capacity`, `contains`, `dense_keys`, `dense_items`, `ordered_entries` (`OverSnapshotBudget`/`InvalidStore`), `ordered_page`, `ordered_page_in`, `get` (`Outside`/`Missing`), `put` (`Outside`/`Full`), `swap_values` (`Outside`/`Missing`), `remove` (`Outside`/`Missing`).

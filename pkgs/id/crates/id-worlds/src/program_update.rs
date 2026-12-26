@@ -142,6 +142,7 @@ pub struct RequiredCapabilities<'a> {
 
 /// The one fixed summary an update is decided on (v2 §5 step 3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateSummary {
     /// The installed identity.
     pub from: ProgramIdentity,
@@ -997,5 +998,21 @@ mod proptests {
                 .collect();
             prop_assert_eq!(http_fetch_capabilities(Some(&sources)), expected);
         }
+    }
+
+    #[test]
+    fn update_summary_rejects_unknown_fields() {
+        let summary = UpdateSummary {
+            from: release("chess", 1, &alice()).identity(),
+            to: release("chess", 2, &alice()).identity(),
+            changelog: "Release v2 notes".to_owned(),
+            policy: InstallPolicy::Tracking,
+            breaches: Vec::new(),
+        };
+        let mut val = serde_json::to_value(&summary).expect("serialize summary");
+        val.as_object_mut()
+            .expect("summary object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<UpdateSummary>(val).is_err());
     }
 }
