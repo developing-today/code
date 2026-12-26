@@ -119,7 +119,7 @@ proptest! {
             prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::EMPTY, now_ms));
         } else {
-            prop_assert_eq!(eff.banned_by, None);
+            prop_assert_eq!(&eff.banned_by, &None);
             prop_assert_eq!(eff.allows(WorldScopes::EMPTY, now_ms), now_ms < exp1.min(exp2));
         }
     }
