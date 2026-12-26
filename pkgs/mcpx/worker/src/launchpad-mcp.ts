@@ -3,7 +3,19 @@
 // this grant from verified owner enrollment, never from tool args or headers.
 
 export const LAUNCHPAD_CATALOG_TOOL = "launchpad.catalog.search";
-export const LAUNCHPAD_CATALOG_SCOPE = "launchpad:read";
+export const LAUNCHPAD_CATALOG_SCOPE = "launchpad:catalog:read";
+export const LAUNCHPAD_CATALOG_SCHEMA = {
+  name: LAUNCHPAD_CATALOG_TOOL,
+  description: "Search the public Launchpad player catalog through this private connection.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", maxLength: 96 },
+      limit: { type: "integer", minimum: 1, maximum: 12 },
+    },
+    additionalProperties: false,
+  },
+};
 const CATALOG_URL = "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json";
 const MAX_CATALOG_BYTES = 768 * 1024;
 const MAX_CATALOG_ENTRIES = 1024;
