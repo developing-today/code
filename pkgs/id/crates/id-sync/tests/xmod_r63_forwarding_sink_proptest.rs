@@ -165,7 +165,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let drop_local = DropLocal;
         drop_local.deliver(&msg);
-        prop_assert!(format!("{drop_local:?}").contains("DropLocal"));
+        prop_assert!(format!("{:?}", drop_local).contains("DropLocal"));
     }
 }
 
