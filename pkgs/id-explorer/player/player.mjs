@@ -3845,15 +3845,15 @@ async function start() {
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
   const toolForm = createToolForm(id, async list=>{
     if (replayActive) return;
+    const previousToolCommand=lastToolCommand;
+    if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
     if (pad || list.length === 1) list.forEach(typed);
     else sendCommands(list);
     if (toolRestoreApps.has(id) && list.length === 1) {
-      let successful = false;
-      try { successful = app.records()?.ok !== false; } catch {}
-      if (successful) {
-        lastToolCommand=list[0];
-        await activity?.save();
-      }
+      let failed = false;
+      try { failed = app.records()?.ok === false; } catch { failed = true; }
+      if (failed) lastToolCommand=previousToolCommand;
+      await activity?.save();
     }
   }, {
     initialCommand: (() => {
