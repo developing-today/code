@@ -167,17 +167,12 @@ async function exercise() {
     await page.getByLabel("Top resistor").fill("10k");
     await page.getByLabel("Bottom resistor").fill("10k");
     await submit();
-    try {
-      await page.waitForFunction(() => {
-        const result = JSON.parse(document.querySelector("#records").textContent || "{}");
-        return Array.isArray(result.lines) && result.lines.some(line => line.includes("Vout=4.5 V") && line.includes("450 uA"));
-      });
-    } catch (error) {
-      console.log("TOOL_RESTORE_DIVIDER_DEBUG", JSON.stringify({ records: await records(), status: await page.locator("#status").textContent() }));
-      throw error;
-    }
+    await page.waitForFunction(() => {
+      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+      return typeof result.result === "string" && result.result.includes("Vout=4.5 V") && result.result.includes("450 uA");
+    });
     await waitForToolCommand("ohms-led-divider", "divider vin=9 r1=10k r2=10k");
-    const dividerResult = (await records()).lines;
+    const dividerResult = (await records()).result;
 
     await page.reload();
     await page.waitForSelector('body[data-state="ready"]');
@@ -185,7 +180,7 @@ async function exercise() {
     assert.equal(await page.getByLabel("Volts in").inputValue(), "9");
     assert.equal(await page.getByLabel("Top resistor").inputValue(), "10k");
     assert.equal(await page.getByLabel("Bottom resistor").inputValue(), "10k");
-    assert.deepEqual((await records()).lines, dividerResult);
+    assert.equal((await records()).result, dividerResult);
 
     await page.getByRole("button", { name: "LED resistor", exact: true }).click();
     await page.getByLabel("Supply, volts").fill("5");
@@ -195,10 +190,10 @@ async function exercise() {
     await submit();
     await page.waitForFunction(() => {
       const result = JSON.parse(document.querySelector("#records").textContent || "{}");
-      return Array.isArray(result.lines) && result.lines.some(line => line.includes("R=150 ohm") && line.includes("P=60 mW") && line.includes("0.125 W"));
+      return typeof result.result === "string" && result.result.includes("R=150 ohm") && result.result.includes("P=60 mW") && result.result.includes("0.125 W");
     });
     await waitForToolCommand("ohms-led-divider", "led supply=5 vf=2 i=20mA count=1");
-    const ledResult = (await records()).lines;
+    const ledResult = (await records()).result;
 
     await page.reload();
     await page.waitForSelector('body[data-state="ready"]');
@@ -207,7 +202,7 @@ async function exercise() {
     assert.equal(await page.getByLabel("LED drop, volts").inputValue(), "2");
     assert.equal(await page.getByLabel("Current, mA").inputValue(), "20");
     assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
-    assert.deepEqual((await records()).lines, ledResult);
+    assert.equal((await records()).result, ledResult);
 
     // Reset returns to the example without overwriting the saved result or
     // turning an unsubmitted starter value into a new recovery input.
