@@ -276,7 +276,7 @@ function rec(m) {
     viewer: m.viewer, scores: m.scores, red_threes: m.red3,
     melds: m.melds.map(ms => ms.map(meldText)), hand_sizes: m.hands.map(h => h.length), stock: 108 - m.next,
     pile_size: m.pile.length, pile_top: m.pile.length ? cardName(m.pile[m.pile.length - 1]) : "", frozen: m.pile.some(isWild),
-    last_hand: m.last, winner: m.winner < 0 ? null : TEAMS[m.winner], message: m.message, hash: hash(m).toString(), history_length: m.history.length,
+    last_hand: m.last, winner: m.winner < 0 ? null : TEAMS[m.winner], message: m.message, hash: hash(m).toString(), history_length: m.history.length + (m.taped || 0),
   };
 }
 
@@ -328,21 +328,21 @@ function agree(app, ref, label) {
   assert.equal(app.view(), view(ref), `${label}: view`);
   checked++;
 }
-// A rejected command tapes "invalid" so its message replays; the play
-// state and its hash stay the same.
-const played = (text) => {
-  const doc = JSON.parse(text);
-  doc.history = doc.history.filter((entry) => entry !== "invalid");
-  return JSON.stringify(doc);
-};
+// A refused command says so and tapes its canonical form (or "invalid"),
+// so the same message replays; the play state and its hash stay the same.
 function step(app, ref, cmd, label) {
-  const before = played(app.snapshot());
+  const before = JSON.parse(app.snapshot());
   app.update(1, cmd);
   const next = apply(ref, cmd);
-  if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
-  // A rejected command now explains itself; the reference keeps that
-  // message and nothing else from the app.
-  return next || { ...ref, message: app.records().message };
+  // Refusals stay on the tape until a reset clears it.
+  if (next) return next.history.length === 0 ? next : { ...next, taped: ref.taped || 0 };
+  const after = JSON.parse(app.snapshot());
+  const added = after.history.length - before.history.length;
+  assert.ok(added === 0 || added === 1, `${label}: refused ${cmd} taped ${added} entries`);
+  assert.deepEqual(after.history.slice(0, before.history.length), before.history, `${label}: refused ${cmd} changed the tape`);
+  assert.equal(after.hash, before.hash, `${label}: refused ${cmd} changed state`);
+  if (added) assert.match(app.records().message, /not legal/i, `${label}: refused ${cmd} should say so`);
+  return { ...ref, message: app.records().message, taped: (ref.taped || 0) + added };
 }
 
 const NOISE = ["", "fly", "pickup ZZ", "meld /", "discard", "as p5", "draw draw", "next", "meld 2C", "as spectator", "as turn", "as p1", "as p3"];
@@ -374,9 +374,10 @@ for (const seed of [0, 1, 7, 42, 2026]) {
   resumed.restore(saved);
   assert.equal(resumed.snapshot(), saved, `seed ${seed}: snapshot round trip`);
   assert.equal(resumed.view(), app.view(), `seed ${seed}: restored view`);
-  const before = app.snapshot();
-  for (const cmd of ["draw", "next", "pickup", "discard 4C"]) app.update(1, cmd);
-  assert.equal(app.snapshot(), before, `seed ${seed}: a finished game must not change`);
+  // A finished game refuses play; each refusal only tapes itself.
+  const before = JSON.parse(app.snapshot());
+  for (const cmd of ["draw", "next", "pickup", "discard 4C"]) ref = step(app, ref, cmd, `seed ${seed} finished`);
+  assert.equal(JSON.parse(app.snapshot()).hash, before.hash, `seed ${seed}: a finished game must not change`);
   ref = step(app, ref, "new", `seed ${seed}`);
   agree(app, ref, `seed ${seed} new game`);
 }
@@ -390,9 +391,8 @@ for (const cmd of ["as p2", "draw", "as p1", "draw", "as spectator", "discard 4C
 }
 const click = JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x: 3, y: 3 });
 for (const bad of ["", "pickup 4C 4C", "meld 4C 4C 4D", "next", "draw now", "as p5", "fly", "meld 4C /", "x".repeat(201), click]) {
-  const before = app.snapshot();
-  app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
+  ref = step(app, ref, bad, "illegal");
+  agree(app, ref, `illegal ${bad.slice(0, 20)}`);
 }
 assert.ok(app.view().startsWith("CANASTA"));
 console.log(`Canasta web WASM matched the reference after ${checked} checks across 5 seeds`);

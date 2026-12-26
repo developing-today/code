@@ -502,12 +502,13 @@ jobs:
     # Every world program must pass the host's checkpoint probe: a restored
     # snapshot gives back the same snapshot and the same records. A program
     # that fails it can never have its journal trimmed. Four shards build
-    # and check the programs in the same order.
+    # and check the programs in the same order, then build the same apps'
+    # browser modules and require web/world parity (#23089).
     name: "world program checkpoint contract (shard ${{ matrix.shard }}/4)"
     needs: [artifact-source]
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -532,6 +533,21 @@ jobs:
 
       - name: Check this shard against the checkpoint contract
         run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/world-contract.mjs --shard ${{ matrix.shard }}/4
+
+      - name: Build the same apps' browser modules
+        # web/world parity compares each app's browser module with its world
+        # program, so this shard builds the web modules of the same apps, in
+        # parallel and with the same retry as the web catalog.
+        # Bundle size is the web-catalog job's gate, not this one's.
+        env:
+          ROC_WASM_BUDGET_BYTES: "99999999"
+        run: |
+          nix develop ./pkgs/id --command bash -c '
+            apps=$(node pkgs/id/examples/roc-world/test/web-world-parity.mjs --list --shard ${{ matrix.shard }}/4)
+            bash pkgs/id/examples/roc-web-wasm/build-apps.sh $apps'
+
+      - name: Check the same inputs give the same app on web and in a world
+        run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/web-world-parity.mjs --shard ${{ matrix.shard }}/4
 
   stdio-contract:
     # Every app's terminal binary must open, take help and junk input,
@@ -602,10 +618,9 @@ jobs:
         run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs --shard ${{ matrix.shard }}/4
 
       - name: Run this shard's per-app web tests
-        # Reported, not yet gating: about 40% of these tests drifted from
-        # their games while nothing ran them. Remove continue-on-error once
-        # the drift tracked in #32261 is fixed.
-        continue-on-error: true
+        # Each app's test-web.mjs checks its wasm build against an
+        # independent model of its rules; when a game changes, its test
+        # changes with it (#32261).
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
   web-wasm:

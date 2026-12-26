@@ -15,11 +15,21 @@
 // construction. Protocol decisions live in protocol.js (unit-tested);
 // this file is only routing, R2 access, and stream plumbing.
 
-import { buildAdvertisement, knownOids, parseUploadPackRequest, pktLine } from "./protocol.js";
+import { handleApiV1, hasUnsafePathChars } from "./api.js";
+import {
+  buildAdvertisement,
+  eligibleRefs,
+  isSafeGenerationId,
+  isSafePackKey,
+  isSafeSegment,
+  knownOids,
+  parseUploadPackRequest,
+  pktLine,
+  selectPack,
+} from "./protocol.js";
 
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_REQUEST_BYTES = 1024 * 1024;
-const PUBLISHED_REPOS = [
+export const PUBLISHED_REPOS = [
   "developing-today/code",
   "developing-today/fleet",
   "developing-today-forks/openchamber",
@@ -40,17 +50,48 @@ function notFound() {
 }
 
 function validRepoParts(parts) {
-  return parts.every((p) => SEGMENT.test(p));
+  return parts.every((p) => isSafeSegment(p));
 }
 
 async function loadDoc(env, owner, repo) {
-  const obj = await env.REHOST.get(`${owner}/${repo}/refs.json`);
-  if (!obj) return null;
+  if (!env?.REHOST?.get) return null;
+  let obj;
   try {
-    return await obj.json();
+    obj = await env.REHOST.get(`${owner}/${repo}/refs.json`);
   } catch {
     return null;
   }
+  if (!obj) return null;
+  let doc;
+  try {
+    doc = await obj.json();
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray(doc.refs)) {
+    return null;
+  }
+  // If refs.json points at an immutable generation manifest without inlining `packs`,
+  // load it best-effort so delta/multi-pack selection works across both R2 layouts.
+  if (isSafeGenerationId(doc.generation_id) && !Array.isArray(doc.packs)) {
+    try {
+      const genObj = await env.REHOST.get(
+        `${owner}/${repo}/generations/${doc.generation_id}/manifest.json`,
+      );
+      if (genObj) {
+        const genManifest = await genObj.json();
+        if (genManifest && typeof genManifest === "object" && !Array.isArray(genManifest)) {
+          const merged = { ...doc };
+          if (Array.isArray(genManifest.packs)) merged.packs = genManifest.packs;
+          if (!merged.pack && isSafePackKey(genManifest.pack)) merged.pack = genManifest.pack;
+          return merged;
+        }
+      }
+    } catch {
+      // Missing or unreadable generation manifest falls back cleanly to refs.json.
+    }
+  }
+  return doc;
 }
 
 async function infoRefs(request, env, owner, repo) {
@@ -71,22 +112,81 @@ async function infoRefs(request, env, owner, repo) {
   });
 }
 
+async function fetchSelectedPack(env, owner, repo, doc, selected) {
+  const pack = await env.REHOST.get(`${owner}/${repo}/${selected.key}`);
+  if (pack) return pack;
+  // Clean fallback: if a delta pack object vanished, try the base/full pack or legacy doc.pack.
+  if (selected.kind === "delta") {
+    const fallback = selectPack(doc, { wants: [], haves: [] });
+    if (fallback && fallback.key !== selected.key) {
+      return env.REHOST.get(`${owner}/${repo}/${fallback.key}`);
+    }
+  }
+  return null;
+}
+
+async function readRequestBodyBounded(request, maxBytes) {
+  let requestStream = request.body;
+  const encoding = (request.headers.get("content-encoding") || "").toLowerCase();
+  try {
+    if (encoding === "gzip" || encoding === "deflate") {
+      requestStream = requestStream.pipeThrough(new DecompressionStream(encoding));
+    } else if (encoding && encoding !== "identity") {
+      return { ok: false, error: `unsupported content-encoding: ${encoding}\n` };
+    }
+    const reader = requestStream.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore cancel errors on already-aborted decompression streams.
+          }
+          return { ok: false, error: "upload-pack request too large\n" };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancel errors.
+      }
+      return { ok: false, error: "malformed compressed upload-pack request\n" };
+    }
+    const body = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes: body };
+  } catch {
+    return { ok: false, error: "malformed compressed upload-pack request\n" };
+  }
+}
+
 async function uploadPack(request, env, owner, repo) {
   const doc = await loadDoc(env, owner, repo);
   if (!doc) return notFound();
+  if (!request.body) {
+    return text("no wants in upload-pack request\n", 400);
+  }
   // git's HTTP transport gzip-compresses larger upload-pack requests
-  // (Content-Encoding: gzip); the pkt-lines live inside the encoding.
-  let requestStream = request.body;
-  const encoding = (request.headers.get("content-encoding") || "").toLowerCase();
-  if (encoding === "gzip" || encoding === "deflate") {
-    requestStream = requestStream.pipeThrough(new DecompressionStream(encoding));
-  } else if (encoding && encoding !== "identity") {
-    return text(`unsupported content-encoding: ${encoding}\n`, 400);
+  // (Content-Encoding: gzip); stream-decompress with a hard byte cap so
+  // malformed payloads return 400 and decompression bombs cannot OOM.
+  const bodyResult = await readRequestBodyBounded(request, MAX_REQUEST_BYTES);
+  if (!bodyResult.ok) {
+    return text(bodyResult.error, 400);
   }
-  const body = await new Response(requestStream).arrayBuffer();
-  if (body.byteLength > MAX_REQUEST_BYTES) {
-    return text("upload-pack request too large\n", 400);
-  }
+  const body = bodyResult.bytes;
   let parsed;
   try {
     parsed = parseUploadPackRequest(new TextDecoder().decode(body));
@@ -104,7 +204,11 @@ async function uploadPack(request, env, owner, repo) {
       headers: { "content-type": "application/x-git-upload-pack-result", ...NO_STORE },
     });
   }
-  const pack = await env.REHOST.get(`${owner}/${repo}/${doc.pack}`);
+  const selected = selectPack(doc, parsed);
+  if (!selected) {
+    return text("published pack is missing; the publisher needs a rerun\n", 500);
+  }
+  const pack = await fetchSelectedPack(env, owner, repo, doc, selected);
   if (!pack) {
     return text("published pack is missing; the publisher needs a rerun\n", 500);
   }
@@ -152,6 +256,12 @@ export default {
         { headers: { "content-type": "application/json", ...NO_STORE } },
       );
     }
+    if (parts.length >= 2 && parts[0] === "api" && parts[1] === "v1") {
+      return handleApiV1(request, url, parts, env, {
+        publishedRepos: PUBLISHED_REPOS,
+        loadDoc,
+      });
+    }
     if (parts.length === 0) {
       const lines = [
         "fleet-git-rehost: read-only Cloudflare rehost of the fleet repos (#8584).",
@@ -164,13 +274,17 @@ export default {
       ];
       return text(lines.join("\n"));
     }
+    if (hasUnsafePathChars(request.url)) {
+      return text("invalid path\n", 400);
+    }
     if (parts.length === 2 && validRepoParts(parts)) {
       const [owner, repo] = parts;
       const doc = await loadDoc(env, owner, repo);
       if (!doc) return notFound();
+      const refs = eligibleRefs(doc);
       return text(
         `${owner}/${repo}: HEAD ${doc.head} (${doc.head_ref}), ` +
-          `${doc.refs.length} refs, published ${doc.generated_at}.\n` +
+          `${refs.length} refs, published ${doc.generated_at}.\n` +
           `Clone: git clone https://git.security.cab/${owner}/${repo}\n`,
       );
     }
