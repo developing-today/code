@@ -113,7 +113,7 @@ r = play("[PICK 1]");
 assert.equal(r.ok, true);
 assert.ok(r.lines.some(l => l.includes("WINNER! Level 1 cleared.")), r.lines.join("\n"));
 assert.ok(r.lines.includes("Buttons: [next] [challenge] [undo] [reset] [example] [quit] [help]"), r.lines.join("\n"));
-assert.equal(app.snapshot(), "v2;challenge;hint;pick 1");
+assert.equal(snapshotBody(app.snapshot()), "v2;challenge;hint;pick 1");
 r = play("next");
 assert.ok(r.lines.some(l => l.includes("Level 2/10")), r.lines.join("\n"));
 // Button-only loss on a fresh run, then legacy + forged snapshots.
