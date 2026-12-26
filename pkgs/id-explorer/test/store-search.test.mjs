@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   buildHaystack,
   buildIndex,
+  createSearchCombobox,
   damerauLevenshtein,
   findPrefixTerms,
   fuse,
@@ -770,4 +771,170 @@ test("oracle (DEFECT-2): unrelated or hidden last-token prefix matches must not 
   assert.deepEqual(search(idx, "cartrdge mach").map((h) => h.id), ["wasm-4"]);
   assert.deepEqual(search(idx, "cartridge mach").map((h) => h.id), ["wasm-4"]);
   assert.equal(search(buildIndex(SAMPLE_LISTINGS), "rivr slal")[0]?.id, "driftline");
+});
+
+test("oracle (UX-T3-1 / #32083): combobox dropdown renders resolvedCategory honesty and omits duplicate category/genre labels", () => {
+  const listings = [
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "WASM-4 cartridge machine preview.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "arcade",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Simulation fixture preview written in Roc.",
+      kind: "fixture-subset",
+      category: "Simulation",
+      primaryGenre: "simulation",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "roc-world",
+      title: "Roc World",
+      description: "ID/Roc app execution platform.",
+      kind: "platform",
+      category: "Tool",
+      primaryGenre: "platform",
+      runtimeKind: "id-roc-platform",
+    },
+    {
+      id: "joust-flap",
+      title: "Joust Flap",
+      description: "Arcade platformer game.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "platform",
+    },
+  ];
+  const resolveCategory = (x) =>
+    x.kind === "cartridge-machine"
+      ? "Cartridge machines"
+      : x.kind === "fixture-subset"
+        ? "Examples & Fixtures"
+        : x.kind === "platform"
+          ? "Platforms"
+          : x.category;
+
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // Hits from search() and fuse() preserve resolvedCategory.
+  const chipHit = search(idx, "chip-8")[0];
+  assert.equal(chipHit.resolvedCategory, "Cartridge machines");
+  const fusedHits = fuse([], [{ id: "wasm-4", score: 0.9 }], 60, idx);
+  assert.equal(fusedHits[0].resolvedCategory, "Cartridge machines");
+
+  // Minimal deterministic DOM mock for exercising createSearchCombobox.renderDropdown().
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const expectedMetaByQuery = [
+    ["chip-8", "CHIP-8", "Cartridge machines · Programming"],
+    ["wasm-4", "WASM-4", "Cartridge machines · Arcade"],
+    ["flock-roc", "Flock Roc", "Examples & Fixtures · Simulation"],
+    ["roc-world", "Roc World", "Platforms"],
+    ["joust-flap", "Joust Flap", "Games · Platform"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of expectedMetaByQuery) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
 });

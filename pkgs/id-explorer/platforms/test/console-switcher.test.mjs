@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createChip8Adapter } from "../adapters/chip8.mjs";
 import { createWasm4Adapter } from "../adapters/wasm4.mjs";
 import { createCartridgeCatalog } from "../cartridge-manifest.mjs";
 import {
@@ -12,6 +13,8 @@ import {
   createConsoleSwitcher,
   parseConsoleRoute,
 } from "../console-switcher.mjs";
+import { buildSaveKey } from "../save-envelope.mjs";
+import { sha256Hex } from "../sha256.mjs";
 import { defaultRegistry } from "../system-registry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -345,4 +348,236 @@ test("consoleSwitcher ejectActive() surfaces saveError on store_full and reports
   assert.equal(ejectRes.ejected, true);
   assert.equal(ejectRes.saveError?.code, "store_full");
   assert.equal(switcher.getState().adapter, null);
+});
+
+test("consoleSwitcher restores superchip and xochip saves under defaultRegistry with zero cross-profile contamination (oracle: BUG-T3-1 save lookup identity)", () => {
+  const chip8FixturesDir = path.resolve(here, "../fixtures/chip8");
+  const chip8Manifest = JSON.parse(
+    fs.readFileSync(path.join(chip8FixturesDir, "manifest.json"), "utf8"),
+  );
+  const baseSmokeBytes = new Uint8Array(
+    fs.readFileSync(path.join(chip8FixturesDir, "base_smoke.ch8")),
+  );
+  const schipBytes = new Uint8Array(
+    fs.readFileSync(path.join(chip8FixturesDir, "schip_hires_smoke.ch8")),
+  );
+  const xochipBytes = new Uint8Array(
+    fs.readFileSync(path.join(chip8FixturesDir, "xochip_dualplane_smoke.ch8")),
+  );
+
+  // Transparent Game.roc JSON lifecycle protocol harness (mirrors chip8-console.test.mjs).
+  const createChip8ProtocolHost = () => {
+    const validProfiles = new Set(["chip8", "superchip", "xochip"]);
+    let state = {
+      cart_id: "",
+      cart_digest: "",
+      cart_profile: "chip8",
+      cart_rom: "",
+      running: false,
+      halted: false,
+      error: "",
+      pc: 512,
+      cycles: 0,
+      dt: 0,
+      st: 0,
+      sp: 0,
+      tickrate: 10,
+      hires: false,
+      planes: 1,
+      pitch: 64,
+      audio_pattern: "00".repeat(16),
+      rpl: Array(16).fill(0),
+      keys: Array(16).fill(0),
+    };
+    return {
+      executionTier: "protocol-spy",
+      dispatch(raw) {
+        const msg = JSON.parse(raw);
+        if (msg.kind === "LoadHex") {
+          const prof = msg.profile || "chip8";
+          if (!validProfiles.has(prof)) {
+            state = { ...state, error: "unsupported_profile" };
+            return;
+          }
+          state = {
+            ...state,
+            cart_id: msg.id ?? "",
+            cart_digest: msg.digest ?? "",
+            cart_profile: prof,
+            cart_rom: msg.hex ?? "",
+            running: false,
+            halted: false,
+            error: "",
+            pc: 512,
+            cycles: 0,
+            hires: prof !== "chip8",
+            planes: prof === "xochip" ? 2 : 1,
+          };
+        } else if (msg.kind === "Step") {
+          const n = Math.max(1, msg.count ?? 1);
+          state = { ...state, pc: state.pc + 2 * n, cycles: state.cycles + n };
+        } else if (msg.kind === "Pause") {
+          state = { ...state, running: false };
+        } else if (msg.kind === "Eject") {
+          state = { ...state, cart_id: "", cart_digest: "", cart_rom: "", running: false, cycles: 0 };
+        }
+      },
+      records: () =>
+        JSON.stringify({
+          halted: state.halted,
+          error: state.error || null,
+          v: Array(16).fill(0),
+          i: 0,
+          pc: state.pc,
+          sp: state.sp,
+          dt: state.dt,
+          st: state.st,
+          lit_pixels: 0,
+          cycles: state.cycles,
+          cart_id: state.cart_id,
+          cart_digest: state.cart_digest,
+          cart_profile: state.cart_profile,
+          running: state.running,
+          tickrate: state.tickrate,
+          has_cart: state.cart_rom.length > 0,
+          supported_profiles: ["chip8", "superchip", "xochip"],
+          hires: state.hires,
+          fb_w: state.hires ? 128 : 64,
+          fb_h: state.hires ? 64 : 32,
+          mem_size: state.cart_profile === "xochip" ? 65536 : 4096,
+          max_rom_bytes: (state.cart_profile === "xochip" ? 65536 : 4096) - 512,
+          planes: state.planes,
+          pitch: state.pitch,
+          audio_pattern: state.audio_pattern,
+          rpl: state.rpl,
+        }),
+      snapshot: () =>
+        JSON.stringify({
+          v_ver: state.cart_profile === "chip8" ? 2 : 3,
+          ...state,
+          rpl: "00".repeat(16),
+        }),
+      restore(raw) {
+        const doc = JSON.parse(raw);
+        if (state.cart_rom.length > 0 && doc.cart_profile !== state.cart_profile) {
+          state = { ...state, error: "profile_mismatch" };
+          return;
+        }
+        state = {
+          ...state,
+          cart_id: doc.cart_id,
+          cart_digest: doc.cart_digest,
+          cart_profile: doc.cart_profile,
+          cart_rom: doc.cart_rom,
+          pc: doc.pc,
+          cycles: doc.cycles,
+          hires: doc.hires,
+          planes: doc.planes,
+          error: "",
+        };
+      },
+    };
+  };
+
+  const catalog = createCartridgeCatalog([...manifest, ...chip8Manifest], defaultRegistry);
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    adapterFactories: {
+      chip8: (sys) =>
+        createChip8Adapter({ descriptor: sys, profileId: sys.profileId, host: createChip8ProtocolHost() }),
+      superchip: (sys) =>
+        createChip8Adapter({ descriptor: sys, profileId: sys.profileId, host: createChip8ProtocolHost() }),
+      xochip: (sys) =>
+        createChip8Adapter({ descriptor: sys, profileId: sys.profileId, host: createChip8ProtocolHost() }),
+      wasm4: (sys) => createWasm4Adapter(sys),
+    },
+  });
+
+  // 1. superchip -> wasm4 -> superchip must restore saved cycles under defaultRegistry.
+  const sc1 = switcher.switchTo({
+    systemId: "superchip",
+    cartridgeId: "superchip/schip-hires-smoke",
+    romBytes: schipBytes,
+  });
+  assert.equal(sc1.ok, true);
+  assert.equal(sc1.restored, false);
+  for (let i = 0; i < 5; i += 1) switcher.getState().adapter.step();
+  assert.equal(switcher.getState().adapter.getDiagnostics().cycles, 5);
+
+  const w1 = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/beacon",
+    romBytes: beaconBytes,
+  });
+  assert.equal(w1.ok, true);
+
+  const sc2 = switcher.switchTo({
+    systemId: "superchip",
+    cartridgeId: "superchip/schip-hires-smoke",
+    romBytes: schipBytes,
+  });
+  assert.equal(sc2.ok, true);
+  assert.equal(sc2.restored, true, "superchip save must auto-restore on return under defaultRegistry");
+  assert.equal(switcher.getState().adapter.getDiagnostics().cycles, 5);
+
+  // 2. xochip -> wasm4 -> xochip must restore saved cycles under defaultRegistry.
+  const xo1 = switcher.switchTo({
+    systemId: "xochip",
+    cartridgeId: "xochip/xochip-dualplane-smoke",
+    romBytes: xochipBytes,
+  });
+  assert.equal(xo1.ok, true);
+  assert.equal(xo1.restored, false);
+  for (let i = 0; i < 9; i += 1) switcher.getState().adapter.step();
+  assert.equal(switcher.getState().adapter.getDiagnostics().cycles, 9);
+
+  assert.equal(
+    switcher.switchTo({ systemId: "wasm4", cartridgeId: "wasm4/beacon", romBytes: beaconBytes }).ok,
+    true,
+  );
+
+  const xo2 = switcher.switchTo({
+    systemId: "xochip",
+    cartridgeId: "xochip/xochip-dualplane-smoke",
+    romBytes: xochipBytes,
+  });
+  assert.equal(xo2.ok, true);
+  assert.equal(xo2.restored, true, "xochip save must auto-restore on return under defaultRegistry");
+  assert.equal(switcher.getState().adapter.getDiagnostics().cycles, 9);
+
+  // 3. Identical ROM bytes across chip8 / superchip / xochip stay strictly isolated with zero cross-contamination.
+  const baseSha = sha256Hex(baseSmokeBytes);
+  const stepsByProfile = [
+    ["chip8", 3],
+    ["superchip", 7],
+    ["xochip", 11],
+  ];
+  for (const [sysId, count] of stepsByProfile) {
+    const sw = switcher.switchTo({ systemId: sysId, cartridgeId: null, romBytes: baseSmokeBytes });
+    assert.equal(sw.ok, true);
+    assert.equal(sw.restored, false, `${sysId} must not inherit another profile's save for identical ROM bytes`);
+    for (let i = 0; i < count; i += 1) switcher.getState().adapter.step();
+    assert.equal(switcher.getState().adapter.getDiagnostics().cycles, count);
+  }
+  assert.equal(switcher.saveActive().ok, true);
+
+  const keys = switcher.getSaveStore().keys();
+  for (const [sysId] of stepsByProfile) {
+    assert.ok(
+      keys.includes(buildSaveKey("chip8", sysId, baseSha)),
+      `expected isolated save key for chip8/${sysId}`,
+    );
+  }
+
+  for (const [sysId, expectedCycles] of stepsByProfile) {
+    const ret = switcher.switchTo({ systemId: sysId, cartridgeId: null, romBytes: baseSmokeBytes });
+    assert.equal(ret.ok, true);
+    assert.equal(ret.restored, true, `${sysId} must restore its own isolated save`);
+    assert.equal(
+      switcher.getState().adapter.getDiagnostics().cycles,
+      expectedCycles,
+      `${sysId} must restore exact cycle count without sibling contamination`,
+    );
+  }
 });

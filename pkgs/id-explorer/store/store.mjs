@@ -2902,8 +2902,8 @@ function browse(prefer = app.snapshot()) {
   const sort = $("#catalog-sort")?.value || "recommended";
   const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
-    (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
+    (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && isPlatformCategoryListing(x)) ||
+       (tab === "machine" && isCartridgeMachineCategoryListing(x)) || (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matchesMood(x, activeMood) &&
     matchesGenreFilter(x, activeGenre) &&

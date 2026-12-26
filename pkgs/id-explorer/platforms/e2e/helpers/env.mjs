@@ -61,9 +61,10 @@ export function runCli(
   args = [],
   { cwd = getRepoRoot(), env = process.env, timeoutMs = 30000, input = undefined } = {},
 ) {
+  const effectiveEnv = { PYTHONDONTWRITEBYTECODE: "1", ...env };
   const res = spawnSync(cmd, args, {
     cwd,
-    env,
+    env: effectiveEnv,
     timeout: timeoutMs,
     encoding: "utf8",
     input,
@@ -76,6 +77,17 @@ export function runCli(
     signal: res.signal ?? null,
     error: res.error ?? null,
   };
+}
+
+/**
+ * Run python3 in isolated, bytecode-free mode (`-I -B` + `PYTHONDONTWRITEBYTECODE=1`).
+ */
+export function runPythonIsolated(args = [], opts = {}) {
+  const extraEnv = opts?.env ?? process.env;
+  return runCli("python3", ["-I", "-B", ...args], {
+    ...opts,
+    env: { ...extraEnv, PYTHONDONTWRITEBYTECODE: "1" },
+  });
 }
 
 /**
@@ -208,10 +220,17 @@ export async function loadPlaywright() {
     const detected = execFileSync(
       "python3",
       [
+        "-I",
+        "-B",
         "-c",
         "import playwright, pathlib; print(pathlib.Path(playwright.__file__).parent / 'driver/package/index.mjs')",
       ],
-      { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] },
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+      },
     ).trim();
     if (detected && existsSync(detected)) {
       driverPath = detected;
@@ -253,6 +272,7 @@ const MIME_TYPES = Object.freeze({
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -311,6 +331,27 @@ function isBlockedExplorerRelFile(relFile) {
   );
 }
 
+function isBlockedExplorerRealPath(baseDir, candidate) {
+  if (!existsSync(candidate)) return false;
+  try {
+    const realCand = realpathSync(candidate);
+    const realBases = [realpathSync(baseDir)];
+    if (existsSync(DEFAULT_REPO_ROOT)) {
+      const defaultExplorer = path.join(realpathSync(DEFAULT_REPO_ROOT), "pkgs/id-explorer");
+      if (existsSync(defaultExplorer)) realBases.push(realpathSync(defaultExplorer));
+    }
+    for (const realBase of realBases) {
+      if (isLexicallyWithin(realBase, realCand)) {
+        const realRel = path.relative(realBase, realCand).split(path.sep).join("/");
+        if (isBlockedExplorerRelFile(realRel)) return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Start a collision-free ephemeral 127.0.0.1:0 static HTTP server serving /try/*
  * from pkgs/id-explorer/ with virtualized roc-web-wasm runtime assets matching
@@ -348,7 +389,11 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
     // 1. Prefer real built/try assets if staged.
     if (existsSync(builtTryRoot)) {
       const builtPath = path.resolve(builtTryRoot, relFile);
-      if (isWithin(builtTryRoot, builtPath) && isRegularFile(builtPath)) {
+      if (
+        isWithin(builtTryRoot, builtPath) &&
+        !isBlockedExplorerRealPath(builtTryRoot, builtPath) &&
+        isRegularFile(builtPath)
+      ) {
         return { body: readFileSync(builtPath), ext: path.extname(builtPath) };
       }
     }
@@ -385,7 +430,11 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
 
     // 3. Direct static file under pkgs/id-explorer/.
     const directPath = path.resolve(explorerRoot, relFile);
-    if (isWithin(explorerRoot, directPath) && isRegularFile(directPath)) {
+    if (
+      isWithin(explorerRoot, directPath) &&
+      !isBlockedExplorerRealPath(explorerRoot, directPath) &&
+      isRegularFile(directPath)
+    ) {
       return { body: readFileSync(directPath), ext: path.extname(directPath) };
     }
 
@@ -426,7 +475,12 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
         return;
       }
 
-      if (pathname === "/try/player" || pathname === "/try/super" || pathname === "/try/platforms") {
+      if (
+        pathname === "/try/player" ||
+        pathname === "/try/super" ||
+        pathname === "/try/platforms" ||
+        pathname === "/try/store"
+      ) {
         res.writeHead(308, { Location: `${pathname}/${parsed.search}` });
         res.end();
         return;

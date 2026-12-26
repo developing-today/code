@@ -222,7 +222,7 @@ export function createConsoleSwitcher({
       // Validate target ROM BEFORE touching or ejecting the active console.
       let validation;
       try {
-        validation = nextAdapter.validate(romBytes);
+        validation = nextAdapter.validate(romBytes, { profileId: targetSys.profileId });
       } catch (err) {
         return {
           ok: false,
@@ -259,6 +259,7 @@ export function createConsoleSwitcher({
       try {
         loadRes = nextAdapter.load(romBytes, {
           cartId: targetCart ? targetCart.cartridgeId : `${targetSys.systemId}/custom`,
+          profileId: targetSys.profileId,
         });
       } catch (err) {
         return {
@@ -292,9 +293,28 @@ export function createConsoleSwitcher({
       });
 
       // Automatically restore an existing matching save if one is present.
+      // Mirror system/system.mjs (resolveSaveLookupIdentity): shared-family
+      // adapters (e.g. CHIP-8/Super-CHIP/XO-CHIP) stamp a family systemId on
+      // their descriptor and save envelopes while isolating by profileId.
       let restored = false;
       if (targetSys.capabilities.save && activeCart.sha256) {
-        const existing = saveStore.get(targetSys.systemId, targetSys.profileId, activeCart.sha256);
+        const nextDesc =
+          typeof nextAdapter.describe === "function" ? nextAdapter.describe() || {} : {};
+        const lookupSystemId =
+          typeof nextDesc.systemId === "string" && nextDesc.systemId
+            ? nextDesc.systemId
+            : targetSys.systemId;
+        const lookupProfileId =
+          typeof nextDesc.profileId === "string" && nextDesc.profileId
+            ? nextDesc.profileId
+            : targetSys.profileId;
+        let existing = saveStore.get(lookupSystemId, lookupProfileId, activeCart.sha256);
+        if (
+          !existing &&
+          (lookupSystemId !== targetSys.systemId || lookupProfileId !== targetSys.profileId)
+        ) {
+          existing = saveStore.get(targetSys.systemId, targetSys.profileId, activeCart.sha256);
+        }
         if (existing) {
           const restoreRes = nextAdapter.restore(existing);
           restored = Boolean(restoreRes && restoreRes.ok);

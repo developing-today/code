@@ -432,6 +432,7 @@ export function buildIndex(listings, ctx = {}) {
     const entry = {
       id,
       listing,
+      resolvedCategory: fields.resolvedCategory || fields.rawCategory || "",
       normTitle: normalizeText(fields.title),
       normId: normalizeText(id),
       normName: normalizeText(fields.name),
@@ -753,6 +754,7 @@ export function search(index, query, opts = {}) {
       id,
       score,
       listing: entry.listing,
+      ...(entry.resolvedCategory ? { resolvedCategory: entry.resolvedCategory } : {}),
       exactPin: pinTiers.get(id) ?? 0,
       matchedField: detectMatchedField(entry, normQuery, fieldTerms),
     });
@@ -872,6 +874,18 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     return null;
   };
 
+  const lookupResolvedCategory = (id) => {
+    if (!lookup) return "";
+    if (lookup instanceof Map) {
+      const hit = lookup.get(id);
+      return typeof hit?.resolvedCategory === "string" ? hit.resolvedCategory : "";
+    }
+    if (lookup.byId instanceof Map) {
+      return lookup.byId.get(id)?.resolvedCategory ?? "";
+    }
+    return "";
+  };
+
   const merged = new Map();
 
   for (let i = 0; i < local.length; i++) {
@@ -884,6 +898,9 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
         id: item.id,
         score: 1 / (rrfK + rank),
         listing: item.listing ?? lookupListing(item.id),
+        resolvedCategory:
+          (typeof item.resolvedCategory === "string" && item.resolvedCategory) ||
+          lookupResolvedCategory(item.id),
         exactPin: item.exactPin ?? 0,
         matchedField: item.matchedField,
         localRank: rank,
@@ -904,11 +921,19 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
       prev.score += contrib;
       if (rank < prev.semanticRank) prev.semanticRank = rank;
       if (!prev.listing) prev.listing = item.listing ?? lookupListing(item.id);
+      if (!prev.resolvedCategory) {
+        prev.resolvedCategory =
+          (typeof item.resolvedCategory === "string" && item.resolvedCategory) ||
+          lookupResolvedCategory(item.id);
+      }
     } else {
       merged.set(item.id, {
         id: item.id,
         score: contrib,
         listing: item.listing ?? lookupListing(item.id),
+        resolvedCategory:
+          (typeof item.resolvedCategory === "string" && item.resolvedCategory) ||
+          lookupResolvedCategory(item.id),
         exactPin: 0,
         matchedField: "semantic",
         localRank: Infinity,
@@ -928,10 +953,11 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     return compareLex(a.id, b.id);
   });
 
-  return out.map(({ id, score, listing, exactPin, matchedField }) => ({
+  return out.map(({ id, score, listing, resolvedCategory, exactPin, matchedField }) => ({
     id,
     score,
     listing,
+    ...(resolvedCategory ? { resolvedCategory } : {}),
     ...(exactPin ? { exactPin } : {}),
     ...(matchedField ? { matchedField } : {}),
   }));
@@ -1189,9 +1215,22 @@ export function createSearchCombobox({
         const textWrap = makeEl("span", null, "search-option-text");
         const titleEl = makeEl("strong", listing.title || "", "search-option-title");
         const metaParts = [];
-        if (listing.category) metaParts.push(displayFacetLabel("category", listing.category));
+        const resolvedCat =
+          (typeof hit.resolvedCategory === "string" && hit.resolvedCategory.trim()) ||
+          (typeof listing.category === "string" && listing.category.trim()) ||
+          "";
+        const catLabel = resolvedCat ? displayFacetLabel("category", resolvedCat) : "";
+        if (catLabel) metaParts.push(catLabel);
         const primaryGenre = listing.primaryGenre || listing.genres?.[0];
-        if (primaryGenre) metaParts.push(displayFacetLabel("genre", primaryGenre));
+        const genreLabel = primaryGenre ? displayFacetLabel("genre", primaryGenre) : "";
+        if (genreLabel) {
+          const normCat = normalizeText(catLabel);
+          const normGenre = normalizeText(genreLabel);
+          const singularCat = normCat.endsWith("s") ? normCat.slice(0, -1) : normCat;
+          if (normGenre !== normCat && normGenre !== singularCat) {
+            metaParts.push(genreLabel);
+          }
+        }
         const metaEl = makeEl("small", metaParts.join(" · "), "search-option-meta");
         textWrap.append(titleEl, metaEl);
         opt.append(textWrap);
