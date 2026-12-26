@@ -44,7 +44,8 @@ proptest! {
         let key = SigningKey::from_bytes(&seed);
         custody.create(&key).unwrap();
         prop_assert_eq!(file_mode(custody.path()), 0o600);
-        prop_assert_eq!(std::fs::read(custody.path()).unwrap().as_slice(), seed.as_slice());
+        let on_disk = std::fs::read(custody.path()).unwrap();
+        prop_assert_eq!(on_disk.as_slice(), seed.as_slice());
 
         let loaded = custody.load().unwrap().unwrap();
         prop_assert_eq!(loaded.to_bytes(), seed);

@@ -245,7 +245,7 @@ proptest! {
         let issuer_key = signing_key(issuer_seed);
         let successor_key = signing_key(successor_seed);
         let mode = if is_recovery {
-            RotationMode::Recovery
+            RotationMode::CompromiseRecovery
         } else {
             RotationMode::Routine
         };
@@ -270,8 +270,8 @@ proptest! {
         prop_assert_eq!(&decoded, &rot);
         prop_assert_eq!(check_rotation(ISSUER_ROTATION_KIND, &decoded), Ok(()));
 
-        let k1 = issuer_id(&signing_key(rec1_seed));
-        let k2 = issuer_id(&signing_key(rec2_seed));
+        let k1 = issuer_id(&p2panda_core::SigningKey::from_bytes(signing_key(rec1_seed).as_bytes()));
+        let k2 = issuer_id(&p2panda_core::SigningKey::from_bytes(signing_key(rec2_seed).as_bytes()));
         prop_assert_eq!(recovery_commitment(&k1), recovery_commitment(&k1));
         prop_assert_ne!(recovery_commitment(&k1), recovery_commitment(&k2));
     }
@@ -389,7 +389,7 @@ proptest! {
 
         let mut rot = IssuerRotation::unsigned(
             RotationMode::Routine,
-            issuer_id(&signer_key),
+            issuer_id(&p2panda_core::SigningKey::from_bytes(signer_key.as_bytes())),
             hash_of(currency_tag),
             0,
             None,
