@@ -115,7 +115,7 @@ proptest! {
         let p_reversed = plan(&reversed, &cfg);
 
         prop_assert_eq!(p_forward.manifest_digest(), p_reversed.manifest_digest());
-        prop_assert_eq!(p_forward.segments, p_reversed.segments);
+        prop_assert_eq!(&p_forward.segments, &p_reversed.segments);
         prop_assert_eq!(p_forward.conflicts, p_reversed.conflicts);
         prop_assert_eq!(p_forward.duplicates_dropped, p_reversed.duplicates_dropped);
 
