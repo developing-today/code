@@ -243,7 +243,12 @@ pub enum RenameChainError {
     /// The input is not a JSON object.
     NotAnObject,
     /// A step refused. Its index always refers to the declared forward order.
-    Step { index: usize, reason: RenameError },
+    Step {
+        /// Index of the refusing step, in declared forward order.
+        index: usize,
+        /// Why the step refused.
+        reason: RenameError,
+    },
 }
 
 /// Ordered composition of reversible root-field renames.
@@ -450,7 +455,9 @@ pub enum SchemaPlanError {
     NotAnObject,
     /// The refusing operation's index in the declared forward order.
     Step {
+        /// Index of the refusing operation, in declared forward order.
         index: usize,
+        /// Why the operation refused.
         reason: SchemaStepError,
     },
 }
@@ -677,7 +684,9 @@ pub enum PlanWireError {
     InvalidLength,
     /// A named operation could not be constructed.
     InvalidStep {
+        /// Index of the operation that could not be constructed.
         index: usize,
+        /// Why the operation could not be constructed.
         reason: SchemaStepError,
     },
 }

@@ -571,6 +571,11 @@ impl NamespaceDefinition {
         }
     }
 
+    /// Hands `address` on only when it is on this namespace's core.
+    ///
+    /// # Errors
+    ///
+    /// [`NamespaceError::CoreMismatch`] for an address on the other core.
     pub fn admit(&self, address: CoreAddress) -> Result<CoreAddress, NamespaceError> {
         if address.core() == self.core {
             Ok(address)
