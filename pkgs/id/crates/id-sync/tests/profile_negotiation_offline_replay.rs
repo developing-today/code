@@ -88,7 +88,7 @@ fn nonce_mismatch_in_accept_frame_fails_closed_and_transitions_to_rejected() {
         schema_minor: 0,
         selected_profile: WireProfile::Standard,
         capabilities: WireProfile::Standard.capabilities_mask(),
-        max_frame_bytes: WireProfile::Standard.limits().max_frame_bytes,
+        max_frame_bytes: WireProfile::Standard.limits().max_frame_bytes as u32,
         nonce: [0x22; 16],
     })
     .to_frame(0, [0x02; 32], Some([0x01; 32]), 1_002)
@@ -164,9 +164,7 @@ fn downgrade_floor_violation_fails_closed_on_responder() {
 
 #[test]
 fn interest_scope_enforces_room_ceilings_per_profile() {
-    let single = InterestScope::SingleRoom {
-        room_id: "room-alpha".to_owned(),
-    };
+    let single = InterestScope::SingleRoom("room-alpha".to_owned());
     assert!(single.validate_for_profile(WireProfile::Thin).is_ok());
 
     let encoded = single.encode_canonical().expect("encode scope");
@@ -174,9 +172,7 @@ fn interest_scope_enforces_room_ceilings_per_profile() {
     assert_eq!(decoded, single);
 
     // Thin profile permits at most 1 room; 2 rooms must be refused.
-    let two_rooms = InterestScope::RoomSet {
-        room_ids: vec!["room-1".to_owned(), "room-2".to_owned()],
-    };
+    let two_rooms = InterestScope::Rooms(vec!["room-1".to_owned(), "room-2".to_owned()]);
     assert!(two_rooms.validate_for_profile(WireProfile::Thin).is_err());
     assert!(two_rooms.validate_for_profile(WireProfile::Standard).is_ok());
 }
