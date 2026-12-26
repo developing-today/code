@@ -17,6 +17,7 @@ import runtime.HeartbeatWatch
 import runtime.HedgeTimer
 import runtime.ConcurrencyCap
 import runtime.DeadLetterCap
+import runtime.WarmupRamp
 
 Consumer := {}.{}
 
@@ -183,3 +184,5 @@ expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
 expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
 
 expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
+
+expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)

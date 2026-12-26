@@ -18,6 +18,7 @@ import sync.CheckpointWindow
 import sync.CompactionPlan
 import sync.QuorumVote
 import sync.EpochFence
+import sync.SequenceGap
 
 Consumer := {}.{}
 
@@ -467,3 +468,5 @@ expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
 expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
 
 expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
+
+expect SequenceGap.gap_size(SequenceGap.init(10), 13) == 3
