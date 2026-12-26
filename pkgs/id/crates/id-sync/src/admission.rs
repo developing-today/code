@@ -380,12 +380,7 @@ impl SyncAdmissionOutcome {
 }
 
 /// The carrier check, part of the fixed gate.
-impl std::fmt::Debug for SyncAdmission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncAdmission").finish_non_exhaustive()
-    }
-}
-
+///
 /// Lock-free carrier validation, part of the fixed gate.
 ///
 /// The envelope must be a sync carrier and its payload must decode as
