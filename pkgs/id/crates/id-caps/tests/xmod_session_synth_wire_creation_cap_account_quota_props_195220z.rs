@@ -311,7 +311,7 @@ proptest! {
             })
             .unwrap();
         prop_assert_eq!(child.grant, cap_a.grant);
-        prop_assert_eq!(child.holder, cap_a.holder);
+        prop_assert_eq!(&child.holder, &cap_a.holder);
         prop_assert_eq!(&child.namespace, &cap_a.namespace);
 
         // Widening attempts are refused.
