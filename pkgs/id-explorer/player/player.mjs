@@ -3843,6 +3843,30 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  const toolForm = createToolForm(id, list=>{
+    if (replayActive) return;
+    const before = toolRestoreApps.has(id) ? app.snapshot() : null;
+    if (pad || list.length === 1) list.forEach(typed);
+    else sendCommands(list);
+    if (before !== null && list.length === 1 && app.snapshot() !== before) {
+      lastToolCommand=list[0];
+      activity?.save();
+    }
+  }, {
+    initialCommand: (() => {
+      if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
+      if (lastCalculation) return lastCalculation;
+      try {
+        const snapshot=app.snapshot();
+        const value=JSON.parse(snapshot);
+        return value?.app_id===id && typeof value.command==="string" ? value.command : "";
+      } catch {
+        try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
+        catch { return ""; }
+      }
+    })(),
+  });
+  if (toolForm) surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -4148,30 +4172,7 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
-const toolForm = createToolForm(id, list=>{
-  if (replayActive) return;
-  const before = toolRestoreApps.has(id) ? app.snapshot() : null;
-  if (pad || list.length === 1) list.forEach(typed);
-  else sendCommands(list);
-  if (before !== null && list.length === 1 && app.snapshot() !== before) {
-    lastToolCommand=list[0];
-    activity?.save();
-  }
-}, {
-  initialCommand: (() => {
-    if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
-    if (lastCalculation) return lastCalculation;
-    try {
-      const snapshot=app.snapshot();
-      const value=JSON.parse(snapshot);
-      return value?.app_id===id && typeof value.command==="string" ? value.command : "";
-    } catch {
-      try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
-      catch { return ""; }
-    }
-  })(),
-});
-if (toolForm) surface.before(toolForm);
+
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
