@@ -70,13 +70,38 @@ function outputs(target, isWorld) {
     "layout 40x20": layout(40, 20),
     "layout 120x40": layout(120, 40),
     records: isWorld ? (target.records() ?? "") : target.recordsRaw(),
-    wants: isWorld ? (target.wants() ?? "") : target.wantsRaw(),
+    wants: wantsMeaning(isWorld ? target.wants() : target.wantsRaw()),
     snapshot: isWorld
       ? target.hasSnapshot()
         ? target.snapshot()
         : ""
       : target.snapshot(),
   };
+}
+
+// A world program built on the pure platform exports no plaza_wants, which
+// the world host reads as asking for nothing; its browser twin says the same
+// with an empty document. Any wants that subscribes to nothing and requests
+// nothing counts as no wants.
+function wantsMeaning(raw) {
+  if (raw === null || raw === "") return "none";
+  try {
+    const doc = JSON.parse(raw);
+    if (doc && typeof doc === "object" && !Array.isArray(doc)) {
+      const keys = Object.keys(doc).filter((k) => k !== "v");
+      const empty = (k) =>
+        doc[k] === undefined || (Array.isArray(doc[k]) && doc[k].length === 0);
+      if (
+        keys.every((k) => k === "subscribe" || k === "requests") &&
+        empty("subscribe") &&
+        empty("requests")
+      )
+        return "none";
+    }
+  } catch {
+    // Not JSON: compare the text as it is.
+  }
+  return raw;
 }
 
 function firstMismatch(web, world) {
@@ -89,7 +114,8 @@ function firstMismatch(web, world) {
 async function check(appId) {
   const webPath = join(appsDir, appId, "web", `${appId}-web.wasm`);
   const worldPath = join(appsDir, appId, "program", `${appId}.wasm`);
-  if (!existsSync(webPath) || !existsSync(worldPath)) return { status: "missing" };
+  if (!existsSync(webPath) || !existsSync(worldPath))
+    return { status: "missing" };
   try {
     const web = await WebWasmApp.instantiate(await readFile(webPath), 0n);
     const world = await WorldProgram.instantiate(
@@ -132,14 +158,17 @@ async function check(appId) {
 const entries = await readdir(appsDir, { withFileTypes: true });
 let apps = entries
   .filter(
-    (e) => e.isDirectory() && existsSync(join(appsDir, e.name, "program", "main.roc")),
+    (e) =>
+      e.isDirectory() &&
+      existsSync(join(appsDir, e.name, "program", "main.roc")),
   )
   .map((e) => e.name)
   .sort();
 if (shard) apps = apps.filter((_, i) => i % shard.count === shard.index);
 if (named.length) {
   const unknown = named.filter((n) => !apps.includes(n));
-  if (unknown.length) throw new Error(`unknown or out-of-shard apps: ${unknown.join(" ")}`);
+  if (unknown.length)
+    throw new Error(`unknown or out-of-shard apps: ${unknown.join(" ")}`);
   apps = apps.filter((a) => named.includes(a));
 }
 if (list) {

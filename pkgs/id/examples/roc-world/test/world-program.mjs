@@ -71,12 +71,16 @@ export class WorldProgram {
 
   layout(width, height) {
     return this.ex.plaza_layout
-      ? this.out(this.ex.plaza_layout(this.model, BigInt(width), BigInt(height)))
+      ? this.out(
+          this.ex.plaza_layout(this.model, BigInt(width), BigInt(height)),
+        )
       : null;
   }
 
   wants() {
-    return this.ex.plaza_wants ? this.out(this.ex.plaza_wants(this.model)) : null;
+    return this.ex.plaza_wants
+      ? this.out(this.ex.plaza_wants(this.model))
+      : null;
   }
 
   records() {
