@@ -2609,6 +2609,17 @@ expect {
     and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[],\"chal\":{\"state\":9,\"level\":1,\"round\":1,\"score\":0,\"banked\":0,\"lives\":3,\"streak\":0,\"hint\":false,\"ok\":true,\"message\":\"x\",\"output\":[],\"saved_message\":\"\",\"saved_output\":[],\"saved_ok\":true}}") == init(0)
 }
 
+# Once a challenge is quit, later document commands must still produce a
+# snapshot that restores to the same idle model. The idle restore path
+# rebuilds document output and deliberately ignores the old challenge view.
+expect {
+    idle_help = run(["challenge", "quit", "help"])
+    idle_refusal = run(["challenge", "quit", "unknown command"])
+    idle_help.chal_state == 0
+    and restore(snapshot(idle_help)) == idle_help
+    and restore(snapshot(idle_refusal)) == idle_refusal
+}
+
 # Second pass: capitalized buttons, no free hint, reset/quit banking,
 # bare-number and extra-word refusals, tampered-score rejection.
 expect {
