@@ -166,7 +166,7 @@ proptest! {
             issued_at: now,
         };
         let sat_err = guard.admit(overflow_ev, now).unwrap_err();
-        prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity });
+        prop_assert_eq!(&sat_err, &ReplayError::LedgerSaturated { capacity });
         prop_assert!(sat_err.is_capacity_or_clock_fault());
         prop_assert!(!sat_err.as_str().is_empty());
     }
@@ -205,8 +205,8 @@ proptest! {
         // Re-presenting pruned ev1 still fails closed with Expired.
         let err = guard.admit(ev1, later).unwrap_err();
         prop_assert_eq!(
-            err,
-            ReplayError::Expired {
+            &err,
+            &ReplayError::Expired {
                 issued_at: now,
                 now: later,
                 max_age,
