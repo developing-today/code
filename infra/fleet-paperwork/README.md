@@ -141,8 +141,8 @@ python3 fleet_paperwork.py check --repo developing-today/code   # live, read-onl
 
 ## Scheduled CI coverage
 
-Nightly regression testing for `infra/fleet-paperwork` runs via `.github/workflows/scripts-test.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Nightly regression testing for `infra/fleet-paperwork` runs via [`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) and is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It runs `python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v`.
+- [`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It runs `python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v`.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.
