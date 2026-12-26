@@ -79,27 +79,33 @@ proptest! {
 
         let mut mod_signer = env.clone();
         mod_signer.signer.push('x');
-        prop_assert_ne!(mod_signer.preimage().as_slice(), p1.as_slice());
+        let mod_signer_pre = mod_signer.preimage();
+        prop_assert_ne!(&mod_signer_pre, &p1);
 
         let mut mod_vk = env.clone();
         mod_vk.verifying_key[0] ^= 0x01;
-        prop_assert_ne!(mod_vk.preimage().as_slice(), p1.as_slice());
+        let mod_vk_pre = mod_vk.preimage();
+        prop_assert_ne!(&mod_vk_pre, &p1);
 
         let mut mod_scope = env.clone();
         mod_scope.scope.push('y');
-        prop_assert_ne!(mod_scope.preimage().as_slice(), p1.as_slice());
+        let mod_scope_pre = mod_scope.preimage();
+        prop_assert_ne!(&mod_scope_pre, &p1);
 
         let mut mod_digest = env.clone();
         mod_digest.payload_digest[0] ^= 0x80;
-        prop_assert_ne!(mod_digest.preimage().as_slice(), p1.as_slice());
+        let mod_digest_pre = mod_digest.preimage();
+        prop_assert_ne!(&mod_digest_pre, &p1);
 
         let mut mod_event = env.clone();
         mod_event.event_id[31] ^= 0x01;
-        prop_assert_ne!(mod_event.preimage().as_slice(), p1.as_slice());
+        let mod_event_pre = mod_event.preimage();
+        prop_assert_ne!(&mod_event_pre, &p1);
 
         let mut mod_time = env.clone();
         mod_time.issued_at = mod_time.issued_at.wrapping_add(1);
-        prop_assert_ne!(mod_time.preimage().as_slice(), p1.as_slice());
+        let mod_time_pre = mod_time.preimage();
+        prop_assert_ne!(&mod_time_pre, &p1);
     }
 
     #[test]
