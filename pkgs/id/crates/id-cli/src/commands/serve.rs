@@ -658,7 +658,7 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 /// protocol it returns writes every rotation a peer sends back into the
 /// store, through the store's verified apply.
 fn journal_gossip_protocol(
-    path: &std::path::Path,
+    path: &Path,
     journals: &[String],
 ) -> Result<id_sync::journal_gossip_net::JournalGossipProtocol> {
     use anyhow::Context as _;

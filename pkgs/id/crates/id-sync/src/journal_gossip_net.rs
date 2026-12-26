@@ -43,6 +43,10 @@ pub const MAX_MESSAGES_PER_TURN: usize = 4_096;
 
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a side waits for the other to finish once its own part is
+/// done, so a closing connection never drops the last turn.
+const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
 type AcceptFn = Box<dyn FnMut(&GossipRecord) -> bool + Send>;
 
 enum Policy {
@@ -312,6 +316,9 @@ pub async fn gossip_with(
         let (mut send, mut recv) = conn.open_bi().await.context("opening a stream")?;
         let tally = open_exchange(state, &mut recv, &mut send).await?;
         send.finish().context("finishing the stream")?;
+        // The answering side closes once it has read to the end of this
+        // stream; closing first could drop the last turn in flight.
+        let _ = tokio::time::timeout(CLOSE_GRACE, conn.closed()).await;
         Ok::<_, anyhow::Error>(tally)
     })
     .await
@@ -376,7 +383,13 @@ impl ProtocolHandler for JournalGossipProtocol {
                     after(&state, &tally);
                 }
                 let _ = send.finish();
-                conn.closed().await;
+                // Read to the end of the opener's stream, so its last turn
+                // has arrived before the connection closes.
+                let _ = tokio::time::timeout(CLOSE_GRACE, async {
+                    while let Ok(Some(_frame)) = read_frame_from(&mut recv).await {}
+                })
+                .await;
+                conn.close(0_u32.into(), b"done");
                 Ok(())
             }
             Ok(Err(error)) => {
@@ -471,10 +484,10 @@ mod tests {
         }
         let server = endpoint().await;
         let client = endpoint().await;
-        let served = Arc::new(state_with(&[1, 2], true));
+        let server_state = Arc::new(state_with(&[1, 2], true));
         let seen = Arc::new(AtomicUsize::new(0));
         let hook_seen = Arc::clone(&seen);
-        let protocol = JournalGossipProtocol::new(Arc::clone(&served)).with_after_exchange(
+        let protocol = JournalGossipProtocol::new(Arc::clone(&server_state)).with_after_exchange(
             move |state, tally| {
                 assert_eq!(state.journals(), vec![journal(1)]);
                 hook_seen.fetch_add(tally.admitted, Ordering::SeqCst);
@@ -507,7 +520,7 @@ mod tests {
         }
         assert_eq!(seen.load(Ordering::SeqCst), 2);
         assert_eq!(
-            served.lock().unwrap().log().summary(&j),
+            server_state.lock().unwrap().log().summary(&j),
             dialer.lock().unwrap().log().summary(&j)
         );
         assert_eq!(dialer.lock().unwrap().log().summary(&j).count, 4);
