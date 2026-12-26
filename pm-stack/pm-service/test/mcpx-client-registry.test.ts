@@ -1,0 +1,111 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { MCPX_RESOURCE, McpxClientRegistry } from "../src/mcpx-client-registry.ts";
+import type { ResolvedPrincipal } from "../src/front-door.ts";
+import type { BrowserOAuthD1Database } from "../src/browser-oauth-storage.ts";
+import type { Catalog } from "../src/mcpx-client-policy.ts";
+
+const migration = await Bun.file(new URL("../migrations/0002_mcpx_clients.sql", import.meta.url)).text();
+const owner = { accountId: "owner-account", bindingId: "owner-binding", issuer: "https://example.invalid", providerSub: "trusted-subject" };
+const principal: ResolvedPrincipal = { ...owner, roles: ["owner"], tokenId: "not-a-recorded-session-id" };
+const catalog: Catalog = new Map([
+  ["fleet.status", { scopes: ["fleet:read"], params: ["handle"], required: ["handle"] }],
+]);
+const policy = {
+  name: "Build observer", scopes: ["fleet:read"],
+  aliases: [{ name: "observe_build", tool: "fleet.status", params: { handle: { kind: "forward" } } }],
+};
+function setup() {
+  const db = new Database(":memory:");
+  db.exec(migration);
+  const adapter = {
+    prepare(sql: string) {
+      return {
+        bind(...values: (string | number | null)[]) {
+          return {
+            async all<T>() { return { success: true, results: db.query(sql).all(...values) as T[] }; },
+          };
+        },
+      };
+    },
+  } as BrowserOAuthD1Database;
+  let now = 1800000000;
+  return { db, adapter, registry: new McpxClientRegistry(adapter, owner, catalog, () => now), advance: (n: number) => { now += n; } };
+}
+
+test("the exact verified owner can issue and see metadata; others and wrong resource cannot", async () => {
+  const { db, registry } = setup();
+  for (const other of [
+    { ...principal, providerSub: "different" },
+    { ...principal, issuer: "https://other.invalid" },
+    { ...principal, bindingId: "different" },
+    { ...principal, accountId: "different" },
+    { ...principal, roles: ["orchestrator"] as const },
+  ]) {
+    expect(await registry.create(other as ResolvedPrincipal, policy)).toBeNull();
+    expect(await registry.list(other as ResolvedPrincipal)).toBeNull();
+  }
+  expect(await registry.create(principal, { ...policy, scopes: ["fleet:*"] })).toBeNull();
+  expect(await registry.create(principal, policy, 30 * 86400 + 1)).toBeNull();
+  const issued = (await registry.create(principal, policy))!;
+  const id = issued.client.clientId;
+  expect(issued.secret.length).toBe(43);
+  expect(JSON.stringify(db.query("SELECT * FROM pm_mcpx_client").all())).not.toContain(issued.secret);
+  expect(JSON.stringify(await registry.list(principal))).not.toMatch(/secret|digest/);
+  expect(await registry.authenticate(id, issued.secret, "https://other.invalid/mcp")).toBeNull();
+  expect(await registry.authenticate(id, "a".repeat(43), MCPX_RESOURCE)).toBeNull();
+  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toMatchObject({ revision: 1, resource: MCPX_RESOURCE });
+  expect((await registry.audit(principal, id))?.map(row => row.kind)).toEqual(["created"]);
+});
+
+test("rotation and policy changes invalidate outstanding grants and reject stale revision writes", async () => {
+  const { registry } = setup();
+  const issued = (await registry.create(principal, policy))!;
+  const id = issued.client.clientId;
+  const first = (await registry.authenticate(id, issued.secret, MCPX_RESOURCE))!;
+  const [winner, loser] = await Promise.all([registry.rotate(principal, id, 1), registry.rotate(principal, id, 1)]);
+  expect([winner, loser].filter(Boolean)).toHaveLength(1);
+  const rotated = (winner ?? loser)!;
+  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toBeNull();
+  expect(await registry.livePolicy(first)).toBeNull();
+  const second = (await registry.authenticate(id, rotated.secret, MCPX_RESOURCE))!;
+  expect(await registry.replacePolicy(principal, id, 1, policy)).toBeNull();
+  expect(await registry.replacePolicy(principal, id, 2, { ...policy, name: "Changed" })).toMatchObject({ revision: 3 });
+  expect(await registry.livePolicy(second)).toBeNull();
+  const third = (await registry.authenticate(id, rotated.secret, MCPX_RESOURCE))!;
+  expect((await registry.livePolicy(third))?.name).toBe("Changed");
+  expect(await registry.revoke(principal, id, 3)).toMatchObject({ revision: 4 });
+  expect(await registry.livePolicy(third)).toBeNull();
+  expect(await registry.authenticate(id, rotated.secret, MCPX_RESOURCE)).toBeNull();
+  expect(await registry.rotate(principal, id, 4)).toBeNull();
+  expect((await registry.audit(principal, id))?.map(row => row.kind)).toEqual(["revoked", "policy_changed", "rotated", "created"]);
+});
+
+test("only metadata is retained for usage; expiry and cross-owner review fail closed", async () => {
+  const { registry, advance } = setup();
+  const issued = (await registry.create(principal, policy, 10))!;
+  const id = issued.client.clientId;
+  const grant = (await registry.authenticate(id, issued.secret, MCPX_RESOURCE))!;
+  expect(await registry.recordUsage(grant, "a_value_from_the_request", "failed")).toBe(false);
+  expect(await registry.recordUsage(grant, null, "allowed")).toBe(false);
+  expect(await registry.recordUsage(grant, "observe_build", "allowed")).toBe(true);
+  expect(await registry.recordUsage(grant, null, "denied")).toBe(true);
+  const audit = (await registry.audit(principal, id))!;
+  expect(audit[0]).toMatchObject({ kind: "usage", alias: null, outcome: "denied", revision: 1 });
+  expect(audit[1]).toMatchObject({ kind: "usage", alias: "observe_build", outcome: "allowed", revision: 1 });
+  expect(await registry.audit(principal, id, audit[1].seq)).toMatchObject([{ kind: "created" }]);
+  expect(JSON.stringify(audit)).not.toContain(issued.secret);
+  expect(JSON.stringify(audit)).not.toContain(principal.tokenId);
+  expect(await registry.audit({ ...principal, accountId: "another" }, id)).toBeNull();
+  advance(10);
+  expect(await registry.livePolicy(grant)).toBeNull();
+  expect(await registry.recordUsage(grant, "observe_build", "allowed")).toBe(false);
+  expect(await registry.revoke(principal, id, 1)).toMatchObject({ revision: 2 });
+});
+
+test("audit failure rolls back issuance instead of returning an untracked credential", async () => {
+  const { db, registry } = setup();
+  db.exec("DROP TABLE pm_mcpx_client_audit");
+  await expect(registry.create(principal, policy)).rejects.toThrow();
+  expect(await registry.list(principal)).toEqual([]);
+});
