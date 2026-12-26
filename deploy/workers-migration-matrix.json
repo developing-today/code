@@ -327,7 +327,7 @@
       "protected_environments": [],
       "health_url": "https://developing-today-backup.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c",
+      "last_deployed_commit": "48f18b1161a2254d2e363ec7699a345b190d6b41",
       "baseline_missing": false,
       "secrets_referenced": [
         "BACKUP_WEBHOOK_SECRET",
