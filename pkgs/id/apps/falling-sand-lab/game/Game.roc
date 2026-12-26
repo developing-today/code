@@ -1705,3 +1705,51 @@ expect {
 expect element_of(List.get(init(0).grid, 19 * width + 30) ?? 0) == wall
 
 expect element_of(List.get(init(0).grid, 19 * width + 34) ?? 0) == wall
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    count_of(cleared.grid, sand) == 0
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    count_of(won.grid, sand) == 8
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    count_of(won.grid, sand) == 4
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    collector_count(won.grid, sand) == 4
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    collector_count(won.grid, sand) == 0
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    List.count_if(List.sublist(won.grid, { start: 720, len: 40 }), |c| element_of(c) == sand) == 8
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    List.count_if(List.sublist(won.grid, { start: 760, len: 40 }), |c| element_of(c) == sand) == 8
+}
