@@ -278,7 +278,7 @@ test(
 test(
   oracleName(
     "ORA-DIAG-PRIVACY",
-    "prod-lines-check.sh passes on Epic #31813 Rust modules and sandbox.rs/app_manifest.rs do not grow",
+    "prod-lines-check.sh enforces <=2500 prod lines on Epic #31813 Rust modules with no grandfathering and vm_observability isolated from sandbox.rs/app_manifest.rs",
   ),
   () => {
     const guarded = [
@@ -306,14 +306,72 @@ test(
       rmSync(tmpRoot, { recursive: true, force: true });
     }
 
-    const sandboxLines = readFileSync(repoPath("pkgs/id/crates/id-worlds/src/sandbox.rs"), "utf8")
-      .split("\n")
-      .length - 1;
-    const manifestLines = readFileSync(repoPath("pkgs/id/crates/id-cli/src/app_manifest.rs"), "utf8")
-      .split("\n")
-      .length - 1;
-    assert.ok(sandboxLines <= 6638, `sandbox.rs grew past 6638 lines (${sandboxLines})`);
-    assert.ok(manifestLines <= 4233, `app_manifest.rs grew past 4233 lines (${manifestLines})`);
+    // Match prod-lines-check.sh's exact #1078 production-line rule: count lines
+    // before the first `#[cfg(test)]` or `#[cfg(all(test, ...))]` gate.
+    const countProdLines = (src) => {
+      const normalized = src.endsWith("\n") ? src.slice(0, -1) : src;
+      if (normalized.length === 0) return 0;
+      let count = 0;
+      for (const line of normalized.split("\n")) {
+        if (/^\s*#\[cfg\((?:test\)\]|all\(test[,\)])/.test(line)) break;
+        count += 1;
+      }
+      return count;
+    };
+
+    const sourcesByFile = {};
+    for (const rel of guarded) {
+      const src = readFileSync(repoPath("pkgs/id", rel), "utf8");
+      sourcesByFile[rel] = src;
+      const prodLines = countProdLines(src);
+      assert.ok(
+        prodLines > 0 && prodLines <= 2500,
+        `${rel} production lines must be within (0, 2500] per prod-lines-check.sh (got ${prodLines})`,
+      );
+    }
+
+    // Confirm neither sandbox.rs nor app_manifest.rs is grandfathered in prod-lines-check.sh.
+    const guardScript = readFileSync(repoPath("pkgs/id/scripts/prod-lines-check.sh"), "utf8");
+    const grandfatherBlockMatch = guardScript.match(
+      /grandfather_allowance\(\)\s*\{[\s\S]*?\n\}/,
+    );
+    assert.ok(
+      grandfatherBlockMatch,
+      "prod-lines-check.sh must declare grandfather_allowance()",
+    );
+    const grandfatherBlock = grandfatherBlockMatch[0];
+    assert.equal(
+      /sandbox\.rs/.test(grandfatherBlock),
+      false,
+      "sandbox.rs must not be grandfathered in prod-lines-check.sh",
+    );
+    assert.equal(
+      /app_manifest\.rs/.test(grandfatherBlock),
+      false,
+      "app_manifest.rs must not be grandfathered in prod-lines-check.sh",
+    );
+
+    // Enforce Epic #31813 architectural isolation: VM telemetry stays in sibling
+    // vm_observability.rs and is never inlined into sandbox.rs or app_manifest.rs.
+    const sandboxSrc = sourcesByFile["crates/id-worlds/src/sandbox.rs"];
+    const manifestSrc = sourcesByFile["crates/id-cli/src/app_manifest.rs"];
+    assert.equal(
+      /\b(?:pub\s+)?(?:struct|enum)\s+(?:VmFrameMetrics|MetricSlug|RemotePhaseBreakdown)\b/.test(
+        sandboxSrc,
+      ),
+      false,
+      "sandbox.rs must not inline VmFrameMetrics, MetricSlug, or RemotePhaseBreakdown (keep in sibling vm_observability.rs)",
+    );
+    assert.equal(
+      /\b(?:VmFrameMetrics|MetricSlug|RemotePhaseBreakdown)\b/.test(sandboxSrc),
+      false,
+      "sandbox.rs must not inline Epic #31813 VM telemetry types (keep in sibling vm_observability.rs)",
+    );
+    assert.equal(
+      /\b(?:VmFrameMetrics|vm_observability)\b/.test(manifestSrc),
+      false,
+      "app_manifest.rs must not inline VmFrameMetrics or vm_observability",
+    );
   },
 );
 

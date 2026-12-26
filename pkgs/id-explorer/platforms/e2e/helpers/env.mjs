@@ -135,7 +135,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-LIC-POLICY":
     "Authoritative commercial-safe license policy (#31678 C3 & #31691 C2): zero NC, zero GPL/LGPL/AGPL, MPL-2.0 source offer, unified THIRD_PARTY_NOTICES.md",
   "ORA-DEC-PLATFORMS":
-    "Platform TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 20 systems, minimal-profile, Game.roc purity",
+    "Cartridge-machine TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 20 systems, minimal-profile, Game.roc purity",
   "ORA-CONF-21467":
     "Platform conformance & registry parity gates: #21467 shortfall, sync_cabinet_registry.py, app_roster.py, check_capability_catalogue.py",
   "ORA-PERF-31724":
@@ -155,13 +155,15 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-ADAPT-FANTASY":
     "Fantasy Consoles & Interpreters (#31691, #31695-#31700, #31703, #31705-#31708): genuine execution, original fixtures, sandbox/fuel/license boundaries",
   "ORA-RETRO-HOMEBREW":
-    "Retro Hardware Homebrew (#31719 NES, #31717 GB/GBC, #31718 GBA): Plaza ABI v1, original homebrew fixtures, firmware-free GBA + MPL-2.0 source offer",
+    "Retro Hardware Homebrew (#31719 NES, #31717 GB/GBC, #31718 GBA): Contract #3 cartridge-machine runtimes, original homebrew fixtures, firmware-free GBA + MPL-2.0 source offer",
   "ORA-CAB-SHELL":
     "Cabinet Shell & Registry integration (#31691, M7): frozen append-only cabinet-registry.mjs, chip8 @ index 51, cabinetURL, /try/system/ & diagnostics/credits UI",
   "ORA-UI-BROWSER":
     "Playwright headless Chromium UI oracle: desktop & mobile viewports, >=44px targets, zero overflow, zero page errors, ARIA landmarks",
   "ORA-E2E-PIPELINE":
     "Cross-feature pairwise & end-to-end user scenario oracle (Tiers 3 & 4)",
+  "ORA-TAX-32083":
+    "Machine vs ID/Roc app platform taxonomy (#32083): cartridge-machine / id-roc-platform / fixture-subset separation, #21467 conformance promotion gate, honest catalog/UI/doc labels, and preserved routes/IDs/saves",
 });
 
 /**

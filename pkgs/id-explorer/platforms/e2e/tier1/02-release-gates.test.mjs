@@ -12,7 +12,7 @@ import { ALL_20_SYSTEMS, resolveFirstRepoFile, SYSTEM_SPECS } from "../helpers/s
 test(
   oracleName(
     "ORA-DEC-PLATFORMS",
-    "check_declarations.py exits 0 with CHECK_OK across repo platform declarations",
+    "check_declarations.py exits 0 with CHECK_OK across repo cartridge-machine TOML declarations",
   ),
   () => {
     const res = runCli("python3", [
@@ -53,7 +53,7 @@ test(
 test(
   oracleName(
     "ORA-DEC-PLATFORMS",
-    "all 20 Epic #31813 systems have corresponding platform TOML declarations",
+    "all 20 Epic #31813 systems have corresponding cartridge-machine TOML declarations",
   ),
   () => {
     const root = getRepoRoot();
@@ -67,7 +67,7 @@ test(
     assert.deepEqual(
       missing,
       [],
-      `Missing platform TOML declarations for ${missing.length}/20 systems: ${missing.join(", ")}`,
+      `Missing cartridge-machine TOML declarations for ${missing.length}/20 systems: ${missing.join(", ")}`,
     );
   },
 );

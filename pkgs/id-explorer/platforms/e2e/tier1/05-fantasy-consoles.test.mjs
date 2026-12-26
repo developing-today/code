@@ -41,7 +41,7 @@ for (const systemId of FANTASY_13_SYSTEMS) {
       const toml = resolveFirstRepoFile(root, spec.tomlPaths);
       assert.ok(
         toml,
-        `Missing platform TOML for '${systemId}' (${spec.issue}); checked: ${spec.tomlPaths.join(", ")}`,
+        `Missing cartridge-machine TOML for '${systemId}' (${spec.issue}); checked: ${spec.tomlPaths.join(", ")}`,
       );
       const { notice } = loadAndCheckSystemNotice(root, systemId);
       assert.ok(

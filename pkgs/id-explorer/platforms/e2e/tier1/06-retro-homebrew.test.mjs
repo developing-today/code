@@ -67,7 +67,7 @@ for (const systemId of RETRO_3_FAMILIES) {
       const toml = resolveFirstRepoFile(root, spec.tomlPaths);
       assert.ok(
         toml,
-        `Missing platform TOML for retro system '${systemId}' (${spec.issue}); checked: ${spec.tomlPaths.join(", ")}`,
+        `Missing cartridge-machine TOML for retro system '${systemId}' (${spec.issue}); checked: ${spec.tomlPaths.join(", ")}`,
       );
       const { notice } = loadAndCheckSystemNotice(root, systemId);
       assert.ok(
@@ -154,7 +154,7 @@ for (const systemId of RETRO_3_FAMILIES) {
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "all 3 retro hardware families export Contract #3 createAdapter and satisfy Plaza ABI v1 firmware-free & compact framebuffer rules",
+    "all 3 retro hardware families export Contract #3 createAdapter and satisfy firmware-free & compact framebuffer rules",
   ),
   async () => {
     const root = getRepoRoot();
@@ -175,7 +175,7 @@ test(
     assert.deepEqual(
       errors,
       [],
-      `Retro hardware Plaza ABI v1 / Contract #3 gaps:\n${errors.join("\n")}`,
+      `Retro hardware Contract #3 gaps:\n${errors.join("\n")}`,
     );
   },
 );
