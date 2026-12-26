@@ -266,6 +266,43 @@ test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate cr
   }
 });
 
+test("F23 oracle: 403 'Resource not accessible by integration' NEVER rotates on MCP reads or writes, while Retry-After 403 rotates", async () => {
+  const rd = makeFakeFetch(() => jsonRes(403, { message: "Resource not accessible by integration" }));
+  const reader = new AppRotationGitHubWriter(config, rd.fetchFn, () => NOW_MS);
+  await assert.rejects(
+    () => reader.getPullRequest("o/r", 5),
+    (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 403);
+      return true;
+    },
+  );
+  assert.equal(rd.calls.length, 1, "MCP read must NOT rotate on 403 Resource not accessible by integration");
+  assert.equal(rd.calls[0]?.installation, 111);
+
+  const wr = makeFakeFetch(() => jsonRes(403, { message: "Resource not accessible by integration" }));
+  const writer = new AppRotationGitHubWriter(config, wr.fetchFn, () => NOW_MS);
+  await assert.rejects(
+    () => writer.postPullRequestComment("o/r", 5, "hi"),
+    (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 403);
+      return true;
+    },
+  );
+  assert.equal(wr.calls.length, 1, "MCP write must NOT rotate on 403 Resource not accessible by integration");
+  assert.equal(wr.calls[0]?.installation, 111);
+
+  // 403 with Retry-After header IS a rate-limit refusal and rotates cleanly
+  const rl = makeFakeFetch((inst) =>
+    inst === 111
+      ? jsonRes(403, { message: "Please wait before retrying" }, { "retry-after": "30" })
+      : jsonRes(200, [{ name: "main", commit: { sha: "a".repeat(40) }, protected: true }]),
+  );
+  const rlReader = new AppRotationGitHubWriter(config, rl.fetchFn, () => NOW_MS);
+  const res = await rlReader.listBranches("o/r", { bypassCache: true });
+  assert.equal(res.items.length, 1);
+  assert.deepEqual(rl.calls.map((c) => c.installation), [111, 222]);
+});
+
 function sampleRawPr(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     number: 10,

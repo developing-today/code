@@ -1892,6 +1892,7 @@ export class AppRotationGitHubWriter
     if (status === 429) return true;
     if (status !== 403) return false;
     if (headers.get("x-ratelimit-remaining") === "0") return true;
+    if (headers.get("retry-after")?.trim()) return true;
     const lower = bodyText.toLowerCase();
     return lower.includes("rate limit") || lower.includes("secondary rate limit");
   }
@@ -2054,16 +2055,17 @@ export class AppRotationGitHubWriter
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
-      if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
-        if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
-          sawRateLimit = true;
-          const retryMs = this.recordCooldown(installationId, res.headers);
-          if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
-            shortestRetryMs = retryMs;
-          }
-          if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
-            await this.sleepFn(retryMs);
-          }
+      // IC-3 / F23: MCP reads rotate ONLY on rate-limit refusals (429, or 403
+      // with rate-limit markers). Hard 401/403 (including "Resource not
+      // accessible by integration") and 422 fail closed without rotating.
+      if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
+        sawRateLimit = true;
+        const retryMs = this.recordCooldown(installationId, res.headers);
+        if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
+          shortestRetryMs = retryMs;
+        }
+        if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
+          await this.sleepFn(retryMs);
         }
         continue;
       }
@@ -2132,16 +2134,17 @@ export class AppRotationGitHubWriter
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
-      if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
-        if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
-          sawRateLimit = true;
-          const retryMs = this.recordCooldown(installationId, res.headers);
-          if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
-            shortestRetryMs = retryMs;
-          }
-          if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
-            await this.sleepFn(retryMs);
-          }
+      // IC-3 / F23: MCP writes rotate ONLY on rate-limit refusals (429, or 403
+      // with rate-limit markers). Hard 401/403 (including "Resource not
+      // accessible by integration") and 422 fail closed without rotating.
+      if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
+        sawRateLimit = true;
+        const retryMs = this.recordCooldown(installationId, res.headers);
+        if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
+          shortestRetryMs = retryMs;
+        }
+        if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
+          await this.sleepFn(retryMs);
         }
         continue;
       }

@@ -533,3 +533,43 @@ test(
     assert.ok(buildDeps({}).mcpAuditStore instanceof MemoryMcpAuditStore);
   }),
 );
+
+test("F23 oracle: buildDeps reuses AppRotationGitHubWriter per fetch+config fingerprint and isolates swaps", async () => {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8Bytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+  const pkcs8B64url = Buffer.from(pkcs8Bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+
+  const envA = {
+    GITHUB_APP_ID: "123456",
+    GITHUB_APP_PRIVATE_KEY_PKCS8: pkcs8B64url,
+    GITHUB_APP_INSTALLATION_IDS: "111,222",
+  };
+  const envB = { ...envA, GITHUB_APP_INSTALLATION_IDS: "222,111" };
+
+  const origFetch = globalThis.fetch;
+  try {
+    const fetch1: typeof globalThis.fetch = async () => new Response("{}", { status: 200 });
+    const fetch2: typeof globalThis.fetch = async () => new Response("{}", { status: 200 });
+
+    globalThis.fetch = fetch1;
+    const d1 = buildDeps(envA);
+    const d2 = buildDeps(envA);
+    const dDiffOrder = buildDeps(envB);
+    assert.strictEqual(d1.githubWriter, d2.githubWriter, "same fetch + config must reuse writer instance");
+    assert.notStrictEqual(d1.githubWriter, dDiffOrder.githubWriter, "changed installation order must not share cache");
+
+    globalThis.fetch = fetch2;
+    const dSwapped = buildDeps(envA);
+    assert.notStrictEqual(d1.githubWriter, dSwapped.githubWriter, "swapped globalThis.fetch must isolate writer cache");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

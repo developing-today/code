@@ -15,7 +15,9 @@
 import type { AuthDeps } from "./auth.ts";
 import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
-import { configFromEnv, type HostedConfig, type HostedEnv } from "./config.ts";
+import { Blake3Hasher } from "../../../hosted-primitives/src/blake3.ts";
+import { bytesToHex } from "../../../hosted-primitives/src/encoding.ts";
+import { configFromEnv, type GitHubAppConfig, type HostedConfig, type HostedEnv } from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
@@ -214,7 +216,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // configured, GitHub writes go through the App installation-token
   // rotation; without it, the fixture writer stands in (local/dev
   // semantics; production requires real App configuration).
-  const githubWriter = config.github ? new AppRotationGitHubWriter(config.github) : new FixtureGitHubWriter();
+  const githubWriter = config.github ? githubWriterFor(config.github) : new FixtureGitHubWriter();
   // The query door's read path (#12587), the queue door's
   // fallback-claim surface (#12589), the ingestion door's
   // write-back (#12590) and the sync door's project surface
@@ -346,6 +348,42 @@ export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">)
     primaries.set(name, primary);
   }
   return primaries;
+}
+
+const GITHUB_WRITER_CACHE_MAX = 16;
+const githubWritersByFetch = new WeakMap<typeof globalThis.fetch, Map<string, AppRotationGitHubWriter>>();
+
+function githubWriterFingerprint(config: GitHubAppConfig): string {
+  const hasher = new Blake3Hasher();
+  hasher.update(new TextEncoder().encode(JSON.stringify([config.appId, config.installationIds])));
+  hasher.update(new Uint8Array([0]));
+  hasher.update(config.privateKeyPkcs8);
+  return bytesToHex(hasher.finalize());
+}
+
+/** The isolate-scoped GitHub App rotation writer (#32235): reuses cached
+ *  installation access tokens, cooldowns, WebCrypto key imports, and ETag
+ *  caches across requests for the same App configuration and fetch identity.
+ *  The outer WeakMap isolates tests that swap globalThis.fetch without leaking
+ *  state across cases; the inner key is a BLAKE3 fingerprint so raw private
+ *  key bytes are never stored as map keys or logged. */
+export function githubWriterFor(config: GitHubAppConfig): AppRotationGitHubWriter {
+  const fetchImpl = globalThis.fetch;
+  let byConfig = githubWritersByFetch.get(fetchImpl);
+  if (!byConfig) {
+    byConfig = new Map();
+    githubWritersByFetch.set(fetchImpl, byConfig);
+  }
+  const key = githubWriterFingerprint(config);
+  const existing = byConfig.get(key);
+  if (existing) return existing;
+  if (byConfig.size >= GITHUB_WRITER_CACHE_MAX) {
+    const oldest = byConfig.keys().next().value;
+    if (oldest !== undefined) byConfig.delete(oldest);
+  }
+  const writer = new AppRotationGitHubWriter(config);
+  byConfig.set(key, writer);
+  return writer;
 }
 
 /** The cron trigger's controller and execution-context shapes,
