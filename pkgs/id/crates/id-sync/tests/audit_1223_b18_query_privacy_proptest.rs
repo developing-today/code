@@ -194,7 +194,7 @@ proptest! {
         prop_assert_eq!(gate.send(first_peer, first_disc, now), Ok(()));
         prop_assert_eq!(gate.sent().len(), 1);
         prop_assert_eq!(gate.sent()[0].peer, first_peer);
-        prop_assert_eq!(gate.sent()[0].fields, first_disc.fields());
+        prop_assert_eq!(&gate.sent()[0].fields, &first_disc.fields());
 
         // Tampering with the disclosure is rejected with Mismatch without recording a send.
         let mut tampered = first_disc.clone();
