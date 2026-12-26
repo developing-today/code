@@ -64,3 +64,15 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app riichi-mahjong
 ## Solo play (2026-12-24)
 
 `cpu` plays East (own hand + public info only), `hint` advises East privately; both are capped at 6 per round/board and cost score (hint -25, cpu -50), so cpu cannot auto-solve Shanghai. A match is 4 rounds: goal is to lead on points after round 4 (grade S/A/B/C/D); AI declares riichi when tenpai, rons East's discard when in riichi (any AI from round 3), and the danger line names riichi seats and genbutsu-safe tiles. `next`/`rematch` only works after round over (no mid-round redeal farming); after round 4 it starts a new match with points reset and the win record kept. `reset`/`seed` likewise keep the record and tape. Every view declares a verbatim `Buttons:` row whose labels are exactly typed commands (e.g. `Buttons: discard 14 | riichi | hint | cpu | hand | help`), driving the default-controls deck, text box, and Quake terminal alike.
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/riichi-mahjong-web.wasm"`).
+  - `stdio/main.roc` — binds `Game.stdio_program` to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`game/Game.roc:2348-2349`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
