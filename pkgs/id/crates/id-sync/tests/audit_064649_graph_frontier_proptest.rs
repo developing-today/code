@@ -136,7 +136,8 @@ proptest! {
         prop_assert!(frontier.is_authorized(&pkey_hex(&bob), &group_str));
         prop_assert!(!frontier.is_authorized(&pkey_hex(&stranger), &group_str));
         // Whitespace around group hash is trimmed safely.
-        prop_assert!(cloned.is_authorized(&pkey_hex(&alice), &format!("  {}\n", group_str)));
+        let group_line = format!("  {}\n", group_str);
+        prop_assert!(cloned.is_authorized(&pkey_hex(&alice), &group_line));
 
         // Remove Bob and confirm cloned frontier immediately reflects revocation.
         let remove = GroupAction::Remove {
