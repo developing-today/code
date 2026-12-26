@@ -39,7 +39,7 @@ proptest! {
         prop_assert!(matches!(
             check_note_link_op(&bad_kind, &valid_op),
             Err(NoteLinkError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch");
 
         let empty_op = NoteLinkOp::Assert {
             source: Hash::digest(b"s"),
@@ -216,6 +216,6 @@ proptest! {
         prop_assert!(matches!(
             project_links(&notes, &[bad_target]),
             Err(LinkProjectionError::UnknownTarget { .. })
-        ));
+        ), "expected UnknownTarget");
     }
 }
