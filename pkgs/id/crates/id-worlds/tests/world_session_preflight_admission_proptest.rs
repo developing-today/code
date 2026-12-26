@@ -44,7 +44,7 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("second preflight failed: {err}")))?;
 
             prop_assert_eq!(first.world_id.as_str(), world_id.as_str());
-            prop_assert_eq!(first.manifest_digest, second.manifest_digest);
+            prop_assert_eq!(first.manifest_digest.clone(), second.manifest_digest.clone());
             let json_a = serde_json::to_string(&first)
                 .map_err(|err| TestCaseError::fail(format!("serialize first failed: {err}")))?;
             let json_b = serde_json::to_string(&second)
