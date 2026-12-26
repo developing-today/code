@@ -51,7 +51,7 @@ proptest! {
         let encoded = serde_json::to_string(&scope);
         prop_assert!(encoded.is_ok());
         if let Ok(json) = encoded {
-            prop_assert_eq!(&json, &format!(""{}"", scope.as_str()));
+            prop_assert_eq!(&json, &format!("\"{}\"", scope.as_str()));
             let decoded: Result<TagScope, _> = serde_json::from_str(&json);
             prop_assert!(matches!(decoded, Ok(parsed) if parsed == scope));
         }
