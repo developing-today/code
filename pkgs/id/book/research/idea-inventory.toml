@@ -1127,14 +1127,14 @@ issues = [22130]
 [[idea]]
 id = "IDEA-0078"
 title = "Program update apply act and signed bundle metadata"
-statement = "Later slices of #8546 own running the migration probe, the apply-time quota re-check, writing the install event, and per-install update history; bundles also carry no signed changelog and state no required capabilities yet."
+statement = "The #8546 apply path carries the running state through its migration probe (#19022), journals installs for per-install history (#19301), and rechecks the account storage quota at apply time (#20993), releasing the charge when install or migration fails. Signed author changelogs surface in the approval summary (#20993). Capability comparison currently covers declared HTTP-fetch sources, not a general required-capability manifest; do not infer broader bundle coverage."
 area = "capabilities"
 kind = "todo"
 size = "L"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/crates/id-worlds/src/program_update.rs:28"]
-depends_on = "#8546 apply-act slice, program bundle format"
+depends_on = "#8546 program update apply and signed bundle format"
 unblocks = "complete in-place program updates for worlds"
 issues = [22131]
 
@@ -1309,13 +1309,13 @@ issues = [22144]
 [[idea]]
 id = "IDEA-0091"
 title = "Comms abuse controls: blocks, rate limits, per-counterparty budgets"
-statement = "Comms abuse is controlled by typed blocks, rate limiters and count-based (never byte-based) per-counterparty caps behind a refusal contract."
+statement = "Comms abuse controls use typed refusals, message-count limits, and a separate rolling-window byte-budget layer. The shipped budget policy (#4338) supports app-wide, endpoint and directly observed IP limits, with explicit counterparty overrides for the endpoint defaults. Message quotas count messages; they do not replace byte budgets or establish that every transport enforces the same policy."
 area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
 status = "landed"
-sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md"]
+sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md", "pkgs/id/crates/id-core/src/abuse.rs"]
 depends_on = "Messaging protocol; Comms abuse investigation"
 unblocks = "Abuse primitives v1; public messaging; Messaging v1; boards moderation"
 issues = [22146]

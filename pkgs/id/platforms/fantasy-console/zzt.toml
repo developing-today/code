@@ -1,14 +1,17 @@
-# ZZT-OOP platform declaration (Epic #31813, issue #31706).
+# ZZT-OOP cartridge machine declaration (Epic #31813, issue #31706;
+# classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room classic ZZT binary world parser and ZZT-OOP interpreter with dual
 # rendering: 640x400 RGBA character-tile framebuffer (80x25 cells of 8x16) and
 # 80x25 terminal/line-mode text screen. Uses asiekierka/reconstruction-of-zzt
 # (MIT) strictly as behavioral reference; excludes TOOLS/LZEXE.EXE,
-# TOOLS/LZEXE.DOC, BUILD.BAT, and RES/DEMO.ZZT.
+# TOOLS/LZEXE.DOC, BUILD.BAT, and RES/DEMO.ZZT. Not an ID/Roc app execution
+# platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "zzt"
 display_name = "ZZT-OOP world engine (clean-room classic)"
 version = 1
@@ -16,6 +19,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "ZZT"
+tier = "clean-room-subset"
+guest_format = "Classic ZZT world file (.zzt)"
+scope = "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform."
 
 [components.vm]
 kind = "oop-world-vm"

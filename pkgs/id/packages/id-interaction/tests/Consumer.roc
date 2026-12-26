@@ -13,6 +13,7 @@ import interaction.SplitPane
 import interaction.DragThreshold
 import interaction.LongPress
 import interaction.DoubleTap
+import interaction.SwipeGesture
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -325,6 +326,13 @@ expect {
             first = DoubleTap.tap(start, 100, 200, 1_000)
             DoubleTap.is_triggered(DoubleTap.tap(first, 106, 206, 1_300))
         }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match SwipeGesture.init(40, 15) {
+        Ok(cfg) => SwipeGesture.classify(cfg, 100, 100, 140, 100) == Right
         Err(_) => Bool.False
     }
 }
