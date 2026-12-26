@@ -701,65 +701,80 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
     chip8 = decls.get("chip8")
     check(chip8 is not None, "chip8.toml must be present")
     if chip8 is not None:
-        game_src = (id_root / "apps" / "chip8" / "game" / "Game.roc").read_text(
-            encoding="utf-8"
-        )
+        game_roc_path = id_root / "apps" / "chip8" / "game" / "Game.roc"
+        try:
+            game_src = game_roc_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            check(False, f"chip8: failed to read apps/chip8/game/Game.roc ({exc})")
+            game_src = None
 
-        def roc_const(name):
-            m = re.search(rf"^{name} = (\d+)(?:\s|#|$)", game_src, re.MULTILINE)
-            return int(m.group(1)) if m else None
+        if game_src is not None:
 
-        c_comps = chip8.get("components")
-        if not isinstance(c_comps, dict):
-            check(False, "chip8: [components] table is required")
-        else:
-            mem = c_comps.get("memory")
-            check(
-                isinstance(mem, dict)
-                and is_int(mem.get("bytes"))
-                and mem["bytes"] == roc_const("mem_size") == 4096,
-                "chip8: RAM must match Game.roc mem_size (4096)",
-            )
-            check(
-                isinstance(mem, dict)
-                and is_int(mem.get("rom_base"))
-                and mem["rom_base"] == roc_const("rom_base") == 512,
-                "chip8: rom_base must match Game.roc (0x200)",
-            )
-            check(
-                isinstance(mem, dict)
-                and is_int(mem.get("font_base"))
-                and mem["font_base"] == roc_const("font_base") == 80,
-                "chip8: font_base must match Game.roc (0x050)",
-            )
-            disp = c_comps.get("display")
-            disp_ok = (
-                isinstance(disp, dict)
-                and is_int(disp.get("width"))
-                and is_int(disp.get("height"))
-            )
-            check(
-                disp_ok
-                and (disp["width"], disp["height"])
-                == (roc_const("fb_w"), roc_const("fb_h"))
-                == (64, 32),
-                "chip8: framebuffer must match Game.roc fb_w/fb_h (64x32)",
-            )
-            check(
-                disp_ok and roc_const("fb_len") == disp["width"] * disp["height"],
-                "chip8: Game.roc fb_len must be width*height",
-            )
+            def roc_const(name):
+                m = re.search(rf"^{name} = (\d+)(?:\s|#|$)", game_src, re.MULTILINE)
+                return int(m.group(1)) if m else None
+
+            c_comps = chip8.get("components")
+            if not isinstance(c_comps, dict):
+                check(False, "chip8: [components] table is required")
+            else:
+                mem = c_comps.get("memory")
+                check(
+                    isinstance(mem, dict)
+                    and is_int(mem.get("bytes"))
+                    and mem["bytes"] == roc_const("mem_size") == 4096,
+                    "chip8: RAM must match Game.roc mem_size (4096)",
+                )
+                check(
+                    isinstance(mem, dict)
+                    and is_int(mem.get("rom_base"))
+                    and mem["rom_base"] == roc_const("rom_base") == 512,
+                    "chip8: rom_base must match Game.roc (0x200)",
+                )
+                check(
+                    isinstance(mem, dict)
+                    and is_int(mem.get("font_base"))
+                    and mem["font_base"] == roc_const("font_base") == 80,
+                    "chip8: font_base must match Game.roc (0x050)",
+                )
+                disp = c_comps.get("display")
+                disp_ok = (
+                    isinstance(disp, dict)
+                    and is_int(disp.get("width"))
+                    and is_int(disp.get("height"))
+                )
+                check(
+                    disp_ok
+                    and (disp["width"], disp["height"])
+                    == (roc_const("fb_w"), roc_const("fb_h"))
+                    == (64, 32),
+                    "chip8: framebuffer must match Game.roc fb_w/fb_h (64x32)",
+                )
+                check(
+                    disp_ok and roc_const("fb_len") == disp["width"] * disp["height"],
+                    "chip8: Game.roc fb_len must be width*height",
+                )
+
+            check_chip8_imports(game_src)
 
         # The chip8 audit: the app's scanned footprint — its manifest
         # purity/permissions and the pure core's imports — must match
         # the declaration's required capability set.
-        with open(id_root / "apps" / "chip8" / "app.toml", "rb") as fh:
-            app = tomllib.load(fh)
-        check(
-            app["platforms"]["purity"] == "pure" and app["platforms"]["permissions"] == [],
-            "chip8 app: app.toml must stay purity='pure' with no permissions",
-        )
-        check_chip8_imports(game_src)
+        app_toml_path = id_root / "apps" / "chip8" / "app.toml"
+        try:
+            with open(app_toml_path, "rb") as fh:
+                app = tomllib.load(fh)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            check(False, f"chip8 app: failed to load apps/chip8/app.toml ({exc})")
+            app = None
+        if app is not None:
+            platforms_tbl = app.get("platforms")
+            check(
+                isinstance(platforms_tbl, dict)
+                and platforms_tbl.get("purity") == "pure"
+                and platforms_tbl.get("permissions") == [],
+                "chip8 app: app.toml must stay purity='pure' with no permissions",
+            )
         used = {
             "display.framebuffer",
             "input.keypad",

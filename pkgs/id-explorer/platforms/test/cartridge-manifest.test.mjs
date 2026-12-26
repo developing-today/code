@@ -306,3 +306,76 @@ test("validateCartridgeManifest defeats required-field TOCTOU flips, revoked Pro
   assert.equal(targetRes.ok, false);
   assert.ok(targetRes.errors.some((e) => e.includes("id-roc-platform")));
 });
+
+test("createCartridgeCatalog enforces single-read TOCTOU on systemId and safely rejects revoked Proxy, Symbol, Object.create(null), and hostile registry/entries (oracle: Contract #2 catalog TOCTOU & safe formatting)", () => {
+  const base = fixtures[0];
+
+  // 1. Single-read TOCTOU on raw.systemId inside createCartridgeCatalog.
+  let sysReads = 0;
+  const toctouEntry = {
+    ...base,
+    get systemId() {
+      sysReads += 1;
+      return sysReads === 1 ? "wasm4" : "evil-system";
+    },
+  };
+  const catalog = createCartridgeCatalog([toctouEntry], defaultRegistry);
+  assert.equal(sysReads, 1, "createCartridgeCatalog must read raw.systemId strictly once");
+  assert.equal(catalog.list().length, 1);
+  assert.equal(catalog.list()[0].systemId, "wasm4");
+
+  // 2. Revoked Proxy entry must throw domain Error (not raw Proxy revoked TypeError) with or without registry.
+  const { proxy: revokedEntry, revoke: revokeEntry } = Proxy.revocable(base, {});
+  revokeEntry();
+  for (const reg of [null, defaultRegistry]) {
+    let err = null;
+    try {
+      createCartridgeCatalog([revokedEntry], reg);
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err instanceof Error);
+    assert.notEqual(err.name, "TypeError", `revoked entry must not leak raw TypeError: ${err.message}`);
+    assert.match(err.message, /Invalid cartridge manifest/);
+  }
+
+  // 3. Symbol and Object.create(null) systemId / cartridgeId must not crash with raw TypeError coercion.
+  for (const hostile of [
+    { ...base, systemId: Symbol("sys") },
+    { ...base, systemId: Object.create(null) },
+    { ...base, cartridgeId: Symbol("cart") },
+    { ...base, cartridgeId: Object.create(null) },
+    { ...base, systemId: { toString: null, valueOf: null } },
+  ]) {
+    for (const reg of [null, defaultRegistry]) {
+      let err = null;
+      try {
+        createCartridgeCatalog([hostile], reg);
+      } catch (e) {
+        err = e;
+      }
+      assert.ok(err instanceof Error);
+      assert.notEqual(err.name, "TypeError", `hostile entry must not leak raw TypeError: ${err.message}`);
+    }
+  }
+
+  // 4. Hostile entries container and hostile registry fail cleanly.
+  const { proxy: revokedEntries, revoke: revokeEntries } = Proxy.revocable([], {});
+  revokeEntries();
+  assert.throws(() => createCartridgeCatalog(revokedEntries, defaultRegistry), TypeError);
+  assert.throws(() => createCartridgeCatalog("not-array", defaultRegistry), TypeError);
+
+  const { proxy: revokedReg, revoke: revokeReg } = Proxy.revocable(defaultRegistry, {});
+  revokeReg();
+  assert.throws(() => createCartridgeCatalog([base], revokedReg), TypeError);
+  assert.throws(() => createCartridgeCatalog([base], {}), TypeError);
+  assert.throws(
+    () =>
+      createCartridgeCatalog([base], {
+        get() {
+          throw new Error("registry boom");
+        },
+      }),
+    /Failed looking up systemId in registry/,
+  );
+});

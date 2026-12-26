@@ -573,6 +573,52 @@ class = "ecs-frame-locked"
             self.assertTrue(any("bounds table is malformed" in g for g in gaps), msg=gaps)
             self.assertTrue(any("snapshot.max_bytes is malformed" in g for g in gaps), msg=gaps)
 
+    def test_missing_or_corrupt_chip8_app_files_fail_cleanly_without_tracebacks(self):
+        # Oracle (Q-1): missing apps/chip8, invalid UTF-8 Game.roc, malformed app.toml,
+        # and non-table [platforms] in app.toml emit clean FAIL diagnostics with zero tracebacks.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            decl_dir = tmp_path / "platforms" / "fantasy-console"
+            decl_dir.mkdir(parents=True)
+            for name in ("wasm4.toml", "chip8.toml", "minimal-profile.toml"):
+                shutil.copy2(HERE / name, decl_dir / name)
+
+            # 1. Missing apps/chip8 directory completely -> clean FAIL (no FileNotFoundError).
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("failed to read apps/chip8/game/Game.roc" in e for e in errs),
+                msg=f"expected Game.roc FAIL, got {errs}",
+            )
+            self.assertTrue(
+                any("failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected app.toml FAIL, got {errs}",
+            )
+
+            # 2. Invalid UTF-8 Game.roc and broken TOML app.toml -> clean FAIL.
+            game_dir = tmp_path / "apps" / "chip8" / "game"
+            game_dir.mkdir(parents=True)
+            (game_dir / "Game.roc").write_bytes(b"\xff\xfe\x00\x80")
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text("[broken\n", encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("failed to read apps/chip8/game/Game.roc" in e for e in errs),
+                msg=f"expected invalid UTF-8 Game.roc FAIL, got {errs}",
+            )
+            self.assertTrue(
+                any("failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected malformed app.toml FAIL, got {errs}",
+            )
+
+            # 3. Non-table platforms = "bad" in app.toml -> clean FAIL (no KeyError/TypeError).
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text(
+                'platforms = "bad"\n', encoding="utf-8"
+            )
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("app.toml must stay purity='pure'" in e for e in errs),
+                msg=f"expected app.toml purity FAIL, got {errs}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,18 @@ import {
   sha256HexBytes,
 } from "../helpers/env.mjs";
 
+const activeTempDirs = new Set();
+process.on("exit", () => {
+  for (const dir of activeTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup
+    }
+  }
+  activeTempDirs.clear();
+});
+
 test(
   oracleName(
     "ORA-CHIP8-31013",
@@ -190,6 +202,7 @@ test(
   () => {
     const script = repoPath("pkgs/id/apps/chip8/scripts/import_chip8_archive.py");
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-chip8-validate-"));
+    activeTempDirs.add(tmpDir);
     try {
       const romBytes = Buffer.from([0x00, 0xe0, 0x12, 0x00]);
       const romFile = path.join(tmpDir, "probe.ch8");
@@ -229,6 +242,7 @@ test(
         writeFileSync(candPath, JSON.stringify(cand, null, 2), "utf8");
         const res = runCli("python3", [
           "-I",
+          "-B",
           script,
           "--validate-rom",
           "--candidate-json",
@@ -243,6 +257,7 @@ test(
         );
       }
     } finally {
+      activeTempDirs.delete(tmpDir);
       rmSync(tmpDir, { recursive: true, force: true });
     }
   },
@@ -262,7 +277,7 @@ test(
       ["--bogus"],
       ["--verify", "stray-positional"],
     ]) {
-      const res = runCli("python3", ["-I", script, ...args]);
+      const res = runCli("python3", ["-I", "-B", script, ...args]);
       assert.equal(
         res.status,
         2,
@@ -286,7 +301,7 @@ test(
       ["--steps", "10001"],
       ["--binary", "/nonexistent/path/chip8-stdio"],
     ]) {
-      const res = runCli("python3", ["-I", script, ...args]);
+      const res = runCli("python3", ["-I", "-B", script, ...args]);
       assert.equal(
         res.status,
         2,

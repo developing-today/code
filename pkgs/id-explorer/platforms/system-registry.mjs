@@ -597,6 +597,10 @@ export function validateSystemDescriptor(descriptor) {
         errors.push("compatibility.scope must be a non-empty string (<= 512 chars)");
       }
     }
+  } else if (claimsRocPlatform) {
+    errors.push(
+      "runtimeKind 'id-roc-platform' requires compatibility metadata with tier 'id-roc-catalog' (#32083)"
+    );
   }
 
   if (errors.length > 0) {

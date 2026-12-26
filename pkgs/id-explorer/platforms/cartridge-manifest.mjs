@@ -255,26 +255,20 @@ function snapshotSystemDescriptorRef(systemDescriptor) {
   }
 }
 
-/**
- * Validate a single cartridge manifest entry against Contract #2.
- * Snapshots all input properties in a single read (TOCTOU safe) before validating
- * and freezing. Optionally checks bounds, runtime kind, and profile alignment
- * against a system descriptor.
- * @param {unknown} entry
- * @param {object | null} [systemDescriptor]
- * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
- */
-export function validateCartridgeManifest(entry, systemDescriptor = null) {
-  const snapRes = snapshotManifestInput(entry);
-  if (!snapRes.ok) {
-    return { ok: false, errors: [snapRes.error] };
-  }
+function formatSafeLabel(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  return typeof value;
+}
+
+function validateSnapshottedManifest(m, systemDescriptor = null) {
   const sysRes = snapshotSystemDescriptorRef(systemDescriptor);
   if (!sysRes.ok) {
     return { ok: false, errors: [sysRes.error] };
   }
 
-  const m = snapRes.value;
   const sys = sysRes.value;
   const errors = [];
 
@@ -450,24 +444,95 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
 }
 
 /**
+ * Validate a single cartridge manifest entry against Contract #2.
+ * Snapshots all input properties in a single read (TOCTOU safe) before validating
+ * and freezing. Optionally checks bounds, runtime kind, and profile alignment
+ * against a system descriptor.
+ * @param {unknown} entry
+ * @param {object | null} [systemDescriptor]
+ * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
+ */
+export function validateCartridgeManifest(entry, systemDescriptor = null) {
+  const snapRes = snapshotManifestInput(entry);
+  if (!snapRes.ok) {
+    return { ok: false, errors: [snapRes.error] };
+  }
+  return validateSnapshottedManifest(snapRes.value, systemDescriptor);
+}
+
+/**
  * Create an immutable, searchable cartridge catalog validated against a registry.
+ * Snapshots each entry strictly once before registry lookup and validation (TOCTOU safe)
+ * and formats error labels without invoking object/Symbol coercions.
  * @param {object[]} entries
- * @param {object} registry
+ * @param {object | null} [registry]
  */
 export function createCartridgeCatalog(entries = [], registry = null) {
-  if (!Array.isArray(entries)) {
+  let len;
+  try {
+    if (!Array.isArray(entries)) {
+      throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
+    }
+    len = entries.length;
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
   }
+
+  let registryGet = null;
+  if (registry !== null && registry !== undefined) {
+    let fn;
+    try {
+      if (typeof registry !== "object" || Array.isArray(registry) || ArrayBuffer.isView(registry)) {
+        throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+      }
+      fn = registry.get;
+    } catch (err) {
+      if (err instanceof TypeError) throw err;
+      throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+    }
+    if (typeof fn !== "function") {
+      throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+    }
+    registryGet = fn;
+  }
+
   const byId = new Map();
   const list = [];
-  for (const raw of entries) {
-    const sys = registry ? registry.get(raw?.systemId) : null;
-    if (registry && !sys) {
-      throw new Error(`Unknown systemId in cartridge manifest: ${raw?.systemId}`);
+  for (let i = 0; i < len; i += 1) {
+    let raw;
+    try {
+      raw = entries[i];
+    } catch {
+      throw new Error(
+        `Invalid cartridge manifest '<unreadable>': failed reading catalog entry at index ${i}`
+      );
     }
-    const res = validateCartridgeManifest(raw, sys);
+    const snapRes = snapshotManifestInput(raw);
+    if (!snapRes.ok) {
+      throw new Error(`Invalid cartridge manifest '<unreadable>': ${snapRes.error}`);
+    }
+    const snap = snapRes.value;
+    let sys = null;
+    if (registryGet) {
+      try {
+        sys = registryGet.call(registry, snap.systemId);
+      } catch {
+        throw new Error(
+          `Failed looking up systemId in registry: ${formatSafeLabel(snap.systemId)}`
+        );
+      }
+      if (!sys) {
+        throw new Error(
+          `Unknown systemId in cartridge manifest: ${formatSafeLabel(snap.systemId)}`
+        );
+      }
+    }
+    const res = validateSnapshottedManifest(snap, sys);
     if (!res.ok) {
-      throw new Error(`Invalid cartridge manifest '${raw?.cartridgeId}': ${res.errors.join("; ")}`);
+      throw new Error(
+        `Invalid cartridge manifest '${formatSafeLabel(snap.cartridgeId)}': ${res.errors.join("; ")}`
+      );
     }
     if (byId.has(res.value.cartridgeId)) {
       throw new Error(`Duplicate cartridgeId in catalog: ${res.value.cartridgeId}`);

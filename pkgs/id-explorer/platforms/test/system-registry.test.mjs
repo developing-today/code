@@ -720,3 +720,91 @@ test("built-in cartridge machine adapters reject forged id-roc-platform promotio
     );
   }
 });
+
+test("validateSystemDescriptor rejects id-roc-platform omitting compatibility while keeping legacy cartridge-machine backward compatibility (oracle: #32083 BUG-4 parity)", () => {
+  const promotedNoCompat = sampleDescriptor({
+    runtimeKind: "id-roc-platform",
+    rocAppPlatform: true,
+    rocPlatformConformance: sampleConformance(),
+  });
+  delete promotedNoCompat.compatibility;
+  const res = validateSystemDescriptor(promotedNoCompat);
+  assert.equal(res.ok, false, "id-roc-platform without compatibility must fail closed");
+  assert.ok(res.errors.some((e) => e.includes("compatibility") && e.includes("id-roc-catalog")));
+
+  // Legacy descriptor omitting runtimeKind, rocAppPlatform, and compatibility remains backward-compatible.
+  const legacyNoCompat = sampleDescriptor();
+  delete legacyNoCompat.runtimeKind;
+  delete legacyNoCompat.rocAppPlatform;
+  delete legacyNoCompat.compatibility;
+  const legacyRes = validateSystemDescriptor(legacyNoCompat);
+  assert.equal(legacyRes.ok, true, JSON.stringify(legacyRes));
+  assert.equal(legacyRes.value.runtimeKind, "cartridge-machine");
+  assert.equal(legacyRes.value.rocAppPlatform, false);
+});
+
+test("validateDiagnostics and assertAdapterContract fail closed on revoked Proxy, throwing getters, prototype spoofing, non-plain objects, and null required fields (oracle: Contract #3 BUG-3 diagnostics hardening)", async () => {
+  const { validateDiagnostics, assertAdapterContract } = await import("../adapter-contract.mjs");
+  const { createAdapter } = await import("../adapters/wasm4.mjs");
+  const validDiag = createAdapter().getDiagnostics();
+  assert.equal(validateDiagnostics(validDiag).ok, true);
+
+  // 1. Revoked Proxy returns { ok: false } without throwing.
+  const { proxy: revokedDiag, revoke } = Proxy.revocable(validDiag, {});
+  revoke();
+  const revokedRes = validateDiagnostics(revokedDiag);
+  assert.equal(revokedRes.ok, false);
+  assert.ok(revokedRes.errors.length >= 1);
+
+  // 2. Throwing getter returns { ok: false } without throwing.
+  const throwingDiag = {
+    ...validDiag,
+    get frameCount() {
+      throw new Error("diag getter bomb");
+    },
+  };
+  assert.equal(validateDiagnostics(throwingDiag).ok, false);
+
+  // 3. Prototype-inherited required fields must be rejected (Object.hasOwn check).
+  const protoDiag = Object.create(validDiag);
+  assert.equal(validateDiagnostics(protoDiag).ok, false);
+
+  // 4. Null / undefined required fields must be rejected.
+  for (const reqKey of ["systemId", "profileId", "executionTier", "frameCount", "paused", "loaded", "stepMode"]) {
+    assert.equal(
+      validateDiagnostics({ ...validDiag, [reqKey]: null }).ok,
+      false,
+      `required key '${reqKey}: null' must fail`,
+    );
+    assert.equal(
+      validateDiagnostics({ ...validDiag, [reqKey]: undefined }).ok,
+      false,
+      `required key '${reqKey}: undefined' must fail`,
+    );
+  }
+
+  // 5. Non-plain objects and own Symbol / dangerous keys must fail closed.
+  assert.equal(validateDiagnostics(new Date()).ok, false);
+  assert.equal(validateDiagnostics(new Uint8Array(4)).ok, false);
+  assert.equal(validateDiagnostics({ ...validDiag, [Symbol("s")]: 1 }).ok, false);
+  const polluted = JSON.parse(JSON.stringify(validDiag).replace("{", '{"__proto__":{"x":1},'));
+  assert.equal(validateDiagnostics(polluted).ok, false);
+
+  // 6. assertAdapterContract snapshots diagnostics strictly once (TOCTOU immunity).
+  const baseAdapter = createAdapter();
+  let stepReads = 0;
+  const toctouAdapter = {
+    ...baseAdapter,
+    getDiagnostics() {
+      return {
+        ...validDiag,
+        get instructionStep() {
+          stepReads += 1;
+          return stepReads === 1 ? false : true;
+        },
+      };
+    },
+  };
+  assertAdapterContract(toctouAdapter);
+  assert.equal(stepReads, 1, "assertAdapterContract must read diagnostic properties strictly once");
+});
