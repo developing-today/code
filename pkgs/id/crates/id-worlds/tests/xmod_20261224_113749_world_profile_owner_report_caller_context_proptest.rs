@@ -42,7 +42,12 @@ proptest! {
         prop_assert!(MAX_CACHED_ASSETS >= 1);
         prop_assert!(MAX_RETAINED_DELTAS >= 1);
 
-        let cadence = InterpolationCadence::default();
+        let cadence = InterpolationCadence {
+            target_hz: 60,
+            tick_rate_hz: 60,
+            max_extrapolation_ms: 100,
+            jitter_buffer_frames: 2,
+        };
         prop_assert!(RichReplicaTracker::new(String::new(), cadence).is_err());
 
         let tracker = RichReplicaTracker::new(room_id.clone(), cadence)
@@ -93,7 +98,7 @@ proptest! {
         }
 
         let cells = aggregate_preflight_shortfalls(&samples, min_participants, samples.len())
-            .map_err(|err| TestCaseError::fail(format!("aggregation failed: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("aggregation failed: {err:?}")))?;
         if distinct_count >= min_participants {
             prop_assert_eq!(cells.len(), 1);
             prop_assert_eq!(cells[0].kind, kind);
