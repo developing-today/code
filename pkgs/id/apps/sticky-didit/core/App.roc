@@ -807,7 +807,9 @@ restore = |text| match RocJson.decode(text) {
             safe_notes = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rnotes", 0), safe_need_notes)
             safe_moves = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rmoves", 0), safe_budget + 1)
             safe_score = RocNum.min_u64(RocJson.get_number_u64_or(doc, "score", 0), 100 * safe_round * safe_round + 100)
-            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), RocNum.min_u64(safe_score, 15 * safe_need + 5 * safe_need_notes))
+            # Hint purchases can lower score below earned round points, so
+            # clamp this counter to the round's reachable earnings only.
+            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), 15 * safe_need + 5 * safe_need_notes)
             safe_qstate = if safe_didits >= safe_need and safe_notes >= safe_need_notes {
                 "won"
             } else if safe_moves > safe_budget {
