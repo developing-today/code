@@ -1654,3 +1654,37 @@ expect {
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "SCORE: p1=0 debt=0 net=0")
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "GRADE: -")
 }
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: bid_must_be_0_to_2"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: not_your_turn p1"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: not_your_turn p2"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: not_your_turn p3"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: not_bidding"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    Str.contains(m2.last_msg, "BID")
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m0.hand_no == 3
+}
