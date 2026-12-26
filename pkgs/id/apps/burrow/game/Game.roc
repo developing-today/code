@@ -2097,6 +2097,10 @@ stacked = {
     ],
 }
 stacked_step = step_boulders(stacked)
+expect stacked_step.boulders == [
+    { x: 1, y: 2, state: "resting", fell: 0 },
+    { x: 1, y: 1, state: "resting", fell: 0 },
+]
 expect restore(snapshot(stacked_step)) == stacked_step
 
 legacy_v2 = "{\"v\":2,\"seed\":42,\"level\":2,\"width\":16,\"height\":12,\"digger\":[1,0],\"facing\":\"E\",\"soil\":[],\"rocks\":[],\"exit\":[15,11],\"required_clears\":10,\"cleared_count\":0,\"boulders\":[],\"enemies\":[],\"gems\":[[3,3]],\"gems_collected\":0,\"lives\":2,\"score\":300,\"turn\":500,\"action_count\":9,\"action_log\":\"\",\"phase\":\"digging\",\"outcome\":\"moved\"}"
