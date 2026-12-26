@@ -1,3 +1,9 @@
+# ABI.md drift audit (2026-12-26T20:13:28Z, base d48a93739a57): pure Roc package
+# deduction tests (`deduction.Seal`); zero host FFI exports or Roc platform
+# bindings. No drift against `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, or
+# `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+
 import deduction.Seal
 
 SealConsumer := {}.{}
