@@ -93,7 +93,7 @@ fn make_announcement(
 }
 
 fn make_registry(byte: u8) -> SignedRegistryList {
-    let reg = Registry::new(SigningKey::from_bytes(&[byte; 32]), "curated").unwrap();
+    let mut reg = Registry::new(SigningKey::from_bytes(&[byte; 32]), "curated").unwrap();
     reg.publish(NOW - 10).unwrap()
 }
 
