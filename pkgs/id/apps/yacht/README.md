@@ -63,15 +63,18 @@ past its caps) restores a new game.
 
 ## Build and test
 
-Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
-`permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter
-route `/yacht`, `wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`,
-`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
-and `roc-ssh` from the shared `game/Game.roc` package (which carries the 84
-in-source `expect` tests):
+Per `app.toml` (`id = "yacht"`, `name = "Yacht"`, `version = "0.1.0"`,
+`primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`), this pure,
+permission-free app (`purity = "pure"`, `permissions = []`,
+`default_surface = "text"`, `line_mode = true`, web adapter route `/yacht`,
+`wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+from the shared `game/Game.roc` package (84 in-source `expect` tests in
+`game/Game.roc` plus 6 in `stdio/main.roc`, 90 total):
 
 ```sh
 roc test game/main.roc        # 84 in-source expect tests in game/Game.roc
+roc test stdio/main.roc       # 6 in-source expect tests in stdio/main.roc
 bash program/build.sh         # builds program/yacht.wasm (roc-world)
 bash web/build.sh             # builds web/yacht-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/yacht-stdio (roc-stdio)

@@ -1,0 +1,31 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "gba/homebrew-beacon",
+    "systemId": "gba",
+    "profileId": "gba-hle-homebrew",
+    "title": "Homebrew Beacon (GBA)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "1b6aa4ba5f63b87ff2fd122293ec3507fe00a658c6b8e49ab5e0b54650626c74",
+    "sizeBytes": 868,
+    "description": "Original clean-room ARM7TDMI (ARM + Thumb) GBA homebrew fixture exercising Mode 3 BGR555 framebuffer, HLE SWI (CpuSet/Div/VBlankIntrWait), real IRQ handler dispatch, BX ARM/Thumb round-trip, KEYINPUT active-low polling, and SRAM persistence. Zero Nintendo logo bytes and zero proprietary BIOS.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/gba.json",
+    "quirks": {
+      "firmwareFreeHle": true,
+      "videoMode": 3,
+      "zeroNintendoLogoBytes": true
+    },
+    "keyMap": {
+      "ArrowLeft": "Move beacon left",
+      "ArrowRight": "Move beacon right",
+      "ArrowUp": "Move beacon up",
+      "ArrowDown": "Move beacon down",
+      "z": "Button A (cycle color & persist SRAM)"
+    },
+    "deepLink": "/try/system/gba/cart/homebrew-beacon/?sha256=1b6aa4ba5f63"
+  }
+]

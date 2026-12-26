@@ -23,7 +23,11 @@ fn ed25519_ckt_uri_round_trips_deterministically_across_supported_hashes() {
         assert_eq!(parsed_hash, hash);
         assert_eq!(digest.len(), hash.digest_len());
         assert!(key_a.matches_ckt_uri(&uri_1).expect("matches own URI"));
-        assert!(!key_b.matches_ckt_uri(&uri_1).expect("distinct key returns false"));
+        assert!(
+            !key_b
+                .matches_ckt_uri(&uri_1)
+                .expect("distinct key returns false")
+        );
     }
 }
 
@@ -57,10 +61,7 @@ fn parse_ckt_uri_rejects_bad_prefix_unknown_hash_padding_and_wrong_length() {
     );
 
     // Digest length mismatch (SHA-512 digest labelled as sha-256)
-    let sha512_b64 = valid_sha512
-        .rsplit_once(':')
-        .expect("has colon")
-        .1;
+    let sha512_b64 = valid_sha512.rsplit_once(':').expect("has colon").1;
     let mismatched_len = format!("{CKT_URI_PREFIX}sha-256:{sha512_b64}");
     assert_eq!(
         parse_ckt_uri(&mismatched_len),

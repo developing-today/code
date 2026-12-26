@@ -7,6 +7,7 @@ import {Water,meeting} from "./world.mjs";
 import {validTicket} from "./mesh.mjs";
 import {paint,hulls,worldAt,chartTarget} from "./sea.mjs";
 import {delta,wrap,cell,sector,label,validMask} from "./protocol.mjs";
+import {createVirtualStick,getPadStyle,setPadStyle} from "../player/virtual-stick.mjs";
 
 const $=id=>document.getElementById(id);
 const text=(id,value)=>{ if($(id).textContent!==String(value)) $(id).textContent=String(value); };
@@ -17,6 +18,7 @@ const guest=import.meta.reachGuest;
 const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const saveKey="id.reach.v1";
 let game,r,water,color=0,camera,destination,held,heldPointer=null,again,courseAt=0,ticket="",visited=false;
+let stickVec=null,stickDir=null,sailingStick=null,inStickEvent=false,sailingPadStyle=getPadStyle();
 let ledgers=new Map(),others=[],lastChart=-1000,lastFrame=-1000;
 const localLights=new Map();
 const tell=message=>text("message",message);
@@ -109,7 +111,12 @@ function finishSprint() {
 }
 function sailSprint(time) {
   const p=race.lane.state, before=p.mask;
-  const cmd=held?directionCode[held]:destination?steerTo(destination.x,destination.y):0;
+  let cmd=0;
+  if(held) cmd=directionCode[held];
+  else if(stickVec && (stickVec.x || stickVec.y)) {
+    const t=sprintTarget(p,Math.round(p.x+stickVec.x*8),Math.round(p.y+stickVec.y*8));
+    cmd=steerTo(t.x,t.y);
+  } else if(destination) cmd=steerTo(destination.x,destination.y);
   race.advance(time,cmd);
   camera=racePosition(p);
   if(destination && p.u===(destination.x&63)*256 && p.v===(destination.y&63)*256) destination=null;
@@ -184,15 +191,21 @@ function order(line) {
   read();
   persist();
 }
-function halt() {
+function clearHeld() {
   destination=null;
   clearInterval(again);
   if(held) document.querySelector('[data-key="'+held+'"]').classList.remove("active");
   held=null;
   heldPointer=null;
 }
+function halt() {
+  clearHeld();
+  stickVec=null;
+  stickDir=null;
+  if(!inStickEvent) sailingStick?.reset();
+}
 function hold(key) {
-  halt();
+  clearHeld();
   held=key;
   document.querySelector('[data-key="'+key+'"]').classList.add("active");
   if(race) return;
@@ -360,6 +373,57 @@ function controls() {
     button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>{
       if(held===button.dataset.key && heldPointer!==null && e.pointerId===heldPointer) halt();
     };
+  }
+  const helmControls=document.querySelector("#sailingHelmControls");
+  const padToggle=document.querySelector("#sailingPadToggle");
+  const syncSailingPad=()=>{
+    if(helmControls?.dataset) helmControls.dataset.padStyle=sailingPadStyle;
+    if(padToggle) {
+      padToggle.textContent=sailingPadStyle==="stick" ? "Pad: Stick" : "Pad: D-pad";
+      padToggle.setAttribute?.("aria-pressed",String(sailingPadStyle==="stick"));
+    }
+  };
+  syncSailingPad();
+  if(padToggle && typeof padToggle==="object") {
+    padToggle.onclick=()=>{
+      halt();
+      sailingPadStyle=setPadStyle(sailingPadStyle==="stick" ? "dpad" : "stick");
+      syncSailingPad();
+    };
+  }
+  const stickHost=document.querySelector("#sailingStick");
+  if(stickHost && typeof stickHost.addEventListener==="function") {
+    sailingStick=createVirtualStick({
+      container:stickHost,
+      mode:"8way",
+      labels:{n:"N",w:"W",s:"S",e:"E"},
+      className:"reach-stick",
+      active:()=>!document.hidden && Boolean(game),
+      onChange:st=>{
+        inStickEvent=true;
+        try {
+          if(race) {
+            if(st.magnitude>0) {
+              destination=null;
+              stickVec={x:st.x,y:st.y};
+            } else {
+              stickVec=null;
+            }
+            return;
+          }
+          stickVec=null;
+          const nextDir=st.magnitude>0
+            ? (Math.abs(st.x)>Math.abs(st.y) ? (st.x>0 ? "d" : "a") : (st.y>0 ? "s" : "w"))
+            : null;
+          if(nextDir===stickDir) return;
+          stickDir=nextDir;
+          if(nextDir) hold(nextDir);
+          else clearHeld();
+        } finally {
+          inStickEvent=false;
+        }
+      },
+    });
   }
   sea.onclick=e=>steer(worldAt(sea,camera,e.clientX,e.clientY));
   chart.onclick=e=>steer(chartTarget(chart.getBoundingClientRect(),e.clientX,e.clientY,r.x,r.y));

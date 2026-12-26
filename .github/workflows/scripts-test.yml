@@ -3055,6 +3055,10 @@ jobs:
         run: |
           test -f pkgs/id/scripts/five-minute-path-args-test.sh
           bash pkgs/id/scripts/five-minute-path-args-test.sh
+      - name: Run id linux install oracle argument contract tests (#23089)
+        run: |
+          test -f pkgs/id/scripts/linux-install-oracle-args-test.sh
+          bash pkgs/id/scripts/linux-install-oracle-args-test.sh
       - name: Run dns save atomic encryption tests (#17727)
         run: |
           test -f infra/dns/test_save_atomic.sh

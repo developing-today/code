@@ -81,6 +81,7 @@ pub const QUOTA_PARK_EVENT: &str = "agent parked, quota exhausted";
 /// `window_secs` sliding window. Rate limits apply in addition to
 /// quota; `chat.post` is the spam-prone surface the design names.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RateLimit {
     /// Tool the limit applies to, e.g. `chat.post`.
     pub tool: String,
@@ -97,6 +98,7 @@ pub struct RateLimit {
 /// never a silent failure; the shape is the section 9.3
 /// local-budget event F12.10 will consume.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ParkEvent {
     /// Event kind: always `agent_parked`.
     pub kind: String,
@@ -127,6 +129,7 @@ pub struct ParkEvent {
 /// owner-side, out-of-band — a session holds the grant it was
 /// constructed with.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityCeiling {
     /// MCP tool names the agent may call.
     pub tools: BTreeSet<String>,
@@ -143,6 +146,7 @@ pub struct CapabilityCeiling {
 /// same shape serves as the per-session budget, the running spend,
 /// and the per-action charge recorded in each audit event.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Quota {
     /// Frames sent to the world host.
     pub frames: u64,
@@ -242,6 +246,7 @@ pub struct RoleGrant {
 /// Stamped on exactly the one audit event that request
 /// executed; it is never a delegation and never edits the role.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct OwnerApproval {
     /// The review request this approval answered.
     pub request_id: u64,
@@ -322,6 +327,7 @@ impl CeilingLeg {
 /// The outcome of one agent action, as recorded in the audit log
 /// (design section 7: one event per action, refusals included).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub enum AuditOutcome {
     /// The action was admitted and executed (or answered locally).
     Executed,
@@ -386,6 +392,7 @@ impl AuditOutcome {
 
 /// One signed, hash-chained audit event (design section 7).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditEvent {
     /// Position in the chain, from 0.
     pub seq: u64,
@@ -2088,5 +2095,137 @@ mod tests {
                 "world".to_owned(),
             ])
         );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn capability_ceiling_and_quota_reject_unknown_fields() {
+        let mut ceiling = CapabilityCeiling::default();
+        ceiling.tools.insert("chat.post".to_owned());
+        ceiling.worlds.insert("world-1".to_owned());
+        let mut value = serde_json::to_value(&ceiling).unwrap();
+        let rt: CapabilityCeiling = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, ceiling);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("allow_all".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<CapabilityCeiling>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+
+        let quota = Quota {
+            frames: 10,
+            tool_calls: 5,
+            program_invocations: 2,
+        };
+        let mut qval = serde_json::to_value(quota).unwrap();
+        let qrt: Quota = serde_json::from_value(qval.clone()).unwrap();
+        assert_eq!(qrt, quota);
+
+        qval.as_object_mut()
+            .unwrap()
+            .insert("unlimited".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Quota>(qval).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn rate_limit_owner_approval_and_park_event_reject_unknown_fields() {
+        let rl = RateLimit {
+            tool: "chat.post".to_owned(),
+            max_calls: 3,
+            window_secs: 60,
+        };
+        let mut rl_val = serde_json::to_value(&rl).unwrap();
+        assert_eq!(serde_json::from_value::<RateLimit>(rl_val.clone()).unwrap(), rl);
+        rl_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<RateLimit>(rl_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let approval = OwnerApproval {
+            request_id: 7,
+            approver: "owner-1".to_owned(),
+        };
+        let mut ap_val = serde_json::to_value(&approval).unwrap();
+        assert_eq!(
+            serde_json::from_value::<OwnerApproval>(ap_val.clone()).unwrap(),
+            approval
+        );
+        ap_val
+            .as_object_mut()
+            .unwrap()
+            .insert("delegate".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<OwnerApproval>(ap_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let park = ParkEvent {
+            kind: "agent_parked".to_owned(),
+            reason: "quota_exhausted".to_owned(),
+            message: "Agent parked, quota exhausted".to_owned(),
+            agent_key: [1u8; 32],
+            world: "world-1".to_owned(),
+            at: 1_700_000_000,
+            quota_spent: Quota::zero(),
+            quota_budget: Quota::zero(),
+            replenishes_at: None,
+        };
+        let mut pk_val = serde_json::to_value(&park).unwrap();
+        assert_eq!(serde_json::from_value::<ParkEvent>(pk_val.clone()).unwrap(), park);
+        pk_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(
+            serde_json::from_value::<ParkEvent>(pk_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn audit_event_rejects_unknown_fields() {
+        let event = AuditEvent {
+            seq: 0,
+            agent_key: [2u8; 32],
+            owner: "owner-1".to_owned(),
+            world: "world-1".to_owned(),
+            tool: "chat.post".to_owned(),
+            object: None,
+            capability_ref: "cap-ref-1".to_owned(),
+            role: "guest".to_owned(),
+            approved_by: None,
+            quota_charged: Quota::zero(),
+            outcome: AuditOutcome::Executed,
+            prev_hash: [0u8; 32],
+            hash: [3u8; 32],
+            signature: [4u8; 64],
+        };
+        let mut value = serde_json::to_value(&event).unwrap();
+        let rt: AuditEvent = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, event);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unsigned_note".to_owned(), serde_json::json!("smuggled"));
+        let err = serde_json::from_value::<AuditEvent>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

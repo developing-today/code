@@ -3,6 +3,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 const file = new URL("./web/loan-debt-amortizer-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 let seed = 26097;
@@ -114,7 +118,7 @@ for (let round = 0; round < 40; round++) {
 	app.update(1, "reset");
 	app.update(1, `loan ${money(principal)} ${percent(rate)} ${term}`);
 	assert.equal(app.records().ok, true, app.records().message);
-	assert.deepEqual(app.records().lines, loanLines(principal, rate, term));
+	assert.deepEqual(app.records().lines.filter(isAnswer), loanLines(principal, rate, term));
 	checked++;
 }
 for (let round = 0; round < 40; round++) {
@@ -153,7 +157,7 @@ for (let round = 0; round < 40; round++) {
 			cmp(debts[b].rate, debts[a].rate) ||
 			a - b,
 	);
-	const lines = app.records().lines;
+	const lines = app.records().lines.filter(isAnswer);
 	assert.equal(lines.length, debts.length + (avalanche && snowball ? 4 : 2));
 	if (avalanche && snowball) {
 		assert.equal(
@@ -169,17 +173,17 @@ for (let round = 0; round < 40; round++) {
 	const saved = app.snapshot();
 	app.update(1, "reset");
 	app.restore(saved);
-	assert.deepEqual(app.records().lines, lines);
+	assert.deepEqual(app.records().lines.filter(isAnswer), lines);
 	checked++;
 }
 app.update(1, "example");
 assert.equal(
-	app.records().lines[0],
+	app.records().lines.filter(isAnswer)[0],
 	"Payment $88.85 a month for 12 months at 12% APR, with a last payment of $88.84",
 );
 app.update(1, "debts");
 assert.equal(
-	app.records().lines.at(-1),
+	app.records().lines.filter(isAnswer).at(-1),
 	"Avalanche saves $152.21 in interest.",
 );
 // Challenge mode: button words alone win level 1, typed dawdling

@@ -240,11 +240,23 @@ tap_center() {
   adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
 
+# launch_app: start the app the way the launcher does. Since Android 12
+# Back on a task's root activity only moves the task to the background,
+# but only when that activity was started with the MAIN/LAUNCHER intent;
+# a bare `am start -n` lets Back finish it and lose the typed fields.
+launch_app() {
+  adb shell am start "$@" -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity"
+}
+
+# Set when hide_keyboard had to bring the app back; the form may have
+# lost what was typed, so drive fills it again.
+relaunched=0
+
 # hide_keyboard: close the soft keyboard if dumpsys says one is up. On
 # the API 35 image dumpsys can report a keyboard that is not on screen,
-# and Back then leaves the app (#29451). Since Android 12 that Back only
-# moves the app's task to the background, with the typed text intact, so
-# bring the app back to the front when it is not there.
+# and Back then leaves the app (#29451). Bring the app back to the front
+# when it is not there.
 hide_keyboard() {
   # Capture before matching: under pipefail, grep -q exiting early can
   # fail the pipe with SIGPIPE and read as "no match".
@@ -255,7 +267,8 @@ hide_keyboard() {
   sleep 1
   app_in_front && return 0
   echo "id-android-tap-demo: Back left the app; bringing it back to the front" >&2
-  adb shell am start -n "$pkg/.MainActivity" >/dev/null
+  relaunched=1
+  launch_app >/dev/null
   sleep 2
   app_in_front || {
     echo "id-android-tap-demo: the app did not come back to the front" >&2
@@ -432,12 +445,20 @@ drive() {
   adb logcat -G 16M || true
   adb install -r "$apk"
   adb logcat -c
-  adb shell am start -W -n "$pkg/.MainActivity"
+  launch_app -W
   sleep 3
 
-  fill "World host address" "Node ID" "$addr"
-  fill "World name" "World name" "lobby"
-  fill "World join capability" "Join capability" "$cap" no
+  # A Back that left the app (#29451) can cost the fields already typed,
+  # so fill the whole form again until one pass needs no relaunch.
+  local pass
+  for pass in 1 2 3; do
+    relaunched=0
+    fill "World host address" "Node ID" "$addr"
+    fill "World name" "World name" "lobby"
+    fill "World join capability" "Join capability" "$cap" no
+    ((relaunched == 0)) && break
+    echo "id-android-tap-demo: the app was brought back while filling; filling the form again (pass $pass)" >&2
+  done
   local connect
   connect=$(ui exact "Connect") || {
     echo "id-android-tap-demo: no Connect button" >&2

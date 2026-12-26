@@ -36,6 +36,7 @@ const entriesOf = g => {
   }
   return out;
 };
+const squash = line => line.slice(2).split(/\s+/).join("");
 let checks = 0;
 for (let p = 0; p < grids.length; p++) {
   const g = grids[p];
@@ -64,7 +65,10 @@ for (let p = 0; p < grids.length; p++) {
     checks++;
   }
   assert.match(app.records().message, /^Solved! A clean solve/, `puzzle ${p + 1}`);
-  const rows = app.records().lines.slice(2, 7).map(line => line.slice(2).split(/\s+/).join(""));
+  // The grid's five rows follow its column-number header (1 2 3 4 5).
+  const solved = app.records().lines;
+  const header = solved.findIndex(line => squash(line) === "12345");
+  const rows = solved.slice(header + 1, header + 6).map(squash);
   assert.deepEqual(rows, g, `grid ${p + 1}`);
   checks += 3;
 }
@@ -72,8 +76,13 @@ for (let p = 0; p < grids.length; p++) {
 app.update(1, "puzzle 1");
 app.update(1, "across 1 crag");
 app.update(1, "check");
-assert.equal(app.records().lines[2], "1 #  C  R  A  G!");
+const firstRow = () => {
+  const shown = app.records().lines;
+  return shown[shown.findIndex(line => squash(line) === "12345") + 1];
+};
+assert.equal(firstRow(), "1 #  C  R  A  G!");
 app.update(1, "reveal 1 5");
-assert.equal(app.records().lines[2], "1 #  C  R  A  B*");
-assert.match(app.records().lines.at(-1), /Checked 4, revealed 1\./);
+assert.equal(firstRow(), "1 #  C  R  A  B*");
+// The tally sits above the button row and now counts reveals against the cap.
+assert.ok(app.records().lines.some(line => /Checked \d+, revealed 1\/\d+,/.test(line)), "check and reveal tally");
 console.log("Verified", checks, "numbering, solving and restore checks across", grids.length, "grids");

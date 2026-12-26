@@ -33,7 +33,33 @@ piece and confirms a landing square; confirming on the selected
 piece again deselects it. A piece with a jump must take it, and a
 multi-jump must be finished — mid-chain the selection is locked to
 the jumping piece. Enter (or R) starts a new game after a win or a
-loss.
+loss. A move may also be typed as coordinates (from-square then
+landing-square).
+
+The frame's last row is a verbatim, state-aware `Buttons:` row: the
+exact text commands valid right now, the same strings in the text
+box, the terminal and the default-controls deck. It lists cursor
+letters that would move, `enter` while it would do something,
+`hint` while hints remain, `easy`/`medium`/`hard` before the first
+ply, and `reset` — or `next reset` once the game has ended.
+Difficulty locks after the first ply, so it cannot be lowered to
+steal a win or raised to lower par at the end. Junk, extra
+arguments and currently-invalid commands are a loud `ERROR` with no
+state change beyond the note (watchers and the side not to move
+stay silent). There is no undo.
+
+Above the board the frame carries `GOAL:`/`DANGER:`/`SCORE:`/
+`GRADE:` lines. Grade points are 1000 plus the campaign side's
+score margin (red, unless only black is seated) minus debt, graded
+S–F against par; par rises with level and is higher on easier
+difficulties. `hint` is capped at three per game and costs 50
+grade points each. `reset` before any ply keeps the setup and the
+seed; mid-game it forfeits (100 grade debt carried into the next
+game, level and difficulty ease, fresh seed). `next`/`reset` after
+a finish starts the next game on a fresh seed: a win at or above
+par raises the level and steps the difficulty up, a win below par
+holds, and a loss or draw eases both. A game undecided after 200
+plies is adjudicated on score (higher wins, equal draws).
 
 The board renders as text: `o`/`O` are red men/kings, `x`/`X` are
 black men/kings, a dot is an empty dark square.
@@ -45,15 +71,22 @@ the low-write text mode from the #14861 harness slices. The game
 never changes when the mode does.
 
 Records are published as JSON with keys `choices` (legal tap-choice
-square indices), `red`, `black`, `phase`, `plies`, `turn`, `board`
+square indices), `red`, `black`, difficulty and live-score fields,
+`level`, `par`, `grade`, `grade_points`, `debt`, `hints`,
+`forfeits`, `games`, `phase`, `plies`, `turn`, `board`
 (64-character board string), `red_player`, `black_player`, and
 `app_result` (`{app_id: "checkers", result_kind: "match", players,
 outcome, summary}`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object;
-`restore` reads it back with per-field defaults and clamps, and a
-board that is not exactly 64 board bytes falls back to the opening
-position instead of trapping.
+campaign fields are appended only when non-default, so a
+default-campaign snapshot is byte-identical to the legacy form and
+legacy snapshots restore exactly as before. `restore` bounds forged
+fields to reachable values (campaign consistency, capture counts
+against the pieces actually missing, a board the rules could
+produce, a phase the board supports) and rejects an out-of-bounds
+snapshot to a fresh game instead of trapping. `SetBoard` setup is
+host-only; a participant cannot forge a board.
 
 ## Two players
 
@@ -94,7 +127,7 @@ with `mode = "adapter"` and `route = "/checkers"`, and
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
-`permissions = ["players"]`). All 61 inline `expect` unit tests live in
+`permissions = ["players"]`). All 111 inline `expect` unit tests live in
 `game/Game.roc`:
 
 ```sh

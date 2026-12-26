@@ -13,7 +13,7 @@ try {
     await page.route("**/*",r=>r.request().method()==="GET" ? r.continue() : r.abort());
     await page.route(origin+"/try/super/",r=>r.fulfill({contentType:"text/html",
       body:'<body style="margin:0"><iframe style="width:100%;height:100%;border:0" src="/try/player/?app='+id+'&cabinet=1"></iframe>'}));
-    for(const path of ["player.mjs","player.css","progress.mjs","boards.mjs","hold.mjs","club/atlas.mjs","club/retro.mjs","club/flight.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs","commands.mjs","replay-viewer.mjs"]){
+    for(const path of ["player.mjs","player.css","progress.mjs","boards.mjs","hold.mjs","default-controls.mjs","virtual-stick.mjs","club/atlas.mjs","club/retro.mjs","club/flight.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs","commands.mjs","replay-viewer.mjs"]){
       await page.route(origin+"/try/player/"+path,r=>r.fulfill({
         path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
     }

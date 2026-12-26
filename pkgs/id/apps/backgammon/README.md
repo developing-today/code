@@ -19,47 +19,68 @@ Two simplifications: there is no doubling cube, and a player is not made to
 use both dice when only one of them can be played.
 
 Inputs are `roll`, a move written as `from/to` (`24/18`, `bar/22`, `3/off`),
-`cpu`, `hint`, `undo`, `next` (or `rematch`), `reset`, and `help`.
+`cpu`, `hint`, `auto`, `undo`, `next` (or `rematch`), `reset`, and `help`.
 Typed commands are case-insensitive and ignore spaces around a move's
-slash (`BAR / 22` works); extra words (`reset junk`, `hint junk`) are
-rejected with a notice and never acted on, as is any unknown command.
+slash (`BAR / 22` works); extra words (`reset junk`, `hint junk`,
+`auto junk`) are rejected with an `ERROR` notice and zero gameplay
+change, as is any unknown command.
 `help` lists the commands and the goal in the view. While moving, the
 view lists every legal move in that form. `cpu` toggles a solo mode in which
-the CPU plays O greedily and deterministically (bear off, hit a blot, make a
-point, stack, then advance the furthest checker), playing its whole turn
+the CPU plays O deterministically, playing its whole turn
 inside the update that hands it over, so at rest it is X to move or the game
-is over. `hint` names that same greedy pick for the side to move (or `roll`)
-without playing it, at most three times per game while moving (asking
-before the roll is free, since it only says `roll`); a fourth ask is
-refused with a notice, and `undo` never refunds a spent hint. `undo`
+is over. The CPU has tiers 0-2, shown as `cpu=on tier=N`: tier 1 (the
+starting tier) is the greedy play (bear off, hit a blot, make a
+point, stack, then advance the furthest checker), tier 0 plays the first
+legal move, and tier 2 adds prime-building and blot-safety judgement to
+the greedy ranking. In cpu mode an X win escalates the tier (cap 2) and
+an O win eases it (floor 0); the tier carries through `next` and
+`reset`, so losing on purpose is the only way down and resetting
+cannot dodge a harder CPU. `hint` names that same greedy pick for the side to move (or `roll`)
+without playing it, and `auto` rolls if needed and plays the side to
+move's whole turn with that pick (plus the CPU reply in cpu mode).
+Hint and auto share a budget of three per game while moving (asking
+for a hint before the roll is free, since it only says `roll`; `auto`
+before the roll commits one); a fourth ask is
+refused with an `ERROR` notice, and `undo` never refunds a spent
+hint/auto. Neither works on a restored cpu-mode O-to-move state, so
+the CPU's turn cannot be peeked at or played for it. `undo`
 takes back to the start of the current turn -- the checkpoint taken
 when the turn was rolled, so re-rolling gives the same dice; against
-the CPU it takes back the whole round. A finished game cannot be
-undone. After a win, `next` starts the next game of the match from a
+the CPU it takes back the whole round. Undo is capped at three per
+game, so the dice and the CPU reply cannot be peeked at and replayed
+forever. A finished game cannot be undone. After a win, `next` starts the next game of the match from a
 fresh seed drawn from the generator, keeping the match points (single
 1, gammon 2, backgammon 3) and the cpu setting; first to 5 points
 wins the match (the view flags `match-winner=`), and `next` after a
 match win starts a fresh match with the points cleared. `reset` asks
 for confirmation first -- type it twice, any other input cancels --
-then starts a fresh match at the original seed and clears the points
-(keeping the cpu setting). Illegal or mistimed inputs leave the board
-untouched and set a notice line saying what was wrong (`! roll first`,
-`! not a legal move here`, `! already rolled`, `! unknown command`,
-`! game over - next for a rematch`, and so on) instead of vanishing
+then starts a fresh match at a fresh seed drawn from the generator
+(never a replay of the dice sequence just seen) and clears the points,
+keeping the cpu setting, the cpu tier, and the spent hint/auto and
+undo debt, so resetting cannot farm back a fresh budget or an easier
+CPU. Illegal or mistimed inputs leave the board
+untouched and set an `ERROR` notice line saying what was wrong
+(`ERROR roll first`,
+`ERROR not a legal move here`, `ERROR already rolled`,
+`ERROR unknown command`,
+`ERROR game over - next for a rematch`, and so on) instead of vanishing
 silently; clicking empty board area explains itself the same way,
 while pointer presses and drags stay silent.
 
 The view's click button row (row 6) is `[roll] [cpu] [reset] [hint] [undo]
 [next]`, and its last line declares the state-aware deck row, e.g.
-`Buttons: [roll] [hint] [cpu] [reset] [help]` before a roll, the legal
-moves (then `[hint]` while hints remain, `[undo]` while a checkpoint
-exists, `[cpu] [reset] [help]`) while moving, and
+`Buttons: [roll] [hint] [auto] [cpu] [reset] [help]` before a roll, the legal
+moves (then `[hint] [auto]` while the shared budget remains, `[undo]`
+while a checkpoint exists and undos remain, `[cpu] [reset] [help]`)
+while moving, `Buttons: [cpu] [reset] [help]` on a restored cpu-mode
+O-to-move state, and
 `Buttons: [next] [rematch] [cpu] [reset] [help]` after a win; every
 label works exactly as typed. Below the status it carries a
 GOAL/leader line: `GOAL bear off 15, first to 5`, who leads on pip
 count with both pip counts (167 each at the start, lower is ahead),
 the match score, the winner's grade at a win (S backgammon, A
-gammon, B/C/D for a single win by how much the loser bore off), and a
+gammon, B/C/D/E/F for a single win by how much the loser bore off --
+fourteen off earns the winner only an F), and a
 `DANGER` flag for each side within three checkers of bearing off.
 Click-classified primary pointer `release`s work too: on the row-6 buttons,
 then on a point (rows 0-1 are points 13-24 and rows 2-3 are points 12-1, four
@@ -74,8 +95,8 @@ checkers on every peer.
 
 Records are published as JSON: the dice left, whose turn it is, the phase,
 the legal moves, the bar and borne-off counts, the winner and how it won,
-the cpu setting, pip counts, leader, match score, grade, notice code,
-hints left, match winner, the declared button labels, and
+the cpu setting and tier, pip counts, leader, match score, grade, notice code,
+hints left, undos left, match winner, the declared button labels, and
 an `app_result` block of kind `match`. A snapshot starts with the legacy
 fixed-width form: the side to move, the phase, who last could not move, the
 dice, both sides' checkers on every point, the bars, the borne-off counts,
@@ -85,15 +106,19 @@ additive suffix (cpu digit, `;`, both point totals, the notice digit, `;`,
 then the checkpoint snapshot verbatim; checkpoints are themselves
 checkpoint-free). When hints were used or the notice needs two digits
 the suffix instead carries the notice as two digits and the hint count
-before the second `;`; snapshots in the older suffix form still
-restore. A snapshot with none of those extras is byte-for-byte the
+before the second `;`, and when undo debt is owed or the cpu tier is
+not the starting 1 it instead carries the notice as two digits, the
+hint count, the tier and the undo count before the second `;`;
+snapshots in both older suffix forms still
+restore (with tier 1 and no undo debt). A snapshot with none of those extras is byte-for-byte the
 legacy form, and legacy snapshots restore with cpu off, no points, no
-notice, no hints used and nothing to undo. One that play could not
+notice, no hints or undos used, cpu tier 1 and nothing to undo. One that play could not
 leave (not fifteen checkers a side, a point shared by both sides, dice
 before a roll, no move left while moving, a winner short of fifteen
-off, more than three hints used, or an undo checkpoint that is not a
+off, more than three hints or undos used, a cpu tier above 2, or an undo checkpoint that is not a
 canonical snapshot of this same game -- same seed, unfinished, no
-notice, no more hints than now, and the same match points, or the
+notice, no more hints or undos than now, the same cpu tier (or the
+pre-win tier at a cpu-mode win), and the same match points, or the
 pre-win points at a win) restores a new game.
 
 ## Platforms, build, and test
@@ -105,7 +130,7 @@ pre-win points at a win) restores a new game.
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
 `purity = "pure"`, `permissions = []`; `game/Game.roc` implements `wants = |_model| "{}"`).
-All 78 `expect` tests live in `game/Game.roc` (`stdio/main.roc` is present;
+All 93 `expect` tests live in `game/Game.roc` (`stdio/main.roc` is present;
 a standalone `stdio/build.sh` script is not checked in yet).
 
 ```sh

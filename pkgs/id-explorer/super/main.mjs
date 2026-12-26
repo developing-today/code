@@ -31,6 +31,7 @@ import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
+import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -40,6 +41,12 @@ export const STICK_DIAGONAL_RATIO = 0.383
 export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
+
+export function nextShowPad(current) {
+  if (current === 'on') return 'off'
+  if (current === 'off') return 'auto'
+  return 'on'
+}
 
 export function bindDialogClose({
   dialog,
@@ -1140,11 +1147,22 @@ if (HAS_DOM) {
   const mouse=matchMedia('(hover: hover), (pointer: fine)')
   mouse.addEventListener('change',applyChatButton)
   function applyChatButton(){
-    const talk=$('talk');if(!talk)return
+    const talk=$('talk')
     // hotel.css hides the touch footer when a mouse is present, unless the
     // stick is forced on. Chat moves to the top bar there to stay visible.
-    if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
-    else $('controls').append(talk)
+    if(talk){
+      if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
+      else $('controls').append(talk)
+    }
+    const padToggle=$('pad-toggle')
+    if(padToggle){
+      const mode=['on','off'].includes(preferences.showPad)?preferences.showPad:'auto'
+      const label=mode==='on'?'Movement pad: On':mode==='off'?'Movement pad: Off':'Movement pad: Auto'
+      padToggle.dataset.pad=mode
+      padToggle.setAttribute('aria-pressed',String(mode==='on'))
+      padToggle.setAttribute('aria-label',label)
+      padToggle.title=label
+    }
   }
   function showSettings(){
     settings(api,preferences,next=>{
@@ -1411,6 +1429,15 @@ if (HAS_DOM) {
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
     button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
+    link(root,'System consoles','/try/system/wasm4/')
+    button(root,'Credits & Licenses',()=>{
+      const rootPanel=panel('Third-Party Credits & License Notices')
+      const mount=add(rootPanel,'div','')
+      mount.append(renderNoticesDom(buildRegistryFallbackNotices(),document))
+      void loadNotices('/try/platforms/notices/').then(entries=>{
+        if(mount.isConnected)mount.replaceChildren(renderNoticesDom(entries,document))
+      }).catch(()=>{})
+    })
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
@@ -1533,6 +1560,20 @@ if (HAS_DOM) {
     function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     dismissCompose=dismiss
     $('settings').onclick=showSettings
+    const padToggleBtn=$('pad-toggle')
+    if(padToggleBtn){
+      padToggleBtn.onclick=()=>{
+        const showPad=nextShowPad(preferences.showPad)
+        const next=options({...preferences,showPad,...(showPad==='off'?{tapWalk:true}:{})})
+        Object.assign(preferences,next)
+        save('controls',preferences)
+        log('settings',{...preferences})
+        touch?.configure(preferences)
+        applyChatButton()
+        api.layout.apply()
+        walker.cancel();wake()
+      }
+    }
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     const adminBtn=$('admin');if(adminBtn)adminBtn.onclick=()=>openAdminMenu(api)
     compose.onsubmit=e=>{

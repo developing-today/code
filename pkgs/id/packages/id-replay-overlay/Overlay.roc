@@ -1,3 +1,5 @@
+import foundation.JsonString
+import foundation.Sat
 ## Pure simultaneous multi-attempt replay overlay timeline engine ("Super Meat Boy" style).
 ## Keeps bounded attempts with integer fixed-point playback control, ghost interpolation,
 ## failure marker projection, filtering, and canonical JSON encoding without dependencies.
@@ -234,12 +236,12 @@ Overlay := {}.{
     step_ticks : Control, I64 -> Control
     step_ticks = |ctrl, delta_ticks| {
         if delta_ticks >= 0 {
-            delta_x100 = sat_mul_u64(I64.to_u64_wrap(delta_ticks), 100)
-            { ..ctrl, playhead_ticks_x100: sat_add_u64(ctrl.playhead_ticks_x100, delta_x100) }
+            delta_x100 = Sat.mul(I64.to_u64_wrap(delta_ticks), 100)
+            { ..ctrl, playhead_ticks_x100: Sat.add(ctrl.playhead_ticks_x100, delta_x100) }
         } else {
             # Compute |delta_ticks| without overflowing I64 min.
             mag = U64.minus_wrap(0, I64.to_u64_wrap(delta_ticks))
-            delta_x100 = sat_mul_u64(mag, 100)
+            delta_x100 = Sat.mul(mag, 100)
             next = if delta_x100 >= ctrl.playhead_ticks_x100 {
                 0
             } else {
@@ -251,13 +253,13 @@ Overlay := {}.{
 
     ## Jump directly to target_tick (stored in fixed-point hundredths).
     seek : Control, U64 -> Control
-    seek = |ctrl, target_tick| { ..ctrl, playhead_ticks_x100: sat_mul_u64(target_tick, 100) }
+    seek = |ctrl, target_tick| { ..ctrl, playhead_ticks_x100: Sat.mul(target_tick, 100) }
 
     ## Jump directly to target_tick clamped to [0, duration].
     seek_clamped : Control, U64, U64 -> Control
     seek_clamped = |ctrl, duration, target_tick| {
         clamped = if target_tick > duration { duration } else { target_tick }
-        { ..ctrl, playhead_ticks_x100: sat_mul_u64(clamped, 100) }
+        { ..ctrl, playhead_ticks_x100: Sat.mul(clamped, 100) }
     }
 
     ## Advance the playhead using integer fixed-point math while playing.
@@ -268,7 +270,7 @@ Overlay := {}.{
         if !ctrl.playing {
             ctrl
         } else {
-            dur_x100 = sat_mul_u64(duration, 100)
+            dur_x100 = Sat.mul(duration, 100)
             if dur_x100 == 0 {
                 { ..ctrl, playhead_ticks_x100: 0 }
             } else {
@@ -283,7 +285,7 @@ Overlay := {}.{
                     }
                     { ..ctrl, playhead_ticks_x100: wrapped }
                 } else {
-                    next_pos = sat_add_u64(ctrl.playhead_ticks_x100, scaled_dt)
+                    next_pos = Sat.add(ctrl.playhead_ticks_x100, scaled_dt)
                     if next_pos >= dur_x100 {
                         { ..ctrl, playhead_ticks_x100: dur_x100, playing: Bool.False }
                     } else {
@@ -345,7 +347,7 @@ Overlay := {}.{
 
     ## Whether the playhead has reached or passed the given timeline duration.
     is_at_end : Control, U64 -> Bool
-    is_at_end = |ctrl, duration| ctrl.playhead_ticks_x100 >= sat_mul_u64(duration, 100)
+    is_at_end = |ctrl, duration| ctrl.playhead_ticks_x100 >= Sat.mul(duration, 100)
 
     ## Rewind the playhead to tick 0 and pause playback.
     reset_playhead : Control -> Control
@@ -354,7 +356,7 @@ Overlay := {}.{
     ## Integer fixed-point playback progress in permille [0, 1000]. Returns 0 for zero duration.
     progress_permille : Control, U64 -> U64
     progress_permille = |ctrl, duration| {
-        dur_x100 = sat_mul_u64(duration, 100)
+        dur_x100 = Sat.mul(duration, 100)
         if dur_x100 == 0 {
             0
         } else if ctrl.playhead_ticks_x100 >= dur_x100 {
@@ -365,29 +367,12 @@ Overlay := {}.{
     }
 }
 
-max_u64 : U64
-max_u64 = 18446744073709551615
-
-sat_add_u64 : U64, U64 -> U64
-sat_add_u64 = |a, b| if a > max_u64 - b { max_u64 } else { a + b }
-
-sat_mul_u64 : U64, U64 -> U64
-sat_mul_u64 = |a, b| {
-    if a == 0 or b == 0 {
-        0
-    } else if a > max_u64 / b {
-        max_u64
-    } else {
-        a * b
-    }
-}
-
 ## Exact floor((a * b) / d) for any U64 values where the quotient fits in U64 (d > 0).
 mul_div_floor_u64 : U64, U64, U64 -> U64
 mul_div_floor_u64 = |a, b, d| {
     if d == 0 or a == 0 or b == 0 {
         0
-    } else if a <= max_u64 / b {
+    } else if a <= Sat.u64_max / b {
         (a * b) / d
     } else {
         mul_div_loop(b, a / d, a % d, 0, 0, d)
@@ -402,9 +387,9 @@ mul_div_loop = |k, step_q, step_r, acc_q, acc_r, d| {
         odd = (k % 2) == 1
         next_acc = if odd {
             if acc_r >= d - step_r {
-                { q: sat_add_u64(sat_add_u64(acc_q, step_q), 1), r: acc_r - (d - step_r) }
+                { q: Sat.add(Sat.add(acc_q, step_q), 1), r: acc_r - (d - step_r) }
             } else {
-                { q: sat_add_u64(acc_q, step_q), r: acc_r + step_r }
+                { q: Sat.add(acc_q, step_q), r: acc_r + step_r }
             }
         } else {
             { q: acc_q, r: acc_r }
@@ -414,9 +399,9 @@ mul_div_loop = |k, step_q, step_r, acc_q, acc_r, d| {
             next_acc.q
         } else {
             next_step = if step_r >= d - step_r {
-                { q: sat_add_u64(sat_mul_u64(step_q, 2), 1), r: step_r - (d - step_r) }
+                { q: Sat.add(Sat.mul(step_q, 2), 1), r: step_r - (d - step_r) }
             } else {
-                { q: sat_mul_u64(step_q, 2), r: step_r + step_r }
+                { q: Sat.mul(step_q, 2), r: step_r + step_r }
             }
             mul_div_loop(next_k, next_step.q, next_step.r, next_acc.q, next_acc.r, d)
         }
@@ -622,13 +607,13 @@ encode_attempt_json = |attempt| {
                 "\"tick\":${U64.to_str(info.tick)}",
                 "\"x\":${I64.to_str(info.x)}",
                 "\"y\":${I64.to_str(info.y)}",
-                "\"cause\":${quote_json(info.cause)}}",
+                "\"cause\":${JsonString.quote(info.cause)}}",
             ], ",")
     }
     Str.join_with([
-        "{\"attemptId\":${quote_json(attempt.attempt_id)}",
-        "\"playerId\":${quote_json(attempt.player_id)}",
-        "\"label\":${quote_json(attempt.label)}",
+        "{\"attemptId\":${JsonString.quote(attempt.attempt_id)}",
+        "\"playerId\":${JsonString.quote(attempt.player_id)}",
+        "\"label\":${JsonString.quote(attempt.label)}",
         "\"seed\":${U64.to_str(attempt.seed)}",
         "\"frames\":[${frames_json}]",
         "\"outcome\":${outcome_json}}",
@@ -641,33 +626,8 @@ encode_frame_json = |frame|
         "{\"tick\":${U64.to_str(frame.tick)}",
         "\"x\":${I64.to_str(frame.x)}",
         "\"y\":${I64.to_str(frame.y)}",
-        "\"state\":${quote_json(frame.state)}}",
+        "\"state\":${JsonString.quote(frame.state)}}",
     ], ",")
-
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
 expect Overlay.is_empty(Overlay.empty) == Bool.True
 expect Overlay.attempt_count(Overlay.empty) == 0

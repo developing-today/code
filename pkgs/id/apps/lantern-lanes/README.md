@@ -32,7 +32,7 @@ A snapshot holds the seed, seat configuration, pending shot and up to 84 committ
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "lantern-lanes"`, `version = "0.1.0"`, web route `/lantern-lanes`):
+Declared in `app.toml` (`id = "lantern-lanes"`, `name = "Lantern Lanes"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/lantern-lanes"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/lantern-lanes-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 11 inline `expect` tests, including full win and lose completions)

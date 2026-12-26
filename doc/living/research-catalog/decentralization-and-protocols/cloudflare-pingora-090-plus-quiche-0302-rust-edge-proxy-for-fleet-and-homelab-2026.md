@@ -15,6 +15,7 @@
 Combining **Cloudflare Pingora `0.9.0`** (Nov 2, 2026) with **`cloudflare/quiche 0.30.2`** (Dec 2026) is now materially cleaner than in early 2026 because both crates have converged on **`boring-rs 5.x`** and a compatible **Rust `1.88+` MSRV** (`quiche 0.29.0+` requires `1.88`; `pingora 0.9.0` requires `1.85` with `pingora-foundations` at `1.88`) ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases), [cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases)).
 
 For `fleet` and homelab edge nodes, the architectural choice splits cleanly along a **C/C++ FFI vs. pure-Rust portability** axis:
+
 - **Linux x86_64/arm64 edge ingress (`fleet` / homelab)**: Pingora `0.9.0` (`boringssl`) + `quiche 0.30.2` gives a single unified BoringSSL graph, post-quantum TLS defaults, early L4 filtering (`ConnectionFilter`), mTLS (`HttpProxy::new_mtls`), zero-downtime graceful-upgrade signaling, and hard HTTP/2 + HTTP/3 DoS caps.
 - **Cross-compiled / pure-Rust / Android / Wasm edges (`id` / lightweight agents)**: Pingora with `rustls` (where only HTTP/1.1+2 is needed) paired with **`quinn-rs` (`quinn 0.11.12` + `quinn-proto >= 0.11.19`)** avoids BoringSSL C/C++ toolchain friction while preserving memory safety—provided `quinn-proto >= 0.11.19` is pinned against 2026 DoS CVEs (`CVE-2026-31812`, `CVE-2026-145176`).
 
@@ -35,22 +36,22 @@ Prior to late 2026, combining Pingora and `quiche` in one Rust binary frequently
 
 Both stacks underwent significant 2026 protocol-state-machine hardening—demonstrating that Rust memory safety removes buffer overflows but still requires strict parser bounds and state-machine invariants:
 
-| Stack & Version | Advisory / Change | Vulnerability / Failure Mode | Concrete Default / Mitigation |
-| :--- | :--- | :--- | :--- |
-| **Pingora `0.8.0`** | `CVE-2026-2833` | Accepted `Transfer-Encoding: chunked` on HTTP/1.0 requests (CL/TE smuggling) | Strict HTTP/1.0 framing rejection ([Feedly Cloudflare CVEs](https://feedly.com/cve/vendors/cloudflare)) |
-| **Pingora `0.8.0` / `0.8.1`** | `CVE-2026-2835` | Pipelined request after `Upgrade` header forwarded as raw passthrough bytes | Strict upgrade boundary isolation ([Feedly Cloudflare CVEs](https://feedly.com/cve/vendors/cloudflare)) |
-| **Pingora `0.8.1`** | `CVE-2026-49975` class (HTTP/2 Bomb) | Unbounded default HTTP/2 decoded header size & concurrent streams caused OOM | Default caps: **64 KiB** decoded headers, **100** concurrent streams ([OpenCVE HTTP/2 Bomb](https://app.opencve.io/insights/http2-bomb)) |
-| **Pingora `0.8.x` → `0.9.0`** | `CVE-2026-105297` / `105298` / `105299` | Oct 20, 2026 Pingora proxy/HTTP handling advisories (`<0.8.1` affected by all three; `0.8.1..<0.9.0` by two) | Upgrade to `0.9.0+` ([VMRT Pingora CVE Analysis](https://vmrt.pl/blog/cloudflare-pingora-cve-2026-105299-105297-105298-crate-w-twojej-binarce.html)) |
-| **Pingora `0.9.0`** | API hardening | Downstream filters mutating `HeaderMap` via `DerefMut` could break framing invariants; hop-by-hop headers leaked upstream | Removed `DerefMut` on `RequestHeader`/`ResponseHeader`; strips hop-by-hop & `Connection`-nominated headers by default ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases)) |
-| **`quiche 0.29.2`** | C FFI UAF fixes | Use-after-free in `quiche_connection_id_iter_next()` and `quiche_conn_retired_scid_next()` (`ffi` feature only) | Replaced with `quiche_conn_retired_scid_iter()`; pure-Rust API unaffected ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases)) |
-| **`quiche 0.29.3`** | HTTP/3 & `PathEvent` DoS | Unbounded `PathEvent` queue under source-port churn; RFC 9114 32-byte field overhead bypass | Bounded `PathEvent` queue; **32 KiB** default `SETTINGS_MAX_FIELD_SECTION_SIZE` with 32-byte per-field overhead; zero-buffering skip of unknown frames ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases)) |
-| **`quiche 0.30.1`–`0.30.2`** | Congestion & migration fixes | Unbounded outstanding packet tracking; stalls during connection migration and stream completion | Default **22,000** `max_outstanding_sent_packets`; migration/completion stall fixes & 32-bit overflow fixes ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases)) |
+| Stack & Version               | Advisory / Change                       | Vulnerability / Failure Mode                                                                                              | Concrete Default / Mitigation                                                                                                                                                                                                        |
+| :---------------------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pingora `0.8.0`**           | `CVE-2026-2833`                         | Accepted `Transfer-Encoding: chunked` on HTTP/1.0 requests (CL/TE smuggling)                                              | Strict HTTP/1.0 framing rejection ([Feedly Cloudflare CVEs](https://feedly.com/cve/vendors/cloudflare))                                                                                                                              |
+| **Pingora `0.8.0` / `0.8.1`** | `CVE-2026-2835`                         | Pipelined request after `Upgrade` header forwarded as raw passthrough bytes                                               | Strict upgrade boundary isolation ([Feedly Cloudflare CVEs](https://feedly.com/cve/vendors/cloudflare))                                                                                                                              |
+| **Pingora `0.8.1`**           | `CVE-2026-49975` class (HTTP/2 Bomb)    | Unbounded default HTTP/2 decoded header size & concurrent streams caused OOM                                              | Default caps: **64 KiB** decoded headers, **100** concurrent streams ([OpenCVE HTTP/2 Bomb](https://app.opencve.io/insights/http2-bomb))                                                                                             |
+| **Pingora `0.8.x` → `0.9.0`** | `CVE-2026-105297` / `105298` / `105299` | Oct 20, 2026 Pingora proxy/HTTP handling advisories (`<0.8.1` affected by all three; `0.8.1..<0.9.0` by two)              | Upgrade to `0.9.0+` ([VMRT Pingora CVE Analysis](https://vmrt.pl/blog/cloudflare-pingora-cve-2026-105299-105297-105298-crate-w-twojej-binarce.html))                                                                                 |
+| **Pingora `0.9.0`**           | API hardening                           | Downstream filters mutating `HeaderMap` via `DerefMut` could break framing invariants; hop-by-hop headers leaked upstream | Removed `DerefMut` on `RequestHeader`/`ResponseHeader`; strips hop-by-hop & `Connection`-nominated headers by default ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases))                                |
+| **`quiche 0.29.2`**           | C FFI UAF fixes                         | Use-after-free in `quiche_connection_id_iter_next()` and `quiche_conn_retired_scid_next()` (`ffi` feature only)           | Replaced with `quiche_conn_retired_scid_iter()`; pure-Rust API unaffected ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases))                                                                              |
+| **`quiche 0.29.3`**           | HTTP/3 & `PathEvent` DoS                | Unbounded `PathEvent` queue under source-port churn; RFC 9114 32-byte field overhead bypass                               | Bounded `PathEvent` queue; **32 KiB** default `SETTINGS_MAX_FIELD_SECTION_SIZE` with 32-byte per-field overhead; zero-buffering skip of unknown frames ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases)) |
+| **`quiche 0.30.1`–`0.30.2`**  | Congestion & migration fixes            | Unbounded outstanding packet tracking; stalls during connection migration and stream completion                           | Default **22,000** `max_outstanding_sent_packets`; migration/completion stall fixes & 32-bit overflow fixes ([cloudflare/quiche Releases](https://github.com/cloudflare/quiche/releases))                                            |
 
 ## 4. Architecture & Operations for `fleet` and Homelab Edge Nodes
 
 ### 4.1 Four-Layer Homelab Ingress Profile
 
-1. **Early L4 Rejection (`ConnectionFilter`)**: Reject disallowed source CIDRs, abusive IPs, or L4 connection bursts immediately on TCP accept *before* allocating TLS handshake state or HTTP/2 buffers ([pingora CHANGELOG](https://github.com/cloudflare/pingora/blob/main/CHANGELOG.md)).
+1. **Early L4 Rejection (`ConnectionFilter`)**: Reject disallowed source CIDRs, abusive IPs, or L4 connection bursts immediately on TCP accept _before_ allocating TLS handshake state or HTTP/2 buffers ([pingora CHANGELOG](https://github.com/cloudflare/pingora/blob/main/CHANGELOG.md)).
 2. **Mutual TLS (`HttpProxy::new_mtls`)**: Enforce client certificate verification on admin/control-plane routes (`fleet` node registration, internal metrics) directly inside Pingora rather than delegating to an external sidecar ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases)).
 3. **Zero-Downtime NixOS/Talos Upgrades**: Use Pingora `0.9.0`'s explicit inter-process graceful-upgrade signaling + socket passing so binary and certificate rotations drain active HTTP/2 streams without dropping long-lived SSE/WebSocket sessions ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases)).
 4. **Lean Telemetry (`pingora-prometheus` + Tokio Histograms)**: Keep minimal edge builds slim by opting into `pingora-prometheus` only where scraped, and enable `0.9.0`'s Tokio blocking-pool and task poll-time histograms to catch synchronous I/O or TLS stalls before they cascade into tail latency ([cloudflare/pingora Releases](https://github.com/cloudflare/pingora/releases)).
@@ -61,12 +62,12 @@ Because Cloudflare develops Pingora primarily for its own edge, downstream proje
 
 ### 4.3 Stack Comparison: `Pingora + quiche` vs. `Pingora (rustls) + quinn` vs. Envoy
 
-| Criterion | Pingora `0.9.0` (`boring`) + `quiche 0.30.2` | Pingora `0.9.0` (`rustls`) + `quinn 0.11.12` | Envoy (C++) |
-| :--- | :--- | :--- | :--- |
-| **TLS & Crypto Stack** | Unified `boring-rs 5.x` (PQ enabled by default) | Pure Rust `rustls 0.23` (`aws-lc-rs` / `ring`) | Built-in BoringSSL |
-| **Memory Safety** | Rust proxy + Rust QUIC state machine + C/C++ BoringSSL | Pure Rust proxy + pure Rust QUIC (`quinn-proto`) | C++ throughout |
-| **HTTP/3 & MASQUE Maturity** | Production-proven at Cloudflare edge; sans-I/O `quiche` requires glue loop | Native Tokio async (`quinn`), `h3` crate; lighter cross-compile | Turnkey HTTP/3 + `CONNECT-UDP` + xDS config |
-| **Build / Nix / Android Ergonomics** | Heavy (C/C++ BoringSSL + Rust `1.88` MSRV) | Clean pure-Rust Cargo builds across Linux/Android/Wasm | Prebuilt binary preferred; heavy C++ Bazel build |
+| Criterion                            | Pingora `0.9.0` (`boring`) + `quiche 0.30.2`                               | Pingora `0.9.0` (`rustls`) + `quinn 0.11.12`                    | Envoy (C++)                                      |
+| :----------------------------------- | :------------------------------------------------------------------------- | :-------------------------------------------------------------- | :----------------------------------------------- |
+| **TLS & Crypto Stack**               | Unified `boring-rs 5.x` (PQ enabled by default)                            | Pure Rust `rustls 0.23` (`aws-lc-rs` / `ring`)                  | Built-in BoringSSL                               |
+| **Memory Safety**                    | Rust proxy + Rust QUIC state machine + C/C++ BoringSSL                     | Pure Rust proxy + pure Rust QUIC (`quinn-proto`)                | C++ throughout                                   |
+| **HTTP/3 & MASQUE Maturity**         | Production-proven at Cloudflare edge; sans-I/O `quiche` requires glue loop | Native Tokio async (`quinn`), `h3` crate; lighter cross-compile | Turnkey HTTP/3 + `CONNECT-UDP` + xDS config      |
+| **Build / Nix / Android Ergonomics** | Heavy (C/C++ BoringSSL + Rust `1.88` MSRV)                                 | Clean pure-Rust Cargo builds across Linux/Android/Wasm          | Prebuilt binary preferred; heavy C++ Bazel build |
 
 ## 5. Evidence Hygiene: Verified Facts vs. Vendor Claims vs. Speculation
 
@@ -77,7 +78,7 @@ Because Cloudflare develops Pingora primarily for its own edge, downstream proje
 ## 6. Cross-Platform, Wasm & Android Implications
 
 - **Android**: `quiche` supports Android via `cargo-ndk` (v2.0+) and powers Android's DNS-over-HTTP/3 resolver ([cloudflare/quiche GitHub](https://github.com/cloudflare/quiche)), while Pingora is a Linux/Unix server-side proxy framework (not a mobile client library). For Android clients in `id`, prefer `quinn`/`iroh` rather than embedding Pingora.
-- **Wasm**: Neither Pingora nor BoringSSL-backed `quiche` targets `wasm32-unknown-unknown`; Wasm clients connect *to* Pingora/`quiche` edge nodes via browser HTTP/3 or WebTransport.
+- **Wasm**: Neither Pingora nor BoringSSL-backed `quiche` targets `wasm32-unknown-unknown`; Wasm clients connect _to_ Pingora/`quiche` edge nodes via browser HTTP/3 or WebTransport.
 
 ## 7. Concrete Relevance to `id`, Roc, Launchpad, Super, and `Fleet`
 

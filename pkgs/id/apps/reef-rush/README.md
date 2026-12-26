@@ -22,4 +22,21 @@ Beds score more as the run deepens: 100, 150, 200 and 250 for the first through 
 
 `game/Game.roc` also holds the deterministic, integer-state simulation core for schooling agents around a shrinking reef: seeded initialization, explicit manual stepping (`step`, `replay`), a deterministic state checksum (`state_hash`, shown in the result record), and a neighborhood-steering oracle. Sampled steering results for selected agents in a seeded 4096-agent state are compared against an independent all-pairs neighborhood scan. The game's lure steering wraps that core without changing `step`.
 
-Adapters (`app.toml` declares all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, at route `/reef-rush`, with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 30 inline `expect` tests in `game/Game.roc`): `program/` (`roc-world`), `web/` (`roc-web-wasm`, `web/reef-rush-web.wasm`), and `stdio/` (`roc-stdio` line play).
+Adapters (`app.toml` declares `id = "reef-rush"`, `name = "Reef Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/reef-rush"`, all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 30 inline `expect` tests in `game/Game.roc`): `program/` (`roc-world`), `web/` (`roc-web-wasm`, `web/reef-rush-web.wasm`), and `stdio/` (`roc-stdio` line play).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -89,6 +89,7 @@ Battle : {
     player_frames : List(Overlay.Frame),
     rival_frames : List(Overlay.Frame),
     markers : List(DestructionMarker),
+    alert : U64,
     los_blocks : U64,
     nebula_hits : U64,
     volleys : U64,
@@ -111,6 +112,8 @@ Model : {
     self_ghosts : List(SelfGhost),
     all_markers : List(DestructionMarker),
     wins : U64,
+    beaten : List(U64),
+    strikes : U64,
     losses : U64,
     draws : U64,
     skirmishes : U64,
@@ -318,36 +321,37 @@ preset_fleet = |raw| {
     }
 }
 
-# 4 seeded rival fleet ghosts, each strictly summing to 100 pts.
+# 4 seeded rival fleet ghosts, each strictly summing to 100 pts, ordered as a
+# difficulty ladder: Hornet Swarm first, Iron Bastion as the final boss.
 rival_spec : U64 -> RivalSpec
 rival_spec = |rid| match rid {
     1 => {
         id: 1,
-        name: "Iron Bastion",
-        stance: Turtle,
-        order: Screen,
-        fleet: [Dreadnought, Cruiser, Cruiser, Corvette],
+        name: "Hornet Swarm",
+        stance: Line,
+        order: Rush,
+        fleet: [Cruiser, Frigate, Frigate, Frigate, Corvette, Corvette, Corvette],
     }
     2 => {
         id: 2,
-        name: "Spear of Vega",
-        stance: Wedge,
-        order: Focus,
-        fleet: [Dreadnought, Cruiser, Frigate, Corvette, Corvette],
-    }
-    3 => {
-        id: 3,
         name: "Nebula Corsairs",
         stance: Flank,
         order: Kite,
         fleet: [Cruiser, Cruiser, Frigate, Frigate, Corvette, Corvette],
     }
+    3 => {
+        id: 3,
+        name: "Spear of Vega",
+        stance: Wedge,
+        order: Focus,
+        fleet: [Dreadnought, Cruiser, Frigate, Corvette, Corvette],
+    }
     _ => {
         id: 4,
-        name: "Hornet Swarm",
-        stance: Line,
-        order: Rush,
-        fleet: [Cruiser, Frigate, Frigate, Frigate, Corvette, Corvette, Corvette],
+        name: "Iron Bastion",
+        stance: Turtle,
+        order: Screen,
+        fleet: [Dreadnought, Cruiser, Cruiser, Corvette],
     }
 }
 
@@ -491,8 +495,8 @@ stance_slots = |stance| match stance {
     Turtle => [(1, 4), (1, 5), (0, 4), (0, 5), (1, 3), (1, 6), (0, 3), (0, 6), (2, 4), (2, 5)]
 }
 
-spawn_ships : Side, Stance, List(Hull) -> List(Ship)
-spawn_ships = |side, stance, hulls| {
+spawn_ships : Side, Stance, List(Hull), U64 -> List(Ship)
+spawn_ships = |side, stance, hulls, hp_bonus| {
     ordered = sort_hulls_desc(hulls)
     slots = stance_slots(stance)
     List.map_with_index(ordered, |hull, idx| {
@@ -507,8 +511,8 @@ spawn_ships = |side, stance, hulls| {
             id: idx + 1,
             side,
             hull,
-            hp: stats.max_hp,
-            max_hp: stats.max_hp,
+            hp: stats.max_hp + hp_bonus,
+            max_hp: stats.max_hp + hp_bonus,
             x,
             y,
             alive: Bool.True,
@@ -530,8 +534,8 @@ centroid = |ships| {
     }
 }
 
-make_ready_battle : Arena, List(Hull), Stance, U64, Bool, List(SelfGhost) -> Battle
-make_ready_battle = |arena, player_hulls, player_stance, rival_id, use_self_ghost, self_ghosts| {
+make_ready_battle : Arena, List(Hull), Stance, U64, Bool, List(SelfGhost), U64 -> Battle
+make_ready_battle = |arena, player_hulls, player_stance, rival_id, use_self_ghost, self_ghosts, alert| {
     rival_info = match (use_self_ghost, List.last(self_ghosts)) {
         (Bool.True, Ok(g)) => {
             id: 0,
@@ -542,8 +546,10 @@ make_ready_battle = |arena, player_hulls, player_stance, rival_id, use_self_ghos
         }
         _ => rival_spec(rival_id)
     }
-    p_ships = spawn_ships(Player, player_stance, player_hulls)
-    r_ships = spawn_ships(Rival, rival_info.stance, rival_info.fleet)
+    p_ships = spawn_ships(Player, player_stance, player_hulls, 0)
+    # Escalation: each rival already beaten raises the alert level, so later
+    # foes field tougher hulls (+4 HP/ship/alert, +1 ATK per 2 alert in volleys).
+    r_ships = spawn_ships(Rival, rival_info.stance, rival_info.fleet, alert * 4)
     fog0 = update_player_fog(arena, empty_fog(arena), p_ships)
     pc = centroid(p_ships)
     rc = centroid(r_ships)
@@ -560,6 +566,7 @@ make_ready_battle = |arena, player_hulls, player_stance, rival_id, use_self_ghos
         player_frames: [{ tick: 0, x: pc.0, y: pc.1, state: "ready" }],
         rival_frames: [{ tick: 0, x: rc.0, y: rc.1, state: "ready" }],
         markers: [],
+        alert,
         los_blocks: 0,
         nebula_hits: 0,
         volleys: 0,
@@ -579,7 +586,7 @@ init = |seed| {
     stance = Wedge
     order = Focus
     active_rival = 1
-    battle = make_ready_battle(arena, fleet, stance, active_rival, Bool.False, [])
+    battle = make_ready_battle(arena, fleet, stance, active_rival, Bool.False, [], 0)
     {
         initial_seed: clean_seed,
         seed: clean_seed,
@@ -596,6 +603,8 @@ init = |seed| {
         self_ghosts: [],
         all_markers: [],
         wins: 0,
+        beaten: [],
+        strikes: 0,
         losses: 0,
         draws: 0,
         skirmishes: 0,
@@ -605,7 +614,7 @@ init = |seed| {
         total_nebula_hits: 0,
         phase: "ready",
         command_log: [],
-        notice: "Fleet staged (100/100). Type 'engage' to battle Iron Bastion, or 'help'.",
+        notice: "Fleet staged (100/100) vs Hornet Swarm. GOAL: beat all 4 rivals before 4 strikes. Buttons are exact commands.",
         inspect: "",
     }
 }
@@ -843,9 +852,9 @@ pick_target = |arena, attacker, enemies, order| {
     { target: chosen, los_blocks: check_res.blocks }
 }
 
-compute_shot_damage : Arena, Ship, Ship, List(Ship), Stance, Order, Stance, Order -> { dmg : U64, nebula : Bool }
-compute_shot_damage = |arena, attacker, target, target_allies, atk_stance, atk_order, def_stance, def_order| {
-    atk = attack_power(attacker, target, atk_stance, atk_order)
+compute_shot_damage : Arena, Ship, Ship, List(Ship), Stance, Order, Stance, Order, U64 -> { dmg : U64, nebula : Bool }
+compute_shot_damage = |arena, attacker, target, target_allies, atk_stance, atk_order, def_stance, def_order, atk_bonus| {
+    atk = attack_power(attacker, target, atk_stance, atk_order) + atk_bonus
     def = defense_power(target, target_allies, def_stance, def_order)
     raw = if atk > def + 2 { atk - def } else { 2 }
     neb = has_nebula_on_line(arena, make_cell(attacker.x, attacker.y), make_cell(target.x, target.y))
@@ -860,8 +869,8 @@ compute_shot_damage = |arena, attacker, target, target_allies, atk_stance, atk_o
 
 DamageHit : { id : U64, dmg : U64, nebula : Bool }
 
-accumulate_fleet_volley : Arena, List(Ship), List(Ship), Stance, Order, Stance, Order -> { hits : List(DamageHit), los_blocks : U64, nebula_hits : U64, shots : U64 }
-accumulate_fleet_volley = |arena, attackers, defenders, atk_stance, atk_order, def_stance, def_order| {
+accumulate_fleet_volley : Arena, List(Ship), List(Ship), Stance, Order, Stance, Order, U64 -> { hits : List(DamageHit), los_blocks : U64, nebula_hits : U64, shots : U64 }
+accumulate_fleet_volley = |arena, attackers, defenders, atk_stance, atk_order, def_stance, def_order, atk_bonus| {
     List.fold(attackers, { hits: [], los_blocks: 0.U64, nebula_hits: 0.U64, shots: 0.U64 }, |acc, ship| {
         if !ship.alive {
             acc
@@ -870,7 +879,7 @@ accumulate_fleet_volley = |arena, attackers, defenders, atk_stance, atk_order, d
             match picked.target {
                 Err(_) => { ..acc, los_blocks: acc.los_blocks + picked.los_blocks }
                 Ok(target) => {
-                    shot = compute_shot_damage(arena, ship, target, defenders, atk_stance, atk_order, def_stance, def_order)
+                    shot = compute_shot_damage(arena, ship, target, defenders, atk_stance, atk_order, def_stance, def_order, atk_bonus)
                     {
                         hits: List.append(acc.hits, { id: target.id, dmg: shot.dmg, nebula: shot.nebula }),
                         los_blocks: acc.los_blocks + picked.los_blocks,
@@ -948,8 +957,8 @@ step_battle_tick = |m| {
         next_p_pos = move_fleet(m.arena, b.player_ships, b.rival_ships, b.rival_ships, m.order)
         next_r_pos = move_fleet(m.arena, b.rival_ships, b.player_ships, b.player_ships, b.rival_order)
         # Simultaneous firing from post-move positions using id-spatial LOS + nebula modifiers.
-        p_volley = accumulate_fleet_volley(m.arena, next_p_pos, next_r_pos, m.stance, m.order, b.rival_stance, b.rival_order)
-        r_volley = accumulate_fleet_volley(m.arena, next_r_pos, next_p_pos, b.rival_stance, b.rival_order, m.stance, m.order)
+        p_volley = accumulate_fleet_volley(m.arena, next_p_pos, next_r_pos, m.stance, m.order, b.rival_stance, b.rival_order, 0)
+        r_volley = accumulate_fleet_volley(m.arena, next_r_pos, next_p_pos, b.rival_stance, b.rival_order, m.stance, m.order, b.alert / 2)
         p_res = apply_damage_list(next_p_pos, r_volley.hits, next_tick, b.rival_order)
         r_res = apply_damage_list(next_r_pos, p_volley.hits, next_tick, m.order)
         next_fog = update_player_fog(m.arena, b.fog, p_res.ships)
@@ -995,7 +1004,7 @@ step_battle_tick = |m| {
             {
                 ..base_m,
                 phase: "active",
-                notice: "Tick ${next_tick.to_str()}: You ${p_alive.to_str()} ships (${living_hp_sum(p_res.ships).to_str()} HP) vs ${b.rival_name} ${r_alive.to_str()} ships (${living_hp_sum(r_res.ships).to_str()} HP).",
+                notice: "Tick ${next_tick.to_str()}/${max_battle_ticks.to_str()}: you ${p_alive.to_str()} ships (${living_hp_sum(p_res.ships).to_str()} HP), ${visible_foe_count(next_fog, r_res.ships).to_str()} foe(s) in sensor view. Unseen foes stay hidden.",
             }
         } else {
             finalize_battle(base_m)
@@ -1022,6 +1031,87 @@ last_marker_or_centroid = |markers, side, ships, _tick| {
             (c.0, c.1, "stalemate_draw")
         }
     }
+}
+
+
+# ---------------------------------------------------------------------------
+# Campaign: beat all 4 rivals before 4 strikes; alert escalates per rival beaten
+# ---------------------------------------------------------------------------
+
+max_strikes : U64
+max_strikes = 4
+
+alert_level : Model -> U64
+alert_level = |m| if List.len(m.beaten) > 3 { 3 } else { List.len(m.beaten) }
+
+campaign_state : Model -> Str
+campaign_state = |m| {
+    if List.len(m.beaten) >= 4 { "won" }
+    else if m.strikes >= max_strikes { "lost" }
+    else { "active" }
+}
+
+campaign_over : Model -> Bool
+campaign_over = |m| campaign_state(m) != "active"
+
+grade_of : Model -> Str
+grade_of = |m| {
+    if campaign_state(m) == "lost" {
+        if List.len(m.beaten) >= 2 { "C" } else if List.len(m.beaten) == 1 { "D" } else { "F" }
+    } else if m.score >= 1200 { "S" }
+    else if m.score >= 900 { "A" }
+    else if m.score >= 650 { "B" }
+    else if m.score >= 400 { "C" }
+    else if m.score >= 150 { "D" }
+    else { "F" }
+}
+
+ship_visible : Fog.State, Ship -> Bool
+ship_visible = |fog, ship| match Fog.at(fog, make_cell(ship.x, ship.y)) {
+    Ok(Fog.Tile.Visible) => Bool.True
+    _ => Bool.False
+}
+
+visible_foe_count : Fog.State, List(Ship) -> U64
+visible_foe_count = |fog, ships| List.fold(ships, 0, |acc, sh| if sh.alive and ship_visible(fog, sh) { acc + 1 } else { acc })
+
+goal_line : Model -> Str
+goal_line = |m| {
+    beaten_str = if List.len(m.beaten) == 0 {
+        "none yet"
+    } else {
+        "rivals ${Str.join_with(List.map(m.beaten, |r| r.to_str()), ",")}"
+    }
+    "GOAL: beat all 4 rivals (${List.len(m.beaten).to_str()}/4, ${beaten_str}) before ${max_strikes.to_str()} strikes (${m.strikes.to_str()}/${max_strikes.to_str()})."
+}
+
+danger_line : Model -> Str
+danger_line = |m| {
+    cost = fleet_cost(m.fleet)
+    if campaign_state(m) == "won" {
+        "DANGER: none - campaign WON. [restart] starts a fresh campaign, setup kept."
+    } else if campaign_state(m) == "lost" {
+        "DANGER: campaign LOST at ${m.strikes.to_str()} strikes. [restart] keeps your setup."
+    } else if !budget_valid(m.fleet) {
+        "DANGER: fleet ${cost.to_str()}/100 cannot engage - load a preset or add hulls."
+    } else if m.battle.outcome == "active" {
+        clock = if m.battle.tick >= 30 {
+            " Clock: ${(max_battle_ticks - m.battle.tick).to_str()}t left, HP decides."
+        } else {
+            ""
+        }
+        "DANGER: live, setup locked; ${visible_foe_count(m.battle.fog, m.battle.rival_ships).to_str()} foe(s) seen.${clock}"
+    } else if cost < 100 {
+        "DANGER: understrength ${cost.to_str()}/100 vs a 100-pt ghost at alert ${alert_level(m).to_str()}."
+    } else {
+        "DANGER: ${m.battle.rival_name} (${stance_code(m.battle.rival_stance)}/${order_code(m.battle.rival_order)}) at alert ${alert_level(m).to_str()} (+${(alert_level(m) * 4).to_str()} HP/ship)."
+    }
+}
+
+grade_line : Model -> Str
+grade_line = |m| {
+    suffix = if campaign_over(m) { "final" } else { "provisional" }
+    "Grade: ${grade_of(m)} (${suffix}) | Score ${m.score.to_str()} | Alert ${alert_level(m).to_str()} | Campaign ${campaign_state(m)}"
 }
 
 finalize_battle : Model -> Model
@@ -1063,21 +1153,51 @@ finalize_battle = |m| {
     next_overlay = Overlay.add_attempt(Overlay.add_attempt(m.overlay, p_attempt), r_attempt)
     dur = Overlay.duration_ticks(next_overlay)
     next_ctrl = Overlay.seek_clamped(m.overlay_ctrl, dur, dur)
-    self_bonus = if b.rival_id == 0 and b.outcome == "win" { 50 } else { 0 }
-    # Combat is deterministic: the identical battle pays once. Change
-    # rival, seed, stance, order, or fleet to score again.
-    score_key = "${b.rival_id.to_str()}/${m.seed.to_str()}/${stance_code(m.stance)}/${order_code(m.order)}/${Str.join_with(List.map(m.fleet, |h| hull_stats(h).name), ",")}"
+    # A self-ghost built from a weak fleet is an exhibition, not a campaign
+    # win: it pays a token 10 and never advances the beaten list.
+    ghost_cost = match List.last(m.self_ghosts) {
+        Ok(g) => fleet_cost(g.fleet)
+        Err(_) => 0
+    }
+    exhibition = b.rival_id == 0 and ghost_cost < 80
+    self_bonus = if b.rival_id == 0 and b.outcome == "win" and !exhibition { 50 } else { 0 }
+    # Combat is deterministic, so score pays for the first win (or draw)
+    # against each rival only: re-seeding, stance/order swaps and fleet
+    # permutations against an already-beaten ghost cannot farm grade points.
+    score_key = "${b.rival_id.to_str()}/${b.outcome}"
     already_scored = List.any(m.scored_keys, |k| k == score_key)
+    speed_bonus = if b.tick < max_battle_ticks { (max_battle_ticks - b.tick) * 2 } else { 0 }
     delta_score = if already_scored {
         0
+    } else if exhibition {
+        if b.outcome == "win" { 10 } else { 0 }
     } else if b.outcome == "win" {
-        100 + living_hp_sum(b.player_ships) + self_bonus
+        100 + living_hp_sum(b.player_ships) + b.rival_id * 20 + b.alert * 25 + speed_bonus + self_bonus
     } else if b.outcome == "draw" {
-        40
+        20
     } else {
-        10
+        0
     }
     new_score = m.score + delta_score
+    beaten_next = if b.outcome == "win" and b.rival_id >= 1 and !List.any(m.beaten, |r| r == b.rival_id) {
+        List.append(m.beaten, b.rival_id)
+    } else {
+        m.beaten
+    }
+    strikes_next = m.strikes + (if b.outcome == "loss" and b.rival_id >= 1 { 1 } else { 0 })
+    campaign_note = if List.len(beaten_next) >= 4 {
+        " CAMPAIGN WON!"
+    } else if strikes_next >= max_strikes {
+        " CAMPAIGN LOST - [restart] keeps your setup."
+    } else if b.outcome == "win" and b.rival_id >= 1 {
+        " Rivals beaten ${List.len(beaten_next).to_str()}/4, alert rises."
+    } else if b.outcome == "loss" and b.rival_id >= 1 {
+        " Strike ${strikes_next.to_str()}/${max_strikes.to_str()}."
+    } else if exhibition {
+        " Exhibition ghost: no campaign credit."
+    } else {
+        ""
+    }
     ghost : SelfGhost
     ghost = {
         id: sk_id,
@@ -1101,15 +1221,17 @@ finalize_battle = |m| {
         self_ghosts: next_ghosts,
         all_markers: next_markers,
         wins: w,
+        beaten: beaten_next,
+        strikes: strikes_next,
         losses: l,
         draws: d,
         skirmishes: sk_id,
         score: new_score,
-        scored_keys: if already_scored { m.scored_keys } else { List.append(m.scored_keys, score_key) },
+        scored_keys: if already_scored or delta_score == 0 or exhibition { m.scored_keys } else { List.append(m.scored_keys, score_key) },
         total_los_blocks: m.total_los_blocks + b.los_blocks,
         total_nebula_hits: m.total_nebula_hits + b.nebula_hits,
         phase: b.outcome,
-        notice: "${verdict} vs ${b.rival_name} in ${b.tick.to_str()} ticks! +${delta_score.to_str()} pts${if already_scored { " (identical battle already scored — change rival/seed/fleet)" } else { "" }} (LOS ${b.los_blocks.to_str()}, neb ${b.nebula_hits.to_str()}). Ghost saved.",
+        notice: "${verdict} vs ${b.rival_name} in ${b.tick.to_str()} ticks! +${delta_score.to_str()} pts${if already_scored { " (this rival already scored - beat a new rival to score)" } else { "" }}.${campaign_note} Ghost saved.",
     }
 }
 
@@ -1126,43 +1248,59 @@ cap_tail = |items, cap| {
 # ---------------------------------------------------------------------------
 # Command Dispatch & Update
 # ---------------------------------------------------------------------------
+# Canonicalise input so the recorded tape always replays to the same state:
+# lowercase, tabs and snapshot delimiters become spaces, runs collapse.
+# An empty command is a status request, never a silent no-op.
+normalize_cmd : Str -> Str
+normalize_cmd = |raw| {
+    lowered = RocText.lowercase(Str.trim(raw))
+    spaced = List.map(Str.to_utf8(lowered), |b| if b == 58 or b == 59 or b == 9 { 32 } else { b })
+    text = match Str.from_utf8(spaced) {
+        Ok(t) => t
+        Err(_) => ""
+    }
+    parts = List.keep_if(Str.split_on(text, " "), |part| part != "")
+    joined = Str.join_with(parts, " ")
+    if joined == "" { "status" } else { joined }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _dt, raw_cmd| {
-    cmd = RocText.lowercase(Str.trim(raw_cmd))
-    if cmd == "" {
-        m
-    } else if cmd == "reset" {
-        fresh = init(m.seed)
-        { ..fresh, notice: "Arena reset for seed ${m.seed.to_str()} (100/100 budget staged)." }
-    } else if List.len(m.command_log) >= max_command_log {
-        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new arena." }
+    cmd = normalize_cmd(raw_cmd)
+    if List.len(m.command_log) >= max_command_log {
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Snapshot this run; a fresh host seed starts over." }
     } else {
-        next = dispatch(m, cmd)
-        record_cmd(next, cmd)
+        record_cmd(dispatch(m, cmd), cmd)
     }
 }
 
+
+# Same dispatch as the world program, so "records" toggles and is taped
+# like every other command instead of living outside the snapshot.
 stdio_update : Model, Str -> Model
-stdio_update = |m, line| {
-    cmd = RocText.lowercase(Str.trim(line))
-    if cmd == "records" {
-        { ..m, inspect: "records" }
-    } else {
-        update(m, 1, line)
-    }
-}
+stdio_update = |m, line| update(m, 1, line)
 
 toggle_inspect : Model, Str -> Model
 toggle_inspect = |m, mode| { ..m, inspect: if m.inspect == mode { "" } else { mode } }
-
 dispatch : Model, Str -> Model
 dispatch = |m, cmd| {
-    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    parts = List.keep_if(Str.split_on(cmd, " "), |part| part != "")
     verb = List.first(parts) ?? ""
     arg1 = List.get(parts, 1) ?? ""
     arg2 = List.get(parts, 2) ?? ""
-    if verb == "help" or verb == "?" {
+    argc = List.len(parts) - 1
+    no_arg = ["engage", "run", "next", "step", "mirror", "clear", "status", "close", "reset", "restart", "new", "help", "?", "legend", "map", "board", "fleet", "roster", "graph", "export", "records"]
+    one_arg = ["rival", "seed", "stance", "formation", "order", "add", "remove", "rm", "preset"]
+    known = List.any(no_arg, |v| v == verb) or List.any(one_arg, |v| v == verb) or verb == "overlay" or verb == "replay"
+    if !known {
+        { ..m, notice: "Unknown command '${cmd}'. Nothing changed - type 'help'." }
+    } else if List.any(no_arg, |v| v == verb) and argc != 0 {
+        { ..m, notice: "Usage: ${verb} (no arguments). Nothing changed." }
+    } else if List.any(one_arg, |v| v == verb) and argc != 1 {
+        { ..m, notice: "Usage: ${verb} <one argument>. Nothing changed." }
+    } else if (verb == "overlay" or verb == "replay") and argc > 2 {
+        { ..m, notice: "Usage: replay [<tick>|step|back|play|loop|speed <n>|filter <f>]. Nothing changed." }
+    } else if verb == "help" or verb == "?" {
         toggle_inspect(m, "help")
     } else if verb == "legend" or verb == "map" or verb == "board" {
         toggle_inspect(m, "legend")
@@ -1176,6 +1314,10 @@ dispatch = |m, cmd| {
         toggle_inspect(m, "records")
     } else if verb == "overlay" or verb == "replay" {
         cmd_replay(m, arg1, arg2)
+    } else if verb == "close" {
+        { ..m, inspect: "", notice: "Back to the arena. ${goal_line(m)}" }
+    } else if verb == "status" {
+        { ..m, inspect: "", notice: "${goal_line(m)} ${grade_line(m)}" }
     } else {
         base = { ..m, inspect: "" }
         match verb {
@@ -1194,21 +1336,66 @@ dispatch = |m, cmd| {
             "rm" => cmd_remove_hull(base, arg1)
             "clear" => cmd_clear_fleet(base)
             "preset" => cmd_preset(base, arg1)
-            "status" => base
-            _ => { ..base, notice: "Unknown command '${cmd}'. Type 'help'." }
+            "reset" => cmd_reset(base)
+            "restart" => cmd_restart(base)
+            "new" => cmd_restart(base)
+            _ => { ..m, notice: "Unknown command '${cmd}'. Nothing changed - type 'help'." }
         }
     }
 }
 
+# reset restages the current matchup only; restart starts a fresh campaign.
+# Both keep the player's setup (fleet/stance/order/rival/seed) and both are
+# recorded on the tape, so snapshots replay them exactly.
+cmd_reset : Model -> Model
+cmd_reset = |m| {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else {
+        next = restage_battle(m)
+        { ..next, notice: "Battle restaged vs ${next.battle.rival_name}; campaign, score and setup kept." }
+    }
+}
+
+cmd_restart : Model -> Model
+cmd_restart = |m| {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else {
+        fresh = init(m.seed)
+        kept = {
+            ..fresh,
+            initial_seed: m.initial_seed,
+            command_log: m.command_log,
+            arena: m.arena,
+            fleet: m.fleet,
+            stance: m.stance,
+            order: m.order,
+            active_rival: m.active_rival,
+        }
+        next = restage_battle(kept)
+        { ..next, notice: "Fresh campaign vs ${next.battle.rival_name}; fleet/stance/order/seed kept. Beat all 4 rivals before ${max_strikes.to_str()} strikes." }
+    }
+}
+
+setup_locked : Model -> Bool
+setup_locked = |m| m.battle.outcome == "active" and m.battle.tick > 0
+
+locked_notice : Model -> Model
+locked_notice = |m| { ..m, notice: "Battle live at tick ${m.battle.tick.to_str()}: setup locked. Finish it with [step] or [engage]; stance/order may still change." }
+
+
 restage_battle : Model -> Model
 restage_battle = |m| {
-    b = make_ready_battle(m.arena, m.fleet, m.stance, m.active_rival, m.use_self_ghost, m.self_ghosts)
+    b = make_ready_battle(m.arena, m.fleet, m.stance, m.active_rival, m.use_self_ghost, m.self_ghosts, alert_level(m))
     { ..m, battle: b, phase: "ready" }
 }
 
 cmd_engage : Model -> Model
 cmd_engage = |m| {
-    if !budget_valid(m.fleet) {
+    if campaign_over(m) {
+        { ..m, notice: "Campaign ${campaign_state(m)} (grade ${grade_of(m)}). [restart] for a fresh campaign, setup kept." }
+    } else if !budget_valid(m.fleet) {
         cost = fleet_cost(m.fleet)
         { ..m, notice: "Budget invalid (${cost.to_str()}/${max_budget.to_str()}). Fix fleet before engaging." }
     } else {
@@ -1223,7 +1410,9 @@ cmd_engage = |m| {
 
 cmd_step : Model -> Model
 cmd_step = |m| {
-    if !budget_valid(m.fleet) {
+    if campaign_over(m) {
+        { ..m, notice: "Campaign ${campaign_state(m)} (grade ${grade_of(m)}). [restart] for a fresh campaign, setup kept." }
+    } else if !budget_valid(m.fleet) {
         cost = fleet_cost(m.fleet)
         { ..m, notice: "Budget invalid (${cost.to_str()}/${max_budget.to_str()}). Fix fleet before stepping." }
     } else {
@@ -1238,7 +1427,9 @@ cmd_step = |m| {
 
 cmd_rival : Model, Str -> Model
 cmd_rival = |m, arg| {
-    if arg == "self" or arg == "mirror" {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else     if arg == "self" or arg == "mirror" {
         match List.last(m.self_ghosts) {
             Ok(g) => {
                 next = restage_battle({ ..m, use_self_ghost: Bool.True })
@@ -1263,7 +1454,9 @@ cmd_rival = |m, arg| {
 
 cmd_seed : Model, Str -> Model
 cmd_seed = |m, arg| {
-    match RocText.canonical_u64(arg) {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else     match RocText.canonical_u64(arg) {
         Ok(raw_seed) => {
             s = raw_seed % 1000000
             arena = build_arena(s)
@@ -1306,7 +1499,9 @@ cmd_order = |m, arg| {
 
 cmd_add_hull : Model, Str -> Model
 cmd_add_hull = |m, arg| {
-    match parse_hull(arg) {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else     match parse_hull(arg) {
         Err(_) => { ..m, notice: "Usage: add <dreadnought|cruiser|frigate|corvette>." }
         Ok(hull) => {
             stats = hull_stats(hull)
@@ -1337,7 +1532,9 @@ remove_first_hull = |hulls, target| {
 
 cmd_remove_hull : Model, Str -> Model
 cmd_remove_hull = |m, arg| {
-    match parse_hull(arg) {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else     match parse_hull(arg) {
         Err(_) => { ..m, notice: "Usage: remove <dreadnought|cruiser|frigate|corvette>." }
         Ok(hull) => match remove_first_hull(m.fleet, hull) {
             Err(_) => { ..m, notice: "No ${hull_stats(hull).name} in fleet to remove." }
@@ -1351,13 +1548,19 @@ cmd_remove_hull = |m, arg| {
 
 cmd_clear_fleet : Model -> Model
 cmd_clear_fleet = |m| {
-    next = restage_battle({ ..m, fleet: [] })
-    { ..next, notice: "Fleet cleared (0/100). Add hulls before engaging." }
+    if setup_locked(m) {
+        locked_notice(m)
+    } else {
+        next = restage_battle({ ..m, fleet: [] })
+        { ..next, notice: "Fleet cleared (0/100). Add hulls before engaging." }
+    }
 }
 
 cmd_preset : Model, Str -> Model
 cmd_preset = |m, arg| {
-    match preset_fleet(arg) {
+    if setup_locked(m) {
+        locked_notice(m)
+    } else     match preset_fleet(arg) {
         Err(_) => { ..m, notice: "Usage: preset <balanced|swarm|brawler|lancer>." }
         Ok((fleet, stance, order, label)) => {
             next = restage_battle({ ..m, fleet, stance, order })
@@ -1385,10 +1588,13 @@ cmd_replay = |m, arg1, arg2| {
         { ..m, inspect: "overlay", overlay_ctrl: Overlay.set_loop(m.overlay_ctrl, next_loop), notice: "Replay loop: ${if next_loop { "on" } else { "off" }}." }
     } else if arg1 == "speed" {
         match RocText.canonical_u64(arg2) {
-            Ok(sp) => {
-                ctrl = Overlay.set_speed_x100(m.overlay_ctrl, sp)
-                { ..m, inspect: "overlay", overlay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}x100." }
-            }
+            Ok(sp) =>
+                if sp < 25 or sp > 1600 {
+                    { ..m, inspect: "overlay", notice: "Usage: replay speed <25..1600>. Nothing changed." }
+                } else {
+                    ctrl = Overlay.set_speed_x100(m.overlay_ctrl, sp)
+                    { ..m, inspect: "overlay", overlay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}x100." }
+                }
             Err(_) => { ..m, inspect: "overlay", notice: "Usage: replay speed <25..1600>." }
         }
     } else if arg1 == "step" {
@@ -1407,7 +1613,12 @@ cmd_replay = |m, arg1, arg2| {
             { ..m, inspect: "overlay", overlay_filter: Failures, notice: "Replay filter: failures." }
         } else {
             match RocText.canonical_u64(arg2) {
-                Ok(n) => { ..m, inspect: "overlay", overlay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()}." }
+                Ok(n) =>
+                    if n < 1 or n > 64 {
+                        { ..m, inspect: "overlay", notice: "Usage: replay filter <all|winners|failures|1..64>. Nothing changed." }
+                    } else {
+                        { ..m, inspect: "overlay", overlay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()}." }
+                    }
                 Err(_) => { ..m, inspect: "overlay", notice: "Usage: replay filter <all|winners|failures|N>." }
             }
         }
@@ -1465,7 +1676,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 status_header : Model -> Str
 status_header = |m| {
@@ -1474,7 +1685,7 @@ status_header = |m| {
     banner = "=== GHOST ARMADA === Seed ${m.seed.to_str()} | ${m.phase} | Score ${m.score.to_str()}"
     line1 = "W/L/D ${m.wins.to_str()}/${m.losses.to_str()}/${m.draws.to_str()} | Budget ${cost.to_str()}/${max_budget.to_str()} [${ok_tag}] | Ghosts ${List.len(m.self_ghosts).to_str()}"
     line2 = "Stance ${stance_code(m.stance)} | Order ${order_code(m.order)} | vs ${m.battle.rival_name}"
-    "${banner}\n${line1}\n${line2}"
+    "${banner}\n${line1}\n${line2}\n${goal_line(m)}\n${danger_line(m)}\n${grade_line(m)}"
 }
 
 ship_at : List(Ship), U64, U64 -> Try(Ship, [None])
@@ -1494,7 +1705,14 @@ render_arena_row = |m, y| {
         match ship_at(m.battle.player_ships, x, y) {
             Ok(s) => hull_stats(s.hull).glyph
             Err(_) => match ship_at(m.battle.rival_ships, x, y) {
-                Ok(s) => RocText.lowercase(hull_stats(s.hull).glyph)
+                Ok(s) =>
+                    if ship_visible(m.battle.fog, s) {
+                        RocText.lowercase(hull_stats(s.hull).glyph)
+                    } else if is_nebula(m.arena, c) {
+                        "~"
+                    } else {
+                        " "
+                    }
                 Err(_) =>
                     if is_asteroid(m.arena, c) { "#" }
                     else if is_nebula(m.arena, c) { "~" }
@@ -1513,6 +1731,68 @@ render_arena_row = |m, y| {
     "${row_lbl}|${Str.join_with(cells, " ")}|"
 }
 
+next_stance_code : Stance -> Str
+next_stance_code = |st| match st {
+    Wedge => "line"
+    Line => "flank"
+    Flank => "turtle"
+    Turtle => "wedge"
+}
+
+next_order_code : Order -> Str
+next_order_code = |o| match o {
+    Focus => "kite"
+    Kite => "rush"
+    Rush => "screen"
+    Screen => "focus"
+}
+
+next_preset_code : Model -> Str
+next_preset_code = |m| {
+    if m.fleet == [Dreadnought, Cruiser, Frigate, Corvette, Corvette] { "swarm" }
+    else if List.len(m.fleet) == 10 { "brawler" }
+    else if m.fleet == [Dreadnought, Dreadnought, Corvette, Corvette] { "lancer" }
+    else { "balanced" }
+}
+
+# Every label inside [] is an exact command the text box / deck / terminal
+# accepts verbatim, and only commands that do something in this state appear.
+buttons_line : Model -> Str
+buttons_line = |m| {
+    row = |cmds| "Buttons: ${Str.join_with(List.map(cmds, |c| "[${c}]"), " ")}"
+    if m.inspect == "overlay" {
+        "${row(["replay step", "replay back", "replay play", "close"])}\n${row(["help", "restart"])}"
+    } else if m.inspect != "" {
+        if campaign_over(m) or !budget_valid(m.fleet) {
+            row(["close", "fleet", "help", "restart"])
+        } else {
+            row(["close", "engage", "fleet", "help"])
+        }
+    } else if campaign_over(m) {
+        "${row(["restart", "overlay", "records", "help"])}\n${row(["fleet", "legend"])}"
+    } else if m.battle.outcome == "active" {
+        "${row(["step", "engage", "order ${next_order_code(m.order)}", "stance ${next_stance_code(m.stance)}"])}\n${row(["help", "legend"])}"
+    } else if !budget_valid(m.fleet) {
+        can_add = fleet_cost(m.fleet) + 10 <= max_budget and List.len(m.fleet) < max_fleet_ships
+        first = if can_add {
+            ["preset balanced", "preset brawler", "add corvette"]
+        } else {
+            ["preset balanced", "preset brawler", "clear"]
+        }
+        "${row(first)}\n${row(["fleet", "help", "restart"])}"
+    } else if m.battle.outcome == "win" or m.battle.outcome == "loss" or m.battle.outcome == "draw" {
+        first = if List.len(m.self_ghosts) > 0 {
+            ["next", "engage", "mirror", "overlay"]
+        } else {
+            ["next", "engage", "overlay"]
+        }
+        "${row(first)}\n${row(["preset ${next_preset_code(m)}", "fleet", "help", "restart"])}"
+    } else {
+        "${row(["engage", "step", "next", "preset ${next_preset_code(m)}"])}\n${row(["stance ${next_stance_code(m.stance)}", "order ${next_order_code(m.order)}", "fleet", "help"])}"
+    }
+}
+
+
 view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
@@ -1521,9 +1801,9 @@ view_main = |m| {
     rows = List.map(range_u64(arena_rows), |y| render_arena_row(m, y))
     fog = fog_counts(m.battle.fog)
     p_alive = living_count(m.battle.player_ships)
-    r_alive = living_count(m.battle.rival_ships)
-    stats = "Tick ${m.battle.tick.to_str()} | You ${p_alive.to_str()} | Foe ${r_alive.to_str()} | FOV ${fog.visible.to_str()}v/${fog.explored.to_str()}e | LOS ${m.battle.los_blocks.to_str()} Neb ${m.battle.nebula_hits.to_str()}"
-    hint = "[Engage engage] [Step step] [Next next] [Help help]"
+    r_seen = visible_foe_count(m.battle.fog, m.battle.rival_ships)
+    stats = "Tick ${m.battle.tick.to_str()}/${max_battle_ticks.to_str()} | You ${p_alive.to_str()} | Foe seen ${r_seen.to_str()} | FOV ${fog.visible.to_str()}v/${fog.explored.to_str()}e | LOS ${m.battle.los_blocks.to_str()} Neb ${m.battle.nebula_hits.to_str()}"
+    hint = buttons_line(m)
     short_notice = clip_ascii(m.notice, 76)
     lines = List.concat(
         [header, col_hdr, top],
@@ -1568,7 +1848,7 @@ view_overlay = |m| {
     title = "--- MULTI-REPLAY OVERLAY (t=${tick.to_str()}/${dur.to_str()}, n=${List.len(tl.attempts).to_str()}, X=${List.len(fails).to_str()}) ---"
     lines = List.concat(
         [status_header(m), title, top],
-        List.concat(rows, List.concat([top], List.concat(sample_lines, ["Key: P=self R=rival *=overlap X=wreck #=rock ~=neb"]))),
+        List.concat(rows, List.concat([top], List.concat(sample_lines, ["Key: P=self R=rival *=overlap X=wreck #=rock ~=neb", buttons_line(m)]))),
     )
     Str.join_with(lines, "\n")
 }
@@ -1597,7 +1877,7 @@ view_fleet = |m| {
         ],
         if List.len(ghost_lines) == 0 { ["  (none yet — run 'engage')"] } else { ghost_lines },
     )
-    Str.join_with(List.append(lines, "Type 'fleet' to close."), "\n")
+    Str.join_with(List.append(lines, buttons_line(m)), "\n")
 }
 
 view_graph : Model -> Str
@@ -1605,7 +1885,7 @@ view_graph = |m| {
     triples = graph_triples(m)
     t_lines = List.map(List.take_first(triples, 18), |t| clip_ascii(" (${t.s}, ${t.p}, ${t.o})", 76))
     lines = List.concat([status_header(m), "--- ID-GRAPH TRIPLES (id.ghost-armada/v1) ---"], t_lines)
-    Str.join_with(List.append(lines, "Type 'graph' to close."), "\n")
+    Str.join_with(List.append(lines, buttons_line(m)), "\n")
 }
 
 view_export : Model -> Str
@@ -1619,7 +1899,7 @@ view_export = |m| {
         "Overlay attempts: ${List.len(m.overlay.attempts).to_str()} | bytes: ${List.len(Str.to_utf8(ov_json)).to_str()}",
         "Duration ticks: ${Overlay.duration_ticks(m.overlay).to_str()} | Markers: ${List.len(m.all_markers).to_str()}",
         "Full JSON available via 'records' (replay_overlay + graph_records).",
-        "Type 'export' to close.",
+        buttons_line(m),
     ]
     Str.join_with(lines, "\n")
 }
@@ -1638,7 +1918,11 @@ view_help = |m| {
         "  add|remove <dreadnought|cruiser|frigate|corvette>",
         "  preset <balanced|swarm|brawler|lancer> | clear | fleet",
         "  overlay | replay [t|step|back|play|loop|speed N|filter F]",
-        "  graph | export | legend | records | reset | help",
+        "  graph | export | legend | records | close | status | help",
+        "  reset (restage battle) | restart (fresh campaign, setup kept)",
+        "GOAL: beat all 4 rivals before 4 strikes; alert toughens later foes.",
+        "Buttons rows list exact commands; type a label verbatim to run it.",
+        buttons_line(m),
     ], "\n")
 }
 
@@ -1654,7 +1938,8 @@ view_legend = |m| {
         "  x / X    Ship wreck / overlay failure marker",
         "  . / :    Visible / explored Fog-of-War tile",
         "Budget cap: 100 pts (D=40, C=25, F=15, V=10). Max 10 ships.",
-        "Type 'legend' to close.",
+        "Rival ships outside sensor FOV are hidden by fog.",
+        buttons_line(m),
     ], "\n")
 }
 
@@ -1695,6 +1980,10 @@ graph_triples = |m| {
         { s: "id.ghost-armada/v1:arena", p: "nebula_hits", o: m.total_nebula_hits.to_str() },
         { s: "id.ghost-armada/v1:overlay", p: "attempts", o: List.len(m.overlay.attempts).to_str() },
         { s: "id.ghost-armada/v1:overlay", p: "duration", o: Overlay.duration_ticks(m.overlay).to_str() },
+        { s: "id.ghost-armada/v1:campaign", p: "state", o: campaign_state(m) },
+        { s: "id.ghost-armada/v1:campaign", p: "beaten", o: List.len(m.beaten).to_str() },
+        { s: "id.ghost-armada/v1:campaign", p: "strikes", o: m.strikes.to_str() },
+        { s: "id.ghost-armada/v1:campaign", p: "grade", o: grade_of(m) },
     ]
     ghost_t = List.map(m.self_ghosts, |g| {
         { s: "id.ghost-armada/v1:ghost:${g.id.to_str()}", p: "outcome", o: g.outcome }
@@ -1751,6 +2040,11 @@ records = |m| {
         "\"order\":${JsonText.quote(order_code(m.order))}",
         "\"active_rival\":${m.battle.rival_id.to_str()}",
         "\"self_ghosts\":${List.len(m.self_ghosts).to_str()}",
+        "\"campaign\":${JsonText.quote(campaign_state(m))}",
+        "\"beaten\":[${Str.join_with(List.map(m.beaten, |r| r.to_str()), ",")}]",
+        "\"strikes\":${m.strikes.to_str()}",
+        "\"alert\":${alert_level(m).to_str()}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
         "\"los_blocks\":${m.total_los_blocks.to_str()}",
         "\"nebula_hits\":${m.total_nebula_hits.to_str()}",
         "\"destruction_markers\":[${markers_json}]",
@@ -1960,8 +2254,8 @@ expect {
     neb_arena = { bounds: arena_bounds, asteroids: [], nebulae: [neb] }
     atk = { id: 1, side: Player, hull: Dreadnought, hp: 90, max_hp: 90, x: 3, y: 4, alive: Bool.True }
     def = { id: 1, side: Rival, hull: Cruiser, hp: 56, max_hp: 56, x: 7, y: 4, alive: Bool.True }
-    s_clear = compute_shot_damage(clear_arena, atk, def, [def], Wedge, Focus, Line, Screen)
-    s_neb = compute_shot_damage(neb_arena, atk, def, [def], Wedge, Focus, Line, Screen)
+    s_clear = compute_shot_damage(clear_arena, atk, def, [def], Wedge, Focus, Line, Screen, 0)
+    s_neb = compute_shot_damage(neb_arena, atk, def, [def], Wedge, Focus, Line, Screen, 0)
     has_nebula_on_line(neb_arena, make_cell(3, 4), make_cell(7, 4)) and
         !has_nebula_on_line(clear_arena, make_cell(3, 4), make_cell(7, 4)) and
         !s_clear.nebula and s_neb.nebula and s_neb.dmg < s_clear.dmg
@@ -2041,7 +2335,7 @@ expect {
         battle: { ..m0.battle, player_ships: p_low, rival_ships: r_low, outcome: "active" },
     }
     done = step_battle_tick(custom)
-    done.battle.outcome == "draw" and done.draws == 1 and done.score == 40
+    done.battle.outcome == "draw" and done.draws == 1 and done.score == 20
 }
 
 # 26. Victory path records win, +100 base score + surviving HP, and rival failure marker.
@@ -2060,7 +2354,7 @@ expect {
         List.len(Overlay.failure_markers(done.overlay, done.battle.tick)) == 1
 }
 
-# 27. Defeat path records loss, +10 score, and player failure marker.
+# 27. Defeat path records loss, no score for losing, strike, player failure marker.
 expect {
     p_low = [{ id: 1, side: Player, hull: Corvette, hp: 1, max_hp: 22, x: 6, y: 4, alive: Bool.True }]
     r_hi = [{ id: 1, side: Rival, hull: Dreadnought, hp: 90, max_hp: 90, x: 7, y: 4, alive: Bool.True }]
@@ -2072,7 +2366,7 @@ expect {
         battle: { ..m0.battle, player_ships: p_low, rival_ships: r_hi, outcome: "active" },
     }
     done = step_battle_tick(custom)
-    done.battle.outcome == "loss" and done.losses == 1 and done.score == 10 and
+    done.battle.outcome == "loss" and done.losses == 1 and done.score == 0 and done.strikes == 1 and
         List.len(Overlay.failure_markers(done.overlay, done.battle.tick)) == 1
 }
 
@@ -2175,12 +2469,17 @@ expect {
         List.all(views, |v| !List.any(Str.to_utf8(v), |b| b == 27) and max_line_len(v) <= 78)
 }
 
-# 36. Reset preserves current seed while clearing skirmish history and restoring 100-pt default.
+# 36. Reset restages only the battle; restart clears the campaign. Both keep
+# the player's setup and replay exactly from snapshots.
 expect {
-    s0 = play(init(55), ["clear", "add frigate", "rival 2", "engage"])
+    s0 = play(init(55), ["preset brawler", "rival 2", "engage"])
     s1 = update(s0, 1, "reset")
-    s1.seed == 55 and s1.skirmishes == 0 and fleet_cost(s1.fleet) == 100 and
-        List.len(s1.command_log) == 0 and List.len(s1.overlay.attempts) == 0
+    s2 = update(s0, 1, "restart")
+    s1.seed == 55 and s1.skirmishes == s0.skirmishes and s1.score == s0.score and
+        s1.fleet == s0.fleet and s1.battle.tick == 0 and s1.battle.outcome == "ready" and
+        s2.seed == 55 and s2.skirmishes == 0 and s2.score == 0 and s2.fleet == s0.fleet and
+        s2.active_rival == 2 and List.len(s2.beaten) == 0 and s2.strikes == 0 and
+        same_model(restore(snapshot(s1)), s1) and same_model(restore(snapshot(s2)), s2)
 }
 
 # 37. Quarter-test regressions: identical engage scores once; mid-battle
@@ -2195,5 +2494,89 @@ expect {
     s.battle.tick == 2 and order_code(s.order) == "kite"
 }
 
-expect Str.contains(view(init(0)), "[Engage engage]")
+expect Str.contains(view(init(0)), "Buttons: [engage] [step] [next] [preset swarm]")
 expect update(init(0), 1, "next").active_rival == init(0).active_rival + 1
+
+# 38. Buttons are verbatim and state-aware: no dead engage on an invalid
+# fleet, no setup buttons mid-battle, campaign-over offers restart.
+expect {
+    ready = view(init(0))
+    invalid = view(update(init(0), 1, "clear"))
+    active = view(update(init(0), 1, "step"))
+    Str.contains(ready, "Buttons: [engage]") and Str.contains(ready, "[order kite]") and
+        Str.contains(invalid, "[preset balanced]") and !Str.contains(invalid, "[engage]") and
+        Str.contains(active, "Buttons: [step] [engage]") and !Str.contains(active, "[next]") and
+        Str.contains(ready, "GOAL: beat all 4 rivals") and Str.contains(ready, "DANGER:") and
+        Str.contains(ready, "Grade:")
+}
+
+# 39. Campaign WIN to completion with button-label commands only: brawler
+# preset, kite order, then engage/next up the rival ladder.
+expect {
+    s = play(init(0), ["preset brawler", "order kite", "engage", "next", "engage", "next", "engage", "next", "engage"])
+    campaign_state(s) == "won" and List.len(s.beaten) == 4 and s.wins == 4 and
+        (grade_of(s) == "S" or grade_of(s) == "A") and
+        Str.contains(view(s), "[restart]") and
+        update(s, 1, "engage").skirmishes == s.skirmishes
+}
+
+# 40. Campaign LOSE to completion: a lone corvette strikes out, engage is
+# then blocked, and restart keeps the (bad) setup while clearing strikes.
+expect {
+    s0 = play(init(0), ["clear", "add corvette", "engage", "engage", "engage", "engage"])
+    s1 = update(s0, 1, "engage")
+    s2 = update(s0, 1, "restart")
+    campaign_state(s0) == "lost" and s0.strikes == 4 and s0.losses == 4 and s0.score == 0 and
+        grade_of(s0) == "F" and s1.skirmishes == s0.skirmishes and
+        Str.contains(s1.notice, "Campaign lost") and
+        s2.strikes == 0 and List.len(s2.fleet) == 1 and campaign_state(s2) == "active"
+}
+
+# 41. Mid-battle setup is locked (no restage escape), stance/order stay live.
+expect {
+    s0 = update(init(0), 1, "step")
+    s1 = update(s0, 1, "preset swarm")
+    s2 = update(s0, 1, "seed 9")
+    s3 = update(s0, 1, "rival 2")
+    s4 = update(s0, 1, "order kite")
+    s1.fleet == s0.fleet and s1.battle.tick == 1 and Str.contains(s1.notice, "setup locked") and
+        s2.seed == 0 and s3.active_rival == 1 and s4.order == Kite
+}
+
+# 42. Re-seeding cannot farm score: the identical matchup pays once.
+expect {
+    s1 = update(init(0), 1, "engage")
+    s2 = play(s1, ["seed 99", "engage"])
+    s1.score > 0 and s2.score == s1.score and s2.skirmishes == 2
+}
+
+# 43. Weak self-ghost mirror is an exhibition: token score, no campaign credit.
+expect {
+    s = play(init(0), ["clear", "add corvette", "engage", "mirror", "preset balanced", "engage"])
+    s.wins == 1 and s.score == 10 and List.len(s.beaten) == 0 and
+        Str.contains(s.notice, "Exhibition")
+}
+
+# 44. Invalid input is loud and changes nothing; empty input is status;
+# delimiter/space tricks canonicalise so snapshots still replay exactly.
+expect {
+    s0 = init(0)
+    bad = update(s0, 1, "engage junk")
+    empty = update(s0, 1, "")
+    tricky = play(s0, ["  ENGAGE; junk ", "help", "close"])
+    bad.skirmishes == 0 and Str.contains(bad.notice, "Usage: engage") and
+        Str.contains(empty.notice, "GOAL:") and tricky.inspect == "" and
+        same_model(restore(snapshot(tricky)), tricky) and
+        same_model(restore(snapshot(empty)), empty)
+}
+
+# 45. Fog actually hides rivals at staging; wants is the documented envelope;
+# records carry the additive campaign keys.
+expect {
+    s0 = init(0)
+    rec = records(update(s0, 1, "engage"))
+    visible_foe_count(s0.battle.fog, s0.battle.rival_ships) == 0 and
+        wants(s0) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}" and
+        Str.contains(rec, "\"campaign\":") and Str.contains(rec, "\"beaten\":[") and
+        Str.contains(rec, "\"grade\":")
+}

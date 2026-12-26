@@ -241,8 +241,64 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
 
   const webWasm = byId.get("web-wasm");
   assert.equal(webWasm.kind, "platform");
+  assert.equal(webWasm.runtimeKind, "id-roc-platform");
+  assert.equal(webWasm.rocAppPlatform, true);
   assert.equal(webWasm.runSupport.hasSeed, false);
   assert.equal(webWasm.runSupport.hasSnapshotRestore, false);
+
+  const expectedRocPlatforms = [
+    "web-wasm",
+    "roc-world",
+    "roc-world-pure",
+    "roc-stdio",
+    "roc-html",
+    "roc-gopher",
+    "roc-gemini",
+    "roc-telnet",
+    "roc-ssh",
+  ];
+  const actualRocPlatforms = full.apps
+    .filter((entry) => entry.kind === "platform" || entry.rocAppPlatform === true)
+    .map((entry) => entry.id)
+    .sort();
+  assert.deepEqual(actualRocPlatforms, [...expectedRocPlatforms].sort());
+
+  for (const realPlatformId of expectedRocPlatforms) {
+    const plat = byId.get(realPlatformId);
+    assert.ok(plat, `missing ${realPlatformId}`);
+    assert.equal(plat.kind, "platform", realPlatformId);
+    assert.equal(plat.runtimeKind, "id-roc-platform", realPlatformId);
+    assert.equal(plat.rocAppPlatform, true, realPlatformId);
+  }
+  for (const machineId of ["chip-8", "wasm-4"]) {
+    const machine = byId.get(machineId);
+    assert.ok(machine, `missing ${machineId}`);
+    assert.equal(machine.kind, "cartridge-machine", machineId);
+    assert.equal(machine.programKind, "cartridge-machine", machineId);
+    assert.equal(machine.runtimeKind, "cartridge-machine", machineId);
+    assert.equal(machine.rocAppPlatform, false, machineId);
+    assert.equal(machine.hosts.world.status, "unsupported", machineId);
+    assert.equal(machine.leaderboardSupport.eligible, false, machineId);
+    assert.equal(machine.leaderboardSupport.reason, "cartridge_machine", machineId);
+    assert.notEqual(machine.primaryGenre, "platform", machineId);
+  }
+  for (const [fixtureId, expectedRole] of [
+    ["flock-roc", undefined],
+    ["rust-world", "guest-sdk"],
+    ["zig-sdk", "guest-sdk"],
+    ["roc-egui", "desktop-preview"],
+    ["roc-iced", "desktop-preview"],
+  ]) {
+    const fixture = byId.get(fixtureId);
+    assert.ok(fixture, `missing ${fixtureId}`);
+    assert.equal(fixture.kind, "fixture-subset", fixtureId);
+    assert.equal(fixture.programKind, "fixture-subset", fixtureId);
+    assert.equal(fixture.runtimeKind, "fixture-subset", fixtureId);
+    assert.equal(fixture.previewRole, expectedRole, fixtureId);
+    assert.equal(fixture.rocAppPlatform, false, fixtureId);
+    assert.equal(fixture.leaderboardSupport.reason, "fixture_subset", fixtureId);
+    assert.notEqual(fixture.primaryGenre, "platform", fixtureId);
+  }
 
   const poolFixture = byId.get("super-backroom-pool");
   assert.equal(poolFixture.hosts.world.status, "unsupported");
