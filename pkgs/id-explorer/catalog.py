@@ -9,10 +9,20 @@ import tomllib
 from pathlib import Path
 
 GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MAX_SLUG_LEN = 32
+RESERVED_PROTO_SLUGS = frozenset({
+    "__proto__",
+    "constructor",
+    "prototype",
+    "tostring",
+    "valueof",
+    "hasownproperty",
+})
 HOST_NOISE_TAGS = frozenset({
     "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
     "terminal-text", "semantic-ui", "canvas-screen",
     "roc-stdio", "roc-web-wasm", "roc-world",
+    "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
 })
 METADATA_FIELDS = (
     "category",
@@ -33,6 +43,15 @@ METADATA_FIELDS = (
     "cabinetIcon",
     "screenshot",
 )
+
+
+def _is_valid_slug(slug: object) -> bool:
+    return (
+        isinstance(slug, str)
+        and 1 <= len(slug) <= MAX_SLUG_LEN
+        and bool(GENRE_SLUG_RE.fullmatch(slug))
+        and slug.lower() not in RESERVED_PROTO_SLUGS
+    )
 
 
 def validate_store_asset_path(
@@ -59,34 +78,42 @@ def validate_catalog_metadata(
     genres = meta.get("genres")
     if not isinstance(genres, list) or not genres:
         raise ValueError(f"missing or empty genres for {app_id}")
+    if len(genres) > 8:
+        raise ValueError(f"too many genres ({len(genres)}) for {app_id}")
     seen: set[str] = set()
     for slug in genres:
-        if not isinstance(slug, str) or not GENRE_SLUG_RE.fullmatch(slug):
+        if not _is_valid_slug(slug):
             raise ValueError(f"invalid genre slug {slug!r} for {app_id}")
         if slug in seen:
             raise ValueError(f"duplicate genre slug {slug!r} for {app_id}")
         seen.add(slug)
     primary = meta.get("primaryGenre")
-    if not isinstance(primary, str) or not GENRE_SLUG_RE.fullmatch(primary):
+    if not _is_valid_slug(primary):
         raise ValueError(f"missing or invalid primaryGenre {primary!r} for {app_id}")
     if primary != genres[0]:
         raise ValueError(
             f"primaryGenre {primary!r} != genres[0] {genres[0]!r} for {app_id}"
         )
-    for field in ("topics", "hosts", "tags"):
+    for field, max_items in (("topics", 8), ("hosts", 16), ("tags", 32), ("mechanics", 16)):
         if field in meta and meta[field] is not None:
             values = meta[field]
             if not isinstance(values, list):
                 raise ValueError(f"invalid {field} list for {app_id}")
+            if len(values) > max_items:
+                raise ValueError(f"too many {field} ({len(values)}) for {app_id}")
             seen_vals: set[str] = set()
             for slug in values:
-                if not isinstance(slug, str) or not GENRE_SLUG_RE.fullmatch(slug):
+                if not _is_valid_slug(slug):
                     raise ValueError(f"invalid {field} slug {slug!r} for {app_id}")
                 if slug in seen_vals:
                     raise ValueError(f"duplicate {field} slug {slug!r} for {app_id}")
-                if field == "tags" and slug in HOST_NOISE_TAGS:
-                    raise ValueError(f"host noise slug {slug!r} not allowed in tags for {app_id}")
+                if field in ("tags", "mechanics") and slug in HOST_NOISE_TAGS:
+                    raise ValueError(f"host noise slug {slug!r} not allowed in {field} for {app_id}")
                 seen_vals.add(slug)
+    if meta.get("category") in ("utility", "tool"):
+        topics = meta.get("topics")
+        if not isinstance(topics, list) or not topics:
+            raise ValueError(f"utility/tool entry must declare at least one topic for {app_id}")
     icon_file = icon_dir / f"{app_id}.svg"
     if icon_dir.is_dir() and not icon_file.is_file():
         raise ValueError(f"missing cabinet icon SVG for {app_id}: {icon_file}")

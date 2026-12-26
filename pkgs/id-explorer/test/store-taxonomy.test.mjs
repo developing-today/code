@@ -32,6 +32,7 @@ const HOST_NOISE = new Set([
   "cli", "wasm", "world", "html", "gopher", "gemini", "telnet", "ssh",
   "terminal-text", "semantic-ui", "canvas-screen",
   "roc-stdio", "roc-web-wasm", "roc-world",
+  "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
 ]);
 
 test("oracle: packaged.json and /try/store/api separate host noise into hosts and expose clean tags & utility topics", async t => {
@@ -80,11 +81,34 @@ test("oracle: packaged.json and /try/store/api separate host noise into hosts an
   assert.deepEqual(coffee.topics, ["cooking"]);
   assert.ok(coffee.tags.includes("espresso") && coffee.tags.includes("pour-over"));
 
-  // Every listing on /try/store/api has clean array tags, topics, hosts without host noise in tags.
+  // Local-service apps declare accurate html + cli hosts (not terminal-text).
+  for (const serviceId of ["atlas-notes", "meeting-planner"]) {
+    const svc = byId.get(serviceId);
+    assert.ok(svc, `Expected ${serviceId} in /try/store/api`);
+    assert.deepEqual(svc.hosts, ["cli", "html"], `${serviceId}.hosts must reflect cli + html`);
+    assert.equal(svc.surface, "html", `${serviceId}.surface must be html`);
+  }
+
+  // All 15 platform/machine/fixture showcase seeds carry non-empty category, topics, hosts, tags.
+  for (const seedId of [
+    "roc-world", "roc-world-pure", "rust-world", "zig-sdk", "roc-stdio",
+    "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+    "roc-egui", "roc-iced", "chip-8", "wasm-4", "flock-roc",
+  ]) {
+    const seed = byId.get(seedId);
+    assert.ok(seed, `Expected platform/showcase seed ${seedId} in /try/store/api`);
+    assert.ok(typeof seed.category === "string" && seed.category.length > 0, `${seedId}.category must be non-empty string`);
+    assert.ok(Array.isArray(seed.topics) && seed.topics.length > 0, `${seedId}.topics must be non-empty`);
+    assert.ok(Array.isArray(seed.hosts) && seed.hosts.length > 0, `${seedId}.hosts must be non-empty`);
+    assert.ok(Array.isArray(seed.tags) && seed.tags.length > 0, `${seedId}.tags must be non-empty`);
+  }
+
+  // Every listing on /try/store/api has non-empty category, clean array tags, topics, hosts without host noise in tags.
   for (const item of listings) {
-    assert.ok(Array.isArray(item.tags), `${item.id}.tags must be array`);
-    assert.ok(Array.isArray(item.topics), `${item.id}.topics must be array`);
-    assert.ok(Array.isArray(item.hosts), `${item.id}.hosts must be array`);
+    assert.ok(typeof item.category === "string" && item.category.length > 0, `${item.id}.category must be non-empty string`);
+    assert.ok(Array.isArray(item.tags) && item.tags.length > 0, `${item.id}.tags must be non-empty array`);
+    assert.ok(Array.isArray(item.topics) && item.topics.length > 0, `${item.id}.topics must be non-empty array`);
+    assert.ok(Array.isArray(item.hosts) && item.hosts.length > 0, `${item.id}.hosts must be non-empty array`);
     for (const tag of item.tags) {
       assert.equal(HOST_NOISE.has(tag), false, `API listing ${item.id}.tags leaked host noise "${tag}"`);
     }
@@ -99,7 +123,12 @@ test("oracle: discoverManifest() validates optional app.topics and app.tags and 
   };
   const valid = discoverManifest({
     ...base,
-    app: { ...base.app, topics: ["finance", "travel"], tags: ["road-trip", "budget"] },
+    app: {
+      ...base.app,
+      topics: ["finance", "travel"],
+      tags: ["road-trip", "budget"],
+      mechanics: ["exact-math", "presets"],
+    },
   });
   assert.equal(valid.id, "tax-test-app");
 
@@ -109,6 +138,8 @@ test("oracle: discoverManifest() validates optional app.topics and app.tags and 
     { topics: ["FINANCE"] },
     { topics: ["finance", "finance"] },
     { topics: ["__proto__"] },
+    { topics: ["constructor"] },
+    { topics: ["tostring"] },
     { topics: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"] },
     { tags: [] },
     { tags: "budget" },
@@ -117,8 +148,22 @@ test("oracle: discoverManifest() validates optional app.topics and app.tags and 
     { tags: ["wasm"] },
     { tags: ["world"] },
     { tags: ["semantic-ui"] },
+    { tags: ["roc-html"] },
+    { tags: ["roc-gopher"] },
+    { tags: ["roc-gemini"] },
+    { tags: ["roc-telnet"] },
+    { tags: ["roc-ssh"] },
     { tags: ["budget", "budget"] },
     { tags: ["__proto__"] },
+    { tags: ["prototype"] },
+    { mechanics: [] },
+    { mechanics: "undo" },
+    { mechanics: ["<script>x</script>"] },
+    { mechanics: ["undo", "undo"] },
+    { mechanics: ["constructor"] },
+    { mechanics: ["cli"] },
+    { mechanics: ["roc-html"] },
+    { mechanics: Array.from({ length: 17 }, (_, i) => `m-${i + 1}`) },
   ]) {
     assert.throws(
       () => discoverManifest({ ...base, app: { ...base.app, ...badApp } }),
@@ -256,6 +301,20 @@ test("oracle: catalog UX wires clickable topic/tag/mechanic chips (all mechanics
   assert.ok(storeSrc.includes('url.searchParams.set("topic",topic)'));
   assert.ok(storeSrc.includes('url.searchParams.set("tag",tag)'));
   assert.ok(storeSrc.includes("active-taxonomy-pills"));
+  // Public-store mode renders #active-taxonomy-pills outside collapsed .store-filters and updates Filters • indicator.
+  assert.ok(storeSrc.includes('if ($(".store-filters")) tools.after(pills);'), "#active-taxonomy-pills must render outside .store-filters in public-store mode");
+  assert.ok(storeSrc.includes("function updateStoreFiltersSummary()"), "updateStoreFiltersSummary() must exist");
+  assert.ok(storeSrc.includes('filters.addEventListener("toggle",updateStoreFiltersSummary)'), "store-filters toggle must call updateStoreFiltersSummary");
+  assert.ok(storeSrc.includes("updateStoreFiltersSummary();"), "renderDiscoveryChrome must refresh store-filters summary indicator");
+
+  // Directory modal renders active mechanic filter pill with accessible clear button.
+  assert.ok(indexHtml.includes('id="directory-active-filters"'), "#directory-active-filters missing in index.html");
+  assert.ok(storeSrc.includes("function renderDirectoryActiveFilters()"), "renderDirectoryActiveFilters() must exist");
+  assert.ok(storeSrc.includes('"directory-clear-mechanic"'), "directory clear mechanic pill ID must exist");
+
+  // Directory supports Tools group option and legacy category slug aliases.
+  assert.ok(storeSrc.includes('group==="Tools" ? categoryGroup(x) === "Tools"'), "filteredDirectoryRows must support Tools group");
+  assert.ok(storeSrc.includes("resolveDirectoryCategorySlug(slug, options)"), "openDirectory must resolve legacy category slugs");
 
   // CSS rules for chips, filter bar, active pills, focus-visible, and forced-colors.
   for (const selector of [
@@ -264,6 +323,8 @@ test("oracle: catalog UX wires clickable topic/tag/mechanic chips (all mechanics
     ".mechanic-chip",
     ".taxonomy-bar",
     ".active-filter-pill",
+    ".directory-active-filters",
+    ".public-store #active-taxonomy-pills",
     "#directory-topic",
     "#directory-tag",
     ".topic-chip:focus-visible",

@@ -555,6 +555,23 @@ function categoryNode(x, isRacing = false) {
   }
   return CATEGORY_TREE[CATEGORY_TREE.length - 1];
 }
+
+const LEGACY_CATEGORY_SLUG_ALIASES = Object.freeze({
+  viewers: "Viewers & Media",
+  tools: "Tools",
+});
+
+function resolveDirectoryCategorySlug(rawSlug, availableOptions) {
+  const slug = typeof rawSlug === "string" ? rawSlug.trim().toLowerCase() : "";
+  if (!slug || !Array.isArray(availableOptions)) return "";
+  const direct = availableOptions.find(label => label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug);
+  if (direct) return direct;
+  if (Object.hasOwn(LEGACY_CATEGORY_SLUG_ALIASES, slug)) {
+    const aliased = LEGACY_CATEGORY_SLUG_ALIASES[slug];
+    if (availableOptions.includes(aliased)) return aliased;
+  }
+  return "";
+}
 // END_CATEGORY_TREE_HELPERS
 function category(x) {
   return categoryNode(x, racing(x)).label;
@@ -1236,11 +1253,13 @@ function genreDisplayLabel(slug) {
 
 export {
   CATEGORY_TREE,
+  LEGACY_CATEGORY_SLUG_ALIASES,
   categoryNode,
   collectGenreCounts,
   genreDisplayLabel,
   matchesGenreFilter,
   parseGenreParam,
+  resolveDirectoryCategorySlug,
 };
 
 // BEGIN_TAXONOMY_FILTER_HELPERS
@@ -1515,13 +1534,43 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   return entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matchesTopicFilter(x, topic) &&
     matchesTagFilter(x, tag) &&
     matchesMechanicFilter(x, activeMechanic) &&
     matches(x,query))
     .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
+}
+function renderDirectoryActiveFilters() {
+  let bar = $("#directory-active-filters");
+  if (!bar) {
+    const anchor = $("#directory .directory-filters");
+    if (!anchor) return;
+    bar = el("div", null, "active-filter-pills directory-active-filters");
+    bar.id = "directory-active-filters";
+    bar.setAttribute("aria-label", "Active directory filters");
+    bar.hidden = true;
+    anchor.after(bar);
+  }
+  const cleanMechanic = parseMechanicParam("?mechanic=" + encodeURIComponent(activeMechanic || ""));
+  if (!cleanMechanic) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  const label = taxonomyDisplayLabel(cleanMechanic);
+  const pill = button(`Mechanic: ${label} ×`, () => {
+    activeMechanic = "";
+    syncTaxonomyUrl();
+    renderDirectory();
+    browse();
+    directoryAddress();
+  }, "directory-clear-mechanic", "active-filter-pill");
+  pill.dataset.mechanic = cleanMechanic;
+  pill.setAttribute("aria-label", `Clear mechanic filter: ${label}`);
+  bar.hidden = false;
+  bar.replaceChildren(pill);
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -1533,6 +1582,7 @@ function renderDirectory() {
   $("#game-gallery").hidden=!isGamesGroup;
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   const mode = $("#directory-mode").value;
+  renderDirectoryActiveFilters();
   $("#directory-reset").disabled = !group && !genre && !topic && !tag && !activeMechanic && !query && !mode;
   const rows = filteredDirectoryRows();
   if ($("#directory-random")) $("#directory-random").disabled = rows.length === 0;
@@ -1605,6 +1655,11 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   if ([...select.options].some(option=>option.value===before)) select.value = before;
   const populated = new Set(entries().map(category));
   const options = CATEGORY_TREE.map(n => n.label).filter(label => populated.has(label));
+  if (!options.includes("Tools") && entries().some(x => categoryGroup(x) === "Tools")) {
+    const firstToolIdx = options.findIndex(label => CATEGORY_TREE.some(n => n.label === label && n.group === "Tools"));
+    if (firstToolIdx >= 0) options.splice(firstToolIdx, 0, "Tools");
+    else options.push("Tools");
+  }
   if (entries().some(isGameCategory)) options.unshift("Games");
   if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
@@ -1613,7 +1668,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   $("#directory-category").replaceChildren(new Option("All categories",""),
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
-  $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  $("#directory-category").value = state && count && slug === "copies" ? "copies" : resolveDirectoryCategorySlug(slug, options);
   activeGenre = state
     ? parseGenreParam("?genre=" + encodeURIComponent(state.genre ?? activeGenre ?? ""))
     : (genre !== undefined ? parseGenreParam("?genre=" + encodeURIComponent(genre || "")) : activeGenre);
@@ -1889,10 +1944,27 @@ function setupHome() {
   const summary=el("summary","Filters");
   filters.append(summary,sort,$("#platform"));
   tools.append(filters);
-  filters.addEventListener("toggle",()=>summary.textContent=filters.open?"Done":"Filters"+($("#platform").value || activeMood || sort.value!=="recommended"?" •":""));
+  filters.addEventListener("toggle",updateStoreFiltersSummary);
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
+}
+
+function updateStoreFiltersSummary() {
+  const filters = $(".store-filters");
+  const summary = filters?.querySelector("summary");
+  if (!filters || !summary) return;
+  const sortVal = $("#catalog-sort")?.value;
+  const hasFilter = Boolean(
+    $("#platform")?.value ||
+    activeMood ||
+    activeGenre ||
+    activeTopic ||
+    activeTag ||
+    activeMechanic ||
+    (sortVal && sortVal !== "recommended")
+  );
+  summary.textContent = filters.open ? "Done" : "Filters" + (hasFilter ? " •" : "");
 }
 
 function jumpToListing(id) {
@@ -1962,8 +2034,12 @@ function ensureDiscoveryChrome() {
     const pills = el("div", null, "active-filter-pills");
     pills.id = "active-taxonomy-pills";
     pills.hidden = true;
-    bar.append(topicSelect, tagSelect, pills);
+    bar.append(topicSelect, tagSelect);
     moodStrip.after(bar);
+    // Keep active taxonomy pills outside collapsed <details class="store-filters">
+    // in public-store mode so visitors always see and can clear active filters.
+    if ($(".store-filters")) tools.after(pills);
+    else bar.append(pills);
   }
   const layout = $(".layout");
   if (layout && !$("#daily-challenge")) {
@@ -2035,6 +2111,7 @@ function renderDiscoveryChrome(picks) {
   populateDirectoryTopics(activeTopic);
   populateDirectoryTags(activeTag);
   renderActiveTaxonomyPills();
+  updateStoreFiltersSummary();
   syncPressedStates(
     document.querySelectorAll("#mood-chips button[data-mood]"),
     b => activeMood === b.dataset.mood,

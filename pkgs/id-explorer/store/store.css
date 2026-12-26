@@ -1356,6 +1356,12 @@ dialog::backdrop {
   flex-wrap: wrap;
   gap: 6px;
 }
+.directory-active-filters {
+  margin: 4px 0 8px;
+}
+.public-store #active-taxonomy-pills {
+  margin: 8px 0 12px;
+}
 .active-filter-pill {
   min-height: 32px;
   padding: 4px 10px;
@@ -1396,6 +1402,7 @@ dialog::backdrop {
   border-style: dashed;
 }
 @media (hover: hover) {
+  .active-filter-pill:hover:not(:disabled),
   .genre-chip:hover:not(:disabled),
   .topic-chip:hover:not(:disabled),
   .tag-chip:hover:not(:disabled),

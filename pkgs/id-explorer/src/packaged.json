@@ -655,7 +655,8 @@
       "text"
     ],
     "hosts": [
-      "terminal-text"
+      "cli",
+      "html"
     ],
     "tags": [
       "dev-tool",
@@ -13023,7 +13024,8 @@
       "productivity"
     ],
     "hosts": [
-      "terminal-text"
+      "cli",
+      "html"
     ],
     "tags": [
       "calculator",

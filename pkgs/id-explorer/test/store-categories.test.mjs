@@ -16,7 +16,7 @@ async function loadStoreCategorizer() {
   assert.ok(start >= 0 && end > start, "Could not locate CATEGORY_TREE helper markers in store/store.mjs");
   const code =
     src.slice(start, end) +
-    "\nexport { CATEGORY_TREE, FIXTURE_APP_IDS, HOSTED_GAME_IDS, LEGACY_GAME_GENRES, categoryNode };";
+    "\nexport { CATEGORY_TREE, FIXTURE_APP_IDS, HOSTED_GAME_IDS, LEGACY_CATEGORY_SLUG_ALIASES, LEGACY_GAME_GENRES, categoryNode, resolveDirectoryCategorySlug };";
   const mod = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
   const category = (x, isRacing = false) => mod.categoryNode(x, isRacing).label;
   const categoryGroup = (x, isRacing = false) => mod.categoryNode(x, isRacing).group;
@@ -99,4 +99,41 @@ test("oracle: CATEGORY_TREE classifies all packaged.json apps cleanly into >5 po
   assert.equal(category({ id: "flock-roc", namespace: "id", kind: "fixture-subset" }), "Examples & Fixtures");
   assert.equal(category({ id: "roc-world", namespace: "id", kind: "platform" }), "Platforms");
   assert.equal(category({ id: "third-party", namespace: "g-studio", category: "game" }), "Community");
+});
+
+test("oracle: legacy ?category=viewers and ?category=tools deep links resolve cleanly and reject hostile slugs", async () => {
+  const { resolveDirectoryCategorySlug } = await loadStoreCategorizer();
+  const options = [
+    "Touch games",
+    "Games",
+    "Platforms",
+    "Cartridge machines",
+    "Examples & Fixtures",
+    "Arcade & Action",
+    "Puzzle & Logic",
+    "Tabletop & Cards",
+    "Simulations & Sandboxes",
+    "Strategy & Roguelikes",
+    "Social",
+    "Viewers & Media",
+    "Tools",
+    "Finance & Money",
+    "Home, Cooking & Travel",
+    "Dev & Electronics",
+    "Notes & Productivity",
+    "Reference & Utilities",
+    "Racing & sailing",
+  ];
+  assert.equal(resolveDirectoryCategorySlug("viewers", options), "Viewers & Media");
+  assert.equal(resolveDirectoryCategorySlug("VIEWERS", options), "Viewers & Media");
+  assert.equal(resolveDirectoryCategorySlug("viewers-media", options), "Viewers & Media");
+  assert.equal(resolveDirectoryCategorySlug("tools", options), "Tools");
+  assert.equal(resolveDirectoryCategorySlug("games", options), "Games");
+  assert.equal(resolveDirectoryCategorySlug("finance-money", options), "Finance & Money");
+  // When an aliased target isn't in availableOptions, fail closed to "".
+  assert.equal(resolveDirectoryCategorySlug("viewers", ["Games", "Tools"]), "");
+  assert.equal(resolveDirectoryCategorySlug("tools", ["Games"]), "");
+  for (const bad of ["", null, undefined, "unknown", "__proto__", "constructor", "toString", "prototype"]) {
+    assert.equal(resolveDirectoryCategorySlug(bad, options), "", `bad slug=${String(bad)}`);
+  }
 });

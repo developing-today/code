@@ -82,7 +82,17 @@ MAX_APP_GENRES = 8
 MAX_APP_TOPICS = 8
 MAX_APP_TAGS = 16
 MAX_APP_MECHANICS = 16
+MAX_MERGED_TAGS = 32
+MAX_APP_HOSTS = 16
 MAX_GENRE_SLUG_LEN = 32
+RESERVED_PROTO_SLUGS: frozenset[str] = frozenset({
+    "__proto__",
+    "constructor",
+    "prototype",
+    "tostring",
+    "valueof",
+    "hasownproperty",
+})
 APP_HEADER_RE = re.compile(r"^\[\s*app\s*\]$")
 TABLE_HEADER_RE = re.compile(r"^\[")
 GENRE_KEY_RE = re.compile(r"""^(?:primary_genre|"primary_genre"|'primary_genre')\s*=""")
@@ -302,6 +312,17 @@ TOPIC_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("productivity", ("checklist", "bookmark", "sheet", "mind-map", "notion", "obsidian", "workspace", "kanban", "productivity")),
 )
 
+
+def _compile_keyword_pattern(keywords: tuple[str, ...]) -> re.Pattern[str]:
+    alts = "|".join(re.escape(kw) for kw in sorted(keywords, key=len, reverse=True))
+    return re.compile(rf"(?<![a-z0-9])(?:{alts})(?![a-z0-9])")
+
+
+TOPIC_KEYWORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (topic, _compile_keyword_pattern(kws)) for topic, kws in TOPIC_KEYWORD_RULES
+)
+ARCADE_WORD_RE = re.compile(r"(?<![a-z0-9])arcade(?![a-z0-9])")
+
 EXPLICIT_CLASSIFICATIONS: dict[str, tuple[str, list[str], str, str, str, list[str]]] = {
     "aurora-reach": ("game", ["arcade", "adventure"], "live-multiplayer", "modern-indie", "1+", ["high-score", "rescue", "shared-ocean"]),
     "dice-notation-lab": ("utility", ["dice", "calculator"], "tool", "utility", "1", ["dice-notation", "exact-probability", "seeded-rolls"]),
@@ -337,6 +358,7 @@ def validate_genre_slug(slug: Any, app_id: str, field: str) -> str:
         not isinstance(slug, str)
         or len(slug) > MAX_GENRE_SLUG_LEN
         or not GENRE_SLUG_RE.fullmatch(slug)
+        or slug.lower() in RESERVED_PROTO_SLUGS
     ):
         raise ValueError(
             f"{app_id}: invalid {field} slug {slug!r}; expected 1..={MAX_GENRE_SLUG_LEN} chars matching ^[a-z0-9]+(?:-[a-z0-9]+)*$"
@@ -381,15 +403,40 @@ def normalize_manifest_slug_list(
     if not isinstance(raw, list) or not raw:
         raise ValueError(f"{app_id}: app.{field} must be a non-empty list of slugs when declared")
     out: list[str] = []
+    seen: set[str] = set()
     for item in raw:
         slug = validate_genre_slug(item, app_id, f"app.{field}")
         if forbid_host_noise and slug in HOST_NOISE_TAGS:
             raise ValueError(f"{app_id}: app.{field} must not contain host/surface noise slug {slug!r}")
-        if slug not in out:
-            out.append(slug)
+        if slug in seen:
+            raise ValueError(f"{app_id}: duplicate app.{field} slug {slug!r}")
+        seen.add(slug)
+        out.append(slug)
     if len(out) > max_items:
         raise ValueError(f"{app_id}: app.{field} must contain at most {max_items} entries (got {len(out)})")
     return out
+
+
+def _merge_capped_slugs(
+    priority_groups: list[list[str]],
+    max_items: int,
+    *,
+    forbid_host_noise: bool = False,
+    sort_result: bool = False,
+) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for group in priority_groups:
+        for slug in group:
+            if forbid_host_noise and slug in HOST_NOISE_TAGS:
+                continue
+            if slug in seen:
+                continue
+            seen.add(slug)
+            merged.append(slug)
+            if len(merged) >= max_items:
+                return sorted(merged) if sort_result else merged
+    return sorted(merged) if sort_result else merged
 
 
 def derive_topics(app_id: str, category: str, genres: list[str], low: str) -> list[str]:
@@ -425,20 +472,20 @@ def derive_topics(app_id: str, category: str, genres: list[str], low: str) -> li
         if genre_set & {"word", "language", "interactive-fiction"}:
             topics.append("text")
         if not topics:
-            topics.append("arcade" if "arcade" in low else "strategy")
+            topics.append("arcade" if ARCADE_WORD_RE.search(low) else "strategy")
     elif category == "simulation":
         topics.append("simulations")
-        for topic, kws in TOPIC_KEYWORD_RULES:
-            if any(kw in low for kw in kws) and topic not in topics:
+        for topic, pattern in TOPIC_KEYWORD_PATTERNS:
+            if pattern.search(low) and topic not in topics:
                 topics.append(topic)
     elif category == "social":
         topics.append("communication")
-        for topic, kws in TOPIC_KEYWORD_RULES:
-            if topic != "communication" and any(kw in low for kw in kws) and topic not in topics:
+        for topic, pattern in TOPIC_KEYWORD_PATTERNS:
+            if topic != "communication" and pattern.search(low) and topic not in topics:
                 topics.append(topic)
     else:
-        for topic, kws in TOPIC_KEYWORD_RULES:
-            if any(kw in low for kw in kws) and topic not in topics:
+        for topic, pattern in TOPIC_KEYWORD_PATTERNS:
+            if pattern.search(low) and topic not in topics:
                 topics.append(topic)
         if not topics:
             if "dev-tool" in genre_set:
@@ -474,7 +521,12 @@ def validate_entry_genres(app_id: str, entry: dict[str, Any]) -> None:
 
 def validate_entry_taxonomy(app_id: str, entry: dict[str, Any]) -> None:
     validate_entry_genres(app_id, entry)
-    for field, max_items in (("topics", MAX_APP_TOPICS), ("hosts", 16), ("tags", 32)):
+    for field, max_items in (
+        ("topics", MAX_APP_TOPICS),
+        ("hosts", MAX_APP_HOSTS),
+        ("tags", MAX_MERGED_TAGS),
+        ("mechanics", MAX_APP_MECHANICS),
+    ):
         values = entry.get(field)
         if not isinstance(values, list):
             raise ValueError(f"{app_id}: {field} must be a list")
@@ -489,6 +541,9 @@ def validate_entry_taxonomy(app_id: str, entry: dict[str, Any]) -> None:
     noise = sorted(set(entry.get("tags", [])) & HOST_NOISE_TAGS)
     if noise:
         raise ValueError(f"{app_id}: tags must not contain host/surface noise {noise!r}; move to hosts")
+    mech_noise = sorted(set(entry.get("mechanics", [])) & HOST_NOISE_TAGS)
+    if mech_noise:
+        raise ValueError(f"{app_id}: mechanics must not contain host/surface noise {mech_noise!r}")
     if entry.get("category") in ("utility", "tool") and not entry.get("topics"):
         raise ValueError(f"{app_id}: utility/tool entries must declare at least one topic")
 
@@ -534,7 +589,9 @@ def validate_manifest_genres(app_id: str, manifest: dict[str, Any], meta_row: di
         missing_tags = [t for t in manifest_tags if t not in meta_tags]
         if missing_tags:
             raise ValueError(f"{app_id}: app.tags missing from app-metadata.json tags: {missing_tags!r}")
-    manifest_mechanics = normalize_manifest_slug_list(app_id, app_meta, "mechanics", MAX_APP_MECHANICS)
+    manifest_mechanics = normalize_manifest_slug_list(
+        app_id, app_meta, "mechanics", MAX_APP_MECHANICS, forbid_host_noise=True
+    )
     if manifest_mechanics is not None:
         meta_mechs = set(meta_row.get("mechanics") or [])
         missing_mechs = [m for m in manifest_mechanics if m not in meta_mechs]
@@ -726,9 +783,13 @@ def update_app_toml_genres(raw_text: str, app_id: str, primary_genre: str, genre
 def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, Any] | None) -> dict[str, Any]:
     app_meta = manifest.get("app", {})
     plat = manifest.get("platforms", {})
+    prog = manifest.get("program", {})
+    interfaces = manifest.get("interfaces", {})
     desc = str(app_meta.get("description", ""))
     title = str(app_meta.get("name", app_id))
-    surface = str(plat.get("default_surface", "text"))
+    is_local_service = isinstance(prog, dict) and prog.get("kind") == "local-service"
+    raw_surface = plat.get("default_surface")
+    surface = str(raw_surface) if raw_surface else ("html" if is_local_service or (isinstance(interfaces, dict) and "web" in interfaces) else "text")
     perms = list(plat.get("permissions", []))
     supported = list(plat.get("supported", []))
     is_game_dir = (APPS_DIR / app_id / "game").is_dir()
@@ -899,25 +960,34 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
 
     manifest_topics = normalize_manifest_slug_list(app_id, app_meta, "topics", MAX_APP_TOPICS)
     manifest_tags = normalize_manifest_slug_list(app_id, app_meta, "tags", MAX_APP_TAGS, forbid_host_noise=True)
-    manifest_mechanics = normalize_manifest_slug_list(app_id, app_meta, "mechanics", MAX_APP_MECHANICS)
+    manifest_mechanics = normalize_manifest_slug_list(
+        app_id, app_meta, "mechanics", MAX_APP_MECHANICS, forbid_host_noise=True
+    )
 
     if manifest_mechanics is not None:
-        merged_mechanics: list[str] = []
-        for m in manifest_mechanics + mechanics:
-            if m not in merged_mechanics:
-                merged_mechanics.append(m)
-        mechanics = merged_mechanics[:MAX_APP_MECHANICS]
+        mechanics = _merge_capped_slugs([manifest_mechanics, mechanics], MAX_APP_MECHANICS, forbid_host_noise=True)
+    else:
+        mechanics = _merge_capped_slugs([mechanics], MAX_APP_MECHANICS, forbid_host_noise=True)
 
     topics = manifest_topics if manifest_topics is not None else derive_topics(app_id, category, genres, low)
 
     hosts: list[str] = []
-    surface_host = SURFACE_HOST_LABELS.get(surface, "terminal-text")
-    hosts.append(surface_host)
+    if raw_surface:
+        surface_host = SURFACE_HOST_LABELS.get(surface)
+        if surface_host:
+            hosts.append(surface_host)
     for plat_name in supported:
         host_label = HOST_PLATFORM_LABELS.get(plat_name)
         if host_label and host_label not in hosts:
             hosts.append(host_label)
-    hosts = sorted(set(hosts))
+    if isinstance(interfaces, dict) and (is_local_service or not supported):
+        if "web" in interfaces and "html" not in hosts:
+            hosts.append("html")
+        if "cli" in interfaces and "cli" not in hosts:
+            hosts.append("cli")
+    if not hosts:
+        hosts.append(SURFACE_HOST_LABELS.get(surface, "html" if surface == "html" else "terminal-text"))
+    hosts = sorted(set(hosts))[:MAX_APP_HOSTS]
 
     if "players" in perms:
         if play_style in ("solo", "tool"):
@@ -955,15 +1025,19 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     else:
         tier = "warehouse"
 
-    extra_tags: list[str] = list(genres) + list(topics)
+    derived_extra_tags: list[str] = []
     if play_style != "tool":
-        extra_tags.append(play_style)
+        derived_extra_tags.append(play_style)
     if category in ("game", "simulation", "social"):
-        extra_tags.append(category)
-    if manifest_tags is not None:
-        extra_tags.extend(manifest_tags)
+        derived_extra_tags.append(category)
 
-    tags = sorted(t for t in set(tags + extra_tags) if t not in HOST_NOISE_TAGS)
+    # Preserve all declared manifest tags first, then genres, topics, and derived tags up to MAX_MERGED_TAGS.
+    tags = _merge_capped_slugs(
+        [manifest_tags or [], genres, topics, tags, derived_extra_tags],
+        MAX_MERGED_TAGS,
+        forbid_host_noise=True,
+        sort_result=True,
+    )
     entry = {
         "id": app_id,
         "title": title,
@@ -1028,6 +1102,34 @@ def iter_manifest_paths() -> list[Path]:
     ]
 
 
+def apply_utility_kit_enrichment(
+    app_id: str, entry: dict[str, Any], manifest: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    if app_id not in UTILITY_KIT_IDS:
+        return entry
+    app_meta = manifest.get("app", {}) if isinstance(manifest, dict) else {}
+    manifest_mechanics = normalize_manifest_slug_list(
+        app_id, app_meta, "mechanics", MAX_APP_MECHANICS, forbid_host_noise=True
+    ) or []
+    manifest_tags = normalize_manifest_slug_list(
+        app_id, app_meta, "tags", MAX_APP_TAGS, forbid_host_noise=True
+    ) or []
+    entry["mechanics"] = _merge_capped_slugs(
+        [manifest_mechanics, entry.get("mechanics", []), ["presets", "history", "ab-compare", "undo-redo", "export"]],
+        MAX_APP_MECHANICS,
+        forbid_host_noise=True,
+        sort_result=True,
+    )
+    entry["tags"] = _merge_capped_slugs(
+        [manifest_tags, entry.get("tags", []), ["utility-kit", "presets", "export"]],
+        MAX_MERGED_TAGS,
+        forbid_host_noise=True,
+        sort_result=True,
+    )
+    validate_entry_taxonomy(app_id, entry)
+    return entry
+
+
 def build_metadata() -> dict[str, dict[str, Any]]:
     census_by_id: dict[str, dict[str, Any]] = {}
     if CENSUS_JSON.is_file():
@@ -1039,9 +1141,7 @@ def build_metadata() -> dict[str, dict[str, Any]]:
         app_id = toml_path.parent.name
         manifest = tomllib.loads(toml_path.read_text(encoding="utf-8"))
         entry = classify_app(app_id, manifest, census_by_id.get(app_id))
-        if app_id in UTILITY_KIT_IDS:
-            entry["mechanics"] = sorted(set(entry["mechanics"] + ["presets", "history", "ab-compare", "undo-redo", "export"]))
-            entry["tags"] = sorted(t for t in set(entry["tags"] + ["utility-kit", "presets", "export"]) if t not in HOST_NOISE_TAGS)
+        apply_utility_kit_enrichment(app_id, entry, manifest)
         validate_entry_taxonomy(app_id, entry)
         out[app_id] = entry
     return out

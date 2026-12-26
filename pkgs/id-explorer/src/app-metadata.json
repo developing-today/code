@@ -478,7 +478,8 @@
     "hasProgression": false,
     "hasReplayOverlay": false,
     "hosts": [
-      "terminal-text"
+      "cli",
+      "html"
     ],
     "id": "atlas-notes",
     "mechanics": [
@@ -9615,7 +9616,8 @@
     "hasProgression": false,
     "hasReplayOverlay": false,
     "hosts": [
-      "terminal-text"
+      "cli",
+      "html"
     ],
     "id": "meeting-planner",
     "mechanics": [
