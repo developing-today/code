@@ -37,11 +37,18 @@ Command words may be capitalized or upper-case (`Play`, `ANSWER 3`, `Paint ...`,
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "paint-plan"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/paint-plan`):
+Declared in `app.toml` (`id = "paint-plan"`, `name = "Paint Plan"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `topics = ["home-diy"]`, `tags = ["painting", "renovation", "coverage"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/paint-plan"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paint-plan-web.wasm"`
 - **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` with no network requests and defines 37 inline `expect` checks)
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:36-37` (`wants = |_model| "{}"`).
+- **Build scripts & outputs:** `program/build.sh` (`program/paint-plan.wasm`), `web/build.sh` (`web/paint-plan-web.wasm`, checked via `wasm_size_budget paint-plan paint-plan-web.wasm`), and `stdio/build.sh` (`stdio/paint-plan-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
 
 ## Checks
 
