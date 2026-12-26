@@ -120,21 +120,21 @@ proptest! {
 
         prop_assert_eq!(affected, vec!["r-before".to_string(), "r-in".to_string()]);
         prop_assert_eq!(
-            reg.find_record("r-before").unwrap().status,
-            RecordStatus::Flagged {
+            &reg.find_record("r-before").unwrap().status,
+            &RecordStatus::Flagged {
                 flagged_at: t_after,
                 cause: AffectCause::AdmittedBeforeRevocation,
             }
         );
         prop_assert_eq!(
-            reg.find_record("r-in").unwrap().status,
-            RecordStatus::Quarantined {
+            &reg.find_record("r-in").unwrap().status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_after,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
         );
-        prop_assert_eq!(reg.find_record("r-after").unwrap().status, RecordStatus::Accepted);
-        prop_assert_eq!(reg.find_record("r-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(&reg.find_record("r-after").unwrap().status, &RecordStatus::Accepted);
+        prop_assert_eq!(&reg.find_record("r-other").unwrap().status, &RecordStatus::Accepted);
 
         let summary = reg.summary_at(t_in_window);
         prop_assert_eq!(
