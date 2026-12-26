@@ -1889,3 +1889,101 @@ fn gossip_verifier_orders_rotations_and_promotes_waiting_records() {
     let mut foreign = JournalGossipVerifier::new(other).unwrap();
     assert!(matches!(foreign.check(&first), Verdict::Reject(_)));
 }
+
+// IDEA-0687: a journal's genesis and maintenance records in one file verify
+// offline in any order, and the report names what is missing or wrong.
+#[test]
+fn offline_archive_verifies_in_any_order_and_reports_gaps() {
+    use crate::graph::journal_archive::{ArchiveError, JournalArchive, verify_archive};
+    use crate::graph::journal_gossip::GossipRecord;
+    use crate::graph::journal_reconcile::{WriterKeyFence, journal_scope_digest};
+
+    let writer = key_from_seed(1);
+    let (w0a, w0b) = (key_from_seed(10), key_from_seed(11));
+    let (w1a, w1b) = (key_from_seed(20), key_from_seed(21));
+    let (w2a, w2b) = (key_from_seed(30), key_from_seed(31));
+    let p0 = policy_of(5, 2, &[&w0a, &w0b]);
+    let p1 = policy_of(5, 2, &[&w1a, &w1b]);
+    let p2 = policy_of(5, 2, &[&w2a, &w2b]);
+    let genesis = make_genesis(JournalMode::StrictChain, &writer, p0.clone(), "archive");
+    let (entries, accs) = build_strict_chain(&genesis, &writer, 12);
+    let h01 = make_handover(
+        &genesis, 0, None, &entries[3], accs[3], None, &p0, &[&w0a, &w0b], p1.clone(),
+        &[&w1a, &w1b],
+    );
+    let h12 = make_handover(
+        &genesis,
+        1,
+        Some(h01.handover_id().unwrap()),
+        &entries[7],
+        accs[7],
+        None,
+        &p1,
+        &[&w1a, &w1b],
+        p2.clone(),
+        &[&w2a, &w2b],
+    );
+    let cp8 = make_checkpoint(&genesis, &writer, &entries[7], accs[7], None, &[&w2a, &w2b]);
+    let payload =
+        PrefixPrunePayload::from_checkpoint(&cp8, 2, &p2, None, Some([0xAB; 32]), "archive")
+            .unwrap();
+    let tombstone = PrefixPruneTombstone::sign(payload, 2, &p2, &[&w2a, &w2b]).unwrap();
+    let fence = WriterKeyFence {
+        journal_id: genesis.id,
+        scope_digest: journal_scope_digest(&genesis.genesis.scope).unwrap(),
+        fenced_writer_key: writer.verifying_key().to_bytes(),
+        fenced_after_seq: 4,
+    };
+
+    // Listed newest first: the verifier replays them in epoch order.
+    let archive = JournalArchive {
+        genesis: genesis.envelope.clone(),
+        records: vec![
+            GossipRecord::Fence(fence),
+            GossipRecord::Prune(Box::new(tombstone)),
+            GossipRecord::Handover(Box::new(h12)),
+            GossipRecord::Handover(Box::new(h01)),
+        ],
+    };
+    let bytes = archive.encode().unwrap();
+    let decoded = JournalArchive::decode(&bytes).unwrap();
+    assert_eq!(decoded, archive);
+    let report = verify_archive(&decoded, None).unwrap();
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!(report.journal_id, genesis.id);
+    assert_eq!(
+        (report.active_epoch, report.rotations, report.prunes, report.fences),
+        (2, 2, 1, 1)
+    );
+    assert_eq!(report.pruned_through_seq, Some(8));
+
+    // Without the first rotation, the rest cannot be placed.
+    let mut gap = archive.clone();
+    gap.records.pop();
+    let report = verify_archive(&gap, None).unwrap();
+    assert!(!report.is_complete());
+    assert_eq!((report.active_epoch, report.unplaced), (0, 2));
+    assert_eq!(report.fences, 1);
+
+    // A tampered tombstone is rejected at its own position.
+    let mut tampered = archive.clone();
+    if let GossipRecord::Prune(tombstone) = &mut tampered.records[1] {
+        tombstone.witness_sigs.truncate(1);
+    }
+    let report = verify_archive(&tampered, None).unwrap();
+    assert_eq!(report.rejected.len(), 1);
+    assert_eq!(report.rejected[0].0, 1);
+    assert_eq!(report.active_epoch, 2);
+
+    // The file form refuses a wrong magic, a truncation and trailing bytes.
+    let mut wrong = bytes.clone();
+    wrong[0] = b'X';
+    assert!(matches!(JournalArchive::decode(&wrong), Err(ArchiveError::BadMagic)));
+    assert!(matches!(
+        JournalArchive::decode(&bytes[..bytes.len() - 1]),
+        Err(ArchiveError::Truncated)
+    ));
+    let mut trailing = bytes;
+    trailing.push(0);
+    assert!(matches!(JournalArchive::decode(&trailing), Err(ArchiveError::Trailing)));
+}
