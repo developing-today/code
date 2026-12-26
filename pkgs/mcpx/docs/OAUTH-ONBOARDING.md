@@ -383,9 +383,9 @@ Raw tokens, JWTs, `Bearer ` prefixes, and secret prefixes (`ghp_`, `ghs_`, `gho_
 Keep implemented-and-tested code strictly distinct from live production rollout:
 
 ### Implemented & Verified on Feature Branches (Hermetic/Unit/Contract/E2E)
-- **M4 (`pkgs/mcpx/worker/`, `feat/32235-m4-mcpx-oauth`)**: RFC 8707 resource binding, scoped `TokenRecord`/`AgentRecord`, full consent HTML, server-side `?ns=*` (and duplicate `?ns=`) block, RFC 7009 `/revoke` & `/logout`, replay family burn, `/oauth/bootstrap/mint` & `/exchange` (75/75 vitest + `tsc --noEmit`).
-- **M5 (`pkgs/fleet/hosted-worker/`, `feat/32235-m5-fleet-hosted-tools`)**: GitHub App read/diff/rate-limit/ETag cache, bounded PR writes + expected-SHA merge + protected-label refusal, allowlisted workflow dispatch & redacted logs, `rehost-client.ts`, `/v1/mcp/tools` + `/v1/mcp/tools/call` + D1 `fleet_mcp_audit` (577 tests: 571 pass, 6 skipped, 0 fail + `tsc --noEmit`).
-- **M6 (`pkgs/mcpx/worker/`, `feat/32235-m6-mcpx-fleet-route`)**: `fleet.*` JSON-RPC routing to `fleet-hosted`, secret scrubbing (values & keys), fail-closed `503` when unconfigured (91/91 vitest + `tsc --noEmit`).
+- **M4 (`pkgs/mcpx/worker/`, `feat/32235-m4-mcpx-oauth`)**: RFC 8707 resource binding, scoped `TokenRecord`/`AgentRecord`, full consent HTML, server-side `?ns=*` (and duplicate/case-insensitive `?ns=`) block, RFC 7009 `/revoke` & `/logout`, replay family burn, `/oauth/bootstrap/mint` & `/exchange` (75/75 vitest + `tsc --noEmit`).
+- **M5 (`pkgs/fleet/hosted-worker/`, `feat/32235-m5-fleet-hosted-tools`)**: GitHub App read/diff/rate-limit/ETag cache, bounded PR writes + expected-SHA merge + protected-label refusal, allowlisted workflow dispatch & redacted logs, `rehost-client.ts`, `/v1/mcp/tools` + `/v1/mcp/tools/call` + D1 `fleet_mcp_audit` (578 tests: 572 pass, 6 skipped, 0 fail + `tsc --noEmit`).
+- **M6 (`pkgs/mcpx/worker/`, `feat/32235-m6-mcpx-fleet-route`)**: `fleet.*` JSON-RPC routing to `fleet-hosted`, secret scrubbing (values & keys), fail-closed `503` when unconfigured (92/92 vitest + `tsc --noEmit`).
 - **M7 (`pkgs/fleet/crates/`, `feat/32234-32235-m7-fleet-cli`)**: `fleet-agent enroll --bootstrap-env` for non-`Seat::Binary` seats, `mcp::http` `AuthSource` & `HealthProbeClass`, `fleet::rehost_census` (161 distinct unit/proptest tests passing: 122 `fleet-agent`, 29 `mcp::`, 10 `rehost_census`).
 
 ### Pending Live Secrets, Bindings & Pilot Verification
