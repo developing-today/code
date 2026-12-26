@@ -160,7 +160,11 @@ mod tests {
         let mut log = GroupLog::open(&dir.path().join("groups.jsonl")).unwrap();
         let group = group_with_two_members(&mut log);
         log.device_add(OWNER, group, DEVICE, Role::Read).unwrap();
-        assert_eq!(times(&log, &group), Vec::<u64>::new(), "first authorization");
+        assert_eq!(
+            times(&log, &group),
+            Vec::<u64>::new(),
+            "first authorization"
+        );
         for cycle in 1..=3 {
             log.device_revoke(OWNER, group, DEVICE).unwrap();
             log.device_add(OWNER, group, DEVICE, Role::Read).unwrap();

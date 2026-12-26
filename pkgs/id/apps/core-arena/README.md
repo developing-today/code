@@ -156,7 +156,7 @@ Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build
 
 ## Engine Limits, Wants & Manifest
 
-`game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `{"v":1,"subscribe":[],"requests":[]}` from `wants` (no live subscriptions or runtime capability requests).
+`game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `"{}"` from `wants` (no live subscriptions or runtime capability requests).
 
 `app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 

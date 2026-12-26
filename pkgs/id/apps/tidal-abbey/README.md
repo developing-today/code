@@ -17,7 +17,7 @@ Send `z` to return to the current chamber's entrance or its rung bell. You keep 
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "tidal-abbey"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/tidal-abbey`, `wasm_bundle = "web/tidal-abbey-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 20 inline `expect` checks in `game/Game.roc`):
+Declared in `app.toml` (`id = "tidal-abbey"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/tidal-abbey`, `wasm_bundle = "web/tidal-abbey-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 22 inline `expect` checks in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                     |
 | -------------- | ------------------ | ----------------------- | -------------------------- |

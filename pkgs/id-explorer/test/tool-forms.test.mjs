@@ -107,3 +107,192 @@ test("oracle: F19 collectQuickActions extracts 1-tap actions across single-enum 
   }
 });
 
+test("oracle: fieldType requires non-empty array options and collectQuickActions falls back on whitespace/Symbol opt.name", () => {
+  assert.equal(fieldType({ options: [] }), "text");
+  assert.equal(fieldType({ options: {} }), "text");
+  assert.equal(fieldType({ options: "yes" }), "text");
+  assert.equal(fieldType({ options: [{ value: "x", name: "X" }] }), "select");
+
+  const actions = collectQuickActions([{
+    name: "Act",
+    fields: [{
+      name: "act",
+      label: "Action",
+      start: "check",
+      options: [
+        { value: "check", name: "   " },
+        { value: "fold", name: Symbol("bad") },
+      ],
+    }],
+    commands: [[0]],
+  }]);
+  assert.deepEqual(actions.map(a => a.label), ["Check", "Fold"]);
+
+  // safeText rejects symbols (never emits "Symbol(...)")
+  assert.equal(safeText(Symbol("x"), "fb"), "fb");
+  assert.equal(safeText(Symbol("x")), "");
+  const symActions = collectQuickActions([{
+    name: "Act",
+    fields: [{
+      name: "act",
+      label: "Action",
+      start: "check",
+      options: [
+        { value: Symbol("bad"), name: "Bad" },
+        { value: "fold", name: "Fold" },
+      ],
+    }],
+    commands: [[0]],
+  }]);
+  assert.deepEqual(symActions.map(a => a.command), ["fold"]);
+  assert.ok(symActions.every(a => !a.command.includes("Symbol(") && !a.label.includes("Symbol(")));
+});
+
+test("oracle: createToolForm syncs programmatic select/input values on submit even without synthetic input/change events", async () => {
+  const { schemaToJobs } = await import("../player/touch/tool-form.mjs");
+  const jobs = schemaToJobs({
+    jobs: [{
+      name: "Act",
+      fields: [{ name: "a", label: "A", options: [{ value: Symbol("y"), name: "Y" }, { value: "ok", name: "OK" }] }],
+      commands: [[0]],
+    }],
+  });
+  assert.ok(jobs[0].fields[0].options.every(o => !String(o.value).includes("Symbol(")));
+
+  const makeEl = tag => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      type: "",
+      value: "",
+      hidden: false,
+      disabled: false,
+      noValidate: false,
+      dataset: {},
+      children: [],
+      attrs: new Map(),
+      setAttribute(k, v) { this.attrs.set(k, String(v)); },
+      getAttribute(k) { return this.attrs.get(k) ?? null; },
+      append(...nodes) { for (const n of nodes) if (n && typeof n === "object") this.children.push(n); },
+      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      addEventListener(t, fn) {
+        if (!listeners.has(t)) listeners.set(t, []);
+        listeners.get(t).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of listeners.get(ev.type) ?? []) fn(ev);
+      },
+      focus() {},
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => {
+          for (const c of n.children ?? []) {
+            if (c.tagName === sel.toUpperCase()) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+    };
+    return el;
+  };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldOpt = Object.getOwnPropertyDescriptor(globalThis, "Option");
+  Object.defineProperty(globalThis, "document", {
+    value: { createElement: makeEl },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "Option", {
+    value: function Option(text, value) {
+      const opt = makeEl("option");
+      opt.textContent = String(text ?? "");
+      opt.value = String(value ?? text ?? "");
+      return opt;
+    },
+    configurable: true,
+  });
+  try {
+    const dispatched = [];
+    const root = createToolForm("holdem", cmds => dispatched.push(cmds));
+    const select = root.querySelector("select");
+    const form = root.querySelector("form");
+    assert.ok(select && form);
+    // Programmatic/autofill update WITHOUT dispatching input/change
+    select.value = "fold";
+    form.dispatchEvent({ type: "submit", preventDefault() {} });
+    assert.deepEqual(dispatched, [["fold"]], "submit must sync select.value directly before validating and dispatching");
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+    if (oldOpt) Object.defineProperty(globalThis, "Option", oldOpt);
+    else delete globalThis.Option;
+  }
+});
+
+test("oracle: restored snapshot commands select matching tool jobs and inputs", () => {
+  const makeEl = tag => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(), className: "", textContent: "", type: "", value: "",
+      hidden: false, disabled: false, noValidate: false, dataset: {}, children: [], attrs: new Map(),
+      setAttribute(k, v) { this.attrs.set(k, String(v)); },
+      getAttribute(k) { return this.attrs.get(k) ?? null; },
+      append(...nodes) { for (const n of nodes) if (n && typeof n === "object") this.children.push(n); },
+      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      dispatchEvent(ev) { for (const fn of listeners.get(ev.type) ?? []) fn(ev); },
+      focus() {},
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => { for (const c of n.children ?? []) {
+          if (c.tagName === sel.toUpperCase()) out.push(c);
+          walk(c);
+        } };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+    };
+    return el;
+  };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldOpt = Object.getOwnPropertyDescriptor(globalThis, "Option");
+  Object.defineProperty(globalThis, "document", { value: { createElement: makeEl }, configurable: true });
+  Object.defineProperty(globalThis, "Option", {
+    value: function Option(text, value) {
+      const opt = makeEl("option");
+      opt.textContent = String(text ?? "");
+      opt.value = String(value ?? text ?? "");
+      return opt;
+    },
+    configurable: true,
+  });
+  try {
+    for (const [id, command, jobName, values] of [
+      ["subnet-cidr", "cidr 192.0.2.129/26", "Network", ["192.0.2.129/26"]],
+      ["resistor-code", "bands4 red red red gold", "4 bands", ["red", "red", "red", "gold"]],
+    ]) {
+      const root = createToolForm(id, () => {}, { initialCommand: command });
+      const active = root.querySelectorAll("button").find(button => button.getAttribute("aria-pressed") === "true");
+      assert.equal(active?.textContent, jobName, id + " active job");
+      const controls = [
+        ...root.querySelectorAll("input"),
+        ...root.querySelectorAll("select"),
+        ...root.querySelectorAll("textarea"),
+      ];
+      assert.deepEqual(controls.map(control => control.value), values, id + " restored inputs");
+    }
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+    if (oldOpt) Object.defineProperty(globalThis, "Option", oldOpt);
+    else delete globalThis.Option;
+  }
+});
+
+
+

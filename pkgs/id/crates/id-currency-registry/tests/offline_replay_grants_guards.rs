@@ -48,7 +48,10 @@ fn duplicate_steam_key_replay_is_idempotent_and_never_double_holds() {
 
     assert_eq!(first.id, replay.id);
     assert_eq!(first.pending_transfer_id, replay.pending_transfer_id);
-    assert_eq!(first.steam_key_hash, steam_key_hash("STEAM-KEY-REPLAY-0001"));
+    assert_eq!(
+        first.steam_key_hash,
+        steam_key_hash("STEAM-KEY-REPLAY-0001")
+    );
     assert_eq!(svc.ledger().credits_pending(HOLDER_ACCOUNT), 500);
     assert_eq!(svc.ledger().credits_posted(HOLDER_ACCOUNT), 0);
 }
@@ -94,7 +97,13 @@ fn partial_refund_voids_original_and_reissue_preserves_original_window() {
 
     // Out-of-bounds partial refund amounts must fail without mutating state.
     assert!(matches!(
-        svc.refund_partial(original.id, 0, POOL_ACCOUNT, HOLDER_ACCOUNT, redeemed_at + 10),
+        svc.refund_partial(
+            original.id,
+            0,
+            POOL_ACCOUNT,
+            HOLDER_ACCOUNT,
+            redeemed_at + 10
+        ),
         Err(GrantError::InvalidAmount {
             attempted: 0,
             grant_amount: 1_000

@@ -29,7 +29,7 @@ The view declares its buttons as a verbatim, state-aware row of lowercase comman
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `ice-crown` (`version = "0.1.0"`, web adapter route `/ice-crown`, `wasm_bundle = "web/ice-crown-web.wasm"`).
+- **App ID / Route**: `ice-crown` (`name = "Ice Crown"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ice-crown"`, `wasm_bundle = "web/ice-crown-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 

@@ -50,7 +50,7 @@ Turso and Cloudflare already run together all over the fleet — but each pairin
 ## Open questions for Drew
 
 1. Is "ledger in Turso, edge on Cloudflare" the standing default for new pairings, with exceptions needing a note — or just a description of current practice?
-2. ~~T5: prune/compact, scope sync, or raise the Turso plan (code#5468)?~~ *(Resolved: `dezren39` org upgraded to `scaler` plan; #5468 closed/superseded per 2026-12-21 audit below.)*
+2. ~~T5: prune/compact, scope sync, or raise the Turso plan (code#5468)?~~ _(Resolved: `dezren39` org upgraded to `scaler` plan; #5468 closed/superseded per 2026-12-21 audit below.)_
 3. C5's billing choice for the grounded search plane: load ~$10 AI Gateway credits, BYOK, or hold?
 4. Should the idea engine's 131 unreviewed ideas get a one-time pickup pass under this program, or stay parked until individually 👍'd (the engine's current design)?
 

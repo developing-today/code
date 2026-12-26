@@ -50,6 +50,7 @@ pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
+pub mod namespace_front;
 pub mod namespace_refresh;
 pub mod negative_cache;
 pub mod old_bytes;

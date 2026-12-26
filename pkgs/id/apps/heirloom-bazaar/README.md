@@ -21,7 +21,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 42 inline `expect` checks.
+`game/Game.roc` returns `"{}"` from `wants` (no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
 
 ## Economy & Accounts
 
@@ -78,9 +78,10 @@ Season goal: reach `3000g` net worth by day 30 (win), otherwise the season is lo
 Emits a single JSON object containing:
 
 - `app_id`: `"heirloom-bazaar"`
-- `seed`, `day`, `gold`, `escrow`, `house_fees`, `net_worth`, `lots_settled`, `provenance_links`, `relic_count`
+- `seed`, `day`, `gold`, `escrow`, `house_fees`, `net_worth`, `lots_settled`, `trades_executed`, `provenance_links`, `relic_count`
 - `conserved`: boolean from `Currency.conserved(m.auction.bank)`
 - `audit_ok`: boolean verifying conservation, escrow-to-listing parity, and inventory invariants
+- `score`: integer score matching `app_result.score`
 - `graph_records`: `{ "subject", "predicate", "object" }` triples using `id.heirloom-bazaar/v1:player`, `id.heirloom-bazaar/v1:relic:<id>`, `id.heirloom-bazaar/v1:provenance:<id>:<hop>`, `id.heirloom-bazaar/v1:lot:<id>`, and `id.heirloom-bazaar/v1:guild:bazaar`
 - `app_result`: standard score block (`result_kind: "score"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
 
@@ -91,11 +92,12 @@ Emits a single JSON object containing:
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 42 inline `expect` checks in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/heirloom-bazaar/game/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/program/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
-roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/heirloom-bazaar/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
 ```

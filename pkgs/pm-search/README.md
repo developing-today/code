@@ -50,3 +50,4 @@ Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule
 
 - **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
 - **Release workflow (not scheduled):** `.github/workflows/pm-search-release.yml` runs on `pm/vX.Y.Z` tags.
+- **Nightly CI tests (Surface 4):** `.github/workflows/pm-stack-tests.yml` runs daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (5–20 minute per-job timeout; no `push` or `pull_request` triggers).

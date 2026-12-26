@@ -56,7 +56,9 @@ class DatabaseNameContractTests(unittest.TestCase):
         self.assertTrue("D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue("D1 `fleet-queue` is the live source" in registry)
-        self.assertTrue("former Turso `fleet-queue` database was deleted on 2026-12-24" in registry)
+        self.assertTrue(
+            "former Turso `fleet-queue` database was deleted on 2026-12-24" in registry
+        )
         self.assertFalse("live-source authority is unresolved" in registry)
 
     def test_historical_turso_runbook_discloses_current_d1_state(self):

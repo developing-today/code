@@ -161,8 +161,15 @@ fn config_errors_and_disable_enable_lifecycle() {
     let mut self_peers = BTreeMap::new();
     self_peers.insert("me".to_owned(), sk.verifying_key());
     assert_eq!(
-        Prober::new("me".to_owned(), sk.clone(), "s".to_owned(), valid_config(10, 0, 5, 10), self_peers, 0)
-            .unwrap_err(),
+        Prober::new(
+            "me".to_owned(),
+            sk.clone(),
+            "s".to_owned(),
+            valid_config(10, 0, 5, 10),
+            self_peers,
+            0
+        )
+        .unwrap_err(),
         ConfigError::SelfProbe
     );
 
@@ -170,25 +177,53 @@ fn config_errors_and_disable_enable_lifecycle() {
     let mut peers = BTreeMap::new();
     peers.insert("p1".to_owned(), peer_vk);
     assert_eq!(
-        Prober::new("me".to_owned(), sk.clone(), "s".to_owned(), valid_config(10, 0, 0, 10), peers.clone(), 0)
-            .unwrap_err(),
+        Prober::new(
+            "me".to_owned(),
+            sk.clone(),
+            "s".to_owned(),
+            valid_config(10, 0, 0, 10),
+            peers.clone(),
+            0
+        )
+        .unwrap_err(),
         ConfigError::ZeroDuration
     );
     assert_eq!(
-        Prober::new("me".to_owned(), sk.clone(), "s".to_owned(), valid_config(10, 0, 5, 0), peers.clone(), 0)
-            .unwrap_err(),
+        Prober::new(
+            "me".to_owned(),
+            sk.clone(),
+            "s".to_owned(),
+            valid_config(10, 0, 5, 0),
+            peers.clone(),
+            0
+        )
+        .unwrap_err(),
         ConfigError::ZeroDuration
     );
 
     // Disable stops due() and start(); enable resumes.
-    let mut prober = Prober::new("me".to_owned(), sk, "s".to_owned(), valid_config(10, 0, 5, 10), peers, 100).unwrap();
+    let mut prober = Prober::new(
+        "me".to_owned(),
+        sk,
+        "s".to_owned(),
+        valid_config(10, 0, 5, 10),
+        peers,
+        100,
+    )
+    .unwrap();
     prober.disable();
     assert!(!prober.is_enabled());
     assert!(prober.due(100).is_empty());
-    assert_eq!(prober.start("p1", [1u8; 32], 100), Err(ProbeError::Disabled));
+    assert_eq!(
+        prober.start("p1", [1u8; 32], 100),
+        Err(ProbeError::Disabled)
+    );
 
     prober.enable(200);
     assert!(prober.is_enabled());
     assert_eq!(prober.due(200), vec!["p1".to_owned()]);
-    assert_eq!(prober.start("unknown", [1u8; 32], 200), Err(ProbeError::UnknownPeer));
+    assert_eq!(
+        prober.start("unknown", [1u8; 32], 200),
+        Err(ProbeError::UnknownPeer)
+    );
 }

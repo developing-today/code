@@ -737,6 +737,33 @@ mod tests {
     }
 
     #[test]
+    fn revoking_an_ancestor_does_not_lose_an_admitted_hold() {
+        let mut ledger = FuelLedger::new();
+        ledger.issue(root("g"), 100).unwrap();
+        ledger.split(child("c", "g"), 50, NOW).unwrap();
+        ledger.reserve("i1", "c", &quote("q1", 10, 5), NOW).unwrap();
+        ledger.revoke("g").unwrap();
+        assert_eq!(ledger.balance("c"), Some(bal(35, 15, 0)));
+
+        let before_refusal = ledger.clone();
+        assert_eq!(
+            ledger.reserve("i2", "c", &quote("q2", 1, 0), NOW),
+            Err(BudgetRefusal::Revoked("g".to_owned()))
+        );
+        assert_eq!(ledger, before_refusal);
+
+        let measured = ran(7, 2);
+        let receipt = ledger.settle("i1", &measured).unwrap();
+        assert_eq!((receipt.debited_guest, receipt.debited_host), (7, 2));
+        assert_eq!(receipt.released, 6);
+        assert_eq!(ledger.balance("g"), Some(bal(50, 0, 0)));
+        assert_eq!(ledger.balance("c"), Some(bal(41, 0, 9)));
+        let settled = ledger.clone();
+        assert_eq!(ledger.settle("i1", &measured), Ok(receipt));
+        assert_eq!(ledger, settled);
+    }
+
+    #[test]
     fn expired_quote_or_grant_is_refused() {
         let mut ledger = FuelLedger::new();
         ledger.issue(root("g"), 100).unwrap();

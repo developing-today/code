@@ -72,6 +72,7 @@
           "documents",
           "event",
           "form_result_status",
+          "invite",
           "module_info",
           "provider_request",
           "records",
@@ -79,8 +80,9 @@
           "view",
           "worlds"
         ],
-        "providers": ["client.notify"],
+        "providers": ["client.file.read", "client.notify"],
         "sends": [
+          "attenuate",
           "blob_put",
           "chat",
           "directory",

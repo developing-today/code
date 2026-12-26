@@ -76,9 +76,14 @@ letting the CPU move.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+`app.toml` declares `id = "mancala"`, `name = "Mancala"`, `version = "0.1.0"`,
+`primary_genre = "board"`, `genres = ["board", "strategy"]`,
+`[program] kind = "roc-world"` (`source = "program/"`),
+`[interfaces.web] mode = "adapter"` (`route = "/mancala"`), and
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mancala-web.wasm"`,
-`route = "/mancala"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 106 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (113 total).
+`purity = "pure"`, `permissions = []`; `game/Game.roc:563` returns `wants = |_model| "{}"`).
+`game/Game.roc` contains 106 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (113 total).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

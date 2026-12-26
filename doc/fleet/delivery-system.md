@@ -103,7 +103,7 @@ flowchart TD
 The versioned ownership and dependency registry lives in [`deploy/units.json`](../../deploy/units.json) (schema [`deploy/units.schema.json`](../../deploy/units.schema.json), `deploy-units/v1`, `map_version: 2`):
 
 - **62 deployable units:** 31 `worker`, 14 `laptop-service`, 4 `pkg`, 3 `iac`, 3 `binary`, 3 `systemd-set`, 2 `android`, 1 `container`, 1 `pages` (`id-hosted-worker` and `ledger-svc` registered as `worker`; `record-only` count is now `0`).
-- **6 declared exclusions** (review date `2027-03-01`): `id-roc-kit-room-poc`, `id-worker-poc`, `message-bridge-cf11-drill-20261125-a1`, `pm-console-edge-init`, `private-laptop-bridge-smoke`, `talos-basement-cluster`.
+- **10 declared exclusions** (review date `2027-03-01`): `cold-store-reaper`, `fleet-gh-cache`, `id-roc-kit-room-poc`, `id-worker-poc`, `message-bridge-cf11-drill-20261125-a1`, `nix-cache`, `pm-console-edge-init`, `private-laptop-bridge-smoke`, `queue-transport-alert`, `talos-basement-cluster`.
 - **10 shared sets:** `toolchain.rust`, `nix.flake`, `ci.worker-release`, `pkgs.cf-wrangler`, `ci.delivery`, `registry.units`, `pm-stack.shared-schema`, `fleet.workspace`, `atlas-search.crates`, `id.core`.
 - **Ignored globs:** `doc/**`, `planning/**`, `thoughts/**`, `*.md`, `**/*.md`.
 - **Bot / mirror globs:** `pm-stack/platform/workers.json`, `PR_SERIES_MANIFEST.json`, `PR_SERIES_MANIFEST.md`.

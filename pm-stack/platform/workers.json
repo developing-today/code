@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
+      "lastDeployedCommit": "a4b16364a20a9f6fced1a6c2d8af883c56cdd9b0"
     },
     {
       "name": "voice-line",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "af73fd4f686e0f1eb853bc9ec021efbf2bab7cd1"
+      "lastDeployedCommit": "e463184af8abf8113eb7a90050f3e7745afbe484"
     },
     {
       "name": "id-hosted-worker",

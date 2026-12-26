@@ -265,4 +265,71 @@ test('regression: tapTarget ignores idle undefined pointerId events and non-fini
   assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
 })
 
+test('oracle: tapTarget stops sprint drag via window pointerup/pointercancel/blur when setPointerCapture throws and on buttons === 0',()=>{
+  const listeners=new Map()
+  const win={
+    addEventListener(type,fn){
+      if(!listeners.has(type))listeners.set(type,new Set())
+      listeners.get(type).add(fn)
+    },
+    removeEventListener(type,fn){
+      listeners.get(type)?.delete(fn)
+    },
+    dispatch(ev){
+      for(const fn of [...(listeners.get(ev.type)??[])])fn(ev)
+    },
+    count(){
+      let n=0
+      for(const s of listeners.values())n+=s.size
+      return n
+    },
+  }
+  const canvas={
+    ownerDocument:{defaultView:win},
+    setPointerCapture(){throw new Error('InvalidPointerId')},
+  }
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+
+  // 1. Capture throws -> sprint drag -> foreign window pointerup ignored -> matching window pointerup stops drag & detaches all window listeners
+  const base={pointerId:1,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  assert.equal(win.count(),3,'active press binds pointerup/pointercancel/blur on window')
+  canvas.onpointermove({...base,buttons:1,clientX:250,clientY:100})
+  assert.deepEqual(drags,[[1,0,'sprint']])
+  win.dispatch({type:'pointerup',pointerId:99,clientX:900,clientY:900})
+  assert.equal(win.count(),3,'foreign pointerup must not stop active drag')
+  win.dispatch({type:'pointerup',pointerId:1,clientX:900,clientY:900})
+  assert.equal(win.count(),0,'matching window pointerup detaches all window listeners')
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+  // Subsequent hover with buttons: 0 emits nothing
+  canvas.onpointermove({...base,buttons:0,clientX:260,clientY:100})
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  // 2. window pointercancel and blur stop active drag and detach listeners
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:2})
+  canvas.onpointermove({...base,pointerId:2,buttons:1,clientX:250,clientY:100})
+  win.dispatch({type:'pointercancel',pointerId:2})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:3})
+  canvas.onpointermove({...base,pointerId:3,buttons:1,clientX:250,clientY:100})
+  win.dispatch({type:'blur'})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+
+  // 3. canvas.onpointermove with e.buttons === 0 immediately stops active drag
+  drags.length=0
+  canvas.onpointerdown({...base,pointerId:4})
+  canvas.onpointermove({...base,pointerId:4,buttons:1,clientX:250,clientY:100})
+  canvas.onpointermove({...base,pointerId:4,buttons:0,clientX:260,clientY:100})
+  assert.equal(win.count(),0)
+  assert.deepEqual(drags,[[1,0,'sprint'],[0,0,null]])
+  assert.deepEqual(taps,[])
+})
+
+
 

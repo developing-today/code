@@ -16,10 +16,13 @@ Each command must be a single line of at most 200 UTF-8 bytes. Invalid entries l
 
 Use `example` (runs `yield 50 20 90`), `help`, or `reset` (clears the challenge and re-deals its jobs, keeping the calculator result and workspace). A host can save the snapshot string, which stores the last accepted `yield`, `size`, or `flush` command in plain text (`restore` replays valid prefixed commands and falls back to the initial state otherwise); a running or finished challenge appends a `game ...` record (older 18- and 20-word records still restore).
 
+- **Manifest & program:** `pkgs/id/apps/rain-harvest-calc/app.toml` (`id = "rain-harvest-calc"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`)
 - **Route:** `/rain-harvest-calc` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rain-harvest-calc-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{}`)
+
+- **Tests:** `core/App.roc` contains 29 inline `expect` checks (`roc test core/main.roc`)
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
