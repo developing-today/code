@@ -38,7 +38,7 @@ proptest! {
             doc.verify_content(&longer),
             Err(DocumentError::Size { named, actual })
                 if named == doc.size && actual == doc.size + 1
-        ));
+        ), "expected Size error for the longer content");
 
         // Flipping any bit in a non-empty payload triggers Hash error.
         if !bytes.is_empty() {
