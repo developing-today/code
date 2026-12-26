@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "dbf19ae2e30a6444a7672f62ecf372a5f37392a9"
+      "lastDeployedCommit": "d8e9e98e1709e21d1909c8fdc2039032de17ae0b"
     },
     {
       "name": "github-ci",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "a4b16364a20a9f6fced1a6c2d8af883c56cdd9b0"
+      "lastDeployedCommit": "d39c91ca18ad340db131ddf89eb0cf2a9ad2eefc"
     },
     {
       "name": "voice-line",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "e83bd713d9dbf8ac845e036aab6a559e73cc5c53"
+      "lastDeployedCommit": "c5ea614b8f2dc0946c8741d046b4cc2c1a7ff678"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -313,7 +313,7 @@
       "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
       "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
-      "lastDeployedCommit": "38b1341b0202d9067ec5ac929c1055ee5440b4ed"
+      "lastDeployedCommit": "edcf8aeff6139c3ec632d8eee127fafe394cece1"
     },
     {
       "name": "pkarr",

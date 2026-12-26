@@ -100,7 +100,7 @@ Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade cat
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `version = "0.1.0"`, `route = "/lexicon-ledger"`)
+- **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `name = "Lexicon Ledger"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "adventure", "language"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/lexicon-ledger"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (52 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)
