@@ -332,8 +332,10 @@ proptest! {
         let verified = a1
             .verify()
             .map_err(|e| TestCaseError::fail(format!("verify appeal failed: {e}")))?;
-        prop_assert_eq!(verified.action_hash, action_hash);
-        prop_assert_eq!(verified.detail, detail);
+        // Compare by reference: `verified.action_hash` is used again below
+        // (oversized-detail signing), so it must not be moved by the assert.
+        prop_assert_eq!(&verified.action_hash, &action_hash);
+        prop_assert_eq!(&verified.detail, &detail);
         prop_assert_eq!(verified.filed_at_ms, filed_at_ms);
 
         // Tampering serialized appeal must fail verify().
