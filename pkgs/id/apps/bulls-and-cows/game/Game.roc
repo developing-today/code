@@ -113,6 +113,9 @@ with_default = |result, fallback| match result {
     Err(_) => fallback
 }
 
+sat_sub : U64, U64 -> U64
+sat_sub = |a, b| if a > b { a - b } else { 0 }
+
 repeat_str : Str, U64 -> Str
 repeat_str = |s, n| if n == 0 { "" } else { "${s}${repeat_str(s, n - 1)}" }
 
