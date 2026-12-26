@@ -195,7 +195,7 @@ proptest! {
         prop_assert!(stripped.body().is_none());
         prop_assert_eq!(stripped.post_id().expect("stripped post_id"), original_id);
 
-        let rendered = render_post(&stripped, Some(&redact_entry)).expect("render_post");
+        let rendered = render_post(&stripped, &[redact_entry]).expect("render_post");
         match rendered {
             Rendered::Removed(tombstone) => {
                 prop_assert_eq!(tombstone.target, RedactionTarget::Post(original_id));
