@@ -7,7 +7,7 @@ use std::time::Duration;
 use id_worlds::instance_pool::{
     GraduationError, GraduationSnapshot, HostingShape, verify_graduation_invariants,
 };
-use id_worlds::world::clock::{Clock, ManualClock, SystemClock};
+use id_worlds::world::{Clock, ManualClock, SystemClock};
 use proptest::prelude::*;
 
 fn shape_strategy() -> impl Strategy<Value = HostingShape> {
