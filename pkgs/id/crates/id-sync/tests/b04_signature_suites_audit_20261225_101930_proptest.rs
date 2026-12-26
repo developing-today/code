@@ -177,7 +177,7 @@ proptest! {
 
         // Wrong verifying key must fail with InvalidSignature.
         let wrong_key_err = registry.verify(&valid_envelope, &pub_b).unwrap_err();
-        prop_assert_eq!(wrong_key_err, SuiteError::InvalidSignature);
+        prop_assert_eq!(&wrong_key_err, &SuiteError::InvalidSignature);
         prop_assert_eq!(wrong_key_err.label(), "invalid_signature");
         prop_assert!(!wrong_key_err.is_policy_rejection());
 
@@ -190,7 +190,7 @@ proptest! {
         let tampered = encode_canonical(&canonical_map(entries)).unwrap();
 
         let tamper_err = registry.verify(&tampered, &pub_a).unwrap_err();
-        prop_assert_eq!(tamper_err, SuiteError::InvalidSignature);
+        prop_assert_eq!(&tamper_err, &SuiteError::InvalidSignature);
     }
 
     #[test]
@@ -207,7 +207,7 @@ proptest! {
         entries.push(("signature", Value::Bytes(vec![0u8; 3])));
         let unknown_bytes = encode_canonical(&canonical_map(entries)).unwrap();
         let err = SuiteRegistry::v1().verify(&unknown_bytes, &pubkey).unwrap_err();
-        prop_assert_eq!(err, SuiteError::UnknownSuite(unknown_suite));
+        prop_assert_eq!(&err, &SuiteError::UnknownSuite(unknown_suite));
         prop_assert_eq!(err.label(), "unknown_suite");
         prop_assert!(err.is_policy_rejection());
 
@@ -219,7 +219,7 @@ proptest! {
         prop_assert!(!empty_reg.allows(SUITE_ED25519_DET_CBOR_V1));
 
         let dis_err = empty_reg.verify(&valid_v1, &pubkey).unwrap_err();
-        prop_assert_eq!(dis_err, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
+        prop_assert_eq!(&dis_err, &SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert_eq!(dis_err.label(), "disallowed_suite");
         prop_assert!(dis_err.is_policy_rejection());
     }
@@ -242,7 +242,7 @@ proptest! {
         )))
         .unwrap();
         let err = registry.verify(&no_sig, &pubkey).unwrap_err();
-        prop_assert_eq!(err, SuiteError::MissingSignature);
+        prop_assert_eq!(&err, &SuiteError::MissingSignature);
         prop_assert_eq!(err.label(), "missing_signature");
 
         // Wrong signature length.
@@ -251,7 +251,7 @@ proptest! {
         bad_sig_entries.push(("signature", Value::Bytes(vec![0xAA; bad_len])));
         let bad_sig_bytes = encode_canonical(&canonical_map(bad_sig_entries)).unwrap();
         let len_err = registry.verify(&bad_sig_bytes, &pubkey).unwrap_err();
-        prop_assert_eq!(len_err, SuiteError::BadSignatureLength(bad_len));
+        prop_assert_eq!(&len_err, &SuiteError::BadSignatureLength(bad_len));
         prop_assert_eq!(len_err.label(), "bad_signature_length");
 
         // Missing one required body field.
@@ -273,13 +273,13 @@ proptest! {
         partial.push(("signature", Value::Bytes(vec![0u8; ED25519_SIGNATURE_LEN])));
         let partial_bytes = encode_canonical(&canonical_map(partial)).unwrap();
         let miss_err = registry.verify(&partial_bytes, &pubkey).unwrap_err();
-        prop_assert_eq!(miss_err, SuiteError::MissingField(dropped));
+        prop_assert_eq!(&miss_err, &SuiteError::MissingField(dropped));
         prop_assert_eq!(miss_err.label(), "missing_field");
 
         // Non-map top-level CBOR value rejects as WrongType("envelope").
         let non_map = encode_canonical(&Value::UInt(42)).unwrap();
         let type_err = registry.verify(&non_map, &pubkey).unwrap_err();
-        prop_assert_eq!(type_err, SuiteError::WrongType("envelope"));
+        prop_assert_eq!(&type_err, &SuiteError::WrongType("envelope"));
         prop_assert_eq!(type_err.label(), "wrong_type");
     }
 
