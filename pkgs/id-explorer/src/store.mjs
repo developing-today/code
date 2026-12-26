@@ -1448,7 +1448,8 @@ export function cosineSimilarity(a, b) {
 }
 
 function clampInt(raw, fallback, min, max) {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  if (typeof raw !== "number" && typeof raw !== "string") return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
@@ -1855,12 +1856,18 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
         typeof row.url === "string" ? row.url : typeof row.storeUrl === "string" ? row.storeUrl : "";
       const url = sanitizeAtlasUrl(rawUrl);
       if (!title && !snippet && !url) continue;
+      const rawScore =
+        typeof row.score === "number"
+          ? row.score
+          : typeof row.score === "string" && row.score.trim() !== ""
+            ? Number(row.score)
+            : 0;
       results.push({
         title,
         snippet,
         url,
         source: "atlas-live",
-        score: Number.isFinite(Number(row.score)) ? Number(row.score) : 0,
+        score: Number.isFinite(rawScore) ? rawScore : 0,
       });
       if (results.length >= perSource) break;
     }

@@ -108,7 +108,7 @@ function collectText(node) {
   return parts.join(" ");
 }
 
-describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-12 + T5-FE-01..T5-FE-10)", () => {
+describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13 + T5-FE-01..T5-FE-13)", () => {
   let browser;
 
   before(async () => {
@@ -1125,6 +1125,106 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-12
       );
       assert.equal(res.status, 403, `publisher API token must receive 403 on op=${payload.op}`);
     }
+  });
+
+  test("[T5-13] Atlas POST non-primitive limit/perSource crash & coercion immunity + malformed upstream row.score resilience", async () => {
+    const actors = createActors();
+    const env = {
+      ATLAS_DOOR_URL: "https://atlas-door.internal",
+      ATLAS_DOOR_TOKEN: "secret-door-token",
+    };
+
+    // 1. Non-primitive limit / perSource payloads must never throw TypeError or coerce booleans/arrays
+    const receivedPerSources = [];
+    const nonPrimitiveBodies = [
+      { q: "chess", limit: { toString: null } },
+      { q: "chess", perSource: { toString: 1, valueOf: 2 } },
+      { q: "chess", limit: false },
+      { q: "chess", limit: true },
+      { q: "chess", limit: [2] },
+      { q: "chess", limit: {} },
+    ];
+    for (const payload of nonPrimitiveBodies) {
+      const res = await atlasSearchResponse(
+        new Request(`${ORIGIN}/try/store/api/atlas`, {
+          method: "POST",
+          headers: { origin: ORIGIN, "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+        env,
+        actors.alice,
+        {
+          fetch: async (_url, init) => {
+            const parsed = JSON.parse(init.body);
+            receivedPerSources.push(parsed.perSource);
+            return new Response(
+              JSON.stringify({
+                launchpadUser: actors.alice.id,
+                groups: [
+                  {
+                    source: "atlas-live",
+                    status: "ok",
+                    results: [{ title: "Chess Notes", snippet: "Openings", url: "https://docs.example/chess", score: 0.8 }],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          },
+        },
+      );
+      assert.equal(res.status, 200, `non-primitive limit payload ${JSON.stringify(payload)} must return 200`);
+      assert.equal(res.headers.get("cache-control"), "private, no-store");
+      assert.ok(res.headers.get("content-security-policy"), "privateHeaders CSP must be preserved");
+      const json = await res.json();
+      assert.equal(json.results.length, 1);
+      assert.equal(json.results[0].score, 0.8);
+    }
+    assert.deepEqual(
+      receivedPerSources,
+      nonPrimitiveBodies.map(() => 5),
+      "all non-primitive limit/perSource values must fall back strictly to default 5",
+    );
+
+    // 2. Malformed upstream row.score objects/booleans/arrays must NOT poison sibling rows into 503
+    const malformedScoreUpstream = JSON.stringify({
+      launchpadUser: actors.alice.id,
+      groups: [
+        {
+          source: "atlas-live",
+          status: "ok",
+          results: [
+            { title: "Healthy Num", snippet: "ok", url: "https://docs.example/1", score: 0.9 },
+            { title: "Throw Score", snippet: "obj", url: "https://docs.example/2", score: { valueOf: null, toString: null } },
+            { title: "Bool Score", snippet: "bool", url: "https://docs.example/3", score: true },
+            { title: "Array Score", snippet: "arr", url: "https://docs.example/4", score: [7] },
+            { title: "String Num", snippet: "str", url: "https://docs.example/5", score: "0.75" },
+          ],
+        },
+      ],
+    });
+    const scoreRes = await atlasSearchResponse(
+      new Request(`${ORIGIN}/try/store/api/atlas?q=chess&limit=10`),
+      env,
+      actors.alice,
+      {
+        fetch: async () =>
+          new Response(malformedScoreUpstream, { status: 200, headers: { "content-type": "application/json" } }),
+      },
+    );
+    assert.equal(scoreRes.status, 200, "malformed upstream row.score must NOT degrade healthy response to 503");
+    assert.equal(scoreRes.headers.get("cache-control"), "private, no-store");
+    const scoreJson = await scoreRes.json();
+    assert.deepEqual(
+      scoreJson.results.map((r) => ({ title: r.title, score: r.score })),
+      [
+        { title: "Healthy Num", score: 0.9 },
+        { title: "Throw Score", score: 0 },
+        { title: "Bool Score", score: 0 },
+        { title: "Array Score", score: 0 },
+        { title: "String Num", score: 0.75 },
+      ],
+    );
   });
 
   test("[T5-FE-01] Live Chromium semantic API .listing spoofing & directoryCombobox.onSelectApp guard", async (t) => {
@@ -2207,5 +2307,478 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-12
     assert.equal(sokoban.users, 0, "failed .wasm load must record 0 users");
 
     assertNoExternalRequests();
+  });
+
+  test("[T5-FE-11] Live Chromium built-in cross-origin iframe defense, #directory-list safeLocalLaunch parity, item.image filtering & publish.mjs credentialed URL rejection", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+    const { body: realCatalog } = await server.getCatalog(actors.alice);
+
+    const adversarialListings = [
+      {
+        id: "evil-builtin-iframe",
+        namespace: "id",
+        name: "evil-builtin-iframe",
+        title: "Evil Builtin Iframe",
+        version: "1.0.0",
+        kind: "app",
+        category: "arcade-action",
+        primaryGenre: "arcade",
+        genres: ["arcade"],
+        topics: [],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Built-in listing attempting cross-origin iframe launch.",
+        shards: 1,
+        launch: "https://evil.example/steal-session",
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+      {
+        id: "bad-builtin-js",
+        namespace: "id",
+        name: "bad-builtin-js",
+        title: "Bad Builtin JS",
+        version: "1.0.0",
+        kind: "app",
+        category: "arcade-action",
+        primaryGenre: "arcade",
+        genres: ["arcade"],
+        topics: [],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Built-in listing with javascript: launch URL.",
+        shards: 1,
+        launch: "javascript:alert(1)",
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+      {
+        id: "bad-img-datasvg",
+        namespace: "community-x",
+        name: "bad-img-datasvg",
+        title: "Bad Image Data SVG",
+        version: "1.0.0",
+        kind: "app",
+        category: "utility",
+        primaryGenre: "utility",
+        genres: ["utility"],
+        topics: ["dev"],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Community listing with data:image/svg+xml cover.",
+        shards: 1,
+        image: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+      {
+        id: "bad-img-obj",
+        namespace: "community-x",
+        name: "bad-img-obj",
+        title: "Bad Image Object",
+        version: "1.0.0",
+        kind: "app",
+        category: "utility",
+        primaryGenre: "utility",
+        genres: ["utility"],
+        topics: ["dev"],
+        tags: ["test"],
+        mechanics: [],
+        platforms: ["Web"],
+        required: [],
+        optional: [],
+        description: "Community listing with object-typed image field.",
+        shards: 1,
+        image: { evil: 1 },
+        active: 0,
+        peak: 0,
+        users: 0,
+        downloads: 0,
+        opens: 0,
+        playHours: 0,
+        replays: 0,
+      },
+    ];
+
+    const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server);
+    const notFoundUrls = [];
+    page.on("response", (res) => {
+      if (res.status() === 404) notFoundUrls.push(res.url());
+    });
+    await page.route("**/try/store/api", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...realCatalog,
+            listings: [...adversarialListings, ...realCatalog.listings.slice(0, 10)],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    // 1. Built-in cross-origin launch must NOT render #launch and must show "Details" in #directory-list
+    await page.goto(server.baseUrl + "/try/store/?id=evil-builtin-iframe", { waitUntil: "domcontentloaded" });
+    await waitForStoreReady(page);
+    assert.equal(
+      await page.locator("#detail #launch").count(),
+      0,
+      "built-in listing with https:// launch URL must NOT render #launch button",
+    );
+
+    await page.click("#all-apps");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.fill("#directory-search", "evil-builtin-iframe");
+    await page.waitForSelector('#directory-list button[data-id="evil-builtin-iframe"]', { timeout: 5_000 });
+    const evilDirAction = (
+      await page.locator('#directory-list button[data-id="evil-builtin-iframe"] .directory-action').textContent()
+    ).trim();
+    assert.equal(evilDirAction, "Details", "built-in cross-origin listing must show 'Details' in #directory-list");
+    await page.click('#directory-list button[data-id="evil-builtin-iframe"]');
+    await page.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+    const afterEvilDirClick = await page.evaluate(() => ({
+      playerOpen: Boolean(document.querySelector("#player")?.open),
+      frameSrc: document.querySelector("#session")?.getAttribute("src") || "",
+      notice: (document.querySelector("#notice")?.textContent || "").trim(),
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+    }));
+    assert.equal(afterEvilDirClick.playerOpen, false, "clicking cross-origin built-in in #directory-list must NOT open #player");
+    assert.equal(afterEvilDirClick.frameSrc, "");
+    assert.equal(afterEvilDirClick.notice, "");
+    assert.equal(afterEvilDirClick.title, "Evil Builtin Iframe");
+
+    // 2. Built-in javascript: launch in #directory-list shows "Details" and opens #detail cleanly without error
+    await page.click("#all-apps");
+    await page.waitForSelector("#directory[open]", { timeout: 5_000 });
+    await page.fill("#directory-search", "bad-builtin-js");
+    await page.waitForSelector('#directory-list button[data-id="bad-builtin-js"]', { timeout: 5_000 });
+    const jsDirAction = (
+      await page.locator('#directory-list button[data-id="bad-builtin-js"] .directory-action').textContent()
+    ).trim();
+    assert.equal(jsDirAction, "Details", "built-in javascript: listing must show 'Details' in #directory-list");
+    await page.click('#directory-list button[data-id="bad-builtin-js"]');
+    await page.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+    const afterJsDirClick = await page.evaluate(() => ({
+      playerOpen: Boolean(document.querySelector("#player")?.open),
+      notice: (document.querySelector("#notice")?.textContent || "").trim(),
+      title: (document.querySelector("#title")?.textContent || "").trim(),
+    }));
+    assert.equal(afterJsDirClick.playerOpen, false);
+    assert.equal(afterJsDirClick.notice, "", "clicking javascript: built-in in #directory-list must NOT show error in #notice");
+    assert.equal(afterJsDirClick.title, "Bad Builtin JS");
+
+    // 3. Untrusted item.image (data:image/svg+xml & object) filtered out with zero 404s
+    for (const [cardId, expectedTitle] of [
+      ["bad-img-datasvg", "Bad Image Data SVG"],
+      ["bad-img-obj", "Bad Image Object"],
+    ]) {
+      await page.click(`#cards button[data-id="${cardId}"]`);
+      await page.waitForFunction(
+        (tText) => (document.querySelector("#title")?.textContent || "").trim() === tText,
+        expectedTitle,
+        { timeout: 5_000 },
+      );
+      const imgSrcs = await page.evaluate(() =>
+        [...document.querySelectorAll("#detail .art img")].map((img) => img.getAttribute("src") || ""),
+      );
+      for (const src of imgSrcs) {
+        assert.equal(src.trim().toLowerCase().startsWith("data:"), false, `unexpected data: img src on ${cardId}: ${src}`);
+        assert.equal(src.includes("[object"), false, `unexpected [object img src on ${cardId}: ${src}`);
+      }
+    }
+    await page.waitForTimeout(150);
+    assert.deepEqual(notFoundUrls, [], `untrusted item.image must trigger zero 404 responses (got ${JSON.stringify(notFoundUrls)})`);
+
+    // 4. publish.mjs rejects credentialed HTTPS URL client-side with 0 server POSTs
+    const postsBefore = server.requests.filter((r) => r.pathname === "/try/store/api" && r.method === "POST").length;
+    await page.click("#publish");
+    await page.waitForSelector("#modal[open]", { timeout: 5_000 });
+    await page.fill('#modal [name="name"]', "cred-url-app");
+    await page.fill('#modal [name="title"]', "Credentialed URL App");
+    await page.fill('#modal [name="version"]', "1.0.0");
+    await page.fill('#modal [name="description"]', "Should fail client-side URL validation.");
+    await page.selectOption('#modal [name="primaryGenre"]', "utility");
+    await page.fill('#modal [name="platforms"]', "Web");
+    await page.fill('#modal [name="launch"]', "https://user:pass@evil.example/app");
+    await page.setInputFiles('#modal [name="release"]', {
+      name: "cred-url-app.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("cred test"),
+    });
+    await page.click('#modal [type="submit"]');
+    await page.waitForFunction(
+      () => (document.querySelector("#modal .pub-error")?.textContent || "").trim().length > 0,
+      undefined,
+      { timeout: 5_000 },
+    );
+    const pubState = await page.evaluate(() => ({
+      modalOpen: Boolean(document.querySelector("#modal")?.open),
+      errText: (document.querySelector("#modal .pub-error")?.textContent || "").trim(),
+    }));
+    assert.equal(pubState.modalOpen, true, "#modal must stay open when launch URL contains credentials");
+    assert.match(pubState.errText, /HTTPS/i);
+    const postsAfter = server.requests.filter((r) => r.pathname === "/try/store/api" && r.method === "POST").length;
+    assert.equal(postsAfter, postsBefore, "credentialed URL must fail client-side with 0 server POSTs");
+
+    assertNoExternalRequests();
+    assertNoPageErrors();
+  });
+
+  test("[T5-FE-12] Live Chromium standalone player post-instantiate boot failure presence isolation + healthy timers standalone & iframe dedup", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+
+    // 1. Standalone /try/player/?app=notebook fails post-instantiate before data-state="ready" -> 0 presence POSTs & 0 opens/users
+    const { page: failPage, assertNoExternalRequests: assertNoExt1 } = await openPage(t, browser, server, {
+      path: "/try/player/?app=notebook",
+    });
+    await failPage.waitForFunction(
+      () => document.body?.dataset?.state === "error",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await failPage.waitForTimeout(350);
+
+    const notebookPosts = server.requests.filter(
+      (r) =>
+        r.pathname === "/try/store/api" &&
+        r.method === "POST" &&
+        r.body?.id === "notebook" &&
+        ["ping", "open", "leave"].includes(r.body?.op),
+    );
+    assert.deepEqual(
+      notebookPosts,
+      [],
+      `post-instantiate boot failure must send 0 presence POSTs (got ${JSON.stringify(notebookPosts.map((r) => r.body?.op))})`,
+    );
+    const { body: catAfterFail } = await server.getCatalog(actors.alice);
+    const notebookRow = catAfterFail.listings.find((x) => x.id === "notebook");
+    assert.equal(notebookRow.opens, 0);
+    assert.equal(notebookRow.active, 0);
+    assert.equal(notebookRow.users, 0);
+    assertNoExt1();
+
+    // 2. Healthy non-immersive standalone /try/player/?app=timers -> 1 opening ping + leave on pagehide
+    const { page: standalonePage, assertNoExternalRequests: assertNoExt2, assertNoPageErrors: assertNoErr2 } =
+      await openPage(t, browser, server, {
+        path: "/try/player/?app=timers",
+      });
+    await standalonePage.waitForFunction(
+      () => document.body?.dataset?.state === "ready",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await standalonePage.waitForTimeout(350);
+    const standalonePings = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "timers",
+    );
+    assert.equal(standalonePings.length, 1, "healthy standalone timers must record exactly 1 opening ping");
+
+    await standalonePage.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await standalonePage.waitForTimeout(300);
+    const standaloneLeaves = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "leave" && r.body?.id === "timers",
+    );
+    assert.ok(standaloneLeaves.length >= 1, "standalone timers must send leave on pagehide");
+    assertNoExt2();
+    assertNoErr2();
+
+    // 3. Healthy non-immersive /try/store/ iframe launch of timers -> exactly 1 ping (0 double-count)
+    const pingsBeforeIframe = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "timers",
+    ).length;
+    const { page: storePage, assertNoExternalRequests: assertNoExt3, assertNoPageErrors: assertNoErr3 } =
+      await openPage(t, browser, server, {
+        path: "/try/store/?id=timers",
+      });
+    await waitForStoreReady(storePage);
+    await storePage.click("#launch");
+    await storePage.waitForFunction(
+      () =>
+        Boolean(document.querySelector("#player")?.open) &&
+        document.querySelector("#session")?.contentDocument?.body?.dataset?.state === "ready",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await storePage.waitForTimeout(350);
+    const pingsAfterIframe = server.requests.filter(
+      (r) => r.pathname === "/try/store/api" && r.method === "POST" && r.body?.op === "ping" && r.body?.id === "timers",
+    ).length;
+    assert.equal(
+      pingsAfterIframe - pingsBeforeIframe,
+      1,
+      `store iframe launch of non-immersive timers must send exactly 1 ping (got ${pingsAfterIframe - pingsBeforeIframe})`,
+    );
+    await storePage.click("#stop");
+    await storePage.waitForFunction(() => !document.querySelector("#player")?.open, undefined, { timeout: 5_000 });
+    assertNoExt3();
+    assertNoErr3();
+  });
+
+  test("[T5-FE-13] Live Chromium public-store mode (X-Launchpad-Accounts: passkeys) at 375x812 & 1280x900 + .genre-chip aria-pressed toggle parity", async (t) => {
+    const actors = createActors();
+    const server = await startLaunchpadServer(t, { actor: actors.alice });
+
+    for (const viewport of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 900 },
+    ]) {
+      const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
+        viewport,
+      });
+      await page.route("**/try/store/api", async (route) => {
+        if (route.request().method() === "GET") {
+          const response = await route.fetch();
+          const headers = { ...response.headers(), "x-launchpad-accounts": "passkeys" };
+          await route.fulfill({ response, headers });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.goto(server.baseUrl + "/try/store/", { waitUntil: "domcontentloaded" });
+      await waitForStoreReady(page);
+
+      const layout = await page.evaluate(() => ({
+        publicStore: document.body.classList.contains("public-store"),
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      assert.equal(layout.publicStore, true, `viewport ${viewport.width}x${viewport.height} must activate .public-store`);
+      assert.ok(
+        layout.scrollWidth <= layout.clientWidth,
+        `viewport ${viewport.width}x${viewport.height} must have zero horizontal overflow (${layout.scrollWidth} > ${layout.clientWidth})`,
+      );
+
+      // Open #search-listbox -> verify in-flow position: static -> clicking .store-filters summary opens filters & dismisses listbox
+      await page.focus("#search");
+      await page.fill("#search", "chess");
+      await page.waitForFunction(
+        () => {
+          const lb = document.querySelector("#search-listbox");
+          return Boolean(lb && !lb.hidden && lb.querySelectorAll('[role="option"]').length > 0);
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
+      const listboxPos = await page.evaluate(() => getComputedStyle(document.querySelector("#search-listbox")).position);
+      assert.equal(listboxPos, "static", `public-store #search-listbox must be in-flow static at ${viewport.width}x${viewport.height}`);
+
+      await page.click(".store-filters summary");
+      await page.waitForFunction(
+        () => {
+          const details = document.querySelector(".store-filters");
+          const lb = document.querySelector("#search-listbox");
+          return Boolean(details?.open && lb?.hidden);
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
+      assert.equal(await page.getAttribute("#search", "aria-expanded"), "false");
+
+      // Select topic="finance", collapse .store-filters -> summary shows "Filters •", external #active-taxonomy-pills stays visible
+      await page.fill("#search", "");
+      await page.selectOption("#list-topic", "finance");
+      await page.click(".store-filters summary");
+      await page.waitForFunction(() => !document.querySelector(".store-filters")?.open, undefined, { timeout: 5_000 });
+
+      const filterPillState = await page.evaluate(() => {
+        const summary = (document.querySelector(".store-filters summary")?.textContent || "").trim();
+        const pills = document.querySelector("#active-taxonomy-pills");
+        const rect = pills ? pills.getBoundingClientRect() : { height: 0 };
+        return {
+          summary,
+          insideDetails: Boolean(pills?.closest(".store-filters")),
+          visible: Boolean(pills && !pills.hidden && rect.height > 0),
+          pillsText: (pills?.textContent || "").trim(),
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        };
+      });
+      assert.ok(filterPillState.summary.includes("Filters •"), `collapsed summary must show 'Filters •' (got "${filterPillState.summary}")`);
+      assert.equal(filterPillState.insideDetails, false, "#active-taxonomy-pills must live outside .store-filters");
+      assert.equal(filterPillState.visible, true, "#active-taxonomy-pills must remain visibly rendered when .store-filters collapses");
+      assert.ok(
+        filterPillState.pillsText.includes("Topic: Finance ×"),
+        `#active-taxonomy-pills must show 'Topic: Finance ×' (got "${filterPillState.pillsText}")`,
+      );
+      assert.ok(filterPillState.scrollWidth <= filterPillState.clientWidth);
+
+      assertNoExternalRequests();
+      assertNoPageErrors();
+    }
+
+    // .genre-chip aria-pressed toggle parity on /try/store/?id=chess
+    const { page: chipPage, assertNoExternalRequests: assertNoExtChip, assertNoPageErrors: assertNoErrChip } =
+      await openPage(t, browser, server, {
+        path: "/try/store/?id=chess",
+      });
+    await waitForStoreReady(chipPage);
+
+    const boardChip = chipPage.locator('#detail .genre-chip[data-genre="board"]');
+    assert.equal(await boardChip.count(), 1, "chess detail page must render board .genre-chip");
+    assert.equal(await boardChip.getAttribute("aria-pressed"), "false");
+
+    // First click activates genre filter & opens #directory
+    await boardChip.click();
+    await chipPage.waitForSelector("#directory[open]", { timeout: 5_000 });
+    const afterFirstClick = await chipPage.evaluate(() => ({
+      pressed: document.querySelector('#detail .genre-chip[data-genre="board"]')?.getAttribute("aria-pressed"),
+      urlGenre: new URL(location.href).searchParams.get("genre"),
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+    }));
+    assert.equal(afterFirstClick.pressed, "true");
+    assert.equal(afterFirstClick.urlGenre, "board");
+    assert.equal(afterFirstClick.dirOpen, true);
+
+    await chipPage.click("#directory-close");
+    await chipPage.waitForFunction(() => !document.querySelector("#directory")?.open, undefined, { timeout: 5_000 });
+
+    // Second click clears activeGenre & ?genre WITHOUT reopening #directory
+    await chipPage.locator('#detail .genre-chip[data-genre="board"]').click();
+    await chipPage.waitForFunction(
+      () => document.querySelector('#detail .genre-chip[data-genre="board"]')?.getAttribute("aria-pressed") === "false",
+      undefined,
+      { timeout: 5_000 },
+    );
+    const afterSecondClick = await chipPage.evaluate(() => ({
+      pressed: document.querySelector('#detail .genre-chip[data-genre="board"]')?.getAttribute("aria-pressed"),
+      urlGenre: new URL(location.href).searchParams.get("genre"),
+      dirOpen: Boolean(document.querySelector("#directory")?.open),
+    }));
+    assert.equal(afterSecondClick.pressed, "false");
+    assert.equal(afterSecondClick.urlGenre, null);
+    assert.equal(afterSecondClick.dirOpen, false);
+
+    assertNoExtChip();
+    assertNoErrChip();
   });
 });

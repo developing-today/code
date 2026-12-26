@@ -3666,7 +3666,6 @@ async function start() {
   currentSeed = BigInt.asUintN(64, seed);
   currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
-  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   await chooseStorage();
   if (id==="pacifism") {
     arena=installPacifism({
@@ -4166,6 +4165,7 @@ async function start() {
       .catch(() => {});
   }
   document.body.dataset.state = "ready";
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
     void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The

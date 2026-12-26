@@ -75,6 +75,17 @@ function safeHttpUrl(raw) {
     return null;
   }
 }
+function safeLocalLaunch(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || !isSafeResultUrl(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed, location.href);
+    return parsed.origin === location.origin ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
 function link(label, url) {
   const a = el("a",label);
   const raw = typeof url === "string" ? url : "";
@@ -327,12 +338,15 @@ function artwork(item, small = false) {
   }
   art.setAttribute("aria-hidden","true");
   if (small && isGame(item)) art.dataset.preview = item.id;
-  if (item.image && !small && !item.hidden) {
+  const coverUrl = !small && !item.hidden
+    ? (safeHttpUrl(item.image)?.href || (isSafeTryIconUrl(item.image) ? item.image : ""))
+    : "";
+  if (coverUrl) {
     const image = el("img");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.loading = "lazy";
-    image.src = item.image;
+    image.src = coverUrl;
     image.onerror = () => image.remove();
     art.append(image);
   }
@@ -1970,10 +1984,10 @@ function populateDirectoryTags(selectedTag = activeTag) {
 
 function filterByGenre(slug) {
   const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
-  activeGenre = clean;
-  syncGenreUrl(clean);
+  activeGenre = activeGenre === clean ? "" : clean;
+  syncGenreUrl(activeGenre);
   browse();
-  openDirectory("", "", undefined, "", clean);
+  if (activeGenre) openDirectory("", "", undefined, "", activeGenre);
 }
 
 function filterByTopic(slug) {
@@ -2103,7 +2117,7 @@ function renderDirectory() {
   list.replaceChildren(...rows.map(x=>{
     // Only bundled, single-shard releases can start directly. All others
     // retain the regular details, shard chooser and external-site warning.
-    const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
+    const direct = x.namespace === "id" && x.shards === 1 && !!safeLocalLaunch(x.launch);
     const item = el("li");
     const row = button("",async ()=>{
       if (direct) directoryState = {
@@ -3381,7 +3395,7 @@ function show() {
     actions.append(label);
   }
   const validLaunch = builtIn
-    ? (typeof x.launch === "string" && isSafeResultUrl(x.launch) ? x.launch.trim() : "")
+    ? safeLocalLaunch(x.launch)
     : (safeHttpUrl(x.launch)?.href || "");
   if (validLaunch && !x.hidden && !roomPicker) actions.append(button(
     builtIn ? openLabel(x)+" "+x.title : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
@@ -3404,7 +3418,7 @@ function show() {
     const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
     downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
   }
-  if (!validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
@@ -3449,7 +3463,7 @@ function show() {
   }
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (data.actor.guest && !x.launch ? " Sign in to check in." : "")));
+      (data.actor.guest && !validLaunch ? " Sign in to check in." : "")));
   }
   const videoUrl = typeof x.video === "string" && isSafeResultUrl(x.video) ? x.video.trim() : "";
   if (videoUrl && !x.hidden) body.append(link("Watch video ↗",videoUrl));
@@ -3755,7 +3769,7 @@ async function launch(x,shard) {
   frame.hidden = !local;
   external.hidden = local;
   if (local) {
-    const localLaunch = typeof x.launch === "string" && isSafeResultUrl(x.launch) ? x.launch.trim() : "";
+    const localLaunch = safeLocalLaunch(x.launch);
     if (!localLaunch) throw new Error("Invalid launch destination.");
     recordRecentPlay(x.id);
     frame.src = roomLink(localLaunch,x.id);
@@ -3953,7 +3967,7 @@ async function start() {
       clearIncompatibleAppFilters(item);
       $("#search").value = $("#platform").value = "";
       browse(item.id);
-      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+      if (item.namespace === "id" && safeLocalLaunch(item.launch) && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
       else $("#detail").scrollIntoView({block:"start"});
     },

@@ -337,7 +337,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
         if (listing[key]) {
           let parsed = null;
           try { parsed = new URL(listing[key]); } catch {}
-          if (!parsed || parsed.protocol !== "https:") {
+          if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
             invalid(field(key), "Use an HTTPS address for hosted apps and media.");
           }
         }
