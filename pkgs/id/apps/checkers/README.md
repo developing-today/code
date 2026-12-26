@@ -122,8 +122,10 @@ A later slice of #14862 adds the three-machine demonstration.
 
 ## Build and test
 
-`app.toml` declares `id = "checkers"` (`version = "0.1.0"`), `[interfaces.web]`
-with `mode = "adapter"` and `route = "/checkers"`, and
+`app.toml` declares `id = "checkers"`, `name = "Checkers"`, `version = "0.1.0"`,
+`primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`,
+`source = "program/"`, `[interfaces.web]` with `mode = "adapter"` and `route = "/checkers"`,
+`wasm_bundle = "web/checkers-web.wasm"`, and
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,

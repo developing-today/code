@@ -69,6 +69,8 @@ pub mod hosted_graph_sync;
 pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
+pub mod journal_gossip_exchange;
+pub mod journal_gossip_net;
 pub mod meta_client;
 pub mod namespace_front;
 pub mod namespace_refresh;

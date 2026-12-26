@@ -43,7 +43,7 @@ Use the source directory to find the configuration and entry point for each Work
 | `cf-container-hello`       | `pkgs/cf-container-hello`             | Actions    | Runs a small example container to diagnose startup failures in the lab hub.                                                                                                       |
 | `bedside-and-away-backend` | `pkgs/bedside-and-away`               | Actions    | Serves signed API requests using Turso and a gateway origin. The build generates the manifest with `external/cf-build.mjs`.                                                       |
 
-## A configured Worker outside the registry
+## Unified search Worker (`pm-search-door`)
 
 The [unified search Worker](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pkgs/pm-search/worker/wrangler.toml) declares `pm-search-door` in `pkgs/pm-search/worker`. On 2026-12-24 it sat outside the registry; `pm-stack/platform/workers.json` now registers it as `in service`, deployed via GitHub Actions (`pm-search-door-deploy.yml`) at `https://pm-search-door.developing-today.workers.dev`.
 
@@ -58,8 +58,8 @@ The detailed entries and cross-book references below retain that survey’s scop
 ## `decision-events`
 
 - **What it is:** The PM stack decision-events Worker (`pm-stack/decision-events-worker/wrangler.toml`). `platform/workers.json` records its state as "in service", deployed from GitHub Actions (`decision-events-worker-deploy.yml`).
-- **Inputs and shape:** Routes are `POST /events` (alias `/webhook`), `GET /sets/&lt;setId&gt;/events`, `GET /sets/&lt;setId&gt;/state`, `GET /sets/&lt;setId&gt;/stream`, and `GET /health`. Authentication is a shared secret.
-- **Behaviour:** Decision-set activity events land in three places: Turso (`fleet-platform`, table `decision_set_events`), the Worker's own D1 database (`schema.sql`), and a per-set Durable Object (`DecisionSetEvents`) that fans out live to WebSocket subscribers. The producer is the aggregator's `scripts/sync-decision-events.ts`, which drains the decision-event outbox to Turso and to this Worker.
+- **Inputs and shape:** Routes are `POST /events` (alias `/webhook`), `GET /sets?limit=`, `GET /sets/&lt;setId&gt;/events`, `GET /sets/&lt;setId&gt;/state`, `PUT /sets/&lt;setId&gt;/definitions`, `GET /sets/&lt;setId&gt;/definitions`, `POST /sets/&lt;setId&gt;/answers` (#13491), `GET /sets/&lt;setId&gt;/stream`, and `GET /health`. Authentication is a shared secret (except `GET /health`).
+- **Behaviour:** Decision-set activity events land in three places: `fleet-platform` via `d1-gateway` (table `decision_set_events`, defaulting to `FLEET_PLATFORM_D1_URL` over the libSQL/Hrana HTTP pipeline with `FLEET_PLATFORM_URL` or `DECISION_EVENTS_TURSO_URL` override for Turso rollback), the Worker's own D1 database (`schema.sql`), and a per-set Durable Object (`DecisionSetEvents`) that fans out live to WebSocket subscribers. The producer is the aggregator's `scripts/sync-decision-events.ts`, which drains the decision-event outbox to `fleet-platform` (via `d1-gateway` by default) and to this Worker.
 - **Failure shapes:** Fail-closed with no secret configured.
 
 ## `voice-line`
