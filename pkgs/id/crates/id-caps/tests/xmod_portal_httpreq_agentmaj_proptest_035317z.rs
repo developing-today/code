@@ -52,9 +52,9 @@ proptest! {
 
         let verdict = check_portal_message(&sender, &receiver, "world-a", "world-b", msg_bytes);
         if !grant_sender {
-            prop_assert!(matches!(verdict, Err(PortalRefusal::SenderNotGranted { .. })));
+            prop_assert!(matches!(verdict, Err(PortalRefusal::SenderNotGranted { .. }), "expected SenderNotGranted");
         } else if !grant_receiver {
-            prop_assert!(matches!(verdict, Err(PortalRefusal::PeerNotGranted { .. })));
+            prop_assert!(matches!(verdict, Err(PortalRefusal::PeerNotGranted { .. }), "expected PeerNotGranted");
         } else if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
             prop_assert!(verdict.is_err());
         } else {
@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             window.admit(t0),
             Err(PortalRefusal::RateLimited { .. })
-        ));
+        ), "expected RateLimited");
         prop_assert_eq!(window.admitted(), PORTAL_RATE_LIMIT);
         prop_assert!(window.admit(t0.saturating_add(PORTAL_RATE_WINDOW_MS)).is_ok());
         prop_assert_eq!(window.admitted(), 1);
@@ -106,15 +106,15 @@ proptest! {
 
         // Safe response headers pass through; hop-by-hop / secret headers are stripped.
         let safe_name = SAFE_RESPONSE_HEADERS[safe_idx].to_owned();
-        let input = vec![
-            (safe_name.clone(), val.clone()),
-            ("set-cookie".to_owned(), "session=secret".to_owned()),
-            ("transfer-encoding".to_owned(), "chunked".to_owned()),
+        let input: Vec<(&str, &[u8])> = vec![
+            (safe_name.as_str(), val.as_bytes()),
+            ("set-cookie", b"session=secret"),
+            ("transfer-encoding", b"chunked"),
         ];
-        let filtered = filter_response_headers(&input);
-        prop_assert!(filtered.iter().any(|(k, v)| k == &safe_name && v == &val));
-        prop_assert!(!filtered.iter().any(|(k, _)| k.eq_ignore_ascii_case("set-cookie")));
-        prop_assert!(!filtered.iter().any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding")));
+        let filtered = filter_response_headers(input);
+        prop_assert!(filtered.get(&safe_name) == Some(&val));
+        prop_assert!(!filtered.keys().any(|k| k.eq_ignore_ascii_case("set-cookie")));
+        prop_assert!(!filtered.keys().any(|k| k.eq_ignore_ascii_case("transfer-encoding")));
     }
 
     #[test]
