@@ -18,6 +18,10 @@ async function stagePlayer() {
   await mkdir(join(player, "apps"), { recursive: true });
   await cp("player", player, { recursive: true });
   await cp("community", join(stage, "try/community"), { recursive: true });
+  await mkdir(join(stage, "try/platforms"), { recursive: true });
+  for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    await cp(join("platforms", file), join(stage, "try/platforms", file));
+  }
   const web = "../id/examples/roc-web-wasm/web";
   for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
     await cp(join(web, file), join(player, file));
