@@ -727,3 +727,35 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect {
+    m = play(init(0), "xd")
+    m.pos == 1 and m.choice == 0
+}
+expect {
+    m = play(init(0), "xdx")
+    m.turn == 1 and m.missed
+}
+expect {
+    m = play(init(0), "xdxx")
+    m.player == "teal"
+}
+expect {
+    m = play(init(0), "xdxx")
+    m.turn == 2 and m.teal == 0
+}
+expect {
+    m = play(init(0), "xdxxx")
+    m.player == "rose" and m.turn == 2
+}
+expect {
+    m = play(init(0), "xdxxxax")
+    m.choice == 0 and m.turn == 2
+}
+expect {
+    m = play(init(0), "xdxxxaxd")
+    m.pos == 1
+}
+expect {
+    m = play(init(0), "xdxxxaxdx")
+    m.turn == 3 and m.missed
+}
