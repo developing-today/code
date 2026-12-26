@@ -18,7 +18,7 @@ use id_worlds::world_limits::{RuntimeLimits, WorldExecutionProfile};
 use proptest::prelude::*;
 
 fn host_name_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{1,12}\.(example|test|local)"
+    r"[a-z][a-z0-9-]{1,12}\.(example|test|local)"
 }
 
 fn hex64_strategy() -> impl Strategy<Value = String> {
