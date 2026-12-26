@@ -314,8 +314,9 @@ email (`OWNER_EMAIL`), and the lifetimes — code and pending approval
 
 **Tests.** The Worker has its own suite, independent of the Go module:
 `npm test` (vitest) and `npm run typecheck` in `pkgs/mcpx/worker/`. The
-`mcpx-worker-tests.yml` workflow runs them on pushes and pull requests
-that touch the directory.
+`mcpx-worker-tests.yml` workflow runs them on pushes to `main` touching
+`pkgs/mcpx/worker/**` or `.github/workflows/mcpx-worker-tests.yml` (no
+`pull_request` trigger; see `.github/ci-policy.md`).
 
 Main pushes under `pkgs/mcpx/worker/` use
 `mcpx-auto-release.yml`. The workflow typechecks and tests the Worker,

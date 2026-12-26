@@ -19,6 +19,7 @@ import foundation.WindowStep
 import foundation.RingIndex
 import foundation.Align
 import foundation.HistogramBucket
+import foundation.Stride
 
 Consumer := {}.{}
 
@@ -177,3 +178,10 @@ expect RingIndex.init(0) == Err(InvalidCapacity)
 expect Align.align_up(17, 8) == Ok(24)
 
 expect HistogramBucket.init(0, 0, 4) == Err(InvalidConfig)
+
+expect {
+    match Stride.init(3, 4) {
+        Ok(grid) => Stride.to_index(grid, 2, 1) == Ok(9)
+        Err(_) => Bool.False
+    }
+}

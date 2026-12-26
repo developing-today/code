@@ -14,14 +14,14 @@ RFC 9793 defines a new optional, transitive BGP path attribute -- the **BIER att
 
 ## 2. BIER TLV and Sub-TLVs (Sections 3.1-3.3, 8)
 
-| Type | Name | Fixed Value Layout | Key Validation Rules |
-| :--- | :--- | :--- | :--- |
-| `0` | Reserved | N/A | Reserved by RFC 9793 |
-| `1` | BIER TLV | `Sub-domain` (1B), `BFR-ID` (2B), `Reserved` (1B) + sub-TLVs | One per sub-domain; duplicate `Sub-domain` causes entire BIER attribute to be ignored |
-| `2` | MPLS Encapsulation sub-TLV | `Max SI` (1B), `BS Len` (4b), `Label` (20b) + sub-TLVs | Label range `[Label, Label + Max SI]`; overflow > 20 bits ignores sub-TLV; repeated `BS Len` in same BIER TLV ignores all MPLS sub-TLVs in that TLV; overlapping ranges across BFR ignore all MPLS sub-TLVs from that BFR |
-| `3` | non-MPLS Encapsulation sub-TLV | `Max SI` (1B), `BS Len` (4b), `BIFT-id` (20b) + sub-TLVs | BIFT-id range `[BIFT-id, BIFT-id + Max SI]`; overflow > 20 bits ignores sub-TLV; repeated `BS Len` in same BIER TLV ignores entire BIER TLV; overlapping ranges across BFR ignore all non-MPLS sub-TLVs from that BFR (overlap with MPLS Label range is permitted) |
-| `4` | BIER Nexthop sub-TLV | `Nexthop` (4B IPv4 or 16B IPv6) | At most one per top-level BIER TLV or per MPLS/non-MPLS Encapsulation sub-TLV |
-| `5-65535` | Unassigned | N/A | First Come First Served (RFC 8126) |
+| Type      | Name                           | Fixed Value Layout                                           | Key Validation Rules                                                                                                                                                                                                                                               |
+| :-------- | :----------------------------- | :----------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Reserved                       | N/A                                                          | Reserved by RFC 9793                                                                                                                                                                                                                                               |
+| `1`       | BIER TLV                       | `Sub-domain` (1B), `BFR-ID` (2B), `Reserved` (1B) + sub-TLVs | One per sub-domain; duplicate `Sub-domain` causes entire BIER attribute to be ignored                                                                                                                                                                              |
+| `2`       | MPLS Encapsulation sub-TLV     | `Max SI` (1B), `BS Len` (4b), `Label` (20b) + sub-TLVs       | Label range `[Label, Label + Max SI]`; overflow > 20 bits ignores sub-TLV; repeated `BS Len` in same BIER TLV ignores all MPLS sub-TLVs in that TLV; overlapping ranges across BFR ignore all MPLS sub-TLVs from that BFR                                          |
+| `3`       | non-MPLS Encapsulation sub-TLV | `Max SI` (1B), `BS Len` (4b), `BIFT-id` (20b) + sub-TLVs     | BIFT-id range `[BIFT-id, BIFT-id + Max SI]`; overflow > 20 bits ignores sub-TLV; repeated `BS Len` in same BIER TLV ignores entire BIER TLV; overlapping ranges across BFR ignore all non-MPLS sub-TLVs from that BFR (overlap with MPLS Label range is permitted) |
+| `4`       | BIER Nexthop sub-TLV           | `Nexthop` (4B IPv4 or 16B IPv6)                              | At most one per top-level BIER TLV or per MPLS/non-MPLS Encapsulation sub-TLV                                                                                                                                                                                      |
+| `5-65535` | Unassigned                     | N/A                                                          | First Come First Served (RFC 8126)                                                                                                                                                                                                                                 |
 
 ## 3. Validation, Propagation, and Partial BSL Support (Section 4)
 
