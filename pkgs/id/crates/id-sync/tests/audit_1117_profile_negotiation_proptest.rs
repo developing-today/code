@@ -128,8 +128,8 @@ proptest! {
         prop_assert!(client_cfg.validate().is_ok());
         prop_assert!(server_cfg.validate().is_ok());
 
-        let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false);
-        let mut responder = ProfileSession::new(SessionRole::Responder, server_cfg, false);
+        let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false).unwrap();
+        let mut responder = ProfileSession::new(SessionRole::Responder, server_cfg, false).unwrap();
 
         let hello = initiator
             .start_hello(client_id, Some(server_id), timestamp_ms, nonce)
@@ -196,7 +196,7 @@ proptest! {
         timestamp_ms in any::<u64>(),
     ) {
         let client_cfg = NegotiationConfig::for_profile(profile);
-        let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false);
+        let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false).unwrap();
         let _hello = initiator
             .start_hello(client_id, Some(server_id), timestamp_ms, nonce)
             .unwrap();
@@ -253,8 +253,8 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
     // Responder with Rich floor rejects Thin-only initiator.
     let thin_cfg = NegotiationConfig::for_profile(WireProfile::Thin);
     let rich_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
-    let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false);
-    let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false);
+    let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false).unwrap();
+    let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false).unwrap();
     let hello = initiator.start_hello([1u8; 32], Some([2u8; 32]), 100, [7u8; 16]).unwrap();
     assert!(responder.accept_hello_frame(&hello, [2u8; 32], Some([1u8; 32]), 100).is_err());
     assert!(matches!(responder.state(), SessionState::Rejected(_)));
@@ -264,7 +264,7 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
         SessionRole::Responder,
         NegotiationConfig::server_all_profiles(),
         false,
-    );
+    ).unwrap();
     assert!(matches!(
         bad_responder.start_hello([2u8; 32], None, 100, [9u8; 16]),
         Err(NegotiationError::WrongRole)

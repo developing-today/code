@@ -145,7 +145,7 @@ proptest! {
             Standing::Delisted { reason: r, .. } => prop_assert_eq!(r, &reason),
             other => prop_assert!(false, "expected Delisted, got {:?}", other),
         }
-        prop_assert!(matches!(rows[0].attribution[1].1, Standing::Listed { .. }));
+        prop_assert!(matches!(rows[0].attribution[1].1, Standing::Listed { .. }), "expected Standing::Listed");
         prop_assert_eq!(&rows[0].attribution[2].1, &Standing::Silent);
     }
 
@@ -159,7 +159,7 @@ proptest! {
         let expires_at = issued_at.saturating_add(lifetime);
         let mut a = make_registry(4);
         a.include(
-            make_world(12, "compass", 7, Occupancy::Quiet, issued_at, expires_at),
+            make_world(12, "compass", 7, Occupancy::HasRoom, issued_at, expires_at),
             issued_at,
         )
         .expect("include a");
@@ -237,7 +237,8 @@ proptest! {
             .expect("include stale");
         let stale_list = stale_reg.publish(BASE_NOW - 4_950).expect("publish stale");
 
-        let res = fresh_search(&[fresh_list, stale_list], "", None, BASE_NOW + 10);
+        let lists = [fresh_list, stale_list];
+        let res = fresh_search(&lists, "", None, BASE_NOW + 10);
         prop_assert_eq!(res.lists.len(), 1);
         prop_assert_eq!(res.refused.len(), 1);
         prop_assert_eq!(res.refused[0].list.registry_key, reg_key(7));
