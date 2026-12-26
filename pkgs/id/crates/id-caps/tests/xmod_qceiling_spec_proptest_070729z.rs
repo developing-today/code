@@ -86,14 +86,14 @@ proptest! {
 
             // Attenuating to raised ceiling fails closed with RaisedCeiling.
             let raised = cap.attenuate(expires_at, frontier_for("feed", ceil_seq + raise_delta));
-            prop_assert_eq!(raised, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(&raised, &Err(CeilingAttenuateError::RaisedCeiling));
             if let Err(err) = raised {
                 prop_assert_eq!(err.code(), "cap_raised_ceiling");
             }
 
             // Attenuating to an incomparable input fails closed with IncomparableCeiling.
             let incomp = cap.attenuate(expires_at, frontier_for("other_feed", 1));
-            prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+            prop_assert_eq!(&incomp, &Err(CeilingAttenuateError::IncomparableCeiling));
             if let Err(err) = incomp {
                 prop_assert_eq!(err.code(), "cap_incomparable_ceiling");
             }
