@@ -1073,6 +1073,11 @@ expect update(init(0), 1, "CHALLENGE") == game and update(init(0), 1, "Play") ==
 expect Str.contains(update(game, 1, "Hint").message, "Hint") and update(game, 1, "NEXT").ch_round == 2 and update(low_guess, 1, "Undo").ch_tries == 2
 expect update(game, 1, "HELP").ok and Str.contains(update(game, 1, "HELP").message, "challenge")
 expect !update(game, 1, "RESET").ch_active and snapshot(update(game, 1, "RESET")) == "challenge-seed 20261202; challenge-debt 0"
+# A host-provided seed can be wider than 10 digits; the additive idle
+# snapshot fields must still restore byte-for-byte.
+large_seed : Model
+large_seed = init(1766560007919)
+expect snapshot(restore(snapshot(large_seed))) == snapshot(large_seed)
 # The calculator is paused mid-round so it cannot act as an oracle for
 # the exact question asked; refusal changes nothing, and it works again
 # once the round is over.
