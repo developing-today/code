@@ -1,0 +1,182 @@
+/** Managed client credentials are isolated from public PKCE and legacy bearers. */
+import {
+  LAUNCHPAD_CATALOG_SCHEMA, LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL,
+  searchLaunchpadCatalog,
+} from "./launchpad-mcp";
+
+export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
+const ACCESS = /^pmat_[A-Za-z0-9_-]{43}$/;
+const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
+const CLIENT = /^mcpx_[a-f0-9]{32}$/;
+const SECRET = /^[A-Za-z0-9_-]{43}$/;
+const MAX_TOKEN_FORM = 8192;
+const MAX_TOOL_BODY = 32768;
+const INITIAL_SCOPE = LAUNCHPAD_CATALOG_SCOPE;
+type Denial = { ok: false; reason: string };
+export interface PmManagedAuthorityBinding {
+  exchange(clientId: string, secret: string, resource: string, scopes: string[]): Promise<
+    Denial | { ok: true; accessToken: string; tokenType: string; expiresIn: number; scopes: string[] }
+  >;
+  discover(token: string, resource: string): Promise<
+    Denial | { ok: true; aliases: string[]; tools: { alias: string; tool: string; params: string[] }[] }
+  >;
+  authorize(token: string, resource: string, alias: string, args: unknown): Promise<
+    Denial | { ok: true; alias: string; tool: string; args: Record<string, unknown> }
+  >;
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: {
+    "content-type": "application/json; charset=utf-8", "cache-control": "no-store", pragma: "no-cache", ...headers,
+  } });
+const authHeader = { "www-authenticate": 'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"' };
+const oauthFailure = (error: string, status = 400) =>
+  json({ error }, status, status === 401 ? { "www-authenticate": 'Basic realm="mcpx"' } : {});
+const record = (body: unknown): body is Record<string, unknown> =>
+  body !== null && typeof body === "object" && !Array.isArray(body);
+
+async function limitedText(request: Request, limit: number): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let total = 0, result = "";
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      total += next.value.length;
+      if (total > limit) { await reader.cancel().catch(() => {}); return null; }
+      result += decoder.decode(next.value, { stream: true });
+    }
+    return result + decoder.decode();
+  } catch { return null; }
+  finally { reader.releaseLock(); }
+}
+
+/** Bound token requests while the optional feature is enabled; preserve FormData parsing of legacy requests. */
+export async function readManagedEnabledTokenForm(request: Request): Promise<FormData | null> {
+  const text = await limitedText(request, MAX_TOKEN_FORM);
+  if (text === null) return null;
+  try {
+    return await new Request(request.url, {
+      method: "POST", headers: { "content-type": request.headers.get("content-type") ?? "" }, body: text,
+    }).formData();
+  } catch { return null; }
+}
+
+export async function exchangeManagedClient(
+  request: Request, form: FormData, authority: PmManagedAuthorityBinding | undefined,
+): Promise<Response> {
+  if (!authority) return oauthFailure("unsupported_grant_type");
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded" ||
+      [...form.keys()].some(key => !["grant_type","client_id","client_secret","resource","scope"].includes(key)) ||
+      [...form.keys()].some(key => form.getAll(key).length > 1)) return oauthFailure("invalid_request");
+  let id = form.get("client_id"), secret = form.get("client_secret");
+  const header = request.headers.get("authorization");
+  if (header !== null) {
+    if (id !== null || secret !== null) return oauthFailure("invalid_request");
+    const basic = /^Basic ([A-Za-z0-9+/=]{1,256})$/i.exec(header);
+    if (!basic) return oauthFailure("invalid_client",401);
+    try {
+      const decoded = atob(basic[1]);
+      const colon = decoded.indexOf(":");
+      if (colon < 0) return oauthFailure("invalid_client",401);
+      id = decoded.slice(0,colon);
+      secret = decoded.slice(colon+1);
+    } catch { return oauthFailure("invalid_client",401); }
+  }
+  if (typeof id !== "string" || !CLIENT.test(id) || typeof secret !== "string" || !SECRET.test(secret))
+    return oauthFailure("invalid_client",401);
+  if (form.get("resource") !== MANAGED_RESOURCE) return oauthFailure("invalid_target");
+  const scope = form.get("scope");
+  if (scope !== null && scope !== INITIAL_SCOPE) return oauthFailure("invalid_scope");
+  // The first gateway pilot supports only this scope even if the PM client
+  // policy is broader. Additional providers need separate scoped evidence.
+  try {
+    const grant = await authority.exchange(id,secret,MANAGED_RESOURCE,[INITIAL_SCOPE]);
+    if (!grant.ok) return grant.reason === "invalid_scope" ? oauthFailure("invalid_scope") :
+      grant.reason === "unavailable" ? oauthFailure("temporarily_unavailable",503) : oauthFailure("invalid_client",401);
+    if (!ACCESS.test(grant.accessToken) || grant.tokenType !== "Bearer" ||
+        !Number.isSafeInteger(grant.expiresIn) || grant.expiresIn <= 0 || grant.expiresIn > 300 ||
+        grant.scopes.length !== 1 || grant.scopes[0] !== INITIAL_SCOPE) return oauthFailure("temporarily_unavailable",503);
+    return json({ access_token: grant.accessToken, token_type:"Bearer", expires_in:grant.expiresIn, scope:INITIAL_SCOPE });
+  } catch { return oauthFailure("temporarily_unavailable",503); }
+}
+
+/** Recognize even malformed managed bearer prefixes; never try legacy auth for them. */
+export function managedBearer(request: Request): string | undefined {
+  const value = request.headers.get("authorization");
+  const bearer = value && /^Bearer\s+(pmat_.*)$/i.exec(value.trim());
+  return bearer ? bearer[1] : undefined;
+}
+
+const rpc = (id: unknown, result: unknown) => json({ jsonrpc:"2.0", id, result });
+const rpcError = (id: unknown, code: number, message: string, status: number) =>
+  json({ jsonrpc:"2.0", id, error:{code,message} }, status, status === 401 ? authHeader : {});
+
+function authorityFailure(id: unknown, reason: string): Response {
+  if (reason === "invalid_token") return rpcError(id, -32001, "Invalid managed token.", 401);
+  if (reason === "unavailable") return rpcError(id, -32003, "Managed authorization unavailable.", 503);
+  if (reason === "invalid_arguments") return rpcError(id, -32602, "Arguments not allowed by this client policy.", 400);
+  return rpcError(id, -32004, "Tool not allowed by this client policy.", 403);
+}
+
+export async function handleManagedMcp(
+  request: Request,
+  bearer: string,
+  authority: PmManagedAuthorityBinding | undefined,
+  search = searchLaunchpadCatalog,
+): Promise<Response> {
+  if (!authority || !ACCESS.test(bearer)) return rpcError(null,-32001,"Invalid managed token.",401);
+  if (new URL(request.url).search) return rpcError(null,-32602,"Managed requests cannot select another upstream.",400);
+  if (request.method !== "POST") return rpcError(null,-32600,"Use POST for managed MCP requests.",405);
+  const text = await limitedText(request, MAX_TOOL_BODY);
+  let message: unknown;
+  try { message = text !== null ? JSON.parse(text) : null; } catch { message = null; }
+  if (!record(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" ||
+      (message.id !== undefined && message.id !== null && typeof message.id !== "string" &&
+        !(typeof message.id === "number" && Number.isSafeInteger(message.id)))) {
+    return rpcError(null,-32600,"Expected a single JSON-RPC request.",400);
+  }
+  const { method, params } = message;
+  const id = message.id ?? null;
+  try {
+    if (method === "tools/call") {
+      if (id === null || !record(params) || typeof params.name !== "string" || !ALIAS.test(params.name) ||
+          Object.keys(params).some(key => !["name","arguments"].includes(key))) {
+        return rpcError(id,-32602,"Expected a named tool alias and its arguments.",400);
+      }
+      const grant = await authority.authorize(bearer,MANAGED_RESOURCE,params.name,params.arguments);
+      if (!grant.ok) return authorityFailure(id,grant.reason);
+      if (grant.alias !== params.name || grant.tool !== LAUNCHPAD_CATALOG_TOOL || !record(grant.args))
+        return authorityFailure(id,"not_allowed");
+      // Independent canonical Launchpad schema validation and fixed endpoint.
+      const result = await search({
+        ownerVerified: true, capabilities: [LAUNCHPAD_CATALOG_TOOL], scopes: [INITIAL_SCOPE],
+      }, grant.args);
+      if (!result.ok) return rpc(id,{ isError:true, content:[{type:"text",text:result.error}] });
+      return rpc(id,{ content:[{type:"text",text:JSON.stringify(result.results)}] });
+    }
+    const grant = await authority.discover(bearer,MANAGED_RESOURCE);
+    if (!grant.ok) return authorityFailure(id,grant.reason);
+    if (method === "notifications/initialized" && id === null) return new Response(null,{status:202,headers:{"cache-control":"no-store"}});
+    if (id === null) return rpcError(null,-32600,"A request ID is required.",400);
+    if (method === "initialize") {
+      const supplied = record(params) ? params.protocolVersion : null;
+      return rpc(id,{ protocolVersion: supplied === "2025-03-26" || supplied === "2025-06-18" ? supplied : "2025-11-25",
+        capabilities:{tools:{}}, serverInfo:{name:"mcpx-managed",version:"1"} });
+    }
+    if (method === "ping") return rpc(id,{});
+    if (method === "tools/list") {
+      if (!Array.isArray(grant.tools) || grant.tools.length > 80) return authorityFailure(id,"unavailable");
+      const schema = LAUNCHPAD_CATALOG_SCHEMA;
+      const tools = grant.tools.flatMap(entry => {
+        if (entry.tool !== LAUNCHPAD_CATALOG_TOOL || !ALIAS.test(entry.alias) || !Array.isArray(entry.params)) return [];
+        const properties = Object.fromEntries(Object.entries(schema.inputSchema.properties).filter(([key]) => entry.params.includes(key)));
+        return [{...schema, name:entry.alias, inputSchema:{...schema.inputSchema, properties}}];
+      });
+      return rpc(id,{tools});
+    }
+    return rpcError(id,-32601,"Method not available for managed clients.",404);
+  } catch { return authorityFailure(id,"unavailable"); }
+}
