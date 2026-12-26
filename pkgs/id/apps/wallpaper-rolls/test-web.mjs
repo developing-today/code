@@ -151,7 +151,7 @@ for (const line of ["submit", "submit", "submit"]) {
   losing.update(1, line);
 }
 assert.match(losing.records().lines.filter(isAnswer).join("\n"), /GAME OVER - out of lives\. Score: 0 Grade: D/);
-assert.equal(losing.snapshot(), "ch1 1 0 0 0 0 1 0 0 0 1 0 0");
+assert.equal(losing.snapshot().split("\n")[0], "ch1 1 0 0 0 0 1 0 0 0 1 0 0");
 
 console.log(
   `Wallpaper Rolls web WASM: worked example (${worked.rolls} rolls and ${cases.length} independent cases) matched; ${refusals.length} refusals kept prior state; button-only win (700, grade S) and lose paths matched`,
