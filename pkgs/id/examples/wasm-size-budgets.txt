@@ -145,7 +145,7 @@ wireguard-planner 720896 # measured 623118 bytes, 2026-12-25
 awg-wire-drop 458752 # measured 411146 bytes, 2026-12-25
 boids-flock 524288 # measured 422356 bytes, 2026-12-25
 calc-graph 589824 # measured 488652 bytes, 2026-12-26
-mortgage-refinance 524288 # measured 433054 bytes, 2026-12-25
+mortgage-refinance 720896 # measured 597565 bytes, 2026-12-26
 sokoban 917504 # measured 794110 bytes, 2026-12-25
 sonar-hunt 524288 # measured 443936 bytes, 2026-12-25
 unit-price 655360 # measured 578201 bytes, 2026-12-26
