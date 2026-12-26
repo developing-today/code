@@ -120,14 +120,17 @@ proptest! {
         bad_len in (0usize..=128).prop_filter("not 64", |l| *l != 64),
     ) {
         let sig_bytes: Vec<u8> = vec![0xAB; bad_len];
+        // `[0u8; 32]` cannot appear literally inside `json!` (the macro
+        // parses a leading `[` as a JSON array); bind it as a value first.
+        let zero32 = [0u8; 32];
         let json = serde_json::json!({
             "signer": "alice",
-            "verifying_key": [0u8; 32],
+            "verifying_key": zero32,
             "signature": sig_bytes,
             "scope": "ns/a",
             "payload": [],
-            "payload_digest": [0u8; 32],
-            "event_id": [0u8; 32],
+            "payload_digest": zero32,
+            "event_id": zero32,
             "issued_at": 1u64
         });
         let parsed: Result<WireEnvelope, _> = serde_json::from_value(json);
