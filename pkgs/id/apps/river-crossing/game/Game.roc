@@ -489,7 +489,7 @@ restore = |text| {
     parts = Str.split_on(text, "|")
     base = List.get(parts, 0) ?? ""
     code = if List.len(parts) == 1 { 0 } else if List.len(parts) == 2 { suffix_code(List.get(parts, 1) ?? "") } else { 99 }
-    replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+    replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, |m| Tape.write("RC1", m.seed, m.difficulty, m.path)) ?? init(0)
     hints = code / 3
     floor = code % 3 + 1
     if code > 11 or floor > replayed.difficulty or Tape.write("RC1", replayed.seed, replayed.difficulty, replayed.path) != base {
