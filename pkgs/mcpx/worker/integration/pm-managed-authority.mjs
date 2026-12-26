@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { Miniflare, Response as LocalResponse } from "miniflare";
+import { Miniflare, Response as LocalResponse, convertV4MiniflareOptions } from "miniflare";
 
 const origin = "https://mcpx.security.cab";
 const resource = origin + "/mcp";
@@ -35,11 +35,11 @@ const [gatewayModules,pmModules] = await Promise.all([
   modules(new URL("src/mcpx-private-entrypoint.ts",pmRoot)),
 ]);
 let catalogCalls = 0;
-const mf = new Miniflare({
+const mf = new Miniflare(convertV4MiniflareOptions({
   host:"127.0.0.1", port:0,
   workers:[
     {
-      name:"gateway", compatibilityDate:"2026-12-17", modules:gatewayModules,
+      name:"gateway", compatibilityDate:"2026-12-08", modules:gatewayModules,
       kvNamespaces:["OAUTH_KV"],
       bindings:{ BRIDGE_BASE:"https://unavailable.invalid", MACHINE_BEARER:"pmat_invalid_legacy_candidate" },
       serviceBindings:{PM_MANAGED_AUTHORITY:{name:"pm-authority",entrypoint:"McpxPrivateAuthority"}},
@@ -56,7 +56,7 @@ const mf = new Miniflare({
       },
     },
     {
-      name:"pm-authority", compatibilityDate:"2026-12-17", modules:pmModules,
+      name:"pm-authority", compatibilityDate:"2026-12-08", modules:pmModules,
       d1Databases:["PM_AUTH_DB"],
       bindings:{
         PM_OAUTH_ISSUER:"https://accounts.google.com",PM_MCPX_MANAGEMENT:"enabled",PM_MCPX_AUTHORITY:"enabled",
@@ -65,7 +65,7 @@ const mf = new Miniflare({
       outboundService:() => new LocalResponse("External PM requests are not allowed in this test",{status:502}),
     },
   ],
-});
+}));
 
 try {
   await mf.ready;
