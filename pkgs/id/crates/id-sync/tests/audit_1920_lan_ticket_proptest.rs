@@ -109,7 +109,8 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket);
+        let ep_text = parsed_ep.to_string();
+        prop_assert_eq!(&ep_text, &ticket.endpoint_ticket);
         prop_assert_eq!(
             ticket.verify(Some(expires_at)),
             Err(LanTicketError::Expired {
