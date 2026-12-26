@@ -52,9 +52,9 @@ proptest! {
 
         let verdict = check_portal_message(&sender, &receiver, "world-a", "world-b", msg_bytes);
         if !grant_sender {
-            prop_assert!(matches!(verdict, Err(PortalRefusal::SenderNotGranted { .. }), "expected SenderNotGranted");
+            prop_assert!(matches!(verdict, Err(PortalRefusal::SenderNotGranted { .. })), "expected SenderNotGranted");
         } else if !grant_receiver {
-            prop_assert!(matches!(verdict, Err(PortalRefusal::PeerNotGranted { .. }), "expected PeerNotGranted");
+            prop_assert!(matches!(verdict, Err(PortalRefusal::PeerNotGranted { .. })), "expected PeerNotGranted");
         } else if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
             prop_assert!(verdict.is_err());
         } else {
