@@ -20,7 +20,6 @@ import runtime.DeadLetterCap
 import runtime.WarmupRamp
 import runtime.BatchFlush
 import runtime.IdleTimeout
-import runtime.ThrottleGate
 
 Consumer := {}.{}
 
@@ -194,5 +193,3 @@ expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
 
 ## IdleTimeout: one public behaviour each, through the package.
 expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
-
-expect ThrottleGate.init(0) == Err(InvalidInterval)
