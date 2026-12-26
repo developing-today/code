@@ -63,7 +63,9 @@ def _validate_repo_name(repo):
     if len(parts) != 2 or not all(
         bundle_cold.REPO_PART.fullmatch(part) for part in parts
     ):
-        raise ValueError(f"repo must be OWNER/REPO using safe path components: {repo!r}")
+        raise ValueError(
+            f"repo must be OWNER/REPO using safe path components: {repo!r}"
+        )
 
 
 def _validate_base_url(url):
@@ -154,9 +156,7 @@ def verify_api_status(
 
 
 def _canonical_ref_tuples(refs_list):
-    return sorted(
-        (r["name"], r["oid"], r.get("peeled")) for r in refs_list
-    )
+    return sorted((r["name"], r["oid"], r.get("peeled")) for r in refs_list)
 
 
 def verify_repo(
@@ -297,9 +297,7 @@ def run_all(
                 continue
             print(
                 f"github-backup: rehost clone {repo}: verified HEAD {head} "
-                f"({refs} heads/tags"
-                + ("+pulls" if include_pull_refs else "")
-                + ")"
+                f"({refs} heads/tags" + ("+pulls" if include_pull_refs else "") + ")"
             )
             results.append({"repo": repo, "ok": True, "head": head, "refs_count": refs})
 

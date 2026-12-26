@@ -7,7 +7,7 @@ No weapons: fly through the center of explosive gates to detonate pursuing chase
 - Deterministic fixed-point simulation logic: `game/Game.roc` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`, `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc` (`web/pacifism-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
+- `roc-stdio` target: `stdio/main.roc` (`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
 - Additional declared gateway targets in `app.toml`: `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 ## Run settings
@@ -53,7 +53,7 @@ Press **C** to change the pilot and **V** to change the palette. The portrait an
 
 Your choices survive a restart and travel with the checkpoint. Older saves open with the pilot in the grove palette. The game allows only compatible heroes from [ID Sprites](../../packages/id-sprites). The portrait leaves the collision positions, score and random stream alone.
 
-For verification on Fleet, run `roc test game/main.roc` (16 inline `expect` tests in `game/Game.roc`), build both `web/build.sh` and `program/build.sh`, then run `node test-pilots.mjs` from this directory.
+For verification on Fleet, run `roc test game/main.roc` (16 inline `expect` tests in `game/Game.roc`), build `program/build.sh`, `web/build.sh`, and `stdio/build.sh`, then run `node test-pilots.mjs` from this directory.
 
 A host may also pass one complete IDSP1 JSON string as a player event to install a Studio skin. Use a stock hero as the base, keep the eight frames, use indexed colors and limit the serialized patch to 24 KiB. C returns to the built-in collection. The game saves a custom patch with the checkpoint and verifies it against the installed catalog on restore.
 

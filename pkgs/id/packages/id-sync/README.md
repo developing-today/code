@@ -186,3 +186,53 @@ behind it is, and `cluster_floor` is the safe compaction floor across peers.
 - `Watermark`
   - Types: `State := { applied : U64, target : U64 }`.
   - Functions: `init`, `observe_target`, `advance`, `lag`, `is_caught_up`, `merge_floor` (minimum `applied` across two peers), `merge_head` (maximum `target` across two peers), `cluster_floor` (`Try(U64, [EmptyCluster])`), `progress_bps` (`0..=10000`).
+- `Snapshot`
+  - Types: `Meta`, `Policy`.
+  - Functions: `policy`, `record`, `latest`, `latest_sequence`, `lag_since_last`, `should_snapshot`, `retain_latest`, `can_compact_through`.
+- `ConflictPolicy`
+  - Types: `Candidate`.
+  - Functions: `resolve`, `break_tie`, `winner`, `is_exact_tie`, `policy_name`.
+- `DeltaBatch`
+  - Types: `Entry`, `Batch`.
+  - Functions: `empty`, `len`, `is_empty`, `total_bytes`, `remaining_items`, `remaining_bytes`, `is_full`, `push`.
+- `Tombstone`
+  - Functions: `new`, `is_expired`, `ttl_remaining_ms`, `can_compact`, `supersede`, `count_compactable`, `partition_compactable`.
+- `LeaseClock`
+  - Types: `State`.
+  - Functions: `init`, `expires_at_ms`, `remaining_ms`, `is_expired`, `needs_renewal`, `sync_lag_ms`, `renew`, `mark_synced`.
+- `Backpressure`
+  - Types: `State`.
+  - Functions: `init`, `is_paused`, `remaining_capacity`, `enqueue`, `drain`, `fill_bps`, `reset`.
+- `RetryWindow`
+  - Types: `State`.
+  - Functions: `init`, `is_exhausted`, `remaining_attempts`, `can_retry_at`, `record_failure`, `record_success`.
+- `BatchCursor`
+  - Types: `State`.
+  - Functions: `init`, `remaining_items`, `is_complete`, `next_limit`, `advance`, `reset`.
+- `CheckpointWindow`
+  - Types: `State`.
+  - Functions: `init`, `advance_committed`, `mark_flushed`, `pending_count`, `is_caught_up`, `needs_flush`, `lag_bps`.
+- `CompactionPlan`
+  - Types: `State`.
+  - Functions: `init`, `with_counts`, `total_entries`, `tombstone_ratio_bps`, `should_compact`, `reclaimable_entries`, `post_compaction_entries`.
+- `QuorumVote`
+  - Types: `Outcome`, `State`.
+  - Functions: `init`, `pending`, `has_quorum`, `is_failed`, `remaining_needed`, `outcome`, `record_ack`, `record_nack`.
+- `EpochFence`
+  - Types: `State`.
+  - Functions: `init`, `current_epoch`, `is_stale`, `is_current`, `accept`, `advance`.
+- `SequenceGap`
+  - Types: `State`.
+  - Functions: `init`, `next_expected`, `is_duplicate`, `is_in_order`, `gap_size`, `accept`, `reset`.
+- `ReplicaLag`
+  - Types: `Thresholds`, `Health`.
+  - Functions: `init`, `lag_of`, `classify`, `is_caught_up`, `is_critical`.
+- `AckTracker`
+  - Types: `Config`, `State`.
+  - Functions: `init`, `empty`, `in_flight`, `available_slots`, `can_send`, `is_caught_up`, `record_sent`, `record_ack`.
+- `ChunkProgress`
+  - Types: `State`.
+  - Functions: `init`, `is_complete`, `remaining_chunks`, `remaining_bytes`, `record_chunks`, `percent_bps`.
+- `DeliveryWindow`
+  - Types: `State`, `Disposition`.
+  - Functions: `init`, `next_expected`, `window_size`, `delivered_count`, `max_acceptable`, `classify`, `advance_in_order`.

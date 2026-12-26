@@ -3,7 +3,10 @@
 //   - GitHub REST API v2022-11-28 contract (pagination Link headers, ETag/304,
 //     Retry-After / X-RateLimit-Reset headers, merge API sha guard).
 //   - IC-3 / #8887 safety invariants: soft rate-limits rotate & back off; hard
-//     refusals (401, marker-less 403, 404, 422) NEVER rotate credentials;
+//     refusals (401, marker-less 403, 422) NEVER rotate credentials; repo-
+//     scoped read 404s DO rotate (#32398: visibility is per-installation in
+//     the two-org production rotation) and an all-installations 404 on a
+//     list read is an error (repo_not_visible), never a silent empty page;
 //     protected labels and changed head SHAs refuse merges (409); ambiguous
 //     writes trigger post-write readback; workflow dispatch enforces allowlist
 //     and secret/shell input guards; log summaries redact secrets and cap bytes.
@@ -52,7 +55,10 @@ function jsonRes(status: number, body: unknown, headers: Record<string, string> 
 function makeFakeFetch(
   handler: (installation: number, url: string, init: RequestInit) => Response | Promise<Response>,
   nowFn: () => number = () => NOW_MS,
-): { fetchFn: FetchFn; calls: { installation: number; method: string; url: string; headers: Headers; body: string }[] } {
+): {
+  fetchFn: FetchFn;
+  calls: { installation: number; method: string; url: string; headers: Headers; body: string }[];
+} {
   const calls: { installation: number; method: string; url: string; headers: Headers; body: string }[] = [];
   const tokenToInstall = new Map<string, number>();
   const fetchFn: FetchFn = async (url, init) => {
@@ -157,7 +163,10 @@ test("F23 oracle: paginated branches/PRs/issues, diff summary, and rate_limit", 
   assert.equal(diff.data?.truncated, false);
 
   const issues = await gh.listIssues("o/r");
-  assert.deepEqual(issues.items.map((i) => i.number), [1]); // PR #42 filtered out
+  assert.deepEqual(
+    issues.items.map((i) => i.number),
+    [1],
+  ); // PR #42 filtered out
 
   const rl = await gh.getRateLimit();
   assert.equal(rl.remaining, 4888);
@@ -177,7 +186,10 @@ test("F23 oracle: ETag If-None-Match returns 304 github_cache (fresh) and rate-l
       });
     }
     if (mode === "not_modified") {
-      return new Response(null, { status: 304, headers: { "x-ratelimit-remaining": "10", "x-ratelimit-limit": "5000" } });
+      return new Response(null, {
+        status: 304,
+        headers: { "x-ratelimit-remaining": "10", "x-ratelimit-limit": "5000" },
+      });
     }
     return jsonRes(429, { message: "secondary rate limit" }, { "retry-after": "60" });
   });
@@ -213,17 +225,23 @@ test("F23 oracle: ETag If-None-Match returns 304 github_cache (fresh) and rate-l
 
 test("F23 oracle: Retry-After / X-RateLimit-Reset rotates away from cooling installation", async () => {
   let clock = NOW_MS;
-  const { fetchFn, calls } = makeFakeFetch((inst) => {
-    if (inst === 111) {
-      return jsonRes(429, { message: "rate limit" }, { "retry-after": "120" });
-    }
-    return jsonRes(200, [{ name: "main", commit: { sha: "d".repeat(40) }, protected: true }]);
-  }, () => clock);
+  const { fetchFn, calls } = makeFakeFetch(
+    (inst) => {
+      if (inst === 111) {
+        return jsonRes(429, { message: "rate limit" }, { "retry-after": "120" });
+      }
+      return jsonRes(200, [{ name: "main", commit: { sha: "d".repeat(40) }, protected: true }]);
+    },
+    () => clock,
+  );
 
   const gh = new AppRotationGitHubWriter(config, fetchFn, () => clock);
   const first = await gh.listBranches("o/r", { bypassCache: true });
   assert.equal(first.items.length, 1);
-  assert.deepEqual(calls.map((c) => c.installation), [111, 222]);
+  assert.deepEqual(
+    calls.map((c) => c.installation),
+    [111, 222],
+  );
 
   // While 111 is cooling, the next call goes straight to 222 first.
   clock += 10_000;
@@ -232,24 +250,32 @@ test("F23 oracle: Retry-After / X-RateLimit-Reset rotates away from cooling inst
   assert.equal(calls[0]?.installation, 222);
 });
 
-test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate credentials", async () => {
+test("F23 oracle: hard refusals (401, marker-less 403, 422) NEVER rotate credentials; read 404s rotate (#32398)", async () => {
   for (const status of [401, 403, 422]) {
     const { fetchFn, calls } = makeFakeFetch(() => jsonRes(status, { message: "Hard refusal" }));
     const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
-    await assert.rejects(() => gh.listBranches("o/r", { bypassCache: true }), (err: unknown) => {
-      assert.equal((err as { status?: number }).status, status);
-      return true;
-    });
+    await assert.rejects(
+      () => gh.listBranches("o/r", { bypassCache: true }),
+      (err: unknown) => {
+        assert.equal((err as { status?: number }).status, status);
+        return true;
+      },
+    );
     assert.equal(calls.length, 1, `status ${status} must NOT rotate to installation 222`);
     assert.equal(calls[0]?.installation, 111);
   }
 
-  // 404 returns empty/null without rotating
+  // 404 rotates across installations (#32398): only when EVERY
+  // installation answers 404 is the item read null.
   const { fetchFn, calls } = makeFakeFetch(() => jsonRes(404, { message: "Not Found" }));
   const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
   const pr = await gh.getPullRequest("o/r", 999);
   assert.equal(pr.data, null);
-  assert.equal(calls.length, 1, "404 must NOT rotate");
+  assert.deepEqual(
+    calls.map((c) => c.installation),
+    [111, 222],
+    "404 must rotate through every installation before answering null",
+  );
 
   // Hard 401/403/422 on writes also NEVER rotate
   for (const status of [401, 403, 422]) {
@@ -264,6 +290,66 @@ test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate cr
     );
     assert.equal(wr.calls.length, 1, `write status ${status} must NOT rotate`);
   }
+});
+
+test("#32398: a 404 from one installation is not the answer for a repo another installation can see", async () => {
+  // Installation 111 (org A) cannot see org B's repo; 222 can.
+  const { fetchFn, calls } = makeFakeFetch((inst, url) => {
+    if (inst === 111) return jsonRes(404, { message: "Not Found" });
+    if (url.includes("/branches?")) {
+      return jsonRes(200, [{ name: "main", commit: { sha: "f".repeat(40) }, protected: true }], {
+        "x-ratelimit-remaining": "4999",
+        "x-ratelimit-limit": "5000",
+      });
+    }
+    if (url.endsWith("/pulls/7")) {
+      return jsonRes(200, sampleRawPr({ number: 7, title: "Forks PR" }));
+    }
+    if (url.endsWith("/issues/3")) {
+      return jsonRes(200, { number: 3, html_url: "https://github.com/o2/r2/issues/3", title: "I3", body: "b" });
+    }
+    return jsonRes(404, { message: "Not Found" });
+  });
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+
+  const branches = await gh.listBranches("o2/r2", { bypassCache: true });
+  assert.equal(branches.items.length, 1);
+  assert.equal(branches.items[0]?.name, "main");
+  assert.equal(branches.meta.source, "github_live");
+  assert.equal(branches.meta.rateLimit?.remaining, 4999);
+
+  const pr = await gh.getPullRequest("o2/r2", 7, { bypassCache: true });
+  assert.equal(pr.data?.title, "Forks PR");
+
+  // The uncached rotation getter (item source) rotates on 404 too.
+  const item = await gh.getItem("o2/r2", "issue", 3);
+  assert.equal(item?.title, "I3");
+
+  assert.ok(
+    calls.every((c, i) => i % 2 === 0 || c.installation === 222),
+    "each read retried on installation 222 after 111's 404",
+  );
+});
+
+test("#32398: an all-installations 404 on a list read is repo_not_visible, never a silent empty page", async () => {
+  const { fetchFn } = makeFakeFetch(() => jsonRes(404, { message: "Not Found" }));
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+  for (const read of [
+    () => gh.listBranches("ghost/repo", { bypassCache: true }),
+    () => gh.listPullRequests("ghost/repo", { bypassCache: true }),
+    () => gh.listIssues("ghost/repo", { bypassCache: true }),
+  ]) {
+    await assert.rejects(read, (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 404);
+      assert.equal((err as { code?: string }).code, "repo_not_visible");
+      return true;
+    });
+  }
+  // Item reads keep their null contract after the full rotation 404s.
+  const pr = await gh.getPullRequest("ghost/repo", 1, { bypassCache: true });
+  assert.equal(pr.data, null);
+  const item = await gh.getItem("ghost/repo", "issue", 1);
+  assert.equal(item, null);
 });
 
 test("F23 oracle: 403 'Resource not accessible by integration' NEVER rotates on MCP reads or writes, while Retry-After 403 rotates", async () => {
@@ -300,7 +386,10 @@ test("F23 oracle: 403 'Resource not accessible by integration' NEVER rotates on 
   const rlReader = new AppRotationGitHubWriter(config, rl.fetchFn, () => NOW_MS);
   const res = await rlReader.listBranches("o/r", { bypassCache: true });
   assert.equal(res.items.length, 1);
-  assert.deepEqual(rl.calls.map((c) => c.installation), [111, 222]);
+  assert.deepEqual(
+    rl.calls.map((c) => c.installation),
+    [111, 222],
+  );
 });
 
 function sampleRawPr(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -334,7 +423,10 @@ test("F24 oracle: mergePullRequest succeeds on exact head SHA with post-write re
       return jsonRes(200, { merged: true, sha: "9".repeat(40), message: "Pull Request successfully merged" });
     }
     if (url.endsWith("/pulls/10")) {
-      return jsonRes(200, sampleRawPr({ merged, state: merged ? "closed" : "open", merged_at: merged ? "2026-12-26T04:01:00Z" : null }));
+      return jsonRes(
+        200,
+        sampleRawPr({ merged, state: merged ? "closed" : "open", merged_at: merged ? "2026-12-26T04:01:00Z" : null }),
+      );
     }
     return jsonRes(404, {});
   });
@@ -349,7 +441,9 @@ test("F24 oracle: mergePullRequest succeeds on exact head SHA with post-write re
 
 test("F24 oracle: mergePullRequest refuses changed head SHA and every protected label (409)", async () => {
   // Changed head SHA
-  const changed = makeFakeFetch(() => jsonRes(200, sampleRawPr({ head: { ref: "feat", sha: "f".repeat(40), repo: { full_name: "o/r" } } })));
+  const changed = makeFakeFetch(() =>
+    jsonRes(200, sampleRawPr({ head: { ref: "feat", sha: "f".repeat(40), repo: { full_name: "o/r" } } })),
+  );
   const ghChanged = new AppRotationGitHubWriter(config, changed.fetchFn, () => NOW_MS);
   await assert.rejects(
     () => ghChanged.mergePullRequest("o/r", 10, { expectedHeadSha: "1".repeat(40) }),
@@ -359,7 +453,10 @@ test("F24 oracle: mergePullRequest refuses changed head SHA and every protected 
       return true;
     },
   );
-  assert.equal(changed.calls.some((c) => c.method === "PUT"), false);
+  assert.equal(
+    changed.calls.some((c) => c.method === "PUT"),
+    false,
+  );
 
   // Every protected label
   for (const label of PROTECTED_LABELS) {
@@ -374,7 +471,10 @@ test("F24 oracle: mergePullRequest refuses changed head SHA and every protected 
         return true;
       },
     );
-    assert.equal(labeled.calls.some((c) => c.method === "PUT"), false);
+    assert.equal(
+      labeled.calls.some((c) => c.method === "PUT"),
+      false,
+    );
   }
 
   // Draft PR refused
@@ -456,7 +556,8 @@ test("F25 oracle: dispatchWorkflow allows only allowlisted workflows and rejects
 
   // Command injection input refused
   await assert.rejects(
-    () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { target: "a; rm -rf /" } }),
+    () =>
+      gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { target: "a; rm -rf /" } }),
     (err: unknown) => {
       assert.equal((err as { status?: number }).status, 403);
       assert.equal((err as { code?: string }).code, "workflow_input_forbidden");
@@ -504,9 +605,7 @@ test("F25 oracle: dispatchWorkflow allows only allowlisted workflows and rejects
 });
 
 test("regression(Challenger 2 #11): mergePullRequest refuses whitespace-padded protected labels", async () => {
-  const { fetchFn, calls } = makeFakeFetch(() =>
-    jsonRes(200, sampleRawPr({ labels: [{ name: " held " }] })),
-  );
+  const { fetchFn, calls } = makeFakeFetch(() => jsonRes(200, sampleRawPr({ labels: [{ name: " held " }] })));
   const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
   await assert.rejects(
     () => gh.mergePullRequest("o/r", 88, { expectedHeadSha: "1".repeat(40) }),
@@ -516,7 +615,10 @@ test("regression(Challenger 2 #11): mergePullRequest refuses whitespace-padded p
       return true;
     },
   );
-  assert.equal(calls.some((c) => c.method === "PUT"), false);
+  assert.equal(
+    calls.some((c) => c.method === "PUT"),
+    false,
+  );
 });
 
 test("F25 oracle: getWorkflowRunLogs bounds output and redacts tokens/secrets", async () => {

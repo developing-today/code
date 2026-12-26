@@ -26,12 +26,12 @@ Paired with [Mesen2 -> `MesenCE` (`2.1.0`–`2.2.1`, 2025–2026)](./mesen2-to-m
 
 To support both interactive History Viewer scrubbing and headless CI replay (and align directly with [GGRS BLAKE3 Checksum Desync Harness](./ggrs-blake3-checksum-desync-harness-for-roc-arcade.md)), a ROC Arcade input movie separates immutable header metadata from per-tick input frames and sparse state hashes:
 
-| Segment | Proposed Structure | Size / Cadence | Purpose |
-| :------ | :----------------- | :------------- | :------ |
-| **Header** | `magic`, `schema_v1`, `cartridge_blake3`, `host_abi_version`, `fixed_hz` (`60`), `prng_seed`, `player_count` | ~96 bytes | Rejects mismatched cartridge or host ABI before replay |
-| **Input Stream** | Run-length or bit-packed per-tick input bitmasks (`u16`/`u32` per player) | ~2–8 bytes/tick (~14–28 KB/min at 60 Hz) | Complete deterministic replay from tick 0 |
-| **BLAKE3 Checkpoints** | `(tick_index: u64, state_blake3: [u8; 32])` every `K` ticks (default `K = 60`, i.e., 1 Hz) | 40 bytes/sec (~2.4 KB/min) | Pinpoints first divergence window within 1 second across Linux, macOS, Android, and Wasm |
-| **Event Markers** | Optional tagged annotations (`reset`, `save_roundtrip`, `level_load`) | Variable (few bytes) | Lets History Viewer jump directly to repro boundaries |
+| Segment                | Proposed Structure                                                                                           | Size / Cadence                           | Purpose                                                                                  |
+| :--------------------- | :----------------------------------------------------------------------------------------------------------- | :--------------------------------------- | :--------------------------------------------------------------------------------------- |
+| **Header**             | `magic`, `schema_v1`, `cartridge_blake3`, `host_abi_version`, `fixed_hz` (`60`), `prng_seed`, `player_count` | ~96 bytes                                | Rejects mismatched cartridge or host ABI before replay                                   |
+| **Input Stream**       | Run-length or bit-packed per-tick input bitmasks (`u16`/`u32` per player)                                    | ~2–8 bytes/tick (~14–28 KB/min at 60 Hz) | Complete deterministic replay from tick 0                                                |
+| **BLAKE3 Checkpoints** | `(tick_index: u64, state_blake3: [u8; 32])` every `K` ticks (default `K = 60`, i.e., 1 Hz)                   | 40 bytes/sec (~2.4 KB/min)               | Pinpoints first divergence window within 1 second across Linux, macOS, Android, and Wasm |
+| **Event Markers**      | Optional tagged annotations (`reset`, `save_roundtrip`, `level_load`)                                        | Variable (few bytes)                     | Lets History Viewer jump directly to repro boundaries                                    |
 
 ### 3.2 Step-Back Tick Ring Buffer & Reverse-Step Sizing
 
@@ -41,25 +41,25 @@ Hardware emulators and deterministic game hosts implement 1-tick reverse steppin
 - **Memory Budget Calculation**:
   - For a typical 2D ROC Arcade cartridge with `64 KB` uncompressed `MatchState` (or ~12–20 KB LZ4-compressed), storing **240 keyframes** (2 full minutes of rewind at 2 keyframes/sec) consumes **~15.4 MB** uncompressed or **~3–5 MB** compressed—well within desktop, Android, and browser Wasm memory budgets.
   - For heavier cartridges (`256 KB` `MatchState`), dropping keyframe cadence to `N = 60` ticks (1 Hz) holds 2 minutes of History Viewer scrubbing in **~30.7 MB** uncompressed (~6–10 MB LZ4), with worst-case 59-tick micro-replay.
-- **Invariant Against Observer Drift**: `MesenCE 2.2.0`'s bugfix *"Fixed step-back changing execution behavior"* highlights the critical failure mode of rewind debuggers: if stepping back mutates host-side caches (e.g., audio phase accumulators, edge-triggered input latches, or PRNG state outside the serialized `MatchState`), forward execution after a step-back diverges from live play. ROC Arcade must enforce a **single-struct pure state boundary** where `step(state, input) -> (state', render_cmds, audio_cmds)` has zero hidden host state.
+- **Invariant Against Observer Drift**: `MesenCE 2.2.0`'s bugfix _"Fixed step-back changing execution behavior"_ highlights the critical failure mode of rewind debuggers: if stepping back mutates host-side caches (e.g., audio phase accumulators, edge-triggered input latches, or PRNG state outside the serialized `MatchState`), forward execution after a step-back diverges from live play. ROC Arcade must enforce a **single-struct pure state boundary** where `step(state, input) -> (state', render_cmds, audio_cmds)` has zero hidden host state.
 
 ### 3.3 AccuracyCoin-Style ROC Arcade Host Conformance Cartridge
 
 Instead of relying solely on unit tests inside the Rust host, ROC Arcade should ship a self-verifying **Host Conformance Cartridge** (compiled in Roc and executed across Linux, macOS, Android, and Wasm in CI, analogous to `AccuracyCoin` + `MesenTests`):
 
-| Conformance Test Group | What It Verifies Across All Hosts | Failure Mode Caught |
-| :--------------------- | :-------------------------------- | :------------------ |
-| **Fixed-Point & Integer Edge Cases** | Saturation, wrapping, division/modulo rounding, shift bounds, deterministic trigonometry LUTs | Arch-specific float/NaN or UB drift between x86_64, ARM64, and Wasm32 |
-| **Input Polling & Edge Latches** | Press/hold/release transitions, simultaneous opposing D-pad sanitization, multi-player order | Off-by-one frame input latency or platform polling jitter |
-| **Audio Tick Alignment** | Sample-accurate command queue emission per 60 Hz tick; deterministic silence during micro-replay | Audio desync or duplicate SFX bursts during step-back/rollback |
-| **Save-State & Step-Back Round-Trip** | Serialize → deserialize → step `N` ticks vs. continuous `N`-tick run; BLAKE3 equality check | Unserialized transient fields causing step-back divergence |
-| **Resource & Sandbox Limits** | Max sprite/tile command submission, bounded allocation ceilings, deterministic panic/trap handling | Host-specific OOM or silent draw-call truncation |
+| Conformance Test Group                | What It Verifies Across All Hosts                                                                  | Failure Mode Caught                                                   |
+| :------------------------------------ | :------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| **Fixed-Point & Integer Edge Cases**  | Saturation, wrapping, division/modulo rounding, shift bounds, deterministic trigonometry LUTs      | Arch-specific float/NaN or UB drift between x86_64, ARM64, and Wasm32 |
+| **Input Polling & Edge Latches**      | Press/hold/release transitions, simultaneous opposing D-pad sanitization, multi-player order       | Off-by-one frame input latency or platform polling jitter             |
+| **Audio Tick Alignment**              | Sample-accurate command queue emission per 60 Hz tick; deterministic silence during micro-replay   | Audio desync or duplicate SFX bursts during step-back/rollback        |
+| **Save-State & Step-Back Round-Trip** | Serialize → deserialize → step `N` ticks vs. continuous `N`-tick run; BLAKE3 equality check        | Unserialized transient fields causing step-back divergence            |
+| **Resource & Sandbox Limits**         | Max sprite/tile command submission, bounded allocation ceilings, deterministic panic/trap handling | Host-specific OOM or silent draw-call truncation                      |
 
 Mirroring `AccuracyCoin`, each test should output a compact machine-readable `PASS` / `FAIL <err_code>` / `SKIP` summary table so headless CI (`roc-arcade-cli --conformance`) and interactive on-device QA share the exact same oracle.
 
 ## 4. Trade-Offs, Failure Modes & Cross-Platform Implications
 
-- **Determinism vs. Ergonomics**: Pure functional Roc state transitions make snapshot serialization trivial compared to C++/mutable-heap engines, *provided* cartridges avoid raw IEEE-754 non-deterministic transcendental functions (`sin`/`cos`/`pow` libm differences across glibc, musl, macOS, Android Bionic, and Wasm).
+- **Determinism vs. Ergonomics**: Pure functional Roc state transitions make snapshot serialization trivial compared to C++/mutable-heap engines, _provided_ cartridges avoid raw IEEE-754 non-deterministic transcendental functions (`sin`/`cos`/`pow` libm differences across glibc, musl, macOS, Android Bionic, and Wasm).
 - **Wasm & Android Constraints**: On Wasm32 and mobile Android, main-thread `Sync` pauses during snapshot compression can cause frame drops; keeping `MatchState` flat/POD (copyable via `memcpy` in `< 50 µs` for 64 KB) and deferring LZ4 compression off-frame avoids stutter.
 - **Licensing Boundary**: `MesenCE` is **GPL-3.0** and desktop-only (Windows, Linux, macOS, SteamOS; no official Android or Wasm frontend). ROC Arcade must adopt these **architectural patterns** clean-room rather than linking GPL-3.0 `MesenCE` code into MIT/Apache host targets.
 

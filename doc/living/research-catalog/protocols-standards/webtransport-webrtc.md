@@ -39,15 +39,15 @@ revision: 3
 
 ## 3. Comparative Matrix & Design Trade-Offs
 
-| Dimension                       | WebTransport (HTTP/3 / QUIC)                                                                                      | WebRTC Data Channels (SCTP / DTLS / ICE)                                  |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| **Topology**                    | Client -> Server (edge PoP, origin, or homelab node)                                                              | Browser <-> Browser P2P (or Browser <-> SFU/Server)                       |
-| **Setup Latency**               | 1-RTT TLS 1.3 + QUIC handshake (no SDP/ICE)                                                                       | Multi-RTT signaling + ICE candidate gathering + DTLS + SCTP               |
-| **Browser Support (Late 2026)** | **All major browsers** (Chrome 97+, Firefox 114+, Safari/iOS 26.4+ since Mar 2026)                                | Universal Baseline (all desktop & mobile browsers)                        |
-| **Unreliable Delivery**         | Native QUIC Datagrams (`datagrams.writable` / `readable`, RFC 9221)                                               | `ordered: false, maxRetransmits: 0` SCTP channel                          |
-| **Multiplexing**                | Unlimited lightweight QUIC uni/bi streams, zero HoL blocking                                                      | Multiple SCTP channels over single DTLS association                       |
+| Dimension                       | WebTransport (HTTP/3 / QUIC)                                                                                                              | WebRTC Data Channels (SCTP / DTLS / ICE)                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Topology**                    | Client -> Server (edge PoP, origin, or homelab node)                                                                                      | Browser <-> Browser P2P (or Browser <-> SFU/Server)                       |
+| **Setup Latency**               | 1-RTT TLS 1.3 + QUIC handshake (no SDP/ICE)                                                                                               | Multi-RTT signaling + ICE candidate gathering + DTLS + SCTP               |
+| **Browser Support (Late 2026)** | **All major browsers** (Chrome 97+, Firefox 114+, Safari/iOS 26.4+ since Mar 2026)                                                        | Universal Baseline (all desktop & mobile browsers)                        |
+| **Unreliable Delivery**         | Native QUIC Datagrams (`datagrams.writable` / `readable`, RFC 9221)                                                                       | `ordered: false, maxRetransmits: 0` SCTP channel                          |
+| **Multiplexing**                | Unlimited lightweight QUIC uni/bi streams, zero HoL blocking                                                                              | Multiple SCTP channels over single DTLS association                       |
 | **NAT / Firewall Fallback**     | Fails on UDP-443-blocked corporate networks -> fall back to HTTP/2 WebSocket or MASQUE ([`quic-masque-relays.md`](quic-masque-relays.md)) | Built-in ICE fallback to TURN-TCP / TURN-TLS on port 443                  |
-| **Cloudflare Edge Fit**         | Terminates cleanly at Cloudflare HTTP/3 edge / Workers (where WebTransport ingress is supported)                  | Uses Cloudflare Calls / TURN for relay + Durable Object for SDP signaling |
+| **Cloudflare Edge Fit**         | Terminates cleanly at Cloudflare HTTP/3 edge / Workers (where WebTransport ingress is supported)                                          | Uses Cloudflare Calls / TURN for relay + Durable Object for SDP signaling |
 
 ## 4. Failure Modes, Security Hazards & Fallback Ladder
 

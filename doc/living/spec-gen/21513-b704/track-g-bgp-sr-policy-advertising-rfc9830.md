@@ -2,24 +2,24 @@
 
 - **Batch**: `21513-b704` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9830](https://www.rfc-editor.org/info/rfc9830/) -- *Advertising Segment Routing Policies in BGP* (Proposed Standard, September 2025, IETF IDR WG; S. Previdi, C. Filsfils, K. Talaulikar, Ed., P. Mattes, D. Jain; DOI `10.17487/RFC9830`; updates RFC 9012)
+- **Primary Source**: [RFC 9830](https://www.rfc-editor.org/info/rfc9830/) -- _Advertising Segment Routing Policies in BGP_ (Proposed Standard, September 2025, IETF IDR WG; S. Previdi, C. Filsfils, K. Talaulikar, Ed., P. Mattes, D. Jain; DOI `10.17487/RFC9830`; updates RFC 9012)
 
 ## 1. BGP SR Policy SAFI 73 and Tunnel Encapsulation Encoding (G931)
 
-RFC 9830 introduces **BGP SAFI `73`** (*SR Policy SAFI*) for IPv4 (`AFI=1`) and IPv6 (`AFI=2`) to distribute Segment Routing Policy Candidate Paths (CPs, RFC 9256) to headend routers. BGP performs propagation and best-path selection only; forwarding installation and semantic validation are delegated to the headend's SR Policy Module (SRPM).
+RFC 9830 introduces **BGP SAFI `73`** (_SR Policy SAFI_) for IPv4 (`AFI=1`) and IPv6 (`AFI=2`) to distribute Segment Routing Policy Candidate Paths (CPs, RFC 9256) to headend routers. BGP performs propagation and best-path selection only; forwarding installation and semantic validation are delegated to the headend's SR Policy Module (SRPM).
 
 - **NLRI Format**: `<NLRI Length (1B) | Distinguisher (4B) | Color (4B, non-zero) | Endpoint (4B IPv4 or 16B IPv6)>`. `NLRI Length` **MUST** be `96` bits (12 octets) for `AFI=1` and `192` bits (24 octets) for `AFI=2`. Next-hop length (`4`, `16`, or `32`) is independent of the SR Policy AFI.
-- **Tunnel Encapsulation Attribute (Code `23`)**: **MUST** carry exactly one TLV of **Tunnel Type `15`** (*SR Policy*). Any other Tunnel Type or duplicate SR Policy TLV is malformed and handled via `treat-as-withdraw` (RFC 7606). Non-applicable RFC 9012 sub-TLVs (such as Tunnel Egress Endpoint and Color) **MUST** be ignored.
+- **Tunnel Encapsulation Attribute (Code `23`)**: **MUST** carry exactly one TLV of **Tunnel Type `15`** (_SR Policy_). Any other Tunnel Type or duplicate SR Policy TLV is malformed and handled via `treat-as-withdraw` (RFC 7606). Non-applicable RFC 9012 sub-TLVs (such as Tunnel Egress Endpoint and Color) **MUST** be ignored.
 
-| Sub-TLV | Type | Cardinality | Key Fields & Flags |
-| --- | --- | --- | --- |
-| Preference | `12` | Optional, single | Length `6`; 4-octet Preference |
-| Binding SID | `13` | Optional, single | Length `2` (none), `6` (SR-MPLS, labels `0-15` forbidden), or `18` (SRv6); Flags: `S` (bit 0), `I` (bit 1) |
-| ENLP | `14` | Optional, single | Length `3`; values `1` (IPv4), `2` (IPv6), `3` (both), `4` (none); unrecognized values ignored |
-| Priority | `15` | Optional, single | Length `2`; 1-octet recomputation priority |
-| SRv6 Binding SID | `20` | Optional, multiple | Length `18` or `26` (with 8B Behavior + SID Structure); Flags: `S` (0), `I` (1), `B` (2) |
-| Segment List | `128` | Optional, multiple | 2-octet Length; contains optional single `Weight` (Type `9`, len `6`, non-zero) + Segment sub-TLVs (`Type A`=`1` len `6`; `Type B`=`13` len `18`/`26`; Flags: `V` bit 0, `B` bit 3; `LB+LN+Fun+Arg <= 128`) |
-| CP Name / SR Policy Name | `129` / `130` | Optional, single each | 2-octet Length; symbolic name without NULL terminator (recommended <= 255 bytes) |
+| Sub-TLV                  | Type          | Cardinality           | Key Fields & Flags                                                                                                                                                                                          |
+| ------------------------ | ------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preference               | `12`          | Optional, single      | Length `6`; 4-octet Preference                                                                                                                                                                              |
+| Binding SID              | `13`          | Optional, single      | Length `2` (none), `6` (SR-MPLS, labels `0-15` forbidden), or `18` (SRv6); Flags: `S` (bit 0), `I` (bit 1)                                                                                                  |
+| ENLP                     | `14`          | Optional, single      | Length `3`; values `1` (IPv4), `2` (IPv6), `3` (both), `4` (none); unrecognized values ignored                                                                                                              |
+| Priority                 | `15`          | Optional, single      | Length `2`; 1-octet recomputation priority                                                                                                                                                                  |
+| SRv6 Binding SID         | `20`          | Optional, multiple    | Length `18` or `26` (with 8B Behavior + SID Structure); Flags: `S` (0), `I` (1), `B` (2)                                                                                                                    |
+| Segment List             | `128`         | Optional, multiple    | 2-octet Length; contains optional single `Weight` (Type `9`, len `6`, non-zero) + Segment sub-TLVs (`Type A`=`1` len `6`; `Type B`=`13` len `18`/`26`; Flags: `V` bit 0, `B` bit 3; `LB+LN+Fun+Arg <= 128`) |
+| CP Name / SR Policy Name | `129` / `130` | Optional, single each | 2-octet Length; symbolic name without NULL terminator (recommended <= 255 bytes)                                                                                                                            |
 
 ## 2. Color Extended Community Update and Operational Rules (G932)
 

@@ -306,3 +306,158 @@ test("validateCartridgeManifest defeats required-field TOCTOU flips, revoked Pro
   assert.equal(targetRes.ok, false);
   assert.ok(targetRes.errors.some((e) => e.includes("id-roc-platform")));
 });
+
+test("createCartridgeCatalog enforces single-read TOCTOU on systemId and safely rejects revoked Proxy, Symbol, Object.create(null), and hostile registry/entries (oracle: Contract #2 catalog TOCTOU & safe formatting)", () => {
+  const base = fixtures[0];
+
+  // 1. Single-read TOCTOU on raw.systemId inside createCartridgeCatalog.
+  let sysReads = 0;
+  const toctouEntry = {
+    ...base,
+    get systemId() {
+      sysReads += 1;
+      return sysReads === 1 ? "wasm4" : "evil-system";
+    },
+  };
+  const catalog = createCartridgeCatalog([toctouEntry], defaultRegistry);
+  assert.equal(sysReads, 1, "createCartridgeCatalog must read raw.systemId strictly once");
+  assert.equal(catalog.list().length, 1);
+  assert.equal(catalog.list()[0].systemId, "wasm4");
+
+  // 2. Revoked Proxy entry must throw domain Error (not raw Proxy revoked TypeError) with or without registry.
+  const { proxy: revokedEntry, revoke: revokeEntry } = Proxy.revocable(base, {});
+  revokeEntry();
+  for (const reg of [null, defaultRegistry]) {
+    let err = null;
+    try {
+      createCartridgeCatalog([revokedEntry], reg);
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err instanceof Error);
+    assert.notEqual(err.name, "TypeError", `revoked entry must not leak raw TypeError: ${err.message}`);
+    assert.match(err.message, /Invalid cartridge manifest/);
+  }
+
+  // 3. Symbol and Object.create(null) systemId / cartridgeId must not crash with raw TypeError coercion.
+  for (const hostile of [
+    { ...base, systemId: Symbol("sys") },
+    { ...base, systemId: Object.create(null) },
+    { ...base, cartridgeId: Symbol("cart") },
+    { ...base, cartridgeId: Object.create(null) },
+    { ...base, systemId: { toString: null, valueOf: null } },
+  ]) {
+    for (const reg of [null, defaultRegistry]) {
+      let err = null;
+      try {
+        createCartridgeCatalog([hostile], reg);
+      } catch (e) {
+        err = e;
+      }
+      assert.ok(err instanceof Error);
+      assert.notEqual(err.name, "TypeError", `hostile entry must not leak raw TypeError: ${err.message}`);
+    }
+  }
+
+  // 4. Hostile entries container and hostile registry fail cleanly.
+  const { proxy: revokedEntries, revoke: revokeEntries } = Proxy.revocable([], {});
+  revokeEntries();
+  assert.throws(() => createCartridgeCatalog(revokedEntries, defaultRegistry), TypeError);
+  assert.throws(() => createCartridgeCatalog("not-array", defaultRegistry), TypeError);
+
+  const { proxy: revokedReg, revoke: revokeReg } = Proxy.revocable(defaultRegistry, {});
+  revokeReg();
+  assert.throws(() => createCartridgeCatalog([base], revokedReg), TypeError);
+  assert.throws(() => createCartridgeCatalog([base], {}), TypeError);
+  assert.throws(
+    () =>
+      createCartridgeCatalog([base], {
+        get() {
+          throw new Error("registry boom");
+        },
+      }),
+    /Failed looking up systemId in registry/,
+  );
+
+  // 5. CH-1: pure JSON { toString: null, valueOf: null } on profileId/systemId and hostile systemDescriptor never throw raw TypeError.
+  const pureJsonBadProfile = JSON.parse(
+    JSON.stringify({ ...base, profileId: { toString: null, valueOf: null } }),
+  );
+  const pureJsonBadSystem = JSON.parse(
+    JSON.stringify({ ...base, systemId: { toString: null, valueOf: null } }),
+  );
+  const wasm4 = defaultRegistry.get("wasm4");
+  const badProfRes = validateCartridgeManifest(pureJsonBadProfile, wasm4);
+  assert.equal(badProfRes.ok, false);
+  assert.ok(badProfRes.errors.some((e) => e.includes("profileId")));
+  const badSysRes = validateCartridgeManifest(pureJsonBadSystem, wasm4);
+  assert.equal(badSysRes.ok, false);
+  assert.ok(badSysRes.errors.some((e) => e.includes("systemId")));
+
+  let catProfErr = null;
+  try {
+    createCartridgeCatalog([pureJsonBadProfile], defaultRegistry);
+  } catch (e) {
+    catProfErr = e;
+  }
+  assert.ok(catProfErr instanceof Error);
+  assert.notEqual(catProfErr.name, "TypeError", `pure JSON profileId must not leak TypeError: ${catProfErr.message}`);
+  assert.match(catProfErr.message, /Invalid cartridge manifest/);
+
+  const { proxy: revVal, revoke: revokeVal } = Proxy.revocable({}, {});
+  revokeVal();
+  const throwingToString = {
+    toString() {
+      throw new Error("toString_bomb");
+    },
+  };
+  for (const hostileSys of [
+    { systemId: Symbol("x"), profileId: "wasm4-v1" },
+    { systemId: "wasm4", profileId: Object.create(null) },
+    { systemId: "wasm4", profileId: revVal },
+    { systemId: throwingToString, profileId: "wasm4-v1" },
+    { systemId: "wasm4", profileId: throwingToString },
+  ]) {
+    const res = validateCartridgeManifest(base, hostileSys);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.length >= 1);
+
+    let regErr = null;
+    try {
+      createCartridgeCatalog([base], { get: () => hostileSys });
+    } catch (e) {
+      regErr = e;
+    }
+    assert.ok(regErr instanceof Error);
+    assert.notEqual(regErr.name, "TypeError", `hostile systemDescriptor must not leak TypeError: ${regErr.message}`);
+    assert.match(regErr.message, /Invalid cartridge manifest/);
+  }
+
+  // 6. CH-3: Proxy entries with hostile .length (NaN, -1, Symbol, throwing valueOf) fail closed with TypeError.
+  for (const badLen of [
+    Number.NaN,
+    -1,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    Symbol("len"),
+    {
+      valueOf() {
+        throw new Error("valof_boom");
+      },
+    },
+  ]) {
+    const hostileEntries = new Proxy([base], {
+      get(target, prop, receiver) {
+        if (prop === "length") return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(
+      () => createCartridgeCatalog(hostileEntries, defaultRegistry),
+      (err) =>
+        err instanceof TypeError &&
+        err.message === "createCartridgeCatalog expects an array of manifest entries",
+      `hostile entries.length (${typeof badLen === "symbol" ? "symbol" : String(badLen)}) must throw domain TypeError`,
+    );
+  }
+});

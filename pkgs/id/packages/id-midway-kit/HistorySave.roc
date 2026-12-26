@@ -34,6 +34,24 @@ HistorySave := {}.{
         }
         Err(_) => start(0)
     }
+
+    ## A save with one line of text kept beside it under `key`, such as the
+    ## notice a refused command left. Replay cannot rebuild text that was
+    ## never taped, so without it a world host that restores the save would
+    ## publish different records (#32066).
+    with_note : Str, Str, Str -> Str
+    with_note = |save, key, note| RocJson.with_field(save, key, RocJson.String(note))
+
+    ## Put back the note `with_note` kept. `restored` is the game the save
+    ## replayed to, `note_of` and `set_note` read and replace its note, and
+    ## `save_of` writes a game back out. The note is kept only when the text
+    ## is exactly the save of the noted game, so a refused or edited save
+    ## stays as `restored` left it, and a save from before notes existed
+    ## keeps the replayed note.
+    keep_note = |text, key, restored, note_of, set_note, save_of| {
+        noted = set_note(restored, RocJson.string_field_or(text, key, note_of(restored)))
+        if save_of(noted) == text { noted } else { restored }
+    }
 }
 
 encode : RocJson -> Str

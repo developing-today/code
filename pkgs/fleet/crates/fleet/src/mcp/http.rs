@@ -284,7 +284,10 @@ impl HttpUpstream {
             )
             .map_err(|e| match e {
                 UpstreamError::Rpc(object) => {
-                    format!("initialize refused: {}", sanitize_probe_text(&object.to_string(), &[]))
+                    format!(
+                        "initialize refused: {}",
+                        sanitize_probe_text(&object.to_string(), &[])
+                    )
                 }
                 UpstreamError::Transport(message) => {
                     format!("initialize: {}", sanitize_probe_text(&message, &[]))
@@ -363,15 +366,12 @@ impl HttpUpstream {
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| {
-                format!(
-                    "HTTP reply unreadable: {}",
-                    redact_value(&e.to_string(), bearer.as_deref())
-                )
-            })?;
+        let body = response.body_mut().read_to_string().map_err(|e| {
+            format!(
+                "HTTP reply unreadable: {}",
+                redact_value(&e.to_string(), bearer.as_deref())
+            )
+        })?;
         if status == 404 && session.is_some() {
             // The server ended the session: this upstream is gone.
             if self.alive.swap(false, Ordering::SeqCst) {
@@ -793,7 +793,8 @@ pub fn classify_probe(input: &ProbeInput) -> ProbeReport {
         class,
         healthy: class.is_healthy(),
         http_status: input.http_status,
-        stale: stale || class == HealthProbeClass::StaleMirrorOrRateLimit && input.http_status != Some(429),
+        stale: stale
+            || class == HealthProbeClass::StaleMirrorOrRateLimit && input.http_status != Some(429),
         read_only_mode,
         reason: sanitize_probe_text(&reason, &[]),
         action,
@@ -802,7 +803,8 @@ pub fn classify_probe(input: &ProbeInput) -> ProbeReport {
     if !input.endpoint_configured {
         return report(
             HealthProbeClass::MissingConnector,
-            sanitized_detail.unwrap_or_else(|| "MCP connector endpoint is not configured".to_string()),
+            sanitized_detail
+                .unwrap_or_else(|| "MCP connector endpoint is not configured".to_string()),
             "install or configure the MCP connector URL",
         );
     }
@@ -1296,7 +1298,10 @@ mod tests {
             has_resource_metadata: false,
             ..Default::default()
         });
-        assert_eq!(missing_no_metadata.class, HealthProbeClass::MissingConnector);
+        assert_eq!(
+            missing_no_metadata.class,
+            HealthProbeClass::MissingConnector
+        );
 
         let perm_401_metadata = classify_probe(&ProbeInput {
             endpoint_configured: true,
@@ -1385,21 +1390,66 @@ mod tests {
     fn sanitize_probe_text_redacts_url_query_secret_params() {
         // Oracle: Challenger 2 #6 — every &-separated secret query param is redacted independently.
         let cases = [
-            ("GET https://example.com/mcp?api_key=SECRET_KEY_12345 failed", "SECRET_KEY_12345"),
-            ("GET https://example.com/mcp?secret=SECRET_VAL_12345 failed", "SECRET_VAL_12345"),
-            ("GET https://example.com/mcp?client_secret=SECRET_CS_12345 failed", "SECRET_CS_12345"),
-            ("GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed", "SECRET_KEY_12345"),
-            ("GET https://example.com/mcp?foo=bar&access_token=AT_VAL_999&apikey=AK_VAL_888 failed", "AT_VAL_999"),
-            ("GET https://example.com/mcp?foo=bar&apikey=AK_VAL_888#frag", "AK_VAL_888"),
-            ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "PW_VAL_777"),
-            ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "AUTH_VAL_666"),
-            ("GET https://example.com/mcp?key=KEY_VAL_555 failed", "KEY_VAL_555"),
-            ("GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed", "SECRET_FRAG2"),
-            ("GET https://example.com/mcp#access_token=SECRET_FRAG1 failed", "SECRET_FRAG1"),
-            ("GET https://example.com/mcp?page=1&x-api-key=SECRET_XAPI failed", "SECRET_XAPI"),
-            ("GET https://example.com/mcp?page=1&x_api_key=SECRET_XAPI2 failed", "SECRET_XAPI2"),
-            ("GET https://example.com/mcp?page=1&x-auth-token=SECRET_XAUTH failed", "SECRET_XAUTH"),
-            ("GET https://example.com/mcp?page=1&x_auth_token=SECRET_XAUTH2 failed", "SECRET_XAUTH2"),
+            (
+                "GET https://example.com/mcp?api_key=SECRET_KEY_12345 failed",
+                "SECRET_KEY_12345",
+            ),
+            (
+                "GET https://example.com/mcp?secret=SECRET_VAL_12345 failed",
+                "SECRET_VAL_12345",
+            ),
+            (
+                "GET https://example.com/mcp?client_secret=SECRET_CS_12345 failed",
+                "SECRET_CS_12345",
+            ),
+            (
+                "GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed",
+                "SECRET_KEY_12345",
+            ),
+            (
+                "GET https://example.com/mcp?foo=bar&access_token=AT_VAL_999&apikey=AK_VAL_888 failed",
+                "AT_VAL_999",
+            ),
+            (
+                "GET https://example.com/mcp?foo=bar&apikey=AK_VAL_888#frag",
+                "AK_VAL_888",
+            ),
+            (
+                "GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed",
+                "PW_VAL_777",
+            ),
+            (
+                "GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed",
+                "AUTH_VAL_666",
+            ),
+            (
+                "GET https://example.com/mcp?key=KEY_VAL_555 failed",
+                "KEY_VAL_555",
+            ),
+            (
+                "GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed",
+                "SECRET_FRAG2",
+            ),
+            (
+                "GET https://example.com/mcp#access_token=SECRET_FRAG1 failed",
+                "SECRET_FRAG1",
+            ),
+            (
+                "GET https://example.com/mcp?page=1&x-api-key=SECRET_XAPI failed",
+                "SECRET_XAPI",
+            ),
+            (
+                "GET https://example.com/mcp?page=1&x_api_key=SECRET_XAPI2 failed",
+                "SECRET_XAPI2",
+            ),
+            (
+                "GET https://example.com/mcp?page=1&x-auth-token=SECRET_XAUTH failed",
+                "SECRET_XAUTH",
+            ),
+            (
+                "GET https://example.com/mcp?page=1&x_auth_token=SECRET_XAUTH2 failed",
+                "SECRET_XAUTH2",
+            ),
         ];
         for (input, secret) in cases {
             let out = sanitize_probe_text(input, &[]);
@@ -1407,10 +1457,22 @@ mod tests {
             assert!(out.contains("[REDACTED]"), "missing [REDACTED] in {out:?}");
         }
         // Non-secret param remains intact
-        let mixed = sanitize_probe_text("GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed", &[]);
-        assert_eq!(mixed, "GET https://example.com/mcp?api_key=[REDACTED]&foo=bar failed");
-        let frag_mixed = sanitize_probe_text("GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed", &[]);
-        assert_eq!(frag_mixed, "GET https://example.com/mcp?page=1#api_key=[REDACTED] failed");
+        let mixed = sanitize_probe_text(
+            "GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed",
+            &[],
+        );
+        assert_eq!(
+            mixed,
+            "GET https://example.com/mcp?api_key=[REDACTED]&foo=bar failed"
+        );
+        let frag_mixed = sanitize_probe_text(
+            "GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed",
+            &[],
+        );
+        assert_eq!(
+            frag_mixed,
+            "GET https://example.com/mcp?page=1#api_key=[REDACTED] failed"
+        );
     }
 
     proptest! {

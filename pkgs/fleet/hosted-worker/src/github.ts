@@ -10,7 +10,12 @@
 // The rotation mirrors the native fleet gh semantics (#8887, design
 // §1): installation tokens are tried in order, and a rate-limit or
 // permission refusal fails over to the next installation; any other
-// failure surfaces. Tokens are minted per installation from an App
+// failure surfaces. Repo-scoped reads also fail over on 404 (#32398):
+// repository visibility is per-installation (the production rotation
+// spans two orgs), so one installation's 404 is not an answer for a
+// repo another installation can see — only an all-installations 404
+// is final, and list reads surface it as an error, never a silent
+// empty page. Tokens are minted per installation from an App
 // JWT (RS256, WebCrypto) exchanged at GitHub's access_tokens
 // endpoint, and cached until shortly before expiry. The App's
 // private key is configuration referenced by name only (see
@@ -237,7 +242,13 @@ export function validateGitRef(ref: string): void {
     throw new FailClosed(400, "invalid_workflow_input", "workflow ref must be a non-empty trimmed string");
   }
   if (SHA_HEX_RE.test(ref)) return;
-  if (!SAFE_BRANCH_REF_RE.test(ref) || ref.includes("..") || ref.startsWith("/") || ref.endsWith("/") || ref.includes("//")) {
+  if (
+    !SAFE_BRANCH_REF_RE.test(ref) ||
+    ref.includes("..") ||
+    ref.startsWith("/") ||
+    ref.endsWith("/") ||
+    ref.includes("//")
+  ) {
     throw new FailClosed(400, "invalid_workflow_input", `unsafe workflow ref: ${ref}`);
   }
 }
@@ -579,7 +590,11 @@ export interface GitHubMcpSurface {
   listIssues(repo: string, opts?: GitHubListIssuesOpts): Promise<GitHubPaginatedResult<GitHubItem>>;
   getRateLimit(): Promise<GitHubRateLimit>;
   createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail>;
-  updatePullRequest(repo: string, number: number, input: GitHubUpdatePullRequestInput): Promise<GitHubPullRequestDetail>;
+  updatePullRequest(
+    repo: string,
+    number: number,
+    input: GitHubUpdatePullRequestInput,
+  ): Promise<GitHubPullRequestDetail>;
   postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }>;
   mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
   dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
@@ -1067,11 +1082,7 @@ export class FixtureGitHubWriter
     return { url: res.url, id: this.commentCounter };
   }
 
-  async mergePullRequest(
-    repo: string,
-    number: number,
-    input: GitHubMergePullRequestInput,
-  ): Promise<GitHubMergeResult> {
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
     validateRepoName(repo);
     const pr = this.pullRequests.get(`${repo}#${number}`);
     if (!pr) throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
@@ -1109,7 +1120,10 @@ export class FixtureGitHubWriter
   async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
     validateRepoName(repo);
     validateWorkflowDispatch(input);
-    this.dispatchedWorkflows.push({ repo, input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) } });
+    this.dispatchedWorkflows.push({
+      repo,
+      input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) },
+    });
     this.workflowRunCounter += 1;
     const runId = this.workflowRunCounter;
     const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
@@ -1378,10 +1392,14 @@ export class AppRotationGitHubWriter
 
   /** A GET through the rotation, under the same failover rule as
    * the writes. Returns the response on the first installation that
-   * answers non-failover (200, 404, or a real failure, which
-   * surfaces); throws when every installation refuses failover-style. */
+   * answers non-failover (200, or a real failure, which surfaces);
+   * a 404 fails over to the next installation (#32398: visibility is
+   * per-installation) and only the last installation's 404 is
+   * returned when every installation answers 404; throws when every
+   * installation refuses failover-style. */
   private async getThroughRotation(url: string): Promise<Response> {
     let lastStatus = 0;
+    let lastNotFound: Response | null = null;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
       if (typeof token !== "string") {
@@ -1396,7 +1414,12 @@ export class AppRotationGitHubWriter
           "x-github-api-version": "2022-11-28",
         },
       });
-      if (res.status === 200 || res.status === 404) return res;
+      if (res.status === 200) return res;
+      if (res.status === 404) {
+        lastNotFound = res;
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
+      }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
       if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
@@ -1408,6 +1431,7 @@ export class AppRotationGitHubWriter
         `GitHub read failed (HTTP ${res.status}) and is not a rotation failover case`,
       );
     }
+    if (lastNotFound) return lastNotFound;
     throw new FailClosed(
       502,
       "github_read_failed",
@@ -1980,6 +2004,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     let sawRateLimit = false;
     let shortestRetryMs: number | null = null;
+    // #32398: a 404 from one installation is recorded, not returned —
+    // repository visibility is per-installation, so the rotation
+    // continues; only an all-installations 404 is the final answer.
+    let notFound: { status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta } | null = null;
 
     for (const installationId of this.orderedInstallations()) {
       const token = await this.installationToken(installationId);
@@ -2040,7 +2068,7 @@ export class AppRotationGitHubWriter
         };
       }
       if (res.status === 404) {
-        return {
+        notFound = {
           status: 404,
           bodyText: "",
           linkHeader: null,
@@ -2052,12 +2080,15 @@ export class AppRotationGitHubWriter
             rateLimit: rl ?? this.lastRateLimit,
           },
         };
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
       // IC-3 / F23: MCP reads rotate ONLY on rate-limit refusals (429, or 403
-      // with rate-limit markers). Hard 401/403 (including "Resource not
-      // accessible by integration") and 422 fail closed without rotating.
+      // with rate-limit markers) and on repo-scoped 404s (#32398). Hard
+      // 401/403 (including "Resource not accessible by integration") and
+      // 422 fail closed without rotating.
       if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
         sawRateLimit = true;
         const retryMs = this.recordCooldown(installationId, res.headers);
@@ -2076,6 +2107,11 @@ export class AppRotationGitHubWriter
       );
     }
 
+    // #32398: every installation answered 404 (none rate-limited into
+    // silence) — that IS a definitive answer, so it beats the stale
+    // fallback; callers surface it (item reads as null, list reads
+    // as repo_not_visible), never as live data.
+    if (notFound && !sawRateLimit) return notFound;
     if (allowStaleFallback && cached) {
       return {
         status: 200,
@@ -2173,7 +2209,14 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/branches?per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: a list endpoint 404s only when NO configured
+      // installation can see the repo (an empty repo answers 200
+      // with []). That is an error, never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (branches list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {
@@ -2206,7 +2249,13 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/pulls?state=${state}&per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (pulls list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {
@@ -2309,7 +2358,13 @@ export class AppRotationGitHubWriter
     const url = `${GITHUB_API}/repos/${repo}/issues?state=${state}&per_page=${perPage}&page=${page}`;
     const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
     if (res.status === 404) {
-      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (issues list 404 across the rotation)`,
+      );
     }
     let raw: unknown;
     try {
@@ -2431,11 +2486,7 @@ export class AppRotationGitHubWriter
     };
   }
 
-  async mergePullRequest(
-    repo: string,
-    number: number,
-    input: GitHubMergePullRequestInput,
-  ): Promise<GitHubMergeResult> {
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
     validateRepoName(repo);
     const fresh = await this.getPullRequest(repo, number, { bypassCache: true });
     if (!fresh.data) {
@@ -2482,7 +2533,10 @@ export class AppRotationGitHubWriter
         [404, 405, 409],
       );
     } catch (err) {
-      if (err instanceof FailClosed && (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)) {
+      if (
+        err instanceof FailClosed &&
+        (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)
+      ) {
         throw err;
       }
       ambiguous = true;
@@ -2636,7 +2690,11 @@ export class AppRotationGitHubWriter
       for (const rawStep of steps) {
         if (typeof rawStep !== "object" || rawStep === null) continue;
         const step = rawStep as Record<string, unknown>;
-        if (step["conclusion"] === "failure" || step["conclusion"] === "cancelled" || step["conclusion"] === "timed_out") {
+        if (
+          step["conclusion"] === "failure" ||
+          step["conclusion"] === "cancelled" ||
+          step["conclusion"] === "timed_out"
+        ) {
           const sName = typeof step["name"] === "string" ? step["name"] : "unnamed-step";
           lines.push(`  [step-failed] ${sName}: ${String(step["conclusion"])}`);
         }

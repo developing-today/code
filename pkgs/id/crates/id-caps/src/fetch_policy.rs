@@ -407,6 +407,7 @@ impl RedirectChain {
 
 /// One recorded response, addressed by its body's digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FetchRecording {
     /// The method.
     pub method: String,
@@ -738,5 +739,26 @@ max_bytes = 16
             FetchPolicy::from_manifest_toml("").unwrap().rules().len(),
             0
         );
+    }
+
+    #[test]
+    fn fetch_recording_rejects_unknown_fields() {
+        let rec = FetchRecording {
+            method: "GET".to_owned(),
+            url: "https://a.example/v1/item".to_owned(),
+            status: 200,
+            body_digest: "00".repeat(32),
+            body_len: 42,
+            fetched_at_ms: 1_700_000_000_000,
+        };
+        let mut val = serde_json::to_value(&rec).unwrap();
+        assert_eq!(
+            serde_json::from_value::<FetchRecording>(val.clone()).unwrap(),
+            rec
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("bypass_policy".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<FetchRecording>(val).is_err());
     }
 }

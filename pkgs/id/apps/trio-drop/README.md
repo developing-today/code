@@ -84,7 +84,7 @@ Declared in `app.toml` (`id = "trio-drop"`, `name = "Trio Drop"`, `version = "0.
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
-- **Tests & build scripts:** 77 inline `expect` tests in `game/Game.roc`; `program/build.sh` and `web/build.sh` are checked in (`stdio/main.roc` is present, while a standalone `stdio/build.sh` script is not checked in yet)
+- **Tests & build scripts:** 77 inline `expect` tests in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`) are all checked in
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
@@ -95,6 +95,9 @@ bash program/build.sh
 
 # roc-web-wasm bundle (web/trio-drop-web.wasm)
 bash web/build.sh
+
+# roc-stdio binary
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

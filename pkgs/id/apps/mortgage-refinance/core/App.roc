@@ -54,8 +54,12 @@ button_commands = |model| {
     if model.phase == 1 {
         hint = if model.hints == 0 and model.score >= 15 { ["hint"] } else { [] }
         List.concat(List.concat(["pick 1", "pick 2", "pick 3", "keep"], hint), List.concat(undo, List.concat(reset, ["challenge", "quit", "help"])))
-    } else if model.phase == 2 or model.phase == 3 {
+    } else if model.phase == 2 {
         List.concat(List.concat(["next", "challenge"], undo), List.concat(reset, ["example", "quit", "help"]))
+    } else if model.phase == 3 {
+        # No example after a loss: the same level is retried next, so
+        # the calculator stays paused until quit/challenge/next.
+        List.concat(List.concat(["next", "challenge"], undo), List.concat(reset, ["quit", "help"]))
     } else if model.phase == 4 {
         List.concat(List.concat(["challenge"], undo), List.concat(reset, ["example", "quit", "help"]))
     } else {
@@ -66,7 +70,9 @@ button_commands = |model| {
 ## Undo is offered only when it would actually succeed: there is a
 ## command to take back, it is not a quit (quitting is final, so the
 ## calculator cannot be used as a free oracle mid-level), and the
-## 15-point info fee for a pick/hint can be covered.
+## 15-point info fee for a pick/hint/next/challenge can be covered
+## (so undoing the opening challenge back to the calculator, whose
+## base score is 0, is refused and its button withdrawn).
 undo_available : Model -> Bool
 undo_available = |model| {
     if List.is_empty(model.undo_stack) or last_or_empty(model.history) == "quit" {
@@ -89,7 +95,8 @@ hud_lines = |model| {
     if model.level == 0 {
         []
     } else {
-        hud = "Level ${model.level.to_str()}/10 | Score ${model.score.to_str()} | Banked ${model.banked.to_str()} | Moves ${model.moves.to_str()} | Seed ${model.seed.to_str()}"
+        debt_note = if model.debt > 0 { " | Info debt ${model.debt.to_str()}" } else { "" }
+        hud = "Level ${model.level.to_str()}/10 | Score ${model.score.to_str()} | Banked ${model.banked.to_str()} | Moves ${model.moves.to_str()} | Seed ${model.seed.to_str()}${debt_note}"
         goal = "GOAL: save at least ${dollars(target_cents(model.level))} over ${horizon_years(model.level).to_str()} years, or keep if no offer can."
         if model.phase == 1 and model.moves == 1 {
             [hud, goal, "DANGER: last chance - one move left!"]
@@ -153,6 +160,7 @@ Model : {
     hints : U64,
     stake : U64,
     retries : U64,
+    debt : U64,
     history : List(Str),
     undo_stack : List(Str),
     seed : U64,
@@ -160,7 +168,7 @@ Model : {
 
 title = "Mortgage Refinance"
 app_id = "mortgage-refinance"
-help = "Enter refi 300000 7 6 6000 for a $300,000 balance at 7% refinanced to 6% with $6,000 of closing costs. Add the years left and the new term, like refi 300000 7 6 6000 25 30; both default to 30 years, and the new term defaults to the years left. Or type challenge: pick 1, pick 2, pick 3 or keep to beat the savings target before moves run out, over 10 levels. Buttons show the exact commands that work now; commands are case-insensitive. Hint costs 15 once per level, a wrong pick 25, undoing a pick/hint or resetting a level costs 15 (the information stays with you), next goes harder or retries for half award, quit leaves the challenge, and the calculator pauses during a level so it cannot be used as an oracle. A flawless clear grades S."
+help = "Enter refi 300000 7 6 6000 for a $300,000 balance at 7% refinanced to 6% with $6,000 of closing costs. Add the years left and the new term, like refi 300000 7 6 6000 25 30; both default to 30 years, and the new term defaults to the years left. Or type challenge: pick 1, pick 2, pick 3 or keep to beat the savings target before moves run out, over 10 levels. Buttons show the exact commands that work now; commands are case-insensitive. Hint costs 15 once per level, a wrong pick 25, undoing a pick/hint/next/challenge or resetting a level costs 15, and information debt (15 per hint, wrong pick or abandoned level, capped at 45) survives reset, quit, loss and a fresh challenge - it is deducted from the fresh 100 and only clearing a level wipes it. Next goes harder or retries for half award, quit leaves the challenge, and the calculator pauses during a level and after a loss so it cannot be used as an oracle. A flawless clear grades S; a game over grades F."
 
 ## The host seed rotates the offers and which levels favour keeping,
 ## so different seeds are different runs; seed 0 is the classic run
@@ -179,6 +187,7 @@ init = |seed| {
     hints: 0,
     stake: 0,
     retries: 0,
+    debt: 0,
     history: [],
     undo_stack: [],
     seed: seed % 1000000,
@@ -201,7 +210,7 @@ apply = |model, words| {
         base = replay_history(model.seed, last_or_empty(model.undo_stack))
         fee = undo_fee(last_or_empty(model.history))
         if fee and base.score < 15 {
-            { ..fail_notice(model, "Undoing a pick or hint costs 15 points and you cannot cover it; finish the level or type challenge for a fresh run."), command: model.command }
+            { ..fail_notice(model, "Undoing an information-revealing move costs 15 points and you cannot cover it; finish the level or type challenge for a fresh run."), command: model.command }
         } else {
             undo_cmd(model, base, fee)
         }
@@ -220,10 +229,21 @@ apply = |model, words| {
     }
 }
 
-## Undoing an information-revealing move costs 15 points, so a hint or
-## a probed trap cannot be taken back for free; other undos are free.
+## Undoing an information-revealing move costs 15 points, so a hint, a
+## probed trap, or stepping back from a level just seen (next /
+## challenge, which would reopen the calculator as an oracle) cannot
+## be taken back for free; other undos are free.
 undo_fee : Str -> Bool
-undo_fee = |undone| undone == "hint" or undone == "keep" or Str.starts_with(undone, "pick ")
+undo_fee = |undone| undone == "hint" or undone == "keep" or undone == "next" or undone == "challenge" or Str.starts_with(undone, "pick ")
+
+## Information debt: 15 per hint, wrong pick or abandoned level,
+## capped at 45. It survives reset, quit, loss, undo and a fresh
+## challenge (deducted from the fresh 100), so revealed answers
+## cannot be laundered into a flawless run; only clearing a level
+## wipes it. It is derived by replaying history, so snapshots need
+## no new field and legacy snapshot strings still restore.
+add_debt : U64, U64 -> U64
+add_debt = |debt, amount| if debt + amount > 45 { 45 } else { debt + amount }
 
 route : Model, List(Str) -> Model
 route = |model, words| match Commands.arg(words, 0) {
@@ -257,7 +277,11 @@ quit_cmd = |model, words| {
     } else if model.level == 0 {
         Commands.fail(model, "No challenge to quit: type challenge to start level 1, or use the calculator.")
     } else {
-        { ..init(model.seed), history: model.history, undo_stack: model.undo_stack, message: "Challenge quit at level ${model.level.to_str()}; score discarded. The calculator is available again, or type challenge for a fresh run." }
+        # Abandoning a level in progress adds info debt, so quitting
+        # to the calculator and restarting cannot oracle the offers.
+        debt = if model.phase == 1 { add_debt(model.debt, 15) } else { model.debt }
+        note = if debt > 0 { " Info debt ${debt.to_str()} (cap 45) carries into the next fresh run." } else { "" }
+        { ..init(model.seed), debt, history: model.history, undo_stack: model.undo_stack, message: "Challenge quit at level ${model.level.to_str()}; score discarded.${note} The calculator is available again, or type challenge for a fresh run." }
     }
 }
 
@@ -336,6 +360,9 @@ undo_cmd = |model, base, fee| {
     {
         ..base,
         score,
+        # Debt never goes backwards through undo; stepping back from
+        # a level just seen (next/challenge) adds to it.
+        debt: add_debt(if base.debt > model.debt { base.debt } else { model.debt }, if undone == "next" or undone == "challenge" { 15 } else { 0 }),
         banked: if base.banked > score { score } else { base.banked },
         command: "undo",
         ok: Bool.True,
@@ -351,7 +378,7 @@ undo_cmd = |model, base, fee| {
 reset_model : Model -> Model
 reset_model = |model| {
     if model.level == 0 {
-        { ..init(model.seed), history: model.history, undo_stack: model.undo_stack }
+        { ..init(model.seed), debt: model.debt, history: model.history, undo_stack: model.undo_stack }
     } else if model.stake < 15 {
         Commands.fail(model, "Resetting level ${model.level.to_str()} costs 15 points from its ${model.stake.to_str()}-point stake; finish it, retry with next after a loss, or type challenge for a fresh run.")
     } else {
@@ -378,22 +405,77 @@ last_or_empty = |items| {
     }
 }
 
-## Replay canonical commands joined by ";". A leading "v2" segment is
-## the snapshot version marker and is skipped.
+## Replay canonical commands joined by ";". Version/seed segments are
+## skipped. The fold carries a stack of the models before each
+## successful command (mirroring `undo_stack`), so an undo segment
+## pops that stack instead of recursively replaying its prefix:
+## alternating pick/undo histories replay in linear time, where the
+## naive recursion was exponential and a forged snapshot could hang
+## restore. A popped model differs from replaying its history only
+## in message/ok/command after an intervening failure, all of which
+## `undo_cmd` overwrites, so results are identical.
 replay_history : U64, Str -> Model
 replay_history = |seed, joined| {
     if joined == "" {
         init(seed)
     } else {
-        folded = List.fold(Str.split_on(joined, ";"), { model: init(seed), first: Bool.True }, |acc, segment| {
+        folded = List.fold(Str.split_on(joined, ";"), { model: init(seed), stack: [] }, |acc, segment| {
             if segment == "v2" or segment == "v3" or Str.starts_with(segment, "seed ") {
-                { ..acc, first: Bool.False }
+                acc
             } else {
-                { model: apply(acc.model, Str.split_on(segment, " ")), first: Bool.False }
+                replay_step(acc, segment)
             }
         })
         folded.model
     }
+}
+
+replay_step : { model : Model, stack : List(Model) }, Str -> { model : Model, stack : List(Model) }
+replay_step = |acc, segment| {
+    model = acc.model
+    canon = canonical_words(Str.split_on(segment, " "))
+    cmd = Str.join_with(canon, " ")
+    if cmd == "undo" and last_or_empty(model.history) == "quit" {
+        { ..acc, model: { ..fail_notice(model, "Quitting a challenge cannot be undone; type challenge for a fresh run."), command: model.command } }
+    } else if cmd == "undo" and !(List.is_empty(model.undo_stack)) {
+        base = last_model(acc.stack, model)
+        fee = undo_fee(last_or_empty(model.history))
+        if fee and base.score < 15 {
+            { ..acc, model: { ..fail_notice(model, "Undoing an information-revealing move costs 15 points and you cannot cover it; finish the level or type challenge for a fresh run."), command: model.command } }
+        } else {
+            { model: undo_cmd(model, base, fee), stack: take_models(acc.stack, List.len(base.undo_stack)) }
+        }
+    } else {
+        result = route(model, canon)
+        if result.ok {
+            {
+                model: {
+                    ..result,
+                    command: cmd,
+                    history: List.append(model.history, cmd),
+                    undo_stack: List.append(model.undo_stack, Str.join_with(model.history, ";")),
+                },
+                stack: List.append(acc.stack, model),
+            }
+        } else {
+            { ..acc, model: { ..fail_notice(model, result.message), command: model.command } }
+        }
+    }
+}
+
+last_model : List(Model), Model -> Model
+last_model = |models, fallback| List.fold(models, fallback, |_acc, model| model)
+
+take_models : List(Model), U64 -> List(Model)
+take_models = |models, count| {
+    folded = List.fold(models, { seen: 0, out: [] }, |acc, model| {
+        if acc.seen < count {
+            { seen: acc.seen + 1, out: List.append(acc.out, model) }
+        } else {
+            acc
+        }
+    })
+    folded.out
 }
 
 challenge_cmd : Model, List(Str) -> Model
@@ -401,7 +483,13 @@ challenge_cmd = |model, words| {
     if List.len(words) > 1 {
         Commands.fail(model, "Type challenge alone to start a fresh run at level 1.")
     } else {
-        start_level(model, 1, 100, 0, "Challenge started with 100 points. Pick the offer that saves at least ${dollars(target_cents(1))} over ${horizon_years(1).to_str()} years, or keep if none can. Hint costs 15 points, a wrong pick 25.")
+        # Restarting mid-level or after a loss abandons revealed
+        # information: it adds debt, and any debt carried in is
+        # deducted from the fresh 100 instead of being laundered.
+        debt = if model.phase == 1 or model.phase == 3 { add_debt(model.debt, 15) } else { model.debt }
+        score = 100 - debt
+        note = if debt > 0 { " (100 - ${debt.to_str()} info debt; clearing a level wipes it)" } else { "" }
+        start_level({ ..model, debt }, 1, score, 0, "Challenge started with ${score.to_str()} points${note}. Pick the offer that saves at least ${dollars(target_cents(1))} over ${horizon_years(1).to_str()} years, or keep if none can. Hint costs 15 points, a wrong pick 25.")
     }
 }
 
@@ -461,6 +549,7 @@ hint_cmd = |model, words| {
         {
             ..model,
             score: model.score - 15,
+            debt: add_debt(model.debt, 15),
             hints: 1,
             lines: game_lines(model.level, model.moves, model.seed),
             ok: Bool.True,
@@ -557,6 +646,7 @@ resolve_pick = |model, slot| {
                 ..model,
                 score,
                 banked: score,
+                debt: 0,
                 moves: moves_after,
                 phase: 4,
                 lines: [
@@ -573,6 +663,7 @@ resolve_pick = |model, slot| {
                 ..model,
                 score,
                 banked: score,
+                debt: 0,
                 moves: moves_after,
                 phase: 2,
                 lines: [
@@ -600,6 +691,7 @@ resolve_pick = |model, slot| {
             {
                 ..model,
                 score,
+                debt: add_debt(model.debt, 15),
                 moves: 0,
                 phase: 3,
                 lines: [
@@ -616,6 +708,7 @@ resolve_pick = |model, slot| {
             {
                 ..model,
                 score,
+                debt: add_debt(model.debt, 15),
                 moves: moves_after,
                 lines: game_lines(level, moves_after, model.seed),
                 ok: Bool.True,
@@ -631,20 +724,31 @@ sub_floor = |score, charge| if score > charge { score - charge } else { 0 }
 move_word : U64 -> Str
 move_word = |moves| if moves == 1 { "1 move" } else { "${moves.to_str()} moves" }
 
+## Every grade is reachable: S flawless, A trap-then-win, B hinted
+## first pick / retry / debt-carried clear (debt caps the grade, so
+## a laundered answer never grades S), C hint-plus-trap or scruffy
+## retry, D hint plus traps to the last move, E that on a retry,
+## and F for a game over (in `resolve_pick`).
 grade_text : Model, U64 -> Str
 grade_text = |model, moves_after| {
-    if model.retries > 0 and model.hints == 0 {
+    if model.retries > 0 and model.hints > 0 and moves_after == 0 {
+        "E (retry)"
+    } else if model.retries > 0 and model.hints == 0 and moves_after + 1 == moves_for(model.level) {
         "B (retry)"
     } else if model.retries > 0 {
         "C (retry)"
+    } else if model.hints == 0 and model.debt > 0 and moves_after + 1 == moves_for(model.level) {
+        "B (info debt)"
     } else if model.hints == 0 and moves_after + 1 == moves_for(model.level) {
         "S (flawless)"
     } else if model.hints == 0 {
         "A"
-    } else if moves_after > 0 {
-        "B"
-    } else {
+    } else if moves_after == 0 {
+        "D"
+    } else if moves_after + 1 < moves_for(model.level) {
         "C"
+    } else {
+        "B"
     }
 }
 
@@ -659,7 +763,9 @@ refi = |model, words| {
     years_left = if count >= 6 { number(Commands.arg(words, 5), 0) } else { 30 }
     new_years = if count == 7 { number(Commands.arg(words, 6), 0) } else { years_left }
     if model.phase == 1 {
-        Commands.fail(model, "Calculator paused during level ${model.level.to_str()} so it cannot be used as an oracle; pick, keep, hint, reset or quit first. It works again between levels and at the calculator.")
+        Commands.fail(model, "Calculator paused during level ${model.level.to_str()} so it cannot be used as an oracle; pick, keep, hint, reset or quit first. It works again after clearing a level and at the calculator.")
+    } else if model.phase == 3 {
+        Commands.fail(model, "Calculator paused after the game over on level ${model.level.to_str()} so it cannot oracle the retry; type next to retry, quit to the calculator, or challenge for a fresh run.")
     } else if count < 5 or count > 7 {
         Commands.fail(model, help)
     } else if balance < 100 or balance > 1000000000 {
@@ -859,14 +965,21 @@ offer = |level, slot, seed| {
     kind = (slot - 1 + (level - 1) % 3 + seed % 3) % 3
     rate = loan_rate(level)
     term = loan_years(level)
+    # Seed also jitters closing costs upward in $250 steps (seed 0 is
+    # the classic run, byte-identical). Costs only ever rise, so a
+    # trap can never become a winner and a keep level stays keep; at
+    # most the good offer slips under target and keeping wins instead,
+    # which `best_move` already handles. Combined with the rotation
+    # and keep-level shift, seeds give many distinct runs.
+    jitter = 25000 * ((seed / 3) % 4)
     if kind == 0 and (level + seed) % 4 == 0 {
-        { rate: rate - 375, years: term, costs: 700000, kind }
+        { rate: rate - 375, years: term, costs: 700000 + jitter, kind }
     } else if kind == 0 {
-        { rate: rate - 1250, years: term, costs: 450000, kind }
+        { rate: rate - 1250, years: term, costs: 450000 + jitter, kind }
     } else if kind == 1 {
-        { rate: rate - 1750, years: term, costs: 1800000, kind }
+        { rate: rate - 1750, years: term, costs: 1800000 + jitter, kind }
     } else {
-        { rate: rate - 500, years: 30, costs: 300000, kind }
+        { rate: rate - 500, years: 30, costs: 300000 + jitter, kind }
     }
 }
 
@@ -993,17 +1106,20 @@ snapshot = |model| {
 }
 
 ## Forged snapshots are validated and clamped, never trusted: at
-## most 8192 bytes and 256 segments, every segment already in
-## canonical form (aliases/case must have been canonicalised when
-## played), the seed clamped below 1,000,000, and each replayed
-## command still passes the same route validation as live play, so
-## an illegal segment is dropped rather than applied. The campaign
-## cap bounds the score a replayed history can reach.
+## most 8192 bytes and 256 segments, the exact structure `snapshot`
+## emits (v2 then commands, or v3 then one `seed N` of digits then
+## commands - no seed smuggled into v2, no second seed, no version
+## marker mid-history), every command already in canonical form
+## (aliases/case must have been canonicalised when played), the seed
+## clamped below 1,000,000, and each replayed command still passes
+## the same route validation as live play, so an illegal segment is
+## dropped rather than applied. Replay is linear (see
+## `replay_history`) and the campaign cap bounds the score.
 restore : Str -> Model
 restore = |text| {
     if Str.starts_with(text, "v2;") or Str.starts_with(text, "v3;") {
         segments = Str.split_on(text, ";")
-        if Str.count_utf8_bytes(text) > 8192 or List.len(segments) > 256 or !(List.all(segments, valid_segment)) {
+        if Str.count_utf8_bytes(text) > 8192 or List.len(segments) > 256 or !valid_snapshot(segments) {
             { ..init(0), ok: Bool.False, message: "Snapshot ignored: it was too large or held a non-canonical command. Type challenge or use the calculator." }
         } else {
             replay_history(snapshot_seed(segments), text)
@@ -1015,9 +1131,33 @@ restore = |text| {
     }
 }
 
-valid_segment : Str -> Bool
-valid_segment = |segment| {
-    segment == "v2" or segment == "v3" or Str.starts_with(segment, "seed ") or (segment != "" and Str.count_utf8_bytes(segment) <= 160 and segment == Str.join_with(canonical_words(Str.split_on(segment, " ")), " "))
+valid_snapshot : List(Str) -> Bool
+valid_snapshot = |segments| {
+    folded = List.fold(segments, { index: 0, ok: Bool.True }, |acc, segment| {
+        ok = if acc.index == 0 {
+            segment == "v2" or segment == "v3"
+        } else if acc.index == 1 and List.get(segments, 0) == Ok("v3") {
+            seed_segment(segment)
+        } else {
+            command_segment(segment)
+        }
+        { index: acc.index + 1, ok: acc.ok and ok }
+    })
+    folded.ok and folded.index >= 2
+}
+
+command_segment : Str -> Bool
+command_segment = |segment| {
+    segment != "" and segment != "v2" and segment != "v3" and !Str.starts_with(segment, "seed ") and Str.count_utf8_bytes(segment) <= 160 and segment == Str.join_with(canonical_words(Str.split_on(segment, " ")), " ")
+}
+
+## Exactly `seed ` plus at least one digit, nothing else.
+seed_segment : Str -> Bool
+seed_segment = |segment| {
+    folded = List.fold(Str.to_utf8(segment), { index: 0, ok: Bool.True }, |acc, b| {
+        { index: acc.index + 1, ok: acc.ok and (acc.index < 5 or (b >= 48 and b <= 57)) }
+    })
+    Str.starts_with(segment, "seed ") and folded.index > 5 and folded.ok
 }
 
 snapshot_seed : List(Str) -> U64
@@ -1108,7 +1248,7 @@ expect Str.contains(view(example(init(0))), "Mortgage Refinance") and Str.contai
 expect run_cmds(["challenge"]).level == 1 and run_cmds(["challenge"]).score == 100 and run_cmds(["challenge"]).moves == 3 and run_cmds(["challenge"]).phase == 1
 expect Str.contains(view(run_cmds(["challenge"])), "Challenge level 1") and Str.contains(view(run_cmds(["challenge"])), "Score 100")
 expect Str.contains(view(init(0)), "Buttons: [challenge] [example] [reset] [help]")
-expect Str.contains(view(run_cmds(["challenge"])), "Buttons: [pick 1] [pick 2] [pick 3] [keep] [hint] [undo] [reset] [challenge] [quit] [help]")
+expect Str.contains(view(run_cmds(["challenge"])), "Buttons: [pick 1] [pick 2] [pick 3] [keep] [hint] [reset] [challenge] [quit] [help]")
 expect run_cmds(["challenge", "pick 1"]).phase == 2 and run_cmds(["challenge", "pick 1"]).score == 265 and run_cmds(["challenge", "pick 1"]).banked == 265 and run_cmds(["challenge", "pick 1"]).moves == 2
 expect Str.contains(view(run_cmds(["challenge", "pick 1"])), "WINNER! Level 1 cleared.")
 # Next escalates: level 2 target is $6,750, only 2 moves, score banked.
@@ -1130,10 +1270,11 @@ expect run_cmds(["challenge", "pick 2", "pick 3", "pick 4", "next"]).phase == 1 
 expect run_cmds(["challenge", "hint"]).score == 85 and Str.contains(run_cmds(["challenge", "hint"]).message, "pick 1")
 expect run_cmds(["challenge", "hint", "hint"]).score == 85
 expect run_cmds(["challenge", "hint", "pick 1"]).phase == 2 and run_cmds(["challenge", "hint", "pick 1"]).score == 250
-# Undoing a trap pick costs the 15-point info fee, then undoing the
-# challenge itself is free.
+# Undoing a trap pick costs the 15-point info fee; undoing the
+# opening challenge back to the calculator is refused (its base
+# score 0 cannot cover the fee), so it cannot oracle the offers.
 expect run_cmds(["challenge", "pick 2", "undo"]).score == 85 and run_cmds(["challenge", "pick 2", "undo"]).moves == 3 and run_cmds(["challenge", "pick 2", "undo"]).phase == 1
-expect run_cmds(["challenge", "pick 2", "undo", "undo"]).level == 0 and run_cmds(["challenge", "pick 2", "undo", "undo"]).score == 0
+expect !run_cmds(["challenge", "pick 2", "undo", "undo"]).ok and run_cmds(["challenge", "pick 2", "undo", "undo"]).level == 1 and run_cmds(["challenge", "pick 2", "undo", "undo"]).score == 85
 expect restore(snapshot(run_cmds(["challenge", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo"])
 # Illegal moves explain themselves and cost nothing.
 expect !run_cmds(["pick 1"]).ok and !run_cmds(["hint"]).ok and !run_cmds(["next"]).ok and !run_cmds(["undo"]).ok
@@ -1184,7 +1325,7 @@ expect run_cmds(["help"]).ok and Str.contains(run_cmds(["help"]).message, "chall
 
 # Arcade-quarter pass: state-aware verbatim buttons, no dead controls.
 expect Str.contains(view(run_cmds(["challenge", "pick 1"])), "Buttons: [next] [challenge] [undo] [reset] [example] [quit] [help]")
-expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 3", "keep"])), "Buttons: [next] [challenge] [undo] [reset] [example] [quit] [help]")
+expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 3", "keep"])), "Buttons: [next] [challenge] [undo] [reset] [quit] [help]")
 expect !Str.contains(view(run_cmds(["challenge"])), "[next]") and !Str.contains(view(init(0)), "[pick 1]") and !Str.contains(view(run_cmds(["challenge", "hint"])), "[hint]")
 expect Str.contains(view(run_cmds(["challenge"])), "GOAL: save at least $6,000.00 over 5 years")
 # Button-only win and lose completions, brackets and case included.
@@ -1218,3 +1359,44 @@ expect lines(restore("example")) == lines(example(init(0))) and restore("v2;chal
 expect run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep", "next", "pick 3", "next", "pick 2", "next", "pick 1", "next", "keep", "next", "pick 2", "next", "pick 1"]).phase == 4
 expect Str.contains(view(run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep", "next", "pick 3", "next", "pick 2", "next", "pick 1", "next", "keep", "next", "pick 2", "next", "pick 1"])), "CAMPAIGN COMPLETE")
 expect !run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep", "next", "pick 3", "next", "pick 2", "next", "pick 1", "next", "keep", "next", "pick 2", "next", "pick 1", "next"]).ok
+
+# Arcade-quarter second pass: info debt cannot be laundered.
+# Seeing the offers then abandoning (quit or restart) carries 15
+# debt into the fresh run; clearing the level wipes it, and the
+# grade is capped at B so the clear never grades S.
+expect run_cmds(["challenge", "quit", "challenge"]).score == 85 and run_cmds(["challenge", "quit", "challenge"]).debt == 15
+expect run_cmds(["challenge", "challenge"]).score == 85 and run_cmds(["challenge", "quit", "challenge", "pick 1"]).score == 250 and run_cmds(["challenge", "quit", "challenge", "pick 1"]).debt == 0
+expect Str.contains(view(run_cmds(["challenge", "quit", "challenge", "pick 1"])), "Grade B (info debt)")
+# Hint (15) plus abandoning (15) stacks to 30; reset alone does not
+# add debt, and repeated abandonment is capped at 45 (score floor 55).
+expect run_cmds(["challenge", "hint", "quit", "challenge"]).score == 70 and run_cmds(["challenge", "hint", "quit", "challenge", "pick 1"]).score == 235
+expect run_cmds(["challenge", "hint", "reset"]).score == 85 and run_cmds(["challenge", "hint", "reset"]).debt == 15 and run_cmds(["challenge", "hint", "reset", "pick 1"]).score == 250
+expect run_cmds(["challenge", "quit", "challenge", "quit", "challenge", "quit", "challenge", "quit", "challenge"]).score == 55 and run_cmds(["challenge", "quit", "challenge", "quit", "challenge", "quit", "challenge", "quit", "challenge"]).debt == 45
+# A loss carries capped debt into a fresh run instead of a clean 100,
+# and the calculator stays paused after the loss until quit.
+expect run_cmds(["challenge", "pick 2", "pick 3", "keep", "challenge"]).score == 55 and run_cmds(["challenge", "pick 2", "pick 3", "keep", "challenge", "pick 1"]).score == 220
+expect !run_cmds(["challenge", "pick 2", "pick 3", "keep", "example"]).ok and !run_cmds(["challenge", "pick 2", "pick 3", "keep", "refi 300000 7 6 6000"]).ok and run_cmds(["challenge", "pick 2", "pick 3", "keep", "example"]).score == 25
+expect lines(run_cmds(["challenge", "pick 2", "pick 3", "keep", "quit", "example"])) == lines(example(init(0))) and run_cmds(["challenge", "pick 2", "pick 3", "keep", "quit", "challenge"]).score == 55
+# Undoing next to reopen the calculator costs the fee plus debt:
+# 265 - 15, then level 2's 195 award lands at 445, grade capped.
+expect run_cmds(["challenge", "pick 1", "next", "undo"]).score == 250 and run_cmds(["challenge", "pick 1", "next", "undo"]).phase == 2 and run_cmds(["challenge", "pick 1", "next", "undo"]).debt == 15
+expect run_cmds(["challenge", "pick 1", "next", "undo", "example", "next", "pick 3"]).score == 445 and Str.contains(view(run_cmds(["challenge", "pick 1", "next", "undo", "example", "next", "pick 3"])), "Grade B (info debt)")
+# Grades A/C/D/E are reachable, not just S/B/F.
+expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 1"])), "Grade A") and run_cmds(["challenge", "pick 2", "pick 1"]).score == 220
+expect Str.contains(view(run_cmds(["challenge", "hint", "pick 2", "pick 1"])), "Grade C") and run_cmds(["challenge", "hint", "pick 2", "pick 1"]).score == 205
+expect Str.contains(view(run_cmds(["challenge", "hint", "pick 2", "pick 3", "pick 1"])), "Grade D") and run_cmds(["challenge", "hint", "pick 2", "pick 3", "pick 1"]).score == 160
+expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 3", "keep", "next", "hint", "pick 2", "pick 3", "pick 1"])), "Grade E (retry)") and run_cmds(["challenge", "pick 2", "pick 3", "keep", "next", "hint", "pick 2", "pick 3", "pick 1"]).score == 62
+# Seed jitter: seed 6 keeps the rotation but adds $500 of costs to
+# every offer; the good offer still clears 1.5x target at level 1.
+expect Str.contains(view(run_seeded(6, ["challenge"])), "costs $5,000.00") and run_seeded(6, ["challenge", "pick 1"]).phase == 2 and run_seeded(6, ["challenge", "pick 1"]).score == 265
+expect restore(snapshot(run_seeded(6, ["challenge", "pick 1"]))) == run_seeded(6, ["challenge", "pick 1"])
+# Snapshot structure is exact: no seed in v2, no missing/extra seed
+# in v3, no non-digit seed; legacy strings above still restore.
+expect !restore("v2;seed 1;challenge").ok and !restore("v3;challenge").ok and !restore("v3;seed 1x;challenge").ok and !restore("v3;seed 1;challenge;seed 2").ok
+expect restore("v3;seed 1;challenge").level == 1 and restore("v2;challenge").level == 1
+# Alternating pick/undo replays exactly (and now in linear time):
+# each probe cycle nets -15, debt caps at 45.
+expect run_cmds(["challenge", "pick 2", "undo", "pick 2", "undo", "pick 2", "undo"]).score == 55 and run_cmds(["challenge", "pick 2", "undo", "pick 2", "undo", "pick 2", "undo"]).debt == 45 and run_cmds(["challenge", "pick 2", "undo", "pick 2", "undo", "pick 2", "undo"]).moves == 3
+expect restore(snapshot(run_cmds(["challenge", "pick 2", "undo", "pick 2", "undo", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo", "pick 2", "undo", "pick 2", "undo"])
+# Junk input mutates nothing, debt included.
+expect run_cmds(["challenge", "hint", "bogus"]).score == 85 and run_cmds(["challenge", "hint", "bogus"]).debt == 15 and snapshot(run_cmds(["challenge", "hint", "bogus"])) == "v2;challenge;hint"

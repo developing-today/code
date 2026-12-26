@@ -78,6 +78,23 @@ expect Duration.format(3661) == "1:01:01"
   for rounded averages, `mean_floor` (`ZeroDenominator`) for floor integer
   averages, and `span`, `midpoint`, `is_single`, `is_uniform`, `contains`,
   and `overlaps` for range queries. Count and sum overflow return errors.
+- **Clamp** provides overflow-safe unsigned closed-interval clamping, intersection, and basis-point scaling.
+- **ByteSize** provides overflow-safe unsigned byte-size arithmetic, IEC/SI unit conversions, quotas, and alignment.
+- **Slug** provides platform-neutral ASCII URL, file, and identifier slug normalization and validation.
+- **Percent** provides fixed-point percentage arithmetic in basis points (`0..10_000`, representing `0.00%` to `100.00%`).
+- **Interval** provides platform-neutral, overflow-safe half-open unsigned interval primitives.
+- **Quota** provides deterministic resource quota and warning/critical threshold tracking.
+- **RangeWindow** provides deterministic half-open integer range primitives.
+- **RateScale** provides deterministic integer throughput and basis-point scaling helpers.
+- **WindowStep** provides deterministic tumbling and sliding window bucketing over monotonic ticks.
+- **RingIndex** provides deterministic circular-buffer ring-index arithmetic.
+- **Align** provides deterministic memory, chunk, and buffer alignment arithmetic.
+- **HistogramBucket** provides deterministic linear histogram bucket index and range arithmetic.
+- **Stride** provides deterministic 2D row-major grid and stride arithmetic.
+- **AspectRatio** provides deterministic integer aspect-ratio scaling and viewport fitting.
+- **BitMask** provides deterministic 64-bit capability and feature flag mask arithmetic.
+- **GridCoord** provides deterministic 2D bounded grid coordinate and row-major index math.
+- **ByteRange** provides deterministic half-open byte-range arithmetic.
 
 Run `roc test tests/package.roc` from this directory for the external consumer.
 

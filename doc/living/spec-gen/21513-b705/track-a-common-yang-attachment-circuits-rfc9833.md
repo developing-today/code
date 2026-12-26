@@ -2,7 +2,7 @@
 
 - Batch: `21513-b705`
 - Cells: `A934`, `A935`, `A936`
-- Primary Source: RFC 9833, *A Common YANG Data Model for Attachment Circuits* (Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, Ed., O. Gonzalez de Dios, S. Barguil, B. Wu; https://www.rfc-editor.org/info/rfc9833/)
+- Primary Source: RFC 9833, _A Common YANG Data Model for Attachment Circuits_ (Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, Ed., O. Gonzalez de Dios, S. Barguil, B. Wu; https://www.rfc-editor.org/info/rfc9833/)
 - Related Standards: RFC 7950 (YANG 1.1), RFC 8177 (Key Chains), RFC 8341 (NACM), RFC 8342 (NMDA), RFC 9181 (`ietf-vpn-common`), RFC 9234 (BGP Roles), RFC 9834, RFC 9835, RFC 9836
 
 ## Module Registration & Architecture
