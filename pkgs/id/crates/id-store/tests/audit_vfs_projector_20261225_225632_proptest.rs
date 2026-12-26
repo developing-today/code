@@ -323,7 +323,7 @@ proptest! {
             let Ok(Some(sealed)) = seal_scope(&mut store, &mut bucket, SIGNER, &key()) else {
                 return Err(TestCaseError::fail("idempotent seal_scope failed"));
             };
-            prop_assert_eq!(sealed, expected_sealed);
+            prop_assert_eq!(sealed.clone(), expected_sealed);
             let Some(after) = store.load() else {
                 return Err(TestCaseError::fail("store unexpectedly empty after seal"));
             };
