@@ -3843,14 +3843,18 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
-  const toolForm = createToolForm(id, list=>{
+  const toolForm = createToolForm(id, async list=>{
     if (replayActive) return;
     const before = toolRestoreApps.has(id) ? app.snapshot() : null;
     if (pad || list.length === 1) list.forEach(typed);
     else sendCommands(list);
     if (before !== null && list.length === 1 && app.snapshot() !== before) {
-      lastToolCommand=list[0];
-      activity?.save();
+      let successful = false;
+      try { successful = JSON.parse(app.records()).ok === true; } catch {}
+      if (successful) {
+        lastToolCommand=list[0];
+        await activity?.save();
+      }
     }
   }, {
     initialCommand: (() => {
