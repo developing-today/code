@@ -5,7 +5,8 @@ Lead an expedition through twelve districts and endless seeded caverns. Mine bas
 ## Manifest Summary (`app.toml`)
 
 - **App ID**: `basalt-borough` (`0.3.0`)
-- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Genres**: `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
+- **Program (`[program]`)**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/basalt-borough"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default Surface**: `text` (`line_mode = true`)
