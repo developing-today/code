@@ -344,7 +344,7 @@ proptest! {
 
         // Panic inside transaction must roll back uncommitted mutations.
         let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = turso.transaction(|backend| {
+            let _ = turso.transaction(|backend| -> Result<(), StoreError> {
                 backend.put(&temp_key, None, temp_val.clone())?;
                 panic!("simulated callback panic");
             });
