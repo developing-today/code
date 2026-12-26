@@ -1952,8 +1952,8 @@ mod tests {
         }
     }
 
-    /// Regression test (Wave 1 Challenger 2 FAIL-1): OverlaySource pagination with
-    /// row_ceiling=1 must retract [e_rem, n_rem] without leaking dead join row ("a", "a").
+    /// Regression test (Wave 1 Challenger 2 FAIL-1): `OverlaySource` pagination with
+    /// `row_ceiling=1` must retract `e_rem` and `n_rem` without leaking dead join row ("a", "a").
     #[test]
     fn refresh_delta_batch_overlay_pagination_retracts_cleanly() {
         let g1 = LogicalGraphId::new([1u8; 32]);

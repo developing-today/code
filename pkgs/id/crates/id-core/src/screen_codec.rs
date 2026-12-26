@@ -1,6 +1,6 @@
-//! Versioned MessagePack encoding for the transport-neutral F12.11 screen patch.
+//! Versioned `MessagePack` encoding for the transport-neutral F12.11 screen patch.
 //!
-//! Version 1 is the plain MessagePack frame. Version 2 wraps the same
+//! Version 1 is the plain `MessagePack` frame. Version 2 wraps the same
 //! version-1 frame in an envelope naming its compression, so a compressed
 //! frame is self-describing: `{version: 2, compression, payload}`. A
 //! compressed frame is emitted only when the complete compressed frame is
@@ -14,10 +14,10 @@ use serde_bytes::ByteBuf;
 
 use crate::world_presentation::{ScreenPatch, ScreenPatchV2};
 
-/// Version of the MessagePack screen-patch wire representation.
+/// Version of the `MessagePack` screen-patch wire representation.
 pub const SCREEN_CODEC_VERSION: u8 = 1;
 /// Version of the compressed screen-patch envelope: the payload is the
-/// version-1 MessagePack frame, compressed as named by `compression`.
+/// version-1 `MessagePack` frame, compressed as named by `compression`.
 pub const SCREEN_CODEC_VERSION_COMPRESSED: u8 = 2;
 /// No compression: the version-2 payload is the version-1 frame as-is.
 pub const COMPRESSION_NONE: u8 = 0;
@@ -51,7 +51,7 @@ pub enum ScreenCodecError {
     /// The encoded frame exceeds the shared session frame limit.
     #[error("screen frame exceeds the 1 MiB limit")]
     TooLarge,
-    /// The payload is not exactly one valid MessagePack value.
+    /// The payload is not exactly one valid `MessagePack` value.
     #[error("invalid MessagePack screen frame: {0}")]
     Invalid(#[from] rmp_serde::decode::Error),
     /// A serialization error occurred while encoding a screen patch.
@@ -66,7 +66,7 @@ pub enum ScreenCodecError {
     /// A compression or decompression I/O error occurred.
     #[error("screen frame compression failed: {0}")]
     Compression(#[from] std::io::Error),
-    /// The MessagePack value has trailing bytes after its one complete value.
+    /// The `MessagePack` value has trailing bytes after its one complete value.
     #[error("trailing bytes after screen frame")]
     TrailingBytes,
     /// A Screen v2 tagged frame carries an invalid semantic tag set
@@ -75,7 +75,7 @@ pub enum ScreenCodecError {
     InvalidTags(String),
 }
 
-/// Encodes a patch as one versioned MessagePack value.
+/// Encodes a patch as one versioned `MessagePack` value.
 pub fn encode_patch(patch: &ScreenPatch) -> Result<Vec<u8>, ScreenCodecError> {
     let bytes = rmp_serde::to_vec_named(&VersionedPatch {
         version: SCREEN_CODEC_VERSION,
@@ -87,7 +87,7 @@ pub fn encode_patch(patch: &ScreenPatch) -> Result<Vec<u8>, ScreenCodecError> {
     Ok(bytes)
 }
 
-/// Decodes one bounded, versioned MessagePack patch value.
+/// Decodes one bounded, versioned `MessagePack` patch value.
 pub fn decode_patch(bytes: &[u8]) -> Result<ScreenPatch, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {
         return Err(ScreenCodecError::TooLarge);
@@ -118,7 +118,7 @@ struct OwnedVersionedTaggedPatch {
     patch: ScreenPatchV2,
 }
 
-/// Encodes a Screen v2 tagged patch as one versioned MessagePack value
+/// Encodes a Screen v2 tagged patch as one versioned `MessagePack` value
 /// (#14731 slice 5).
 ///
 /// The envelope is the codec's version-1 shape; the
@@ -208,7 +208,7 @@ struct OwnedVersionedViewPatch {
     frame: ViewPatchFrame,
 }
 
-/// Encodes a view frame as one versioned MessagePack value.
+/// Encodes a view frame as one versioned `MessagePack` value.
 pub fn encode_view_patch(frame: &ViewPatchFrame) -> Result<Vec<u8>, ScreenCodecError> {
     let bytes = rmp_serde::to_vec_named(&VersionedViewPatch {
         version: SCREEN_CODEC_VERSION,
@@ -220,7 +220,7 @@ pub fn encode_view_patch(frame: &ViewPatchFrame) -> Result<Vec<u8>, ScreenCodecE
     Ok(bytes)
 }
 
-/// Decodes one bounded, versioned MessagePack view frame, plain
+/// Decodes one bounded, versioned `MessagePack` view frame, plain
 /// (version 1) or compressed (version 2).
 pub fn decode_view_patch(bytes: &[u8]) -> Result<ViewPatchFrame, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {
@@ -243,7 +243,7 @@ struct VersionProbe {
     version: u8,
 }
 
-/// Decodes one bounded, versioned MessagePack view frame in the plain
+/// Decodes one bounded, versioned `MessagePack` view frame in the plain
 /// version-1 shape.
 fn decode_v1_view_patch(bytes: &[u8]) -> Result<ViewPatchFrame, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {

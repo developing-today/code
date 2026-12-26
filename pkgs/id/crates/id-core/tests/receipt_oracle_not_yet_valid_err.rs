@@ -1,4 +1,4 @@
-//! Existence receipt oracle: NotYetValid lower time boundary.
+//! Existence receipt oracle: `NotYetValid` lower time boundary.
 //!
 //! Refs #10192
 

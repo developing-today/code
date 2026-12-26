@@ -14,7 +14,7 @@
 /// so rows sort by kind, then by value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    /// An Iroh endpoint key (the EndpointId of abuse.rs): refuse the peer's
+    /// An Iroh endpoint key (the `EndpointId` of abuse.rs): refuse the peer's
     /// new sessions, blob serving, and gossip subscriptions.
     PeerKey,
     /// An IP address, enforced at the listener only (best-effort).

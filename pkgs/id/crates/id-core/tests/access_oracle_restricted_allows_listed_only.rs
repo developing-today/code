@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: restricted allowlist permits only listed peers.
+//! `AccessPolicy` oracle: restricted allowlist permits only listed peers.
 //!
 //! Refs #10192
 

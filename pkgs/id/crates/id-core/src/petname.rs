@@ -859,7 +859,7 @@ mod tests {
         proptest! {
             /// Oracle: the replayed state equals the model built from exactly
             /// the mutations the write path accepted — a journal written by
-            /// set()/remove() always reopens, and reopens to the same state.
+            /// `set()`/`remove()` always reopens, and reopens to the same state.
             #[test]
             fn generated_write_sequences_reopen_to_the_model_state(
                 ops in prop::collection::vec(op_strategy(), 0..40),
@@ -899,7 +899,7 @@ mod tests {
             }
 
             /// Oracle: a journal whose second record is a generated mutation
-            /// of the first record's name that set() refuses — a fold
+            /// of the first record's name that `set()` refuses — a fold
             /// duplicate, a format-carrying spelling, or an overlong name —
             /// is rejected at load, naming line 2.
             #[test]

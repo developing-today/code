@@ -88,7 +88,7 @@ mod tests {
     }
 
     /// Oracle: the Unicode 16 general-category Cf codepoint set, generated
-    /// from Unicode 16 data (Python `unicodedata`, unidata_version 16.0.0)
+    /// from Unicode 16 data (Python `unicodedata`, `unidata_version` 16.0.0)
     /// for issue #7343. The boundary test above samples range edges only;
     /// this test scans every codepoint, so a range interior that shrinks,
     /// a dropped singleton, or a widened range fails the suite — the

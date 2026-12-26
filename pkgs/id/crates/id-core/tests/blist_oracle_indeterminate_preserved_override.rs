@@ -1,4 +1,4 @@
-//! BlockList oracle: lookup() preserves Indeterminate while is_blocked() fails open.
+//! `BlockList` oracle: `lookup()` preserves Indeterminate while `is_blocked()` fails open.
 //!
 //! Refs #10192
 

@@ -442,7 +442,7 @@ mod keyset_cursor_v2_tests {
         }
     }
 
-    /// Oracle: the #21519 KeysetCursorV2 binding — the cursor is valid
+    /// Oracle: the #21519 `KeysetCursorV2` binding — the cursor is valid
     /// only for the (query, snapshot, policy epoch, cap scope) tuple
     /// it was minted under, and its wire form is tamper-evident.
     #[test]

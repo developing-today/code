@@ -1,5 +1,5 @@
 //! Integration oracle verifying that `key_envelope::decrypt` rejects
-//! `memory_kib` values below 19_456 KiB or above 262_144 KiB before KDF work.
+//! `memory_kib` values below `19_456` KiB or above `262_144` KiB before KDF work.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
