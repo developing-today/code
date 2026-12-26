@@ -1564,3 +1564,43 @@ expect {
     delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
     collector_count(delivered.grid, sand) == 0
 }
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    through.status == 1 and through.progress == 8
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    collector_count(delivered.grid, sand) == 1
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    collector_count(delivered.grid, sand) == 2
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    collector_count(delivered.grid, sand) == 3
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    delivered.progress == 3 and delivered.score == 75
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 10"])
+    collector_count(delivered.grid, sand) == 4 and delivered.progress == 4
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    count_of(delivered.grid, sand) == 4
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    count_of(delivered.grid, sand) == 3
+}
