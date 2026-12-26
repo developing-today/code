@@ -81,12 +81,12 @@ proptest! {
         block_on(async {
             let trunc = store.ingest(&id, len + 1, payload.as_slice()).await.unwrap_err();
             prop_assert_eq!(trunc.class(), "truncated");
-            prop_assert!(matches!(trunc, ContentStoreError::Truncated { declared, received } if declared == len + 1 && received == len));
+            prop_assert!(matches!(trunc, ContentStoreError::Truncated { declared, received } if declared == len + 1 && received == len), "expected Truncated with declared/received lengths");
             prop_assert!(!store.contains(&id).await.unwrap());
 
             let over = store.ingest(&id, len - 1, payload.as_slice()).await.unwrap_err();
             prop_assert_eq!(over.class(), "overlong");
-            prop_assert!(matches!(over, ContentStoreError::Overlong { declared } if declared == len - 1));
+            prop_assert!(matches!(over, ContentStoreError::Overlong { declared } if declared == len - 1), "expected Overlong with declared length");
             prop_assert!(!store.contains(&id).await.unwrap());
             Ok(())
         })?;
