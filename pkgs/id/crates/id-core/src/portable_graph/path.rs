@@ -1,4 +1,5 @@
 //! Deterministic shortest nonempty paths over explicit graph links.
+//!
 //! File content, property subjects and link IDs are not implicit arcs.
 //! Like any descriptor, a link or property can be an explicit endpoint.
 

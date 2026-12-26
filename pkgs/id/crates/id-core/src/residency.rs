@@ -551,7 +551,9 @@ pub enum PrivacyClass {
     VerdictOnly,
 }
 
-/// A subject-oriented claim envelope (design §3.1). It wraps — never
+/// A subject-oriented claim envelope (design §3.1).
+///
+/// It wraps — never
 /// changes — the placement [`Evidence`] for the resource/plane the claim
 /// is about, and carries the assurance metadata the placement record
 /// deliberately does not.
@@ -596,7 +598,9 @@ pub struct Declaration {
     pub min_assurance: AssuranceLevel,
 }
 
-/// Why the assurance pre-step rejected a path. A typed reason deliberately
+/// Why the assurance pre-step rejected a path.
+///
+/// A typed reason deliberately
 /// distinct from [`DenyReason`]: an assurance-bar failure is not a
 /// placement failure, and callers must be able to tell them apart (the
 /// remedy differs — supply stronger evidence, not different placement).
@@ -635,6 +639,8 @@ impl AssuredDecision {
     }
 }
 
+/// Thin pre-step before [`evaluate`] (design §9).
+///
 /// Thin pre-step before [`evaluate`] (design §9): check the declaration's
 /// assurance bar over the subject evidence offered for its subject, map
 /// the surviving claims to hops, and delegate placement to `evaluate()`
