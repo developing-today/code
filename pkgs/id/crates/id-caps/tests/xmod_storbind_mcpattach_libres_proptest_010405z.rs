@@ -149,7 +149,7 @@ proptest! {
         let needs = StorageNeeds { needs: needs_map };
         let report = bind_storage_needs(&needs, &plane);
 
-        prop_assert_eq!(report.orphan_bindings, vec!["orphan_need".to_string()]);
+        prop_assert_eq!(&report.orphan_bindings, &vec!["orphan_need".to_string()]);
         let a_fits = first_bytes <= capacity;
         let rem_after_a = if a_fits { capacity - first_bytes } else { capacity };
         let b_fits = second_bytes <= rem_after_a;
