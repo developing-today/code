@@ -69,7 +69,7 @@ fn arb_small_metrics() -> impl Strategy<Value = RelayIngestMetrics> {
 #[derive(Clone, Default)]
 struct NoopFrontier;
 impl MembershipFrontier for NoopFrontier {
-    fn is_member(&self, _group: &str, _origin: &str) -> bool {
+    fn is_authorized(&self, _origin: &str, _group: &str) -> bool {
         true
     }
 }
