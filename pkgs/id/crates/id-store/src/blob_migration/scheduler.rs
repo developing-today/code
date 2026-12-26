@@ -115,7 +115,7 @@ impl MigrationScheduler {
     ///
     /// [`SchedulerError::InvalidLimits`] when a limit other than
     /// `retry_base_ms` is zero.
-    pub fn new(limits: SchedulerLimits) -> Result<Self, SchedulerError> {
+    pub const fn new(limits: SchedulerLimits) -> Result<Self, SchedulerError> {
         if limits.bytes_per_tick == 0
             || limits.jobs_per_tick == 0
             || limits.max_in_flight == 0
@@ -259,10 +259,7 @@ impl MigrationScheduler {
     fn tenants_from_cursor(&self) -> Vec<String> {
         let names: Vec<&String> = self.queues.keys().collect();
         let start = self.cursor.as_ref().map_or(0, |cursor| {
-            names
-                .iter()
-                .position(|name| *name > cursor)
-                .unwrap_or(0)
+            names.iter().position(|name| *name > cursor).unwrap_or(0)
         });
         names[start..]
             .iter()
@@ -366,8 +363,7 @@ impl MigrationScheduler {
     /// [`SchedulerError::InvalidLimits`].
     pub fn resume(limits: SchedulerLimits, bytes: &[u8]) -> Result<Self, SchedulerError> {
         let mut scheduler = Self::new(limits)?;
-        let value =
-            decode_canonical(bytes).map_err(|_error| SchedulerError::Malformed("cbor"))?;
+        let value = decode_canonical(bytes).map_err(|_error| SchedulerError::Malformed("cbor"))?;
         let Value::Array(top) = value else {
             return Err(SchedulerError::Malformed("not an array"));
         };
@@ -428,7 +424,8 @@ fn decode_job(value: &Value) -> Result<MigrationJob, SchedulerError> {
             .map_err(|_error| SchedulerError::Malformed("plan id"))?,
         tenant: tenant.clone(),
         bytes: *bytes,
-        attempts: u32::try_from(*attempts).map_err(|_error| SchedulerError::Malformed("attempts"))?,
+        attempts: u32::try_from(*attempts)
+            .map_err(|_error| SchedulerError::Malformed("attempts"))?,
     })
 }
 
@@ -493,7 +490,7 @@ mod tests {
         }
         assert_eq!(scheduler.tick(0).len(), 4);
         assert_eq!(scheduler.tick(1).len(), 2);
-        assert!(scheduler.tick(2).is_empty());
+        assert_eq!(scheduler.tick(2), Vec::new());
         scheduler.heartbeat(&[0; 32], 5_000).unwrap();
         // Every lease but plan 0's lapses at 10 000; plan 1 is first again.
         let again = scheduler.tick(10_001);
@@ -509,20 +506,25 @@ mod tests {
         scheduler.enqueue(job(9, "a", 1)).unwrap();
         scheduler.tick(0);
         assert_eq!(scheduler.fail(&[9; 32], 10), Ok(FailOutcome::RetryAt(110)));
-        assert!(scheduler.tick(109).is_empty());
+        assert_eq!(scheduler.tick(109), Vec::new());
         assert_eq!(scheduler.tick(110).len(), 1);
         assert_eq!(scheduler.fail(&[9; 32], 200), Ok(FailOutcome::RetryAt(400)));
         scheduler.tick(400);
         assert_eq!(scheduler.fail(&[9; 32], 500), Ok(FailOutcome::Parked));
         assert_eq!(scheduler.parked().count(), 1);
-        assert_eq!(scheduler.enqueue(job(9, "a", 1)), Err(SchedulerError::Duplicate));
+        assert_eq!(
+            scheduler.enqueue(job(9, "a", 1)),
+            Err(SchedulerError::Duplicate)
+        );
     }
 
     #[test]
     fn a_checkpoint_resumes_every_job_and_requeues_leased_ones() {
         let mut scheduler = MigrationScheduler::new(LIMITS).unwrap();
         for n in 0..6 {
-            scheduler.enqueue(job(n, if n % 2 == 0 { "a" } else { "b" }, 1)).unwrap();
+            scheduler
+                .enqueue(job(n, if n % 2 == 0 { "a" } else { "b" }, 1))
+                .unwrap();
         }
         let leased = scheduler.tick(0);
         scheduler.fail(&leased[0].plan_id, 0).unwrap();
@@ -547,7 +549,6 @@ mod tests {
             let mut now = 0_u64;
             let mut known = std::collections::BTreeSet::new();
             let mut done = std::collections::BTreeSet::new();
-            let mut held: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
             for (op, n, step) in ops {
                 now += step;
                 let plan = [n; 32];
@@ -560,19 +561,15 @@ mod tests {
                     1 => {
                         for handed in scheduler.tick(now) {
                             prop_assert!(!done.contains(&handed.plan_id));
-                            held.insert(handed.plan_id);
                         }
                     }
                     2 => {
                         if scheduler.complete(&plan).is_ok() {
                             done.insert(plan);
-                            held.remove(&plan);
                         }
                     }
                     _ => {
-                        if scheduler.fail(&plan, now).is_ok() {
-                            held.remove(&plan);
-                        }
+                        scheduler.fail(&plan, now).ok();
                     }
                 }
                 let (queued, in_flight, waiting, parked) = scheduler.counts();
