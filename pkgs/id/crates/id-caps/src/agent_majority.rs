@@ -785,7 +785,64 @@ pub struct VisitorSummary {
     /// The window's end (inclusive).
     pub through: u64,
     /// Per surface, what happened.
+    /// Human-readable maps use `board:<name>` and `document:<name>` keys.
+    #[serde(with = "summary_surfaces")]
     pub surfaces: BTreeMap<SurfaceId, SurfaceDelta>,
+}
+
+// JSON object keys must be strings. Keep the tagged SurfaceId elsewhere and
+// keep the original map encoding for binary formats.
+mod summary_surfaces {
+    use super::{BTreeMap, SurfaceDelta, SurfaceId};
+    use serde::de::{Error, MapAccess, Visitor};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type Surfaces = BTreeMap<SurfaceId, SurfaceDelta>;
+
+    pub(super) fn serialize<S: Serializer>(map: &Surfaces, serializer: S) -> Result<S::Ok, S::Error> {
+        if !serializer.is_human_readable() {
+            return map.serialize(serializer);
+        }
+        serializer.collect_map(map.iter().map(|(id, delta)| {
+            let key = match id {
+                SurfaceId::Board(name) => format!("board:{name}"),
+                SurfaceId::Document(name) => format!("document:{name}"),
+            };
+            (key, delta)
+        }))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<Surfaces, D::Error> {
+        if !decoder.is_human_readable() {
+            return Surfaces::deserialize(decoder);
+        }
+        decoder.deserialize_map(SurfaceMap)
+    }
+
+    struct SurfaceMap;
+
+    impl<'de> Visitor<'de> for SurfaceMap {
+        type Value = Surfaces;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of board:<name> or document:<name> to surface deltas")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Surfaces, A::Error> {
+            let mut map = Surfaces::new();
+            while let Some(key) = access.next_key::<String>()? {
+                let id = match key.split_once(':') {
+                    Some(("board", name)) => SurfaceId::Board(name.to_owned()),
+                    Some(("document", name)) => SurfaceId::Document(name.to_owned()),
+                    _ => return Err(A::Error::custom("invalid visitor summary surface key")),
+                };
+                if map.insert(id, access.next_value()?).is_some() {
+                    return Err(A::Error::custom("duplicate visitor summary surface"));
+                }
+            }
+            Ok(map)
+        }
+    }
 }
 
 impl VisitorSummary {
@@ -1623,6 +1680,33 @@ mod tests {
         );
         assert!(text.contains("1 refused"), "{text}");
         assert!(text.contains("stalled #1"), "{text}");
+    }
+
+    #[test]
+    fn visitor_summary_keys_preserve_kind_and_the_full_name() {
+        let mut summary = VisitorSummary {
+            since: None,
+            through: T0,
+            surfaces: BTreeMap::new(),
+        };
+        assert_eq!(serde_json::to_value(&summary).unwrap()["surfaces"], serde_json::json!({}));
+        let name = "work:α/1";
+        summary.surfaces.insert(SurfaceId::Board(name.into()), SurfaceDelta::default());
+        summary.surfaces.insert(SurfaceId::Document(name.into()), SurfaceDelta::default());
+        let value = serde_json::to_value(&summary).unwrap();
+        assert!(value["surfaces"]["board:work:α/1"].is_object());
+        assert!(value["surfaces"]["document:work:α/1"].is_object());
+        assert_eq!(serde_json::from_value::<VisitorSummary>(value).unwrap(), summary);
+
+        let delta = serde_json::to_string(&SurfaceDelta::default()).unwrap();
+        for entries in [
+            format!(r#""work":{delta}"#),
+            format!(r#""unknown:work":{delta}"#),
+            format!(r#""board:work":{delta},"board:work":{delta}"#),
+        ] {
+            let json = format!(r#"{{"since":null,"through":0,"surfaces":{{{entries}}}}}"#);
+            assert!(serde_json::from_str::<VisitorSummary>(&json).is_err());
+        }
     }
 
     #[test]
