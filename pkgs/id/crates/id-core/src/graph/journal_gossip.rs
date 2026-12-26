@@ -165,16 +165,14 @@ impl GossipRecord {
         Ok(
             match GossipKind::from_tag(tag).ok_or(GossipError::UnknownKind(tag))? {
                 GossipKind::Handover => {
-                    Self::Handover(Box::new(WitnessHandoverCheckpoint::decode_canonical(
-                        body,
-                    )?))
+                    Self::Handover(Box::new(WitnessHandoverCheckpoint::decode_canonical(body)?))
                 }
-                GossipKind::Prune => Self::Prune(Box::new(PrefixPruneTombstone::decode_canonical(body)?)),
+                GossipKind::Prune => {
+                    Self::Prune(Box::new(PrefixPruneTombstone::decode_canonical(body)?))
+                }
                 GossipKind::Fence => Self::Fence(WriterKeyFence::decode_canonical(body)?),
                 GossipKind::Resolution => {
-                    Self::Resolution(Box::new(JournalForkResolution::decode_canonical(
-                        body,
-                    )?))
+                    Self::Resolution(Box::new(JournalForkResolution::decode_canonical(body)?))
                 }
             },
         )
@@ -549,7 +547,10 @@ mod tests {
                 a.admit(&wire, |_| true).unwrap();
             }
             prop_assert_eq!(a.summary(&j), b.summary(&j));
-            prop_assert_eq!(a.summary(&j).count as usize, left.union(&right).count());
+            prop_assert_eq!(
+                a.summary(&j).count,
+                u64::try_from(left.union(&right).count()).unwrap()
+            );
         }
     }
 }
