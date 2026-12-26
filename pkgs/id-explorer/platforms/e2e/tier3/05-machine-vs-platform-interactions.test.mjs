@@ -25,8 +25,10 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -41,6 +43,7 @@ import {
   runCli,
   runPythonIsolated,
   sha256HexBytes,
+  startStaticExplorerServer,
 } from "../helpers/env.mjs";
 import {
   ALL_20_SYSTEMS,
@@ -402,14 +405,23 @@ function isBlockedExplorerRelFile(relFile) {
     .normalize(String(relFile || "").replace(/\/+/g, "/"))
     .replace(/^\/+/, "");
   const lower = normalized.toLowerCase();
+  const segments = lower.split("/").filter(Boolean);
+  const base = segments.length > 0 ? segments[segments.length - 1] : "";
   return (
     lower.startsWith("src/") ||
     lower.startsWith("test/") ||
-    lower === ".git" ||
-    lower.startsWith(".git/") ||
-    lower.includes("/.git/") ||
-    lower === "package.json" ||
-    lower === "wrangler.toml" ||
+    segments.includes(".git") ||
+    segments.includes("node_modules") ||
+    base === "package.json" ||
+    base === "package-lock.json" ||
+    base === "pnpm-lock.yaml" ||
+    /^wrangler[^/]*\.(?:toml|jsonc|json)$/.test(base) ||
+    base.startsWith("deploy.") ||
+    base.startsWith("dockerfile") ||
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base === ".dev.vars" ||
+    base.startsWith(".dev.vars.") ||
     lower === "super/shop-server.mjs" ||
     lower === "super/places-server.mjs" ||
     lower === "super/world.mjs"
@@ -531,6 +543,10 @@ async function extractStorePureHelpers(storeUiSource) {
     "isPlatformCategoryListing",
     "isCartridgeMachineCategoryListing",
     "isFixtureCategoryListing",
+    "isOfficialPlatformListing",
+    "isOfficialCartridgeMachineListing",
+    "isOfficialFixtureSubsetListing",
+    "matchesBrowseTab",
     "isNonAppListing",
     "isRawGameListing",
     "resolveDirectoryCategorySlug",
@@ -723,13 +739,21 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
     server = http.createServer(async (req, res) => {
       try {
         const rawUrl = req.url || "/";
-        if (/%2e|%2f|%5c|%00|\0/i.test(rawUrl)) {
+        if (/%2e|%2f|%5c|%00|\0|\\/i.test(rawUrl)) {
           res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
           res.end("Bad Request");
           return;
         }
-        const url = new URL(rawUrl, "http://127.0.0.1");
-        const pathname = decodeURIComponent(url.pathname);
+        let url;
+        let pathname;
+        try {
+          url = new URL(rawUrl, "http://127.0.0.1");
+          pathname = decodeURIComponent(url.pathname);
+        } catch {
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Bad Request");
+          return;
+        }
 
         if (
           pathname === "/try/player" ||
@@ -764,13 +788,25 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
           return;
         }
 
-        // Semantic search endpoint returns clean empty results offline (prevents 200ms debounce 404).
+        // Offline E2E semantic search endpoint: restricts to GET/HEAD matching src/store.mjs
+        // and intentionally serves 200 {"results":[]} (0 injected semantic hits) rather than
+        // production Workers AI 503 so headless Chromium's strict zero-console-error gate does
+        // not trip on an unavailable remote AI binding during offline local E2E runs.
         if (pathname === "/try/store/api/semantic") {
+          if (req.method !== "GET" && req.method !== "HEAD") {
+            res.writeHead(405, {
+              Allow: "GET, HEAD",
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "no-store",
+            });
+            res.end("Method Not Allowed");
+            return;
+          }
           res.writeHead(200, {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "no-store",
           });
-          res.end(JSON.stringify({ results: [] }));
+          res.end(req.method === "HEAD" ? undefined : JSON.stringify({ results: [] }));
           return;
         }
 
@@ -992,7 +1028,7 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
     });
 
     // Accept local /api/super/world WebSocket upgrade cleanly per RFC 6455 (no external network,
-    // and all sockets are destroyed cleanly on server.close()).
+    // handles client Close frames cleanly before server.close(), and destroys any remaining sockets on close).
     server.on("upgrade", (req, socket) => {
       try {
         const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
@@ -1006,8 +1042,30 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
           .update(`${wsKey.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
           .digest("base64");
         openUpgradeSockets.add(socket);
-        socket.on("close", () => openUpgradeSockets.delete(socket));
-        socket.on("error", () => openUpgradeSockets.delete(socket));
+        let closeSent = false;
+        const releaseSocket = () => {
+          openUpgradeSockets.delete(socket);
+        };
+        socket.on("close", releaseSocket);
+        socket.on("error", releaseSocket);
+        socket.on("end", () => {
+          releaseSocket();
+          if (!socket.writableEnded) socket.end();
+        });
+        socket.on("data", (buf) => {
+          if (!Buffer.isBuffer(buf) || buf.length < 2) return;
+          const opcode = buf[0] & 0x0f;
+          if (opcode === 0x8) {
+            if (!closeSent && !socket.destroyed && !socket.writableEnded) {
+              closeSent = true;
+              socket.write(Buffer.from([0x88, 0x00]));
+            }
+            releaseSocket();
+            socket.end();
+          } else if (opcode === 0x9 && !socket.destroyed && !socket.writableEnded) {
+            socket.write(Buffer.from([0x8a, 0x00]));
+          }
+        });
         socket.write(
           "HTTP/1.1 101 Switching Protocols\r\n" +
             "Upgrade: websocket\r\n" +
@@ -1027,7 +1085,9 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
     const origin = `http://127.0.0.1:${addr.port}`;
     return {
       origin,
+      port: addr.port,
       notFoundPaths,
+      getOpenUpgradeSocketCount: () => openUpgradeSockets.size,
       async close() {
         for (const sock of [...openUpgradeSockets]) {
           sock.destroy();
@@ -1296,13 +1356,31 @@ test(
         );
       }
     }
-    assert.equal(
-      categories.isCartridgeMachineCategoryListing({ id: "synth-vm", runtimeKind: "cartridge-machine" }),
-      true,
-    );
-    assert.equal(
-      categories.isPlatformCategoryListing({ id: "synth-plat", runtimeKind: "id-roc-platform" }),
-      true,
+    const runtimeOnlyMachine = { id: "synth-vm", namespace: "id", runtimeKind: "cartridge-machine" };
+    const runtimeOnlyPlatform = { id: "synth-plat", namespace: "id", runtimeKind: "id-roc-platform" };
+    const communityPlatform = { id: "comm-plat", namespace: "u-deadbeef", kind: "platform", runtimeKind: "id-roc-platform" };
+    const communityMachine = { id: "comm-vm", namespace: "u-deadbeef", kind: "cartridge-machine", runtimeKind: "cartridge-machine" };
+    const dualTaggedOfficial = { id: "dual-tag", namespace: "id", kind: "platform", runtimeKind: "cartridge-machine" };
+
+    assert.equal(categories.isCartridgeMachineCategoryListing(runtimeOnlyMachine), true);
+    assert.equal(categories.isPlatformCategoryListing(runtimeOnlyPlatform), true);
+
+    // UX-T3-2 / F3-A / F3-B: matchesBrowseTab enforces CATEGORY_TREE precedence, official namespace isolation,
+    // runtimeKind-only classification, and zero dual-tag overlap; verify browse() delegates to matchesBrowseTab().
+    assert.equal(categories.matchesBrowseTab("machine", runtimeOnlyMachine), true);
+    assert.equal(categories.matchesBrowseTab("platform", runtimeOnlyMachine), false);
+    assert.equal(categories.matchesBrowseTab("platform", runtimeOnlyPlatform), true);
+    assert.equal(categories.matchesBrowseTab("machine", runtimeOnlyPlatform), false);
+    assert.equal(categories.matchesBrowseTab("platform", communityPlatform), false);
+    assert.equal(categories.matchesBrowseTab("machine", communityPlatform), false);
+    assert.equal(categories.matchesBrowseTab("platform", communityMachine), false);
+    assert.equal(categories.matchesBrowseTab("machine", communityMachine), false);
+    assert.equal(categories.matchesBrowseTab("platform", dualTaggedOfficial), true);
+    assert.equal(categories.matchesBrowseTab("machine", dualTaggedOfficial), false);
+    assert.equal(categories.categoryNode(dualTaggedOfficial, false).id, "platforms");
+    assert.ok(
+      storeUiSource.includes("matchesBrowseTab(tab, x, onShelf(x), featuredListing(x))"),
+      "store/store.mjs browse() must delegate tab filtering to matchesBrowseTab()",
     );
 
     // 6. Non-app exclusion across discovery, recommendations, featured, replay, and Super curation shelves
@@ -1366,9 +1444,12 @@ test(
       for (const text of [
         listing.title,
         listing.description,
+        listing.degraded,
         listing.category,
+        ...(listing.pages || []).map((p) => p?.markdown),
         profile.title,
-        profile.summary,
+        profile.description,
+        profile.instructions,
         profile.target,
         haystack,
       ]) {
@@ -2094,9 +2175,9 @@ test(
         "--adapter",
         repoPath(rel),
         "--frames",
-        "5",
+        "35",
         "--reps",
-        "1",
+        "2",
       ]);
       assert.equal(res.status, 0, `run_vm_bench.mjs --adapter ${rel} failed: ${res.stderr}`);
       const suite = JSON.parse(res.stdout);
@@ -2543,6 +2624,287 @@ test(
       );
     } finally {
       ACTIVE_ABORT_CONTROLLERS.delete(ac);
+      ACTIVE_ASYNC_CLEANUPS.delete(cleanup);
+      await cleanup();
+    }
+  },
+);
+
+// ============================================================================
+// Test 6: Static & Unified Explorer HTTP Server Containment, Denylist & WS Close
+// ============================================================================
+
+function sendRawHttpRequest(port, rawRequest) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const chunks = [];
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`raw HTTP request timed out after 5000ms: ${rawRequest.split("\r\n")[0]}`));
+    }, 5000);
+    socket.on("connect", () => {
+      socket.write(rawRequest);
+    });
+    socket.on("data", (chunk) => chunks.push(chunk));
+    socket.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    socket.on("end", () => {
+      clearTimeout(timer);
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const firstLine = raw.split("\r\n")[0] || "";
+      const match = /^HTTP\/\d+\.\d+\s+(\d{3})/.exec(firstLine);
+      resolve({ status: match ? Number(match[1]) : 0, raw });
+    });
+  });
+}
+
+test(
+  oracleName(
+    "ORA-E2E-PIPELINE",
+    "startStaticExplorerServer and startUnifiedExplorerServer enforce strict symlink containment, server/deploy denylist, malformed/backslash 400s, semantic 405, and RFC 6455 Close teardown",
+  ),
+  async () => {
+    const realRepoRoot = realpathSync(getRepoRoot());
+    const overlayRoot = makeTrackedTmpDir("e2e-t3-server-sec-");
+    const overlayExplorer = path.join(overlayRoot, "pkgs", "id-explorer");
+    const overlayBuiltTry = path.join(overlayExplorer, "built", "try");
+    let staticServer = null;
+    let unifiedServer = null;
+    const cleanup = async () => {
+      if (staticServer) {
+        const s = staticServer;
+        staticServer = null;
+        await s.close().catch(() => {});
+      }
+      if (unifiedServer) {
+        const u = unifiedServer;
+        unifiedServer = null;
+        await u.close().catch(() => {});
+      }
+      removeTrackedTmpDir(overlayRoot);
+    };
+    ACTIVE_ASYNC_CLEANUPS.add(cleanup);
+
+    try {
+      mkdirSync(overlayBuiltTry, { recursive: true });
+      mkdirSync(path.join(overlayExplorer, "src"), { recursive: true });
+      const localBlockedSecret = path.join(overlayExplorer, "src", "local-secret.mjs");
+      writeFileSync(localBlockedSecret, "export const secret = 'BLOCKED_LOCAL_SRC';\n", "utf8");
+      const realSrcStore = path.join(realRepoRoot, "pkgs", "id-explorer", "src", "store.mjs");
+      if (existsSync(realSrcStore)) {
+        symlinkSync(realSrcStore, path.join(overlayExplorer, "src", "store.mjs"));
+      }
+      // Symlink legitimate directories needed to verify normal 200/308 serving & realpath denylist.
+      for (const entry of [
+        "store",
+        "super",
+        "platforms",
+        "system",
+        "player",
+        "starter",
+        "haven",
+        "test",
+        "package.json",
+        "wrangler.jsonc",
+        "wrangler.launchpad.jsonc",
+        "deploy.mjs",
+        "Dockerfile",
+      ]) {
+        const src = path.join(realRepoRoot, "pkgs", "id-explorer", entry);
+        if (existsSync(src)) {
+          symlinkSync(src, path.join(overlayExplorer, entry));
+        }
+      }
+      // Symlink pkgs/id for unified server's virtualized runtime / SQLite catalog references.
+      symlinkSync(path.join(realRepoRoot, "pkgs", "id"), path.join(overlayRoot, "pkgs", "id"));
+
+      // Plant hostile symlinks inside BOTH overlay pkgs/id-explorer/ and built/try/ pointing
+      // outside pkgs/id-explorer/ and into blocked server-only paths (both local-overlay and repo).
+      const hostileTargets = [
+        ["sym-dotgit.txt", path.join(realRepoRoot, ".git")],
+        ["sym-agents.md", path.join(realRepoRoot, "AGENTS.md")],
+        ["sym-cargo.toml", path.join(realRepoRoot, "pkgs", "id", "Cargo.toml")],
+        ["sym-src-store.mjs", realSrcStore],
+        ["sym-local-src.mjs", localBlockedSecret],
+        ["sym-super-world.mjs", path.join(realRepoRoot, "pkgs", "id-explorer", "super", "world.mjs")],
+        ["sym-etc-passwd.txt", "/etc/passwd"],
+      ];
+      for (const [name, target] of hostileTargets) {
+        if (!existsSync(target)) continue;
+        symlinkSync(target, path.join(overlayExplorer, name));
+        symlinkSync(target, path.join(overlayBuiltTry, `built-${name}`));
+      }
+
+      const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+      staticServer = await startStaticExplorerServer(overlayRoot);
+      unifiedServer = await startUnifiedExplorerServer(overlayRoot, minimalWasm, minimalWasm);
+
+      const servers = [
+        ["startStaticExplorerServer", staticServer.port],
+        ["startUnifiedExplorerServer", unifiedServer.port],
+      ];
+
+      for (const [label, port] of servers) {
+        // 1. Legitimate asset & redirect still work cleanly.
+        const okAsset = await sendRawHttpRequest(
+          port,
+          "GET /try/store/search.mjs HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        );
+        assert.equal(okAsset.status, 200, `${label}: legitimate /try/store/search.mjs must return 200`);
+        const okRedir = await sendRawHttpRequest(
+          port,
+          "GET /try/store HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        );
+        assert.equal(okRedir.status, 308, `${label}: /try/store must redirect with 308`);
+
+        // 2. Hostile symlinks in pkgs/id-explorer/ and built/try/ MUST ALL return 403/404 (kills F4-A & M6).
+        for (const [name, target] of hostileTargets) {
+          if (!existsSync(target)) continue;
+          const resDirect = await sendRawHttpRequest(
+            port,
+            `GET /try/${name} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`,
+          );
+          assert.ok(
+            resDirect.status === 403 || resDirect.status === 404,
+            `${label}: symlink /try/${name} -> ${target} MUST be blocked (got ${resDirect.status})`,
+          );
+
+          const builtPaths =
+            label === "startStaticExplorerServer"
+              ? [`/try/built-${name}`]
+              : [`/try/built/try/built-${name}`];
+          for (const bp of builtPaths) {
+            const resBuilt = await sendRawHttpRequest(
+              port,
+              `GET ${bp} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`,
+            );
+            assert.ok(
+              resBuilt.status === 403 || resBuilt.status === 404,
+              `${label}: built/try symlink ${bp} -> ${target} MUST be blocked (got ${resBuilt.status})`,
+            );
+          }
+        }
+
+        // 3. Direct requests to server/deploy/config files MUST return 403/404 (kills F4-B).
+        for (const blockedPath of [
+          "/try/wrangler.jsonc",
+          "/try/wrangler.launchpad.jsonc",
+          "/try/deploy.mjs",
+          "/try/Dockerfile",
+          "/try/package.json",
+          "/try/src/store.mjs",
+          "/try/super/world.mjs",
+          "/try/super//world.mjs",
+        ]) {
+          const res = await sendRawHttpRequest(
+            port,
+            `GET ${blockedPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`,
+          );
+          assert.ok(
+            res.status === 403 || res.status === 404,
+            `${label}: blocked file ${blockedPath} MUST return 403/404 (got ${res.status})`,
+          );
+        }
+
+        // 4. Literal backslash & malformed URI & encoded traversal MUST return 400 (kills F4-B & F4-C).
+        for (const badPath of [
+          "/try/store\\index.html",
+          "/try/%ZZ",
+          "/try/%2e%2e/package.json",
+          "/try/store/index.html%00.png",
+        ]) {
+          const res = await sendRawHttpRequest(
+            port,
+            `GET ${badPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`,
+          );
+          assert.equal(
+            res.status,
+            400,
+            `${label}: malformed/backslash URL ${badPath} MUST return 400 (got ${res.status})`,
+          );
+        }
+      }
+
+      // 5. /try/store/api/semantic enforces GET/HEAD (200) and rejects POST (405).
+      const semGet = await sendRawHttpRequest(
+        unifiedServer.port,
+        "GET /try/store/api/semantic?q=roc HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+      );
+      assert.equal(semGet.status, 200);
+      assert.ok(semGet.raw.includes('{"results":[]}'));
+
+      const semPost = await sendRawHttpRequest(
+        unifiedServer.port,
+        "POST /try/store/api/semantic HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      );
+      assert.equal(semPost.status, 405, "/try/store/api/semantic must reject POST with 405");
+
+      // 6. RFC 6455 Close frame teardown on /api/super/world cleans up openUpgradeSockets before server.close().
+      await new Promise((resolve, reject) => {
+        const sock = net.createConnection({ host: "127.0.0.1", port: unifiedServer.port });
+        let buf = Buffer.alloc(0);
+        let upgraded = false;
+        let sawCloseFrame = false;
+        const timer = setTimeout(() => {
+          sock.destroy();
+          reject(new Error("WS close frame probe timed out"));
+        }, 5000);
+
+        sock.on("connect", () => {
+          sock.write(
+            "GET /api/super/world HTTP/1.1\r\n" +
+              "Host: 127.0.0.1\r\n" +
+              "Upgrade: websocket\r\n" +
+              "Connection: Upgrade\r\n" +
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+              "Sec-WebSocket-Version: 13\r\n\r\n",
+          );
+        });
+        sock.on("data", (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          if (!upgraded) {
+            const sepIdx = buf.indexOf("\r\n\r\n");
+            if (sepIdx !== -1) {
+              const headerText = buf.subarray(0, sepIdx).toString("utf8");
+              assert.match(headerText, /^HTTP\/1\.1 101 Switching Protocols/);
+              upgraded = true;
+              buf = buf.subarray(sepIdx + 4);
+              assert.equal(unifiedServer.getOpenUpgradeSocketCount(), 1);
+              // Send RFC 6455 masked empty Close frame (FIN=1, opcode=0x8, MASK=1, len=0, 4-byte mask).
+              sock.write(Buffer.from([0x88, 0x80, 0x11, 0x22, 0x33, 0x44]));
+            }
+          }
+          if (upgraded && buf.length >= 2 && buf[0] === 0x88 && buf[1] === 0x00) {
+            sawCloseFrame = true;
+          }
+        });
+        sock.on("end", () => {
+          clearTimeout(timer);
+          try {
+            assert.equal(upgraded, true, "expected 101 WebSocket upgrade");
+            assert.equal(sawCloseFrame, true, "expected unmasked RFC 6455 Close frame reply [0x88, 0x00]");
+            sock.end();
+            resolve();
+          } catch (err) {
+            reject(err);
+          }
+        });
+        sock.on("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+
+      // Give close event a tick to settle and confirm zero lingering upgrade sockets BEFORE server.close().
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(
+        unifiedServer.getOpenUpgradeSocketCount(),
+        0,
+        "RFC 6455 Close frame must remove socket from openUpgradeSockets before server.close()",
+      );
+    } finally {
       ACTIVE_ASYNC_CLEANUPS.delete(cleanup);
       await cleanup();
     }

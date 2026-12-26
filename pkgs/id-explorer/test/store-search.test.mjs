@@ -938,3 +938,245 @@ test("oracle (UX-T3-1 / #32083): combobox dropdown renders resolvedCategory hone
   }
   combo.destroy();
 });
+
+test("oracle (F2-A/B/C / #32083): hostile primaryGenre inputs, fuse() function lookup & spoofing trust boundary, and symmetric plural dedup", () => {
+  const nullProto = Object.create(null);
+  const sym = Symbol("genre");
+  const listings = [
+    {
+      id: "h-nullproto",
+      title: "NullProto App",
+      description: "Null prototype genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: nullProto,
+      genres: [nullProto, "   ", "arcade"],
+    },
+    {
+      id: "h-symbol",
+      title: "Symbol App",
+      description: "Symbol genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: sym,
+      genres: [sym, "puzzle"],
+    },
+    {
+      id: "h-ws",
+      title: "Whitespace App",
+      description: "Whitespace primaryGenre falls back to genres.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "   ",
+      genres: ["  ", "racing"],
+    },
+    {
+      id: "h-obj",
+      title: "Object App",
+      description: "Object primaryGenre ignored.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: { bad: true },
+      genres: [{ nope: 1 }],
+    },
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+    },
+    {
+      id: "dedup-util",
+      title: "Util Dedup",
+      description: "Utilities plural dedup.",
+      kind: "app",
+      category: "Utilities",
+      primaryGenre: "utility",
+    },
+    {
+      id: "dedup-box",
+      title: "Box Dedup",
+      description: "Boxes es plural dedup.",
+      kind: "app",
+      category: "Boxes",
+      primaryGenre: "box",
+    },
+    {
+      id: "dedup-rev-plat",
+      title: "Rev Platform Dedup",
+      description: "Singular category with plural genre.",
+      kind: "app",
+      category: "Platform",
+      primaryGenre: "platforms",
+    },
+    {
+      id: "dedup-chess",
+      title: "Chess NoFalseDedup",
+      description: "Words ending in -ss must not falsely dedup.",
+      kind: "app",
+      category: "Chess",
+      primaryGenre: "ches",
+    },
+  ];
+
+  const resolveCategory = (x) => (x.kind === "cartridge-machine" ? "Cartridge machines" : x.category);
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // 1. fuse() supports function lookup, ignores whitespace shadowing, refuses semantic spoofing,
+  //    and ignores non-string byId resolvedCategory values.
+  const fnLookupHits = fuse(
+    [],
+    [{ id: "chip-8", score: 0.8 }],
+    60,
+    (id) => (id === "chip-8" ? { id: "chip-8", title: "CHIP-8", resolvedCategory: "Cartridge machines" } : null),
+  );
+  assert.equal(fnLookupHits[0]?.resolvedCategory, "Cartridge machines");
+
+  const wsLocalHits = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [],
+    60,
+    idx,
+  );
+  assert.equal(
+    wsLocalHits[0]?.resolvedCategory,
+    "Cartridge machines",
+    "whitespace-only local resolvedCategory must not shadow authoritative lookup",
+  );
+
+  const spoofedSemanticOnly = fuse(
+    [],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedSemanticOnly[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative lookup resolvedCategory",
+  );
+
+  const spoofedOverLocal = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedOverLocal[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative local/lookup entry",
+  );
+
+  const nonStringById = {
+    byId: new Map([["chip-8", { id: "chip-8", listing: listings[4], resolvedCategory: 12345 }]]),
+  };
+  const nonStrHits = fuse([], [{ id: "chip-8", score: 0.5 }], 60, nonStringById);
+  assert.equal(nonStrHits[0]?.resolvedCategory, undefined);
+
+  // 2. Combobox rendering handles hostile inputs without throwing and applies symmetric plural dedup.
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const cases = [
+    ["h-nullproto", "NullProto App", "Games · Arcade"],
+    ["h-symbol", "Symbol App", "Games · Puzzle"],
+    ["h-ws", "Whitespace App", "Games · Racing"],
+    ["h-obj", "Object App", "Games"],
+    ["dedup-util", "Util Dedup", "Utilities"],
+    ["dedup-box", "Box Dedup", "Boxes"],
+    ["dedup-rev-plat", "Rev Platform Dedup", "Platform"],
+    ["dedup-chess", "Chess NoFalseDedup", "Chess · Ches"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of cases) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
+});

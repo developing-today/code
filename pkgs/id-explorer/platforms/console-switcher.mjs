@@ -134,7 +134,16 @@ export function createConsoleSwitcher({
     if (!activeSystem.capabilities.save) {
       return { ok: true, envelope: null, skipped: true };
     }
-    const snap = activeAdapter.snapshot();
+    let snap;
+    try {
+      snap = activeAdapter.snapshot();
+    } catch (err) {
+      return {
+        ok: false,
+        code: "snapshot_failed",
+        reason: err instanceof Error ? err.message : "adapter threw during snapshot()",
+      };
+    }
     if (!snap || !snap.ok || !snap.envelope) {
       return {
         ok: false,
@@ -142,7 +151,16 @@ export function createConsoleSwitcher({
         reason: snap?.reason || "failed to snapshot active cartridge",
       };
     }
-    const putRes = saveStore.put(snap.envelope);
+    let putRes;
+    try {
+      putRes = saveStore.put(snap.envelope);
+    } catch (err) {
+      return {
+        ok: false,
+        code: "save_failed",
+        reason: err instanceof Error ? err.message : "saveStore.put() threw",
+      };
+    }
     if (!putRes || !putRes.ok) {
       return {
         ok: false,
@@ -217,7 +235,62 @@ export function createConsoleSwitcher({
           reason: "adapterFactory must return a distinct staging adapter instance for atomic switching",
         };
       }
-      assertAdapterContract(nextAdapter);
+      const contractDesc = assertAdapterContract(nextAdapter);
+
+      // Snapshot nextAdapter.describe() once PRE-COMMIT and verify strict save-key
+      // segment format + runtimeId/profileId/family binding to targetSys before
+      // validate(), load(), snapshot(), pause(), or eject().
+      let nextDesc;
+      try {
+        nextDesc = nextAdapter.describe();
+      } catch (err) {
+        return {
+          ok: false,
+          code: "adapter_describe_failed",
+          reason: err instanceof Error ? err.message : "adapter threw during describe()",
+        };
+      }
+      if (!nextDesc || typeof nextDesc !== "object") {
+        return {
+          ok: false,
+          code: "adapter_system_mismatch",
+          reason: "adapter.describe() must return a descriptor object",
+        };
+      }
+      const lookupSystemId = nextDesc.systemId;
+      const lookupProfileId = nextDesc.profileId;
+      const descRuntimeId = nextDesc.runtimeId;
+      if (
+        typeof lookupSystemId !== "string" ||
+        !KEBAB_RE.test(lookupSystemId) ||
+        typeof lookupProfileId !== "string" ||
+        !KEBAB_RE.test(lookupProfileId) ||
+        typeof descRuntimeId !== "string" ||
+        !KEBAB_RE.test(descRuntimeId)
+      ) {
+        return {
+          ok: false,
+          code: "adapter_system_mismatch",
+          reason: "adapter.describe() returned invalid save-key identity segments",
+        };
+      }
+      const sameFamily =
+        lookupSystemId === targetSys.systemId ||
+        registry.get(lookupSystemId)?.runtimeId === targetSys.runtimeId;
+      if (
+        descRuntimeId !== targetSys.runtimeId ||
+        lookupProfileId !== targetSys.profileId ||
+        !sameFamily ||
+        contractDesc.systemId !== lookupSystemId ||
+        contractDesc.profileId !== lookupProfileId ||
+        contractDesc.runtimeId !== descRuntimeId
+      ) {
+        return {
+          ok: false,
+          code: "adapter_system_mismatch",
+          reason: `adapter descriptor '${lookupSystemId}/${lookupProfileId}' (${descRuntimeId}) does not match target '${targetSys.systemId}/${targetSys.profileId}' (${targetSys.runtimeId})`,
+        };
+      }
 
       // Validate target ROM BEFORE touching or ejecting the active console.
       let validation;
@@ -293,31 +366,44 @@ export function createConsoleSwitcher({
       });
 
       // Automatically restore an existing matching save if one is present.
-      // Mirror system/system.mjs (resolveSaveLookupIdentity): shared-family
-      // adapters (e.g. CHIP-8/Super-CHIP/XO-CHIP) stamp a family systemId on
-      // their descriptor and save envelopes while isolating by profileId.
+      // Mirror system/system.mjs (resolveSaveLookupIdentity): reuse the pre-validated
+      // nextDesc snapshot (zero post-commit TOCTOU describe() call) so shared-family
+      // adapters (e.g. CHIP-8/Super-CHIP/XO-CHIP) resolve their family save key while
+      // strictly isolating by profileId and never throwing uncaught post-commit.
       let restored = false;
+      let restoreError = null;
       if (targetSys.capabilities.save && activeCart.sha256) {
-        const nextDesc =
-          typeof nextAdapter.describe === "function" ? nextAdapter.describe() || {} : {};
-        const lookupSystemId =
-          typeof nextDesc.systemId === "string" && nextDesc.systemId
-            ? nextDesc.systemId
-            : targetSys.systemId;
-        const lookupProfileId =
-          typeof nextDesc.profileId === "string" && nextDesc.profileId
-            ? nextDesc.profileId
-            : targetSys.profileId;
-        let existing = saveStore.get(lookupSystemId, lookupProfileId, activeCart.sha256);
-        if (
-          !existing &&
-          (lookupSystemId !== targetSys.systemId || lookupProfileId !== targetSys.profileId)
-        ) {
-          existing = saveStore.get(targetSys.systemId, targetSys.profileId, activeCart.sha256);
+        let existing = null;
+        if (KEBAB_RE.test(lookupSystemId) && KEBAB_RE.test(lookupProfileId)) {
+          try {
+            existing = saveStore.get(lookupSystemId, lookupProfileId, activeCart.sha256);
+            if (
+              !existing &&
+              (lookupSystemId !== targetSys.systemId || lookupProfileId !== targetSys.profileId) &&
+              KEBAB_RE.test(targetSys.systemId) &&
+              KEBAB_RE.test(targetSys.profileId)
+            ) {
+              existing = saveStore.get(targetSys.systemId, targetSys.profileId, activeCart.sha256);
+            }
+          } catch (err) {
+            restoreError = {
+              code: "save_lookup_failed",
+              reason: err instanceof Error ? err.message : "saveStore.get() threw during restore lookup",
+            };
+            existing = null;
+          }
         }
         if (existing) {
-          const restoreRes = nextAdapter.restore(existing);
-          restored = Boolean(restoreRes && restoreRes.ok);
+          try {
+            const restoreRes = nextAdapter.restore(existing);
+            restored = Boolean(restoreRes && restoreRes.ok);
+          } catch (err) {
+            restored = false;
+            restoreError = {
+              code: "restore_failed",
+              reason: err instanceof Error ? err.message : "adapter threw during restore()",
+            };
+          }
         }
       }
 
@@ -327,6 +413,7 @@ export function createConsoleSwitcher({
         cartridge: activeCart,
         restored,
         ...(saveRes.ok ? {} : { saveError: { code: saveRes.code, reason: saveRes.reason } }),
+        ...(restoreError ? { restoreError } : {}),
       };
     },
     saveActive: () => saveCurrentIfActive(),

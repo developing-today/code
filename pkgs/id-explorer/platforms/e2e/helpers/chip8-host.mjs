@@ -45,8 +45,11 @@ function trackTempDir(dir) {
 }
 
 function untrackAndRemoveTempDir(dir) {
-  activeTempDirs.delete(dir);
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } finally {
+    if (!existsSync(dir)) activeTempDirs.delete(dir);
+  }
 }
 
 /**

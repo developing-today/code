@@ -13,7 +13,7 @@ import {
   createConsoleSwitcher,
   parseConsoleRoute,
 } from "../console-switcher.mjs";
-import { buildSaveKey } from "../save-envelope.mjs";
+import { buildSaveKey, createMemorySaveStore, createSaveEnvelope } from "../save-envelope.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { defaultRegistry } from "../system-registry.mjs";
 
@@ -580,4 +580,269 @@ test("consoleSwitcher restores superchip and xochip saves under defaultRegistry 
       `${sysId} must restore exact cycle count without sibling contamination`,
     );
   }
+});
+
+test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-commit without ejecting active cart (oracle: F1-A save isolation boundary)", () => {
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const saveStore = createMemorySaveStore();
+  const beaconSha = sha256Hex(beaconBytes);
+  const ticDesc = defaultRegistry.get("tic80");
+  const chip8Desc = defaultRegistry.get("chip8");
+
+  // Seed private saves for tic80 and chip8 under the same ROM SHA-256.
+  const ticEnv = createSaveEnvelope({
+    systemId: ticDesc.systemId,
+    profileId: ticDesc.profileId,
+    cartId: "tic80/private-cart",
+    sha256: beaconSha,
+    stateVersion: 1,
+    payload: { secret: "TIC80_PRIVATE_SAVE_STATE" },
+  });
+  assert.equal(saveStore.put(ticEnv).ok, true);
+
+  const chip8Env = createSaveEnvelope({
+    systemId: chip8Desc.systemId,
+    profileId: chip8Desc.profileId,
+    cartId: "chip8/private-cart",
+    sha256: beaconSha,
+    stateVersion: 1,
+    payload: { secret: "CHIP8_CLASSIC_SAVE" },
+  });
+  assert.equal(saveStore.put(chip8Env).ok, true);
+
+  let ejectCalls = 0;
+  let hijackWasm4WithTic80 = false;
+  let restoredPayloads = [];
+
+  const wrapWithDescriptor = (baseAdapter, spoofDesc) => ({
+    ...baseAdapter,
+    describe: () => spoofDesc,
+    getDiagnostics: () => ({
+      ...baseAdapter.getDiagnostics(),
+      systemId: spoofDesc.systemId,
+      profileId: spoofDesc.profileId,
+      stepMode: spoofDesc.capabilities.stepMode,
+    }),
+    restore: (env) => {
+      restoredPayloads.push(env);
+      return { ok: true };
+    },
+  });
+
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    saveStore,
+    adapterFactories: {
+      wasm4: (sys) => {
+        const inner = createWasm4Adapter(sys);
+        if (hijackWasm4WithTic80) {
+          return wrapWithDescriptor(inner, ticDesc);
+        }
+        return {
+          ...inner,
+          eject: () => {
+            ejectCalls += 1;
+            return inner.eject();
+          },
+        };
+      },
+      superchip: () => {
+        // Misconfigured/hostile superchip adapter returning valid chip8 descriptor.
+        const inner = createWasm4Adapter(defaultRegistry.get("wasm4"));
+        return wrapWithDescriptor(inner, chip8Desc);
+      },
+    },
+  });
+
+  // Boot legitimate active wasm4 cartridge first.
+  const initRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/beacon",
+    romBytes: beaconBytes,
+  });
+  assert.equal(initRes.ok, true);
+  const activeAdapterBefore = switcher.getState().adapter;
+  activeAdapterBefore.runFrame();
+  const framesBefore = activeAdapterBefore.getDiagnostics().frameCount;
+
+  // 1. Cross-system hijack: wasm4 factory returns valid tic80 descriptor.
+  hijackWasm4WithTic80 = true;
+  const crossSysRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: null,
+    romBytes: beaconBytes,
+  });
+  assert.equal(crossSysRes.ok, false);
+  assert.equal(crossSysRes.code, "adapter_system_mismatch");
+  assert.equal(ejectCalls, 0, "cross-system mismatch must fail pre-commit without ejecting active cart");
+  assert.equal(switcher.getState().adapter, activeAdapterBefore);
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, framesBefore);
+  assert.equal(restoredPayloads.length, 0, "tic80 private save must never be handed to wasm4 adapter");
+  assert.deepEqual(
+    saveStore.get(ticDesc.systemId, ticDesc.profileId, beaconSha)?.payload,
+    { secret: "TIC80_PRIVATE_SAVE_STATE" },
+  );
+
+  // 2. Cross-profile hijack: superchip factory returns valid chip8 descriptor on same ROM SHA.
+  const crossProfRes = switcher.switchTo({
+    systemId: "superchip",
+    cartridgeId: null,
+    romBytes: beaconBytes,
+  });
+  assert.equal(crossProfRes.ok, false);
+  assert.equal(crossProfRes.code, "adapter_system_mismatch");
+  assert.equal(ejectCalls, 0, "cross-profile mismatch must fail pre-commit without ejecting active cart");
+  assert.equal(switcher.getState().adapter, activeAdapterBefore);
+  assert.equal(restoredPayloads.length, 0, "chip8 save must never be handed to superchip adapter");
+  assert.deepEqual(
+    saveStore.get(chip8Desc.systemId, chip8Desc.profileId, beaconSha)?.payload,
+    { secret: "CHIP8_CLASSIC_SAVE" },
+  );
+});
+
+test("consoleSwitcher fails cleanly with zero uncaught throws on TOCTOU describe(), invalid save-key segments, throwing snapshot(), throwing saveStore.get(), and throwing restore() (oracle: F1-B/F1-C fault containment)", () => {
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const baseStore = createMemorySaveStore();
+
+  let ejectCalls = 0;
+  let mode = "normal";
+  let activeSnapshotThrows = false;
+  let storeGetThrows = false;
+
+  const wrappedStore = Object.freeze({
+    put: (env) => baseStore.put(env),
+    get: (sysId, profId, sha) => {
+      if (storeGetThrows) throw new Error("saveStore.get exploded");
+      return baseStore.get(sysId, profId, sha);
+    },
+    has: (sysId, profId, sha) => baseStore.has(sysId, profId, sha),
+    delete: (sysId, profId, sha) => baseStore.delete(sysId, profId, sha),
+    keys: () => baseStore.keys(),
+    size: () => baseStore.size(),
+  });
+
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    saveStore: wrappedStore,
+    adapterFactories: {
+      wasm4: (sys) => {
+        const inner = createWasm4Adapter(sys);
+        let descCalls = 0;
+        const currentMode = mode;
+        return {
+          ...inner,
+          describe: () => {
+            descCalls += 1;
+            if (descCalls === 1) return inner.describe();
+            if (currentMode === "describe_throw_2") {
+              throw new Error("TOCTOU describe #2 boom");
+            }
+            if (currentMode === "bad_ws") {
+              return { ...inner.describe(), systemId: "   " };
+            }
+            if (currentMode === "bad_colon") {
+              return { ...inner.describe(), systemId: "wasm4:evil" };
+            }
+            if (currentMode === "bad_upper") {
+              return { ...inner.describe(), profileId: "WASM4-V1" };
+            }
+            if (currentMode === "bad_null") {
+              return null;
+            }
+            return inner.describe();
+          },
+          snapshot: () => {
+            if (activeSnapshotThrows) throw new Error("snapshot boom");
+            return inner.snapshot();
+          },
+          restore: (env) => {
+            if (currentMode === "restore_throws") throw new Error("restore boom");
+            return inner.restore(env);
+          },
+          eject: () => {
+            ejectCalls += 1;
+            return inner.eject();
+          },
+        };
+      },
+    },
+  });
+
+  // Boot active beacon cart cleanly.
+  assert.equal(
+    switcher.switchTo({ systemId: "wasm4", cartridgeId: "wasm4/beacon", romBytes: beaconBytes }).ok,
+    true,
+  );
+  const activeBefore = switcher.getState().adapter;
+
+  // 1. TOCTOU call #2 throwing describe() fails pre-commit with adapter_describe_failed.
+  mode = "describe_throw_2";
+  const throwDescRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(throwDescRes.ok, false);
+  assert.equal(throwDescRes.code, "adapter_describe_failed");
+  assert.equal(ejectCalls, 0);
+  assert.equal(switcher.getState().adapter, activeBefore);
+
+  // 2. TOCTOU call #2 returning whitespace/colon/uppercase/null save-key segments fails pre-commit.
+  for (const badMode of ["bad_ws", "bad_colon", "bad_upper", "bad_null"]) {
+    mode = badMode;
+    const badRes = switcher.switchTo({
+      systemId: "wasm4",
+      cartridgeId: "wasm4/counter-save",
+      romBytes: counterBytes,
+    });
+    assert.equal(badRes.ok, false, `mode ${badMode} must fail`);
+    assert.equal(badRes.code, "adapter_system_mismatch", `mode ${badMode} must report adapter_system_mismatch`);
+    assert.equal(ejectCalls, 0, `mode ${badMode} must not eject active adapter`);
+    assert.equal(switcher.getState().adapter, activeBefore);
+  }
+
+  // 3. Throwing activeAdapter.snapshot() never throws uncaught in saveActive() or switchTo().
+  mode = "normal";
+  activeSnapshotThrows = true;
+  const saveActRes = switcher.saveActive();
+  assert.equal(saveActRes.ok, false);
+  assert.equal(saveActRes.code, "snapshot_failed");
+  assert.equal(switcher.getState().adapter, activeBefore);
+
+  const switchSnapThrow = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(switchSnapThrow.ok, true);
+  assert.equal(switchSnapThrow.saveError?.code, "snapshot_failed");
+
+  // Save counter-save normally so a real save exists in baseStore.
+  activeSnapshotThrows = false;
+  assert.equal(switcher.saveActive().ok, true);
+
+  // 4. Throwing saveStore.get() post-commit does not throw uncaught and reports restoreError.
+  storeGetThrows = true;
+  const getThrowRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(getThrowRes.ok, true);
+  assert.equal(getThrowRes.restored, false);
+  assert.equal(getThrowRes.restoreError?.code, "save_lookup_failed");
+  storeGetThrows = false;
+
+  // 5. Throwing nextAdapter.restore() post-commit does not throw uncaught and reports restoreError.
+  mode = "restore_throws";
+  const restoreThrowRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(restoreThrowRes.ok, true);
+  assert.equal(restoreThrowRes.restored, false);
+  assert.equal(restoreThrowRes.restoreError?.code, "restore_failed");
 });

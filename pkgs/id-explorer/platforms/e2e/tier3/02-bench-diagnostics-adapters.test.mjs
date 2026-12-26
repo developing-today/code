@@ -306,9 +306,9 @@ test(
         "--adapter",
         repoPath(rel),
         "--frames",
-        "5",
+        "35",
         "--reps",
-        "1",
+        "2",
       ]);
       if (res.status !== 0) {
         failures.push(`${rel}: exit=${res.status} (${(res.stderr || res.stdout).trim()})`);

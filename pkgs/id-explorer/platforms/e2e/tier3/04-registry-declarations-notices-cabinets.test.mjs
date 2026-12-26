@@ -60,7 +60,7 @@ test(
 test(
   oracleName(
     "ORA-REG-CAPS",
-    "every capability in capabilities.required and capabilities.optional across all fantasy-console/*.toml exists in id-caps catalog.rs",
+    "every capability in capabilities.required and capabilities.optional across all fantasy-console/*.toml exists in id-caps catalog.rs and honors #32083 cartridge-machine classification",
   ),
   () => {
     const script = [
@@ -70,6 +70,7 @@ test(
       "registered = set(re.findall(r'\"([^\"]+)\"\\s*=>\\s*\\{', cat_text))",
       "toml_dir = root / 'pkgs/id/platforms/fantasy-console'",
       "missing = {}",
+      "classification_violations = {}",
       "total_tomls = 0",
       "for p in sorted(toml_dir.glob('*.toml')):",
       "    if p.name == 'minimal-profile.toml': continue",
@@ -79,7 +80,19 @@ test(
       "    declared = list(caps.get('required', [])) + list(caps.get('optional', []))",
       "    unreg = sorted(set(c for c in declared if c not in registered))",
       "    if unreg: missing[p.name] = unreg",
-      "print(json.dumps({'total_tomls': total_tomls, 'missing': missing}, sort_keys=True))",
+      "    violations = []",
+      "    if data.get('kind') != 'cartridge-machine':",
+      "        violations.append(f'kind={data.get(\"kind\")!r}')",
+      "    if data.get('roc_app_platform') is not False:",
+      "        violations.append(f'roc_app_platform={data.get(\"roc_app_platform\")!r}')",
+      "    if 'conformance' in data:",
+      "        violations.append('unexpected [conformance] table')",
+      "    compat = data.get('compatibility')",
+      "    tier = compat.get('tier') if isinstance(compat, dict) else None",
+      "    if not isinstance(tier, str) or not tier.strip() or tier == 'id-roc-catalog':",
+      "        violations.append(f'invalid compatibility.tier={tier!r}')",
+      "    if violations: classification_violations[p.name] = violations",
+      "print(json.dumps({'total_tomls': total_tomls, 'missing': missing, 'classification_violations': classification_violations}, sort_keys=True))",
     ].join("\n");
 
     const res = runPythonIsolated(["-c", script, getRepoRoot()]);
@@ -94,6 +107,11 @@ test(
       parsed.missing,
       {},
       `Capability drift detected between fantasy-console/*.toml and id-caps catalog.rs: ${JSON.stringify(parsed.missing)}`,
+    );
+    assert.deepEqual(
+      parsed.classification_violations,
+      {},
+      `#32083 classification violations in fantasy-console/*.toml: ${JSON.stringify(parsed.classification_violations)}`,
     );
   },
 );
