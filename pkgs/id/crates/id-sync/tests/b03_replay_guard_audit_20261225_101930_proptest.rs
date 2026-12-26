@@ -50,7 +50,7 @@ proptest! {
             issued_at,
         };
         let err = guard.admit(null_event, now).unwrap_err();
-        prop_assert_eq!(err, ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
+        prop_assert_eq!(err.clone(), ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
         prop_assert_eq!(err.as_str(), "malformed_envelope");
         prop_assert!(!err.is_capacity_or_clock_fault());
         prop_assert!(!err.to_string().is_empty());
@@ -96,7 +96,7 @@ proptest! {
             let mut g_exp = ReplayGuard::new(window, 4);
             let err = g_exp.admit(evt, expired_now).unwrap_err();
             prop_assert_eq!(
-                err,
+                err.clone(),
                 ReplayError::Expired {
                     issued_at,
                     now: expired_now,
@@ -116,7 +116,7 @@ proptest! {
                 let mut g_early = ReplayGuard::new(window, 4);
                 let err = g_early.admit(evt, too_early_now).unwrap_err();
                 prop_assert_eq!(
-                    err,
+                    err.clone(),
                     ReplayError::NotYetValid {
                         issued_at,
                         now: too_early_now,
@@ -160,7 +160,7 @@ proptest! {
         // Exact re-presentation yields Replay.
         let replay_err = guard.admit(evt_a, issued_at).unwrap_err();
         prop_assert_eq!(
-            replay_err,
+            replay_err.clone(),
             ReplayError::Replay {
                 event_id: id_a,
                 first_seen_at: issued_at,
@@ -177,7 +177,7 @@ proptest! {
         };
         let conflict_err = guard.admit(conflict_evt, issued_at).unwrap_err();
         prop_assert_eq!(
-            conflict_err,
+            conflict_err.clone(),
             ReplayError::BindingConflict {
                 event_id: id_a,
                 first_seen_at: issued_at,
@@ -222,7 +222,7 @@ proptest! {
         let before_len = guard.ledger_len();
         let err = guard.admit(first, low_now).unwrap_err();
         prop_assert_eq!(
-            err,
+            err.clone(),
             ReplayError::ClockRegressed {
                 highest_now: high_now,
                 now: low_now,
@@ -270,7 +270,7 @@ proptest! {
             issued_at: base_time,
         };
         let sat_err = guard.admit(overflow_evt, base_time).unwrap_err();
-        prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity });
+        prop_assert_eq!(sat_err.clone(), ReplayError::LedgerSaturated { capacity });
         prop_assert_eq!(sat_err.as_str(), "ledger_saturated");
         prop_assert!(sat_err.is_capacity_or_clock_fault());
 
