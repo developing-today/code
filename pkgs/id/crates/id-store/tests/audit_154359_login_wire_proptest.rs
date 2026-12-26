@@ -6,6 +6,7 @@
 //!
 //! Producer batch `154359` (Refs #5885, #13710, #4405, #20785).
 
+use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::login_binding::{AuthAccount, ChallengePurpose};
 use id_core::opaque_login::ClientUpload;
@@ -40,7 +41,17 @@ proptest! {
             LoginRequest::Read { account: account.clone() },
             LoginRequest::IssueChallenge {
                 account: account.clone(),
-                purpose: ChallengePurpose::DeviceEnrolment { device_key: [7u8; 32], scope: Vec::new() },
+                // `ChallengePurpose::check` (id-core login_binding.rs)
+                // requires a device_key that is a valid Ed25519
+                // verifying key — the raw bytes [7u8; 32] are not —
+                // and a non-empty scope. Production's own tests use a
+                // signing key's verifying key and a named scope.
+                purpose: ChallengePurpose::DeviceEnrolment {
+                    device_key: SigningKey::from_bytes(&[7u8; 32])
+                        .verifying_key()
+                        .to_bytes(),
+                    scope: vec!["world-a:read".to_owned()],
+                },
             },
             LoginRequest::OpaqueRegistrationStart {
                 account: account.clone(),
