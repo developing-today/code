@@ -351,7 +351,7 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     let extra_bytes = encode_canonical(&Value::Map(with_extra))
         .map_err(|err| format!("encode extra failed: {err}"))?;
     match QuotaCapToken::decode_canonical_cbor(&extra_bytes) {
-        Err(err @ QuotaCapError::UnknownField { ref field }) if field == "unexpected_field" => {
+        Err(ref err @ QuotaCapError::UnknownField { ref field }) if *field == "unexpected_field" => {
             assert_eq!(err.code(), "unknown_field");
         }
         other => return Err(format!("expected UnknownField(unexpected_field), got {other:?}")),
@@ -796,8 +796,9 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
     }
 
     // 6. Effective leaf deadline: anchor 1_000 + leaf ttl 5_000 = 6_000 (far before lease deadline 61_000).
+    let leaf_chain = [root.clone(), child.clone()];
     let leaf_ok = verify_chain(
-        &[root.clone(), child.clone()],
+        &leaf_chain,
         &root_issuer_pk,
         &lease_a,
         &grantor_pk,
