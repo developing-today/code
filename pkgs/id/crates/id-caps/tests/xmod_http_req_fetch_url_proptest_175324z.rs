@@ -161,7 +161,7 @@ proptest! {
     }
 
     /// `HttpMethod::parse` round-trips across case spellings and enforces that
-    /// non-body methods (`GET`, `DELETE`) refuse a non-empty request body.
+    /// the only non-body method (`GET`) refuses a non-empty request body.
     #[test]
     fn http_method_parse_and_body_policy(
         method in arb_method(),
@@ -174,10 +174,9 @@ proptest! {
             method.as_str().to_string()
         };
         prop_assert_eq!(HttpMethod::parse(&spelling).ok(), Some(method));
-        prop_assert_eq!(
-            method.allows_body(),
-            matches!(method, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch)
-        );
+        // Current contract (http_request.rs `allows_body`): every method
+        // except `GET` may carry a body — `DELETE` included.
+        prop_assert_eq!(method.allows_body(), !matches!(method, HttpMethod::Get));
         prop_assert_eq!(
             method.idempotent(),
             matches!(method, HttpMethod::Get | HttpMethod::Put | HttpMethod::Delete)
