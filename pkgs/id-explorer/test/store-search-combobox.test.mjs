@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { buildIndex, createSearchCombobox, isSafeResultUrl, suggest } from "../store/search.mjs";
+import { buildIndex, createSearchCombobox, fuse, isSafeResultUrl, search, suggest } from "../store/search.mjs";
 
 const PKG_DIR = resolve(import.meta.dirname, "..");
 const STORE_DIR = resolve(PKG_DIR, "store");
@@ -466,7 +466,7 @@ test("oracle: store/store.mjs onSelectApp resets incompatible activeGenre/active
   assert.ok(storeJs.includes("if (activeGenre && !matchesGenreFilter(item, activeGenre))"), "must clear incompatible activeGenre");
   assert.ok(storeJs.includes("if (activeMood && !matchesMood(item, activeMood))"), "must clear incompatible activeMood");
   const onSelectCount = (storeJs.match(/clearIncompatibleAppFilters\(item\);/g) || []).length;
-  assert.equal(onSelectCount, 2, "both headerCombobox and directoryCombobox onSelectApp must call clearIncompatibleAppFilters");
+  assert.equal(onSelectCount, 3, "headerCombobox, directoryCombobox, and installIDLinks.chooseListing must call clearIncompatibleAppFilters");
   assert.ok(storeJs.includes("cancelSemanticSearch("), "store.mjs must cancel pending semantic searches");
   assert.ok(
     storeJs.includes("if (state.controller !== controller || state.query !== normKey) return;"),
@@ -616,7 +616,7 @@ test("oracle: behavioral runtime check of Atlas fallback URL guard, in-flow clic
   const harness = new Function(
     "deps",
     `
-    let { activeGenre, activeMood } = deps;
+    let { activeGenre, activeMood, tab = "all", publisher = "" } = deps;
     const {
       $, document, location, window, matchesGenreFilter, matchesMood,
       syncGenreUrl, parseGenreParam, browse, renderDirectory, openDirectory,
@@ -927,7 +927,7 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   const harness = new Function(
     "deps",
     `
-    let { activeGenre, activeMood, activeTopic, activeTag, activeMechanic } = deps;
+    let { activeGenre, activeMood, activeTopic, activeTag, activeMechanic, tab = "saved", publisher = "alice" } = deps;
     const {
       $, document, location, window, matchesGenreFilter, matchesMood,
       matchesTopicFilter, matchesTagFilter, matchesMechanicFilter,
@@ -938,7 +938,7 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
     } = deps;
     ${helpersSrc}
     return {
-      getState: () => ({ activeGenre, activeMood, activeTopic, activeTag, activeMechanic }),
+      getState: () => ({ activeGenre, activeMood, activeTopic, activeTag, activeMechanic, tab, publisher }),
       clearIncompatibleAppFilters,
       applyComboboxFilter,
     };
@@ -998,6 +998,8 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
     activeTopic: "",
     activeTag: "",
     activeMechanic: "",
+    tab: "saved",
+    publisher: "alice",
   });
   assert.equal(mockDirTopic.value, "");
   assert.equal(mockListTopic.value, "");
@@ -1005,20 +1007,25 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   assert.equal(mockListTag.value, "");
   assert.equal(taxonomySyncs, 1);
 
-  // applyComboboxFilter activates M1 topic, tag, and mechanic filters directly
-  harness.applyComboboxFilter({ kind: "topic", value: "cooking" }, false);
-  assert.equal(harness.getState().activeTopic, "cooking");
-  assert.equal(mockDirTopic.value, "cooking");
-  assert.equal(mockListTopic.value, "cooking");
-  assert.equal(mockSearchInput.value, "");
-
+  // applyComboboxFilter in directory keeps main tab/publisher untouched, while header resets them to all/""
   harness.applyComboboxFilter({ kind: "tag", value: "coffee" }, true);
   assert.equal(harness.getState().activeTag, "coffee");
+  assert.equal(harness.getState().tab, "saved");
+  assert.equal(harness.getState().publisher, "alice");
   assert.equal(mockDirTag.value, "coffee");
   assert.equal(mockListTag.value, "coffee");
   assert.equal(mockDirSearchInput.value, "");
   assert.equal(renderDirCalls, 1);
   assert.equal(dirAddrCalls, 1);
+
+  // applyComboboxFilter in header activates M1 topic filter and resets tab/publisher to global scope
+  harness.applyComboboxFilter({ kind: "topic", value: "cooking" }, false);
+  assert.equal(harness.getState().activeTopic, "cooking");
+  assert.equal(harness.getState().tab, "all");
+  assert.equal(harness.getState().publisher, "");
+  assert.equal(mockDirTopic.value, "cooking");
+  assert.equal(mockListTopic.value, "cooking");
+  assert.equal(mockSearchInput.value, "");
 
   harness.applyComboboxFilter({ kind: "mechanic", value: "deckbuilder" }, true);
   assert.equal(harness.getState().activeMechanic, "deckbuilder");
@@ -1027,3 +1034,91 @@ test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyCombobo
   assert.ok(browseCalls >= 3);
   assert.ok(taxonomySyncs >= 4);
 });
+
+test("oracle: store.mjs search helpers keep public search/combobox isolated while allowing admin rankCatalogQuery to find hidden listings", () => {
+  const storeJs = readFileSync(resolve(STORE_DIR, "store.mjs"), "utf8");
+  const start = storeJs.indexOf("// BEGIN_SEARCH_HELPERS");
+  const end = storeJs.indexOf("// END_SEARCH_HELPERS", start);
+  assert.ok(start >= 0 && end > start);
+  const helpersSrc = storeJs.slice(start, end);
+
+  const publicApp = {
+    id: "quartz-public",
+    namespace: "u-pub",
+    name: "quartz-public",
+    title: "Quartz Public",
+    description: "Public quartz utility",
+    genres: ["utility"],
+    tags: ["quartz"],
+  };
+  const hiddenApp = {
+    id: "quartz-hidden",
+    namespace: "u-pub",
+    name: "quartz-hidden",
+    title: "Quartz Hidden",
+    description: "Admin-hidden quartz release awaiting restore",
+    genres: ["utility"],
+    tags: ["quartz"],
+    hidden: true,
+  };
+  const listings = [publicApp, hiddenApp];
+
+  const harness = new Function(
+    "deps",
+    `
+    const {
+      buildSearchIndex, runCatalogSearch, suggestCatalog, fuseSearchResults,
+      keywords, aliases, sessionRows, modeNames, category, offlineFile, touchGame, racing,
+      midway, classics, data,
+    } = deps;
+    ${helpersSrc}
+    return { getSearchIndex, rankCatalogQuery, getComboboxSuggestions };
+    `,
+  )({
+    buildSearchIndex: buildIndex,
+    runCatalogSearch: search,
+    suggestCatalog: suggest,
+    fuseSearchResults: fuse,
+    keywords: new Map(),
+    aliases: new Map(),
+    sessionRows: () => [],
+    modeNames: new Map(),
+    category: () => "Tools",
+    offlineFile: () => "",
+    touchGame: () => false,
+    racing: () => false,
+    midway: new Map(),
+    classics: new Map(),
+    data: { listings, actor: { id: "admin-1", guest: false, admin: true } },
+  });
+
+  // Public candidates (e.g., directory or non-admin browse) use public index and never surface hidden releases
+  const publicIdx = harness.getSearchIndex(false);
+  assert.equal(publicIdx.count, 1);
+  assert.deepEqual(
+    harness.rankCatalogQuery([publicApp], "quartz", "directory", () => 0).map((x) => x.id),
+    ["quartz-public"],
+  );
+  assert.deepEqual(
+    harness.getComboboxSuggestions("quartz", "header").apps.map((x) => x.id),
+    ["quartz-public"],
+  );
+
+  // Admin browse candidates include hidden releases and opt into cached admin index for search-to-restore
+  const adminHits = harness.rankCatalogQuery(listings, "quartz", "header", () => 0);
+  assert.deepEqual(new Set(adminHits.map((x) => x.id)), new Set(["quartz-public", "quartz-hidden"]));
+  assert.equal(
+    harness.rankCatalogQuery(listings, "quartz-hidden", "header", () => 0)[0]?.id,
+    "quartz-hidden",
+  );
+  assert.deepEqual(
+    harness.rankCatalogQuery(listings, "awaiting restore", "header", () => 0).map((x) => x.id),
+    ["quartz-hidden"],
+  );
+  // Public combobox remains unaffected after admin index is built
+  assert.deepEqual(
+    harness.getComboboxSuggestions("quartz", "header").apps.map((x) => x.id),
+    ["quartz-public"],
+  );
+});
+

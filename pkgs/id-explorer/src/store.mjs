@@ -95,12 +95,140 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
 ]);
 
+const DATA_GAME_CATEGORIES = new Set([
+  "game", "simulation",
+  "arcade-action", "puzzle-logic", "tabletop-cards", "simulations", "strategy-roguelikes",
+]);
+const DATA_TOOL_CATEGORIES = new Set([
+  "utility", "tool", "tools", "finance", "home-everyday",
+  "dev-electronics", "notes-productivity", "reference-tools", "viewers-media",
+]);
+const DATA_RACING_GAME_CATEGORIES = new Set([
+  "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
+]);
+const SEED_LEGACY_GAME_GENRES = new Set([
+  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
+  "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
+  "fighting", "idle", "incremental", "indie", "interactive-fiction",
+  "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
+  "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
+  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
+  "tower-defense", "trivia", "word",
+]);
+const SEED_FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
+const SEED_HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
+const SEED_RACE_TITLES = new Set([
+  "summit-circuit", "windward", "powder-gates", "skyline-roll", "driftline",
+  "comet-rally", "dockyard-dash", "lantern-karts", "slipstream-sleds",
+  "gravity-slalom", "aurora-reach", "river-crossing",
+]);
+const SEED_ARCADE_ACTION_GENRES = new Set([
+  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "casual", "fighting", "maze", "pinball", "platformer",
+  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "sports", "survivors-like",
+]);
+const SEED_PUZZLE_LOGIC_GENRES = new Set([
+  "deduction", "interactive-fiction", "language", "logic", "match-3",
+  "mystery", "puzzle", "stealth-puzzle", "trivia", "word",
+]);
+const SEED_TABLETOP_CARD_GENRES = new Set([
+  "board", "card", "casino", "dice", "party", "push-your-luck", "tabletop",
+]);
+const SEED_SIMULATION_GENRES = new Set([
+  "automation", "falling-sand", "sandbox", "simulation",
+]);
+const SEED_HOME_EVERYDAY_TOPICS = new Set(["home-diy", "cooking", "garden", "crafts", "health", "travel"]);
+const SEED_DEV_TECH_TOPICS = new Set(["dev", "electronics", "networking", "security", "science"]);
+const SEED_NOTES_WORK_TOPICS = new Set(["productivity", "time", "education", "text"]);
+const SEED_MEDIA_REF_TOPICS = new Set(["media", "reference"]);
+
+export function deriveDataDrivenCategory(x) {
+  if (!x || typeof x !== "object" || x.namespace !== "id") return "community";
+  if (x.kind === "platform") return "platforms";
+  if (x.kind === "cartridge-machine") return "cartridge-machines";
+  if (x.kind === "fixture-subset" || (typeof x.id === "string" && SEED_FIXTURE_APP_IDS.has(x.id))) {
+    return "examples-fixtures";
+  }
+
+  const topics = Array.isArray(x.topics) ? x.topics : [];
+  const primaryGenre = typeof x.primaryGenre === "string" && x.primaryGenre
+    ? x.primaryGenre
+    : (Array.isArray(x.genres) && typeof x.genres[0] === "string" ? x.genres[0] : "");
+  const recommendable = !x.hidden &&
+    x.playable !== false &&
+    x.degraded !== true &&
+    typeof x.launch === "string" &&
+    x.launch.startsWith("/try/") &&
+    !SEED_FIXTURE_APP_IDS.has(x.id);
+  const isRacing = recommendable && (
+    SEED_RACE_TITLES.has(x.id) ||
+    (DATA_RACING_GAME_CATEGORIES.has(x.category) &&
+      [
+        primaryGenre,
+        ...(Array.isArray(x.genres) ? x.genres : []),
+        ...(Array.isArray(x.tags) ? x.tags : []),
+      ].some(g => g === "racing" || g === "sailing"))
+  );
+  const isLegacyGameFallback =
+    x.category == null &&
+    x.qualityTier !== "utility" &&
+    x.playStyle !== "tool" &&
+    SEED_LEGACY_GAME_GENRES.has(primaryGenre);
+  const isRawGame =
+    isRacing ||
+    (typeof x.id === "string" && SEED_HOSTED_GAME_IDS.has(x.id)) ||
+    DATA_GAME_CATEGORIES.has(x.category) ||
+    isLegacyGameFallback;
+
+  if (isRawGame) {
+    if (isRacing || SEED_ARCADE_ACTION_GENRES.has(primaryGenre)) return "arcade-action";
+    if (SEED_PUZZLE_LOGIC_GENRES.has(primaryGenre)) return "puzzle-logic";
+    if (SEED_TABLETOP_CARD_GENRES.has(primaryGenre)) return "tabletop-cards";
+    if (
+      x.category === "simulation" ||
+      x.category === "simulations" ||
+      SEED_SIMULATION_GENRES.has(primaryGenre) ||
+      (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
+    ) {
+      return "simulations";
+    }
+    return "strategy-roguelikes";
+  }
+
+  if (x.category === "social" || (primaryGenre === "social" && !DATA_TOOL_CATEGORIES.has(x.category))) {
+    return "social";
+  }
+  if ((typeof x.id === "string" && x.id.endsWith("-viewer")) || topics[0] === "media") {
+    return "viewers-media";
+  }
+  if (topics[0] === "finance") return "finance";
+  if (SEED_HOME_EVERYDAY_TOPICS.has(topics[0])) return "home-everyday";
+  if (SEED_DEV_TECH_TOPICS.has(topics[0]) || primaryGenre === "dev-tool") return "dev-electronics";
+  if (SEED_NOTES_WORK_TOPICS.has(topics[0]) || primaryGenre === "productivity") return "notes-productivity";
+  if (
+    SEED_MEDIA_REF_TOPICS.has(topics[0]) ||
+    topics.some(t => SEED_HOME_EVERYDAY_TOPICS.has(t) || SEED_DEV_TECH_TOPICS.has(t) || SEED_NOTES_WORK_TOPICS.has(t))
+  ) {
+    return "reference-tools";
+  }
+  return "tools";
+}
+
 function categoryFallbackGenre(item) {
   if (item.kind === "platform") return "platform";
   if (item.kind === "cartridge-machine") return "programming";
   if (item.kind === "fixture-subset") return "simulation";
-  if (item.category === "game") return "arcade";
-  if (item.category === "simulation") return "simulation";
+  if (
+    item.category === "game" ||
+    item.category === "arcade-action" ||
+    item.category === "puzzle-logic" ||
+    item.category === "tabletop-cards" ||
+    item.category === "strategy-roguelikes"
+  ) return "arcade";
+  if (item.category === "simulation" || item.category === "simulations") return "simulation";
   if (item.category === "social") return "social";
   return "utility";
 }
@@ -133,13 +261,13 @@ const WEB_SEED_TAXONOMY = new Map([
 
 function ensureSeedGenres(item) {
   const seedTax = WEB_SEED_TAXONOMY.get(item.id);
-  const category = typeof item.category === "string" && item.category
+  const coarseCategory = typeof item.category === "string" && item.category
     ? item.category
     : (seedTax?.category || (["platform", "cartridge-machine", "fixture-subset"].includes(item.kind) ? "tool" : "utility"));
   const rawGenres = Array.isArray(item.genres) ? item.genres.filter(isValidGenreSlug) : [];
   const rawPrimary = isValidGenreSlug(item.primaryGenre) ? item.primaryGenre : "";
   const idFallback = FALLBACK_GENRES_BY_ID.get(item.id);
-  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category });
+  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category: coarseCategory });
   const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
   const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
   const rawTopics = Array.isArray(item.topics) && item.topics.length ? item.topics : (seedTax?.topics ?? []);
@@ -153,6 +281,9 @@ function ensureSeedGenres(item) {
     : genreFallbackIcon(primaryGenre);
   // The browser renderer may provide a touch board even for a text guest.
   const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  const category = deriveDataDrivenCategory({
+    ...item, category: coarseCategory, primaryGenre, genres, topics, hosts, tags,
+  });
   return { ...item, category, primaryGenre, genres, topics, hosts, tags, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
@@ -1317,23 +1448,33 @@ export function cosineSimilarity(a, b) {
 }
 
 function clampInt(raw, fallback, min, max) {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  if (typeof raw !== "number" && typeof raw !== "string") return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
 function filterPublicListings(items) {
-  return (Array.isArray(items) ? items : []).filter(
-    (item) =>
-      item &&
-      typeof item === "object" &&
-      typeof item.id === "string" &&
-      item.id.length > 0 &&
-      !item.hidden &&
-      !item.private &&
-      String(item.visibility ?? "").toLowerCase() !== "private",
-  );
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      item.id.length === 0 ||
+      seen.has(item.id) ||
+      item.hidden ||
+      item.private ||
+      (typeof item.visibility === "string" && item.visibility.trim().toLowerCase() === "private")
+    ) {
+      continue;
+    }
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
 
 function isValidHttpsDoorUrl(raw) {
@@ -1372,9 +1513,44 @@ function sanitizeAtlasUrl(raw) {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
+      return parsed.href;
+    }
   } catch {}
   return "";
+}
+
+const atlasUtf8Encoder = new TextEncoder();
+
+async function readUtf8Limited(source, maxBytes) {
+  const reader = source?.body?.getReader?.();
+  if (reader) {
+    let size = 0;
+    let text = "";
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        size += chunk.byteLength;
+        if (size > maxBytes) {
+          try { await reader.cancel(); } catch {}
+          return { tooLarge: true, text: "" };
+        }
+        text += decoder.decode(chunk, { stream: true });
+      }
+      text += decoder.decode();
+      return { tooLarge: false, text };
+    } finally {
+      try { reader.releaseLock?.(); } catch {}
+    }
+  }
+  const text = typeof source?.text === "function" ? await source.text() : "";
+  if (atlasUtf8Encoder.encode(text).byteLength > maxBytes) {
+    return { tooLarge: true, text: "" };
+  }
+  return { tooLarge: false, text };
 }
 
 /**
@@ -1414,15 +1590,15 @@ export async function semanticSearchResponse(request, env, options = {}) {
 
   const model = options.model || SEMANTIC_EMBED_MODEL;
   const cache = options.vectorCache instanceof Map ? options.vectorCache : semanticVectorCache;
-  const publicListings = filterPublicListings(options.listings ?? seeds);
-  if (publicListings.length === 0) {
-    if (request.method === "HEAD") {
-      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
-    }
-    return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
-  }
 
   try {
+    const publicListings = filterPublicListings(options.listings ?? seeds);
+    if (publicListings.length === 0) {
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+      }
+      return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
+    }
     const encoder = new TextEncoder();
     const docSpecs = await Promise.all(
       publicListings.map(async (listing) => {
@@ -1558,10 +1734,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     }
   }
 
-  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input.
+  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input or publisher API tokens.
   const launchpadUser =
     actor &&
     actor.guest !== true &&
+    actor.apiToken !== true &&
     typeof actor.id === "string" &&
     actor.id !== GUEST_ACTOR_ID &&
     ATLAS_USER_RE.test(actor.id)
@@ -1586,12 +1763,13 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   } else {
     let rawBody = "";
     try {
-      rawBody = await request.text();
+      const read = await readUtf8Limited(request, ATLAS_MAX_REQ_BYTES);
+      if (read.tooLarge) {
+        return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
+      }
+      rawBody = read.text;
     } catch {
       return Response.json({ results: [], error: "Invalid request body" }, { status: 400, headers: privateHeaders });
-    }
-    if (rawBody.length > ATLAS_MAX_REQ_BYTES) {
-      return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
     }
     let parsedBody;
     try {
@@ -1599,8 +1777,17 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     } catch {
       return Response.json({ results: [], error: "Invalid JSON" }, { status: 400, headers: privateHeaders });
     }
-    query = String(parsedBody?.q ?? parsedBody?.query ?? "").trim().slice(0, 256);
-    perSource = clampInt(parsedBody?.limit ?? parsedBody?.perSource, 5, 1, 10);
+    if (!isPlainObject(parsedBody)) {
+      return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
+    }
+    if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    if (parsedBody.query !== undefined && parsedBody.query !== null && typeof parsedBody.query !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    query = (parsedBody.q || parsedBody.query || "").trim().slice(0, 256);
+    perSource = clampInt(parsedBody.limit ?? parsedBody.perSource, 5, 1, 10);
   }
 
   if (!query) {
@@ -1633,10 +1820,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
     }
 
-    const rawText = await upstream.text();
-    if (!rawText || rawText.length > ATLAS_MAX_RESPONSE_BYTES) {
+    const upstreamRead = await readUtf8Limited(upstream, ATLAS_MAX_RESPONSE_BYTES);
+    if (upstreamRead.tooLarge || !upstreamRead.text) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
+    const rawText = upstreamRead.text;
 
     let body;
     try {
@@ -1657,13 +1845,32 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     }
 
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
-    const results = rawRows.slice(0, perSource).map((row) => ({
-      title: String(row?.title ?? "").trim().slice(0, 200),
-      snippet: String(row?.snippet ?? row?.text ?? "").trim().slice(0, 400),
-      url: sanitizeAtlasUrl(row?.url ?? row?.storeUrl ?? ""),
-      source: "atlas-live",
-      score: Number.isFinite(Number(row?.score)) ? Number(row.score) : 0,
-    }));
+    const results = [];
+    for (const row of rawRows) {
+      if (!isPlainObject(row)) continue;
+      const title = typeof row.title === "string" ? row.title.trim().slice(0, 200) : "";
+      const rawSnippet =
+        typeof row.snippet === "string" ? row.snippet : typeof row.text === "string" ? row.text : "";
+      const snippet = rawSnippet.trim().slice(0, 400);
+      const rawUrl =
+        typeof row.url === "string" ? row.url : typeof row.storeUrl === "string" ? row.storeUrl : "";
+      const url = sanitizeAtlasUrl(rawUrl);
+      if (!title && !snippet && !url) continue;
+      const rawScore =
+        typeof row.score === "number"
+          ? row.score
+          : typeof row.score === "string" && row.score.trim() !== ""
+            ? Number(row.score)
+            : 0;
+      results.push({
+        title,
+        snippet,
+        url,
+        source: "atlas-live",
+        score: Number.isFinite(rawScore) ? rawScore : 0,
+      });
+      if (results.length >= perSource) break;
+    }
 
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {

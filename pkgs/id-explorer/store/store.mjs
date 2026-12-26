@@ -33,6 +33,7 @@ import {
   createSearchCombobox,
   fuse as fuseSearchResults,
   isIdShortcut,
+  isSafeResultUrl,
   search as runCatalogSearch,
   suggest as suggestCatalog,
 } from "./search.mjs";
@@ -61,21 +62,50 @@ function button(label, action, id, cls) {
   };
   return b;
 }
+function safeHttpUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !isSafeResultUrl(trimmed) || trimmed.startsWith("/")) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+function safeLocalLaunch(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || !isSafeResultUrl(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed, location.href);
+    return parsed.origin === location.origin ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
 function link(label, url) {
   const a = el("a",label);
-  const resolved = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
-  a.href = resolved;
+  const raw = typeof url === "string" ? url : "";
+  const resolved = raw.startsWith("?") ? withTarget(community ? raw+"&community=1" : raw) : raw;
   if (resolved && !resolved.startsWith("#")) {
     try {
       const parsed = new URL(resolved, location.href);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+        return a;
+      }
+      a.href = resolved;
       if (parsed.origin !== location.origin) {
         a.target = "_blank";
         a.rel = "noopener noreferrer";
       }
     } catch {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      return a;
     }
+  } else if (resolved) {
+    a.href = resolved;
   }
   return a;
 }
@@ -303,23 +333,26 @@ function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
   if (item.namespace === "id" && item.id !== "flight") {
-    const tone = Array.from(item.id).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
+    const tone = Array.from(String(item.id ?? "")).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
     art.classList.add("tone"+tone);
   }
   art.setAttribute("aria-hidden","true");
   if (small && isGame(item)) art.dataset.preview = item.id;
-  if (item.image && !small && !item.hidden) {
+  const coverUrl = !small && !item.hidden
+    ? (safeHttpUrl(item.image)?.href || (isSafeTryIconUrl(item.image) ? item.image : ""))
+    : "";
+  if (coverUrl) {
     const image = el("img");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.loading = "lazy";
-    image.src = item.image;
+    image.src = coverUrl;
     image.onerror = () => image.remove();
     art.append(image);
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
-    const glyph = marks[item.id] || Array.from(item.title)[0]?.toUpperCase();
+    const glyph = marks[item.id] || Array.from(String(item.title ?? ""))[0]?.toUpperCase() || "?";
     return appendArtworkIconChain(art, item, glyph, el, STORE_GENRE_SET);
   }
   // A deterministic landscape with a curved flight path across the sun.
@@ -421,6 +454,14 @@ function isLegacyGameFallback(x) {
     LEGACY_GAME_GENRES.has(listingPrimaryGenre(x))
   );
 }
+const DATA_GAME_CATEGORIES = new Set([
+  "game", "simulation",
+  "arcade-action", "puzzle-logic", "tabletop-cards", "simulations", "strategy-roguelikes",
+]);
+const DATA_TOOL_CATEGORIES = new Set([
+  "utility", "tool", "tools", "finance", "home-everyday",
+  "dev-electronics", "notes-productivity", "reference-tools", "viewers-media",
+]);
 const normCategoryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
 const PLATFORM_LISTING_KINDS = new Set(["platform", "id-roc-platform", "roc-app-platform"]);
 const CARTRIDGE_MACHINE_LISTING_KINDS = new Set(["cartridge-machine"]);
@@ -490,7 +531,7 @@ function isRawGameListing(x, isRacing) {
   if (isNonAppListing(x) || isFixtureCategoryListing(x)) return false;
   if (isRacing) return true;
   if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id.trim().toLowerCase())) return true;
-  if (x.category === "game" || x.category === "simulation") return true;
+  if (DATA_GAME_CATEGORIES.has(x.category)) return true;
   return isLegacyGameFallback(x);
 }
 
@@ -551,6 +592,7 @@ const CATEGORY_TREE = Object.freeze([
     isGameGroup: true,
     match: (x, isRacing) => isRawGameListing(x, isRacing) && (
       x.category === "simulation" ||
+      x.category === "simulations" ||
       SIMULATION_GENRES.has(listingPrimaryGenre(x)) ||
       (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
     ),
@@ -567,7 +609,7 @@ const CATEGORY_TREE = Object.freeze([
     label: "Social",
     group: "Social",
     isGameGroup: false,
-    match: x => x.category === "social" || (listingPrimaryGenre(x) === "social" && x.category !== "utility" && x.category !== "tool"),
+    match: x => x.category === "social" || (listingPrimaryGenre(x) === "social" && !DATA_TOOL_CATEGORIES.has(x.category)),
   }),
   Object.freeze({
     id: "viewers-media",
@@ -637,6 +679,8 @@ function resolveDirectoryCategorySlug(rawSlug, availableOptions) {
   if (!slug || !Array.isArray(availableOptions)) return "";
   const direct = availableOptions.find(label => label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug);
   if (direct) return direct;
+  const byNodeId = CATEGORY_TREE.find(n => n.id === slug);
+  if (byNodeId && availableOptions.includes(byNodeId.label)) return byNodeId.label;
   if (Object.hasOwn(LEGACY_CATEGORY_SLUG_ALIASES, slug)) {
     const aliased = LEGACY_CATEGORY_SLUG_ALIASES[slug];
     if (availableOptions.includes(aliased)) return aliased;
@@ -782,7 +826,7 @@ function platformOptions() {
   for (const [label,value,matches] of availability) {
     if (data.listings.some(matches)) modes.append(new Option(label,value));
   }
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
+  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))].sort())
     platforms.append(new Option(host,"host:"+host));
   const reviews = el("optgroup");
   reviews.label = "Session and trust";
@@ -799,6 +843,7 @@ const ATLAS_DEBOUNCE_MS = 400;
 const ATLAS_TIMEOUT_MS = 12000;
 
 let cachedSearchIndex = null;
+let cachedAdminSearchIndex = null;
 let cachedSearchListings = null;
 let cachedSearchCount = -1;
 let openIdShortcut = null;
@@ -824,14 +869,23 @@ function searchContext() {
   };
 }
 
-function getSearchIndex() {
+function getSearchIndex(includeHidden = false) {
   const listings = Array.isArray(data?.listings) ? data.listings : [];
-  if (cachedSearchIndex && cachedSearchListings === listings && cachedSearchCount === listings.length) {
-    return cachedSearchIndex;
+  if (cachedSearchListings !== listings || cachedSearchCount !== listings.length) {
+    cachedSearchIndex = null;
+    cachedAdminSearchIndex = null;
+    cachedSearchListings = listings;
+    cachedSearchCount = listings.length;
   }
-  cachedSearchIndex = buildSearchIndex(listings, searchContext());
-  cachedSearchListings = listings;
-  cachedSearchCount = listings.length;
+  if (includeHidden) {
+    if (!cachedAdminSearchIndex) {
+      cachedAdminSearchIndex = buildSearchIndex(listings, { ...searchContext(), includeHidden: true });
+    }
+    return cachedAdminSearchIndex;
+  }
+  if (!cachedSearchIndex) {
+    cachedSearchIndex = buildSearchIndex(listings, searchContext());
+  }
   return cachedSearchIndex;
 }
 
@@ -843,17 +897,40 @@ function matches(x, query) {
   return trimmed.split(/\s+/).every(word => haystack.includes(word));
 }
 
+function sanitizeSemanticResults(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const score = Number(item.score);
+    if (!id || !Number.isFinite(score) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, score });
+  }
+  return out;
+}
+
 function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
   const trimmed = String(query ?? "").trim();
   if (!trimmed) return [...candidates].sort(emptyComparator);
   const normKey = trimmed.normalize("NFC").toLowerCase();
-  const index = getSearchIndex();
+  const includeHidden = candidates.some(
+    x => Boolean(x?.hidden || x?.private || (typeof x?.visibility === "string" && x.visibility.trim().toLowerCase() === "private")),
+  );
+  const index = getSearchIndex(includeHidden);
   const allowed = new Set(candidates.map(x => x.id));
-  const localHits = runCatalogSearch(index, trimmed, { filter: x => allowed.has(x.id) });
+  const candidateSet = new Set(candidates);
+  const localHits = runCatalogSearch(index, trimmed, {
+    filter: x => allowed.has(x.id),
+    includeHidden,
+  });
   const sem = semanticSurfaceState[surfaceKey];
   if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
-    const fused = fuseSearchResults(localHits, sem.results, 60, index);
-    return fused.filter(hit => hit.listing && allowed.has(hit.id)).map(hit => hit.listing);
+    const semClean = sanitizeSemanticResults(sem.results);
+    const fused = fuseSearchResults(localHits, semClean, 60, index);
+    return fused.filter(hit => hit.listing && candidateSet.has(hit.listing)).map(hit => hit.listing);
   }
   return localHits.map(hit => hit.listing).filter(Boolean);
 }
@@ -937,8 +1014,9 @@ function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
       if (!res.ok) return;
       const body = await res.json();
       if (state.controller !== controller || state.query !== normKey) return;
-      if (Array.isArray(body?.results) && body.results.length > 0) {
-        state.results = body.results;
+      const cleaned = sanitizeSemanticResults(body?.results);
+      if (cleaned.length > 0) {
+        state.results = cleaned;
         onReady?.();
       }
     } catch {
@@ -984,8 +1062,10 @@ function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
   const sem = semanticSurfaceState[surfaceKey];
   const normKey = String(query ?? "").trim().normalize("NFC").toLowerCase();
   if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
-    const fused = fuseSearchResults(base.apps, sem.results, 60, index)
-      .filter(hit => hit.listing && (!filterPredicate || filterPredicate(hit.listing)))
+    const catalogSet = new Set(entries());
+    const semClean = sanitizeSemanticResults(sem.results);
+    const fused = fuseSearchResults(base.apps, semClean, 60, index)
+      .filter(hit => hit.listing && catalogSet.has(hit.listing) && (!filterPredicate || filterPredicate(hit.listing)))
       .slice(0, 6);
     return { apps: fused, filters: base.filters };
   }
@@ -995,6 +1075,10 @@ function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
 function applyComboboxFilter(filter, inDirectory) {
   if (!filter?.kind || !filter?.value) return;
   cancelSemanticSearch(inDirectory ? "directory" : "header");
+  if (!inDirectory) {
+    tab = "all";
+    publisher = "";
+  }
   if (filter.kind === "genre") {
     activeGenre = parseGenreParam("?genre=" + encodeURIComponent(filter.value));
     if ($("#directory-genre")) $("#directory-genre").value = activeGenre;
@@ -1011,14 +1095,20 @@ function applyComboboxFilter(filter, inDirectory) {
   if (filter.kind === "category") {
     if (inDirectory) {
       const select = $("#directory-category");
+      const optionValues = [...select.options].map(o => o.value);
+      const resolved = resolveDirectoryCategorySlug(filter.value, optionValues);
       const match = [...select.options].find(
-        o => o.value.toLowerCase() === filter.value.toLowerCase() || categorySlug(o.value) === categorySlug(filter.value),
+        o =>
+          o.value.toLowerCase() === filter.value.toLowerCase() ||
+          categorySlug(o.value) === categorySlug(filter.value) ||
+          (resolved && o.value === resolved),
       );
       if (match) select.value = match.value;
       $("#directory-search").value = "";
       renderDirectory();
     } else {
       $("#search").value = "";
+      browse();
       openDirectory(categorySlug(filter.value));
     }
     return;
@@ -1135,7 +1225,7 @@ function openAtlasResult(item) {
   }
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
       window.open(parsed.href, "_blank", "noopener,noreferrer");
     }
   } catch {}
@@ -1274,7 +1364,14 @@ function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim() : "";
   if (!id || x.namespace !== "id" || isNonAppItem(x) || id.toLowerCase() === "super") return false;
-  if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
+  if (
+    [
+      "tool", "utility", "tools", "finance", "home-everyday",
+      "dev-electronics", "notes-productivity", "reference-tools",
+      "viewers-media", "platforms", "cartridge-machines", "examples-fixtures",
+    ].includes(x.category) ||
+    x.playStyle === "tool"
+  ) return false;
   if (id === "rally" || id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
 }
@@ -1324,7 +1421,12 @@ function dailyFeaturedChallenge(listings, utcDateStr) {
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
     x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super" &&
-    (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
+    (
+      isReplayCapable(x) ||
+      x.featured ||
+      ["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"].includes(x.category) ||
+      (Array.isArray(x.genres) && x.genres.length > 0)
+    )
   );
   const fallbackId = visibleItems.filter(x => x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
@@ -1462,7 +1564,8 @@ function racing(x) {
   const genres = Array.isArray(x.genres) ? x.genres : [];
   const tags = Array.isArray(x.tags) ? x.tags : [];
   return RACE_TITLES.includes(id) ||
-    (x.category === "game" && [x.primaryGenre, ...genres, ...tags].some(g => g === "racing" || g === "sailing"));
+    (["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"].includes(x.category) &&
+      [x.primaryGenre, ...genres, ...tags].some(g => g === "racing" || g === "sailing"));
 }
 function featuredListing(x) {
   if (!x || typeof x !== "object" || x.hidden || isNonAppItem(x)) return false;
@@ -1486,8 +1589,9 @@ function recommendations(listings, recentIds, limit=6) {
     for (const id of RACE_TITLES) add(available.find(x => x.id.trim() === id));
   }
   if (source) {
-    const similar = source.category === "game" || racing(source)
-      ? available.filter(x => x.category === "game" || racing(x)) : available;
+    const gameCats = ["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"];
+    const similar = gameCats.includes(source.category) || racing(source)
+      ? available.filter(x => gameCats.includes(x.category) || racing(x)) : available;
     for (const item of becauseYouPlayed(similar, cleanRecent, limit)) add(item);
   }
   for (const id of EDITOR_PICKS) add(available.find(x => x.id.trim() === id));
@@ -1499,7 +1603,7 @@ function listingOrder(mode, suggested=[]) {
   const rank = x=>x.namespace==="id" && order.has(x.id) ? order.get(x.id) : 100;
   const metric = ["active","users","downloads"].includes(mode) ? mode : "";
   return (a,b)=>{
-    const alpha = a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+    const alpha = String(a?.title ?? "").localeCompare(String(b?.title ?? "")) || String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
     if (mode==="title") return alpha;
     if (metric) return safeNum(b[metric])-safeNum(a[metric]) || alpha;
     return rank(a)-rank(b) || Number(featuredListing(b))-Number(featuredListing(a)) ||
@@ -1918,10 +2022,10 @@ function populateDirectoryTags(selectedTag = activeTag) {
 
 function filterByGenre(slug) {
   const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
-  activeGenre = clean;
-  syncGenreUrl(clean);
+  activeGenre = activeGenre === clean ? "" : clean;
+  syncGenreUrl(activeGenre);
   browse();
-  openDirectory("", "", undefined, "", clean);
+  if (activeGenre) openDirectory("", "", undefined, "", activeGenre);
 }
 
 function filterByTopic(slug) {
@@ -2051,7 +2155,7 @@ function renderDirectory() {
   list.replaceChildren(...rows.map(x=>{
     // Only bundled, single-shard releases can start directly. All others
     // retain the regular details, shard chooser and external-site warning.
-    const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
+    const direct = x.namespace === "id" && x.shards === 1 && !!safeLocalLaunch(x.launch);
     const item = el("li");
     const row = button("",async ()=>{
       if (direct) directoryState = {
@@ -2061,6 +2165,7 @@ function renderDirectory() {
       directory.close();
       publisher = "";
       tab = "all";
+      clearIncompatibleAppFilters(x);
       $("#search").value = $("#platform").value = "";
       browse(x.id);
       if (direct) await launch(x,1);
@@ -2068,29 +2173,35 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
+    const safeGenres = asArray(x.genres).filter(g => typeof g === "string" && g);
+    const genreList = safeGenres.length ? safeGenres : (typeof x.primaryGenre === "string" && x.primaryGenre ? [x.primaryGenre] : []);
     const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
     const info = el("small",category(x)+genreHint+" · ");
     info.append(hasCopy(x) ? "Saved here" : publisherName(x.namespace));
-    label.append(el("strong",x.title));
+    label.append(el("strong",String(x.title ?? "")));
     appendCardBadges(label, x);
     label.append(info);
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && isGamesGroup) || mode)) {
       const info = el("a","Preview","directory-preview");
-      info.setAttribute("aria-label","Preview "+x.title);
+      info.setAttribute("aria-label","Preview "+String(x.title ?? ""));
       info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
       info.onclick = event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         directory.close();
+        publisher = "";
         tab = "all";
+        clearIncompatibleAppFilters(x);
         $("#search").value = "";
         $("#platform").value = mode;
         browse(x.id);
-        $("#title").tabIndex = -1;
-        $("#title").focus({preventScroll:true});
+        const heading = $("#title");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({preventScroll:true});
+        }
         $("#detail").scrollIntoView({block:"start"});
       };
       item.classList.add("game-entry");
@@ -2173,6 +2284,7 @@ if ($("#directory-random")) {
     directory.close();
     publisher = "";
     tab = "all";
+    clearIncompatibleAppFilters(pick);
     $("#search").value = $("#platform").value = "";
     browse(pick.id);
     $("#detail").scrollIntoView({block:"start"});
@@ -2218,6 +2330,7 @@ directoryCombobox = createSearchCombobox({
     });
   },
   onSelectApp: (item) => {
+    if (!entries().includes(item)) return;
     cancelSemanticSearch("directory");
     cancelSemanticSearch("header");
     directory.close();
@@ -2270,6 +2383,7 @@ function filterPublisher(namespace) {
   activeTopic = "";
   activeTag = "";
   activeMechanic = "";
+  activeMood = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
   if ($("#directory-topic")) $("#directory-topic").value = "";
   if ($("#directory-tag")) $("#directory-tag").value = "";
@@ -2906,7 +3020,7 @@ function browse(prefer = app.snapshot()) {
   renderDiscoveryChrome(picks);
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
-    (x=>!scope || x.platforms.includes(scope.slice(5)));
+    (x=>!scope || asArray(x?.platforms).includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -2946,7 +3060,7 @@ function browse(prefer = app.snapshot()) {
   );
   visible = rankCatalogQuery(candidates, query, "header", listingOrder(sort, picks.items));
   send("clear");
-  for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
+  for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
   $("#all-apps").disabled = $("#games").disabled = false;
@@ -3123,13 +3237,14 @@ function launchGuide(x) {
   const presenter = isOfficialPlatformListing(x);
   const cartridgeMachine = isOfficialCartridgeMachineListing(x);
   const fixturePreview = isOfficialFixtureSubsetListing(x);
-  const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
+  const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
     fixturePreview ? "Fixture preview" : "Runs in this browser";
   panel.append(el("strong",edition,"edition"));
   if (!builtIn) {
-    panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
+    panel.append(el("p",launchUrl ? "Continue to "+launchUrl.host+" to run this release." :
       "Download and run the package on a compatible device. Checking in only records a session."));
     return panel;
   }
@@ -3237,7 +3352,7 @@ function show() {
   if (activeMechanic) url.searchParams.set("mechanic",activeMechanic);
   if (community) url.searchParams.set("community","1");
   if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
-  const title = el("h1",x.title);
+  const title = el("h1",String(x.title ?? ""));
   title.id = "title";
   const body = el("div",null,"body");
   const builtIn = x.namespace === "id";
@@ -3265,10 +3380,10 @@ function show() {
     body.append(path);
   }
   body.append(el("p",x.description,"desc"));
-  const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
-  const displayTopics = [...new Set((x.topics ?? []).filter(t => isValidTaxonomySlug(t)))];
-  const displayTags = [...new Set((x.tags ?? []).filter(t => isValidTaxonomySlug(t)))];
-  const displayMechanics = [...new Set((x.mechanics ?? []).filter(m => isValidTaxonomySlug(m)))];
+  const displayGenres = [...new Set([...(typeof x.primaryGenre === "string" && x.primaryGenre ? [x.primaryGenre] : []), ...asArray(x.genres)].filter(g => isValidGenreFilterSlug(g)))];
+  const displayTopics = [...new Set(asArray(x.topics).filter(t => isValidTaxonomySlug(t)))];
+  const displayTags = [...new Set(asArray(x.tags).filter(t => isValidTaxonomySlug(t)))];
+  const displayMechanics = [...new Set(asArray(x.mechanics).filter(m => isValidTaxonomySlug(m)))];
   if (displayGenres.length || displayTopics.length || displayTags.length || displayMechanics.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
     if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
@@ -3320,7 +3435,10 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden && !roomPicker) actions.append(button(
+  const validLaunch = builtIn
+    ? safeLocalLaunch(x.launch)
+    : (safeHttpUrl(x.launch)?.href || "");
+  if (validLaunch && !x.hidden && !roomPicker) actions.append(button(
     builtIn ? openLabel(x)+" "+x.title : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
   if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
     const collection = el("a","↓ Offline collection","game-download offline-file");
@@ -3338,10 +3456,10 @@ function show() {
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
-    const downloads = builtIn && x.launch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",x.launch ? "" : "primary"));
+    const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
   }
-  if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
@@ -3386,13 +3504,14 @@ function show() {
   }
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (data.actor.guest && !x.launch ? " Sign in to check in." : "")));
+      (data.actor.guest && !validLaunch ? " Sign in to check in." : "")));
   }
-  if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
+  const videoUrl = typeof x.video === "string" && isSafeResultUrl(x.video) ? x.video.trim() : "";
+  if (videoUrl && !x.hidden) body.append(link("Watch video ↗",videoUrl));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
-    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
+    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
     names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
@@ -3468,7 +3587,8 @@ function show() {
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
-  const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
+  const rawPlatforms = asArray(x.platforms).filter(name => typeof name === "string");
+  const declared = x.namespace==="id" ? rawPlatforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : rawPlatforms;
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
     for (const name of declared) {
@@ -3484,8 +3604,10 @@ function show() {
     const caption = isOfficialCartridgeMachineListing(x) ? "Cartridge machine target" : "Fixture preview target";
     info.append(el("p",caption),list);
   }
+  const reqList = asArray(x.required).filter(k => typeof k === "string");
+  const optList = asArray(x.optional).filter(k => typeof k === "string");
   const compatRows = [
-    ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
+    ["Required",reqList.join(", ") || "None listed"],["Optional",optList.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ];
   if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
@@ -3502,7 +3624,7 @@ function show() {
     ["audio",!!window.AudioContext],["webgl2",typeof WebGL2RenderingContext !== "undefined"],
     ["local storage",storageAvailable()],
   ]);
-  for (const [needs,reason] of [[x.required,"Missing requirement"],[x.optional,"Reduced functionality"]]) {
+  for (const [needs,reason] of [[reqList,"Missing requirement"],[optList,"Reduced functionality"]]) {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
@@ -3511,10 +3633,14 @@ function show() {
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
-  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
+  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard && typeof x.activeByShard === "object" ? x.activeByShard : {}).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
   if (x.sha256) info.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
   body.append(specs);
-  for (const page of x.pages) body.append(markdown(page));
+  for (const page of asArray(x.pages)) {
+    if (page && typeof page === "object" && typeof page.title === "string" && typeof page.markdown === "string") {
+      body.append(markdown(page));
+    }
+  }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
   if (compact) root.append(body);
@@ -3539,14 +3665,20 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  cancelSemanticSearch();
   libraryState();
   platformOptions();
   if (directory.open) {
     populateDirectoryGenres(activeGenre);
     populateDirectoryTopics(activeTopic);
     populateDirectoryTags(activeTag);
+    renderDirectory();
+    directoryCombobox?.refresh();
+  } else {
+    directoryCombobox?.refresh();
   }
   browse(id);
+  headerCombobox?.refresh();
 }
 async function curate(command) {
   await api(command);
@@ -3600,11 +3732,25 @@ function groups() {
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
     const {id} = await putRelease(command,api);
+    cancelSemanticSearch();
+    headerCombobox?.close();
+    directoryCombobox?.close();
     publisher = "";
     tab = "all";
+    activeMood = "";
+    activeGenre = "";
+    activeTopic = "";
+    activeTag = "";
+    activeMechanic = "";
+    if ($("#directory-genre")) $("#directory-genre").value = "";
+    if ($("#directory-topic")) $("#directory-topic").value = "";
+    if ($("#directory-tag")) $("#directory-tag").value = "";
+    if ($("#list-topic")) $("#list-topic").value = "";
+    if ($("#list-tag")) $("#list-tag").value = "";
     $("#search").value = $("#platform").value = "";
-    await refresh(id);
+    syncTaxonomyUrl();
     $("#modal").close();
+    await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);
@@ -3664,14 +3810,17 @@ async function launch(x,shard) {
   frame.hidden = !local;
   external.hidden = local;
   if (local) {
+    const localLaunch = safeLocalLaunch(x.launch);
+    if (!localLaunch) throw new Error("Invalid launch destination.");
     recordRecentPlay(x.id);
-    frame.src = roomLink(x.launch,x.id);
+    frame.src = roomLink(localLaunch,x.id);
   }
   else {
-    external.replaceChildren(x.launch ? "You are opening a publisher’s site. End this launcher session when you finish." :
+    const launchUrl = safeHttpUrl(x.launch);
+    external.replaceChildren(launchUrl ? "You are opening a publisher’s site. End this launcher session when you finish." :
       "Checked in. Run the downloaded app on your device, then end this session when you finish.");
-    if (x.launch) {
-      const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
+    if (launchUrl) {
+      const destination = link("Continue to "+launchUrl.host+" ↗",launchUrl.href);
       external.append(el("br"),destination);
     }
   }
@@ -3853,11 +4002,13 @@ async function start() {
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
     chooseListing(item) {
       if (!entries().includes(item)) return;
+      cancelSemanticSearch("header");
       tab = "all";
       publisher = "";
+      clearIncompatibleAppFilters(item);
       $("#search").value = $("#platform").value = "";
       browse(item.id);
-      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+      if (item.namespace === "id" && safeLocalLaunch(item.launch) && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
       else $("#detail").scrollIntoView({block:"start"});
     },
@@ -4025,10 +4176,13 @@ async function start() {
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();
         data = snapshot;
+        cancelSemanticSearch();
         libraryState();
         if (resume) platformOptions();
+        directoryCombobox?.refresh();
         resume = false;
         browse(id);
+        headerCombobox?.refresh();
         return;
       }
       if (!x) return;

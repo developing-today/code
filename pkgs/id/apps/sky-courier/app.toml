@@ -3,8 +3,8 @@ id = "sky-courier"
 name = "Sky Courier"
 version = "0.1.0"
 description = "Trade cargo across three spaceports, grow a companion and complete delivery routes in as few flights as possible."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "economy"
+genres = ["economy", "adventure"]
 
 [program]
 kind = "roc-world"

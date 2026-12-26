@@ -26,6 +26,22 @@ const CATEGORY_GENRE_MAP=Object.freeze({
   platform:'platform',
   'cartridge-machine':'programming',
   'fixture-subset':'simulation',
+  'arcade-action':'arcade',
+  'puzzle-logic':'puzzle',
+  'tabletop-cards':'tabletop',
+  simulations:'simulation',
+  'strategy-roguelikes':'strategy',
+  finance:'calculator',
+  'home-everyday':'everyday-tool',
+  'dev-electronics':'dev-tool',
+  'notes-productivity':'productivity',
+  'reference-tools':'utility',
+  'viewers-media':'utility',
+  platforms:'platform',
+  'cartridge-machines':'programming',
+  'examples-fixtures':'simulation',
+  tools:'productivity',
+  community:'social',
 })
 
 export const GENRE_SCREEN_MOTIFS=Object.freeze([

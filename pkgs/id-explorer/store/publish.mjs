@@ -38,7 +38,7 @@ export const GENRE_CATALOG = Object.freeze([
   "survivors-like", "tabletop", "tactics", "utility",
 ]);
 const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "tostring", "valueof", "hasownproperty"]);
 
 function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
@@ -337,7 +337,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
         if (listing[key]) {
           let parsed = null;
           try { parsed = new URL(listing[key]); } catch {}
-          if (!parsed || parsed.protocol !== "https:") {
+          if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
             invalid(field(key), "Use an HTTPS address for hosted apps and media.");
           }
         }

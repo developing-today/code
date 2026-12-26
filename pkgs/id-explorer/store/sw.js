@@ -70,7 +70,7 @@ const STATIC_ASSET_RE = /\.(?:mjs|js|css|wasm|json|svg|png|webmanifest)$/i;
 const MAX_PATH_DECODE_ROUNDS = 4;
 
 function isStaticAsset(pathname) {
-  return pathname !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
+  return pathname.toLowerCase() !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
 }
 
 function decodePathSafely(pathname) {
@@ -85,7 +85,10 @@ function decodePathSafely(pathname) {
     }
   }
   if (decoded.includes("%")) return null;
-  return decoded.replace(/\/+/g, "/");
+  if (decoded.includes("\\")) return null;
+  const normalized = decoded.replace(/\/+/g, "/");
+  if (normalized.split("/").some((seg) => seg === "." || seg === "..")) return null;
+  return normalized;
 }
 
 function isPrivateOrNoStore(response) {
@@ -146,11 +149,13 @@ function isBypassed(request, url, decodedPath) {
   if (request.method !== "GET") return true;
   if (url.origin !== self.location.origin) return true;
   if (decodedPath === null) return true;
-  if (url.pathname !== "/try" && !url.pathname.startsWith("/try/")) return true;
-  if (decodedPath !== "/try" && !decodedPath.startsWith("/try/")) return true;
-  if (url.pathname.endsWith(".download") || decodedPath.endsWith(".download")) return true;
+  const rawLower = url.pathname.toLowerCase();
+  const decodedLower = decodedPath.toLowerCase();
+  if (rawLower !== "/try" && !rawLower.startsWith("/try/")) return true;
+  if (decodedLower !== "/try" && !decodedLower.startsWith("/try/")) return true;
+  if (rawLower.endsWith(".download") || decodedLower.endsWith(".download")) return true;
   if (request.headers.get("upgrade")) return true;
-  if (DYNAMIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix) || decodedPath.startsWith(prefix))) return true;
+  if (DYNAMIC_PREFIXES.some((prefix) => rawLower.startsWith(prefix) || decodedLower.startsWith(prefix))) return true;
   if (OVERRIDE_KEYS.some((key) => url.searchParams.has(key))) return true;
   return false;
 }
@@ -213,11 +218,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const decodedPath = decodePathSafely(url.pathname);
   if (isBypassed(request, url, decodedPath)) return;
+  const decodedLower = decodedPath.toLowerCase();
   // The hosted player injects account-specific save namespaces. Never serve
   // an earlier ID's shell. Offline games have their own opt-in worker.
-  if (decodedPath === "/try/player" || decodedPath.startsWith("/try/player/")) return;
+  if (decodedLower === "/try/player" || decodedLower.startsWith("/try/player/")) return;
   // Super manages its own unpersonalized shell cache (id-super-shell-*).
-  if (decodedPath === "/try/super" || decodedPath.startsWith("/try/super/")) return;
+  if (decodedLower === "/try/super" || decodedLower.startsWith("/try/super/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(

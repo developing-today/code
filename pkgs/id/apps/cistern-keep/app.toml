@@ -3,8 +3,8 @@ id = "cistern-keep"
 name = "Cistern Keep"
 version = "0.1.0"
 description = "Supply four districts through a wet season and a drought. Balance the gates before nightfall."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "strategy"
+genres = ["strategy", "puzzle"]
 
 [program]
 kind = "roc-world"

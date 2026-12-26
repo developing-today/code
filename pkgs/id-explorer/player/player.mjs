@@ -2013,6 +2013,7 @@ function clearTimers() {
   deferredAlarms.clear();
 }
 function fail(error) {
+  playerPresence?.stop();
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
@@ -3291,6 +3292,7 @@ function lockSession() {
   table?.cancel();
   rhythmView?.dispose();
   progress?.lock();
+  playerPresence?.stop();
   // The public reader can still refresh and check its own viewer. Conceal
   // local work and prevent edits in this tab until a new owner is loaded.
   const area = $("local-workspace") || document.querySelector("main");
@@ -3652,7 +3654,6 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
-  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -4216,6 +4217,7 @@ async function start() {
       .catch(() => {});
   }
   document.body.dataset.state = "ready";
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
     void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The

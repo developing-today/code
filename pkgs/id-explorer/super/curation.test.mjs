@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {arcadeRefresh,lineupKey,recentGames,rotateArcade,selectGames} from './curation.mjs'
+import {arcadeRefresh,lineupKey,rankFrontArcade,recentGames,rotateArcade,selectGames} from './curation.mjs'
 import {catalog} from './play.mjs'
 import {SuperWorld} from './world.mjs'
 
@@ -285,4 +285,96 @@ test('Pass 6 M3 oracle • all packaged category=game titles pass hasArcadeContr
     }
   }
 })
+
+test('Data-driven category oracle • selectGames accepts data-driven game slugs and game-tagged simulations while excluding tools and non-game sims',()=>{
+  const pool=[
+    {...entry('arcade-hit'),category:'arcade-action'},
+    {...entry('puzzle-hit'),category:'puzzle-logic'},
+    {...entry('tabletop-hit'),category:'tabletop-cards'},
+    {...entry('strat-hit'),category:'strategy-roguelikes'},
+    {...entry('sand-factory'),category:'simulations',tags:['game','sandbox']},
+    {...entry('ant-colony-sim'),category:'simulations',tags:['simulation','science']},
+    {...entry('bill-split'),category:'finance',tags:['finance']},
+    {...entry('trip-cost'),category:'home-everyday',tags:['travel']},
+  ]
+  const chosen=selectGames(pool,pool.map(g=>g.id)).map(g=>g.id)
+  for(const id of ['arcade-hit','puzzle-hit','tabletop-hit','strat-hit','sand-factory']){
+    assert.ok(chosen.includes(id),`expected data-driven game ${id} to be accepted`)
+  }
+  for(const id of ['ant-colony-sim','bill-split','trip-cost']){
+    assert.ok(!chosen.includes(id),`expected non-game ${id} to be excluded`)
+  }
+})
+
+test('Production pipeline oracle • live /try/store/api -> super/play.mjs:catalog() preserves tags for game-tagged simulations and maps data-driven category fallbacks',async t=>{
+  const {storeResponse,storeActor}=await import('../src/store.mjs')
+  const {catalogDb}=await import('../test/catalog-db.mjs')
+  const {resolvePrimaryGenre}=await import('./cabinet.mjs')
+  const db=catalogDb()
+  t.after(db.close)
+  const actor=await storeActor('fixture','user@example.org','user@example.org')
+  const response=await storeResponse(new Request('https://id.test/try/store/api'),db,actor)
+  assert.equal(response.status,200)
+  const {listings}=await response.json()
+
+  // Pipe live data-driven API listings through the exact production catalog() normalization step.
+  const built=catalog(listings)
+  const byId=new Map(built.map(item=>[item.id,item]))
+
+  const gameSimIds=['sand-factory','boids-flock','wireworld-lab']
+  for(const id of gameSimIds){
+    const item=byId.get(id)
+    assert.ok(item,`expected ${id} in super catalog() output`)
+    assert.equal(item.category,'simulations',`expected live API category='simulations' for ${id}`)
+    assert.ok(Array.isArray(item.tags)&&item.tags.includes('game'),`expected catalog() to preserve tags including 'game' on ${id}`)
+  }
+
+  const rankedIds=new Set(rankFrontArcade(built,[],{limit:1000}).map(r=>r.id))
+  const promotedIds=new Set(selectGames(built,gameSimIds,gameSimIds).map(g=>g.id))
+  for(const id of gameSimIds){
+    assert.ok(rankedIds.has(id),`expected ${id} to survive catalog() -> rankFrontArcade()`)
+    assert.ok(promotedIds.has(id),`expected ${id} to survive catalog() -> selectGames()`)
+  }
+
+  const excludedIds=['ant-colony-sim','bill-split','trip-cost','awg-wire-drop']
+  const promotedExcluded=new Set(selectGames(built,excludedIds,excludedIds).map(g=>g.id))
+  for(const id of excludedIds){
+    assert.ok(!rankedIds.has(id),`expected non-game ${id} excluded from rankFrontArcade()`)
+    assert.ok(!promotedExcluded.has(id),`expected non-game ${id} excluded from selectGames()`)
+  }
+
+  // Verify data-driven category fallback genre derivation when primaryGenre/genres are omitted.
+  const fallbackCases=[
+    ['finance','calculator'],
+    ['home-everyday','everyday-tool'],
+    ['dev-electronics','dev-tool'],
+    ['notes-productivity','productivity'],
+    ['reference-tools','utility'],
+    ['viewers-media','utility'],
+    ['arcade-action','arcade'],
+    ['puzzle-logic','puzzle'],
+    ['tabletop-cards','tabletop'],
+    ['simulations','simulation'],
+    ['strategy-roguelikes','strategy'],
+    ['platforms','platform'],
+    ['cartridge-machines','programming'],
+    ['examples-fixtures','simulation'],
+    ['tools','productivity'],
+    ['community','social'],
+  ]
+  const fallbackBuilt=catalog(fallbackCases.map(([cat],i)=>({
+    namespace:'id',
+    id:`cat-fallback-${i}`,
+    title:`Fallback ${cat}`,
+    launch:`/try/player/?app=cat-fallback-${i}`,
+    category:cat,
+  })))
+  const fallbackById=new Map(fallbackBuilt.map(item=>[item.id,item]))
+  for(let i=0;i<fallbackCases.length;i++){
+    const [cat,expectedGenre]=fallbackCases[i]
+    assert.equal(fallbackById.get(`cat-fallback-${i}`).primaryGenre,expectedGenre,`play.mjs fallback primaryGenre for ${cat}`)
+    assert.equal(resolvePrimaryGenre({category:cat}),expectedGenre,`cabinet.mjs fallback primaryGenre for ${cat}`)
+  }
+})
+
 

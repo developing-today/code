@@ -65,9 +65,11 @@
     "compass-flip",
     "compound-growth",
     "connect-four",
+    "copper-current",
     "coral-casino",
     "core-arena",
     "core-graph",
+    "crank-castle",
     "craps",
     "crest-tricks",
     "cribbage",
@@ -106,6 +108,7 @@
     "faultline",
     "fence-post-calc",
     "fifteen-puzzle",
+    "file-drop-share",
     "fillomino",
     "fish-tank-sim",
     "fleet-five",
@@ -129,6 +132,7 @@
     "guildhall-frontier",
     "hanabi",
     "harbor-auction",
+    "hash-checksum",
     "hashi-bridges",
     "hearts",
     "heirloom-bazaar",
@@ -145,6 +149,7 @@
     "ice-crown",
     "image-viewer",
     "instagram",
+    "jira",
     "joust-flap",
     "jwt-inspect",
     "kakuro",
@@ -320,8 +325,13 @@
     "word-search",
     "yacht"
   ],
-  "hasSettings": ["pacifism"],
-  "hasPauseNextTick": ["asteroids", "defender-scroll"],
+  "hasSettings": [
+    "pacifism"
+  ],
+  "hasPauseNextTick": [
+    "asteroids",
+    "defender-scroll"
+  ],
   "impure": [
     "ant-colony-sim",
     "asteroids",
@@ -415,7 +425,10 @@
     "vector-tank",
     "volt-vault"
   ],
-  "unsetPurity": ["atlas-notes", "meeting-planner"],
+  "unsetPurity": [
+    "atlas-notes",
+    "meeting-planner"
+  ],
   "resultKind": {
     "completion": [
       "abyss-ledger",
@@ -610,7 +623,11 @@
       "skyscrapers-puzzle",
       "tangram"
     ],
-    "sandbox": ["boids-flock", "falling-sand-lab", "wireworld-lab"],
+    "sandbox": [
+      "boids-flock",
+      "falling-sand-lab",
+      "wireworld-lab"
+    ],
     "score": [
       "anagram-arena",
       "asteroids",
@@ -656,8 +673,12 @@
       "vector-tank",
       "yacht"
     ],
-    "solo": ["patience"],
-    "time_trial": ["stunt-bike-trials"]
+    "solo": [
+      "patience"
+    ],
+    "time_trial": [
+      "stunt-bike-trials"
+    ]
   },
   "lineModeOff": [
     "ant-colony-sim",
@@ -713,7 +734,22 @@
       "challenge-snapshot",
       "challenge-restore"
     ],
-    "codenames": ["as", "clue", "guess", "end", "reveal"],
-    "meeting-planner": ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]
+    "codenames": [
+      "as",
+      "clue",
+      "guess",
+      "end",
+      "reveal"
+    ],
+    "meeting-planner": [
+      "plan",
+      "calendar",
+      "draft",
+      "portable",
+      "review",
+      "prune-expired",
+      "serve",
+      "arcade"
+    ]
   }
 }
