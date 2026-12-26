@@ -77,7 +77,7 @@ proptest! {
 
         // Re-presenting on any ingress path fails closed with Replay.
         let err = gate.admit(path_b, &env, issued_at).unwrap_err();
-        prop_assert_eq!(err, RejectReason::Replay);
+        prop_assert_eq!(&err, &RejectReason::Replay);
         prop_assert!(err.is_replay());
         prop_assert!(!err.is_freshness_error());
         prop_assert_eq!(gate.admitted_count(), 1);
@@ -173,12 +173,12 @@ proptest! {
 
         if issued_at > now.saturating_add(max_future_skew) {
             let err = res.unwrap_err();
-            prop_assert_eq!(err, RejectReason::FutureSkew);
+            prop_assert_eq!(&err, &RejectReason::FutureSkew);
             prop_assert!(err.is_freshness_error());
             prop_assert!(!err.is_replay());
         } else if now > issued_at.saturating_add(max_age) {
             let err = res.unwrap_err();
-            prop_assert_eq!(err, RejectReason::Stale);
+            prop_assert_eq!(&err, &RejectReason::Stale);
             prop_assert!(err.is_freshness_error());
             prop_assert!(!err.is_replay());
         } else {
