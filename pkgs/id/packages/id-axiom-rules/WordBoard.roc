@@ -1,3 +1,7 @@
+# ABI.md drift audit (2026-12-26): pure Roc library module (`WordBoard`, importing
+# `WordRules`); declares no `platform` header, host FFI bindings, or `program`
+# record and does not drift from `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 import WordRules
 
 ## Edit one word tile and immediately derive the current positive rules.
