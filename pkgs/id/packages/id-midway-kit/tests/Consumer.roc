@@ -161,6 +161,34 @@ expect {
         and back == m and tampered.seed == 0 and idle.seed == 0 and v2.seed == 0
 }
 
+Noted : { seed : U64, history : List(Str), lit : U64, note : Str }
+
+noted_start : U64 -> Noted
+noted_start = |seed| { seed, history: [], lit: 0, note: "" }
+
+noted_step : Noted, Str -> Noted
+noted_step = |m, cmd| if cmd == "noop" { { ..m, note: "Nothing happened." } } else { { ..m, history: List.append(m.history, cmd), lit: m.lit + 1, note: "" } }
+
+noted_hash : Noted -> U64
+noted_hash = |m| m.seed * 31 + m.lit
+
+noted_save : Noted -> Str
+noted_save = |m| HistorySave.with_note(HistorySave.write(m.seed, m.history, noted_hash(m)), "notice", m.note)
+
+noted_restore : Str -> Noted
+noted_restore = |text| HistorySave.keep_note(text, "notice", HistorySave.restore(text, noted_start, noted_step, |p| p.history, noted_hash), |p| p.note, |p, note| { ..p, note }, noted_save)
+
+## A note rides beside the save and comes back with it; a save from before
+## notes keeps the replayed note, and a refused save keeps the fresh game.
+expect {
+    m = List.fold(["bulb A2", "noop"], noted_start(7), noted_step)
+    text = noted_save(m)
+    older = noted_restore(HistorySave.write(7, ["bulb A2"], 218))
+    forged = noted_restore(HistorySave.with_note(HistorySave.write(7, ["bulb A2"], 999), "notice", "Nothing happened."))
+    text == "{\"version\":1,\"seed\":7,\"history\":[\"bulb A2\"],\"hash\":\"218\",\"notice\":\"Nothing happened.\"}"
+        and noted_restore(text) == m and older.lit == 1 and older.note == "" and forged == noted_start(0)
+}
+
 toy_snapshot : Toy -> Str
 toy_snapshot = |st| "save ${st.seed.to_str()} ${st.keys}"
 
