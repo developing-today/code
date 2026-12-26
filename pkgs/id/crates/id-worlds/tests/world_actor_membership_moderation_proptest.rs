@@ -36,7 +36,7 @@ proptest! {
             let handle = WorldHandle::spawn(core);
 
             let (parent, parent_cap) = handle
-                .issue(parent_name, WorldScopes::JOIN | WorldScopes::CHAT)
+                .issue(parent_name, WorldScopes::JOIN.union(WorldScopes::CHAT))
                 .await
                 .map_err(|err| TestCaseError::fail(format!("issue failed: {err}")))?;
             let resolved_parent = handle
