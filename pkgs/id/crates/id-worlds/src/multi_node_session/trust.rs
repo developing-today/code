@@ -1,4 +1,10 @@
 //! Cross-host world-admission trust and signed attestation contract (`#20629`).
+//!
+//! ABI scope: host-side native Rust module implementing cross-host
+//! world-admission trust and Ed25519 attestation verification in-process.
+//! Does not export or invoke Wasm32 guest `plaza_*` (`../../../../examples/roc-world/ABI.md`),
+//! browser Wasm32 `web_*` (`../../../../examples/roc-web-wasm/ABI.md`), or native
+//! `x64musl` stdio (`../../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

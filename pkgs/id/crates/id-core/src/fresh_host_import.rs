@@ -30,6 +30,7 @@ pub fn chain_entry_name(seq: u64) -> String {
 
 /// One link of the portable state's hash chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChainLink {
     /// Position in the chain, starting at 0.
     pub seq: u64,
@@ -41,6 +42,7 @@ pub struct ChainLink {
 
 /// What the portable state needs from a host that serves it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PortableManifest {
     /// The chain links, oldest first.
     pub chain: Vec<ChainLink>,
@@ -483,5 +485,28 @@ mod tests {
             .expect("round trip");
         let second = plan_fresh_host_import(&reread, &host()).expect("plan");
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn fresh_host_import_types_reject_unknown_fields() {
+        let link = ChainLink {
+            seq: 0,
+            prev: None,
+            digest: digest(b"seed"),
+        };
+        let mut link_val = serde_json::to_value(&link).expect("serialize link");
+        link_val
+            .as_object_mut()
+            .expect("link object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ChainLink>(link_val).is_err());
+
+        let mut manifest_val =
+            serde_json::to_value(manifest()).expect("serialize manifest");
+        manifest_val
+            .as_object_mut()
+            .expect("manifest object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PortableManifest>(manifest_val).is_err());
     }
 }

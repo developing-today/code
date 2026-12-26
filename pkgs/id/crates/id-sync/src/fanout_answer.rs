@@ -96,6 +96,7 @@ pub enum Completeness {
 
 /// One hop that was asked, or the local store at hop 0 (§6.3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceEntry {
     /// 0 for the local store, then one per remote in the order they were
     /// planned.
@@ -119,6 +120,7 @@ pub struct ProvenanceEntry {
 /// A query answer. With no remotes it is the v1 local answer: only `results`
 /// is set, and the other fields are left out of its serialized form.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FanoutAnswer<R> {
     /// The local results, then each answering remote's results in hop order.
     pub results: Vec<R>,
@@ -688,5 +690,67 @@ mod tests {
             assert_eq!(answer.provenance[idx + 1].peer_id, *peer);
             assert_eq!(answer.results[idx + 1], format!("r-{idx:02}"));
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::{Completeness, FanoutAnswer, HopStatus, ProvenanceEntry};
+
+    fn sample_entry() -> ProvenanceEntry {
+        ProvenanceEntry {
+            hop_index: 1,
+            peer_id: "peer-a".to_owned(),
+            path: vec!["origin".to_owned(), "peer-a".to_owned()],
+            status: HopStatus::Answered,
+            responder_signature: Some("sig-a".to_owned()),
+            receipt_digest: Some("rcpt-a".to_owned()),
+            generated_at: 1_700_000_000_000,
+        }
+    }
+
+    #[test]
+    fn provenance_entry_round_trips_and_rejects_unknown_fields() {
+        let entry = sample_entry();
+        let mut val = serde_json::to_value(&entry).unwrap();
+        let round_tripped: ProvenanceEntry = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, entry);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("injected_grant_override".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ProvenanceEntry>(val).is_err());
+    }
+
+    #[test]
+    fn fanout_answer_round_trips_and_rejects_outer_and_nested_unknown_fields() {
+        let answer = FanoutAnswer {
+            results: vec!["doc-1".to_owned()],
+            completeness: Some(Completeness::Complete),
+            provenance: vec![sample_entry()],
+            unanswered_peers: Vec::new(),
+        };
+        let mut val = serde_json::to_value(&answer).unwrap();
+        let round_tripped: FanoutAnswer<String> = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, answer);
+
+        let mut outer = val.clone();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("forged_completeness_override".to_owned(), serde_json::json!("complete"));
+        assert!(serde_json::from_value::<FanoutAnswer<String>>(outer).is_err());
+
+        val["provenance"][0]
+            .as_object_mut()
+            .unwrap()
+            .insert("spoofed_relay_scope".to_owned(), serde_json::json!("*"));
+        assert!(serde_json::from_value::<FanoutAnswer<String>>(val).is_err());
+    }
+
+    #[test]
+    fn hop_status_and_completeness_reject_unknown_variants() {
+        assert!(serde_json::from_str::<HopStatus>(""delegated_bypass"").is_err());
+        assert!(serde_json::from_str::<Completeness>(""verified_by_relay"").is_err());
     }
 }

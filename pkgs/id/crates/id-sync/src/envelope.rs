@@ -36,6 +36,7 @@ pub enum EnvelopeKind {
 /// A friend request or acceptance, signed by its sender's account key. Anyone
 /// holding it can check the signature without asking the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Envelope {
     /// What the envelope says.
     pub kind: EnvelopeKind,
@@ -359,5 +360,45 @@ mod tests {
                 "{err}"
             );
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn envelope_rejects_unknown_fields() {
+        let env = Envelope {
+            kind: EnvelopeKind::FriendRequest,
+            from: "aa".repeat(32),
+            to: "bb".repeat(32),
+            audience: "world-1".to_owned(),
+            id: "cc".repeat(16),
+            request: None,
+            at: 1_700_000_000_000,
+            signature: "dd".repeat(64),
+        };
+        let mut value = serde_json::to_value(&env).unwrap();
+        let round_tripped: Envelope = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, env);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unsigned_scope".to_owned(), serde_json::json!("admin"));
+        let err = serde_json::from_value::<Envelope>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn envelope_kind_rejects_unknown_variant() {
+        let encoded = serde_json::to_string(&EnvelopeKind::FriendAccept).unwrap();
+        assert_eq!(encoded, ""friend_accept"");
+        let decoded: EnvelopeKind = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, EnvelopeKind::FriendAccept);
+
+        let err = serde_json::from_str::<EnvelopeKind>(""friend_escalate"").unwrap_err();
+        assert!(err.to_string().contains("unknown variant"));
     }
 }

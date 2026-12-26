@@ -160,3 +160,16 @@ an emulator, installs the built APK, and drives it against the demo
 edge — open, aeroplane mode, open again from the icon, answer a
 question, swipe the app away, network back — and checks the demo edge
 saw that answer exactly once. See `offline-check.sh` for the steps.
+
+## Scheduled CI and registry
+
+- `.github/workflows/pm-console-android-offline.yml` (`pm-console-android offline`)
+  runs the emulator offline check (`offline-check.sh`) daily at `07:17 UTC`
+  (`cron: "17 7 * * *"`) and via `workflow_dispatch` (`timeout-minutes: 45`).
+- `.github/workflows/pm-stack-tests.yml` (`pm-stack tests`) runs
+  `bash pm-stack/console/android/release.test.sh` and
+  `bash pm-stack/console/android/release-built.test.sh` daily at `07:17 UTC`
+  (`cron: "17 7 * * *"`) and via `workflow_dispatch`.
+- Both workflows and the fallback host timer `pm-console-android-release.timer`
+  (`pm-stack/systemd/pm-console-android-release.timer`, Surface 2b) are tracked
+  in `doc/fleet-schedule-registry.md` (Surface 2b and Surface 4).

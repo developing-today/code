@@ -31,7 +31,13 @@ fn encode_req(request: RequestV1) -> Result<Vec<u8>> {
 }
 
 fn valid_v4_addr_strategy() -> impl Strategy<Value = SocketAddrV4> {
-    (1u8..=254u8, any::<u8>(), any::<u8>(), 1u8..=254u8, 1u16..=65535u16)
+    (
+        1u8..=254u8,
+        any::<u8>(),
+        any::<u8>(),
+        1u8..=254u8,
+        1u16..=65535u16,
+    )
         .prop_map(|(a, b, c, d, port)| SocketAddrV4::new(Ipv4Addr::new(a, b, c, d), port))
 }
 
