@@ -110,8 +110,8 @@ fn audited_source_deduplicates_lookups_and_records_journal_seq() {
 
     {
         let audited = AuditedSource::new(&store, GRANT_A, HOLDER_A, "host-1", &mut audit);
-        let resp = resolve(&audited, &req);
-        assert_eq!(resp.journal_seq, 42);
+        let resp = resolve(&req, &audited);
+        assert_eq!(resp.as_of_seq, 42);
         // Distinct pairs: (alice, follows), (bob, name), (carol, name).
         assert_eq!(resp.lookups, 3);
     }
@@ -135,7 +135,7 @@ fn failed_lookup_is_audited_and_counted_in_exercised() {
 
     {
         let audited = AuditedSource::new(&store, GRANT_A, HOLDER_A, "host-fail", &mut audit);
-        let _resp = resolve(&audited, &req);
+        let _resp = resolve(&req, &audited);
     }
 
     let exercised = audit.exercised(&GRANT_A);
