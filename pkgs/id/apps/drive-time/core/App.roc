@@ -51,7 +51,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, full_help, { reset: init, example, apply: run_words })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, full_help, { reset: |_seed| reset_model(model), example, apply: run_words })
 
 ## Challenge commands are matched case-insensitively before the workspace
 ## and calculator, so arcade play never disturbs a saved calculation.
@@ -713,6 +713,16 @@ snapshot_field = |words, idx| {
     if is_number(word) { Portions.amount(word, 0) } else { Portions.invalid }
 }
 
+snapshot_count : List(Str), U64 -> U64
+snapshot_count = |words, idx| {
+    word = Commands.arg(words, idx)
+    if is_number(word) {
+        List.fold(Str.to_utf8(word), 0, |acc, b| if acc >= 1000000 { acc } else { acc * 10 + (b - 48).to_u64() })
+    } else {
+        Portions.invalid
+    }
+}
+
 snapshot_score : Str -> I64
 snapshot_score = |word|
     if Str.starts_with(word, "m") {
@@ -759,8 +769,8 @@ clamp_u64 = |n, cap| if n > cap { cap } else { n }
 restore_session : List(Str), U64 -> Model
 restore_session = |words, offset| {
     seed = snapshot_field(words, offset + 1)
-    runs = snapshot_field(words, offset + 2)
-    debt = snapshot_field(words, offset + 3)
+    runs = snapshot_count(words, offset + 2)
+    debt = snapshot_count(words, offset + 3)
     valid =
         seed != Portions.invalid and seed < 97
         and runs != Portions.invalid
@@ -795,8 +805,8 @@ restore_challenge = |words, offset| {
     grade_word = Commands.arg(words, offset + 9)
     phase = if phase_in == "won" { Won } else if phase_in == "lost" { Lost } else { Playing }
     has_session = List.len(words) == offset + 12
-    runs_in = if has_session { snapshot_field(words, offset + 10) } else if variant == Portions.invalid { 0 } else { variant + 1 }
-    debt_in = if has_session { snapshot_field(words, offset + 11) } else { 0 }
+    runs_in = if has_session { snapshot_count(words, offset + 10) } else if variant == Portions.invalid { 0 } else { variant + 1 }
+    debt_in = if has_session { snapshot_count(words, offset + 11) } else { 0 }
     valid =
         seed != Portions.invalid and seed < 97
         and round != Portions.invalid and round >= 1 and round <= 9999
