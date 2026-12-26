@@ -23,3 +23,12 @@ plan is as follows
 - after you can connect to any which database and query multiple databases with cypher and stuff
 - come back and input real auth
 - oh god nix buck deploying with nixos i might die
+
+## Scheduled CI coverage
+
+Two scheduled GitHub Actions workflows cover `pkgs/graph` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/go-modules-build.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch`. It compiles, vets, and verifies module tidiness across the `pkgs/{chat,database,graph,import,launcher,tea}` Go modules.
+- `.github/workflows/mod-tidy.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, `permissions: contents: write`). It runs `go mod tidy -compat=1.17` in `pkgs/graph` using `pkgs/graph/go.mod` and commits any tidy changes on `schedule` or `push`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow cadences or module targets change.

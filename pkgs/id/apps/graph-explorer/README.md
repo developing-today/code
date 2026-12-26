@@ -42,3 +42,10 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `id = "graph-explorer"` (`name = "Graph Explorer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`)
+- **Program & Web:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/graph-explorer"`)
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & purity:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/graph-explorer-web.wasm"`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 16 inline `expect` tests in `core/App.roc`)

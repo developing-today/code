@@ -23,15 +23,16 @@ Guest modules export `plaza_wants`, returning a UTF-8 JSON object (`v`, `subscri
   - `MAX_PENDING_FORMS = 64`, `MAX_TICK_INTERVALS = 4`, `MAX_LOC_WATCHES = 4`, `MIN_LOC_WATCH_INTERVAL_MS = 5000`.
 - **7 Immutable `CapErrorCode` Wire Values**: `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling`, `result_too_large`, plus an optional advisory `"reason"` string on refusal events.
 
-## 3. Production & Client Capability Catalog (75 + 2 Entries)
+## 3. Production & Client Capability Catalog (90 + 2 Entries)
 
-Defined in `pkgs/id/crates/id-caps/src/world_caps/catalog.rs` (`PRODUCTION_CATALOG_ENTRIES`: 75 entries — 36 default-included, 39 default-excluded) plus `CLIENT_CATALOG_ENTRIES` (2 entries):
+Defined in `pkgs/id/crates/id-caps/src/world_caps/catalog.rs` (`PRODUCTION_CATALOG_ENTRIES`: 90 entries — 36 default-included, 54 default-excluded) plus `CLIENT_CATALOG_ENTRIES` (2 entries):
 
-- **62 Runtime Providers** (56 `Request`, 5 `Subscription`, 1 `Event`):
+- **77 Runtime Providers** (71 `Request`, 5 `Subscription`, 1 `Event`):
   - _Default-Included (24)_: `time.now`, `time.tick`, `random.u64`, `players`, `players.list`, `chat.say`, `chat.history`, `records.read`, `kv.get`, `kv.set`, `kv.delete`, `blob.put`, `blob.get`, `blob.delete`, `schedule.at`, `schedule.cancel`, `world.info`, `device.info`, `form.present`, `form.result`, `form.cancel`, `speech.synthesize`, `layout.self`, `embed.slot`.
-  - _Default-Excluded (38)_:
+  - _Default-Excluded (53)_:
     - _Network / Sensor / Host-Escape (26)_: `http.fetch`, `http.request`, `net.connect/send/close`, `ws.connect/send/close`, `notify`, `loc.position`, `loc.watch`, `speech.transcribe`, `speech.capture`, `layout.inspect.page/pages/background`, `exec.python`, `ipc.call/subscribe`, `layout.integrate`, `portal.send`, `stream.post`, `clipboard.read/write`, `fs.sandbox.read/write`.
     - _Hardware / Arcade / Netplay (12)_: `display.framebuffer`, `input.gamepad`, `input.keypad`, `input.pointer`, `input.keyboard`, `audio.tone`, `audio.beep`, `storage.disk`, `program.cartridge`, `timer.delay`, `timer.sound`, `netplay.rollback`.
+    - _Console / Stepping / Storage (15)_: `display.text-stream`, `display.tile-text`, `input.controller`, `input.keyboard-text`, `program.bundle`, `program.gba`, `program.rom`, `program.story`, `program.world`, `step.frame`, `step.instruction`, `step.turn`, `storage.memory-card`, `storage.snapshot`, `storage.sram`.
 - **13 `PlatformModule`s**: `Key`, `Screen`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, `LayoutPure`, `Qr`, `Pdf` (12 default-included) and `AudioOut` (1 default-excluded).
 - **2 Client-Side Entries** (`CLIENT_CATALOG_ENTRIES`): `client.file.read` and `client.notify`, appended without altering the legacy host catalog view.
 
@@ -45,12 +46,12 @@ Defined in `pkgs/id/crates/id-caps/src/world_caps/catalog.rs` (`PRODUCTION_CATAL
 | **Deno Permissions**     | CLI flags (`--allow-net`, `--allow-read`)                                      | Coarse process-wide allowlists                          | Less granular than per-world/per-actor `id` ceilings                                |
 
 - Spec & contract tests: `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `pkgs/id/crates/id-caps/tests/wants_protocol_contract.rs`, `pkgs/id/crates/id-web/tests/runs_manifest_caps.rs`.
-- Open gaps (`#28216`): `pkgs/id/apps/*/app.toml` manifests (379 in tree; `0/338` in the initial `#28216` audit) still lack `[capabilities]` backfill; `pkgs/id/examples/roc-world/ABI.md` matches all 16 `plaza_*` exports in `host/src/host.zig`, while its capability catalog drift (11 vs 62 runtime providers, 6 vs 13 platform modules) is tracked separately.
+- Open gaps (`#28216`): `pkgs/id/apps/*/app.toml` manifests (379 in tree; `0/379` declare `[capabilities]`, `0/338` in the initial `#28216` audit, while `118/379` declare `[platforms].permissions`) still lack `[capabilities]` backfill; `pkgs/id/examples/roc-world/ABI.md` is now aligned with `WANTS_PROTOCOL.md` and `catalog.rs` (90 production entries: 77 runtime providers + 13 `PlatformModule`s, 9 `platform.roc` modules, `MAX_LOC_WATCHES = 4`, duplicate-key rejection, `args` object-or-null enforcement, and advisory `"reason"` fields) as well as all 16 `plaza_*` exports in `host/src/host.zig`.
 
 ## 5. Open Gaps & Actionable Next Steps (`#28216`)
 
-1. **Manifest Adoption Gap**: `pkgs/id/apps/*/app.toml` files (379 manifests in tree; `0/338` declared `[capabilities]` in the `#28216` audit) need automated backfill from static `plaza_wants` inspection to unlock pre-spawn enforcement across the catalog.
-2. **ABI Documentation Drift**: `pkgs/id/examples/roc-world/ABI.md` still lists only 11 runtime providers (vs. 62 in `catalog.rs`) and 6 platform modules (vs. 13), omitting `MAX_LOC_WATCHES = 4`, duplicate-key rejection, `args` object-or-null enforcement, and advisory `"reason"` fields.
+1. **Manifest Adoption Gap**: `pkgs/id/apps/*/app.toml` files (379 manifests in tree; `0/379` declare `[capabilities]`, `0/338` in the initial `#28216` audit, while `118/379` declare `[platforms].permissions`) need automated backfill from static `plaza_wants` inspection to unlock pre-spawn enforcement across the catalog.
+2. **ABI Alignment Status**: `pkgs/id/examples/roc-world/ABI.md` now aligns with `WANTS_PROTOCOL.md` on the nine `platform.roc` modules, `MAX_LOC_WATCHES = 4`, duplicate-key rejection, `args` object-or-null enforcement, advisory `"reason"` fields, and the 90-entry `PRODUCTION_CATALOG_ENTRIES` summary (77 runtime providers + 13 `PlatformModule`s), with `WANTS_PROTOCOL.md` serving as the canonical full provider catalog.
 3. **Future Evolution**: Consider pairing `wants` v1 ceilings with CapTP-style scoped handles for `ipc.call` and `portal.send` so multi-app workflows can attenuate capabilities without widening world ceilings.
 
 ## 6. Repository & Protocol References

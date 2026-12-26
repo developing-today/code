@@ -39,6 +39,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   chip8: {
     profileId: "chip8",
     displayName: "CHIP-8",
+    compatibility: {
+      upstreamName: "CHIP-8",
+      tier: "cartridge-runtime",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
     width: 64,
@@ -52,6 +59,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   superchip: {
     profileId: "superchip",
     displayName: "Super-CHIP",
+    compatibility: {
+      upstreamName: "Super-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "Super-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
     width: 128,
@@ -65,6 +79,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   xochip: {
     profileId: "xochip",
     displayName: "XO-CHIP",
+    compatibility: {
+      upstreamName: "XO-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "XO-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: XOCHIP_MAX_ROM_BYTES,
     maxMemoryBytes: XOCHIP_MEM_BYTES,
     width: 128,
@@ -99,6 +120,9 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
     profileId: spec.profileId,
     displayName: spec.displayName,
     runtimeId: "chip8-roc",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: { ...spec.compatibility },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
@@ -137,6 +161,9 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: CHIP8_PROFILE_ID,
   displayName: "CHIP-8",
   runtimeId: "chip8-roc",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: { ...CHIP8_PROFILE_LIMITS.chip8.compatibility },
   declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
   status: "active",

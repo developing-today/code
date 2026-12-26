@@ -210,7 +210,7 @@ export function renderNoticesDom(entries, doc, opts = {}) {
   section.appendChild(heading);
 
   const summaryP = doc.createElement("p");
-  summaryP.textContent = `Commercial-safe license registry covering ${list.length} verified platform notices. `;
+  summaryP.textContent = `Commercial-safe license registry covering ${list.length} verified cartridge-machine runtime notices. `;
   const fullLink = doc.createElement("a");
   fullLink.setAttribute("href", validatedDocUrl);
   fullLink.textContent = "Full Third-Party Notices";

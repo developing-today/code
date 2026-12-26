@@ -120,6 +120,13 @@ export function assertAdapterContract(adapter) {
   if (!descRes.ok) {
     throw new Error(`adapter.describe() invalid: ${descRes.errors.join("; ")}`);
   }
+  const validated = descRes.value;
+  if (!validated.compatibility) {
+    throw new Error("adapter.describe() must include compatibility metadata (#32083)");
+  }
+  if ((validated.runtimeKind === "id-roc-platform") !== validated.rocAppPlatform) {
+    throw new Error("adapter.describe() runtimeKind and rocAppPlatform contradict (#32083)");
+  }
 
   const diag = adapter.getDiagnostics();
   const diagRes = validateDiagnostics(diag);
@@ -128,19 +135,19 @@ export function assertAdapterContract(adapter) {
   }
 
   if (
-    (desc.capabilities.stepMode === "frame" || desc.capabilities.stepMode === "turn") &&
+    (validated.capabilities.stepMode === "frame" || validated.capabilities.stepMode === "turn") &&
     diag.instructionStep === true
   ) {
     throw new Error(
-      `${desc.capabilities.stepMode}-step adapter must not falsely claim instructionStep === true`
+      `${validated.capabilities.stepMode}-step adapter must not falsely claim instructionStep === true`
     );
   }
-  if (diag.systemId !== desc.systemId || diag.profileId !== desc.profileId) {
+  if (diag.systemId !== validated.systemId || diag.profileId !== validated.profileId) {
     throw new Error("adapter diagnostics identity does not match describe()");
   }
-  if (diag.stepMode !== desc.capabilities.stepMode) {
+  if (diag.stepMode !== validated.capabilities.stepMode) {
     throw new Error("adapter diagnostics stepMode does not match describe().capabilities.stepMode");
   }
 
-  return descRes.value;
+  return validated;
 }

@@ -25,13 +25,15 @@ fn binding_strategy() -> impl Strategy<Value = QueryBinding> {
         any::<u64>(),
         any::<u32>(),
     )
-        .prop_map(|(query_digest, scope, issued_at, expires_at, initial_max_hops)| QueryBinding {
-            query_digest,
-            scope,
-            issued_at,
-            expires_at,
-            initial_max_hops,
-        })
+        .prop_map(
+            |(query_digest, scope, issued_at, expires_at, initial_max_hops)| QueryBinding {
+                query_digest,
+                scope,
+                issued_at,
+                expires_at,
+                initial_max_hops,
+            },
+        )
 }
 
 fn identity_strategy() -> impl Strategy<Value = RequestIdentity> {

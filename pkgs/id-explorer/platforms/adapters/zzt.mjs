@@ -53,6 +53,15 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "zzt-classic-v1",
   displayName: "ZZT-OOP world engine (clean-room classic)",
   runtimeId: "zzt-oop-cleanroom",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "ZZT",
+    tier: "clean-room-subset",
+    guestFormat: "Classic ZZT world file (.zzt)",
+    scope:
+      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
   status: "experimental",

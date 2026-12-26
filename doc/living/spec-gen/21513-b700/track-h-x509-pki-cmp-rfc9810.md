@@ -1,7 +1,7 @@
 # RFC 9810 Living Specification: Internet X.509 PKI Certificate Management Protocol (CMP)
 
 - **Batch / Track**: `21513-b700` / Track H (`H925-H927`)
-- **Primary Source**: [RFC 9810](https://www.rfc-editor.org/info/rfc9810/) -- *Internet X.509 Public Key Infrastructure -- Certificate Management Protocol (CMP)* (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. von Oheimb, M. Ounsworth, J. Gray; LAMPS WG, SEC Area; DOI `10.17487/RFC9810`)
+- **Primary Source**: [RFC 9810](https://www.rfc-editor.org/info/rfc9810/) -- _Internet X.509 Public Key Infrastructure -- Certificate Management Protocol (CMP)_ (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. von Oheimb, M. Ounsworth, J. Gray; LAMPS WG, SEC Area; DOI `10.17487/RFC9810`)
 - **Obsoletes / Updates**: Obsoletes RFC 4210; together with [RFC 9811](https://www.rfc-editor.org/info/rfc9811/), obsoletes RFC 9480; Appendix F updates Section 9 of RFC 5912
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -41,12 +41,12 @@ PKIHeader ::= SEQUENCE {
 
 ### 2.1 Core Lifecycle Operations
 
-| Operation Family | Representative Messages | Role / Notes |
-| --- | --- | --- |
-| Initial Registration / Certification | `ir`/`ip`, `cr`/`cp`, `p10cr`, `kur`/`kup`, `ccr`/`ccp` | Enrollment via CRMF (RFC 4211 / RFC 9045) or PKCS#10; supports centralized and basic authenticated schemes |
-| Confirmation & Polling | `certConf`/`pkiconf`, `pollReq`/`pollRep` | Supports explicit or implicit confirmation; uniform delayed-delivery polling |
-| Revocation & Recovery | `rr`/`rp`, `krp` | Revocation requests and centralized key-pair recovery |
-| Announcements & Discovery | `[15]` CA Key Update, `[16]` Cert, `[17]` Revocation, `[18]` CRL, `genm`/`genp` | Pushed CA announcements or EE-polled PKI information requests |
+| Operation Family                     | Representative Messages                                                         | Role / Notes                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Initial Registration / Certification | `ir`/`ip`, `cr`/`cp`, `p10cr`, `kur`/`kup`, `ccr`/`ccp`                         | Enrollment via CRMF (RFC 4211 / RFC 9045) or PKCS#10; supports centralized and basic authenticated schemes |
+| Confirmation & Polling               | `certConf`/`pkiconf`, `pollReq`/`pollRep`                                       | Supports explicit or implicit confirmation; uniform delayed-delivery polling                               |
+| Revocation & Recovery                | `rr`/`rp`, `krp`                                                                | Revocation requests and centralized key-pair recovery                                                      |
+| Announcements & Discovery            | `[15]` CA Key Update, `[16]` Cert, `[17]` Revocation, `[18]` CRL, `genm`/`genp` | Pushed CA announcements or EE-polled PKI information requests                                              |
 
 ## 3. Security Considerations and Platform Mapping
 

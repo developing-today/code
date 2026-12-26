@@ -56,7 +56,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | orbit             | Simulation at orbital scale                                                                                                      |
 | cal-personal      | Journal-pure personal calendar with RFC 5545 iCalendar import/export and daily-to-yearly recurrence rules with exceptions        |
 | cal-shared        | Multi-writer shared calendar on a mergeable operation log with visible concurrent-edit conflicts and per-viewer `VFREEBUSY`      |
-| chip8             | Hosting a foreign platform: an emulator with a fixed capability footprint (framebuffer, keypad, timer, beeper — nothing else)    |
+| chip8             | Hosting a cartridge machine as an app: a Roc CHIP-8 bytecode emulator with a fixed capability footprint (framebuffer, keypad, timer, beeper — nothing else); not an ID/Roc app platform (`#32083`) |
 
 ## To build
 

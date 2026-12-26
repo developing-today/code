@@ -137,6 +137,15 @@ export const GB_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "dmg-homebrew",
   displayName: "Game Boy (DMG) Homebrew",
   runtimeId: "gb-sm83-wasm",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Game Boy (DMG)",
+    tier: "homebrew-subset",
+    guestFormat: "Game Boy DMG homebrew ROM (.gb)",
+    scope:
+      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
   status: "experimental",
@@ -152,6 +161,15 @@ export const GBC_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "cgb-homebrew",
   displayName: "Game Boy Color (CGB) Homebrew",
   runtimeId: "gb-sm83-wasm",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Game Boy Color (CGB)",
+    tier: "homebrew-subset",
+    guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
+    scope:
+      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
   status: "experimental",

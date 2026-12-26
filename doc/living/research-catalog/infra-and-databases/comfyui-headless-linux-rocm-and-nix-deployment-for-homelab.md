@@ -26,12 +26,12 @@ Deploying `ComfyUI v0.45.0+` as a reproducible headless GPU inference worker in 
 
 ## Architecture, Packaging & Security Model
 
-| Layer | Design Choice | Reproducibility & Security Control |
-| :--- | :--- | :--- |
-| **Core Engine** | `ComfyUI v0.45.0` (GPL-3.0) via pinned Git commit/tag | Avoids `Comfy Desktop` telemetry/update checks and Stable-vs-`master` drift |
-| **GPU Runtime** | Linux **ROCm 7.2** PyTorch wheels (or CUDA); `rocm comfy` / Nix derivation | Exact ROCm/PyTorch wheel hash lock; `HSA_OVERRIDE_GFX_VERSION` pinned per homelab GPU |
-| **Model Weights** | External shared volume mapped by `ComfyUI/extra_model_paths.yaml` | Read-only mount (`readOnly: true`) across replicas; zero weight duplication; files never moved or deleted |
-| **Custom Nodes** | Pre-baked at build time from `Comfy Registry` (`registry.comfy.org`) | Exact version + SHA-256 lockfile; runtime `ComfyUI-Manager` network installs disabled (`--skip-manager`) |
+| Layer               | Design Choice                                                                        | Reproducibility & Security Control                                                                            |
+| :------------------ | :----------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **Core Engine**     | `ComfyUI v0.45.0` (GPL-3.0) via pinned Git commit/tag                                | Avoids `Comfy Desktop` telemetry/update checks and Stable-vs-`master` drift                                   |
+| **GPU Runtime**     | Linux **ROCm 7.2** PyTorch wheels (or CUDA); `rocm comfy` / Nix derivation           | Exact ROCm/PyTorch wheel hash lock; `HSA_OVERRIDE_GFX_VERSION` pinned per homelab GPU                         |
+| **Model Weights**   | External shared volume mapped by `ComfyUI/extra_model_paths.yaml`                    | Read-only mount (`readOnly: true`) across replicas; zero weight duplication; files never moved or deleted     |
+| **Custom Nodes**    | Pre-baked at build time from `Comfy Registry` (`registry.comfy.org`)                 | Exact version + SHA-256 lockfile; runtime `ComfyUI-Manager` network installs disabled (`--skip-manager`)      |
 | **Network & AuthZ** | Loopback `127.0.0.1:8188` + Envoy/Cilium Gateway API OIDC/mTLS + K8s `NetworkPolicy` | Default-deny egress (prevents malicious custom nodes from exfiltrating data or downloading arbitrary weights) |
 
 ### Key Question 1: Pinning `Comfy Registry` Custom Nodes Without Rebuild Drift
@@ -55,7 +55,7 @@ Unpinned `ComfyUI-Manager` installs are the single biggest source of broken buil
    - Keep `ComfyUI` bound to `127.0.0.1:8188` inside the pod and terminate mTLS/OIDC in a co-located Envoy/OAuth2-Proxy sidecar, or bind to the pod IP strictly behind a Cilium/Envoy Gateway API `HTTPRoute` enforcing OIDC authentication and client-cert mTLS for machine callers (`id`, `Super`, batch pipelines).
    - Ensure the reverse proxy forwards WebSocket upgrades (`Upgrade: websocket`, `Connection: Upgrade`) on `/ws` so headless API clients receive real-time prompt execution progress without timeouts.
 2. **Default-Deny `NetworkPolicy`**:
-   - **Ingress**: Allow TCP `8188` *only* from the Gateway API / ingress proxy namespace and explicitly labeled internal worker namespaces.
+   - **Ingress**: Allow TCP `8188` _only_ from the Gateway API / ingress proxy namespace and explicitly labeled internal worker namespaces.
    - **Egress**: **Deny all internet egress** (allow only cluster DNS if needed, or zero egress entirely). Because all models live in the read-only `extra_model_paths.yaml` volume and all custom nodes are baked into the immutable image, a headless ComfyUI worker never needs outbound internet access—neutralizing SSRF and malicious custom-node phone-home risks.
 
 ---
@@ -69,12 +69,12 @@ Unpinned `ComfyUI-Manager` installs are the single biggest source of broken buil
 
 ## Trade-Offs, Failure Modes & Performance Characteristics
 
-| Failure Mode | Root Cause | Prevention |
-| :--- | :--- | :--- |
-| **Silent CPU-PyTorch Downgrade** | A custom node's `requirements.txt` pulls default PyPI `torch` over ROCm 7.2 / CUDA `torch` | Lock unified wheel set at Nix/OCI build time; assert `torch.cuda.is_available()` (true for both CUDA and ROCm HIP) in container readiness probe |
-| **Model Not Found in Loader Node** | `extra_model_paths.yaml` misplaced outside `ComfyUI/` root or missing subfolder key (`checkpoints`, `loras`, `vae`) | Bake `extra_model_paths.yaml` via ConfigMap directly at `/app/ComfyUI/extra_model_paths.yaml`; restart pod or trigger refresh after adding weights |
-| **GGUF Weight Load Failure** | `ComfyUI` does not natively support GGUF format models | Explicitly pin `ComfyUI-GGUF` from `Comfy Registry` in the image build |
-| **VRAM OOM Across Concurrent Requests** | Unbounded parallel API submissions from multiple clients | Run a single-GPU queue per replica (or Kubernetes DRA GPU partitioning) and serialize prompt submission via an API queue |
+| Failure Mode                            | Root Cause                                                                                                          | Prevention                                                                                                                                         |
+| :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Silent CPU-PyTorch Downgrade**        | A custom node's `requirements.txt` pulls default PyPI `torch` over ROCm 7.2 / CUDA `torch`                          | Lock unified wheel set at Nix/OCI build time; assert `torch.cuda.is_available()` (true for both CUDA and ROCm HIP) in container readiness probe    |
+| **Model Not Found in Loader Node**      | `extra_model_paths.yaml` misplaced outside `ComfyUI/` root or missing subfolder key (`checkpoints`, `loras`, `vae`) | Bake `extra_model_paths.yaml` via ConfigMap directly at `/app/ComfyUI/extra_model_paths.yaml`; restart pod or trigger refresh after adding weights |
+| **GGUF Weight Load Failure**            | `ComfyUI` does not natively support GGUF format models                                                              | Explicitly pin `ComfyUI-GGUF` from `Comfy Registry` in the image build                                                                             |
+| **VRAM OOM Across Concurrent Requests** | Unbounded parallel API submissions from multiple clients                                                            | Run a single-GPU queue per replica (or Kubernetes DRA GPU partitioning) and serialize prompt submission via an API queue                           |
 
 ---
 
@@ -88,13 +88,16 @@ Unpinned `ComfyUI-Manager` installs are the single biggest source of broken buil
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Documentation & Release Notes)
+
 - As of November 2026, the Comfy Org stack consists of `ComfyUI v0.45.0` (GPL-3.0, `127.0.0.1:8188`, Linux ROCm 7.2 / Windows ROCm 10.0), `Comfy Desktop v1.1.9` (different license, opt-out telemetry, non-disableable update checks, `Stable` default), `comfy-cli v1.24.0` (GPL-3.0, `--skip-manager`, `master` default), `ComfyUI-Manager`, and `Comfy Registry` (`registry.comfy.org`) ([BFWR ComfyUI Guide](https://www.bestfreewebresources.com/comfyui-install-guide-2026), [Comfy-Desktop GitHub](https://github.com/Comfy-Org/Comfy-Desktop), [Comfy Registry](https://registry.comfy.org/)).
 - `ComfyUI` loads external shared model directories from `ComfyUI/extra_model_paths.yaml` (never moving, copying, or deleting files) and does not natively support GGUF models without a community custom node such as `ComfyUI-GGUF` ([ComfyUI Official Models Docs](https://docs.comfy.org/basic-concepts/models), [ROCm CLI ComfyUI Docs](https://github.com/ROCm/rocm-cli/blob/main/docs/rocm-docs/commands/comfyui.md)).
 
 ### Vendor Claims
+
 - AMD's `rocm-cli` (`rocm comfy`) and Comfy Org documentation position `ROCm 7.2` PyTorch wheels and `extra_model_paths.yaml` as first-class Linux AMD deployment workflows without copying model files ([ROCm CLI ComfyUI Docs](https://github.com/ROCm/rocm-cli/blob/main/docs/rocm-docs/commands/comfyui.md)).
 
 ### Speculation & Open Engineering Questions
+
 - **ROCm 7.2 Cold-Start Shader Compilation**: First-run MIOpen/Triton kernel caching on fresh read-only Nix/K8s pods can add multi-minute startup latency unless a persistent cache volume (`MIOPEN_USER_DB_PATH` / `TORCHINDUCTOR_CACHE_DIR`) is mounted per GPU SKU; benchmark cold-start times on the homelab AMD GPU node before sizing readiness probe timeouts.
 
 ---

@@ -248,6 +248,17 @@ shows as a notice while the app is open. It never becomes a system
 notification, a background wake or a push, and turning the switch off withdraws
 the offer at once.
 
+The "Let this world read files from a folder I pick" switch, also off for every
+new session, opens the system folder picker and then lets the world read files
+from that folder with `client.file.read` (#32203, `file_read.rs`). A line under
+it says that what the world reads becomes part of its history. The bridge checks
+each path as the native shell does (relative, no `..`, no root) and hands the app
+its names; the app looks each name up among the picked folder's children, so no
+path can leave the folder. A file over 32 KiB, a folder, or a missing file is
+refused with the native shell's codes, one read is open at a time, and turning
+the switch off withdraws the offer and refuses any read still open. The folder
+is kept in memory for the session only.
+
 The bridge joins with `screen_patches`, so after the first full screen the host
 can send each change as the cells that changed (#31584). The bridge applies the
 patch to the screen it holds, with the same id-core code the host diffs with, and

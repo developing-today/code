@@ -1,13 +1,16 @@
-# Arcade Block Simulator platform declaration (Epic #31813, issue #31707).
+# Arcade Block Simulator cartridge machine declaration (Epic #31813,
+# issue #31707; classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room, self-contained compatible subset inspired by the public arcade
 # simulator model (upstream microsoft/pxt-arcade, MIT). Not affiliated with or
 # endorsed by Microsoft or MakeCode. Strictly offline: no cloud, no extensions,
-# no embedded URLs, no raw JS eval, and no ambient browser APIs.
+# no embedded URLs, no raw JS eval, and no ambient browser APIs. Not an ID/Roc
+# app execution platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "makecode-arcade"
 display_name = "Arcade Block Simulator (compatible subset)"
 version = 1
@@ -15,6 +18,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "MakeCode Arcade"
+tier = "clean-room-subset"
+guest_format = "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)"
+scope = "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform."
 
 [components.vm]
 kind = "structured-block-vm"

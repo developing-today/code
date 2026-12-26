@@ -1,4 +1,5 @@
-# Vircon32 platform declaration (Epic #31813, issue #31703).
+# Vircon32 cartridge machine declaration (Epic #31813, issue #31703;
+# classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room host implementing a bounded 32-bit word-addressed CPU/GPU/Gamepad/
@@ -7,10 +8,12 @@
 # ConsoleSoftware (a1bb910e74b5) are BSD-3-Clause code / CC-BY-4.0 assets.
 # Binary-compatibility caveat: this 128-byte V32-CART header / 2-word instruction
 # layout is a clean-room subset runtime and is NOT binary-compatible with
-# upstream Vircon32 .v32 cartridges, ISA, or BIOS assets.
+# upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app
+# execution platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "vircon32"
 display_name = "Vircon32 virtual console (clean-room subset)"
 version = 1
@@ -18,6 +21,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "Vircon32"
+tier = "clean-room-subset"
+guest_format = "Clean-room V32-CART subset binary (.v32)"
+scope = "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "register-vm"

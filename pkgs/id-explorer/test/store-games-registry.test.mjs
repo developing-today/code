@@ -28,7 +28,7 @@ function extractStoreCategorizer() {
      ${recommendableMatch[0]}
      ${racingMatch[0]}
      ${categoryMatch[0]}
-     return { sections, LEGACY_GAME_GENRES, category };`,
+     return { sections, LEGACY_GAME_GENRES, category, recommendable };`,
   );
 
   return { src, ...factory() };
@@ -147,4 +147,54 @@ test("oracle: super/arcade-games.mjs covers all packaged games while rejecting C
     assert.equal(hasArcadeControls({ id, mode: "cli" }), false, `${id} in cli mode must fail`);
   }
   assert.equal(hasArcadeControls({ id: "unregistered-terminal", surface: "text" }), false);
+});
+
+test("oracle: #32083 cartridge-machine and fixture-subset entries are never classified as Games or recommendable", () => {
+  const { category, recommendable } = extractStoreCategorizer();
+
+  for (const entry of [
+    {
+      id: "chip-8",
+      namespace: "id",
+      kind: "cartridge-machine",
+      category: "game",
+      primaryGenre: "arcade",
+      launch: "/try/system/chip8/",
+    },
+    {
+      id: "summit-circuit",
+      namespace: "id",
+      kind: "cartridge-machine",
+      category: "game",
+      primaryGenre: "racing",
+      launch: "/try/system/wasm4/",
+    },
+  ]) {
+    assert.equal(category(entry), "Cartridge machines", `${entry.id} must classify as Cartridge machines`);
+    assert.notEqual(category(entry), "Games", `${entry.id} must not classify as Games`);
+    assert.equal(recommendable(entry), false, `${entry.id} must not be recommendable`);
+  }
+
+  for (const entry of [
+    {
+      id: "flock-roc",
+      namespace: "id",
+      kind: "fixture-subset",
+      category: "game",
+      primaryGenre: "arcade",
+      launch: "/try/platforms/?platform=flock-roc",
+    },
+    {
+      id: "summit-circuit",
+      namespace: "id",
+      kind: "fixture-subset",
+      category: "game",
+      primaryGenre: "racing",
+      launch: "/try/platforms/?platform=example",
+    },
+  ]) {
+    assert.equal(category(entry), "Examples & Fixtures", `${entry.id} must classify as Examples & Fixtures`);
+    assert.notEqual(category(entry), "Games", `${entry.id} must not classify as Games`);
+    assert.equal(recommendable(entry), false, `${entry.id} must not be recommendable`);
+  }
 });

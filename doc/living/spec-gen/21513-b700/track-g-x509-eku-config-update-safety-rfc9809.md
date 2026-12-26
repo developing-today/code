@@ -1,7 +1,7 @@
 # RFC 9809 Living Specification: X.509 Certificate EKU for Configuration, Updates, and Safety-Critical Communication
 
 - **Batch / Track**: `21513-b700` / Track G (`G925-G927`)
-- **Primary Source**: [RFC 9809](https://www.rfc-editor.org/info/rfc9809/) -- *X.509 Certificate Extended Key Usage (EKU) for Configuration, Updates, and Safety-Critical Communication* (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. Goltzsche; LAMPS WG, SEC Area; DOI `10.17487/RFC9809`)
+- **Primary Source**: [RFC 9809](https://www.rfc-editor.org/info/rfc9809/) -- _X.509 Certificate Extended Key Usage (EKU) for Configuration, Updates, and Safety-Critical Communication_ (IETF Standards Track, Proposed Standard, July 2025; H. Brockhaus, D. Goltzsche; LAMPS WG, SEC Area; DOI `10.17487/RFC9809`)
 - **Builds On**: RFC 5280 (X.509 PKI Certificate and CRL Profile), RFC 9336 (Document Signing EKU and permitted/excluded EKU policy procedure)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -15,12 +15,12 @@ Although initially motivated by industrial automation and rail automation (e.g.,
 
 All four OIDs sit under `id-kp ::= { iso(1) identified-organization(3) dod(6) internet(1) security(5) mechanisms(5) pkix(7) 3 }` (`1.3.6.1.5.5.7.3`):
 
-| Decimal | Symbol | OID | Intended Usage |
-| --- | --- | --- | --- |
-| `41` | `id-kp-configSigning` | `1.3.6.1.5.5.7.3.41` | Verifying signatures of general-purpose configuration files (XML, YAML, JSON, etc.) |
-| `42` | `id-kp-trustAnchorConfigSigning` | `1.3.6.1.5.5.7.3.42` | Verifying signatures of trust anchor configuration files that add/remove device trust anchors |
-| `43` | `id-kp-updatePackageSigning` | `1.3.6.1.5.5.7.3.43` | Verifying signatures of software/firmware update packages (bootloader, firmware, safety apps) |
-| `44` | `id-kp-safetyCommunication` | `1.3.6.1.5.5.7.3.44` | Authenticating communication peers for safety-critical communication (TLS or other protocols) |
+| Decimal | Symbol                           | OID                  | Intended Usage                                                                                |
+| ------- | -------------------------------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `41`    | `id-kp-configSigning`            | `1.3.6.1.5.5.7.3.41` | Verifying signatures of general-purpose configuration files (XML, YAML, JSON, etc.)           |
+| `42`    | `id-kp-trustAnchorConfigSigning` | `1.3.6.1.5.5.7.3.42` | Verifying signatures of trust anchor configuration files that add/remove device trust anchors |
+| `43`    | `id-kp-updatePackageSigning`     | `1.3.6.1.5.5.7.3.43` | Verifying signatures of software/firmware update packages (bootloader, firmware, safety apps) |
+| `44`    | `id-kp-safetyCommunication`      | `1.3.6.1.5.5.7.3.44` | Authenticating communication peers for safety-critical communication (TLS or other protocols) |
 
 ### 2.1 Normative Enforcement Rules
 

@@ -3173,7 +3173,11 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+// These two non-sensitive calculators keep an exact committed form command
+// in the existing private activity envelope. Other tools never persist form
+// inputs here; their snapshots remain the only restore source.
+const toolRestoreApps=new Set(["subnet-cidr","resistor-code"]);
+let activity, recoveryOwner, locked=false, lastCalculation="", lastToolCommand="", scope="local";
 let device=false, manualPrefix="", notebookScope="";
 // Only the original device ID inherits legacy device checkpoints. A web
 // login and each linked ID get a separate set of manual and named saves.
@@ -3221,6 +3225,7 @@ function capture() {
   const data=JSON.stringify({
     format:"id.activity/v1",id,version:meta.version,state,player,seats:[...seated],draft:notebook?.source(),
     order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
+    ...(toolRestoreApps.has(id) && lastToolCommand ? {toolCommand:lastToolCommand} : {}),
   });
   return {source:app,data};
 }
@@ -3323,6 +3328,7 @@ async function enableRecovery(instantiate,challenge) {
     try {
       apply(next,value);
       lastCalculation=command;
+      lastToolCommand=toolRestoreApps.has(id) && typeof value.toolCommand==="string" ? value.toolCommand : "";
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
@@ -3859,6 +3865,33 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  const toolForm = createToolForm(id, async list=>{
+    if (replayActive) return;
+    const previousToolCommand=lastToolCommand;
+    if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
+    if (pad || list.length === 1) list.forEach(typed);
+    else sendCommands(list);
+    if (toolRestoreApps.has(id) && list.length === 1) {
+      let failed = false;
+      try { failed = app.records()?.ok === false; } catch { failed = true; }
+      if (failed) lastToolCommand=previousToolCommand;
+      await activity?.save();
+    }
+  }, {
+    initialCommand: (() => {
+      if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
+      if (lastCalculation) return lastCalculation;
+      try {
+        const snapshot=app.snapshot();
+        const value=JSON.parse(snapshot);
+        return value?.app_id===id && typeof value.command==="string" ? value.command : "";
+      } catch {
+        try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
+        catch { return ""; }
+      }
+    })(),
+  });
+  if (toolForm) surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -4191,12 +4224,7 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
-const toolForm = createToolForm(id, list=>{
-  if (replayActive) return;
-  if (pad || list.length === 1) list.forEach(typed);
-  else sendCommands(list);
-});
-if (toolForm) surface.before(toolForm);
+
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();

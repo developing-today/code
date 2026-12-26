@@ -33,9 +33,9 @@ Dependency direction runs one way, from leaves to surfaces:
 | Foundation        | `id-core`                                                            | The leaf modules everything depends on (19 workspace production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                               |
 | Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                               |
 | Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (189 `src/` `.rs` files; `id-core` has 204 `src/` `.rs` files). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                              |
+| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (189 `src/` `.rs` files; `id-core` has 214 `src/` `.rs` files). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                              |
 | Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                      |
-| Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (no production dependents; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (no dependents). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
+| Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (`id-client` production dependent; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (4 production dependents: `id-web`, `id-platform-html`, `id-platform-gopher`, and `id-platform-gemini`). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
 | Shells            | `id-native-shell`, `id-hw-shell`, `id-tui-shell`                     | The Bevy native reference shell, the ESP32-class hardware shell spike, and the ratatui terminal shell. All three consume the facade with `default-features = false, features = ["world"]` (`id-tui-shell` also pulls optional `id-caps`, `id-core`, and `id-worlds` under default `world-mux`)                                                         |
 
 The split is recorded history, not a plan: the code was one crate and
@@ -86,11 +86,12 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
   what a publication mount serves.
 - **The hosted Worker** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
-  `UserDO` Durable Object per bound user; the object exposes 29 method
-  routes across 26 paths (15 client/bridge paths with 18 method routes over
-  key-value data, blob references, custody, usage, export, the storage
-  contract, and the signed-object bridge, plus 11 internal `/v1/migration/*`
-  paths). Its local `wrangler.toml` authorizes no account-level deployment,
+  `UserDO` Durable Object per bound user; the object exposes 41 method
+  routes across 37 paths (23 caller data-plane/bridge/log paths with 27
+  method routes over key-value data, blob references, custody, usage and
+  metering, export, the storage contract, event-log/consumer-group routes,
+  and the signed-object bridge, 3 Worker-internal operational paths, plus
+  11 internal `/v1/migration/*` paths with 11 method routes). Its local `wrangler.toml` authorizes no account-level deployment,
   and under local `workerd` it fails closed with 503 `jurisdiction_unavailable`
   for every fully valid request, by design; declarative production deployment
   uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml`

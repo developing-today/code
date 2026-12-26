@@ -270,6 +270,7 @@ jobs:
           nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
           ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
           nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/pages-browser.mjs'
+          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'
           LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
             vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \

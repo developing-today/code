@@ -33,6 +33,15 @@ export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "glulx-v3",
   displayName: "Glulx 32-bit VM",
   runtimeId: "glulx",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Glulx",
+    tier: "clean-room-subset",
+    guestFormat: "Glulx story / Blorb archive (.ulx, .gblorb, .blb)",
+    scope:
+      "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/glulx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/glulx.mjs",
   status: "active",

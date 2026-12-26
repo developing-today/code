@@ -9,24 +9,26 @@
 SIPREC is specified across RFC 7865 (Session Initiation Protocol Recording Metadata) and RFC 7866 (Session Recording Protocol). RFC 7865 normatively defined the XML metadata media type as `application/rs-metadata+xml`, whereas RFC 7866 used `application/rs-metadata` (reported in Erratum ID 7987) and neither RFC registered the media type with IANA.
 
 RFC 9806 resolves Erratum 7987 by replacing every occurrence in RFC 7866 of:
+
 - `application/rs-metadata`
 
 with:
+
 - `application/rs-metadata+xml`
 
 ## 2. IANA Media Type Registration
 
-| Registration Field | Value |
-| --- | --- |
-| Type name | `application` |
-| Subtype name | `rs-metadata+xml` |
-| Required / Optional parameters | `N/A` / `N/A` |
-| Encoding considerations | Same as `application/xml` per RFC 7303 |
-| Published specifications | RFC 7865, RFC 9806 |
-| Applications | Session Recording Clients (SRCs) and Session Recording Servers (SRSs) |
-| Intended usage | `COMMON` (no usage restrictions) |
-| Contact / Author / Change controller | IETF SIPCORE Working Group (`sipcore@ietf.org`) / IETF |
-| Deprecated aliases / Magic numbers / File extensions | `N/A` |
+| Registration Field                                   | Value                                                                 |
+| ---------------------------------------------------- | --------------------------------------------------------------------- |
+| Type name                                            | `application`                                                         |
+| Subtype name                                         | `rs-metadata+xml`                                                     |
+| Required / Optional parameters                       | `N/A` / `N/A`                                                         |
+| Encoding considerations                              | Same as `application/xml` per RFC 7303                                |
+| Published specifications                             | RFC 7865, RFC 9806                                                    |
+| Applications                                         | Session Recording Clients (SRCs) and Session Recording Servers (SRSs) |
+| Intended usage                                       | `COMMON` (no usage restrictions)                                      |
+| Contact / Author / Change controller                 | IETF SIPCORE Working Group (`sipcore@ietf.org`) / IETF                |
+| Deprecated aliases / Magic numbers / File extensions | `N/A`                                                                 |
 
 ## 3. Interoperability and Security Considerations
 

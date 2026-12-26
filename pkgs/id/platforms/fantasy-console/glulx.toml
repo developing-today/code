@@ -1,13 +1,16 @@
-# Glulx (v2/v3) platform declaration (Epic #31813, issue #31698).
+# Glulx (v2/v3) cartridge machine declaration (Epic #31813, issue #31698;
+# classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room MIT implementation of the 32-bit Glulx interactive fiction VM
 # with a safe, mediated, default-deny subset of Glk (text buffer windows,
 # character/string output, line input, gestalt, select, exit). File, sound,
-# and external Glk selectors are default-denied.
+# and external Glk selectors are default-denied. Not an ID/Roc app execution
+# platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "glulx"
 display_name = "Glulx 32-bit interactive fiction VM"
 version = 1
@@ -15,6 +18,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "Glulx"
+tier = "clean-room-subset"
+guest_format = "Glulx story / Blorb archive (.ulx, .gblorb, .blb)"
+scope = "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "story-vm"

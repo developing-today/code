@@ -31,6 +31,15 @@ export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "zmachine-v3-v5-v8",
   displayName: "Z-machine (v3/v5/v8)",
   runtimeId: "zmachine",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Z-Machine",
+    tier: "clean-room-subset",
+    guestFormat: "Z-code interactive fiction story (.z3, .z5, .z8)",
+    scope:
+      "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/zmachine.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zmachine.mjs",
   status: "active",

@@ -22,13 +22,13 @@ RFC 9797 analyzes the operational and privacy consequences of Randomized and Cha
 
 RFC 9797 defines three degrees of trust between a station and a network -- **Full trust**, **Selective trust** (pseudo-persistent per SSID, BSSID, or time window), and **Zero trust** -- and maps them across five canonical environments (Table 1):
 
-| Environment | Trust Degree | Operator | Complexity | Impact Severity |
-| --- | --- | --- | --- | --- |
-| (A) Residential under user control | Full | User | Simple | Low |
-| (B) Managed residential | Selective | IT / Managed | Medium | Medium |
-| (C) Public guest networks | Zero | ISP / Venue | Simple | Low |
-| (D) Enterprise BYOD | Selective | IT | Complex | High |
-| (E) Managed enterprise | Full | IT | Complex | High |
+| Environment                        | Trust Degree | Operator     | Complexity | Impact Severity |
+| ---------------------------------- | ------------ | ------------ | ---------- | --------------- |
+| (A) Residential under user control | Full         | User         | Simple     | Low             |
+| (B) Managed residential            | Selective    | IT / Managed | Medium     | Medium          |
+| (C) Public guest networks          | Zero         | ISP / Venue  | Simple     | Low             |
+| (D) Enterprise BYOD                | Selective    | IT           | Complex    | High            |
+| (E) Managed enterprise             | Full         | IT           | Complex    | High            |
 
 ### Network Service Impacts
 

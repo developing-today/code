@@ -198,7 +198,7 @@ test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies
   const doc4 = makeMockDocument();
   const sec4 = renderNoticesDom([null, revokedItem], doc4);
   assert.equal(sec4.children[2].children.length, 17, "0 valid sanitized items must fall back to registry notices");
-  assert.match(sec4.children[1].textContent, /17 verified platform notices/);
+  assert.match(sec4.children[1].textContent, /17 verified cartridge-machine runtime notices/);
 
   for (const badBase of [null, 42, {}, "", "   "]) {
     const requestedUrls = [];

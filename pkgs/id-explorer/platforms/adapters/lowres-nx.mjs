@@ -192,6 +192,15 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "lowres-nx-basic-v1",
   displayName: "LowRes NX (BASIC Subset)",
   runtimeId: "lowres-nx-basic",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "LowRes NX",
+    tier: "clean-room-subset",
+    guestFormat: "LowRes NX structured BASIC program (.nx)",
+    scope:
+      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
   status: "experimental",

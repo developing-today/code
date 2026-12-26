@@ -1,7 +1,7 @@
 # RFC 9808 Living Specification: CDNI Capacity Capability Advertisement Extensions
 
 - **Batch / Track**: `21513-b700` / Track F (`F925-F927`)
-- **Primary Source**: [RFC 9808](https://www.rfc-editor.org/info/rfc9808/) -- *Content Delivery Network Interconnection (CDNI) Capacity Capability Advertisement Extensions* (IETF Standards Track, Proposed Standard, July 2025; A. Ryan, B. Rosenblum, N. Sopher; CDNI WG, WIT Area; DOI `10.17487/RFC9808`)
+- **Primary Source**: [RFC 9808](https://www.rfc-editor.org/info/rfc9808/) -- _Content Delivery Network Interconnection (CDNI) Capacity Capability Advertisement Extensions_ (IETF Standards Track, Proposed Standard, July 2025; A. Ryan, B. Rosenblum, N. Sopher; CDNI WG, WIT Area; DOI `10.17487/RFC9808`)
 - **Supplements**: RFC 8008 (CDNI Request Routing: Footprint and Capabilities Semantics), RFC 8006 (CDNI Metadata)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -20,7 +20,7 @@ RFC 9808 defines two additional Footprint and Capabilities Advertisement Interfa
 
 - **`sources`** (JSON array of Telemetry Source objects, mandatory-to-specify):
   - **`id`** (String, mandatory): Unique across all Telemetry Source objects in the advertisement and consistent across advertisements.
-  - **`type`** (String, mandatory): Value from the IANA *CDNI Telemetry Source Types* registry (initially `generic`).
+  - **`type`** (String, mandatory): Value from the IANA _CDNI Telemetry Source Types_ registry (initially `generic`).
   - **`metrics`** (JSON array of Telemetry Source Metric objects, mandatory):
     - `name` (String, mandatory): Unique within the containing Telemetry Source and consistent across advertisements.
     - `time-granularity` (Unsigned Integer, optional): Window in seconds (e.g., `300` for 5 minutes).
@@ -31,7 +31,7 @@ RFC 9808 defines two additional Footprint and Capabilities Advertisement Interfa
 ### 2.2 `FCI.CapacityLimits` (`limits`)
 
 - **`limits`** (JSON array of CapacityLimit objects, mandatory-to-specify). Multiple limits within an advertisement MUST be evaluated with logical **AND** (uCDN respects all applicable limits, not merely the most specific).
-  - **`limit-type`** (String, mandatory): Registered value from *CDNI Capacity Limit Types*.
+  - **`limit-type`** (String, mandatory): Registered value from _CDNI Capacity Limit Types_.
   - **`maximum-hard`** (Unsigned Integer, mandatory): Maximum available capacity unit.
   - **`maximum-soft`** (Unsigned Integer, optional): Threshold where uCDN SHOULD shed/reduce traffic before hitting `maximum-hard`; MUST be strictly less than `maximum-hard` (defaults to `maximum-hard` if omitted).
   - **`id`** (String, optional): Unique relational identifier within the advertisement.
@@ -64,17 +64,17 @@ RFC 9808 defines two additional Footprint and Capabilities Advertisement Interfa
 
 ## 3. IANA Registries
 
-| Registry | Value | Units / Description | Policy / Reference |
-| --- | --- | --- | --- |
-| CDNI Payload Types | `FCI.Telemetry` | Advertises Telemetry Sources and metrics | RFC 9808 |
-| CDNI Payload Types | `FCI.CapacityLimits` | Advertises NTE capacity limits tied to telemetry | RFC 9808 |
-| CDNI Telemetry Source Types | `generic` | Source-agnostic telemetry advertisement | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `egress` | Bits per second | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `requests` | Requests per second | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `storage-size` | Total bytes | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `storage-objects` | Count | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `sessions` | Count | Specification Required (RFC 8126) |
-| CDNI Capacity Limit Types | `cache-size` | Total bytes | Specification Required (RFC 8126) |
+| Registry                    | Value                | Units / Description                              | Policy / Reference                |
+| --------------------------- | -------------------- | ------------------------------------------------ | --------------------------------- |
+| CDNI Payload Types          | `FCI.Telemetry`      | Advertises Telemetry Sources and metrics         | RFC 9808                          |
+| CDNI Payload Types          | `FCI.CapacityLimits` | Advertises NTE capacity limits tied to telemetry | RFC 9808                          |
+| CDNI Telemetry Source Types | `generic`            | Source-agnostic telemetry advertisement          | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `egress`             | Bits per second                                  | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `requests`           | Requests per second                              | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `storage-size`       | Total bytes                                      | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `storage-objects`    | Count                                            | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `sessions`           | Count                                            | Specification Required (RFC 8126) |
+| CDNI Capacity Limit Types   | `cache-size`         | Total bytes                                      | Specification Required (RFC 8126) |
 
 ## 4. Security, Privacy, and Platform Mapping
 

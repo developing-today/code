@@ -7,8 +7,10 @@ const sample={format:"id.activity/v1",id:"timers",version:"2",state:"plain",play
 const decode=value=>decodeActivity(JSON.stringify({...sample,...value}),meta,4);
 test("restore checks package identity, seat bounds and declared alarm capability",()=>{
   assert.deepEqual(decode({}),sample);
+  assert.equal(decode({toolCommand:"cidr 192.0.2.129/26"}).toolCommand,"cidr 192.0.2.129/26");
   for (const invalid of [{id:"vault"},{version:1},{state:""},{state:"{}"},{seats:[1,1]},
-    {player:9},{alarms:[["late",0]]},{seed:"0x40"},{alarms:Array(257).fill(["a",5])}])
+    {player:9},{alarms:[["late",0]]},{seed:"0x40"},{alarms:Array(257).fill(["a",5])},
+    {toolCommand:42},{toolCommand:"x".repeat(16385)}])
     assert.throws(()=>decode(invalid));
   assert.throws(()=>decodeActivity(JSON.stringify(sample),{...meta,permissions:[]},4));
 });

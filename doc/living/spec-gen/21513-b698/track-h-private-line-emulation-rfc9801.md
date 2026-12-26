@@ -8,12 +8,12 @@
 
 RFC 9801 extends SAToP-style (RFC 4553) bit-stream Virtual Private Wire Service (VPWS) emulation beyond legacy PDH TDM to high-rate constant-bit-rate optical and Ethernet client signals over MPLS or SRv6 Packet Switched Networks (PSNs). The data plane uses PWE3 Native Service Processing (NSP) plus Interworking Functions (IWF) at each PE.
 
-| Client Family | Supported Signals / Line Codes | Notes and Defect Signaling |
-| --- | --- | --- |
-| Ethernet | 1000BASE-X (8B/10B), 10G/25GBASE-R (64B/66B), 40G/50G/100GBASE-R (multi-lane), 200G/400GBASE-R (256B/257B) | 528/544 rate compensation (`X = 16` or `32`); EEE fast wake supported for >=25G, deep sleep unsupported |
-| SONET / SDH | Constant-bit-rate frames | Propagates `MS-AIS` / `AIS-L` |
-| Fibre Channel | 1G/2G/4G/8G/16G/32G/64G/128GFC | Preserves NOS ordered sets and `K30.7` / `1Eh` |
-| OTN | Extended ODUk frame | OTUk row 1 columns 8-14 zeroed; propagates `ODUk-AIS` |
+| Client Family | Supported Signals / Line Codes                                                                             | Notes and Defect Signaling                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Ethernet      | 1000BASE-X (8B/10B), 10G/25GBASE-R (64B/66B), 40G/50G/100GBASE-R (multi-lane), 200G/400GBASE-R (256B/257B) | 528/544 rate compensation (`X = 16` or `32`); EEE fast wake supported for >=25G, deep sleep unsupported |
+| SONET / SDH   | Constant-bit-rate frames                                                                                   | Propagates `MS-AIS` / `AIS-L`                                                                           |
+| Fibre Channel | 1G/2G/4G/8G/16G/32G/64G/128GFC                                                                             | Preserves NOS ordered sets and `K30.7` / `1Eh`                                                          |
+| OTN           | Extended ODUk frame                                                                                        | OTUk row 1 columns 8-14 zeroed; propagates `ODUk-AIS`                                                   |
 
 ## 2. Encapsulation Format
 
@@ -50,13 +50,13 @@ Each PLE packet carries four layers inside an MPLS or SRv6 PSN tunnel:
 
 RFC 9801 defines new SRv6 headend and endpoint behaviors for Layer 1 bit-stream emulation:
 
-| Registry | Value | Name / Behavior |
-| --- | --- | --- |
-| IPv6 Next Header (Protocol Numbers) | `147` | `BIT-EMU` (Bit-stream Emulation) |
-| SRv6 Headend Behaviors | -- | `H.Encaps.L1`, `H.Encaps.L1.Red` |
-| SRv6 Endpoint Behaviors | `158` (`0x009E`) | `End.DX1` |
-| SRv6 Endpoint Behaviors | `159` (`0x009F`) | `End.DX1 with NEXT-CSID` |
-| SRv6 Endpoint Behaviors | `160` (`0x00A0`) | `End.DX1 with REPLACE-CSID` |
+| Registry                            | Value            | Name / Behavior                  |
+| ----------------------------------- | ---------------- | -------------------------------- |
+| IPv6 Next Header (Protocol Numbers) | `147`            | `BIT-EMU` (Bit-stream Emulation) |
+| SRv6 Headend Behaviors              | --               | `H.Encaps.L1`, `H.Encaps.L1.Red` |
+| SRv6 Endpoint Behaviors             | `158` (`0x009E`) | `End.DX1`                        |
+| SRv6 Endpoint Behaviors             | `159` (`0x009F`) | `End.DX1 with NEXT-CSID`         |
+| SRv6 Endpoint Behaviors             | `160` (`0x00A0`) | `End.DX1 with REPLACE-CSID`      |
 
 ## 5. Verification Checklist (Producer Static Audit)
 

@@ -190,6 +190,15 @@ export const TIC80_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "tic80-v1",
   displayName: "TIC-80",
   runtimeId: "tic80-lua-subset",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "TIC-80",
+    tier: "clean-room-subset",
+    guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
+    scope:
+      "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
   status: "active",
