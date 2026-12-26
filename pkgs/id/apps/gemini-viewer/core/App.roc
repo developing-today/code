@@ -1963,7 +1963,9 @@ decode_chal = |obj| match RocJson.get(obj, "challenge") {
             # streak maximum for that many correct, lives cannot exceed
             # the level maximum minus the wrong answers implied, and
             # won/grade are derived, never trusted from the snapshot.
-            answered = if raw_over { round } else { round - 1 }
+            raw_won = RocJson.get_bool_or(cobj, "won", Bool.False)
+            completed = (raw_over or raw_won) and round >= 6
+            answered = if raw_over or completed { round } else { round - 1 }
             raw_correct = RocJson.get_digits_u64_or(cobj, "correct", 19, 0)
             correct = if raw_correct > answered { answered } else { raw_correct }
             raw_streak = RocJson.get_digits_u64_or(cobj, "streak", 19, 0)
@@ -1976,7 +1978,7 @@ decode_chal = |obj| match RocJson.get(obj, "challenge") {
             lives_cap = if wrongs >= max_lives { 0 } else { max_lives - wrongs }
             raw_lives = RocJson.get_digits_u64_or(cobj, "lives", 19, 3)
             lives = if raw_lives > lives_cap { lives_cap } else { raw_lives }
-            over = lives == 0 or (raw_over and round >= 6)
+            over = lives == 0 or completed
             won = over and lives > 0 and round >= 6 and correct >= 4
             {
                 active: Bool.True,
