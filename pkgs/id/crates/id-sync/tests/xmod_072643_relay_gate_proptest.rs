@@ -145,7 +145,7 @@ proptest! {
             prop_assert_eq!(&out.envelope, &inbound.envelope);
             prop_assert_eq!(out.hops.len(), 1);
             prop_assert_eq!(&out.hops[0].relay, &gate.relay_id());
-            prop_assert_eq!(out.hops[0].previous_hop, None);
+            prop_assert_eq!(&out.hops[0].previous_hop, &None);
 
             let seen = i + 1;
             let expected_len = seen.min(cap);
