@@ -161,7 +161,7 @@ proptest! {
 
         prop_assert_eq!(summary.policy, policy);
         prop_assert_eq!(&summary.from, &installed.program);
-        prop_assert_eq!(summary.to, manifest.identity());
+        prop_assert_eq!(&summary.to, &manifest.identity());
 
         let expected_changelog = changelog_opt
             .as_deref()

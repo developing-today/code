@@ -281,7 +281,7 @@ proptest! {
         let stale_decision = ops.route_operation(&entity_ref, Some(&stale), kind, requested_at);
         match stale_decision {
             Ok(RouteDecision::StaleRoute(sr)) => {
-                prop_assert_eq!(sr.entity_ref, entity_ref);
+                prop_assert_eq!(sr.entity_ref, entity_ref.clone());
                 prop_assert_eq!(sr.current_region, "region-a");
                 prop_assert_eq!(sr.new_owner_epoch, owner_epoch);
                 prop_assert_eq!(sr.region_map_epoch, region_map_epoch);
