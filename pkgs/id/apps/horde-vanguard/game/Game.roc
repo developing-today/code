@@ -1939,7 +1939,7 @@ dispatch_cmd = |m, cmd, parts| {
     # argument, two-word commands take exactly one (dash/step/new: optional).
     two_word = cmd == "move" or cmd == "go" or cmd == "dash" or cmd == "space" or cmd == "shift" or cmd == "dodge" or cmd == "roll" or cmd == "step" or cmd == "advance" or cmd == "fast" or cmd == "ff" or cmd == "pick" or cmd == "choose" or cmd == "draft" or cmd == "char" or cmd == "character" or cmd == "hero" or cmd == "heat" or cmd == "ascension" or cmd == "buy" or cmd == "unlock" or cmd == "new" or cmd == "seed"
     if List.len(parts) > 2 or (List.len(parts) == 2 and !two_word) {
-        { ..m, notice: "Usage: '${cmd}' takes ${if two_word { "one argument" } else { "no extra words" }} — [help] lists commands." }
+        { ..m, notice: if two_word { "Usage: '${cmd}' takes one argument — [help] lists commands." } else { "Usage: ${cmd} (no extra words) — [help] lists commands." } }
     } else {
         dispatch_cmd_inner(m, cmd, parts)
     }
