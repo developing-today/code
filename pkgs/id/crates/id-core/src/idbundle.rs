@@ -340,6 +340,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     /// Returns an error if it reaches EOF before `length` bytes. Any bytes
     /// after that length remain unread. Entry names use the same path safety
     /// rules as `IDBUNDLE/1`.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn add_entry<R: std::io::Read>(
         &mut self,
         name: &str,
@@ -395,6 +396,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     }
 
     /// Append the trailing offset index and integrity footer, returning the sink.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn finish(mut self) -> Result<W, IdBundleError> {
         let mut index = Vec::new();
         index.extend_from_slice(IDBUNDLE_V2_INDEX_MAGIC);
@@ -488,6 +490,7 @@ fn read_exact_or_decode<R: std::io::Read>(
 /// footer, malformed or digest-mismatched index, unsafe or duplicate
 /// entry names, framing/index disagreement, entry digest mismatch, or an
 /// underlying I/O failure.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     mut source: R,
 ) -> Result<Vec<IdBundleV2VerifiedEntry>, IdBundleError> {
@@ -771,6 +774,7 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
 /// Returns the archive verification error, [`IdBundleError::EntryNotFound`]
 /// when `name` is absent, or an I/O/integrity error while copying the selected
 /// entry.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn copy_verified_idbundle_v2_entry<R, W>(
     mut source: R,
     name: &str,
