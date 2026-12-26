@@ -642,3 +642,21 @@ expect restore("RC1102w|c3").hints == 1 and restore("RC1102w|c3").floor == 1
 ## Button-only win and lose, using exactly the declared Buttons labels.
 expect List.fold(["[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Left]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]"], init(0), |m, b| update(m, 1, b)).phase == "won"
 expect List.fold(List.repeat("[Wait]", 120), update(init(0), 1, "[Left]"), |m, b| update(m, 1, b)).phase == "lost"
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    retried = update(hinted, 1, "[Retry]")
+    retried.hints == 1
+}
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    retried = update(hinted, 1, "[Retry]")
+    debt(retried) == 25
+}
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)) == hinted
+}
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    Str.contains(snapshot(hinted), "|c3")
+}
