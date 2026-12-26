@@ -209,7 +209,7 @@ proptest! {
             serde_json::json!({ "host": host.to_ascii_uppercase(), "port": port })
         };
         let target = validate_net_connect(&args).expect("valid net.connect");
-        prop_assert_eq!(target.host, host.clone());
+        prop_assert_eq!(&target.host, &host);
         prop_assert_eq!(target.port, port);
         prop_assert_eq!(&target.entry, &format!("{host}:{port}"));
         prop_assert_eq!(target.protocol, if use_tcp { NetProtocol::Tcp } else { NetProtocol::Tls });
