@@ -87,7 +87,8 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
         let index = words.binary_search(&lowered.as_str()).map_err(|_| {
             anyhow::anyhow!("seed phrase word {} is not in the wordlist", position + 1)
         })?;
-        bits.push(index as u32, 11);
+        // The wordlist has 2048 entries, so the index always fits.
+        bits.push(u32::try_from(index)?, 11);
     }
     let entropy_bits = total_bits * 32 / 33;
     let entropy_len = entropy_bits / 8;
@@ -173,6 +174,9 @@ impl BitWriter {
         value
     }
 
+    // `bits(.., 8)` accumulates exactly 8 bits, so the value always
+    // fits in a u8; this accessor has no error channel to say otherwise.
+    #[allow(clippy::cast_possible_truncation)] // 8 accumulated bits always fit - see #30152
     fn byte(&self, index: usize) -> u8 {
         self.bits(index * 8, 8) as u8
     }

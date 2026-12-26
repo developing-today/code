@@ -51,7 +51,7 @@ fn edge(g: LogicalGraphId, idx: u32, s: &str, o: &str) -> StoredAssertion {
     StoredAssertion {
         record: EnvelopeId::from_content_id(ContentId::new(
             HashProfile::RawBlake3_256,
-            [idx as u8; 32],
+            [u8::try_from(idx).unwrap(); 32],
         )),
         index: idx,
         graph: g,

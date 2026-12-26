@@ -37,8 +37,8 @@ use iroh_blobs::{
 const GROUPS: u64 = 8;
 
 fn blob_bytes() -> Vec<u8> {
-    let n = (GROUPS * CHUNK_GROUP_BYTES) as usize;
-    (0..n).map(|i| (i % 251) as u8).collect()
+    let n = usize::try_from(GROUPS * CHUNK_GROUP_BYTES).unwrap();
+    (0..n).map(|i| u8::try_from(i % 251).unwrap()).collect()
 }
 
 struct Node {

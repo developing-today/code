@@ -903,8 +903,10 @@ mod tests {
             .unwrap();
         let footer_start = encoded.len() - IDBUNDLE_V2_FOOTER_MAGIC.len();
         let index_len_start = footer_start - 8;
-        let index_len =
-            u64::from_le_bytes(encoded[index_len_start..footer_start].try_into().unwrap()) as usize;
+        let index_len = usize::try_from(u64::from_le_bytes(
+            encoded[index_len_start..footer_start].try_into().unwrap(),
+        ))
+        .unwrap();
         assert_eq!(index_start, footer_start - 8 - 32 - index_len);
         let index = &encoded[index_start..index_start + index_len];
         assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);
