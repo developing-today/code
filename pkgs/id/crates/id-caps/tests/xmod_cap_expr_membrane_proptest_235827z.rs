@@ -48,7 +48,7 @@ proptest! {
         let expr = CapExpr::AllOf(atoms);
         prop_assert_eq!(expr.depth(), 2);
         prop_assert_eq!(expr.node_count(), 1 + caps.len());
-        prop_assert_eq!(collect_referenced_caps(&expr), caps);
+        prop_assert_eq!(collect_referenced_caps(&expr), caps.clone());
 
         let doc = CapRequirementsDoc {
             schema_version: CAP_EXPR_SCHEMA_VERSION,
