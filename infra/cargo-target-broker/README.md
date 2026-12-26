@@ -105,6 +105,6 @@ definition.
 python3 -m unittest discover -s infra/cargo-target-broker/tests -v
 ```
 
-CI runs this suite nightly in `.github/workflows/cargo-target-broker-tests.yml`
+CI runs this suite nightly in [`.github/workflows/cargo-target-broker-tests.yml`](../../.github/workflows/cargo-target-broker-tests.yml)
 (`23 7 * * *`, daily 07:23 UTC, plus `workflow_dispatch`; #11417), tracked in
-`doc/fleet-schedule-registry.md` (Surface 4).
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4).

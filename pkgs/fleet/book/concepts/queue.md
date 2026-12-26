@@ -1,7 +1,8 @@
 # The queue: tasks, lanes and leases
 
-The queue is the fleet's shared work queue: one queue of _tasks_ (units of
-repo work), served by the queue broker over a dedicated Turso store, with a
+The queue is the fleet's shared work queue: one queue of _tasks_
+(units of repo work), served by the queue broker over Cloudflare D1 `fleet-queue`
+via `d1-gateway` (speaking the Hrana/libSQL `turso` backend protocol), with a
 GitHub-issue-comment fallback queue behind it. The client surface is
 `fleet queue` (argv0 alias `repo-queue`) with 45 verbs. The count is one per
 dispatch arm of `run()` in the client, which is also the command list
@@ -482,19 +483,24 @@ record from the broker's handoff sink that `claim --handoff` picks
 from: the sink routes a task, the handoff reference attests a
 transfer.
 
-## The Turso store
+## The queue store (D1 via `d1-gateway`, Hrana protocol)
 
+The broker's `turso` (`TursoBackend`) Hrana/libSQL client defaults to
+`https://d1-gateway.developing-today.workers.dev/db/fleet-queue` (#22556),
+backed by Cloudflare D1 `fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`).
 The broker creates its schema at backend start. The `tasks` table carries:
-`id`, `queue`, `title`, `body`, `payload` (default `'{}'`), `dedupe_key`,
-`priority`, `status` (default `'queued'`), `not_before`, `worker_id`,
-`claimed_at`, `lease_until`, `lane_id`, `platform`, `attempts` (default 0),
-`max_attempts` (default 1000), the claim stamps (`claim_provider`,
-`claim_model`, `claim_variant`, `claim_session_id`), `progress` and `result`
-(default `'{}'`), `last_error`, the park columns (`park_kind`, `wait_kind`,
-`ready_condition`, `required_budget_minutes`, `last_checked_at`,
-`check_outcome`), the dep-block columns (`blocked_deps`,
-`dep_next_recheck_at`, `dep_blocked_until`, `dep_recheck_seconds`),
-timestamps, and `completed_at`. Its `(queue, dedupe_key)` index is
+`id`, `queue`, `manual_only`, `title`, `body`, `payload` (default `'{}'`),
+`metadata`, `dedupe_key`, `priority`, `status` (default `'queued'`),
+`not_before`, `worker_id`, `claimed_at`, `lease_until`, `lane_id`, `platform`,
+`attempts` (default 0), `max_attempts` (default 1000), the claim stamps
+(`claim_provider`, `claim_model`, `claim_variant`, `claim_session_id`),
+`resume_session_id`, `progress` and `result` (default `'{}'`), `last_error`,
+the park columns (`park_kind`, `wait_kind`, `ready_condition`),
+`required_budget_minutes`, `last_checked_at`, `check_outcome`, timestamps
+(`created_at`, `updated_at`, `completed_at`), the dep-block columns
+(`blocked_deps`, `dep_next_recheck_at`, `dep_blocked_until`, `dep_recheck_seconds`),
+and the resolution columns (`resolution`, `resolution_category`, `resolution_substatus`),
+plus `resolution_reason`, `resolution_ref`, `resolved_by`, and `resolved_at`. Its `(queue, dedupe_key)` index is
 deliberately **not unique** — enqueue dedupe is a read-then-insert check.
 Alongside: `leases` (one row per task), `lanes` (seeded with the 156
 canonical lanes when empty), `workers`, `checkpoints`, `repo_task_lane_ledger`,
