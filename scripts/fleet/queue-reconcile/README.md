@@ -107,17 +107,18 @@ report names the failed repo in an ERRORS section.
 
 ## Schedule
 
-`systemd/queue-coverage-reconcile.{service,timer}`: hourly at `:41`
+[`systemd/queue-coverage-reconcile.service`](systemd/queue-coverage-reconcile.service) and
+[`systemd/queue-coverage-reconcile.timer`](systemd/queue-coverage-reconcile.timer): hourly at `:41`
 (`OnCalendar=*-*-* *:41:00`, `Persistent=true`, `RandomizedDelaySec=5m`;
-tracked in `../../../doc/fleet-schedule-registry.md`). The service runs
+tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)). The service runs
 **observe-only** until `import` is written
 to `~/.config/queue-reconcile/mode` — the same two-step rollout the
 sweeper's revalidator uses, so the first cycles can be reviewed before
 anything is enqueued automatically.
 
 On the AMD NixOS host, the hourly service and timer are declared by
-`nixos/home/queue-coverage-reconcile.nix` and enabled from
-`nixos/hosts/default.nix`. The mode file remains the switch from
+[`nixos/home/queue-coverage-reconcile.nix`](../../../nixos/home/queue-coverage-reconcile.nix) and enabled from
+[`nixos/hosts/default.nix`](../../../nixos/hosts/default.nix). The mode file remains the switch from
 observe-only to import; the default first-run behavior enqueues nothing.
 
 The AMD timer uses the Home Manager GitHub CLI package and disables
@@ -143,8 +144,8 @@ systemctl --user enable --now queue-coverage-reconcile.timer
 python3 -I scripts/fleet/queue-reconcile/test_check_coverage.py
 ```
 
-Also run daily in CI inside `.github/workflows/scripts-test.yml`
-(`17 7 * * *` UTC + `workflow_dispatch`, #8028).
+Also run daily in CI inside [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml)
+(`17 7 * * *` UTC + `workflow_dispatch`, #8028; tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4).
 
 Offline: `--fixture` replaces both the GitHub enumeration and the broker
 call, and a stub `fleet` binary records enqueues, so no live access and

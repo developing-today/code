@@ -317,3 +317,14 @@ $ fleet agent shortlist fill
 ```
 
 Tops the local shortlist up to 8 entries from the priority candidates.
+
+## Environment variables
+
+In addition to `$FLEET_AGENT` (fallback for `--agent` in `doctor` and `next`), `fleet-agent` reads the following environment variables:
+
+| Variable | Effect |
+| --- | --- |
+| `FLEET_AGENT_PROFILE` | Overrides the agent profile file path when `--profile` is omitted (before falling back to the XDG config path; `crates/fleet-agent/src/enroll.rs`). |
+| `FLEET_SHORTLIST` | Overrides the shortlist file path when `--shortlist` is omitted (before falling back to the XDG state path; `crates/fleet-agent/src/shortlist.rs`). |
+| `FLEET_AGENT_GH` | Overrides the GitHub route tried first from this seat during `fleet agent next` (`crates/fleet-agent/src/next.rs`). |
+| `FLEET_MCP_ACCESS_TOKEN` | Default token-store reference name (`DEFAULT_MCP_TOKEN_STORE_REF`) recorded for MCP enrollment (`crates/fleet-agent/src/enroll.rs`). |
