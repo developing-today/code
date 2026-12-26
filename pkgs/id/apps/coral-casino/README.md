@@ -26,7 +26,9 @@ a shared lead, D within four chips, F otherwise) when the match ends.
   single deck. No splits, insurance or surrender.
 - **auto** plays one human decision with the same policy the bots use at
   the chosen difficulty (and deals when no hand is live); **cpu** advances
-  a computer seat manually in hosts without automatic scheduling. Easy
+  a computer seat manually in hosts without automatic scheduling;
+  **advance** runs every computer seat in a row until a human seat
+  or the end of the match. Easy
   players stand at 13, normal players at 17, and hard players use soft
   totals, doubling opportunities and the dealer's exposed card.
 - **reset** replays the same match keeping the human count and difficulty.
@@ -48,13 +50,13 @@ Declared in `app.toml` (`id = "coral-casino"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From `pkgs/id/apps/coral-casino/` inside `nix develop ./pkgs/id` (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc  # 42 inline expect checks in game/Game.roc
+roc test game/main.roc  # 43 inline expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
 
-Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
+Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
 
 ## Host ABI & Platform Contracts
 
