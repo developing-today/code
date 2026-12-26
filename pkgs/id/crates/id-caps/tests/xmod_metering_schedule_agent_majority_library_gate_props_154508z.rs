@@ -280,12 +280,12 @@ proptest! {
         rate in 1_u64..=10_000,
         amount in 1_u64..=1_000,
         expected in 0_u64..=20_000,
-        tolerance in 0_u64..=20_000,
+        tolerance in 0_u32..=20_000,
     ) {
         let sched = MeteringSchedule::new(1).with_rate("graph", WorkDimension::RowsVisited, rate);
         let actual = (rate * amount).div_ceil(1_000);
         let cal = Calibration {
-            tolerance,
+            tolerance_bps: tolerance,
             cases: vec![CalibrationCase {
                 name: "graph_rows".to_owned(),
                 sample: WorkSample::new("graph", [(WorkDimension::RowsVisited, amount)]),
@@ -293,18 +293,16 @@ proptest! {
             }],
         };
 
-        let checked = cal.check(&sched);
-        prop_assert!(checked.is_ok());
-        if let Ok(drifts) = checked {
-            let diff = actual.abs_diff(expected);
-            if diff <= tolerance {
-                prop_assert!(drifts.is_empty());
-            } else {
-                prop_assert_eq!(drifts.len(), 1);
-                prop_assert_eq!(drifts[0].expected, HostUnits(expected));
-                prop_assert_eq!(drifts[0].actual, HostUnits(actual));
-                prop_assert_eq!(drifts[0].delta, diff);
-            }
+        let drifts = cal.check(&sched);
+        let diff = actual.abs_diff(expected);
+        let within =
+            u128::from(diff) * 10_000 <= u128::from(expected) * u128::from(tolerance);
+        if within {
+            prop_assert!(drifts.is_empty());
+        } else {
+            prop_assert_eq!(drifts.len(), 1);
+            prop_assert_eq!(drifts[0].expected, HostUnits(expected));
+            prop_assert_eq!(drifts[0].actual, Ok(HostUnits(actual)));
         }
     }
 
@@ -353,12 +351,9 @@ proptest! {
         prop_assert_eq!(store.version(), 1);
         prop_assert_eq!(store.profile(), &profile);
 
-        let json_res = store.to_json();
-        prop_assert!(json_res.is_ok());
-        if let Ok(raw) = json_res {
-            let decoded: Result<WorldProfile, _> = serde_json::from_str(&raw);
-            prop_assert_eq!(decoded.ok(), Some(profile));
-        }
+        let raw = store.to_json();
+        let decoded: Result<WorldProfile, _> = serde_json::from_value(raw["profile"].clone());
+        prop_assert_eq!(decoded.ok(), Some(profile));
     }
 
     /// Property 6: `Visitors` enforces agent-key exclusion, role-ceiling scoping,
