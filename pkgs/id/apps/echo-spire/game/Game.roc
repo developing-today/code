@@ -2377,3 +2377,46 @@ expect {
         restore("ES3|5|1|5|0|0|0|hint") == init(0) and
         legacy_es2.hints_used == 1 and legacy_es2.debt == 5
 }
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    rematched.restarts == 1
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    rematched.debt == 5
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    death_penalty(rematched) == 10
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    restore(snapshot(rematched)) == rematched
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    hinted_again = update(wiped, 1, "hint")
+    hinted_again.debt == 43
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    hinted_again = update(wiped, 1, "hint")
+    hinted_again.hints_used == 3
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    hinted_again = update(wiped, 1, "hint")
+    restore(snapshot(hinted_again)) == hinted_again
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    restore(snapshot(wiped)) == wiped
+}
