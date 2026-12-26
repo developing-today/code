@@ -152,9 +152,10 @@ proptest! {
         drop(opened);
 
         prop_assert!(world_bound_to_partition(dir.path(), &world_id, jurisdiction));
+        let other_world = format!("{world_id}-other");
         prop_assert!(!world_bound_to_partition(
             dir.path(),
-            &format!("{}-other", world_id),
+            &other_world,
             jurisdiction
         ));
         prop_assert!(!world_bound_to_partition(
