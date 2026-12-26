@@ -642,3 +642,93 @@ expect restore("RC1102w|c3").hints == 1 and restore("RC1102w|c3").floor == 1
 ## Button-only win and lose, using exactly the declared Buttons labels.
 expect List.fold(["[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Left]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]"], init(0), |m, b| update(m, 1, b)).phase == "won"
 expect List.fold(List.repeat("[Wait]", 120), update(init(0), 1, "[Left]"), |m, b| update(m, 1, b)).phase == "lost"
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).seed == hinted.seed
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).difficulty == hinted.difficulty
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).phases == hinted.phases
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).dive == hinted.dive
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).fly == hinted.fly
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).beat == hinted.beat
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).x == hinted.x
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).y == hinted.y
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).best == hinted.best
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).lives == hinted.lives
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).clock == hinted.clock
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).filled == hinted.filled
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).points == hinted.points
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).phase == hinted.phase
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).notice == hinted.notice
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).path == hinted.path
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).hints == hinted.hints
+}
+
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    restore(snapshot(hinted)).floor == hinted.floor
+}
