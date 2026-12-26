@@ -99,7 +99,8 @@ proptest! {
         prop_assert!(
             authorizer
                 .dispatch(LoginRequest::OidcLoginStart, now)
-                .is_err()
+                .is_err(),
+            "oidc start must be refused"
         );
         prop_assert!(
             authorizer
@@ -110,7 +111,8 @@ proptest! {
                     },
                     now,
                 )
-                .is_err()
+                .is_err(),
+            "opaque start must be refused"
         );
         let signed_unknown = SignedBinding::enrol(make_statement(&account, &key1, 1), &key1).unwrap();
         prop_assert!(
@@ -122,7 +124,8 @@ proptest! {
                     },
                     now,
                 )
-                .is_err()
+                .is_err(),
+            "enrolment with an unknown session must be refused"
         );
 
         // Unbound account reads None and refuses challenge issuance.
@@ -210,7 +213,8 @@ proptest! {
                     LoginRequest::VerifyChallenge { response },
                     now.saturating_add(1),
                 )
-                .is_err()
+                .is_err(),
+            "challenge replay must be refused"
         );
 
         // A challenge presented at or past expiry (now + ttl) must fail.
@@ -235,7 +239,8 @@ proptest! {
                     },
                     now.saturating_add(ttl).saturating_add(1),
                 )
-                .is_err()
+                .is_err(),
+            "expired challenge must be refused"
         );
     }
 }
