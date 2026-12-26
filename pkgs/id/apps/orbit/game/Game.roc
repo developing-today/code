@@ -1922,3 +1922,24 @@ expect {
     fv = update(f10, 1, "Right Fire")
     fv.phase == "wave-clear" and fv.score == 500 and fv.tick == 42
 }
+
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "a") and List.any(w5e.enemies, |e| e.id == "c")
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "a") and List.any(w5e.enemies, |e| e.id == "d")
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "b") and List.any(w5e.enemies, |e| e.id == "c")
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "b") and List.any(w5e.enemies, |e| e.id == "d")
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "c") and List.any(w5e.enemies, |e| e.id == "d")
+expect List.len(w5e.enemies) == 2 and List.any(w5e.enemies, |e| e.id == "a") and List.any(w5e.enemies, |e| e.id == "b")
+expect List.len(w5j.enemies) == 2 and List.any(w5j.enemies, |e| e.id == "c") and List.any(w5j.enemies, |e| e.id == "d")
+expect List.any(w5j.enemies, |e| e.id == "c" and e.x == 0)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.x == 1)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.x == 2)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.x == 3)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.y == 0)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.y == 1)
+expect List.any(w5j.enemies, |e| e.id == "c" and e.y == 2)
+expect List.any(w5j.enemies, |e| e.id == "d" and e.x == 2)
+expect List.any(w5j.enemies, |e| e.id == "d" and e.x == 3)
+expect List.len(w5j.shots) == 0
+expect List.len(w5j.shots) == 1
+expect List.any(w5i.enemies, |e| e.id == "c" and e.x == 0)
+expect List.any(w5i.enemies, |e| e.id == "c" and e.x == 1)
