@@ -85,7 +85,7 @@ proptest! {
         ];
         expected.sort_by_key(|(is_down, prio, pos, _)| (*is_down, *prio, *pos));
         let expected_order: Vec<String> = expected.into_iter().map(|(_, _, _, id)| id).collect();
-        prop_assert_eq!(planned.order, expected_order);
+        prop_assert_eq!(planned.order.clone(), expected_order);
 
         // Deterministic on repeated calls with identical inputs.
         let planned_again = plan(req_id, &remotes, &policies, &disabled, Some(&advice), now);
@@ -212,7 +212,7 @@ proptest! {
         let outcome = search.outcome();
         prop_assert!(outcome.local_not_found);
         prop_assert_eq!(outcome.failed_at, vec!["p1".to_owned()]);
-        prop_assert_eq!(outcome.not_asked, vec!["p2".to_owned()]);
+        prop_assert_eq!(outcome.not_asked.clone(), vec!["p2".to_owned()]);
         prop_assert!(outcome.pending.is_none());
         prop_assert!(outcome.has_gaps());
         prop_assert_eq!(outcome.stopped, Some(StopReason::Deadline));
