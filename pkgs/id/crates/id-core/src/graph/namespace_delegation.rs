@@ -244,6 +244,7 @@ impl NamespaceDelegation {
         Ok(delegation)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn validate(&self) -> Result<(), NamespaceDelegationError> {
         let delegate_vk = ed25519_dalek::VerifyingKey::from_bytes(&self.delegate_key)
             .map_err(|_| invalid("delegate_key", "must be a valid Ed25519 public key"))?;
@@ -287,6 +288,7 @@ impl NamespaceDelegation {
     }
 
     /// Canonical CBOR payload bytes, with absent optional fields omitted.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn payload_bytes(&self) -> Result<Vec<u8>, NamespaceDelegationError> {
         self.validate()?;
         let mut fields = vec![
@@ -505,6 +507,7 @@ fn string_field<'a>(
         _ => Err(invalid(name, "must be text")),
     }
 }
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn bytes32_field(
     fields: &BTreeMap<&str, &Value>,
     name: &'static str,
