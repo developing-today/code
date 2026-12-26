@@ -274,8 +274,8 @@ proptest! {
         prop_assert_eq!(&result.degraded[0].why, &Absence::MissingComponent);
         prop_assert_eq!(result.degraded[1].component.as_str(), "canvas");
         prop_assert_eq!(
-            result.degraded[1].why,
-            Absence::MissingCapabilities(vec![missing_cap.clone()])
+            &result.degraded[1].why,
+            &Absence::MissingCapabilities(vec![missing_cap.clone()])
         );
 
         prop_assert!(result.outcome.allow_direct_ipc);
@@ -346,7 +346,7 @@ proptest! {
                 prop_assert_eq!(err.platform.as_str(), platform_name.as_str());
                 prop_assert_eq!(err.missing.len(), 2);
                 prop_assert_eq!(err.missing[0].component.as_str(), "accelerator");
-                prop_assert_eq!(err.missing[0].why, Absence::MissingComponent);
+                prop_assert_eq!(&err.missing[0].why, &Absence::MissingComponent);
                 prop_assert_eq!(err.missing[1].component.as_str(), "canvas");
                 prop_assert_eq!(
                     &err.missing[1].why, &
