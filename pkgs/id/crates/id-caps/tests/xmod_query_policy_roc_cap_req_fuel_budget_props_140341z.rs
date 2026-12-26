@@ -210,7 +210,7 @@ proptest! {
 
         let auth_next = StubAuthority {
             allowed: BTreeSet::new(),
-            generation: gen.wrapping_add(1),
+            generation: generation.wrapping_add(1),
         };
         let p_auth = ClassifiedGraphPolicy {
             authority: &auth_next,
