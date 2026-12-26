@@ -188,7 +188,7 @@ proptest! {
                     WorldScopes::GUEST,
                 )
                 .await
-                .map_err(|err| TestCaseError::fail(format!("valid invite failed: {err}")))?;
+                .map_err(|err| TestCaseError::fail(format!("valid invite failed: {err:?}")))?;
             prop_assert!(!ok.capability.is_empty());
             prop_assert!(ok.participant_id > 0);
             Ok(())
@@ -273,7 +273,7 @@ proptest! {
                 .presentation_policy()
                 .await
                 .map_err(|err| TestCaseError::fail(format!("presentation_policy failed: {err}")))?;
-            prop_assert_eq!(saved, policy);
+            prop_assert_eq!(saved.clone(), policy);
             prop_assert_eq!(read_back, saved);
 
             // Writable handle cannot be attached as a member read replica.
@@ -317,7 +317,7 @@ proptest! {
             let invite = service
                 .invite(Some(&secret), "Viewer".to_owned(), Some(60), None)
                 .await
-                .map_err(|err| TestCaseError::fail(format!("invite failed: {err}")))?;
+                .map_err(|err| TestCaseError::fail(format!("invite failed: {err:?}")))?;
             let hub = WorldHub::single(service);
 
             let mut io = ScriptedIo::new(vec![
@@ -399,7 +399,7 @@ proptest! {
             let invite = service
                 .invite(Some(&secret), "Agent".to_owned(), Some(60), None)
                 .await
-                .map_err(|err| TestCaseError::fail(format!("invite failed: {err}")))?;
+                .map_err(|err| TestCaseError::fail(format!("invite failed: {err:?}")))?;
             let hub = WorldHub::single(service);
 
             let mut io = ScriptedIo::new(vec![

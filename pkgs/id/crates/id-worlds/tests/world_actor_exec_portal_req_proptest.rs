@@ -85,12 +85,12 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("WorldCore::new failed: {err}")))?;
             let handle = WorldHandle::spawn(core);
 
-            let before_audit = handle.audit_records().len();
+            let before_audit = handle.shared_audit_log().len();
             let _book = handle
                 .admin_set_portal_grant(peer.clone(), true)
                 .await
                 .map_err(|err| TestCaseError::fail(format!("grant failed: {err}")))?;
-            prop_assert!(handle.audit_records().len() > before_audit);
+            prop_assert!(handle.shared_audit_log().len() > before_audit);
 
             // Oversized payload (> 16_384 bytes) is refused in Phase 1 precheck
             // and on inbound delivery.
