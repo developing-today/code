@@ -559,7 +559,7 @@ expect {
 # Oracle: legacy v1 snapshots still restore (level 1, no hints), and a
 # v2 snapshot preserves level, hints, pause, help and the notice.
 expect {
-    legacy_summit = "S10A${RocText.text_of(summit.tape)}"
+    legacy_summit = legacy_snapshot(summit)
     dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
     restore("S10@") == init(0)
         and restore(legacy_summit) == summit
