@@ -88,7 +88,7 @@ proptest! {
         let removed = reg
             .unpublish(&content_hash, &good_sig)
             .map_err(|err| TestCaseError::fail(format!("author unpublish failed: {err}")))?;
-        prop_assert_eq!(removed.identity().content_hash, content_hash);
+        prop_assert_eq!(removed, record);
         prop_assert!(reg.is_empty());
 
         // AdmitAuthors refuses unauthorized signers and admits listed signers.
