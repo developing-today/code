@@ -814,3 +814,42 @@ expect points({ ..init(0), phase: "won", difficulty: 1 }) == 2220
     and points({ ..init(0), phase: "won", difficulty: 3 }) == 3220
     and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
     and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
+expect play(init(0), "ax").path == "ax"
+expect play(init(0), "ax").path == "a#"
+expect restore("WF1102ax") == init(0)
+expect {
+    unknown = update(init(0), 1, "Banana")
+    unknown.path == "!"
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    unknown.breaks == 12
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    unknown.clock == 0
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    unknown.cursor == 88
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    Str.contains(unknown.note, "Unknown command")
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    update(init(0), 1, "nextplease") == unknown
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    update(init(0), 1, "Breaks") == unknown
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    restore(snapshot(unknown)) == unknown
+}
+expect {
+    unknown = update(init(0), 1, "Banana")
+    update(unknown, 1, "Level").difficulty == 3
+}
