@@ -233,13 +233,30 @@ def classify_pull_entry(meta, *, repo, allowed_fork_owners):
     else:
         is_fork = True
 
-    if is_private and is_fork:
+    non_public_vis = None
+    for candidate in (
+        meta.get("visibility"),
+        ((meta.get("head") or {}).get("repo") or {}).get("visibility")
+        if isinstance(meta.get("head"), dict) and isinstance(meta["head"].get("repo"), dict)
+        else None,
+    ):
+        if isinstance(candidate, str) and candidate.strip().lower() in (
+            "private",
+            "internal",
+            "restricted",
+        ):
+            non_public_vis = candidate.strip().lower()
+            break
+
+    if is_private or non_public_vis is not None:
+        vis_out = "private" if is_private else non_public_vis
+        reason = "private_fork" if is_fork else "non_public_visibility"
         return {
             "eligible": False,
             "fork": True,
             "untrusted": True,
-            "visibility": "private",
-            "reason": "private_fork",
+            "visibility": vis_out,
+            "reason": reason,
             "head_repo": head_repo,
         }
     if not head_repo:
@@ -806,8 +823,8 @@ def _upload_and_verify_bytes(bucket, key, local_path, staging, label):
 _MISSING_PREFIX_MARKERS = (
     "directory not found",
     "object not found",
-    "not found",
     "no such file or directory",
+    "doesn't exist",
     "nosuchkey",
 )
 

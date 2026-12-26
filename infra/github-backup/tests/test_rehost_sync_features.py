@@ -757,16 +757,69 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertTrue(object_exists(scratch, fb))
 
     def test_lsf_optional_returns_empty_on_missing_prefix_and_raises_on_auth_error(self):
-        # Oracle: missing R2 prefix returns "" cleanly; auth/network errors propagate.
-        with patch.object(
-            rehost_publish, "_run", side_effect=RuntimeError("directory not found")
+        # Oracle: exact missing R2 prefix messages return "" cleanly; unrelated
+        # auth/DNS/binary/config errors containing bare "not found" propagate.
+        for ok_msg in (
+            "directory not found",
+            "object not found",
+            "no such file or directory",
+            "bucket doesn't exist",
+            "NoSuchKey",
         ):
-            self.assertEqual(rehost_publish._lsf_optional("b", "o/r/generations/g1/"), "")
-        with patch.object(
-            rehost_publish, "_run", side_effect=RuntimeError("403 AccessDenied")
+            with self.subTest(ok_msg=ok_msg):
+                with patch.object(
+                    rehost_publish, "_run", side_effect=RuntimeError(ok_msg)
+                ):
+                    self.assertEqual(
+                        rehost_publish._lsf_optional("b", "o/r/generations/g1/"), ""
+                    )
+        for bad_msg in (
+            "403 AccessDenied",
+            "401 Unauthorized: token not found",
+            "dial tcp: lookup s3.r2.dev: host not found",
+            "rclone: command not found",
+            "section 'r2bak' not found",
         ):
-            with self.assertRaisesRegex(RuntimeError, "403 AccessDenied"):
-                rehost_publish._lsf_optional("b", "o/r/generations/g1/")
+            with self.subTest(bad_msg=bad_msg):
+                with patch.object(
+                    rehost_publish, "_run", side_effect=RuntimeError(bad_msg)
+                ):
+                    with self.assertRaises(RuntimeError):
+                        rehost_publish._lsf_optional("b", "o/r/generations/g1/")
+
+    def test_internal_and_restricted_visibility_fail_closed(self):
+        # Oracle: visibility "internal" / "restricted" / "private" (any case)
+        # fail closed even for same-repo or allowlisted forks.
+        for vis in ("internal", "INTERNAL", "restricted", "Restricted", "private"):
+            with self.subTest(vis=vis):
+                verdict = rehost_publish.classify_pull_entry(
+                    {
+                        "number": 18,
+                        "head_repo": "owner/repo",
+                        "is_fork": False,
+                        "visibility": vis,
+                    },
+                    repo="owner/repo",
+                    allowed_fork_owners=["owner"],
+                )
+                self.assertEqual(verdict["eligible"], False)
+                self.assertEqual(verdict["fork"], True)
+                self.assertEqual(verdict["untrusted"], True)
+                self.assertEqual(verdict["visibility"], vis.lower())
+        nested = rehost_publish.classify_pull_entry(
+            {
+                "number": 19,
+                "head_repo": "owner/repo",
+                "is_fork": False,
+                "visibility": "public",
+                "head": {"repo": {"full_name": "owner/repo", "visibility": "Internal"}},
+            },
+            repo="owner/repo",
+            allowed_fork_owners=["owner"],
+        )
+        self.assertEqual(nested["eligible"], False)
+        self.assertEqual(nested["fork"], True)
+        self.assertEqual(nested["untrusted"], True)
 
     def test_rehost_publish_invalid_repo_and_bucket_exit_2(self):
         # Oracle (#3352): unsafe --repo / --bucket exit 2 before any R2/git work.

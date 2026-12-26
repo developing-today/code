@@ -141,13 +141,16 @@ jobs:
                       break
                   pages += 1
                   yield batch
+                  expected_prefix = f"https://api.github.com/repos/{repo}/pulls"
                   next_url = None
                   for part in link.split(","):
-                      if 'rel="next"' in part:
+                      if re.search(r';\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:;|$))', part, re.IGNORECASE):
                           match = re.search(r"<([^>]+)>", part)
-                          if match and match.group(1).startswith("https://api.github.com/"):
-                              next_url = match.group(1)
-                              break
+                          if match:
+                              candidate = match.group(1)
+                              if candidate == expected_prefix or candidate.startswith(expected_prefix + "?"):
+                                  next_url = candidate
+                                  break
                   url = next_url
 
           pulls = []

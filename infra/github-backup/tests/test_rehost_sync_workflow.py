@@ -120,15 +120,90 @@ class RehostSyncWorkflowTests(unittest.TestCase):
 
     def test_incremental_default_false_and_pr_pagination_follows_link_next(self):
         # Oracle: incremental defaults to false until M3 conjunctive delta selection
-        # deploys live, and PR metadata fetches all open PRs via Link rel="next".
+        # deploys live, and PR metadata pagination restricts Link rel=next strictly
+        # to the target repo /pulls endpoint while matching rel case-insensitively.
+        import io
+        import json
+        import textwrap
+        import urllib.request
+        from unittest.mock import patch
+
         inc_block = re.search(
             r"(?ms)^      incremental:\n(.*?)(?=^      include_pull_refs:)", self.text
         )
         self.assertIsNotNone(inc_block)
         self.assertRegex(inc_block.group(1), r"(?m)^        default: false$")
-        self.assertIn('rel="next"', self.text)
         self.assertIn("state=open", self.text)
         self.assertIn("state=closed", self.text)
+
+        fn_match = re.search(
+            r"(?ms)(^          def iter_pages\(.*?^                  url = next_url\n)",
+            self.text,
+        )
+        self.assertIsNotNone(fn_match)
+        fn_src = textwrap.dedent(fn_match.group(1))
+        repo = "org/repo"
+        ns = {
+            "json": json,
+            "re": re,
+            "urllib": urllib,
+            "headers": {},
+            "repo": repo,
+        }
+        exec(compile(fn_src, "<workflow-iter-pages>", "exec"), ns)
+        iter_pages = ns["iter_pages"]
+
+        def run_case(link_header):
+            visited = []
+
+            class FakeResp(io.BytesIO):
+                def __init__(self, body, headers):
+                    super().__init__(body)
+                    self.headers = headers
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_a):
+                    self.close()
+
+            def fake_urlopen(req, timeout=30):
+                visited.append(req.full_url)
+                hdrs = {"Link": link_header} if len(visited) == 1 else {}
+                return FakeResp(json.dumps([{"number": len(visited)}]).encode(), hdrs)
+
+            with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+                pages = list(
+                    iter_pages(
+                        f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=100",
+                        max_pages=5,
+                    )
+                )
+            return len(pages), visited
+
+        for blocked in (
+            '<https://evil.example/repos/org/repo/pulls?page=2>; rel="next"',
+            '<http://api.github.com/repos/org/repo/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repos/OTHER/PRIVATE/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repos/org/repo/pulls2?page=2>; rel="next"',
+            '<https://api.github.com/repos/org/repo/pulls/123>; rel="next"',
+            '<https://api.github.com/repos/org/repo/pulls?page=2>; rel="next-page"',
+        ):
+            with self.subTest(blocked=blocked):
+                count, visited = run_case(blocked)
+                self.assertEqual(count, 1)
+                self.assertEqual(len(visited), 1)
+
+        for allowed in (
+            '<https://api.github.com/repos/org/repo/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repos/org/repo/pulls?page=2>; REL="next"',
+            '<https://api.github.com/repos/org/repo/pulls?page=2>; rel=next',
+            '<https://api.github.com/repos/org/repo/pulls>; rel=next; title="p2"',
+        ):
+            with self.subTest(allowed=allowed):
+                count, visited = run_case(allowed)
+                self.assertEqual(count, 2)
+                self.assertEqual(len(visited), 2)
 
 
 if __name__ == "__main__":
