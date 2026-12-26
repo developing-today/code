@@ -957,9 +957,9 @@ expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 90
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
 expect {
     unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
-    saved = program.snapshot(unsafe_notice)
+    saved = App.program.snapshot(unsafe_notice)
     Str.contains(saved, "#status 1 The ?")
-    and program.snapshot(program.restore(saved)) == saved
+    and App.program.snapshot(App.program.restore(saved)) == saved
 }
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
