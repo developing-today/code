@@ -1,6 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Cross-module property-based tests for `federation::slices::b02_key_revocation`,
 //! `b03_replay_guard`, and `b04_signature_suites` (Run 55, Refs #4406).
+//!
+//! ABI boundary note: pure Rust property-based test suite for `id-sync`
+//! federation slices (`b02_key_revocation`, `b03_replay_guard`,
+//! `b04_signature_suites`). Exports no FFI symbols or Roc host shims;
+//! host ABI contracts live in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::federation::slices::b02_key_revocation::{

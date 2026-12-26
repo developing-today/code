@@ -9,7 +9,11 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  formatSafeSystemIdLabel,
+} from "../system-registry.mjs";
 
 export const CHIP8_SYSTEM_ID = "chip8";
 export const CHIP8_PROFILE_ID = "chip8";
@@ -35,6 +39,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   chip8: {
     profileId: "chip8",
     displayName: "CHIP-8",
+    compatibility: {
+      upstreamName: "CHIP-8",
+      tier: "cartridge-runtime",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
     width: 64,
@@ -48,6 +59,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   superchip: {
     profileId: "superchip",
     displayName: "Super-CHIP",
+    compatibility: {
+      upstreamName: "Super-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "Super-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
     width: 128,
@@ -61,6 +79,13 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
   xochip: {
     profileId: "xochip",
     displayName: "XO-CHIP",
+    compatibility: {
+      upstreamName: "XO-CHIP",
+      tier: "cartridge-runtime",
+      guestFormat: "XO-CHIP bytecode ROM (.ch8)",
+      scope:
+        "Pure Roc XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID/Roc app platform.",
+    },
     maxRomBytes: XOCHIP_MAX_ROM_BYTES,
     maxMemoryBytes: XOCHIP_MEM_BYTES,
     width: 128,
@@ -95,6 +120,9 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
     profileId: spec.profileId,
     displayName: spec.displayName,
     runtimeId: "chip8-roc",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: { ...spec.compatibility },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
@@ -133,6 +161,9 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: CHIP8_PROFILE_ID,
   displayName: "CHIP-8",
   runtimeId: "chip8-roc",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: { ...CHIP8_PROFILE_LIMITS.chip8.compatibility },
   declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
   status: "active",
@@ -337,10 +368,13 @@ export function createChip8Adapter({
   executionTier = null,
   profileId = null,
 } = {}) {
-  const baseDesc = descriptor ?? CHIP8_SYSTEM_DESCRIPTOR;
+  const baseDesc =
+    descriptor === null || descriptor === undefined || descriptor === CHIP8_SYSTEM_DESCRIPTOR
+      ? CHIP8_SYSTEM_DESCRIPTOR
+      : assertDescriptorForSystem(descriptor, CHIP8_SUPPORTED_PROFILES, "CHIP-8");
   if (profileId !== null && !SUPPORTED_PROFILE_SET.has(profileId)) {
     throw new RangeError(
-      `Unsupported CHIP-8 profile: '${String(profileId)}' (supported: ${CHIP8_SUPPORTED_PROFILES.join(", ")})`,
+      `Unsupported CHIP-8 profile: '${formatSafeSystemIdLabel(profileId)}' (supported: ${CHIP8_SUPPORTED_PROFILES.join(", ")})`,
     );
   }
   const lockedProfile = profileId !== null ? profileId : null;
@@ -914,4 +948,69 @@ export function createChip8Adapter({
     getDiagnostics,
     getRecords: () => cachedRecords,
   });
+}
+
+export function createAdapter(options) {
+  if (options === undefined || options === null || typeof options !== "object") {
+    return createChip8Adapter();
+  }
+  if (Array.isArray(options)) {
+    return createChip8Adapter();
+  }
+  const isDirectDescriptor =
+    !("descriptor" in options) &&
+    !("systemDescriptor" in options) &&
+    !("host" in options) &&
+    !("executionTier" in options) &&
+    ("limits" in options ||
+      "capabilities" in options ||
+      "license" in options ||
+      "cabinetRoute" in options ||
+      "displayName" in options);
+  if (isDirectDescriptor) {
+    const checked = assertDescriptorForSystem(options, CHIP8_SUPPORTED_PROFILES, "CHIP-8");
+    const prof = SUPPORTED_PROFILE_SET.has(checked.profileId)
+      ? checked.profileId
+      : checked.systemId;
+    return createChip8Adapter({ descriptor: checked, profileId: prof });
+  }
+
+  const rawHost = options.host;
+  const rawTier = options.executionTier;
+  const rawSystemDescriptor = options.systemDescriptor;
+  const rawDescriptor = options.descriptor;
+  const rawProfileId = options.profileId;
+  const rawSystemId = options.systemId;
+
+  if (rawSystemId !== undefined && !SUPPORTED_PROFILE_SET.has(rawSystemId)) {
+    throw new Error(
+      `Unsupported systemId '${formatSafeSystemIdLabel(rawSystemId)}' for CHIP-8 adapter`,
+    );
+  }
+  let checkedDesc;
+  const chosenDesc =
+    rawSystemDescriptor !== undefined ? rawSystemDescriptor : rawDescriptor;
+  if (rawSystemDescriptor !== undefined && rawDescriptor !== undefined) {
+    assertDescriptorForSystem(rawDescriptor, CHIP8_SUPPORTED_PROFILES, "CHIP-8");
+  }
+  if (chosenDesc !== undefined) {
+    checkedDesc = assertDescriptorForSystem(chosenDesc, CHIP8_SUPPORTED_PROFILES, "CHIP-8");
+    if (rawSystemId !== undefined && checkedDesc.systemId !== rawSystemId) {
+      throw new Error(
+        `Unsupported systemId '${formatSafeSystemIdLabel(rawSystemId)}' for CHIP-8 adapter`,
+      );
+    }
+  }
+  const normalized = {};
+  if (rawHost !== undefined) normalized.host = rawHost;
+  if (rawTier !== undefined) normalized.executionTier = rawTier;
+  if (checkedDesc !== undefined) normalized.descriptor = checkedDesc;
+  if (rawProfileId !== undefined) {
+    normalized.profileId = rawProfileId;
+  } else if (rawSystemId !== undefined) {
+    normalized.profileId = rawSystemId;
+  } else if (checkedDesc !== undefined && SUPPORTED_PROFILE_SET.has(checkedDesc.profileId)) {
+    normalized.profileId = checkedDesc.profileId;
+  }
+  return createChip8Adapter(normalized);
 }

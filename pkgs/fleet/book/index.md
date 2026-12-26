@@ -68,36 +68,36 @@ was invoked under, and on the host's configuration; a domain it cannot use
 answers with a stub message and exit code 69. The full mechanics are in
 [The shape of the binary](getting-started/shape.md).
 
-| Domain          | Purpose                                                                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queue`         | The repo work queue: enqueue, claim, and complete tasks through the queue broker. Alias: `repo-queue`.                                                                           |
-| `serve`         | Run a fleet daemon role (queue-broker, secrets-broker, search, proxy) in the foreground. Aliases: `queue-broker`, `secrets-broker`.                                              |
+| Domain          | Purpose                                                                                                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queue`         | The repo work queue: enqueue, claim, and complete tasks through the queue broker. Alias: `repo-queue`.                                                                                  |
+| `serve`         | Run a fleet daemon role (queue-broker, secrets-broker, search, proxy) in the foreground. Aliases: `queue-broker`, `secrets-broker`.                                                     |
 | `proxy`         | The session proxy: serve the broker socket, connect or init through it, run recovery SSH, splice raw TCP streams, or transfer files (`get`/`put`/`copy`). Alias: `laptop-agent-broker`. |
-| `dispatch`      | Thin client over pm-stack dispatch: status, launch, and enqueue verbs.                                                                                                           |
-| `dispatch-test` | Explicit-dispatch CI test: scan fleet repos for free Actions capacity, submit a job, track its stored status.                                                                    |
-| `secrets`       | Resolve secrets by name: the secrets broker first, Bitwarden as fallback.                                                                                                        |
-| `gh`            | The real `gh` CLI, passed through under a rotating fleet token (the fleet's GitHub Apps, then personal last); rate-limit and permission failures fail over to the next token.    |
-| `bridge`        | Fleet messaging through the message bridge: central sends messages or commands to an agent, a group, or all; agents read their mailbox, answer, and ack.                         |
-| `orgs`          | Turso-backed GitHub org, App and installation registry.                                                                                                                          |
-| `kv`            | Key/value bytes for this session in the host-local store: get, set, list, delete, clear-override and revert, per namespace; snapshot and restore back up the whole host store.   |
-| `deploy`        | Deployable-unit ownership registry checks and deterministic affected-unit planning (`deploy-units/v1`, `deploy-plan/v1`, `fu-hash/1`).                                           |
-| `id`            | Iroh-native ID transport: `session-key` mints this session's NodeId stamp.                                                                                                       |
-| `opencode`      | OpenCode through fleet: `endpoint` reports the resolved target, `raw` sends a path and body, and `session`/`model`/`generate`/`media` provide typed OpenCode API commands.       |
-| `openchamber`   | OpenChamber through fleet: `endpoint` reports the resolved target (delegating to the `openchamber` CLI unless overridden) and `raw` sends a path and body.                       |
-| `mcpx`          | mcpx through fleet: `endpoint` reports the resolved target (delegating socket resolution to `mcpx` unless overridden) and `raw` sends a path and body.                           |
-| `mcp`           | MCP server: `serve` registers fleet into mcpx and forwards to it; `serve --standalone` speaks MCP over stdio, one tool per command of this build.                                |
-| `remote`        | Named connections to other fleet instances: add, remove, list, show and stats; each pins the peer identity and names its auth route.                                             |
-| `agent`         | The agent's front door: enrol an agent of any kind, check what this seat reaches, and take the next piece of work down the intake ladder.                                        |
-| `shell`         | Run a command, or open a shell, where builds belong: the laptop, a codespace, or here.                                                                                           |
-| `search`        | Atlas corpus search over the session history (hybrid full-text plus vector search). Alias: `atlas-search`.                                                                       |
-| `cert`          | PKI/X.509: root and issuer CAs, leaf certificates, chains and bundles. Alias: `pki`.                                                                                             |
-| `laptop-agent`  | Client for the laptop-agent daemon: run and manage jobs on the laptop. Alias: `laptop-agent`.                                                                                    |
-| `commander`     | Tier T1 (commander/fleet) of the laptop route forms: run commands on the laptop through the Desktop Commander MCP endpoint.                                                      |
-| `http`          | Tier T2 (http/fleet) of the laptop route forms: the laptop-agent daemon HTTP API as a fleet subcommand (HTTP legs only; never ssh).                                              |
-| `ssh`           | Tier T3 (ssh/fleet) of the laptop route forms: real SSH to the laptop under a binary-owned client contract.                                                                      |
-| `laptop`        | Tier T0 (tiered/fleet) of the laptop route forms: the generic tiered command — walks T1 → T2 → T3 and reports the serving tier.                                                  |
-| `host`          | Resolve a host name through the machine registry and select a transport offer and invocation form with `fleet-pool`; `fleet host laptop` resolves the amd record.                |
-| `actions`       | Live short-lived exec sessions inside GitHub Actions runners: start a session in a runner, run commands in it, stream its IO, renew or extend its lease, close it.               |
+| `dispatch`      | Thin client over pm-stack dispatch: status, launch, and enqueue verbs.                                                                                                                  |
+| `dispatch-test` | Explicit-dispatch CI test: scan fleet repos for free Actions capacity, submit a job, track its stored status.                                                                           |
+| `secrets`       | Resolve secrets by name: the secrets broker first, Bitwarden as fallback.                                                                                                               |
+| `gh`            | The real `gh` CLI, passed through under a rotating fleet token (the fleet's GitHub Apps, then personal last); rate-limit and permission failures fail over to the next token.           |
+| `bridge`        | Fleet messaging through the message bridge: central sends messages or commands to an agent, a group, or all; agents read their mailbox, answer, and ack.                                |
+| `orgs`          | Turso-backed GitHub org, App and installation registry.                                                                                                                                 |
+| `kv`            | Key/value bytes for this session in the host-local store: get, set, list, delete, clear-override and revert, per namespace; snapshot and restore back up the whole host store.          |
+| `deploy`        | Deployable-unit ownership registry checks and deterministic affected-unit planning (`deploy-units/v1`, `deploy-plan/v1`, `fu-hash/1`).                                                  |
+| `id`            | Iroh-native ID transport: `session-key` mints this session's NodeId stamp.                                                                                                              |
+| `opencode`      | OpenCode through fleet: `endpoint` reports the resolved target, `raw` sends a path and body, and `session`/`model`/`generate`/`media` provide typed OpenCode API commands.              |
+| `openchamber`   | OpenChamber through fleet: `endpoint` reports the resolved target (delegating to the `openchamber` CLI unless overridden) and `raw` sends a path and body.                              |
+| `mcpx`          | mcpx through fleet: `endpoint` reports the resolved target (delegating socket resolution to `mcpx` unless overridden) and `raw` sends a path and body.                                  |
+| `mcp`           | MCP server: `serve` registers fleet into mcpx and forwards to it; `serve --standalone` speaks MCP over stdio, one tool per command of this build.                                       |
+| `remote`        | Named connections to other fleet instances: add, remove, list, show and stats; each pins the peer identity and names its auth route.                                                    |
+| `agent`         | The agent's front door: enrol an agent of any kind, check what this seat reaches, and take the next piece of work down the intake ladder.                                               |
+| `shell`         | Run a command, or open a shell, where builds belong: the laptop, a codespace, or here.                                                                                                  |
+| `search`        | Atlas corpus search over the session history (hybrid full-text plus vector search). Alias: `atlas-search`.                                                                              |
+| `cert`          | PKI/X.509: root and issuer CAs, leaf certificates, chains and bundles. Alias: `pki`.                                                                                                    |
+| `laptop-agent`  | Client for the laptop-agent daemon: run and manage jobs on the laptop. Alias: `laptop-agent`.                                                                                           |
+| `commander`     | Tier T1 (commander/fleet) of the laptop route forms: run commands on the laptop through the Desktop Commander MCP endpoint.                                                             |
+| `http`          | Tier T2 (http/fleet) of the laptop route forms: the laptop-agent daemon HTTP API as a fleet subcommand (HTTP legs only; never ssh).                                                     |
+| `ssh`           | Tier T3 (ssh/fleet) of the laptop route forms: real SSH to the laptop under a binary-owned client contract.                                                                             |
+| `laptop`        | Tier T0 (tiered/fleet) of the laptop route forms: the generic tiered command — walks T1 → T2 → T3 and reports the serving tier.                                                         |
+| `host`          | Resolve a host name through the machine registry and select a transport offer and invocation form with `fleet-pool`; `fleet host laptop` resolves the amd record.                       |
+| `actions`       | Live short-lived exec sessions inside GitHub Actions runners: start a session in a runner, run commands in it, stream its IO, renew or extend its lease, close it.                      |
 
 Alongside the domains there are five built-in commands that are not domains:
 `init` (autostart this host's roles per the host manifest), `session bind`

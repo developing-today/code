@@ -80,7 +80,11 @@ fn inventory_rejects_dangling_links_and_unresolved_property_subjects() {
 fn undirected_link_canonicalization_and_strict_schema_rejections() {
     let id_a = cid(b"alpha");
     let id_b = cid(b"beta");
-    let (lo, hi) = if id_a <= id_b { (id_a.clone(), id_b.clone()) } else { (id_b.clone(), id_a.clone()) };
+    let (lo, hi) = if id_a <= id_b {
+        (id_a.clone(), id_b.clone())
+    } else {
+        (id_b.clone(), id_a.clone())
+    };
 
     // Constructor canonicalizes undirected endpoints regardless of argument order.
     let u1 = link(&hi, "peer", &lo, "note", true).unwrap();

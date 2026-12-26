@@ -21,7 +21,7 @@ The word list is the [EFF large wordlist](https://www.eff.org/dice) by the Elect
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "password-entropy"`, `version = "0.1.0"`, web adapter route `/password-entropy`):
+Declared in `app.toml` (`id = "password-entropy"`, `name = "Password Entropy & Passphrase Estimator"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/password-entropy"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/password-entropy-web.wasm"`
@@ -32,7 +32,7 @@ Declared in `app.toml` (`id = "password-entropy"`, `version = "0.1.0"`, web adap
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc
+roc test core/main.roc  # 38 inline expect tests in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

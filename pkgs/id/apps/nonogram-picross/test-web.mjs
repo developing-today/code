@@ -63,6 +63,14 @@ function solve(rows, cols) {
 
 const click = (button, x, y) => JSON.stringify({ type: "pointer", event: "release", button, is_click: true, x, y });
 
+// Junk input is a loud ERROR message with zero game-state change, so
+// state comparisons ignore only the message field of the snapshot.
+const stateOf = (saved) => {
+  const doc = JSON.parse(saved);
+  delete doc.message;
+  return JSON.stringify(doc);
+};
+
 let played = 0;
 for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
   const game = await WebWasmApp.instantiate(bytes, seed);
@@ -76,10 +84,13 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
   assert.equal(initial.row_clues.length, n);
   assert.equal(initial.col_clues.length, n);
 
+  assert.ok(game.view().includes("Buttons: hint | next | reset | help |"), "verbatim state-aware Buttons row");
+  assert.ok(game.view().includes("SCORE:") && game.view().includes("GRADE:"), "score and grade lines");
   for (const bad of ["fill 0 1", `fill ${n + 1} 1`, "clear 1 1", "row 1 #", "nonsense", click("primary", n, 0)]) {
     const before = game.snapshot();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.equal(stateOf(game.snapshot()), stateOf(before), `illegal move changed state: ${bad}`);
+    assert.ok(game.view().includes("ERROR:"), `illegal move must be a loud ERROR: ${bad}`);
   }
 
   const answer = solve(initial.row_clues, initial.col_clues);
@@ -103,7 +114,8 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
   assert.notEqual(done.picture, "");
   const after = game.snapshot();
   game.update(1, click("primary", 0, 0));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  assert.equal(stateOf(game.snapshot()), stateOf(after), "moves after the win are rejected");
+  assert.ok(game.view().includes("ERROR:"), "moves after the win are a loud ERROR");
   played += 1;
 }
 console.log(`Nonogram Picross web WASM solved and won ${played} seeded deals from clues alone`);

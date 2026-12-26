@@ -101,7 +101,8 @@ function apply(m, cmd) {
   if (head === "sep") return { ...m, sep: Number(a) };
   if (head === "align") return { ...m, ali: Number(a) };
   if (head === "cohere") return { ...m, coh: Number(a) };
-  if (head === "boids") return { ...m, boids: flock(m.seed, Number(a)) };
+  // Flock size is setup only: once the flock has flown, boids N is refused.
+  if (head === "boids") return m.tick > 0 ? m : { ...m, boids: flock(m.seed, Number(a)) };
   if (head === "predator") return { ...m, pred: a === "on" };
   if (head === "obstacle") return { ...m, obs: [...m.obs, { x: Number(a), y: Number(b), r: Number(c) }] };
   if (head === "goal") return { ...m, goal: a === "off" ? null : { x: Number(a), y: Number(b) } };
@@ -123,7 +124,7 @@ function agree(app, ref, label) {
 // Flock size is setup-only, so `boids 30` comes before the first tick.
 const script = [
   "boids 30", "step 20", "sep 8", "obstacle 24 12 4", "step 15", "predator on", "step 30", "goal 6 18",
-  "cohere 6", "step 25", "align 1", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
+  "cohere 6", "step 25", "align 1", "boids 20", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
 ];
 let checked = 0;
 for (const seed of [0, 1, 7, 42]) {
@@ -150,17 +151,14 @@ for (const seed of [0, 1, 7, 42]) {
   assert.equal(resumed.records().hash, hash(apply(ref, "step 40")));
 }
 
-// Illegal input never changes state (only the notice), junk is a loud
-// ERROR, and a goal can be set with a tap.
+// Illegal input changes nothing but the notice, and a goal can be set with a tap.
+const settled = snap => { const { notice, ...rest } = JSON.parse(snap); return JSON.stringify(rest); };
 const app = await WebWasmApp.instantiate(bytes, 5n);
 for (const bad of ["", "step 0", "step 10001", "sep 11", "boids 1", "boids 41", "obstacle 48 0 2", "obstacle 1 1 7", "goal 0 24", "tick", "pause", "predator off", "fly"]) {
-  const before = JSON.parse(app.snapshot());
+  const before = settled(app.snapshot());
   app.update(1, bad);
-  const after = JSON.parse(app.snapshot());
-  assert.deepEqual(after.history, before.history, `illegal command changed history: ${bad}`);
-  assert.equal(after.tick, before.tick, `illegal command changed tick: ${bad}`);
-  assert.equal(after.hash, before.hash, `illegal command changed flock: ${bad}`);
-  assert.match(app.view(), /Notice: (ERROR|Rejected):/, `illegal command was silent: ${bad}`);
+  assert.equal(settled(app.snapshot()), before, `illegal command changed state: ${bad}`);
+  assert.match(app.records().notice, /^Rejected: /, `illegal command ${bad} should say why`);
 }
 app.update(1, "fly");
 assert.ok(app.view().includes("Notice: ERROR: unknown command"), "junk input is not a loud ERROR");

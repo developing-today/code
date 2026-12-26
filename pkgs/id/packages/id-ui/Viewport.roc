@@ -1,16 +1,16 @@
 ## Pure cross-platform responsive viewport breakpoints and scroll-window geometry for Android, desktop, web, and TUI Roc hosts.
 ## Uses Material/adaptive logical width breakpoints (`600`, `840`, `1200` dp/px) and saturating scroll math.
 Viewport := {}.{
-    ScrollWindow := {
+    ScrollWindow : {
         offset : U64,
         viewport_extent : U64,
         content_extent : U64,
-    }.{}
+    }
 
-    VisibleRange := {
+    VisibleRange : {
         first_index : U64,
         last_exclusive : U64,
-    }.{}
+    }
 
     ## Classify logical viewport width into adaptive breakpoints (`Compact < 600`, `Medium < 840`, `Expanded < 1200`, `Large >= 1200`).
     classify_width : U64 -> [Compact, Medium, Expanded, Large]
@@ -81,7 +81,7 @@ Viewport := {}.{
     ## Returns `{ first_index: 0, last_exclusive: 0 }` when `item_extent == 0`, `item_count == 0`, or `viewport_extent == 0`.
     visible_range : U64, U64, U64, U64 -> VisibleRange
     visible_range = |scroll_offset, viewport_extent, item_extent, item_count| {
-        if item_extent == 0 || item_count == 0 || viewport_extent == 0 {
+        if item_extent == 0 or item_count == 0 or viewport_extent == 0 {
             { first_index: 0, last_exclusive: 0 }
         } else {
             first = scroll_offset // item_extent
@@ -100,7 +100,7 @@ Viewport := {}.{
     is_item_visible : U64, U64, U64, U64, U64 -> Bool
     is_item_visible = |index, scroll_offset, viewport_extent, item_extent, item_count| {
         range = visible_range(scroll_offset, viewport_extent, item_extent, item_count)
-        index >= range.first_index && index < range.last_exclusive
+        index >= range.first_index and index < range.last_exclusive
     }
 }
 
@@ -120,5 +120,5 @@ expect Viewport.scroll_progress_bps({ offset: 450, viewport_extent: 600, content
 expect Viewport.scroll_progress_bps({ offset: 0, viewport_extent: 600, content_extent: 400 }) == 10_000
 expect Viewport.visible_range(100, 250, 50, 20) == { first_index: 2, last_exclusive: 7 }
 expect Viewport.visible_range(0, 200, 0, 20) == { first_index: 0, last_exclusive: 0 }
-expect Viewport.is_item_visible(6, 100, 250, 50, 20) == Bool.true
-expect Viewport.is_item_visible(7, 100, 250, 50, 20) == Bool.false
+expect Viewport.is_item_visible(6, 100, 250, 50, 20) == Bool.True
+expect Viewport.is_item_visible(7, 100, 250, 50, 20) == Bool.False

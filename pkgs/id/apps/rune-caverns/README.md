@@ -75,9 +75,22 @@ permissions in `app.toml`.
 
 `reset` and `retry` both restart preserving seed, difficulty, Heat,
 ledger and profile; abandoning a live run records a failed attempt
-without shard pay. Legacy snapshots restore unchanged, and `records`
-gains an additive `grade` field.
-`records` preserves all existing fields (including `app_result`) and adds:
+without shard pay.
+
+### Snapshot & `records` Schemas
+
+`snapshot` encodes `R1` + 7-digit offset seed (`1000000 + seed`) +
+1-digit `difficulty` (`1`–`3`) + canonical `path`, plus an optional
+`!<100 + heat>` suffix (`101`–`120`) when `heat > 0`. `restore` accepts
+10–134 UTF-8 bytes and replays the path, accepting only an exact
+re-encode (`snapshot(replay) == input`) and falling back to `init(0)`
+otherwise; legacy heat-0 `R1` snapshots restore unchanged.
+
+`records` emits a single JSON object containing base fields `humans` (`1`),
+`seat` (`1`), `cpu` (`false`), `difficulty`, `p1`, `score`, `grade`,
+`depth`, `turns`, `hp`, `gold`, and `app_result` (`app_id: "rune-caverns"`,
+`result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`,
+`summary`), plus:
 
 - `run_history`: `id.roguelike.ledger/v1` JSON ledger of all attempts.
 - `run_stats`: `id.roguelike.stats/v1` aggregate stats (wins, losses, streaks, nemesis).
@@ -88,10 +101,15 @@ gains an additive `grade` field.
 
 ## Platforms & build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
+`app.toml` declares `id = "rune-caverns"` (`name = "Rune Caverns"`,
+`version = "0.1.0"`, `primary_genre = "roguelike"`,
+`genres = ["roguelike", "adventure"]`), `[program] kind = "roc-world"`
+(`source = "program/"`), `[interfaces.web] mode = "adapter"`
+(`route = "/rune-caverns"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
-`route = "/rune-caverns"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]`
-(`game/Game.roc` contains 63 `expect` tests).
+`purity = "pure"`, and `permissions = ["graph", "graph.read"]`.
+`game/Game.roc` defines `wants = |_m| "{}"` (graph operations are exported
+passively in `records` JSON) and contains 63 `expect` tests.
 
 ```sh
 roc test game/main.roc

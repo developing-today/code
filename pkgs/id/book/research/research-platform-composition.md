@@ -5,6 +5,8 @@ _Track D of the ID research fan-out ([#18437](https://github.com/developing-toda
 _Companion chapter: `research-platforms.md` (also Track D) covers the declaration artefact and the pre-flight template; this chapter covers the component catalogue, the requirement-expression design, composition, the Kitty/companion platform, and the conformance kit._
 
 > **Status update (2026-12-06, Phase 4):** Foundational Rust library contracts for §2–§5 and §8 landed in Phase 4 (`#18437`): `pkgs/id/crates/id-caps/src/cap_expr.rs` (`IDEA-0446` / `IDEA-0534`), `pkgs/id/crates/id-caps/src/preflight.rs` (`preflight_with_expr`), `pkgs/id/crates/id-caps/src/specialization.rs` (`IDEA-0447` / `IDEA-0533`), `pkgs/id/crates/id-caps/src/composition_purity.rs` (`WorldPurityVector`, `evaluate_dual_vector`, `EmbedBreach`), `pkgs/id/crates/id-caps/src/conformance_kit.rs` (`IDEA-0452` / `IDEA-0529` / `IDEA-0539`), and `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs` (see [Platform development: declarations and pre-flight](../development/platform-development.md)). Client/server pre-flight wire negotiation (`SessionCapabilityAgreement` handshake), runtime `id serve` enforcement, `semantic/2` lowerers, `id-companion/1` processes, and ECS projection benchmarks remain follow-up work.
+>
+> **Status update (2026-12-25, #32083):** Fantasy-console and retro-hardware targets under `pkgs/id/platforms/fantasy-console/` are classified as **cartridge machine profiles** (`kind = "cartridge-machine"`, `roc_app_platform = false`), not ID/Roc app execution platforms. Promotion to an ID/Roc app platform requires passing `#21467` (`id-platform-conformance`) over a measured majority of ordinary eligible catalog apps.
 
 ## The answer first
 
@@ -113,7 +115,7 @@ The method that follows: build a platform at one capability level at a time, dec
 
 - **3 months:** the pre-flight answer is never wrong — "you can't run this world, and here is the exact missing piece" is trusted because it has never lied; degraded starts say what they degraded.
 - **1 year:** users choose platforms the way they choose shells today, and worlds advertise their specializations the way apps advertise permissions — a world's manifest is a thing users actually read.
-- **2 years:** third-party platforms exist (a fantasy-console platform, a Kitty/companion platform not built by the core team) and the conformance kit, not reputation, is why users trust them.
+- **2 years:** third-party platforms (such as a Kitty/companion platform not built by the core team, or any future target that clears `#21467` `id-platform-conformance` over ordinary catalog apps) earn trust through the conformance kit rather than reputation, while fixed-capability cartridge machines remain honestly labeled as cartridge machine runtimes (`#32083`).
 - **5 years:** the declaration format is the boring, stable centre: components and capabilities have been added for years without a format break, because the expression language was kept too small to need one.
 
 ## Sources
@@ -121,5 +123,5 @@ The method that follows: build a platform at one capability level at a time, dec
 - The fan-out prompt, Track D and the standing rules quoted in it: `doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`.
 - In-tree state read at `f85a41c42d`: platform crates `id-platform-html`, `id-platform-gemini`, `id-platform-gopher`; shells `id-web`, `id-tui-shell`, `id-native-shell`, `id-hw-shell`, `id-android-remote`; `id-bevy-bridge`, `id-bevy-presenter`; `crates/id-caps/src/composition_purity.rs` and `crates/id-caps/src/world_caps/purity.rs`.
 - Landed precedents: #18746 fetch-source declarations (PR #18775; disclosure PR #18812), #18744 purity levels (PR #18788).
-- Sibling chapters: `research-clients.md` (shells and the partial-display measurement rule), `research-purity.md` (Track G), `research-transports.md` (Track E, latency honesty), `research-apps.md` (Track F, fantasy consoles as fixed platforms).
+- Sibling chapters: `research-clients.md` (shells and the partial-display measurement rule), `research-purity.md` (Track G), `research-transports.md` (Track E, latency honesty), `research-apps.md` (Track F, fantasy consoles — classified under `#32083` as fixed-capability cartridge machine profiles).
 - External systems named: Kitty graphics protocol (kovidgoyal/kitty), Bevy ECS, EnTT, Flecs, WASM-4, TIC-80, Croquet (via Track A).

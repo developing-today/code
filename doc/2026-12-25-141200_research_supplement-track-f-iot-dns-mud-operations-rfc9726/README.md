@@ -10,6 +10,7 @@
 Manufacturer Usage Descriptions (MUD, RFC 8520) express device Access Control Lists (ACLs) using DNS names, yet the policy enforcement point (typically a firewall) sees only Layer 3 IP addresses and Layer 4 ports. RFC 9726 models how MUD controllers perform forward DNS lookups and refresh mappings by TTL, highlighting why shared recursive resolvers (such as residential CPE co-hosting firewall, MUD controller, and caching resolver) avoid split-view ACL drift.
 
 ### Anti-Patterns That Break MUD Enforcement (Section 4 & Appendix A)
+
 - **IP Address Literals**: Hardcoding or returning IP literals in firmware-update protocols breaks dual-stack / NAT64+DNS64 (RFC 6146 / RFC 6147) reachability, complicates TLS certificate validation and multi-tenant SNI (RFC 6066), and forces constant MUD file churn.
 - **Non-Deterministic Third-Party CDN Names**: Returning unpredictable cloud storage or CDN hostnames outside manufacturer control prevents pre-populating MUD ACLs.
 - **Overly Generic Shared Hostnames**: Using a single shared hostname (e.g., `s3.example.com`) allows a compromised IoT device to reach unrelated customer buckets because MUD filters endpoints/ports, not HTTPS URL paths.
@@ -19,13 +20,13 @@ Manufacturer Usage Descriptions (MUD, RFC 8520) express device Access Control Li
 
 RFC 9726 establishes five core BCP recommendations for MUD-compatible IoT DNS usage:
 
-| Practice | Operational Requirement |
-| :--- | :--- |
-| **Consistently Use DNS** | Avoid IP literals in all device and firmware-update protocols; use DNS names throughout. |
-| **Manufacturer-Controlled Primary Names** | Allocate distinct DNS names per logical function inside manufacturer-owned zones, using CNAME aliases to production/CDN backends. |
-| **Stable CDN DNS Names** | Prefer CDNs with reasonable TTLs and complete, permuted A/AAAA RRsets rather than ultra-low-TTL partial subsets. |
-| **Avoid Tailored DNS Responses** | Do not rely on `edns-client-subnet` (RFC 7871) or geolocation-tailored partial replies that diverge between the device and MUD controller. |
-| **Prefer DHCP / RA-Learned Resolvers** | Use locally provisioned resolvers via DHCP, IPv6 RA (RFC 8106), or ADD discovery (RFC 9462 / RFC 9463). Fall back to public resolvers only on repeated total failure, and explicitly declare any fallback resolver IPs and ports (53, 853 for DoT, 443 for DoH) in the MUD file. |
+| Practice                                  | Operational Requirement                                                                                                                                                                                                                                                          |
+| :---------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Consistently Use DNS**                  | Avoid IP literals in all device and firmware-update protocols; use DNS names throughout.                                                                                                                                                                                         |
+| **Manufacturer-Controlled Primary Names** | Allocate distinct DNS names per logical function inside manufacturer-owned zones, using CNAME aliases to production/CDN backends.                                                                                                                                                |
+| **Stable CDN DNS Names**                  | Prefer CDNs with reasonable TTLs and complete, permuted A/AAAA RRsets rather than ultra-low-TTL partial subsets.                                                                                                                                                                 |
+| **Avoid Tailored DNS Responses**          | Do not rely on `edns-client-subnet` (RFC 7871) or geolocation-tailored partial replies that diverge between the device and MUD controller.                                                                                                                                       |
+| **Prefer DHCP / RA-Learned Resolvers**    | Use locally provisioned resolvers via DHCP, IPv6 RA (RFC 8106), or ADD discovery (RFC 9462 / RFC 9463). Fall back to public resolvers only on repeated total failure, and explicitly declare any fallback resolver IPs and ports (53, 853 for DoT, 443 for DoH) in the MUD file. |
 
 ## 3. F903: mDNS/DNS-SD Interactions, Privacy, and Security Trade-Offs
 

@@ -28,10 +28,12 @@ All chips are fictional, local to the run and have no monetary value. There are 
 
 Declared in `app.toml`:
 
+- **App:** `id = "moon-wheel"`, `name = "Moon Wheel"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program:** `[program] kind = "roc-world"`, `source = "program/"`
 - **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
-- **Web Interface:** `route = "/moon-wheel"`, `wasm_bundle = "web/moon-wheel-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 44 inline `expect` tests in `game/Game.roc`)
+- **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/moon-wheel"`, `wasm_bundle = "web/moon-wheel-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 45 inline `expect` tests in `game/Game.roc`)
 
 Build and check from `pkgs/id/apps/moon-wheel/`:
 

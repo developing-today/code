@@ -41,22 +41,23 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
-## Only buttons that work in the current state are declared, and each
-## label is a command verbatim (e.g. [Save 150] sends "Save 150").
+## Only buttons that work in the current state are declared, as the
+## exact lowercase command tokens verbatim, pipe-separated (e.g.
+## "save 150.00" is typed exactly so); no bracketed/capitalised dead
+## labels. Idle workspace undo is not declared: with no history it
+## is a no-op.
 button_row : Model -> Str
 button_row = |model| {
     if model.game_status == 1 {
-        undo = if model.game_has_prev { " [Undo]" } else { "" }
-        hint = if hint_available(model) { " [Hint]" } else { "" }
-        "Buttons: [Save ${decimal(model.game_income)}]${hint}${undo} [Restart] [Help]"
+        undo = if model.game_has_prev { "undo | " } else { "" }
+        hint = if hint_available(model) { "hint | " } else { "" }
+        "Buttons: save ${decimal(model.game_income)} | ${hint}${undo}status | restart | help"
     } else if model.game_status == 2 {
-        "Buttons: [Next] [Help]"
+        "Buttons: next | status | help"
     } else if model.game_status == 3 {
-        "Buttons: [Restart] [Help]"
-    } else if model.weeks != 0 {
-        "Buttons: [Challenge] [Example] [Undo] [Help]"
+        "Buttons: restart | status | help"
     } else {
-        "Buttons: [Challenge] [Example] [Help]"
+        "Buttons: challenge | example | help"
     }
 }
 
@@ -78,7 +79,17 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Enter 0 if you are starting from scratch. Use whole weeks and omit currency signs. ${help} Game: challenge, save <amount>, hint (-50 pts, max 3/level), undo, next, restart, status. Calculator/workspace locked while playing. ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| {
+    ## Intercept reset before dispatch: the dispatch reset callback
+    ## receives no model, so it cannot enforce the mid-challenge
+    ## lock or preserve the host seed (see run_words).
+    words = List.keep_if(Str.split_on(raw, " "), |word| !Str.is_empty(word))
+    if List.len(words) == 1 and Commands.arg(canonical_words(words), 0) == "reset" {
+        run_words(model, words)
+    } else {
+        Commands.dispatch(model, raw, 160, "Enter 0 if you are starting from scratch. Use whole weeks and omit currency signs. ${help} Game: challenge, save <amount>, hint (-50 pts, max 3/level), undo, next, restart (live restart after a month forfeits: score halved, hints carried; a loss retry is eased +1 month), status. Calculator/workspace locked while playing. ${workspace_help}", { reset: init, example, apply: run_words })
+    }
+}
 
 ## A verb glued to its argument ("save150") gets pointed feedback
 ## instead of falling through to the calculator's generic help.
@@ -126,9 +137,16 @@ run_words = |model, words| {
         if List.len(canon) != 1 {
             { ..model, ok: Bool.False, message: "Type ${first} on its own." }
         } else if first == "help" {
-            { ..model, ok: Bool.True, message: "${help} Game: challenge, save <amount>, hint (-50 pts, max 3/level), undo, next, restart, status. Calculator/workspace locked while playing. ${workspace_help}" }
+            { ..model, ok: Bool.True, message: "${help} Game: challenge, save <amount>, hint (-50 pts, max 3/level), undo, next, restart (live restart after a month forfeits: score halved, hints carried; a loss retry is eased +1 month), status. Calculator/workspace locked while playing. ${workspace_help}" }
+        } else if first == "reset" and model.game_level != 0 {
+            ## No mid-round escape: reset must not refund hints, dodge
+            ## a loss halving, or drop banked points. Abandoning is
+            ## challenge new / restart, both priced; see apply_game.
+            { ..model, ok: Bool.False, message: "Reset is locked while a challenge is on level ${model.game_level.to_str()} (${game_status_word(model)}); it would refund hints and drop banked points. Use restart or challenge new (both priced), or next after a win. Game unchanged." }
         } else if first == "reset" {
-            init(0)
+            ## Preserve the host seed: resetting to seed 0 would deal
+            ## the canonical, already-memorised board every time.
+            init(model.game_seed)
         } else if model.game_status == 1 {
             { ..model, ok: Bool.False, message: "Example is locked during the challenge (calculator oracle). Month not used; your game is unchanged." }
         } else {
@@ -168,6 +186,7 @@ Model : {
     game_prev_status : U64,
     game_prev_hints : U64,
     game_seed : U64,
+    game_ease : U64,
     game_has_prev : Bool,
     message : Str,
     ok : Bool,
@@ -204,7 +223,10 @@ init = |seed| {
     game_prev_score: 0,
     game_prev_status: 0,
     game_prev_hints: 0,
-    game_seed: seed,
+    ## Normalised so any host seed snapshots/restores (decode caps
+    ## the seed) and variant arithmetic can never overflow.
+    game_seed: seed % 1000000000,
+    game_ease: 0,
     game_has_prev: Bool.False,
     message: help,
     ok: Bool.True,
@@ -535,7 +557,7 @@ level_shock = |level| if level >= 5 { 7000 } else { 2000 + level * 1000 }
 ## variant 0..4 shifts target, cap, and shock together, rotating by
 ## level, and stays winnable because the cap shift outruns the target.
 variant_for : U64, U64 -> U64
-variant_for = |seed, level| if seed == 0 { 0 } else { (seed + level - 1) % 5 }
+variant_for = |seed, level| if seed == 0 { 0 } else { ((seed % 5) + ((level - 1) % 5)) % 5 }
 
 target_for : U64, U64 -> U64
 target_for = |seed, level| level_target(level) + variant_for(seed, level) * 1000
@@ -563,20 +585,24 @@ terminal_hint = |model| {
     }
 }
 
-## Every grade is reachable: winning a month early is the fastest
-## possible finish on this ladder, so S rewards that without hints.
+## Every grade is reachable: S is a month-early, hint-free, uneased
+## win (the fastest finish this ladder allows); A/B/C/D step down by
+## spare months and hints; a close loss (>=90% of target) is E, else F.
 grade : Model -> Str
 grade = |model| {
+    spare = if model.game_deadline > model.game_month { model.game_deadline - model.game_month } else { 0 }
     if model.game_status == 3 {
-        "F"
-    } else if model.game_deadline - model.game_month >= 1 and model.game_hints == 0 {
+        if model.game_balance * 10 >= model.game_target * 9 { "E" } else { "F" }
+    } else if spare >= 1 and model.game_hints == 0 and model.game_ease == 0 {
         "S"
-    } else if model.game_deadline - model.game_month >= 1 or model.game_hints == 0 {
+    } else if spare >= 1 or model.game_hints == 0 {
         "A"
     } else if model.game_hints <= 1 {
         "B"
-    } else {
+    } else if model.game_hints == 2 {
         "C"
+    } else {
+        "D"
     }
 }
 
@@ -626,12 +652,15 @@ hint_amount = |model| search_amount(model, model.game_balance, model.game_month,
 doomed : Model, U64, U64 -> Bool
 doomed = |model, balance, month| projected(model, balance, month, model.game_income) < model.game_target
 
-start_level : Model, U64, U64, U64 -> Model
-start_level = |model, level, banked, score| {
+## ease is 1 only on a retry after an actual loss: +1 month, grade
+## capped at A. It never stacks and resets on next / challenge new.
+start_level : Model, U64, U64, U64, U64 -> Model
+start_level = |model, level, banked, score, ease| {
     target = target_for(model.game_seed, level)
-    deadline = level_deadline(level)
+    deadline = level_deadline(level) + ease
     income = income_for(model.game_seed, level)
     shock = level_shock(level) + variant_for(model.game_seed, level) * 100
+    ease_note = if ease == 1 { " Eased retry: grade capped at A." } else { "" }
     {
         ..model,
         game_level: level,
@@ -651,9 +680,10 @@ start_level = |model, level, banked, score| {
         game_prev_score: score,
         game_prev_status: 1,
         game_prev_hints: 0,
+        game_ease: ease,
         game_has_prev: Bool.False,
         ok: Bool.True,
-        message: "Level ${level.to_str()}: GOAL save $${decimal(target)} in ${deadline.to_str()} months, up to $${decimal(income)}/month. Interest 1%/month; $${decimal(shock)} shock every 3rd month. Save an amount each month; hint costs 50 pts (max 3/level).",
+        message: "Level ${level.to_str()}: GOAL save $${decimal(target)} in ${deadline.to_str()} months, up to $${decimal(income)}/month. Interest 1%/month; $${decimal(shock)} shock every 3rd month. Save an amount each month; hint costs 50 pts (max 3/level). Restarting after a month forfeits (score halved, hints carried); losing earns an eased retry (+1 month).${ease_note}",
     }
 }
 
@@ -725,11 +755,10 @@ apply_save = |model, words| {
             }
         } else if month >= model.game_deadline {
             halved = score / 2
+            lost = { ..base, game_score: halved, game_status: 3 }
             {
-                ..base,
-                game_score: halved,
-                game_status: 3,
-                message: "LOSE. Grade F. Month ${month.to_str()}: $${decimal(balance)} of $${decimal(model.game_target)} at the deadline${shock_note}. Score halved to ${(model.game_banked + halved).to_str()}; restart keeps that score. Type restart to retry.",
+                ..lost,
+                message: "LOSE. Grade ${grade(lost)}. Month ${month.to_str()}: $${decimal(balance)} of $${decimal(model.game_target)} at the deadline${shock_note}. Score halved to ${(model.game_banked + halved).to_str()}; restart keeps that score and eases the retry (+1 month). Type restart to retry.",
             }
         } else {
             {
@@ -824,22 +853,37 @@ game_status_reply = |model, words| {
     }
 }
 
+## Priced abandonment: restarting or abandoning a LIVE round after
+## at least one month is a forfeit -- score halved exactly as a loss
+## would, so a doomed round cannot dodge the penalty by restarting
+## before the deadline. Hints already bought carry into the retry
+## (count and grade effect; no free repeat, hint bookkeeping resets),
+## and the carried score is capped at 500 minus 50 per carried hint,
+## so abandoning a hinted win cannot launder the hint cost either.
+## Month 0 with no month played is free to re-deal; a loss restart
+## keeps its already-halved score and gains the eased deadline.
+retry_score : Model -> U64
+retry_score = |model| {
+    raw = if model.game_status == 1 and model.game_month > 0 { model.game_score / 2 } else { model.game_score }
+    cap = 500 - model.game_hints * 50
+    if raw > cap { cap } else { raw }
+}
+
 apply_game : Model, List(Str) -> Model
 apply_game = |model, words| {
     first = Commands.arg(words, 0)
     if first == "challenge" {
         if List.len(words) == 2 and Commands.arg(words, 1) == "new" {
-            ## Abandoning never refunds hints: the current score (capped
-            ## at the 500 start) carries into the fresh campaign.
-            score = if model.game_level == 0 or model.game_score > 500 { 500 } else { model.game_score }
-            started = start_level(model, 1, 0, score)
-            { ..started, message: "Abandoned the old challenge and its banked points; score ${score.to_str()} kept (no hint refund). ${started.message}" }
+            score = if model.game_level == 0 { 500 } else { retry_score(model) }
+            started = start_level(model, 1, 0, score, 0)
+            forfeit = if model.game_status == 1 and model.game_month > 0 { "Forfeit: live round abandoned, score halved. " } else { "" }
+            { ..started, game_hints: model.game_hints, message: "${forfeit}Abandoned the old challenge and its banked points; score ${score.to_str()} kept (no hint refund; hints carried). ${started.message}" }
         } else if List.len(words) != 1 {
             game_error(model, "Type challenge on its own, or challenge new to abandon this game and start over.")
         } else if model.game_level != 0 {
             game_error(model, "A challenge is already ${game_status_word(model)} on level ${model.game_level.to_str()} with score ${total_score(model).to_str()}; challenge would drop it. ${terminal_hint(model)} Or type challenge new to abandon it.")
         } else {
-            start_level(model, 1, 0, 500)
+            start_level(model, 1, 0, 500, 0)
         }
     } else if first == "restart" {
         if List.len(words) != 1 {
@@ -849,9 +893,17 @@ apply_game = |model, words| {
         } else if model.game_status == 2 {
             game_error(model, "You won level ${model.game_level.to_str()}; restart would drop its ${model.game_score.to_str()} points. Type next to bank them.")
         } else {
-            score = if model.game_score > 500 { 500 } else { model.game_score }
-            started = start_level(model, model.game_level, model.game_banked, score)
-            { ..started, message: "Retry level ${model.game_level.to_str()} with score ${score.to_str()} (banked ${model.game_banked.to_str()} kept). ${started.message}" }
+            score = retry_score(model)
+            ease = if model.game_status == 3 { 1 } else { model.game_ease }
+            started = start_level(model, model.game_level, model.game_banked, score, ease)
+            note = if model.game_status == 1 and model.game_month > 0 {
+                "Forfeit: live round abandoned, score halved to ${score.to_str()} (banked ${model.game_banked.to_str()} kept, hints carried). "
+            } else if model.game_status == 3 {
+                "Eased retry of level ${model.game_level.to_str()} (+1 month) with score ${score.to_str()} (banked ${model.game_banked.to_str()} kept, hints carried). "
+            } else {
+                "Retry level ${model.game_level.to_str()} with score ${score.to_str()} (banked ${model.game_banked.to_str()} kept, hints carried). "
+            }
+            { ..started, game_hints: model.game_hints, message: "${note}${started.message}" }
         }
     } else if first == "next" {
         if List.len(words) != 1 {
@@ -861,7 +913,7 @@ apply_game = |model, words| {
         } else if model.game_status != 2 {
             game_error(model, "Next level unlocks after a WIN. ${terminal_hint(model)}")
         } else {
-            started = start_level(model, model.game_level + 1, model.game_banked + model.game_score, 500)
+            started = start_level(model, model.game_level + 1, model.game_banked + model.game_score, 500, 0)
             { ..started, message: "Banked ${model.game_score.to_str()} points. ${started.message}" }
         }
     } else if first == "save" {
@@ -891,7 +943,7 @@ game_progress_line = |model| {
     if model.game_status == 2 {
         "WIN! Grade ${grade(model)}. Type next for level ${(model.game_level + 1).to_str()}; banked score carries."
     } else if model.game_status == 3 {
-        "LOSE. Grade F. Type restart to retry level ${model.game_level.to_str()}."
+        "LOSE. Grade ${grade(model)}. Type restart for an eased retry (+1 month) of level ${model.game_level.to_str()}."
     } else {
         months_left = model.game_deadline - model.game_month
         shock_note = if (model.game_month + 1) % 3 == 0 { " Shock hits this month!" } else { " Shocks hit every 3rd month." }
@@ -943,6 +995,7 @@ game_fields = |m| Str.join_with([
     m.game_hint_balance.to_str(),
     m.game_prev_hints.to_str(),
     m.game_seed.to_str(),
+    m.game_ease.to_str(),
 ], " ")
 
 restored_game_message : Model -> Str
@@ -950,19 +1003,25 @@ restored_game_message = |model| {
     if model.game_status == 2 {
         "WIN restored on level ${model.game_level.to_str()}, grade ${grade(model)}. Type next. Score ${total_score(model).to_str()}."
     } else if model.game_status == 3 {
-        "LOSE restored on level ${model.game_level.to_str()}, grade F. Type restart. Score ${total_score(model).to_str()}."
+        "LOSE restored on level ${model.game_level.to_str()}, grade ${grade(model)}. Type restart for an eased retry (+1 month). Score ${total_score(model).to_str()}."
     } else {
         "Challenge restored: level ${model.game_level.to_str()}, month ${model.game_month.to_str()}/${model.game_deadline.to_str()}, score ${total_score(model).to_str()}.${game_warning(model, model.game_balance, model.game_month)}"
     }
 }
 
 ## Forged snapshots are rejected, legacy ones clamped to reachable:
-## 16-field (pre-hint) and 19-field (pre-seed) sg1 headers restore
-## with target/cap/deadline normalised to the canonical ladder for
-## their level and hints clamped to the cap; 20-field headers must
-## match the ladder for their seed exactly. Score, banked points,
-## and balances are bounded by what play can actually reach, so a
-## forged WIN cannot bank invented points via next.
+## 16-field (pre-hint), 19-field (pre-seed), and 20-field (pre-ease)
+## sg1 headers restore with target/cap/deadline normalised to the
+## canonical ladder for their level and hints clamped to the cap;
+## 21-field headers must match the ladder for their seed exactly,
+## deadline included (+1 only when the additive ease field is 1).
+## Every cap below is computed from bounds-checked values only --
+## forged fields (including the invalid sentinel) are clamped before
+## any arithmetic, so restore can never overflow. Score, banked
+## points, and balances are bounded by what play can actually reach
+## at that month/status/hint count, so a forged WIN cannot bank
+## invented points via next. Hints with hint_month 999 are carried
+## hints from a priced restart/abandon: no free repeat is owed.
 decode_game_snapshot : Str -> Try(Model, [BadSnapshot])
 decode_game_snapshot = |text| {
     parts = Str.split_on(text, "\n")
@@ -987,31 +1046,55 @@ decode_game_snapshot = |text| {
     has_prev_word = Commands.arg(words, 15)
     has_prev = has_prev_word == "1"
     ## Additive fields: legacy sg1 snapshots end at has_prev, then
-    ## hint bookkeeping, then the seed.
+    ## hint bookkeeping, then the seed, then ease.
     hint_month = if List.len(words) >= 19 { num(16) } else { 999 }
     hint_balance = if List.len(words) >= 19 { num(17) } else { 0 }
-    prev_hints = if List.len(words) >= 19 { num(18) } else { hints }
-    seed = if List.len(words) == 20 { num(19) } else { 0 }
+    ## Legacy headers carry no prev_hints: assume 0 so undoing a
+    ## restored legacy month can never refund a hint (it may
+    ## over-deduct, never under-deduct).
+    prev_hints = if List.len(words) >= 19 { num(18) } else { 0 }
+    seed = if List.len(words) >= 20 { num(19) } else { 0 }
+    ease = if List.len(words) == 21 { num(20) } else { 0 }
     safe_level = if level >= 1 and level <= 10000 { level } else { 1 }
     safe_seed = if seed <= 1000000000 { seed } else { 0 }
+    safe_ease = if ease <= 1 { ease } else { 0 }
     canonical_target = target_for(safe_seed, safe_level)
     canonical_income = income_for(safe_seed, safe_level)
-    canonical_deadline = level_deadline(safe_level)
-    eff_target = if List.len(words) == 20 { target } else { canonical_target }
-    eff_income = if List.len(words) == 20 { income } else { canonical_income }
-    eff_deadline = if List.len(words) == 20 { deadline } else { canonical_deadline }
-    eff_hints = if List.len(words) != 20 and hints > 3 { 3 } else { hints }
-    eff_prev_hints = if List.len(words) != 20 and prev_hints > 3 { 3 } else { prev_hints }
+    canonical_deadline = level_deadline(safe_level) + safe_ease
+    eff_target = if List.len(words) >= 20 { target } else { canonical_target }
+    eff_income = if List.len(words) >= 20 { income } else { canonical_income }
+    eff_deadline = if List.len(words) >= 20 { deadline } else { canonical_deadline }
+    eff_hints = if List.len(words) < 20 and hints > 3 { 3 } else { hints }
+    eff_prev_hints = if List.len(words) < 20 and prev_hints > 3 { 3 } else { prev_hints }
+    ## Bounds-check BEFORE arithmetic: caps use only these clamped
+    ## values, never a raw forged field.
+    safe_income = if eff_income <= 100000000 { eff_income } else { 0 }
+    safe_deadline = if eff_deadline <= 12 { eff_deadline } else { 0 }
     safe_month = if month <= 12 { month } else { 12 }
     safe_prev_month = if prev_month <= 12 { prev_month } else { 12 }
     safe_hint_month = if hint_month <= 12 { hint_month } else { 0 }
-    score_cap = 500 + eff_deadline * (eff_income / 1000 + 1) + 575
-    banked_cap = if safe_level <= 1 { 0 } else { (safe_level - 1) * (1600 + safe_level * 60) }
-    balance_cap = safe_month * (eff_income + eff_income / 10) + eff_income
-    prev_balance_cap = safe_prev_month * (eff_income + eff_income / 10) + eff_income
-    hint_balance_cap = safe_hint_month * (eff_income + eff_income / 10) + eff_income
-    bad_numbers = (List.len(words) != 16 and List.len(words) != 19 and List.len(words) != 20) or level == 0 or level > 10000 or level == Portions.invalid or target == 0 or target > 100000000 or target == Portions.invalid or balance > 100000000 or balance == Portions.invalid or month == Portions.invalid or deadline == 0 or deadline > 12 or deadline == Portions.invalid or income == 0 or income > 100000000 or income == Portions.invalid or score > 100000000 or score == Portions.invalid or banked > 100000000 or banked == Portions.invalid or status == 0 or status > 3 or hints > 10000 or hints == Portions.invalid or (List.len(words) == 20 and hints > 3) or prev_balance > 100000000 or prev_balance == Portions.invalid or prev_month == Portions.invalid or prev_score > 100000000 or prev_score == Portions.invalid or prev_status != 1 or (has_prev_word != "0" and has_prev_word != "1") or hint_balance > 100000000 or hint_balance == Portions.invalid or prev_hints > hints or prev_hints == Portions.invalid or seed > 1000000000 or seed == Portions.invalid or (List.len(words) == 20 and (target != canonical_target or income != canonical_income or deadline != canonical_deadline)) or score > score_cap or prev_score > score_cap or banked > banked_cap or balance > balance_cap or prev_balance > prev_balance_cap or hint_balance > hint_balance_cap or (hint_month != 999 and hint_month > month) or (List.len(words) >= 19 and ((eff_hints == 0 and hint_month != 999) or (eff_hints > 0 and hint_month == 999) or (hint_month == 999 and hint_balance != 0)))
-    bad_state = month > eff_deadline or prev_month > eff_deadline or (status == 1 and (month >= eff_deadline or balance >= eff_target)) or (status == 2 and (month == 0 or balance < eff_target)) or (status == 3 and (month != eff_deadline or balance >= eff_target)) or (has_prev and prev_month + 1 != month) or (has_prev and prev_balance >= eff_target) or (hint_month != 999 and hint_balance >= eff_target) or (has_prev and eff_hints > eff_prev_hints + 1) or Str.starts_with(inner, "sg1 ")
+    safe_hints = if eff_hints <= 3 { eff_hints } else { 3 }
+    safe_prev_hints = if eff_prev_hints <= 3 { eff_prev_hints } else { 3 }
+    spare = if safe_deadline > safe_month { safe_deadline - safe_month } else { 0 }
+    points = safe_income / 1000
+    ## Reachable score at this month/status: 500 start, at most
+    ## points/month saved, win bonus, loss halving, minus 50/hint.
+    score_cap = if status == 2 {
+        500 + safe_month * points + 200 + 75 * spare - safe_hints * 50
+    } else if status == 3 {
+        (500 + safe_deadline * points - safe_hints * 50) / 2 + 1
+    } else {
+        500 + safe_month * points - safe_hints * 50
+    }
+    prev_score_cap = 500 + safe_prev_month * points - safe_prev_hints * 50
+    banked_cap = if safe_level <= 1 { 0 } else { (safe_level - 1) * (1025 + safe_level * 11) }
+    ## Balance: at most the cap saved monthly plus 10% interest slack
+    ## (shocks only subtract); no free extra month of cap.
+    balance_cap = safe_month * safe_income + safe_month * safe_income / 10
+    prev_balance_cap = safe_prev_month * safe_income + safe_prev_month * safe_income / 10
+    hint_balance_cap = safe_hint_month * safe_income + safe_hint_month * safe_income / 10
+    bad_numbers = (List.len(words) != 16 and List.len(words) != 19 and List.len(words) != 20 and List.len(words) != 21) or level == 0 or level > 10000 or level == Portions.invalid or target == 0 or target > 100000000 or target == Portions.invalid or balance > 100000000 or balance == Portions.invalid or month > 12 or month == Portions.invalid or deadline == 0 or deadline > 12 or deadline == Portions.invalid or income == 0 or income > 100000000 or income == Portions.invalid or score > 100000000 or score == Portions.invalid or banked > 100000000 or banked == Portions.invalid or status == 0 or status > 3 or hints > 10000 or hints == Portions.invalid or (List.len(words) >= 20 and hints > 3) or prev_balance > 100000000 or prev_balance == Portions.invalid or prev_month > 12 or prev_month == Portions.invalid or prev_score > 100000000 or prev_score == Portions.invalid or prev_status != 1 or (has_prev_word != "0" and has_prev_word != "1") or hint_balance > 100000000 or hint_balance == Portions.invalid or prev_hints > hints or prev_hints == Portions.invalid or seed > 1000000000 or seed == Portions.invalid or ease > 1 or ease == Portions.invalid or (List.len(words) >= 20 and (target != canonical_target or income != canonical_income or deadline != canonical_deadline)) or score > score_cap or prev_score > prev_score_cap or banked > banked_cap or balance > balance_cap or prev_balance > prev_balance_cap or hint_balance > hint_balance_cap or (hint_month != 999 and hint_month > month) or (List.len(words) >= 19 and ((eff_hints == 0 and hint_month != 999) or (hint_month == 999 and hint_balance != 0)))
+    bad_state = month > eff_deadline or prev_month > eff_deadline or (status == 1 and (month >= eff_deadline or balance >= eff_target)) or (status == 2 and (month == 0 or balance < eff_target)) or (status == 3 and (month != eff_deadline or balance >= eff_target)) or (has_prev and safe_prev_month + 1 != month) or (has_prev and prev_balance >= eff_target) or (hint_month != 999 and hint_balance >= eff_target) or (has_prev and List.len(words) >= 19 and safe_hints > safe_prev_hints + 1) or Str.starts_with(inner, "sg1 ")
     if bad_numbers or bad_state {
         Err(BadSnapshot)
     } else {
@@ -1039,6 +1122,7 @@ decode_game_snapshot = |text| {
                 game_prev_status: prev_status,
                 game_prev_hints: eff_prev_hints,
                 game_seed: seed,
+                game_ease: safe_ease,
                 game_has_prev: has_prev,
                 ok: Bool.True,
                 message: "",
@@ -1139,7 +1223,7 @@ expect {
     m1.game_target == 60000 and m1.game_deadline == 6 and m1.game_income == 15000 and
         m4.game_balance == 42905 and m6.game_status == 2 and m6.game_month == 5 and
         m6.game_balance == 74218 and m6.game_score == 850 and Str.contains(m6.message, "WIN! Grade S") and
-        Str.contains(view(m6), "[Next] [Help]") and !update(m6, 1, "restart").ok and
+        Str.contains(view(m6), "Buttons: next | status | help") and !update(m6, 1, "restart").ok and
         !update(m6, 1, "challenge").ok and update(m6, 1, "challenge").game_score == 850
 }
 expect {
@@ -1177,8 +1261,8 @@ expect {
         m7.game_score == 253 and Str.contains(m7.message, "LOSE. Grade F") and
         !doomed_hint.ok and doomed_hint.game_score == 505 and doomed_hint.game_hints == 0 and
         Str.contains(doomed_hint.message, "Hint not sold") and !Str.contains(doomed_hint.message, "$") and
-        !update(m7, 1, "next").ok and Str.contains(view(m7), "[Restart] [Help]") and
-        m8.game_status == 1 and m8.game_month == 0 and m8.game_balance == 0 and m8.game_score == 253
+        !update(m7, 1, "next").ok and Str.contains(view(m7), "Buttons: restart | status | help") and
+        m8.game_status == 1 and m8.game_month == 0 and m8.game_balance == 0 and m8.game_score == 253 and m8.game_ease == 1 and m8.game_deadline == 7
 }
 expect {
     m1 = update(init(0), 1, "play")
@@ -1217,9 +1301,9 @@ expect {
     m4 = update(m3, 1, "Undo")
     m5 = update(m4, 1, "Restart")
     help_reply = update(m5, 1, "Help")
-    Str.contains(view(init(0)), "[Challenge] [Example] [Help]") and
-        Str.contains(view(m1), "[Save 150.00] [Hint] [Restart] [Help]") and
-        Str.contains(view(m2), "[Save 150.00] [Hint] [Undo] [Restart] [Help]") and
+    Str.contains(view(init(0)), "Buttons: challenge | example | help") and
+        Str.contains(view(m1), "Buttons: save 150.00 | hint | status | restart | help") and
+        Str.contains(view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help") and
         Str.contains(view(m1), "Score 500") and Str.contains(view(m1), "Challenge L1") and
         m2.game_balance == 15150 and m3.game_score == 465 and
         m4.game_balance == 0 and m4.game_score == 450 and
@@ -1324,7 +1408,7 @@ expect {
         m7.game_month == 3 and m7.game_score == 395 and
         !capped.ok and capped.game_score == 395 and capped.game_hints == 3 and
         Str.contains(capped.message, "Hint limit reached") and
-        !Str.contains(view(m7), "[Hint]")
+        Str.contains(view(m7), "Buttons: save 150.00 | undo | status | restart | help")
 }
 expect {
     m1 = update(init(1), 1, "challenge")
@@ -1337,13 +1421,13 @@ expect {
     m7 = update(m6, 1, "next")
     m1.game_target == 61000 and m1.game_income == 15300 and
         Str.contains(m1.message, "$610.00") and Str.contains(m1.message, "$31.00") and
-        Str.contains(view(m1), "Buttons: [Save 153.00] [Hint] [Restart] [Help]") and
+        Str.contains(view(m1), "Buttons: save 153.00 | hint | status | restart | help") and
         restored.ok and restored.game_seed == 1 and restored.game_target == 61000 and
         m4.game_balance == 43723 and m6.game_status == 2 and m6.game_balance == 75662 and
         m6.game_score == 850 and Str.contains(m6.message, "WIN! Grade S") and
         m7.game_level == 2 and m7.game_target == 72000 and m7.game_income == 17700 and
         m7.game_banked == 850 and Str.contains(m7.message, "$42.00") and
-        Str.contains(view(m7), "[Save 177.00]")
+        Str.contains(view(m7), "Buttons: save 177.00 | hint | status | restart | help")
 }
 expect {
     m1 = update(init(0), 1, "Challenge")
@@ -1353,7 +1437,7 @@ expect {
     m5 = update(m4, 1, "Restart")
     m6 = update(m5, 1, "SAVE 150")
     help_reply = update(m6, 1, "Help")
-    Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help]") and
+    Str.contains(view(init(0)), "Buttons: challenge | example | help") and
         m2.game_balance == 15150 and m2.game_score == 515 and
         m3.game_score == 465 and m3.game_hints == 1 and
         m4.game_balance == 0 and m4.game_month == 0 and m4.game_score == 450 and
@@ -1388,7 +1472,7 @@ expect {
     m2.game_score == 450 and m3.game_level == 1 and m3.game_month == 0 and
         m3.game_banked == 0 and m3.game_score == 450 and
         Str.contains(m3.message, "no hint refund") and
-        m4.game_score == 400 and m5.game_score == 400 and m5.game_hints == 0
+        m4.game_score == 400 and m5.game_score == 400 and m5.game_hints == 2
 }
 expect {
     valid = restore("sg1 1 60000 0 0 6 15000 500 0 1 0 0 0 500 1 0 999 0 0 0\n")
@@ -1413,9 +1497,9 @@ expect {
     m7 = update(m6, 1, "restart")
     m6.game_month == 5 and m6.game_balance == 2090 and m6.game_score == 505 and
         Str.contains(view(m6), "DANGER - LAST CHANCE") and
-        Str.contains(view(m6), "Buttons: [Save 150.00] [Undo] [Restart] [Help]") and
+        Str.contains(view(m6), "Buttons: save 150.00 | undo | status | restart | help") and
         !hint_reply.ok and hint_reply.game_score == 505 and
-        m7.game_status == 1 and m7.game_month == 0 and m7.game_score == 500
+        m7.game_status == 1 and m7.game_month == 0 and m7.game_score == 252 and m7.game_ease == 0 and m7.game_deadline == 6 and Str.contains(m7.message, "Forfeit")
 }
 expect {
     m1 = update(init(0), 1, "challenge")
@@ -1440,4 +1524,121 @@ expect {
     m6 = update(m5, 1, "history")
     m2.ok and m3.ok and m4.ok and m5.ok and m6.ok and
         Str.contains(m6.message, "empty")
+}
+
+## Third-pass oracles: priced forfeit (live restart/abandon halved,
+## hints carried, no grade laundering), reset locked mid-game and
+## seed-preserving when idle, eased loss retry, D/E grades, junk
+## input with zero state change, overflow-safe tightened snapshot
+## caps, and host-seed normalisation. All values hand-traced.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "save 150")
+    m4 = update(m3, 1, "restart")
+    restored = restore(snapshot(m4))
+    rebuy = update(m4, 1, "hint")
+    w1 = update(m4, 1, "save 150")
+    w2 = update(w1, 1, "save 150")
+    w3 = update(w2, 1, "save 150")
+    w4 = update(w3, 1, "save 150")
+    w5 = update(w4, 1, "save 150")
+    m3.game_score == 465 and m4.game_score == 232 and m4.game_hints == 1 and
+        m4.game_month == 0 and m4.game_deadline == 6 and m4.game_ease == 0 and
+        Str.contains(m4.message, "Forfeit") and
+        restored.ok and restored.game_score == 232 and restored.game_hints == 1 and
+        rebuy.game_score == 182 and rebuy.game_hints == 2 and
+        w5.game_status == 2 and w5.game_month == 5 and w5.game_balance == 74218 and
+        w5.game_score == 582 and Str.contains(w5.message, "WIN! Grade A")
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "save 150")
+    abandoned = update(m2, 1, "challenge new")
+    hinted = update(m1, 1, "hint")
+    reset_locked = update(hinted, 1, "reset")
+    idle_reset = update(init(1), 1, "reset")
+    seeded = update(idle_reset, 1, "challenge")
+    abandoned.game_level == 1 and abandoned.game_month == 0 and
+        abandoned.game_banked == 0 and abandoned.game_score == 257 and
+        Str.contains(abandoned.message, "Forfeit") and
+        !reset_locked.ok and reset_locked.game_status == 1 and
+        reset_locked.game_score == 450 and reset_locked.game_hints == 1 and
+        Str.contains(reset_locked.message, "Reset is locked") and
+        idle_reset.ok and idle_reset.game_seed == 1 and idle_reset.weeks == 0 and
+        seeded.game_target == 61000 and seeded.game_income == 15300
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "save 106")
+    m3 = update(m2, 1, "save 106")
+    m4 = update(m3, 1, "save 106")
+    m5 = update(m4, 1, "save 106")
+    m6 = update(m5, 1, "save 106")
+    m7 = update(m6, 1, "save 106")
+    retry = update(m7, 1, "restart")
+    restored = restore(snapshot(retry))
+    forged_ease = restore("sg1 1 60000 0 0 7 15000 280 0 1 0 0 0 280 1 0 999 0 0 0 2\n")
+    r1 = update(retry, 1, "save 106")
+    r2 = update(r1, 1, "save 106")
+    r3 = update(r2, 1, "save 106")
+    r4 = update(r3, 1, "save 106")
+    r5 = update(r4, 1, "save 106")
+    r6 = update(r5, 1, "save 106")
+    r7 = update(r6, 1, "save 106")
+    m7.game_status == 3 and m7.game_month == 6 and m7.game_balance == 59771 and
+        m7.game_score == 280 and Str.contains(m7.message, "LOSE. Grade E") and
+        retry.game_status == 1 and retry.game_ease == 1 and retry.game_deadline == 7 and
+        retry.game_score == 280 and Str.contains(retry.message, "Eased retry") and
+        restored.ok and restored.game_ease == 1 and restored.game_deadline == 7 and
+        !forged_ease.ok and
+        r6.game_status == 1 and r6.game_balance == 59771 and
+        r7.game_status == 2 and r7.game_month == 7 and r7.game_balance == 71074 and
+        r7.game_score == 550 and Str.contains(r7.message, "WIN! Grade A")
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "save 110")
+    m4 = update(m3, 1, "hint")
+    m5 = update(m4, 1, "save 110")
+    m6 = update(m5, 1, "hint")
+    m7 = update(m6, 1, "save 110")
+    m8 = update(m7, 1, "save 110")
+    m9 = update(m8, 1, "save 110")
+    m10 = update(m9, 1, "save 110")
+    m10.game_status == 2 and m10.game_month == 6 and m10.game_hints == 3 and
+        m10.game_balance == 62256 and m10.game_score == 616 and
+        Str.contains(m10.message, "WIN! Grade D")
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "save 150")
+    j1 = update(m2, 1, "frobnicate")
+    j2 = update(m2, 1, "deposit150")
+    j3 = update(m2, 1, "SaVe 150")
+    j4 = update(m2, 1, "restart please")
+    j5 = update(m2, 1, "challenge frobnicate")
+    j6 = update(m2, 1, "save 150 extra")
+    !j1.ok and !j2.ok and !j3.ok and !j4.ok and !j5.ok and !j6.ok and
+        j1.game_month == 1 and j2.game_month == 1 and j3.game_month == 1 and
+        j4.game_month == 1 and j5.game_month == 1 and j6.game_month == 1 and
+        j4.game_balance == 15150 and j4.game_score == 515 and
+        j6.game_balance == 15150 and j6.game_score == 515 and
+        j6.game_status == 1 and j6.game_hints == 0 and
+        Str.contains(view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help")
+}
+expect {
+    overflow_income = restore("sg1 1 60000 0 0 6 99999999999999999999 500 0 1 0 0 0 500 1 0 999 0 0 0 0\n")
+    overflow_prev = restore("sg1 1 60000 15150 1 6 15000 515 0 1 0 0 99999999999999999999 500 1 1 999 0 0 0 0\n")
+    forged_score = restore("sg1 1 60000 0 0 6 15000 1075 0 1 0 0 0 500 1 0 999 0 0 0 0\n")
+    forged_banked = restore("sg1 2 70000 0 0 5 17100 500 1500 1 0 0 0 500 1 0 999 0 0 0 0\n")
+    forged_balance = restore("sg1 1 60000 20000 1 6 15000 515 0 1 0 0 0 500 1 1 999 0 0 0 0\n")
+    seeded = update(init(1000000001), 1, "challenge")
+    restored = restore(snapshot(seeded))
+    !overflow_income.ok and !overflow_prev.ok and !forged_score.ok and
+        !forged_banked.ok and !forged_balance.ok and
+        Str.contains(overflow_income.message, "invalid") and
+        seeded.game_seed == 1 and seeded.game_target == 61000 and
+        seeded.game_income == 15300 and restored.ok and restored.game_seed == 1
 }

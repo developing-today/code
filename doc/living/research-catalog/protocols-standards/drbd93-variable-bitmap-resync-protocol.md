@@ -24,25 +24,26 @@ Released across **`drbd-9.3.0`** (Dec 1, 2025) through **`drbd-9.3.5`** (Nov 18,
 
 Every replicated DRBD volume maintains an in-memory and on-disk change-tracking bitmap marking extents written while a peer is disconnected. Under DRBD `<= 9.2`, each bit represented exactly `4 KiB` (`32,768 KiB` = `32 MiB` of bitmap RAM per `1 TiB` per peer). DRBD 9.3 parameterizes this from `4 KiB` to `1 MiB` ([Reducing DRBD Memory Requirements](https://linbit.com/blog/reducing-drbd-memory-requirements/)):
 
-| Bitmap Granularity | Bitmap RAM per 1 TiB (per Peer) | Reduction vs. 4 KiB | Primary Operational Trade-Off |
-| :--- | :--- | :--- | :--- |
-| **`4 KiB`** (legacy default) | `32,768 KiB` (32 MiB) | `1x` | Minimal resync write amplification for random 4K OLTP; high RAM on multi-TiB pools |
-| **`8 KiB`** | `16,384 KiB` (16 MiB) | `2x` | Balanced step-down for mixed database/VM workloads |
-| **`16 KiB`** | `8,192 KiB` (8 MiB) | `4x` | Matches PostgreSQL/InnoDB 8K–16K page scales cleanly |
-| **`32 KiB`** | `4,096 KiB` (4 MiB) | `8x` | Strong RAM savings for general KubeVirt / container PVCs |
-| **`1 MiB`** (maximum) | `128 KiB` (0.125 MiB) | `256x` | Tiny RAM footprint on 10–100 TiB volumes, but a single 4 KiB dirty write forces a full `1 MiB` resync extent (higher RTO after disconnect) |
+| Bitmap Granularity           | Bitmap RAM per 1 TiB (per Peer) | Reduction vs. 4 KiB | Primary Operational Trade-Off                                                                                                              |
+| :--------------------------- | :------------------------------ | :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **`4 KiB`** (legacy default) | `32,768 KiB` (32 MiB)           | `1x`                | Minimal resync write amplification for random 4K OLTP; high RAM on multi-TiB pools                                                         |
+| **`8 KiB`**                  | `16,384 KiB` (16 MiB)           | `2x`                | Balanced step-down for mixed database/VM workloads                                                                                         |
+| **`16 KiB`**                 | `8,192 KiB` (8 MiB)             | `4x`                | Matches PostgreSQL/InnoDB 8K–16K page scales cleanly                                                                                       |
+| **`32 KiB`**                 | `4,096 KiB` (4 MiB)             | `8x`                | Strong RAM savings for general KubeVirt / container PVCs                                                                                   |
+| **`1 MiB`** (maximum)        | `128 KiB` (0.125 MiB)           | `256x`              | Tiny RAM footprint on 10–100 TiB volumes, but a single 4 KiB dirty write forces a full `1 MiB` resync extent (higher RTO after disconnect) |
 
 - **Metadata-Creation Constraint & Rolling Migration**: Bitmap block size is fixed at **metadata creation** (changing an existing volume currently requires recreating metadata and performing a full sync; online resizing is planned for a future release). Because DRBD 9.3 supports **heterogeneous bitmap exchange** between peers with different granularities, operators can migrate a cluster one replica at a time without downtime ([DRBD 9.3.0 Release Announcement](https://forums.linbit.com/t/drbd-9-3-0/1078), [Reducing DRBD Memory Requirements](https://linbit.com/blog/reducing-drbd-memory-requirements/)).
 - **Standalone Zero-Bitmap Mode**: When a DRBD resource has zero defined peers ("waiting in the wings" in single-AZ deployments), DRBD 9.3 can omit bitmap allocation entirely until a replication peer is attached ([Reducing DRBD Memory Requirements](https://linbit.com/blog/reducing-drbd-memory-requirements/)).
 
 ### 2.2 Resync Without Replication State Machine & Durability Window
 
-In DRBD `<= 9.2`, a `SyncSource` primary simultaneously mirrored every live application write *and* streamed background resync blocks to the `SyncTarget`—causing double write I/O on the target, queue contention, and foreground tail-latency spikes when the target disk saturated.
+In DRBD `<= 9.2`, a `SyncSource` primary simultaneously mirrored every live application write _and_ streamed background resync blocks to the `SyncTarget`—causing double write I/O on the target, queue contention, and foreground tail-latency spikes when the target disk saturated.
 
 In DRBD `9.3.x` (default):
-1. **Pass Loop (Mirroring Off)**: The primary marks incoming application writes as dirty in the out-of-sync bitmap *without* sending live write-replication packets to the `SyncTarget`. Meanwhile, the resync cursor performs **multiple passes** over the bitmap, transferring dirty extents cleanly in sequential order ([DRBD 9.3.0 Release Announcement](https://forums.linbit.com/t/drbd-9-3-0/1078)).
+
+1. **Pass Loop (Mirroring Off)**: The primary marks incoming application writes as dirty in the out-of-sync bitmap _without_ sending live write-replication packets to the `SyncTarget`. Meanwhile, the resync cursor performs **multiple passes** over the bitmap, transferring dirty extents cleanly in sequential order ([DRBD 9.3.0 Release Announcement](https://forums.linbit.com/t/drbd-9-3-0/1078)).
 2. **Convergence Cutover (Mirroring On)**: Once the remaining out-of-sync bit count drops below the convergence threshold ("nearly complete"), DRBD enables live application write mirroring and drains the residual bits to `UpToDate` ([DRBD 9.3.0 Release Announcement](https://forums.linbit.com/t/drbd-9-3-0/1078)).
-3. **Durability / RPO Analysis**: In *both* classic dual-stream resync and resync-without-replication, a `SyncTarget` is marked `Inconsistent` until the resync completes—meaning if the active `Primary` suffers total permanent loss mid-resync, the `SyncTarget` cannot be promoted cleanly without data loss anyway. However, because resync-without-replication avoids overwriting the same hot blocks repeatedly during heavy writes, it shortens the total `Inconsistent` vulnerability window (improving practical durability) while keeping foreground p99 latency isolated from the recovering peer—at the cost of slightly more total bytes transferred if the convergence pass chases an ultra-hot write working set faster than network/NVMe bandwidth.
+3. **Durability / RPO Analysis**: In _both_ classic dual-stream resync and resync-without-replication, a `SyncTarget` is marked `Inconsistent` until the resync completes—meaning if the active `Primary` suffers total permanent loss mid-resync, the `SyncTarget` cannot be promoted cleanly without data loss anyway. However, because resync-without-replication avoids overwriting the same hot blocks repeatedly during heavy writes, it shortens the total `Inconsistent` vulnerability window (improving practical durability) while keeping foreground p99 latency isolated from the recovering peer—at the cost of slightly more total bytes transferred if the convergence pass chases an ultra-hot write working set faster than network/NVMe bandwidth.
 
 ## 3. 2025–2026 Hardening & Failure Modes (`9.3.0` → `9.3.5`)
 

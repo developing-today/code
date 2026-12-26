@@ -1,0 +1,24 @@
+name: PM search door automatic deploy
+
+# Keep the live PM search Worker on the shared staged versions release path.
+# The shared workflow builds the bundle, checks /health and the exact /version
+# SHA, promotes only after the gate, and records the deployed source SHA.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/pm-search/worker/**"
+      - ".github/workflows/pm-search-door-deploy.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: pm-search-door
+      operation: deploy
+      record_workflow: pm-search-door-deploy.yml
+    secrets: inherit

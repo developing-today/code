@@ -80,9 +80,42 @@ try {
           await click("Next quote");
           assert.notEqual((await records()).selected_index,start.selected_index);
         } else if (p.type === "study") {
+          const storageKey = "id-explorer.study-preview.v1."+p.id;
           assert.equal((await records()).cards,3);
           await click("Reveal / hide");
           assert.ok((await records()).answer);
+          await click("Remembered");
+          const reviewed = await records();
+          const savedProgress = reviewed.progress_export;
+          assert.ok(savedProgress);
+          await page.reload();
+          await page.waitForFunction(()=>document.body.dataset.ready || document.querySelector("#error").textContent);
+          assert.equal((await records()).progress_export,savedProgress,"review state survives reload");
+          assert.equal(await page.evaluate(key=>localStorage.getItem(key),storageKey) !== null,true);
+          if (p.id === "roc-egui") {
+            await page.locator("#actions input").fill("add custom prompt | custom answer");
+            await page.locator("#actions input").press("Enter");
+            const custom = await records();
+            assert.equal(custom.cards,4);
+            const customSnapshot = await page.evaluate(key=>localStorage.getItem(key),storageKey);
+            await page.reload();
+            await page.waitForFunction(()=>document.body.dataset.ready || document.querySelector("#error").textContent);
+            assert.equal((await records()).cards,4,"custom cards survive reload");
+            assert.equal(await page.evaluate(key=>localStorage.getItem(key),storageKey),customSnapshot);
+            const icedKey = "id-explorer.study-preview.v1.roc-iced";
+            assert.equal(await page.evaluate(key=>localStorage.getItem(key),icedKey),null,"preview keys are isolated");
+            await page.goto(origin+"/try/platforms/?id=roc-iced");
+            await page.waitForFunction(()=>document.body.dataset.ready || document.querySelector("#error").textContent);
+            assert.equal((await records()).due_today,3,"Iced preview does not inherit egui review progress");
+            await page.goto(origin+"/try/platforms/?id=roc-egui");
+            await page.waitForFunction(()=>document.body.dataset.ready || document.querySelector("#error").textContent);
+          }
+          const corrupt = "{not a Study snapshot";
+          await page.evaluate(({key,value})=>localStorage.setItem(key,value),{key:storageKey,value:corrupt});
+          await page.reload();
+          await page.waitForFunction(()=>document.body.dataset.ready || document.querySelector("#error").textContent);
+          assert.equal((await records()).cards,3,"corrupt snapshot falls back to the bundled deck");
+          assert.equal(await page.evaluate(key=>localStorage.getItem(key),storageKey),corrupt,"corrupt data is preserved, not overwritten");
         } else if (p.type === "chip") {
           await click("Step");
           assert.equal((await records()).v[0],1);

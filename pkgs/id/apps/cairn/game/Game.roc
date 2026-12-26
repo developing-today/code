@@ -21,6 +21,8 @@ Model : {
     undos : U64,
     level : U64,
     seed : U64,
+    resets_x : U64,
+    resets_o : U64,
 }
 
 Game := {}.{
@@ -134,6 +136,14 @@ n_reset_keep : U64
 n_reset_keep = 37
 n_next_max : U64
 n_next_max = 38
+n_next_ease : U64
+n_next_ease = 39
+n_next_same : U64
+n_next_same = 40
+n_reset_cap : U64
+n_reset_cap = 41
+n_quit : U64
+n_quit = 42
 
 ## The seed is real: it is normalised mod 1000, parks the starting
 ## cursor, and rotates CPU/hint tie-breaking, so different seeds
@@ -153,6 +163,8 @@ init = |seed| {
     undos: 0,
     level: 1,
     seed: seed % 1000,
+    resets_x: 0,
+    resets_o: 0,
 }
 
 turn : Model -> Str
@@ -201,12 +213,14 @@ tally = |board|
 ## Paid hints are a point of debt each, taken off the tally (floored
 ## at zero on display, but the debt itself is remembered in hints_*,
 ## so a hint bought at 0-0 still costs once stones land).
-score_with : List(Pile), U64, U64 -> Totals
-score_with = |board, hx, ho| {
+score_with : List(Pile), U64, U64, U64, U64 -> Totals
+score_with = |board, hx, ho, rx, ro| {
     t = tally(board)
+    debt_x = hx + rx
+    debt_o = ho + ro
     {
-        x: if t.x >= hx { t.x - hx } else { 0 },
-        o: if t.o >= ho { t.o - ho } else { 0 },
+        x: if t.x >= debt_x { t.x - debt_x } else { 0 },
+        o: if t.o >= debt_o { t.o - debt_o } else { 0 },
     }
 }
 
@@ -272,7 +286,7 @@ raw_build = |m, code| {
                 moves: List.append(m.moves, code),
                 double_x: m.double_x and !(twice and side == "X"),
                 double_o: m.double_o and !(twice and side == "O"),
-                score: score_with(board, m.hints_x, m.hints_o),
+                score: score_with(board, m.hints_x, m.hints_o, m.resets_x, m.resets_o),
                 cpu: m.cpu,
                 notice: m.notice,
                 hints_x: m.hints_x,
@@ -280,6 +294,8 @@ raw_build = |m, code| {
                 undos: m.undos,
                 level: m.level,
                 seed: m.seed,
+                resets_x: m.resets_x,
+                resets_o: m.resets_o,
             }
         }
     }
@@ -353,7 +369,7 @@ undo = |m| {
     want = if m.cpu { 2 } else { 1 }
     drop = if List.len(m.moves) < want { List.len(m.moves) } else { want }
     kept = List.take_first(m.moves, List.len(m.moves) - drop)
-    start = { ..init(m.seed), cpu: Bool.False, hints_x: m.hints_x, hints_o: m.hints_o, level: m.level }
+    start = { ..init(m.seed), cpu: Bool.False, hints_x: m.hints_x, hints_o: m.hints_o, level: m.level, resets_x: m.resets_x, resets_o: m.resets_o }
     replayed = List.fold(kept, start, |acc, code| raw_build(acc, code))
     { ..replayed, cpu: m.cpu, cursor: m.cursor, undos: m.undos + 1, notice: n_undo }
 }
@@ -375,6 +391,9 @@ best_code = |m| {
 
 hints_of : Model, Str -> U64
 hints_of = |m, side| if side == "X" { m.hints_x } else { m.hints_o }
+
+resets_of : Model, Str -> U64
+resets_of = |m, side| if side == "X" { m.resets_x } else { m.resets_o }
 
 byte_at : List(U8), U64 -> U64
 byte_at = |bytes, i| match List.get(bytes, i) {
@@ -452,6 +471,8 @@ canon = |raw| {
         "h"
     } else if ev == "undo" or ev == "back" or ev == "u" {
         "undo"
+    } else if ev == "q" {
+        "quit"
     } else if ev == "restart" {
         "reset"
     } else if ev == "rematch" or ev == "again" {
@@ -517,41 +538,67 @@ build_action = |m, code| {
     { ..after, notice: notice }
 }
 
-## Reset restarts the board but preserves the setup (CPU/hotseat,
-## level, seed). Mid-match it also preserves hint debt and the undo
-## count, so reset is not a refund loop; only a finished match
-## resets those, and next is the one that escalates the level.
-reset_action : Model -> Model
-reset_action = |m|
+## Reset/quit restarts the board but preserves the setup (CPU or
+## hotseat, level) on a FRESH seed, so a revealed CPU line cannot
+## be replayed verbatim. Mid-match it also preserves hint debt and
+## the undo count and charges the side to move one point of
+## scouting debt (capped at three per side), so probing the CPU
+## then resetting is never free. A finished match resets the debt
+## but still advances the seed: no farming a memorised layout.
+reset_action : Model, Bool -> Model
+reset_action = |m, quitting|
     if List.is_empty(m.moves) {
         reject(m, n_at_start)
     } else if List.len(m.moves) >= 12 {
-        { ..init(m.seed), cpu: m.cpu, level: m.level, notice: n_reset }
+        { ..init((m.seed + 1) % 1000), cpu: m.cpu, level: m.level, notice: if quitting { n_quit } else { n_reset } }
+    } else if resets_of(m, turn(m)) >= 3 {
+        reject(m, n_reset_cap)
     } else {
-        spent = m.hints_x + m.hints_o + m.undos
         {
-            ..init(m.seed),
+            ..init((m.seed + 1) % 1000),
             cpu: m.cpu,
             level: m.level,
             hints_x: m.hints_x,
             hints_o: m.hints_o,
             undos: m.undos,
-            notice: if spent > 0 { n_reset_keep } else { n_reset },
+            resets_x: if turn(m) == "X" { m.resets_x + 1 } else { m.resets_x },
+            resets_o: if turn(m) == "O" { m.resets_o + 1 } else { m.resets_o },
+            notice: if quitting { n_quit } else { n_reset_keep },
         }
     }
 
+## Next always moves to a fresh seed. A solo win (or any hotseat
+## result) escalates the CPU level to a cap of 5; a solo draw
+## rematches at the same level; a solo loss EASES the level
+## (floor 1) instead of punishing the loser with a harder CPU.
 next_action : Model -> Model
 next_action = |m|
     if List.len(m.moves) < 12 {
         reject(m, n_next_early)
     } else {
-        raised = if m.level >= 5 { 5 } else { m.level + 1 }
-        {
-            ..init((m.seed + 1) % 1000),
-            cpu: m.cpu,
-            level: raised,
-            notice: if m.level >= 5 { n_next_max } else { n_next },
-        }
+        won = outcome(m)
+        escalates = !m.cpu or won == "X"
+        raised =
+            if escalates {
+                if m.level >= 5 { 5 } else { m.level + 1 }
+            } else if won == "draw" {
+                m.level
+            } else if m.level > 1 {
+                m.level - 1
+            } else {
+                1
+            }
+        notice =
+            if escalates and m.level >= 5 {
+                n_next_max
+            } else if escalates {
+                n_next
+            } else if won == "draw" {
+                n_next_same
+            } else {
+                n_next_ease
+            }
+        { ..init((m.seed + 1) % 1000), cpu: m.cpu, level: raised, notice: notice }
     }
 
 ## Hints are paid and capped: one point of debt, at most two per
@@ -573,7 +620,7 @@ hint_action = |m| {
             cursor: code % 16,
             hints_x: hx,
             hints_o: ho,
-            score: score_with(m.board, hx, ho),
+            score: score_with(m.board, hx, ho, m.resets_x, m.resets_o),
             notice: if code >= 16 { n_hint_double } else { n_hint_build },
         }
     }
@@ -594,7 +641,9 @@ update = |m, pid, raw|
         } else if ev == "help" or ev == "?" {
             reject(m, n_help)
         } else if ev == "reset" {
-            reset_action(m)
+            reset_action(m, Bool.False)
+        } else if ev == "quit" {
+            reset_action(m, Bool.True)
         } else if ev == "next" {
             next_action(m)
         } else if ev == "undo" {
@@ -751,8 +800,9 @@ grade_of = |m|
                 2
             }
         graded_hints = if m.cpu or won == "X" { m.hints_x } else { m.hints_o }
-        spent = graded_hints + m.undos
-        drop = if spent >= 5 { 2 } else if spent >= 3 { 1 } else { 0 }
+        graded_resets = if m.cpu or won == "X" { m.resets_x } else { m.resets_o }
+        spent = graded_hints + graded_resets + m.undos
+        drop = if spent >= 4 { 2 } else if spent >= 2 { 1 } else { 0 }
         lowered = if base > drop { base - drop } else { 0 }
         final_rank = if base >= 2 and lowered < 1 { 1 } else { lowered }
         if final_rank >= 5 {
@@ -791,11 +841,11 @@ notice_text = |m|
     } else if m.notice == n_summit_cpu {
         "Summit! Height 3 is permanent. The CPU replied; your move."
     } else if m.notice == n_final_x {
-        "Match over: X wins. Grade ${grade_of(m)}. [next] escalates, [reset] retries this level."
+        "Match over: X wins. Grade ${grade_of(m)}. [next] for the next match, [reset] retries this level on a fresh seed."
     } else if m.notice == n_final_o {
-        "Match over: O wins. Grade ${grade_of(m)}. [next] escalates, [reset] retries this level."
+        "Match over: O wins. Grade ${grade_of(m)}. [next] eases the CPU, [reset] retries this level on a fresh seed."
     } else if m.notice == n_final_draw {
-        "Match over: draw. Grade ${grade_of(m)}. [next] escalates, [reset] retries this level."
+        "Match over: draw. Grade ${grade_of(m)}. [next] rematches at this level, [reset] retries on a fresh seed."
     } else if m.notice == n_hint_build {
         "Hint paid (-1 pt, ${hints_of(m, turn(m)).to_str()}/2 used): build [x] at ${coord(m.cursor)}."
     } else if m.notice == n_hint_double {
@@ -803,23 +853,23 @@ notice_text = |m|
     } else if m.notice == n_undo {
         "Undone (${m.undos.to_str()}/3). Hint debt is not refunded."
     } else if m.notice == n_reset {
-        "New match, same setup (level ${m.level.to_str()}, seed ${m.seed.to_str()}). X to move."
+        "New match, same setup at level ${m.level.to_str()} on a fresh seed. X to move."
     } else if m.notice == n_next {
-        "Level ${m.level.to_str()}: the CPU looks further ahead now. Same setup, new seed ${m.seed.to_str()}."
+        "Level ${m.level.to_str()}: the CPU looks further ahead now. Same setup, fresh seed."
     } else if m.notice == n_next_max {
-        "Level 5 is the top; rematch on a new seed ${m.seed.to_str()}, same setup."
+        "Level 5 is the top; rematch on a fresh seed, same setup."
     } else if m.notice == n_cpu_on {
         "CPU plays O (solo). Toggle [cpu] again before building for 2P hotseat."
     } else if m.notice == n_cpu_off {
         "2P hotseat: X and O share the cursor. Toggle [cpu] before building for solo."
     } else if m.notice == n_help {
-        "Commands: w/a/s/d or a coordinate like b3 moves, x builds/captures, z doubles once per side, h hint (-1 pt, max 2), undo (max 3), c toggles CPU before the first build, reset restarts, next escalates after a result. Case, [brackets] and words like build/double/place all work."
+        "Commands: w/a/s/d or a coordinate like b3 moves, x builds/captures, z doubles once per side, h hint (-1 pt, max 2), undo (max 3), c toggles CPU before the first build, reset/quit restarts on a fresh seed (-1 pt scouting debt mid-match, max 3), next after a result escalates a win and eases a solo loss. Case, [brackets] and words like build/double/place all work."
     } else if m.notice == n_unknown {
-        "Unknown command - nothing changed. Try w/a/s/d, x, z, hint, undo, cpu, reset, next or help."
+        "ERROR: unknown command - nothing changed. Try w/a/s/d, x, z, hint, undo, cpu, reset, quit, next or help."
     } else if m.notice == n_extra {
-        "One command at a time - extra words rejected, nothing changed."
+        "ERROR: one command at a time - extra words rejected, nothing changed."
     } else if m.notice == n_empty {
-        "Empty command - nothing changed. Try x to build or help."
+        "ERROR: empty command - nothing changed. Try x to build or help."
     } else if m.notice == n_edge {
         "Edge of the ridge - the cursor cannot move that way."
     } else if m.notice == n_support {
@@ -829,7 +879,11 @@ notice_text = |m|
     } else if m.notice == n_double {
         "Double refused: once per side, only on empty land or your own single stone, and it cannot capture."
     } else if m.notice == n_over {
-        "Match over - [next] for the next level, [reset] to retry, [undo] to take back the finish."
+        if m.undos < 3 {
+            "Match over - [next] for the next match, [reset] to retry, [undo] to take back the finish."
+        } else {
+            "Match over - [next] for the next match, [reset] to retry on a fresh seed."
+        }
     } else if m.notice == n_next_early {
         "Next unlocks after all 12 builds - finish the match first (or reset)."
     } else if m.notice == n_undo_empty {
@@ -839,7 +893,7 @@ notice_text = |m|
     } else if m.notice == n_hint_cap {
         "Hint cap reached (2 per side per match) - no charge, no hint."
     } else if m.notice == n_cpu_locked {
-        "CPU/hotseat is locked once stones are down - reset or finish, then toggle [cpu]."
+        "CPU/hotseat is locked once stones are down - reset or finish, then toggle cpu."
     } else if m.notice == n_at_start {
         "Already at the start of the match - build something first."
     } else if m.notice == n_snapshot {
@@ -847,7 +901,15 @@ notice_text = |m|
     } else if m.notice == n_hint_none {
         "No legal build to hint at - no charge."
     } else if m.notice == n_reset_keep {
-        "Board reset, same setup - but hint debt and undos spent are kept, not refunded."
+        "Board reset on a fresh seed - scouting debt -1 pt charged, and hint debt and undos spent are kept, not refunded."
+    } else if m.notice == n_next_ease {
+        "Eased to level ${m.level.to_str()}: the CPU looks less far ahead. Same setup, fresh seed - win to climb back."
+    } else if m.notice == n_next_same {
+        "Drawn match rematched at level ${m.level.to_str()} on a fresh seed, same setup."
+    } else if m.notice == n_reset_cap {
+        "Reset/quit cap reached (3 scouting debts per side) - nothing changed; play it out or undo."
+    } else if m.notice == n_quit {
+        "Quit to a fresh board at level ${m.level.to_str()} on a fresh seed - any scouting, hint and undo debt is kept, not refunded."
     } else {
         ""
     }
@@ -855,7 +917,13 @@ notice_text = |m|
 context_line : Model -> Str
 context_line = |m|
     if List.len(m.moves) >= 12 {
-        "Result: ${status(m)}  Grade: ${grade_of(m)}  [next] escalates the CPU, [reset] retries level ${m.level.to_str()}"
+        if m.cpu and outcome(m) == "O" {
+            "Result: ${status(m)}  Grade: ${grade_of(m)}  [next] eases the CPU, [reset] retries level ${m.level.to_str()} on a fresh seed"
+        } else if m.cpu and outcome(m) == "draw" {
+            "Result: ${status(m)}  Grade: ${grade_of(m)}  [next] rematches level ${m.level.to_str()}, [reset] retries on a fresh seed"
+        } else {
+            "Result: ${status(m)}  Grade: ${grade_of(m)}  [next] escalates the CPU, [reset] retries level ${m.level.to_str()} on a fresh seed"
+        }
     } else if pile(m.board, m.cursor).height == 3 {
         "Cursor ${coord(m.cursor)}: summit locked - move the cursor"
     } else if !legal(m, m.cursor, Bool.False) and !legal(m, m.cursor, Bool.True) {
@@ -883,9 +951,11 @@ buttons_line = |m| {
     p7 = if !finished and hints_of(m, turn(m)) < 2 and best_code(m) < 32 { List.append(p6, "[hint]") } else { p6 }
     p8 = if !List.is_empty(m.moves) and m.undos < 3 { List.append(p7, "[undo]") } else { p7 }
     p9 = if List.is_empty(m.moves) { List.append(p8, "[cpu]") } else { p8 }
-    p10 = if !List.is_empty(m.moves) { List.append(p9, "[reset]") } else { p9 }
-    p11 = if finished { List.append(p10, "[next]") } else { p10 }
-    parts = List.append(p11, "[help]")
+    can_restart = !List.is_empty(m.moves) and (finished or resets_of(m, turn(m)) < 3)
+    p10 = if can_restart { List.append(p9, "[reset]") } else { p9 }
+    p11 = if can_restart { List.append(p10, "[quit]") } else { p10 }
+    p12 = if finished { List.append(p11, "[next]") } else { p11 }
+    parts = List.append(p12, "[help]")
     "Buttons:${List.fold(parts, "", |acc, part| "${acc} ${part}")}"
 }
 
@@ -908,7 +978,7 @@ view = |m| {
     tt = tally(m.board)
     notice_part = if m.notice == n_none { "" } else { "\nNotice: ${notice_text(m)}" }
     foe_label = if m.cpu { "the CPU (O)" } else { "the other side" }
-    "CAIRN  Level ${m.level.to_str()}  ${List.len(m.moves).to_str()}/12 builds (${phase})  ${status(m)}  ${mode}  seed ${m.seed.to_str()}\nGOAL: outscore ${foe_label} after 12 builds (6 each) - pile height plus 2 per row/column you lead; height-3 summits are permanent.\nX ${m.score.x.to_str()} (stones ${st.x.to_str()} + lines ${(tt.x - st.x).to_str()} - hint debt ${m.hints_x.to_str()})   O ${m.score.o.to_str()} (stones ${st.o.to_str()} + lines ${(tt.o - st.o).to_str()} - hint debt ${m.hints_o.to_str()})${rows}\n  ${columns}\nDoubles X:${dx} O:${do_left}   Hints X:${m.hints_x.to_str()}/2 O:${m.hints_o.to_str()}/2 (-1 pt each)   Undos ${m.undos.to_str()}/3${danger_line(m)}${notice_part}\n${buttons_line(m)}\n${context_line(m)}"
+    "CAIRN  Level ${m.level.to_str()}  ${List.len(m.moves).to_str()}/12 builds (${phase})  ${status(m)}  ${mode}\nGOAL: outscore ${foe_label} after 12 builds (6 each) - pile height plus 2 per row/column you lead; height-3 summits are permanent. GRADE pace: win by 8+ S, 5+ A, 3+ B; hints, undos and resets lower it.\nSCORE  X ${m.score.x.to_str()} (stones ${st.x.to_str()} + lines ${(tt.x - st.x).to_str()} - debt ${(m.hints_x + m.resets_x).to_str()})   O ${m.score.o.to_str()} (stones ${st.o.to_str()} + lines ${(tt.o - st.o).to_str()} - debt ${(m.hints_o + m.resets_o).to_str()})${rows}\n  ${columns}\nDoubles X:${dx} O:${do_left}   Hints X:${m.hints_x.to_str()}/2 O:${m.hints_o.to_str()}/2 (-1 pt each)   Resets X:${m.resets_x.to_str()}/3 O:${m.resets_o.to_str()}/3 (-1 pt each)   Undos ${m.undos.to_str()}/3${danger_line(m)}${notice_part}\n${buttons_line(m)}\n${context_line(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -927,6 +997,8 @@ records = |m| {
         { key: "level", value: RocJson.Number(m.level.to_str()) },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
         { key: "grade", value: RocJson.String(grade_of(m)) },
+        { key: "resets_x", value: RocJson.Number(m.resets_x.to_str()) },
+        { key: "resets_o", value: RocJson.Number(m.resets_o.to_str()) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("cairn") },
             { key: "result_kind", value: RocJson.String("match") },
@@ -946,11 +1018,14 @@ records = |m| {
 ## snapshots restore identically and re-save byte-identically. C3 is
 ## additive only: C3 + flag + cursor + move letters + "-" + level,
 ## hints_x, hints_o, undos digits + notice letter + 3 seed digits.
-## Capitals are single placements in row-major order; lower case is
-## a double. Restore replays the moves and demands the canonical
-## re-save match, so illegal histories and out-of-range fields
-## (forged hints/undos/level/notice, a CPU snapshot waiting on O)
-## are rejected instead of trusted.
+## C4 appends resets_x and resets_o digits and is used only when a
+## scouting debt exists, so every C1/C2/C3 byte string keeps its old
+## meaning. Capitals are single placements in row-major order; lower
+## case is a double. Restore replays the moves and demands the
+## canonical re-save match, a plausible notice for the position, and
+## no debt a side could never have incurred (the CPU never hints or
+## resets), so illegal histories and forged fields are rejected
+## instead of trusted.
 letter : U64 -> U8
 letter = |code|
     match List.get(Str.to_utf8("ABCDEFGHIJKLMNOPabcdefghijklmnop"), code) {
@@ -978,23 +1053,30 @@ table_byte = |table, i|
 snapshot : Model -> Str
 snapshot = |m| {
     flag = if m.cpu { 83 } else { 72 }
-    plain = m.level == 1 and m.hints_x == 0 and m.hints_o == 0 and m.undos == 0 and m.notice == n_none and m.seed == 0
-    head = if plain { [67, 50, flag, letter(m.cursor)] } else { [67, 51, flag, letter(m.cursor)] }
+    plain = m.level == 1 and m.hints_x == 0 and m.hints_o == 0 and m.undos == 0 and m.notice == n_none and m.seed == 0 and m.resets_x == 0 and m.resets_o == 0
+    scouted = m.resets_x > 0 or m.resets_o > 0
+    version = if plain { 50 } else if scouted { 52 } else { 51 }
+    head = [67, version, flag, letter(m.cursor)]
     body = List.fold(m.moves, head, |acc, n| List.append(acc, letter(n)))
-    suffix = [
+    suffix_base = [
         45,
         table_byte("0123456789", m.level),
         table_byte("0123456789", m.hints_x),
         table_byte("0123456789", m.hints_o),
         table_byte("0123456789", m.undos),
-        table_byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm", m.notice),
+        table_byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq", m.notice),
         table_byte("0123456789", m.seed / 100),
         table_byte("0123456789", (m.seed / 10) % 10),
         table_byte("0123456789", m.seed % 10),
     ]
+    suffix = if scouted {
+        List.append(List.append(suffix_base, table_byte("0123456789", m.resets_x)), table_byte("0123456789", m.resets_o))
+    } else {
+        suffix_base
+    }
     bytes = if plain { body } else { List.fold(suffix, body, |acc, b| List.append(acc, b)) }
     match Str.from_utf8(bytes) {
-        Ok(s) => s
+        Ok(text) => text
         Err(_) => ""
     }
 }
@@ -1002,8 +1084,8 @@ snapshot = |m| {
 rejected_snapshot : Model
 rejected_snapshot = { ..init(0), notice: n_snapshot }
 
-restore_candidate : List(U8), U64, U64, Bool, U64, U64, U64, U64, U64, U64 -> Model
-restore_candidate = |bytes, head, move_count, cpu_flag, lvl, hx, ho, undo_count, notice_code, seed_val| {
+restore_candidate : List(U8), U64, U64, Bool, U64, U64, U64, U64, U64, U64, U64, U64 -> Model
+restore_candidate = |bytes, head, move_count, cpu_flag, lvl, hx, ho, undo_count, notice_code, seed_val, rx, ro| {
     start = {
         ..init(seed_val),
         cpu: Bool.False,
@@ -1012,6 +1094,8 @@ restore_candidate = |bytes, head, move_count, cpu_flag, lvl, hx, ho, undo_count,
         undos: undo_count,
         level: lvl,
         notice: notice_code,
+        resets_x: rx,
+        resets_o: ro,
     }
     tape = List.take_first(List.drop_first(bytes, head), move_count)
     replay = List.fold(tape, start, |acc, b| raw_build(acc, decode(b)))
@@ -1021,15 +1105,82 @@ restore_candidate = |bytes, head, move_count, cpu_flag, lvl, hx, ho, undo_count,
     }), cpu: cpu_flag }
 }
 
+## A notice must be one real play could have left on this exact
+## position: no final notice mid-match, no hint notice without the
+## paid hint parked on the hinted square, no reset/next/cpu notice
+## with stones down, no CPU-reply notice in hotseat, and so on.
+notice_plausible : Model -> Bool
+notice_plausible = |m| {
+    finished = List.len(m.moves) >= 12
+    won = outcome(m)
+    if m.notice == n_none {
+        Bool.True
+    } else if m.notice == n_final_x {
+        finished and won == "X"
+    } else if m.notice == n_final_o {
+        finished and won == "O"
+    } else if m.notice == n_final_draw {
+        finished and won == "draw"
+    } else if m.notice == n_hint_build or m.notice == n_hint_double {
+        hint_code = best_code(m)
+        !finished and hints_of(m, turn(m)) > 0 and hint_code < 32
+            and m.cursor == hint_code % 16
+            and (m.notice == n_hint_double) == (hint_code >= 16)
+    } else if m.notice == n_built_cpu or m.notice == n_captured_cpu or m.notice == n_doubled_cpu or m.notice == n_summit_cpu {
+        m.cpu and !finished and List.len(m.moves) >= 2 and List.len(m.moves) % 2 == 0
+    } else if m.notice == n_built or m.notice == n_captured or m.notice == n_doubled or m.notice == n_summit {
+        !m.cpu and !finished and !List.is_empty(m.moves)
+    } else if m.notice == n_moved {
+        !finished
+    } else if m.notice == n_undo {
+        m.undos > 0
+    } else if m.notice == n_reset_keep {
+        List.is_empty(m.moves) and m.resets_x + m.resets_o > 0
+    } else if m.notice == n_quit {
+        # Quit also lands on a fresh board from a finished match,
+        # where the debt has already been cleared.
+        List.is_empty(m.moves)
+    } else if m.notice == n_reset or m.notice == n_next or m.notice == n_next_max or m.notice == n_next_ease or m.notice == n_next_same or m.notice == n_cpu_on or m.notice == n_cpu_off or m.notice == n_at_start or m.notice == n_undo_empty {
+        List.is_empty(m.moves)
+    } else if m.notice == n_over {
+        finished
+    } else if m.notice == n_next_early {
+        !finished
+    } else if m.notice == n_undo_cap {
+        m.undos >= 3
+    } else if m.notice == n_hint_cap {
+        hints_of(m, turn(m)) >= 2
+    } else if m.notice == n_cpu_locked {
+        !List.is_empty(m.moves)
+    } else if m.notice == n_hint_none {
+        best_code(m) >= 32
+    } else if m.notice == n_reset_cap {
+        !finished and !List.is_empty(m.moves) and resets_of(m, turn(m)) >= 3
+    } else if m.notice == n_snapshot {
+        m == rejected_snapshot
+    } else {
+        # Help and plain rejection notices can land on any position.
+        m.notice == n_help or m.notice == n_unknown or m.notice == n_extra
+            or m.notice == n_empty or m.notice == n_edge or m.notice == n_support
+            or m.notice == n_locked or m.notice == n_double
+    }
+}
+
 ## A candidate is only accepted if it is a state real play can
 ## reach: every taped move was legal, the cursor is on the ridge,
 ## a CPU match is never left waiting on O (the CPU replies at
-## once), and modern snapshots re-save to the exact same bytes.
+## once), the CPU side carries no hint/reset debt it could never
+## have incurred, the notice fits the position, and modern
+## snapshots re-save to the exact same bytes.
 accept : Model, Str, U64, Bool -> Model
 accept = |candidate, s, move_count, legacy|
     if candidate.cursor >= 16 or List.len(candidate.moves) != move_count {
         rejected_snapshot
     } else if candidate.cpu and List.len(candidate.moves) < 12 and turn(candidate) == "O" {
+        rejected_snapshot
+    } else if candidate.cpu and (candidate.hints_o > 0 or candidate.resets_o > 0) {
+        rejected_snapshot
+    } else if !notice_plausible(candidate) {
         rejected_snapshot
     } else if legacy {
         candidate
@@ -1044,7 +1195,7 @@ restore = |s| {
     bytes = Str.to_utf8(s)
     total = List.len(bytes)
     legacy = byte_at(bytes, 1) == 49
-    modern = byte_at(bytes, 1) == 50 or byte_at(bytes, 1) == 51
+    modern = byte_at(bytes, 1) == 50 or byte_at(bytes, 1) == 51 or byte_at(bytes, 1) == 52
     flag_ok = byte_at(bytes, 2) == 83 or byte_at(bytes, 2) == 72
     if byte_at(bytes, 0) != 67 or !(legacy or modern) {
         rejected_snapshot
@@ -1052,7 +1203,7 @@ restore = |s| {
         if total < 3 or total > 15 {
             rejected_snapshot
         } else {
-            accept(restore_candidate(bytes, 3, total - 3, Bool.False, 1, 0, 0, 0, n_none, 0), s, total - 3, Bool.True)
+            accept(restore_candidate(bytes, 3, total - 3, Bool.False, 1, 0, 0, 0, n_none, 0, 0, 0), s, total - 3, Bool.True)
         }
     } else if !flag_ok {
         rejected_snapshot
@@ -1060,34 +1211,66 @@ restore = |s| {
         if total < 4 or total > 16 {
             rejected_snapshot
         } else {
-            accept(restore_candidate(bytes, 4, total - 4, byte_at(bytes, 2) == 83, 1, 0, 0, 0, n_none, 0), s, total - 4, Bool.False)
+            accept(restore_candidate(bytes, 4, total - 4, byte_at(bytes, 2) == 83, 1, 0, 0, 0, n_none, 0, 0, 0), s, total - 4, Bool.False)
         }
-    } else if total < 13 or total > 25 or byte_at(bytes, total - 9) != 45 {
+    } else if byte_at(bytes, 1) == 51 {
+        if total < 13 or total > 25 or byte_at(bytes, total - 9) != 45 {
+            rejected_snapshot
+        } else {
+            lvl = digit_at(bytes, total - 8)
+            hx = digit_at(bytes, total - 7)
+            ho = digit_at(bytes, total - 6)
+            undo_count = digit_at(bytes, total - 5)
+            notice_byte = byte_at(bytes, total - 4)
+            notice_code = if notice_byte >= 65 and notice_byte <= 90 {
+                notice_byte - 65
+            } else if notice_byte >= 97 and notice_byte <= 113 {
+                notice_byte - 97 + 26
+            } else {
+                99
+            }
+            seed_hi = digit_at(bytes, total - 3)
+            seed_mid = digit_at(bytes, total - 2)
+            seed_lo = digit_at(bytes, total - 1)
+            fields_ok = lvl >= 1 and lvl <= 5 and hx <= 2 and ho <= 2 and undo_count <= 3
+                and notice_code <= 42 and seed_hi <= 9 and seed_mid <= 9 and seed_lo <= 9
+            if !fields_ok {
+                rejected_snapshot
+            } else {
+                seed_val = seed_hi * 100 + seed_mid * 10 + seed_lo
+                candidate = restore_candidate(bytes, 4, total - 13, byte_at(bytes, 2) == 83, lvl, hx, ho, undo_count, notice_code, seed_val, 0, 0)
+                accept(candidate, s, total - 13, Bool.False)
+            }
+        }
+    } else if total < 15 or total > 27 or byte_at(bytes, total - 11) != 45 {
         rejected_snapshot
     } else {
-        lvl = digit_at(bytes, total - 8)
-        hx = digit_at(bytes, total - 7)
-        ho = digit_at(bytes, total - 6)
-        undo_count = digit_at(bytes, total - 5)
-        notice_byte = byte_at(bytes, total - 4)
-        notice_code = if notice_byte >= 65 and notice_byte <= 90 {
-            notice_byte - 65
-        } else if notice_byte >= 97 and notice_byte <= 109 {
-            notice_byte - 97 + 26
+        lvl4 = digit_at(bytes, total - 10)
+        hx4 = digit_at(bytes, total - 9)
+        ho4 = digit_at(bytes, total - 8)
+        undo4 = digit_at(bytes, total - 7)
+        notice_byte4 = byte_at(bytes, total - 6)
+        notice_code4 = if notice_byte4 >= 65 and notice_byte4 <= 90 {
+            notice_byte4 - 65
+        } else if notice_byte4 >= 97 and notice_byte4 <= 113 {
+            notice_byte4 - 97 + 26
         } else {
             99
         }
-        seed_hi = digit_at(bytes, total - 3)
-        seed_mid = digit_at(bytes, total - 2)
-        seed_lo = digit_at(bytes, total - 1)
-        fields_ok = lvl >= 1 and lvl <= 5 and hx <= 2 and ho <= 2 and undo_count <= 3
-            and notice_code <= 38 and seed_hi <= 9 and seed_mid <= 9 and seed_lo <= 9
-        if !fields_ok {
+        seed_hi4 = digit_at(bytes, total - 5)
+        seed_mid4 = digit_at(bytes, total - 4)
+        seed_lo4 = digit_at(bytes, total - 3)
+        rx4 = digit_at(bytes, total - 2)
+        ro4 = digit_at(bytes, total - 1)
+        fields_ok4 = lvl4 >= 1 and lvl4 <= 5 and hx4 <= 2 and ho4 <= 2 and undo4 <= 3
+            and notice_code4 <= 42 and seed_hi4 <= 9 and seed_mid4 <= 9 and seed_lo4 <= 9
+            and rx4 <= 3 and ro4 <= 3 and rx4 + ro4 > 0
+        if !fields_ok4 {
             rejected_snapshot
         } else {
-            seed_val = seed_hi * 100 + seed_mid * 10 + seed_lo
-            candidate = restore_candidate(bytes, 4, total - 13, byte_at(bytes, 2) == 83, lvl, hx, ho, undo_count, notice_code, seed_val)
-            accept(candidate, s, total - 13, Bool.False)
+            seed_val4 = seed_hi4 * 100 + seed_mid4 * 10 + seed_lo4
+            candidate4 = restore_candidate(bytes, 4, total - 15, byte_at(bytes, 2) == 83, lvl4, hx4, ho4, undo4, notice_code4, seed_val4, rx4, ro4)
+            accept(candidate4, s, total - 15, Bool.False)
         }
     }
 }
@@ -1107,9 +1290,10 @@ finish = play(["c",
 expect finish.score == { x: 11, o: 8 } and outcome(finish) == "X"
 expect Str.contains(records(finish), "\"outcome\":\"X\"")
 # Intentionally changed: a post-match move now leaves a rejection
-# notice instead of failing silently, and reset leaves its notice.
+# notice instead of failing silently, and reset leaves its notice
+# on a FRESH seed, so a finished layout cannot be farmed verbatim.
 expect update(finish, 1, "w").notice == n_over and update(finish, 1, "w").moves == finish.moves
-expect { ..update(finish, 1, "reset"), notice: n_none } == { ..init(0), cpu: Bool.False }
+expect { ..update(finish, 1, "reset"), notice: n_none } == { ..init(1), cpu: Bool.False }
 # Intentionally changed: the finished state carries a notice, so it
 # saves as additive C3; the legacy C1 bytes still restore the same
 # board/score and re-save as the exact old C2 bytes.
@@ -1174,7 +1358,7 @@ expect {
 # Intentionally changed: buttons are state-aware, so [next] is not
 # offered (dead) during play; it appears once the match is decided.
 expect !Str.contains(view(init(0)), "[next]") and Str.contains(view(init(0)), "[hint]")
-expect Str.contains(view(finish), "Buttons: [undo] [reset] [next] [help]")
+expect Str.contains(view(finish), "Buttons: [undo] [reset] [quit] [next] [help]")
 expect Str.contains(view(init(0)), "GOAL:") and Str.contains(view(finish), "Grade: B")
 
 # Solo win to completion vs the level-1 CPU: double the corner,
@@ -1185,11 +1369,15 @@ expect {
         and grade_of(won) == "S" and restore(snapshot(won)) == won
 }
 # Solo loss to completion: feeding singles/doubles next to the CPU
-# lets it capture everything. 0-28, F, and next still escalates.
+# lets it capture everything. 0-28, F. Intentionally changed:
+# next after a solo loss EASES (floor level 1, fresh seed) instead
+# of escalating, while next after the solo win above escalates.
 expect {
     lost = play(["x", "a", "x", "d", "d", "z", "d", "x", "s", "a", "a", "a", "x", "s", "x"])
     List.len(lost.moves) == 12 and lost.score == { x: 0, o: 28 } and outcome(lost) == "O"
-        and grade_of(lost) == "F" and update(lost, 1, "next").level == 2 and update(lost, 1, "next").cpu
+        and grade_of(lost) == "F" and update(lost, 1, "next").level == 1 and update(lost, 1, "next").cpu
+        and update(lost, 1, "next").notice == n_next_ease and update(lost, 1, "next").seed == 1
+        and restore(snapshot(update(lost, 1, "next"))) == update(lost, 1, "next")
 }
 
 # Buttons/aliases/case/brackets/coordinates all drive the same
@@ -1259,3 +1447,63 @@ expect Str.contains(view(play(["c", "d", "s", "x", "d", "x", "w", "a", "a", "x"]
 expect restore("C3SF-1900N000").notice == n_snapshot and restore("C3SF-1900N000").moves == []
 expect restore("C2SAA").notice == n_snapshot and restore("C2SAA").moves == []
 expect snapshot(play(["hint"])) == "C3SA-1100O000" and restore("C3SA-1100O000") == play(["hint"])
+
+# Button-only play to completion: the bracketed labels from the
+# Buttons row, fed back verbatim, win and lose exactly as the
+# bare-letter tapes do.
+expect play(["[z]", "[x]", "[s]", "[s]", "[x]", "[x]", "[x]", "[s]", "[x]"]).score == { x: 28, o: 2 }
+    and grade_of(play(["[z]", "[x]", "[s]", "[s]", "[x]", "[x]", "[x]", "[s]", "[x]"])) == "S"
+    and update(play(["[z]", "[x]", "[s]", "[s]", "[x]", "[x]", "[x]", "[s]", "[x]"]), 1, "[next]").level == 2
+expect play(["[x]", "[a]", "[x]", "[d]", "[d]", "[z]", "[d]", "[x]", "[s]", "[a]", "[a]", "[a]", "[x]", "[s]", "[x]"]).score == { x: 0, o: 28 }
+    and grade_of(play(["[x]", "[a]", "[x]", "[d]", "[d]", "[z]", "[d]", "[x]", "[s]", "[a]", "[a]", "[a]", "[x]", "[s]", "[x]"])) == "F"
+
+# Scouting is not free: a mid-match reset or quit advances the seed
+# (revealed CPU lines do not replay), charges one point of debt to
+# the side to move, keeps hint/undo debt, and is capped at three.
+# Undo does not refund the debt either.
+expect {
+    scouted = play(["x", "reset"])
+    scouted.moves == [] and scouted.resets_x == 1 and scouted.seed == 1 and scouted.cursor == 1
+        and scouted.notice == n_reset_keep and restore(snapshot(scouted)) == scouted
+        and snapshot(scouted) == "C4SB-1000l00110"
+        and play(["x", "quit"]).resets_x == 1 and play(["x", "quit"]).notice == n_quit
+        and restore(snapshot(play(["x", "quit"]))) == play(["x", "quit"])
+        and play(["x", "reset", "x", "undo"]).resets_x == 1
+        and play(["hint", "z", "reset"]).hints_x == 1 and play(["hint", "z", "reset"]).resets_x == 1
+}
+expect {
+    capped = play(["x", "reset", "x", "reset", "x", "reset", "x"])
+    capped.resets_x == 3 and update(capped, 1, "reset").notice == n_reset_cap
+        and update(capped, 1, "reset").moves == capped.moves
+        and update(capped, 1, "quit").notice == n_reset_cap
+        and !Str.contains(view(capped), "[reset]") and !Str.contains(view(capped), "[quit]")
+        and restore(snapshot(capped)) == capped
+}
+
+# Junk never executes and never mutates: trailing words on the
+# destructive commands, doubled brackets, bad coordinates and
+# punctuation all land as loud ERROR notices with the tape intact.
+expect {
+    mid2 = play(["x"])
+    update(mid2, 1, "quit junk").moves == mid2.moves and update(mid2, 1, "quit junk").notice == n_extra
+        and update(mid2, 1, "next junk").moves == mid2.moves and update(mid2, 1, "hint junk").hints_x == 0
+        and update(mid2, 1, "[[x]]").notice == n_unknown and update(mid2, 1, "[[x]]").moves == mid2.moves
+        and update(mid2, 1, "e5").notice == n_unknown and update(mid2, 1, "x!").moves == mid2.moves
+        and Str.contains(view(update(mid2, 1, "frobnicate")), "ERROR:")
+}
+
+# Forged snapshots beyond the old bounds are rejected: hint debt
+# for the CPU side, a final notice on an empty board, a hint
+# notice with no hint paid, and an over-cap scouting debt.
+expect restore("C3SA-1010A000").notice == n_snapshot and restore("C3SA-1010A000").moves == []
+expect restore("C3SA-1000K000").notice == n_snapshot and restore("C3SA-1000K000").moves == []
+expect restore("C3SA-1000N000").notice == n_snapshot and restore("C3SA-1000N000").moves == []
+expect restore("C4SB-1000l00190").notice == n_snapshot and restore("C4SB-1000l00190").moves == []
+
+# The view carries GOAL, SCORE and GRADE pace, hides the seed so a
+# layout cannot be memorised off the header, and never brackets a
+# dead command in a notice.
+expect Str.contains(view(init(0)), "SCORE") and Str.contains(view(init(0)), "GRADE pace")
+    and !Str.contains(view(init(0)), "seed")
+    and !Str.contains(view(play(["x", "c"])), "[cpu]")
+    and Str.contains(view(play(["x"])), "[quit]")
