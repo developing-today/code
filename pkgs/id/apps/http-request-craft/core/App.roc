@@ -2265,9 +2265,11 @@ challenge_apply_state = |m, text| {
     ## idle, keeping the tool. Numeric fields clamp to jointly
     ## reachable, earnable states: entering round L>1 starts with a
     ## streak of at least 1, but a failed replay resets it to 0 while
-    ## keeping that round. A streak short of perfect means a round was
-    ## failed, so at least one life is gone and the streak bonuses in the
-    ## score cap shrink by
+    ## keeping that round and losing a life. A zero streak is accepted
+    ## only when the saved lives show that loss; otherwise it clamps to
+    ## the reachable minimum. A streak short of perfect means a round
+    ## was failed, so at least one life is gone and the streak bonuses in
+    ## the score cap shrink by
     ## 25*streak*(rounds-since-reset); escalated cycles (2 tries from
     ## round 1) cap lower still; scores are multiples of 5; debt is a
     ## real 0/15/30 step and survives idle. A short streak with only
@@ -2285,7 +2287,8 @@ challenge_apply_state = |m, text| {
     small_fields = (List.fold(words, { i: 0, ok: Bool.True }, |acc, w| { i: acc.i + 1, ok: acc.ok and (acc.i == 8 or List.len(Str.to_utf8(w)) <= 9) })).ok
     shape_ok = (status == 0 and level == 0 and score == 0 and hints == 0 and streak == 0 and pick == 1) or (status == 1 and level >= 1 and level <= 8) or (status == 2 and level == 8) or (status == 3 and level >= 1 and level <= 8 and lives == 0 and tries == 0 and streak == 0)
     clamped_hints = challenge_clamp(hints, 0, 1)
-    clamped_streak = if status == 1 { if level <= 1 { 0 } else { challenge_clamp(streak, 0, level - 1) } } else if status == 2 { challenge_clamp(streak, 1, 8) } else { 0 }
+    streak_floor = if status == 1 and level > 1 and lives < challenge_lives_for(cycle) { 0 } else { 1 }
+    clamped_streak = if status == 1 { if level <= 1 { 0 } else { challenge_clamp(streak, streak_floor, level - 1) } } else if status == 2 { challenge_clamp(streak, 1, 8) } else { 0 }
     streak_short = (status == 1 and level > 1 and clamped_streak < level - 1) or (status == 2 and clamped_streak < 8)
     base_lives = if status == 2 { challenge_lives_for(prev_cycle) } else { challenge_lives_for(cycle) }
     lives_cap = if streak_short and base_lives > 1 { base_lives - 1 } else { base_lives }
