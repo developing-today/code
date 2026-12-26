@@ -68,11 +68,12 @@ proptest! {
             prop_assert_eq!(parsed.ok(), Some((subject, uc.clone())));
 
             let part = uc.partition_by_purity();
-            prop_assert!(part.pure.is_disjoint(&part.impure));
-            prop_assert_eq!(part.pure.len() + part.impure.len(), used.len());
+            prop_assert!(part.used_pure.is_disjoint(&part.used_impure));
+            prop_assert_eq!(part.used_pure.len() + part.used_impure.len(), used.len());
 
             let pairing = uc.pair_with_declared(&declared);
-            prop_assert_eq!(pairing.both.len() + pairing.used_only.len(), used.len());
+            prop_assert!(pairing.under_declared.is_subset(&used));
+            prop_assert!(pairing.under_declared.is_disjoint(&declared));
         }
     }
 
