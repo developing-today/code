@@ -126,7 +126,7 @@ proptest! {
             if child_expiry > parent_expiry {
                 prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
             } else if !freshness_narrows(child_fresh, parent_fresh) {
-                prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })));
+                prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. }), "expected LooserFreshness");
             } else if !parent_mode.covers(child_mode) {
                 prop_assert_eq!(res, Err(TermsAttenuateError::WiderMode));
             } else {
@@ -171,14 +171,14 @@ proptest! {
                 now_secs,
                 now_ms: 2_000,
             };
-            let res = serve_terms(&terms, &query, &snapshot, &Profile::default(), ctx);
+            let res = serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, ctx);
 
             if now_secs >= expires_at {
                 prop_assert_eq!(res.err(), Some(TermsServeError::Cap(ServeError::Expired)));
             } else if !grant_mode.covers(req_mode) {
                 prop_assert_eq!(res.err(), Some(TermsServeError::LiveNotGranted));
             } else if !same_namespace {
-                prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. })));
+                prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. }), "expected ViewNamespace");
             } else {
                 prop_assert!(res.is_ok());
                 if let Ok(served) = res {
@@ -189,7 +189,7 @@ proptest! {
                         now_secs,
                         now_ms: 2_500,
                     };
-                    let follow = serve_terms(&terms, &query, &snapshot, &Profile::default(), follow_ctx);
+                    let follow = serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, follow_ctx);
                     prop_assert!(follow.is_ok());
                 }
             }
