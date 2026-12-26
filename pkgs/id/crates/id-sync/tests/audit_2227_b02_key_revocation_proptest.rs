@@ -175,7 +175,7 @@ proptest! {
         }
 
         if let Some(other) = reg.find_record("r-other") {
-            prop_assert_eq!(other.status, RecordStatus::Accepted);
+            prop_assert_eq!(&other.status, &RecordStatus::Accepted);
             prop_assert_eq!(other.status.historical_validity(), HistoricalValidity::Valid);
         } else {
             prop_assert!(false);
