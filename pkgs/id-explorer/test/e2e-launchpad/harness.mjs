@@ -1288,6 +1288,37 @@ export async function inspectVisibleStatsStrip(page) {
   });
 }
 
+export async function readVisiblePopupText(page) {
+  return page.evaluate(() => {
+    const input = document.querySelector("#search");
+    const controlsId = input?.getAttribute("aria-controls");
+    const popup =
+      (controlsId ? document.getElementById(controlsId) : null) ||
+      document.querySelector('[role="listbox"]');
+    if (!popup) return "";
+    const isHidden = (el, stopAt) => {
+      for (let cur = el; cur && cur !== stopAt; cur = cur.parentElement) {
+        if (cur.hidden) return true;
+        if (cur.matches && cur.matches("details:not([open])")) return true;
+        const style = getComputedStyle(cur);
+        if (style.display === "none" || style.visibility === "hidden") return true;
+      }
+      return false;
+    };
+    if (isHidden(popup, popup.parentElement)) return "";
+    const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const p = node.parentElement;
+      if (!p || isHidden(p, popup.parentElement)) continue;
+      const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
+      if (chunk) parts.push(chunk);
+    }
+    return parts.join(" ");
+  });
+}
+
 function makeBasicResponse(body, init = { status: 200 }) {
   const res = new Response(body, init);
   Object.defineProperty(res, "type", { value: "basic", configurable: true });

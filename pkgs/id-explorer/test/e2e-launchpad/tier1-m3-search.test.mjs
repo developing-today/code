@@ -14,6 +14,7 @@ import {
   launchSharedBrowser,
   loadSearchModule,
   openPage,
+  readVisiblePopupText,
   startLaunchpadServer,
   waitForStoreReady,
 } from "./harness.mjs";
@@ -756,20 +757,15 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     await page.fill("#search", "roadmap");
     await page.waitForTimeout(500);
 
-    const atlasState = await page.evaluate(() => {
-      const input = document.querySelector("#search");
-      const controlsId = input?.getAttribute("aria-controls");
-      const popup = controlsId ? document.getElementById(controlsId) : null;
-      const text = (popup?.textContent || "").trim();
-      return { text, hasAtlasHit: /atlas|launchpad roadmap note/i.test(text) };
-    });
+    const popupText = await readVisiblePopupText(page);
+    const hasAtlasHit = /atlas|launchpad roadmap note/i.test(popupText);
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(
-      atlasState.hasAtlasHit,
+      hasAtlasHit,
       true,
-      `Signed-in combobox should surface Atlas section/results, got popup text: ${atlasState.text}`,
+      `Signed-in combobox should surface Atlas section/results, got popup text: ${popupText}`,
     );
   });
 
@@ -799,24 +795,7 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
     await page.fill("#search", "chess");
     await page.waitForTimeout(450);
 
-    const popupText = await page.evaluate(() => {
-      const input = document.querySelector("#search");
-      const controlsId = input?.getAttribute("aria-controls");
-      const popup = controlsId ? document.getElementById(controlsId) : null;
-      if (!popup) return "";
-      const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
-      const parts = [];
-      let node;
-      while ((node = walker.nextNode())) {
-        const p = node.parentElement;
-        if (!p) continue;
-        const style = getComputedStyle(p);
-        if (style.display === "none" || style.visibility === "hidden") continue;
-        const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
-        if (chunk) parts.push(chunk);
-      }
-      return parts.join(" ");
-    });
+    const popupText = await readVisiblePopupText(page);
 
     assertNoExternalRequests();
     assertNoPageErrors();

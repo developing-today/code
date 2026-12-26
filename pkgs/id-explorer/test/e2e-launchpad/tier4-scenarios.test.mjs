@@ -21,6 +21,7 @@ import {
   makeLeave,
   makePing,
   openPage,
+  readVisiblePopupText,
   runServiceWorkerInVm,
   seedPublicRuns,
   startLaunchpadServer,
@@ -171,23 +172,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     await page.focus("#search");
     await page.fill("#search", "sokoban");
     await page.waitForTimeout(350);
-    const popupText = await page.evaluate(() => {
-      const ctrl = document.querySelector("#search")?.getAttribute("aria-controls");
-      const popup = ctrl ? document.getElementById(ctrl) : null;
-      if (!popup) return "";
-      const walker = document.createTreeWalker(popup, NodeFilter.SHOW_TEXT);
-      const parts = [];
-      let node;
-      while ((node = walker.nextNode())) {
-        const p = node.parentElement;
-        if (!p) continue;
-        const style = getComputedStyle(p);
-        if (style.display === "none" || style.visibility === "hidden") continue;
-        const chunk = (node.textContent || "").replace(/\s+/g, " ").trim();
-        if (chunk) parts.push(chunk);
-      }
-      return parts.join(" ");
-    });
+    const popupText = await readVisiblePopupText(page);
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.doesNotMatch(popupText, /\bAtlas\b/i, "Atlas section must stay hidden for guest users");
@@ -325,20 +310,18 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
 
     const state = await page.evaluate(() => {
       const input = document.querySelector("#search");
-      const ctrl = input?.getAttribute("aria-controls");
-      const popup = ctrl ? document.getElementById(ctrl) : null;
       return {
         role: input?.getAttribute("role"),
         expanded: input?.getAttribute("aria-expanded"),
-        text: (popup?.textContent || "").trim(),
       };
     });
+    const popupText = await readVisiblePopupText(page);
 
     assertNoExternalRequests();
     assertNoPageErrors();
     assert.equal(state.role, "combobox");
     assert.equal(state.expanded, "true");
-    assert.match(state.text, /atlas|weekly design sync/i, `Expected Atlas results in signed-in combobox, got: ${state.text}`);
+    assert.match(popupText, /atlas|weekly design sync/i, `Expected Atlas results in signed-in combobox, got: ${popupText}`);
   });
 
   test("[T4-07] Deep-Link Share (?topic= / ?q=), Chip Drill-Down, Visible Detail Stats & id: Shortcut", async (t) => {
