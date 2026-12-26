@@ -15,19 +15,19 @@
 use id_caps::http_request::MAX_HTTP_REQUEST_RESPONSE_BYTES;
 use id_caps::portal::MAX_PORTAL_MESSAGE_BYTES;
 use id_caps::world_caps::{
-    CLIENT_PROVIDER_NAMESPACE, DEVICE_MANIFEST_VERSION, HTTP_FETCH_RATE_WINDOW_MS,
-    MAX_ARGS_BYTES, MAX_BLOB_BYTES, MAX_BLOB_ENCODED_BYTES, MAX_BLOB_ID_BYTES,
-    MAX_BLOB_TOTAL_BYTES, MAX_BLOBS, MAX_CHAT_HISTORY_LINES, MAX_CLIENT_FILE_READ_BYTES,
-    MAX_CLIENT_NOTIFY_RESPONSE_BYTES, MAX_EVENT_BYTES, MAX_HTTP_FETCH_BURST,
-    MAX_HTTP_FETCH_REDIRECTS, MAX_HTTP_FETCH_RESPONSE_BYTES, MAX_HTTP_FETCH_TIMEOUT_MS,
-    MAX_HTTP_FETCH_URL_BYTES, MAX_KV_ENTRIES, MAX_KV_KEY_BYTES, MAX_KV_TOTAL_BYTES,
-    MAX_KV_VALUE_BYTES, MAX_LOC_WATCHES, MAX_NAME_BYTES, MAX_NOTIFY_BURST, MAX_PENDING_FORMS,
-    MAX_PENDING_SCHEDULES, MAX_RECORDS_PAGE_BYTES, MAX_RECORDS_RESULT_PAGE_BYTES,
-    MAX_SCHEDULE_FIRES_PER_WAKEUP, MAX_SCHEDULE_HORIZON_DAYS, MAX_SCHEDULE_HORIZON_MS,
-    MAX_SCHEDULE_ID_BYTES, MAX_SCHEDULE_RECURRENCES, MAX_SELECTED_RECORD_ID_BYTES,
-    MAX_SELECTED_RECORDS, MAX_TICK_INTERVALS, MAX_WANTS_BYTES, MAX_WANTS_ENTRIES,
-    MIN_LOC_WATCH_INTERVAL_MS, NOTIFY_RATE_WINDOW_MS, PRODUCTION_CATALOG_ENTRIES, ProviderBound,
-    RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, parse_wants,
+    CLIENT_PROVIDER_NAMESPACE, DEVICE_MANIFEST_VERSION, HTTP_FETCH_RATE_WINDOW_MS, MAX_ARGS_BYTES,
+    MAX_BLOB_BYTES, MAX_BLOB_ENCODED_BYTES, MAX_BLOB_ID_BYTES, MAX_BLOB_TOTAL_BYTES, MAX_BLOBS,
+    MAX_CHAT_HISTORY_LINES, MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
+    MAX_EVENT_BYTES, MAX_HTTP_FETCH_BURST, MAX_HTTP_FETCH_REDIRECTS, MAX_HTTP_FETCH_RESPONSE_BYTES,
+    MAX_HTTP_FETCH_TIMEOUT_MS, MAX_HTTP_FETCH_URL_BYTES, MAX_KV_ENTRIES, MAX_KV_KEY_BYTES,
+    MAX_KV_TOTAL_BYTES, MAX_KV_VALUE_BYTES, MAX_LOC_WATCHES, MAX_NAME_BYTES, MAX_NOTIFY_BURST,
+    MAX_PENDING_FORMS, MAX_PENDING_SCHEDULES, MAX_RECORDS_PAGE_BYTES,
+    MAX_RECORDS_RESULT_PAGE_BYTES, MAX_SCHEDULE_FIRES_PER_WAKEUP, MAX_SCHEDULE_HORIZON_DAYS,
+    MAX_SCHEDULE_HORIZON_MS, MAX_SCHEDULE_ID_BYTES, MAX_SCHEDULE_RECURRENCES,
+    MAX_SELECTED_RECORD_ID_BYTES, MAX_SELECTED_RECORDS, MAX_TICK_INTERVALS, MAX_WANTS_BYTES,
+    MAX_WANTS_ENTRIES, MIN_LOC_WATCH_INTERVAL_MS, NOTIFY_RATE_WINDOW_MS,
+    PRODUCTION_CATALOG_ENTRIES, ProviderBound, RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY,
+    WANTS_VERSION, parse_wants,
 };
 use id_caps::ws_connect::{
     MAX_NET_SEND_BYTES, MAX_OUTBOUND_SOCKETS_PER_WORLD, MAX_WS_CLIENT_MESSAGE_BYTES,
@@ -101,9 +101,9 @@ fn catalog_imported_network_and_portal_bounds_match_module_constants() {
             .find(|entry| entry.name == "http.request");
         assert!(http_req.is_some());
         if let Some(manifest) = http_req {
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::ResponseBytes(MAX_HTTP_REQUEST_RESPONSE_BYTES)));
+            assert!(manifest.bounds.contains(&ProviderBound::ResponseBytes(
+                MAX_HTTP_REQUEST_RESPONSE_BYTES
+            )));
         }
 
         let ws_connect = PRODUCTION_CATALOG_ENTRIES
@@ -111,12 +111,16 @@ fn catalog_imported_network_and_portal_bounds_match_module_constants() {
             .find(|entry| entry.name == "ws.connect");
         assert!(ws_connect.is_some());
         if let Some(manifest) = ws_connect {
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::Items(MAX_OUTBOUND_SOCKETS_PER_WORLD)));
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::ResponseBytes(ws_bytes)));
+            assert!(
+                manifest
+                    .bounds
+                    .contains(&ProviderBound::Items(MAX_OUTBOUND_SOCKETS_PER_WORLD))
+            );
+            assert!(
+                manifest
+                    .bounds
+                    .contains(&ProviderBound::ResponseBytes(ws_bytes))
+            );
         }
 
         let ws_send = PRODUCTION_CATALOG_ENTRIES
@@ -124,9 +128,11 @@ fn catalog_imported_network_and_portal_bounds_match_module_constants() {
             .find(|entry| entry.name == "ws.send");
         assert!(ws_send.is_some());
         if let Some(manifest) = ws_send {
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::ArgsBytes(2 * ws_bytes)));
+            assert!(
+                manifest
+                    .bounds
+                    .contains(&ProviderBound::ArgsBytes(2 * ws_bytes))
+            );
         }
 
         let net_send = PRODUCTION_CATALOG_ENTRIES
@@ -134,9 +140,11 @@ fn catalog_imported_network_and_portal_bounds_match_module_constants() {
             .find(|entry| entry.name == "net.send");
         assert!(net_send.is_some());
         if let Some(manifest) = net_send {
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::ArgsBytes(2 * MAX_NET_SEND_BYTES)));
+            assert!(
+                manifest
+                    .bounds
+                    .contains(&ProviderBound::ArgsBytes(2 * MAX_NET_SEND_BYTES))
+            );
         }
 
         let portal_send = PRODUCTION_CATALOG_ENTRIES
@@ -144,9 +152,11 @@ fn catalog_imported_network_and_portal_bounds_match_module_constants() {
             .find(|entry| entry.name == "portal.send");
         assert!(portal_send.is_some());
         if let Some(manifest) = portal_send {
-            assert!(manifest
-                .bounds
-                .contains(&ProviderBound::ResponseBytes(MAX_PORTAL_MESSAGE_BYTES)));
+            assert!(
+                manifest
+                    .bounds
+                    .contains(&ProviderBound::ResponseBytes(MAX_PORTAL_MESSAGE_BYTES))
+            );
         }
     }
 }

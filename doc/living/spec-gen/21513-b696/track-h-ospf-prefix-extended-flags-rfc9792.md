@@ -54,12 +54,12 @@ RFC 9792 resolves flag exhaustion by defining a variable-length **Prefix Extende
 
 ## 5. IANA Allocations and Registries (Section 4)
 
-| Protocol | Registry | Allocation / Policy | Details |
-| :--- | :--- | :--- | :--- |
-| OSPFv2 | OSPFv2 Extended Prefix TLV Sub-TLVs | Type `11` | `OSPFv2 Prefix Extended Flags` (RFC 9792) |
-| OSPFv2 | OSPFv2 Prefix Extended Flags (new) | IETF Review (RFC 8126) | Bits `0-31` initially Unassigned; IANA appends 32-bit blocks on exhaustion |
-| OSPFv3 | OSPFv3 Extended-LSA Sub-TLVs | Type `37`, L2BM `X` | `OSPFv3 Prefix Extended Flags` (RFC 9792) |
-| OSPFv3 | OSPFv3 Prefix Extended Flags (new) | IETF Review (RFC 8126) | Bits `0-31` initially Unassigned; supports single-bit or multi-bit state flags |
+| Protocol | Registry                            | Allocation / Policy    | Details                                                                        |
+| :------- | :---------------------------------- | :--------------------- | :----------------------------------------------------------------------------- |
+| OSPFv2   | OSPFv2 Extended Prefix TLV Sub-TLVs | Type `11`              | `OSPFv2 Prefix Extended Flags` (RFC 9792)                                      |
+| OSPFv2   | OSPFv2 Prefix Extended Flags (new)  | IETF Review (RFC 8126) | Bits `0-31` initially Unassigned; IANA appends 32-bit blocks on exhaustion     |
+| OSPFv3   | OSPFv3 Extended-LSA Sub-TLVs        | Type `37`, L2BM `X`    | `OSPFv3 Prefix Extended Flags` (RFC 9792)                                      |
+| OSPFv3   | OSPFv3 Prefix Extended Flags (new)  | IETF Review (RFC 8126) | Bits `0-31` initially Unassigned; supports single-bit or multi-bit state flags |
 
 ## 6. Conformance Checklist for Deterministic Parsers
 

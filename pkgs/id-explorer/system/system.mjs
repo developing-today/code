@@ -1168,6 +1168,74 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
   }
 }
 
+export function formatRuntimeClassification(sys) {
+  const nonEmptyStr = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
+  const runtimeKind = nonEmptyStr(sys?.runtimeKind) || "cartridge-machine";
+  const rocAppPlatform = sys?.rocAppPlatform === true;
+  const compat = sys?.compatibility && typeof sys.compatibility === "object" ? sys.compatibility : null;
+  const tier = nonEmptyStr(compat?.tier) || "cartridge-runtime";
+  const badge = rocAppPlatform
+    ? "ID/Roc App Platform"
+    : tier === "clean-room-subset"
+      ? "Cartridge Machine · Clean-Room Subset"
+      : tier === "homebrew-subset"
+        ? "Cartridge Machine · Homebrew Subset"
+        : tier === "fixture-preview"
+          ? "Fixture / Preview Subset"
+          : "Cartridge Machine Runtime";
+  const upstreamName =
+    nonEmptyStr(compat?.upstreamName) ||
+    nonEmptyStr(sys?.displayName) ||
+    nonEmptyStr(sys?.systemId) ||
+    "Unknown";
+  const safeExts = Array.isArray(sys?.extensions)
+    ? sys.extensions.filter((e) => typeof e === "string" && e.trim())
+    : [];
+  const guestFormat =
+    nonEmptyStr(compat?.guestFormat) ||
+    (safeExts.length > 0 ? safeExts.join(", ") : "cartridge");
+  const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
+  const rawScope = typeof compat?.scope === "string" ? compat.scope.trim() : "";
+  const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+  let scope;
+  if (rocAppPlatform) {
+    scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
+  } else if (rawScope) {
+    const trailingNoticeSuffixRe =
+      /not an ID\/Roc app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+    let end = rawScope.length;
+    const trimTrailingSep = () => {
+      while (
+        end > 0 &&
+        (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+      ) {
+        end -= 1;
+      }
+    };
+    trimTrailingSep();
+    while (end > 0) {
+      const windowStart = Math.max(0, end - 640);
+      const tail = rawScope.slice(windowStart, end);
+      const match = trailingNoticeSuffixRe.exec(tail);
+      if (!match) break;
+      const matchStart = windowStart + match.index;
+      if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+      end = matchStart;
+      trimTrailingSep();
+    }
+    const cleaned = rawScope.slice(0, end);
+    const baseScope = cleaned
+      ? /[.!?]$/.test(cleaned)
+        ? cleaned
+        : `${cleaned}.`
+      : "";
+    scope = baseScope ? `${baseScope} ${nonPlatformNotice}` : nonPlatformNotice;
+  } else {
+    scope = nonPlatformNotice;
+  }
+  return { runtimeKind, rocAppPlatform, tier, badge, upstreamName, guestFormat, meta, scope };
+}
+
 async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams) {
   stopRunLoop();
   const seq = (switchSeq += 1);
@@ -1205,13 +1273,26 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   lastGuestMs = null;
   lastRenderMs = null;
 
-  document.title = `${sys.displayName} — System Console`;
+  document.title = `${sys.displayName} — Cartridge Machine Console`;
   const heading = $("system-heading");
   if (heading) heading.textContent = sys.displayName;
   const sub = $("system-subtitle");
   if (sub) {
     sub.textContent = `${sys.systemId} · profile ${sys.profileId} · ${sys.status} · ${sys.capabilities.display} (${sys.capabilities.stepMode}) · ${sys.license.spdx}`;
   }
+  const clsInfo = formatRuntimeClassification(sys);
+  const clsCard = $("runtime-classification");
+  if (clsCard) {
+    clsCard.dataset.runtimeKind = clsInfo.runtimeKind;
+    clsCard.dataset.rocAppPlatform = String(clsInfo.rocAppPlatform);
+    clsCard.dataset.compatibilityTier = clsInfo.tier;
+  }
+  const badgeEl = $("classification-badge");
+  if (badgeEl) badgeEl.textContent = clsInfo.badge;
+  const metaEl = $("compatibility-meta");
+  if (metaEl) metaEl.textContent = clsInfo.meta;
+  const scopeEl = $("compatibility-scope");
+  if (scopeEl) scopeEl.textContent = clsInfo.scope;
   const textForm = $("text-input-form");
   if (textForm) {
     textForm.hidden = sys.capabilities.stepMode !== "turn" || sys.capabilities.display !== "text-stream";

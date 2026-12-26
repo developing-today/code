@@ -3,6 +3,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (goal, challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer. Config
+// sections like [Interface] and [Peer] are answer lines.
+const isAnswer = (line) =>
+  !/^(GOAL|Challenge|Buttons):|^Goal: \d+ \||^Type play to start/.test(line);
+
 const file = new URL("./web/wireguard-planner-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 let seed = 26035;
@@ -92,13 +99,13 @@ for (let round = 0; round < 60; round++) {
 		peers.push({ name, addr, allowed });
 	}
 	const records = app.records();
-	assert.deepEqual(records.lines, expected(net, peers));
+	assert.deepEqual(records.lines.filter(isAnswer), expected(net, peers));
 	const saved = app.snapshot();
 	app.update(1, "reset");
 	app.restore(saved);
-	assert.deepEqual(app.records().lines, records.lines);
+	assert.deepEqual(app.records().lines.filter(isAnswer), records.lines.filter(isAnswer));
 	app.update(1, "config");
-	const config = app.records().lines;
+	const config = app.records().lines.filter(isAnswer);
 	assert.equal(config[1], `Address = ${dotted(base + 1)}/${bits}`);
 	for (const p of peers) {
 		assert.ok(
@@ -112,7 +119,7 @@ for (let round = 0; round < 60; round++) {
 }
 app.update(1, "example");
 assert.equal(
-	app.records().lines.at(-1),
+	app.records().lines.filter(isAnswer).at(-1),
 	"Overlap: phone's 10.6.0.0/25 is inside laptop's 10.6.0.0/24, so traffic to 10.6.0.0/25 goes to phone, not laptop.",
 );
 console.log(`wireguard-planner web: ${checked} random plans passed`);

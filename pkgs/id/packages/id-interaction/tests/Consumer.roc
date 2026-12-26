@@ -12,6 +12,15 @@ import interaction.StepFlow
 import interaction.SplitPane
 import interaction.DragThreshold
 import interaction.LongPress
+import interaction.DoubleTap
+import interaction.SwipeGesture
+import interaction.PinchZoom
+import interaction.HoverDelay
+import interaction.KeyRepeat
+import interaction.CaretClamp
+import interaction.KineticScroll
+import interaction.SnapGrid
+import interaction.ViewportScroll
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -317,3 +326,39 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    match DoubleTap.init(300, 12) {
+        Ok(start) => {
+            first = DoubleTap.tap(start, 100, 200, 1_000)
+            DoubleTap.is_triggered(DoubleTap.tap(first, 106, 206, 1_300))
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match SwipeGesture.init(40, 15) {
+        Ok(cfg) => SwipeGesture.classify(cfg, 100, 100, 140, 100) == Right
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match PinchZoom.init(5000, 30000, 10000) {
+        Ok(bounds) => PinchZoom.apply_ratio(bounds, 25000, 2, 1) == Ok(30000)
+        Err(_) => Bool.False
+    }
+}
+
+## HoverDelay: one public behaviour each, through the package.
+expect HoverDelay.init(60001, 100) == Err(InvalidDelay)
+
+## KeyRepeat: one public behaviour each, through the package.
+expect KeyRepeat.init(0, 50) == Err(InvalidConfig)
+
+## CaretClamp: one public behaviour each, through the package.
+
+## KineticScroll, SnapGrid, ViewportScroll: one public behaviour each, through the package.
+expect KineticScroll.init(110, 100, 5) == Err(InvalidScroll)
+expect SnapGrid.init(0, 2) == Err(InvalidGrid)

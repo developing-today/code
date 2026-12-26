@@ -30,7 +30,8 @@ Type `challenge` (or `play`) to start a run of 5 escalating rounds over a fixed 
 
 ## Manifest & Platform Summary (`app.toml`)
 
-- **App ID / Name / Version:** `obsidian` / Vault / `0.1.0`
+- **App ID / Name / Version:** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`
+- **Genres:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/obsidian"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`

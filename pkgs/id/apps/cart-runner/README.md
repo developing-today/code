@@ -19,7 +19,7 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Hosts and checks
 
-`app.toml` declares `id = "cart-runner"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "pure"`, and `permissions = []`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
+`app.toml` declares `id = "cart-runner"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
 
 From `pkgs/id/apps/cart-runner`:
 

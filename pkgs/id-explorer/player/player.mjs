@@ -22,6 +22,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import { installHold, installArcade, installThrust, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
@@ -47,6 +48,7 @@ import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diag
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -393,7 +395,7 @@ const motion = playable ? createMotion(id) : null;
 const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
   innerHeight>innerWidth*1.3;
 const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
-let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory, playerPresence;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
@@ -451,7 +453,7 @@ let intervals = [];
 const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
-const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel","graph.get"]);
 
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
@@ -2272,11 +2274,60 @@ function schedule(id,at) {
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
 
+// The hashing module loads only for an app that reads the graph.
+let graphReader;
+const graphAnswers = [];
+function askGraph(args) {
+  graphReader ??= import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
+    digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
+  }));
+  return graphReader.then(read => read(args));
+}
+// Hand each request to the graph and carry on. The recorder keeps the exact
+// answer with the run, so replaying or checking it needs no graph at all.
+function readGraph() {
+  const session = runSession;
+  if (graphAnswers.length) queueMicrotask(deliverGraph);
+  let left = 16;
+  const calls = session.issueEffects(r => r.cap === "graph.get" &&
+    Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
+  for (const call of calls) {
+    const { args } = call.request;
+    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
+      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    ).then(answer => {
+      graphAnswers.push({ session, call, ...answer });
+      deliverGraph();
+    });
+  }
+}
+function deliverGraph() {
+  // Hold answers while a replay or an older save is on screen.
+  if (replayActive || restoring) return;
+  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+    // The app may have restarted or withdrawn its request since it asked.
+    if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
+    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
+    if (!asked) continue;
+    update(() => {
+      const before = suppressAppHook;
+      suppressAppHook = true;
+      try {
+        if (value) call.resolve(value);
+        else call.reject({ error });
+      } finally {
+        suppressAppHook = before;
+      }
+    }, false, false, "graph");
+  }
+}
+
 // Only local clocks are fulfilled, and only when declared in the package.
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
   if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
   const supported = ["time.now", "schedule.at", "schedule.cancel"];
+  if (meta.permissions?.includes("graph.get")) readGraph();
   if (!supported.some(cap => meta.permissions?.includes(cap))) return;
   const answered = new Set();
   const permitted = r => supported.includes(r.cap) &&
@@ -3173,7 +3224,11 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+// These non-sensitive calculators keep an exact committed form command
+// in the existing private activity envelope. Other tools never persist form
+// inputs here; their snapshots remain the only restore source.
+const toolRestoreApps=new Set(["subnet-cidr","resistor-code","ohms-led-divider"]);
+let activity, recoveryOwner, locked=false, lastCalculation="", lastToolCommand="", scope="local";
 let device=false, manualPrefix="", notebookScope="";
 // Only the original device ID inherits legacy device checkpoints. A web
 // login and each linked ID get a separate set of manual and named saves.
@@ -3221,6 +3276,7 @@ function capture() {
   const data=JSON.stringify({
     format:"id.activity/v1",id,version:meta.version,state,player,seats:[...seated],draft:notebook?.source(),
     order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
+    ...(toolRestoreApps.has(id) && lastToolCommand ? {toolCommand:lastToolCommand} : {}),
   });
   return {source:app,data};
 }
@@ -3323,6 +3379,7 @@ async function enableRecovery(instantiate,challenge) {
     try {
       apply(next,value);
       lastCalculation=command;
+      lastToolCommand=toolRestoreApps.has(id) && typeof value.toolCommand==="string" ? value.toolCommand : "";
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
@@ -3473,7 +3530,13 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (isSuperCabinet() && !edition) {
+  // In a Super cabinet the shell owns the chrome: Options lives in its "…"
+  // overflow (id-cabinet-options message), so this button is hidden there
+  // and no header row pushes the game's top down. Standalone/direct play
+  // keeps the in-page Options button as an overlay chip.
+  const inSuper=isSuperCabinet() && !edition;
+  if (inSuper) document.body.dataset.superCabinet="1";
+  if (inSuper) {
     const back=document.createElement("button");
     back.type="button";
     back.id="leave-game";
@@ -3521,6 +3584,15 @@ function cabinetTools() {
     document.body.dataset.cabinet=open ? "tools" : "play";
     tools.setAttribute("aria-expanded",String(open));
     tools.textContent=open ? "Back to game" : "Options";
+    // Back capture: while Options is open, the first Back press closes it
+    // (shell forwards id-cabinet-back) instead of exiting the cabinet. The
+    // shell caps consecutive captures, so Back always regains control.
+    if (inSuper) {
+      window.parent.postMessage(
+        { type: open ? "id-cabinet-back-arm" : "id-cabinet-back-disarm" },
+        location.origin,
+      );
+    }
     window.scrollTo(0,0);
     if (open) tools.focus({preventScroll:true});
     else {
@@ -3529,6 +3601,17 @@ function cabinetTools() {
     }
   }
   tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  if (inSuper) {
+    window.addEventListener("message",event=>{
+      if (event.origin!==location.origin || event.source!==window.parent) return;
+      if (event.data?.type==="id-cabinet-options") {
+        switchView(document.body.dataset.cabinet==="play");
+      } else if (event.data?.type==="id-cabinet-back") {
+        // Captured Back: close our own back-able state (Options) only.
+        if (document.body.dataset.cabinet==="tools") switchView(false);
+      }
+    });
+  }
   document.addEventListener("keydown",event=>{
     if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
         document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
@@ -3545,6 +3628,7 @@ async function start() {
     const main=document.querySelector("main");
     await mountGarden(main);
     if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
     return;
   }
   if (id==="midway" && !edition) {
@@ -3568,6 +3652,7 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -3859,6 +3944,33 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  const toolForm = createToolForm(id, async list=>{
+    if (replayActive) return;
+    const previousToolCommand=lastToolCommand;
+    if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
+    if (pad || list.length === 1) list.forEach(typed);
+    else sendCommands(list);
+    if (toolRestoreApps.has(id) && list.length === 1) {
+      let failed = false;
+      try { failed = app.records()?.ok === false; } catch { failed = true; }
+      if (failed) lastToolCommand=previousToolCommand;
+      await activity?.save();
+    }
+  }, {
+    initialCommand: (() => {
+      if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
+      if (lastCalculation) return lastCalculation;
+      try {
+        const snapshot=app.snapshot();
+        const value=JSON.parse(snapshot);
+        return value?.app_id===id && typeof value.command==="string" ? value.command : "";
+      } catch {
+        try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
+        catch { return ""; }
+      }
+    })(),
+  });
+  if (toolForm) surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -4008,6 +4120,7 @@ async function start() {
       syncClocks();
       if (!active && app && !locked && document.body.dataset.state === "ready") {
         paint(true);
+        deliverGraph();
         const pendingAlarms = [...deferredAlarms];
         deferredAlarms.clear();
         for (const alarmId of pendingAlarms) {
@@ -4191,12 +4304,7 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
-const toolForm = createToolForm(id, list=>{
-  if (replayActive) return;
-  if (pad || list.length === 1) list.forEach(typed);
-  else sendCommands(list);
-});
-if (toolForm) surface.before(toolForm);
+
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
@@ -4282,4 +4390,5 @@ for (const tabBtn of document.querySelectorAll("#session-tabs button[data-sessio
     }
   };
 }
+window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

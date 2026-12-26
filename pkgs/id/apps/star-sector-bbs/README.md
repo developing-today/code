@@ -81,7 +81,7 @@ All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require ze
 - `[program]` & `[interfaces.web]`: `kind = "roc-world"`, `source = "program/"`, `mode = "adapter"`, `route = "/star-sector-bbs"`
 - Surface & bundle: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`
 - Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants` returns `{}`)
-- Supported platforms (8): `roc-world` (`program/main.roc`; no `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`; no `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- Supported platforms (8): `roc-world` (`program/main.roc`, `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh`), `roc-stdio` (`stdio/main.roc`, `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Export Schemas
 
@@ -110,14 +110,16 @@ Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 46 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+From the repository root (`game/Game.roc` defines 46 inline `expect` tests; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/star-sector-bbs/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/star-sector-bbs/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/star-sector-bbs/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/star-sector-bbs/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app star-sector-bbs
 ```
 
@@ -171,3 +173,20 @@ Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics
   }
 }
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

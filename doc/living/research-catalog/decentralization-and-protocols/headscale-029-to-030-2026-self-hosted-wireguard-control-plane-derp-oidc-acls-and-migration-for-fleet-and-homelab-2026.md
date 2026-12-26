@@ -44,32 +44,32 @@ Headscale implements only the **coordination plane** (`/ts2021` Noise control ch
 
 ### Major 2026 Release Arc (`v0.29.0` → `v0.30.0-beta.1`)
 
-| Release | Date | Key Engineering & Security Changes |
-| :--- | :--- | :--- |
-| **`v0.29.0`** | Jun 17, 2026 | Tailscale Grants (`via`, `app`), `nodeAttrs`, `sshTests`, active HA subnet router probing (`10s`), `autogroup:danger-all`. |
-| **`v0.29.2`** | Jul 1, 2026 | Policy `RLock` concurrency fix eliminating reconnect-storm EOF loops (`#3358`); `/ts2021` WebSocket `GET` support for JS/WASM clients (`#3359`). |
-| **`v0.29.4`–`v0.29.5`** | Sep–Oct 2026 | Incremental map deltas (fixing Android peer-list crashes `#3459` and ghost deleted peers `#3492`/`#3527`), reload-safe OIDC confirmation URLs (`#3448`), ACME `badNonce` fix (`#3461`), `logtail.enabled: false` enforcement (`#3522`). |
-| **`v0.29.6`** | Oct 24, 2026 | Go `1.27.3` eMudhra CA chain rejection (`CVE-2026-111943`), O(N) peer-map compilation speedup (`#3556`). |
-| **`v0.29.7`** | Oct 30, 2026 | Security release fixing 12 Anthropic `oss-scanner` findings (`ANT-2026-*`, `#3603`), Tailworm SSH forwarding hardening (`Tailscale v1.104.4+`), `64 KiB` pending-reg / `256` endpoint / `4096` route caps, 30s idle Noise timeout. |
-| **`v0.29.8`** | Nov 2026 | Per-peer `CapVer` propagation (`#3724`) fixing hybrid PQ WireGuard handshakes between Tailscale `v1.106+` and older clients. |
-| **`v0.29.9`** | Dec 22, 2026 | Go `1.27.5` (`net/http`, `encoding/json`, `mime` fixes) + **ML-DSA-44/65/87** OIDC ID token verification (`#3914`). |
-| **`v0.30.0-beta.1`** | Dec 22, 2026 | Official **Tailscale API** (unmodified Terraform provider & K8s operator), **OAuth clients**, `tailscale cert`/`serve`, strict typed config (`headscale check all`), new positional CLI + `generate nixos-options`, gRPC removed, min client `v1.86.0`. |
+| Release                 | Date         | Key Engineering & Security Changes                                                                                                                                                                                                                      |
+| :---------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`v0.29.0`**           | Jun 17, 2026 | Tailscale Grants (`via`, `app`), `nodeAttrs`, `sshTests`, active HA subnet router probing (`10s`), `autogroup:danger-all`.                                                                                                                              |
+| **`v0.29.2`**           | Jul 1, 2026  | Policy `RLock` concurrency fix eliminating reconnect-storm EOF loops (`#3358`); `/ts2021` WebSocket `GET` support for JS/WASM clients (`#3359`).                                                                                                        |
+| **`v0.29.4`–`v0.29.5`** | Sep–Oct 2026 | Incremental map deltas (fixing Android peer-list crashes `#3459` and ghost deleted peers `#3492`/`#3527`), reload-safe OIDC confirmation URLs (`#3448`), ACME `badNonce` fix (`#3461`), `logtail.enabled: false` enforcement (`#3522`).                 |
+| **`v0.29.6`**           | Oct 24, 2026 | Go `1.27.3` eMudhra CA chain rejection (`CVE-2026-111943`), O(N) peer-map compilation speedup (`#3556`).                                                                                                                                                |
+| **`v0.29.7`**           | Oct 30, 2026 | Security release fixing 12 Anthropic `oss-scanner` findings (`ANT-2026-*`, `#3603`), Tailworm SSH forwarding hardening (`Tailscale v1.104.4+`), `64 KiB` pending-reg / `256` endpoint / `4096` route caps, 30s idle Noise timeout.                      |
+| **`v0.29.8`**           | Nov 2026     | Per-peer `CapVer` propagation (`#3724`) fixing hybrid PQ WireGuard handshakes between Tailscale `v1.106+` and older clients.                                                                                                                            |
+| **`v0.29.9`**           | Dec 22, 2026 | Go `1.27.5` (`net/http`, `encoding/json`, `mime` fixes) + **ML-DSA-44/65/87** OIDC ID token verification (`#3914`).                                                                                                                                     |
+| **`v0.30.0-beta.1`**    | Dec 22, 2026 | Official **Tailscale API** (unmodified Terraform provider & K8s operator), **OAuth clients**, `tailscale cert`/`serve`, strict typed config (`headscale check all`), new positional CLI + `generate nixos-options`, gRPC removed, min client `v1.86.0`. |
 
 ---
 
 ## Trade-Offs, Failure Modes & Mesh Comparison
 
-| Dimension | Headscale `v0.29.9` / `v0.30-beta` | Slack Nebula `v1.12` | Yggdrasil `v0.5.15` | Iroh `v1.7` (QUIC P2P) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Layer & Scope** | L3 IPv4/IPv6 VPN mesh (WireGuard + DERP) | L3 IPv4/IPv6 overlay (Noise + Lighthouses) | L3 IPv6-only encrypted mesh (Ironwood) | L4/L5 app-level QUIC streams/datagrams |
-| **Control Plane** | Centralized self-hosted server (SQLite) | Offline CA certs + Lighthouse discovery | Fully decentralized spanning-tree routing | Decentralized relays + Pkarr/DHT/mDNS |
-| **Post-Quantum (Dec 2026)** | Hybrid PQ WireGuard (`v1.106+` clients) + ML-DSA OIDC (`v0.29.9+`) | ML-KEM PQ handshakes (`v1.12`) | Classical Ed25519/Curve25519 | Hybrid `X25519MLKEM768` (`iroh 1.7`) |
-| **K8s / Terraform / Nix** | Native Tailscale K8s Operator & Terraform (`0.30+`) + `generate nixos-options` | Manual / community operators | Manual / NixOS module | Rust library / `iroh-ffi` |
-| **Browser / Wasm & Mobile** | Official Android/iOS/tvOS apps + JS/WASM `/ts2021` (`0.29.2+`) | Mobile apps; no browser Wasm | Mobile apps; no browser Wasm | First-class Rust/Wasm + UniFFI Android/iOS |
+| Dimension                   | Headscale `v0.29.9` / `v0.30-beta`                                             | Slack Nebula `v1.12`                       | Yggdrasil `v0.5.15`                       | Iroh `v1.7` (QUIC P2P)                     |
+| :-------------------------- | :----------------------------------------------------------------------------- | :----------------------------------------- | :---------------------------------------- | :----------------------------------------- |
+| **Layer & Scope**           | L3 IPv4/IPv6 VPN mesh (WireGuard + DERP)                                       | L3 IPv4/IPv6 overlay (Noise + Lighthouses) | L3 IPv6-only encrypted mesh (Ironwood)    | L4/L5 app-level QUIC streams/datagrams     |
+| **Control Plane**           | Centralized self-hosted server (SQLite)                                        | Offline CA certs + Lighthouse discovery    | Fully decentralized spanning-tree routing | Decentralized relays + Pkarr/DHT/mDNS      |
+| **Post-Quantum (Dec 2026)** | Hybrid PQ WireGuard (`v1.106+` clients) + ML-DSA OIDC (`v0.29.9+`)             | ML-KEM PQ handshakes (`v1.12`)             | Classical Ed25519/Curve25519              | Hybrid `X25519MLKEM768` (`iroh 1.7`)       |
+| **K8s / Terraform / Nix**   | Native Tailscale K8s Operator & Terraform (`0.30+`) + `generate nixos-options` | Manual / community operators               | Manual / NixOS module                     | Rust library / `iroh-ffi`                  |
+| **Browser / Wasm & Mobile** | Official Android/iOS/tvOS apps + JS/WASM `/ts2021` (`0.29.2+`)                 | Mobile apps; no browser Wasm               | Mobile apps; no browser Wasm              | First-class Rust/Wasm + UniFFI Android/iOS |
 
 ### Critical `v0.29` → `v0.30` Upgrade Hazards & Failure Modes
 
-1. **One-way DB migration & strict config rejection**: `v0.30` upgrades *only* from `v0.29.x` and cannot be rolled back. Always place the `0.30` binary alongside `0.29.9` and run `./headscale check all /etc/headscale/config.yaml` first—any unknown or removed key (15 keys in the stock `0.29.9` example config) or invalid extra DNS record (`#3901`) now prevents startup.
+1. **One-way DB migration & strict config rejection**: `v0.30` upgrades _only_ from `v0.29.x` and cannot be rolled back. Always place the `0.30` binary alongside `0.29.9` and run `./headscale check all /etc/headscale/config.yaml` first—any unknown or removed key (15 keys in the stock `0.29.9` example config) or invalid extra DNS record (`#3901`) now prevents startup.
 2. **Hard IP prefix enforcement**: `v0.30` refuses to start if any registered node holds an IP outside `100.64.0.0/10` or `fd7a:115c:a1e0::/48`.
 3. **Automation breakage**: Container healthchecks must switch from `headscale health` to `headscale debug health`; scripts deleting keys/rejecting auth now require `--force`; gRPC is removed immediately (`/api/v1` removed in `0.33`); and CLI/server major.minor versions must match strictly.
 4. **Tailscale client floor & SSH forwarding**: `v0.30` raises the minimum client floor to `v1.86.0`, and security parity with `v0.29.7` requires upgrading node `tailscaled` binaries to `v1.104.4+` (or setting `TS_SSH_DISABLE_FORWARDING=1`)—upgrading Headscale alone does not patch `tailscaled`.

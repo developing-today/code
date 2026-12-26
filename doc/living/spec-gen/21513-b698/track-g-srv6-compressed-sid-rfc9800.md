@@ -12,13 +12,13 @@ RFC 9800 reduces SRv6 Segment Routing Header (SRH) overhead by packing multiple 
 
 Every compressed SRv6 SID is partitioned into four bit-length fields:
 
-| Parameter | Definition | Constraint |
-| --- | --- | --- |
-| `LBL` | Locator-Block Length | `LBL != 0` |
-| `LNL` | Locator-Node Length | Node identifier portion of CSID |
-| `FL` | Function Length | Function portion of CSID |
-| `LNFL` | Compressed SID Length (`LNL + FL`) | `LNFL != 0` |
-| `AL` | Argument Length | `AL == 128 - LBL - LNFL` |
+| Parameter | Definition                         | Constraint                      |
+| --------- | ---------------------------------- | ------------------------------- |
+| `LBL`     | Locator-Block Length               | `LBL != 0`                      |
+| `LNL`     | Locator-Node Length                | Node identifier portion of CSID |
+| `FL`      | Function Length                    | Function portion of CSID        |
+| `LNFL`    | Compressed SID Length (`LNL + FL`) | `LNFL != 0`                     |
+| `AL`      | Argument Length                    | `AL == 128 - LBL - LNFL`        |
 
 A source node encoding a compressed segment list MUST validate `LBL != 0`, `LNFL != 0`, and `AL == 128 - LBL - LNL - FL`. Control-plane protocols MUST signal the SRv6 SID Structure with Argument bits set to `0` across IS-IS (RFC 9352), OSPFv3 (RFC 9513), BGP (RFC 9252 / RFC 9514), and PCEP (RFC 9603).
 
@@ -55,9 +55,9 @@ RFC 9800 defines two endpoint flavors applicable to `End`, `End.X`, `End.T`, `En
 
 ## 5. IANA SRv6 Endpoint Behaviors Allocation Summary
 
-| Code Point Range | Flavor / Scope | Notable Entries |
-| --- | --- | --- |
-| `43-50`, `52-59`, `85-97` | `NEXT-CSID` variants | `96` (`End.LBS`), `97` (`End.XLBS`) |
+| Code Point Range                | Flavor / Scope          | Notable Entries                       |
+| ------------------------------- | ----------------------- | ------------------------------------- |
+| `43-50`, `52-59`, `85-97`       | `NEXT-CSID` variants    | `96` (`End.LBS`), `97` (`End.XLBS`)   |
 | `101-112`, `114-124`, `127-141` | `REPLACE-CSID` variants | `140` (`End.LBS`), `141` (`End.XLBS`) |
 
 ## 6. Verification Checklist (Producer Static Audit)

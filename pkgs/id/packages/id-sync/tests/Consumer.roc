@@ -17,6 +17,14 @@ import sync.BatchCursor
 import sync.CheckpointWindow
 import sync.CompactionPlan
 import sync.QuorumVote
+import sync.EpochFence
+import sync.ReplicaLag
+import sync.AckTracker
+import sync.ChunkProgress
+import sync.DeliveryWindow
+import sync.CausalWindow
+import sync.CreditFlow
+import sync.FrontierClock
 
 Consumer := {}.{}
 
@@ -464,3 +472,21 @@ expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
 expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
 
 expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
+
+expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
+
+expect ReplicaLag.lag_of(100, 105) == 0
+
+## AckTracker: one public behaviour each, through the package.
+expect AckTracker.init(0) == Err(InvalidWindow)
+
+## ChunkProgress: one public behaviour each, through the package.
+expect ChunkProgress.init(1024, 0) == Err(InvalidChunkSize)
+
+## DeliveryWindow: one public behaviour each, through the package.
+expect DeliveryWindow.init(1, 0) == Err(InvalidWindowSize)
+
+## CausalWindow, CreditFlow, FrontierClock: one public behaviour each, through the package.
+expect CausalWindow.init(0, 0) == Err(InvalidWindow)
+expect CreditFlow.init(0, 4) == Err(InvalidCap)
+expect FrontierClock.init(5, 8, 6) == Err(InvalidFrontier)

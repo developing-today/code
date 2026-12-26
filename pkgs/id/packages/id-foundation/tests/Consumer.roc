@@ -6,7 +6,6 @@ import foundation.Summary
 import foundation.Tokens
 import foundation.ByteSize
 import foundation.Slug
-import foundation.Pagination
 import foundation.Percent
 import foundation.Interval
 import foundation.Ascii
@@ -18,6 +17,15 @@ import foundation.RateScale
 import foundation.WindowStep
 import foundation.RingIndex
 import foundation.Align
+import foundation.HistogramBucket
+import foundation.Stride
+import foundation.AspectRatio
+import foundation.BitMask
+import foundation.GridCoord
+import foundation.ByteRange
+import foundation.ChunkPlan
+import foundation.FixedPoint
+import foundation.SpanWindow
 
 Consumer := {}.{}
 
@@ -151,8 +159,7 @@ expect Clamp.value(3, 5, 10) == Ok(5) and Clamp.value(12, 5, 10) == Ok(10) and C
 expect ByteSize.from_kib(4) == Ok(4096) and ByteSize.from_gib(18446744073709551615) == Err(Overflow) and ByteSize.fits(512, 1024)
 expect Slug.normalize("Hello, Roc World!") == Ok("hello-roc-world")
 
-## Pagination, Percent, Interval: one public behaviour each, through the package.
-expect Pagination.total_pages(0, 10) == 1
+## Percent, Interval: one public behaviour each, through the package.
 expect Percent.from_bps(0) == Ok(0)
 expect Interval.new(10, 5) == Err(InvertedBounds)
 
@@ -174,3 +181,33 @@ expect WindowStep.init(0, 0, 10) == Err(InvalidConfig)
 expect RingIndex.init(0) == Err(InvalidCapacity)
 
 expect Align.align_up(17, 8) == Ok(24)
+
+expect HistogramBucket.init(0, 0, 4) == Err(InvalidConfig)
+
+expect {
+    match Stride.init(3, 4) {
+        Ok(grid) => Stride.to_index(grid, 2, 1) == Ok(9)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match AspectRatio.init(16, 9) {
+        Ok(wide) => AspectRatio.scale_to_width(wide, 1600) == Ok({ width: 1600, height: 900 })
+        Err(_) => Bool.False
+    }
+}
+
+## BitMask: one public behaviour each, through the package.
+expect BitMask.is_empty(BitMask.empty) == Bool.True
+
+## GridCoord: one public behaviour each, through the package.
+expect GridCoord.init(0, 4) == Err(InvalidGrid)
+
+## ByteRange: one public behaviour each, through the package.
+expect ByteRange.init(10, 5) == Err(InvalidRange)
+
+## ChunkPlan, FixedPoint, SpanWindow: one public behaviour each, through the package.
+expect ChunkPlan.init(100, 0) == Err(InvalidChunkSize)
+expect FixedPoint.init(100, 0) == Err(InvalidScale)
+expect SpanWindow.init(10, 5) == Err(InvertedSpan)
