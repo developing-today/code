@@ -977,7 +977,9 @@ pub fn neighbors(
 
 /// `backlinks(node)`: the visible content that points at the target —
 /// incoming [`EdgeKind::BACKLINKS`] edges (narrowed further by the
-/// request's edge filter), with the node each comes from. The request's
+/// request's edge filter), with the node each comes from.
+///
+/// The request's
 /// direction is ignored: a backlink is incoming by definition.
 ///
 /// # Errors
@@ -1030,7 +1032,9 @@ fn thread_root<'g>(graph: &'g NavGraph, node: &'g Node, can_see: CanSee<'_>) -> 
 
 /// `threads-for-object(object)`: the visible discussion threads the
 /// object takes part in, as their root nodes (posts and chat threads),
-/// ordered by the root's `(created_at, id)`. An object takes part in a
+/// ordered by the root's `(created_at, id)`.
+///
+/// An object takes part in a
 /// thread when the thread shares it (`shared-as`), a reply or chat thread
 /// in it points at it (`anchored-to`, `discusses`, `derived-from`, or
 /// `talk-for`), a post or reply in it references or mentions it, or it is
@@ -1117,6 +1121,7 @@ pub fn threads_for_object(
 /// `history-for-object(object)`: the object's lineage — its edit states
 /// (`edited-as` versions) and the visible objects forked from it
 /// (incoming `forked-from`) — ordered by the edge's `(created_at, id)`.
+///
 /// The request's direction and edge filter do not apply (invariant 7:
 /// one lineage, however it is viewed).
 ///
@@ -1178,6 +1183,8 @@ pub struct PathResult {
     pub truncated: Option<Truncation>,
 }
 
+/// `path(from, to, maxDepth)`: a shortest visible path from `from` to `to`.
+///
 /// `path(from, to, maxDepth)`: a shortest visible path from `from` to
 /// `to` over edges the request's filter admits, followed in the
 /// request's direction, at most `max_depth` steps (clamped to

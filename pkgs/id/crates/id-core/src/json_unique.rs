@@ -55,6 +55,7 @@
 //!   follow-up.
 
 /// Parse one JSON value while refusing repeated object keys at every depth.
+///
 /// `serde_json::Value` normally keeps only the last value for a repeated key,
 /// which can make routing and later checks observe different bytes than the
 /// client sent.

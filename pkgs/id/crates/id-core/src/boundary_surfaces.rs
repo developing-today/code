@@ -189,7 +189,9 @@ pub struct EvidenceClass {
 
 /// A #5883-style decision-log entry (§8): scope, boundary version,
 /// evidence classes and assurance levels consulted, the outcome, and the
-/// actor. Raw evidence values are not logged — no field of this struct
+/// actor.
+///
+/// Raw evidence values are not logged — no field of this struct
 /// can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +216,8 @@ pub struct DecisionLogEntry {
     pub at: u64,
 }
 
+/// The result of one surface check.
+///
 /// The result of one surface check: the outcome to render, and the
 /// decision-log entry to persist when the outcome is not a plain allow
 /// (§8: every deny, step-up or quarantine is logged; `warn` logs by its
@@ -254,7 +258,9 @@ pub fn is_trusted_peer(peer: &str, trust_roots: &BTreeSet<String>) -> bool {
 
 /// A peer's claim about a subject, graded as the design grades it (§8):
 /// a federated peer's assertion is `Self`-grade evidence from that peer
-/// until the operator adds the peer to its trust roots. An untrusted
+/// until the operator adds the peer to its trust roots.
+///
+/// An untrusted
 /// peer's claim is returned with its assurance capped at
 /// [`ResidencyAssurance::SelfDeclared`], so it cannot satisfy a bar that
 /// requires a trusted issuer; a trust root's claim passes unchanged.
@@ -302,7 +308,9 @@ const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
     }
 }
 
-/// Check one surface action through the shared evaluator. This is the
+/// Check one surface action through the shared evaluator.
+///
+/// This is the
 /// only path a surface uses: it names the specific enforcement `point`
 /// being exercised and supplies its hops (as `claims` about the subject),
 /// and the adapter does the rest —

@@ -1,3 +1,5 @@
+//! ID shape discriminator and strict version/profile parsing.
+//!
 //! ID shape discriminator and strict version/profile parsing
 //! (slice A9113-shape-types, issue #10180; parent #9113; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/
@@ -74,7 +76,9 @@
 use std::fmt;
 use std::fmt::Write as _;
 
-/// The shape-encoding version this module reads and writes. Adding
+/// The shape-encoding version this module reads and writes.
+///
+/// Adding
 /// a shape or profile is additive within a version; a semantics
 /// change needs a new version, and parsers reject versions they do
 /// not know instead of guessing.
@@ -243,7 +247,9 @@ impl fmt::Display for HashProfile {
 }
 
 /// Configured profile selection for parsing (A-9113.2: profile
-/// dispatch is static/configured parsing). A content ID whose
+/// dispatch is static/configured parsing).
+///
+/// A content ID whose
 /// profile is not admitted rejects as
 /// [`IdShapeError::UnsupportedProfile`]; shapes and versions are
 /// not policy-gated.
@@ -432,6 +438,7 @@ impl ContentId {
 
 /// An array-addressed ID: an ordered list of slots, each null or
 /// bytes (the shape-level reference form of the #9118 array core).
+///
 /// `None` (null), `Some(vec![])` (empty bytes) and an absent slot
 /// are three distinct states.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -536,7 +543,9 @@ impl fmt::Display for DerivedKind {
 }
 
 /// A derived ID: a registered derived family plus its canonical
-/// payload bytes. The payload's internal semantics belong to the
+/// payload bytes.
+///
+/// The payload's internal semantics belong to the
 /// family's own slice; this layer carries it losslessly. A `Name`
 /// payload is a UTF-8 path by family rule and is validated as such.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

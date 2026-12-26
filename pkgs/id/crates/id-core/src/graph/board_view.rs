@@ -573,7 +573,9 @@ fn attach_tokens(
 }
 
 /// Fold one comment subtree: the node renders as its token alone
-/// (design §2.2). The token is issued over the topic's current
+/// (design §2.2).
+///
+/// The token is issued over the topic's current
 /// comments-list mark — the same frontier discipline as the topic
 /// token — under the comment subtree's own view id, so expanding the
 /// fold later is a §6.3 check against exactly what was folded.
@@ -609,6 +611,8 @@ pub fn fold_comment_subtree(
     })
 }
 
+/// The §6.3 freshness check for a board token.
+///
 /// The §6.3 freshness check for a board token (whole view, topic
 /// subtree, or folded comment subtree): rebuilds the current
 /// frontier from the caller's marks and runs #13094's
@@ -635,7 +639,9 @@ pub fn comments_frontier(topic: &ObjectRef, mark: ListMark) -> Frontier {
 }
 
 /// The current frontier of a whole board view, for checking the
-/// view token with [`check_board_token`]. Mirrors the issuance
+/// view token with [`check_board_token`].
+///
+/// Mirrors the issuance
 /// frontier; a rendered topic missing from `marks` is skipped here
 /// (the check then answers `Resync` on the input-set mismatch,
 /// which is the honest verdict for a changed view shape).
@@ -891,6 +897,8 @@ fn rebuild_forest(selected: &[FlatNode]) -> Vec<CommentNode> {
     roots
 }
 
+/// Project one bounded page of the board view.
+///
 /// Project one bounded page of the board view (design §2.3 steps
 /// 2+6): the full filtered projection is depth-folded at the budget
 /// cap, flattened to the deterministic stream, and windowed from

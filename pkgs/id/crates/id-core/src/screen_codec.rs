@@ -21,7 +21,9 @@ pub const SCREEN_CODEC_VERSION: u8 = 1;
 pub const SCREEN_CODEC_VERSION_COMPRESSED: u8 = 2;
 /// No compression: the version-2 payload is the version-1 frame as-is.
 pub const COMPRESSION_NONE: u8 = 0;
-/// Raw DEFLATE (RFC 1951) of the version-1 frame. Raw DEFLATE is what the
+/// Raw DEFLATE (RFC 1951) of the version-1 frame.
+///
+/// Raw DEFLATE is what the
 /// browser's `DecompressionStream("deflate-raw")` decodes, so the same bytes
 /// serve the Rust transports and the browser with no extra dependency.
 pub const COMPRESSION_DEFLATE: u8 = 1;
@@ -117,7 +119,9 @@ struct OwnedVersionedTaggedPatch {
 }
 
 /// Encodes a Screen v2 tagged patch as one versioned MessagePack value
-/// (#14731 slice 5). The envelope is the codec's version-1 shape; the
+/// (#14731 slice 5).
+///
+/// The envelope is the codec's version-1 shape; the
 /// patch inside is the Screen v2 representation (`patch.version == 2`,
 /// every cell carrying its semantic tags). The patch is validated
 /// before encoding, so an invalid tag set never reaches the wire.
@@ -136,7 +140,9 @@ pub fn encode_tagged_patch(patch: &ScreenPatchV2) -> Result<Vec<u8>, ScreenCodec
 }
 
 /// Decodes one bounded Screen v2 tagged patch value, validating the
-/// Screen version and every cell's tag set. A version-1 patch frame is
+/// Screen version and every cell's tag set.
+///
+/// A version-1 patch frame is
 /// rejected here (its cells carry no `tags` field, which the v2 shape
 /// requires), and [`decode_patch`] conversely rejects a tagged frame:
 /// neither decoder silently drops tags by downgrading the other.
@@ -162,6 +168,8 @@ pub fn decode_tagged_patch(bytes: &[u8]) -> Result<ScreenPatchV2, ScreenCodecErr
     Ok(frame.patch)
 }
 
+/// One negotiated binary view frame (F12.11 phase 3, #12242).
+///
 /// One negotiated binary view frame (F12.11 phase 3, #12242): the
 /// `ScreenPatch` a `view` server frame carries, plus the envelope
 /// fields that frame carries alongside the patch — the world-event
@@ -270,7 +278,9 @@ struct OwnedVersionedCompressedViewPatch {
 
 /// Encodes a view frame, compressing it only when the complete compressed
 /// frame is smaller than the uncompressed version-1 frame (F12.11 phase 4,
-/// #805; design `doc/2026-11-01_design_id805.md` §2.3). The returned bytes
+/// #805; design `doc/2026-11-01_design_id805.md` §2.3).
+///
+/// The returned bytes
 /// are either the version-1 frame or a version-2 envelope
 /// `{version: 2, compression: 1, payload}` whose payload is the raw-DEFLATE
 /// (RFC 1951) of the version-1 frame. Small frames come back byte-identical

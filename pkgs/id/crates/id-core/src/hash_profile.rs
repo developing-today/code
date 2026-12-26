@@ -1,3 +1,5 @@
+//! Hash-profile dispatch and streaming content verification.
+//!
 //! Static/configured hash-profile dispatch and streaming content
 //! verification (slice A9113-profile-dispatch, issue #10198; parent
 //! #9113; design `part-a-addressing/versioned-design.md` section

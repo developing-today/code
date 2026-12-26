@@ -1,3 +1,5 @@
+//! Existence acknowledgements bound to the shared B19 receipt schema.
+//!
 //! Existence acknowledgements bound to the shared B19 receipt schema
 //! (slice A9115-existence-receipt, issue #10256; parent #9115; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/

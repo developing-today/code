@@ -306,7 +306,9 @@ struct Reader<'a> {
     pos: usize,
 }
 
-/// Maximum nesting depth for decoded values. Each open array or
+/// Maximum nesting depth for decoded values.
+///
+/// Each open array or
 /// map consumes at least one input byte, so without this bound a
 /// few KB of `0x81` bytes would overflow the thread stack via
 /// `value_inner` recursion; with it, hostile nesting is a typed
