@@ -573,3 +573,256 @@ test("F23 oracle: buildDeps reuses AppRotationGitHubWriter per fetch+config fing
     globalThis.fetch = origFetch;
   }
 });
+
+test(
+  "regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11): queue.enqueue blocks implementation_repo/nested smuggling and queue.readback isolates show and list by caller.repos",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+
+    // 1. implementation_repo smuggling on fleet.queue.enqueue
+    const implSmuggle = await dispatch(
+      callReq({
+        tool: "fleet.queue.enqueue",
+        idempotency_key: "q-impl-smuggle",
+        args: {
+          repo: ALLOWED_REPO,
+          queue: "repo-health-code-pilot",
+          packet: {
+            schema: "repo-task/v1",
+            kind: "cross-repo-change",
+            payload: { repo: ALLOWED_REPO, implementation_repo: FORBIDDEN_REPO },
+          },
+        },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(implSmuggle.status, 403);
+    assert.equal(((await implSmuggle.json()) as { error: string }).error, "forbidden_capability");
+
+    // 2. nested packet.payload.packet.repo smuggling on fleet.queue.enqueue
+    const nestedSmuggle = await dispatch(
+      callReq({
+        tool: "fleet.queue.enqueue",
+        idempotency_key: "q-nested-smuggle",
+        args: {
+          repo: ALLOWED_REPO,
+          queue: "repo-health-code-pilot",
+          packet: {
+            schema: "repo-task/v1",
+            payload: {
+              packet: { repo: FORBIDDEN_REPO },
+            },
+          },
+        },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(nestedSmuggle.status, 403);
+    assert.equal(((await nestedSmuggle.json()) as { error: string }).error, "forbidden_capability");
+
+    // 3. Seed allowed, forbidden, cross-repo (implementation_repo outside caller.repos), and repo-less tasks directly
+    const baseTask = {
+      queue: "repo-health-code-pilot",
+      manual_only: false,
+      body: null,
+      metadata: {},
+      priority: 1,
+      status: "queued",
+      not_before: null,
+      worker_id: null,
+      claimed_at: null,
+      lease_until: null,
+      lane_id: null,
+      platform: null,
+      attempts: 0,
+      max_attempts: 3,
+      claim_provider: null,
+      claim_model: null,
+      claim_variant: null,
+      claim_session_id: null,
+      resume_session_id: null,
+      progress: {},
+      result: {},
+      last_error: null,
+      park_kind: null,
+      wait_kind: null,
+      ready_condition: null,
+      required_budget_minutes: null,
+      last_checked_at: null,
+      check_outcome: null,
+      created_at: "2026-12-26T04:00:00Z",
+      updated_at: "2026-12-26T04:00:00Z",
+      completed_at: null,
+      blocked_deps: [],
+      dep_next_recheck_at: null,
+      dep_blocked_until: null,
+      dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
+    };
+
+    const allowedRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Allowed task",
+      dedupe_key: "m5-readback-allowed",
+      payload: { schema: "repo-task/v1", kind: "generic", repo: ALLOWED_REPO },
+    });
+    const otherRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Secret repo task",
+      dedupe_key: "m5-readback-other",
+      payload: { schema: "repo-task/v1", kind: "generic", repo: FORBIDDEN_REPO },
+    });
+    const crossRepoRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Cross-repo task",
+      dedupe_key: "m5-readback-cross",
+      payload: { schema: "repo-task/v1", kind: "cross-repo-change", repo: ALLOWED_REPO, implementation_repo: FORBIDDEN_REPO },
+    });
+    const repolessRow = await deps.queueStore!.insertTask({
+      ...baseTask,
+      title: "Repo-less task",
+      dedupe_key: "m5-readback-none",
+      payload: { schema: "repo-task/v1", kind: "generic" },
+    });
+
+    // 4. show for forbidden, cross-repo, and repo-less tasks must all return 403 forbidden_capability
+    for (const deniedId of [otherRow.id, crossRepoRow.id, repolessRow.id]) {
+      const showDenied = await dispatch(
+        callReq({
+          tool: "fleet.queue.readback",
+          args: { task_id: deniedId },
+          caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
+        }),
+        deps,
+      );
+      assert.equal(showDenied.status, 403, `task ${deniedId} must be refused`);
+      assert.equal(((await showDenied.json()) as { error: string }).error, "forbidden_capability");
+    }
+
+    // 5. show for allowed-repo task succeeds
+    const showAllowed = await dispatch(
+      callReq({
+        tool: "fleet.queue.readback",
+        args: { task_id: allowedRow.id },
+        caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
+      }),
+      deps,
+    );
+    assert.equal(showAllowed.status, 200);
+
+    // 6. list must return ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
+    const listRes = await dispatch(
+      callReq({
+        tool: "fleet.queue.readback",
+        args: { queue: "repo-health-code-pilot" },
+        caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
+      }),
+      deps,
+    );
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as { data: { rows: Array<{ id: number; title: string }>; total: number } };
+    assert.equal(listBody.data.rows.length, 1);
+    assert.equal(listBody.data.total, 1);
+    assert.equal(listBody.data.rows[0]?.id, allowedRow.id);
+    assert.equal(listBody.data.rows.some((r) => r.id === otherRow.id || r.id === crossRepoRow.id || r.id === repolessRow.id), false);
+  }),
+);
+
+test(
+  "regression(Challenger 2 #4): unpolicied service token rejects wildcard capabilities: ['*']",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const res = await dispatch(
+      callReq({
+        tool: "fleet.enrollment.status",
+        args: {},
+        caller: { ...FULL_CALLER, capabilities: ["*"] },
+      }),
+      deps,
+    );
+    assert.equal(res.status, 403);
+    assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
+  }),
+);
+
+test(
+  "regression(Reviewer 2 #4): transient 503 error releases idempotency claim so retry succeeds, while deterministic 403 stays cached",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const origPost = gh.postPullRequestComment.bind(gh);
+    let calls = 0;
+    gh.postPullRequestComment = async (...args: Parameters<typeof origPost>) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new FailClosed(503, "github_unavailable", "temporary outage");
+      }
+      return origPost(...args);
+    };
+
+    gh.items.push({
+      repo: ALLOWED_REPO,
+      kind: "pr",
+      number: 77,
+      title: "Retry PR",
+      body: "",
+      labels: [],
+      url: "https://github.com/developing-today/code/pull/77",
+      headSha: "1".repeat(40),
+      baseRef: "main",
+      draft: false,
+      mergeable: true,
+    } as never);
+
+    // 1. First call throws transient 503 -> claim must be released
+    const first = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "transient-retry-key",
+        args: { repo: ALLOWED_REPO, number: 77, body: "hello after retry" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(first.status, 503);
+    assert.equal(await deps.mcpAuditStore!.get("transient-retry-key"), null);
+
+    // 2. Retry with same idempotency_key succeeds!
+    const retry = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "transient-retry-key",
+        args: { repo: ALLOWED_REPO, number: 77, body: "hello after retry" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(retry.status, 200);
+    assert.equal(calls, 2);
+
+    // 3. Deterministic 403 error remains cached under idempotency_key
+    gh.postPullRequestComment = async () => {
+      throw new FailClosed(403, "github_forbidden", "hard refusal");
+    };
+    const det1 = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "deterministic-403-key",
+        args: { repo: ALLOWED_REPO, number: 77, body: "hard fail" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(det1.status, 403);
+    const cached = await deps.mcpAuditStore!.get("deterministic-403-key");
+    assert.equal(cached?.status, "error");
+    assert.equal(cached?.httpStatus, 403);
+  }),
+);

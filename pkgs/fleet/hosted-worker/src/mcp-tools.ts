@@ -27,7 +27,7 @@ import {
 } from "./github.ts";
 import { MemoryMcpAuditStore, type McpAuditStore } from "./mcp-audit-store.ts";
 import { executeQueueVerb, type QueueEnv } from "./queue.ts";
-import type { JsonObject } from "./queue-validate.ts";
+import type { Json, JsonObject } from "./queue-validate.ts";
 import { NO_DEP_PROBE } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 
@@ -390,6 +390,57 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+const QUEUE_READBACK_BASE_KEYS = [
+  "id",
+  "queue",
+  "title",
+  "priority",
+  "status",
+  "dedupe_key",
+  "created_at",
+  "not_before",
+  "platform",
+] as const;
+
+function collectPacketRepos(node: unknown, out: string[], depth = 0): string | null {
+  if (!isRecord(node)) return null;
+  if (depth > 16) return "packet nesting depth exceeds limit";
+  for (const key of ["repo", "implementation_repo"] as const) {
+    const raw = node[key];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw !== "string") {
+      return `packet ${key} must be a repository string`;
+    }
+    const trimmed = raw.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  if (isRecord(node["payload"])) {
+    const err = collectPacketRepos(node["payload"], out, depth + 1);
+    if (err) return err;
+  }
+  if (isRecord(node["packet"])) {
+    const err = collectPacketRepos(node["packet"], out, depth + 1);
+    if (err) return err;
+  }
+  return null;
+}
+
+function extractTaskRepos(row: unknown): string[] | null {
+  if (!isRecord(row)) return null;
+  let payload: unknown = row["payload"];
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return null;
+    }
+  }
+  if (!isRecord(payload)) return null;
+  const repos: string[] = [];
+  if (collectPacketRepos(payload, repos) !== null) return null;
+  return repos.length > 0 ? repos : null;
+}
+
 function parseStringArrayField(raw: unknown, field: string): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.trim() !== "")) {
@@ -453,8 +504,9 @@ export function resolveEffectiveCaller(
     if (policy) {
       base = policy;
     } else if (bodyCaller !== undefined) {
-      // No explicit per-service policy configured: caller must supply explicit
-      // non-wildcard scopes, repos, and capabilities (fail closed if missing).
+      // Production deployments should configure MCP_SERVICE_POLICIES_JSON with an
+      // explicit ceiling per serviceLabel. When omitted, callers must supply
+      // explicit non-wildcard scopes, repos, and capabilities (never "*").
       if (!requested.scopes || !requested.repos || !requested.capabilities) {
         throw new FailClosed(
           403,
@@ -462,10 +514,17 @@ export function resolveEffectiveCaller(
           "caller must specify explicit scopes, repos, and capabilities",
         );
       }
+      if (requested.capabilities.some((cap) => cap.trim() === "*" || cap.trim() === "ns:*")) {
+        throw new FailClosed(
+          403,
+          "forbidden_capability",
+          "unpolicied service token must supply an explicit non-wildcard capability allowlist",
+        );
+      }
       base = {
         scopes: requested.scopes,
         repos: requested.repos.filter((r) => r !== "*"),
-        capabilities: requested.capabilities,
+        capabilities: requested.capabilities.map((c) => c.trim()).filter((c) => c.length > 0),
       };
     } else {
       throw new FailClosed(
@@ -778,6 +837,10 @@ export async function callFleetTool(
   } catch (err) {
     if (tool.mutating && idempotencyKey) {
       const status = err instanceof FailClosed ? err.status : 500;
+      if (status === 429 || status === 502 || status === 503 || status === 504) {
+        await auditStore.releaseIdempotency(idempotencyKey);
+        throw err;
+      }
       const code = err instanceof FailClosed ? err.code : "internal";
       const message = err instanceof FailClosed ? err.message : "internal error";
       const errEnvelope: McpToolEnvelope = {
@@ -786,7 +849,7 @@ export async function callFleetTool(
         source: "unavailable",
         stale: false,
         generated_at: nowIso,
-        read_only_mode: status === 429 || status === 503,
+        read_only_mode: false,
         rate_limit: null,
         idempotency_key: idempotencyKey,
         idempotent_replay: false,
@@ -1059,14 +1122,15 @@ async function executeTool(
       if (!isRecord(packet)) {
         throw new FailClosed(400, "invalid_args", "args.packet must be a JSON object");
       }
-      // Prevent smuggling a different repo inside packet or packet.payload.
-      for (const nestedRepo of [
-        typeof packet["repo"] === "string" ? packet["repo"].trim() : null,
-        isRecord(packet["payload"]) && typeof packet["payload"]["repo"] === "string"
-          ? (packet["payload"]["repo"] as string).trim()
-          : null,
-      ]) {
-        if (nestedRepo && nestedRepo !== repo) {
+      // Prevent smuggling a different repo inside packet, payload.implementation_repo,
+      // or nested payload.packet.* objects.
+      const nestedRepos: string[] = [];
+      const invalidNested = collectPacketRepos(packet, nestedRepos);
+      if (invalidNested) {
+        throw new FailClosed(403, "forbidden_capability", invalidNested);
+      }
+      for (const nestedRepo of nestedRepos) {
+        if (nestedRepo !== repo || !caller.repos.includes(nestedRepo)) {
           throw new FailClosed(
             403,
             "forbidden_capability",
@@ -1108,9 +1172,20 @@ async function executeTool(
         depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
         bindingId: caller.bindingId,
       };
+      const allowedRepos = new Set(caller.repos);
       if (args["task_id"] !== undefined) {
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+        if (resp["ok"] === true) {
+          const taskRepos = extractTaskRepos(resp["row"]);
+          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
+            throw new FailClosed(
+              403,
+              "forbidden_capability",
+              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
+            );
+          }
+        }
         return {
           ok: resp["ok"] === true,
           tool: tool.name,
@@ -1122,20 +1197,46 @@ async function executeTool(
           data: resp,
         };
       }
+      const wantRich = args["rich"] === true;
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
+        rich: true,
       };
       const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
+      let scopedResp: JsonObject = resp;
+      if (resp["ok"] === true && Array.isArray(resp["rows"])) {
+        const filteredRows: Json[] = [];
+        for (const row of resp["rows"]) {
+          const taskRepos = extractTaskRepos(row);
+          if (!taskRepos || taskRepos.length === 0) continue;
+          if (!taskRepos.every((r) => allowedRepos.has(r))) continue;
+          if (repo && !taskRepos.every((r) => r === repo)) continue;
+          if (wantRich || !isRecord(row)) {
+            filteredRows.push(row as Json);
+          } else {
+            const baseRow: JsonObject = {};
+            for (const k of QUEUE_READBACK_BASE_KEYS) {
+              baseRow[k] = (row[k] ?? null) as Json;
+            }
+            filteredRows.push(baseRow);
+          }
+        }
+        scopedResp = {
+          ...resp,
+          rows: filteredRows,
+          total: filteredRows.length,
+        };
+      }
       return {
-        ok: resp["ok"] === true,
+        ok: scopedResp["ok"] === true,
         tool: tool.name,
         source: "queue_d1",
         stale: false,
         generated_at: nowIso,
         read_only_mode: false,
         rate_limit: null,
-        data: resp,
+        data: scopedResp,
       };
     }
 

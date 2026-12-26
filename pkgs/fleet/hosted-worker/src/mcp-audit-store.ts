@@ -72,6 +72,8 @@ export interface McpAuditStore {
     nowIso: string;
   }): Promise<void>;
 
+  releaseIdempotency(idempotencyKey: string): Promise<void>;
+
   get(idempotencyKey: string): Promise<McpAuditRecord | null>;
 
   recordAuditOnly(record: Omit<McpAuditRecord, "updatedAt">): Promise<void>;
@@ -190,6 +192,14 @@ export class D1McpAuditStore implements McpAuditStore {
     });
   }
 
+  async releaseIdempotency(idempotencyKey: string): Promise<void> {
+    await this.ensure();
+    await this.client.execute({
+      sql: `DELETE FROM fleet_mcp_audit WHERE idempotency_key = ? AND status = 'in_progress'`,
+      args: [idempotencyKey],
+    });
+  }
+
   async get(idempotencyKey: string): Promise<McpAuditRecord | null> {
     await this.ensure();
     const res = await this.client.execute({
@@ -291,6 +301,13 @@ export class MemoryMcpAuditStore implements McpAuditStore {
     existing.resultHash = input.resultHash;
     existing.resultJson = input.resultJson;
     existing.updatedAt = input.nowIso;
+  }
+
+  async releaseIdempotency(idempotencyKey: string): Promise<void> {
+    const existing = this.records.get(idempotencyKey);
+    if (existing && existing.status === "in_progress") {
+      this.records.delete(idempotencyKey);
+    }
   }
 
   async get(idempotencyKey: string): Promise<McpAuditRecord | null> {

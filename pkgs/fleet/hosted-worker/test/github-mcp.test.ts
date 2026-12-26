@@ -463,6 +463,42 @@ test("F25 oracle: dispatchWorkflow allows only allowlisted workflows and rejects
       return true;
     },
   );
+
+  // Concatenated secret-named keys and ${...} expansion refused (Challenger 2 #8)
+  for (const key of ["GHTOKEN", "SECRETKEY", "APITOKEN", "APIKEY", "PRIVATEKEY", "CREDENTIAL", "PASSWD", "ACCESSKEY"]) {
+    await assert.rejects(
+      () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { [key]: "value" } }),
+      (err: unknown) => {
+        assert.equal((err as { status?: number }).status, 403, `key ${key}`);
+        assert.equal((err as { code?: string }).code, "workflow_input_forbidden", `key ${key}`);
+        return true;
+      },
+    );
+  }
+  await assert.rejects(
+    () => gh.dispatchWorkflow("o/r", { workflowId: "fleet-command.yml", ref: "main", inputs: { target: "${IFS}id" } }),
+    (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 403);
+      assert.equal((err as { code?: string }).code, "workflow_input_forbidden");
+      return true;
+    },
+  );
+});
+
+test("regression(Challenger 2 #11): mergePullRequest refuses whitespace-padded protected labels", async () => {
+  const { fetchFn, calls } = makeFakeFetch(() =>
+    jsonRes(200, sampleRawPr({ labels: [{ name: " held " }] })),
+  );
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+  await assert.rejects(
+    () => gh.mergePullRequest("o/r", 88, { expectedHeadSha: "1".repeat(40) }),
+    (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 409);
+      assert.equal((err as { code?: string }).code, "protected_label");
+      return true;
+    },
+  );
+  assert.equal(calls.some((c) => c.method === "PUT"), false);
 });
 
 test("F25 oracle: getWorkflowRunLogs bounds output and redacts tokens/secrets", async () => {

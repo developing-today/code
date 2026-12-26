@@ -217,10 +217,10 @@ const REPO_NAME_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_BRANCH_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/;
 const SHA_HEX_RE = /^[0-9a-f]{40}$/i;
 const FORBIDDEN_INPUT_KEY_RE =
-  /(^|[_-])(token|secret|password|passwd|apikey|api_key|private[_-]?key|auth|authorization|cookie|credential|pat|cmd|command|shell|exec|script|eval|run)($|[_-])/i;
+  /(?:^|[_-])(token|secret|password|passwd|apikey|api_key|private[_-]?key|auth|authorization|cookie|credential|pat|cmd|command|shell|exec|script|eval|run)(?:$|[_-])|(ghtoken|secretkey|apitoken|apikey|privatekey|credential|passwd|accesskey)/i;
 const SECRET_VALUE_RE =
   /(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghu_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
-const SHELL_META_RE = /[\0\r\n;|&`<>]|\$\(/;
+const SHELL_META_RE = /[\0\r\n;|&`<>]|\$\(|\$\{/;
 
 export function validateRepoName(repo: string): void {
   if (!REPO_NAME_RE.test(repo)) {
@@ -628,8 +628,8 @@ export function parseRetryAfterMs(headers: Headers, nowMs: number): number | nul
 }
 
 function findProtectedLabels(labels: readonly string[]): string[] {
-  const lowerProtected = new Set(PROTECTED_LABELS.map((l) => l.toLowerCase()));
-  return labels.filter((l) => lowerProtected.has(l.toLowerCase()));
+  const lowerProtected = new Set(PROTECTED_LABELS.map((l) => l.trim().toLowerCase()));
+  return labels.filter((l) => lowerProtected.has(l.trim().toLowerCase()));
 }
 
 /** Fixture writer: records every created item in memory (bodies read
