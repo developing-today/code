@@ -53,7 +53,8 @@ public final class SameDeviceLink0046zTest {
     public void sanitizeDisplayStripsUnsafeCharsAndTruncatesAtCodePointBoundary() {
         assertEquals("fallback", SameDeviceLink.sanitizeDisplay(null, 20, "fallback"));
         assertEquals("fallback", SameDeviceLink.sanitizeDisplay("  \u200B\u202E  ", 20, "fallback"));
-        assertEquals("Alice Smith", SameDeviceLink.sanitizeDisplay("  Alice\t\nSmith  ", 20, "fallback"));
+        // Control characters, tab and newline included, are removed, not spaced (as SameDeviceLinkTest pins).
+        assertEquals("AliceSmith", SameDeviceLink.sanitizeDisplay("  Alice\t\nSmith  ", 20, "fallback"));
         assertEquals("Hello", SameDeviceLink.sanitizeDisplay("Hello World", 5, "fallback"));
         assertEquals("fallback", SameDeviceLink.sanitizeDisplay("Hello", 0, "fallback"));
     }
