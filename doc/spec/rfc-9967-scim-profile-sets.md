@@ -53,17 +53,17 @@ RFC 9967 adds the optional complex attribute `securityEvents` to `urn:ietf:param
 - **SCIM Schema Registry:** Updates reference for `urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig`.
 - **`SCIM Event URIs` Registry (Expert Review):** URN template `urn:ietf:params:scim:event:{class}:{name}:{other}` with 12 initial URIs:
 
-| Event URI (`urn:ietf:params:scim:event:...`) | Mode / Semantics |
-| :--- | :--- |
-| `feed:add` | Resource added to feed |
-| `feed:remove` | Resource removed from feed |
-| `prov:create:notice` / `prov:create:full` | Resource created (`attributes` vs. `data`) |
-| `prov:patch:notice` / `prov:patch:full` | Resource patched (`attributes` vs. `data`) |
-| `prov:put:notice` / `prov:put:full` | Resource replaced (`attributes` vs. `data`) |
-| `prov:delete` | Resource deleted (no payload/qualifiers; MUST NOT also emit `feed:remove`) |
-| `prov:activate` | Resource activated |
-| `prov:deactivate` | Resource deactivated |
-| `misc:asyncresp` | Asynchronous SCIM request completion/error |
+| Event URI (`urn:ietf:params:scim:event:...`) | Mode / Semantics                                                           |
+| :------------------------------------------- | :------------------------------------------------------------------------- |
+| `feed:add`                                   | Resource added to feed                                                     |
+| `feed:remove`                                | Resource removed from feed                                                 |
+| `prov:create:notice` / `prov:create:full`    | Resource created (`attributes` vs. `data`)                                 |
+| `prov:patch:notice` / `prov:patch:full`      | Resource patched (`attributes` vs. `data`)                                 |
+| `prov:put:notice` / `prov:put:full`          | Resource replaced (`attributes` vs. `data`)                                |
+| `prov:delete`                                | Resource deleted (no payload/qualifiers; MUST NOT also emit `feed:remove`) |
+| `prov:activate`                              | Resource activated                                                         |
+| `prov:deactivate`                            | Resource deactivated                                                       |
+| `misc:asyncresp`                             | Asynchronous SCIM request completion/error                                 |
 
 ## 6. Security Considerations (Section 5)
 

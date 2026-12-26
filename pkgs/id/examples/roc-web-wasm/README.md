@@ -75,7 +75,11 @@ supports **5** workspace layout presets (`single`, `split_h`, `split_v`,
 (with xterm-256 colours) and plain-text views, drives `time.tick:<ms>`
 subscriptions, supports 1-player vs AI and 2-player hot-seat modes via `players`
 events, manages background sessions via `WasmSessionPool`, and persists
-snapshots to `localStorage`.
+snapshots to `localStorage`. Four companion ESM modules under `web/` support
+hosted and live-session workflows: `web/hosting-console.mjs` (`/hosting-console`
+browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
+`web/live-session.mjs` (DOM-free `WebWasmApp` session driver), and
+`web/run-replay.mjs` (`id.run/v1` replay recorder and verifier).
 
 ## ABI
 

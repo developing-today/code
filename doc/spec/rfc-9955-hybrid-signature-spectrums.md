@@ -35,12 +35,12 @@ RFC 9955 catalogues ten primary design goals that hybrid signature constructions
 
 RFC 9955 orders hybrid signature schemes along a four-level **Non-Separability Spectrum**:
 
-| Level | Category | Stripping Behavior | Typical Mechanism |
-| --- | --- | --- | --- |
-| 1 | **No Non-Separability** | Component signature can be stripped cleanly with zero evidence | Bare concatenation `(sig_1, sig_2)` over raw message |
-| 2 | **Weak Non-Separability (WNS)** | Stripping leaves detectable metadata/policy evidence, but standalone verification of one component may still succeed | Artifact embedded in message, signature metadata, certificate, protocol negotiation, or policy |
-| 3 | **Strong Non-Separability (SNS)** | Stripping a component causes standalone verification to **fail** | Algorithmic binding inside the signed payload/combiner (e.g., nesting or domain-separated pre-hash) |
-| 4 | **SNS with Simultaneous Verification (SV)** | Verification is fused/entangled; neither component can be verified or bypassed independently | Fused combiner such as shared Fiat-Shamir challenge `c = Hash((comm_1 || comm_2) || Hash2(message))` |
+| Level | Category                                    | Stripping Behavior                                                                                                   | Typical Mechanism                                                                                   |
+| ----- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1     | **No Non-Separability**                     | Component signature can be stripped cleanly with zero evidence                                                       | Bare concatenation `(sig_1, sig_2)` over raw message                                                |
+| 2     | **Weak Non-Separability (WNS)**             | Stripping leaves detectable metadata/policy evidence, but standalone verification of one component may still succeed | Artifact embedded in message, signature metadata, certificate, protocol negotiation, or policy      |
+| 3     | **Strong Non-Separability (SNS)**           | Stripping a component causes standalone verification to **fail**                                                     | Algorithmic binding inside the signed payload/combiner (e.g., nesting or domain-separated pre-hash) |
+| 4     | **SNS with Simultaneous Verification (SV)** | Verification is fused/entangled; neither component can be verified or bypassed independently                         | Fused combiner such as shared Fiat-Shamir challenge `c = Hash((comm_1                               |     | comm_2) |     | Hash2(message))` |
 
 ## 4. Artifact Locations and Construction Categories (Section 3, Tables 1-2)
 

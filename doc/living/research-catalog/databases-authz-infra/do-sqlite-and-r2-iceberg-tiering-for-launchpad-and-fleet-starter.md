@@ -30,11 +30,11 @@ Cloudflare's 2026 stateful edge stack pairs **GA SQLite-backed Durable Objects**
 
 ## Tiering Comparison & Cost-Profile Matrix
 
-| Workload Pattern | Hot Tier (DO SQLite + Hibernation) | Cold Tier (R2 Data Catalog Iceberg) | Query Engine | Why Split Here |
-| :--- | :--- | :--- | :--- | :--- |
-| **`id` / `ROC Arcade` Lobby & Sync Rooms** | Active presence, CRDT deltas, session locks (`< 10 GB`/room) | Closed session transcripts & replay metadata | `sql.exec` (hot) / DuckDB (cold) | Sub-millisecond colocated transactions + `$12.50/mo` hibernated idle profile |
-| **`Launchpad` CI & Build Telemetry** | Short-lived per-run state & rate limits | Long-term build timings, Wasm size history, test flakes | Local DuckDB / R2 SQL (`$2.50/TB`) | Open Parquet/Iceberg avoids vendor lock-in and egress charges |
-| **`Fleet` Node Heartbeats & Audit Logs** | Per-cluster leader lease / latest-state cache | Immutable time-partitioned audit & rollout history | R2 SQL / DuckDB | Prevents single-DO `10 GB` and `1,000 req/s` ceilings |
+| Workload Pattern                           | Hot Tier (DO SQLite + Hibernation)                           | Cold Tier (R2 Data Catalog Iceberg)                     | Query Engine                       | Why Split Here                                                               |
+| :----------------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------ | :--------------------------------- | :--------------------------------------------------------------------------- |
+| **`id` / `ROC Arcade` Lobby & Sync Rooms** | Active presence, CRDT deltas, session locks (`< 10 GB`/room) | Closed session transcripts & replay metadata            | `sql.exec` (hot) / DuckDB (cold)   | Sub-millisecond colocated transactions + `$12.50/mo` hibernated idle profile |
+| **`Launchpad` CI & Build Telemetry**       | Short-lived per-run state & rate limits                      | Long-term build timings, Wasm size history, test flakes | Local DuckDB / R2 SQL (`$2.50/TB`) | Open Parquet/Iceberg avoids vendor lock-in and egress charges                |
+| **`Fleet` Node Heartbeats & Audit Logs**   | Per-cluster leader lease / latest-state cache                | Immutable time-partitioned audit & rollout history      | R2 SQL / DuckDB                    | Prevents single-DO `10 GB` and `1,000 req/s` ceilings                        |
 
 ## Failure Modes, Trade-offs & Cross-Platform / Wasm / Android Implications
 
@@ -53,14 +53,17 @@ Cloudflare's 2026 stateful edge stack pairs **GA SQLite-backed Durable Objects**
 ## Epistemic Separation
 
 ### Verified Facts
+
 - SQLite-backed Durable Objects (GA) support `10 GB` per object, unlimited account storage on Workers Paid, `8 MB` max row/BLOB, `32 MiB` max received WebSocket message, `~1,000 req/s` soft ceiling, and `100 MiB` outbound `fetch()` cap ([Durable Objects Limits](https://developers.cloudflare.com/durable-objects/platform/limits/), [Durable Objects FAQ](https://developers.cloudflare.com/durable-objects/reference/faq/)).
 - Cloudflare's pricing docs (Dec 23, 2026) publish Workers Paid DO rates (`1M` req + `$0.15/M`, `400K GB-s` + `$12.50/M GB-s`, `25B` rows read + `$0.001/M`, `50M` rows written + `$1.00/M`, `5 GB-mo` + `$0.20/GB-mo`) and the 100-DO WebSocket Hibernation worked example (`$412.50/mo` awake vs. `$12.50/mo` hibernated duration) ([Durable Objects Pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
 - R2 Data Catalog billing (Aug 3, 2026: `$9.00/M` ops, `$0.005/GB` + `$2.00/M` objects compacted), R2 SQL (`$2.50/TB` scanned), Pipelines (`$0.04/GB` transforms, `$0.06/GB` Parquet/Iceberg sink), and R2 Standard (`$0.015/GB-mo`, `$0` egress) are documented in official Cloudflare changelogs ([R2 Data Catalog Billing](https://developers.cloudflare.com/changelog/post/2026-08-03-r2-data-catalog-billing-enabled/), [R2 SQL Pricing](https://developers.cloudflare.com/changelog/post/2026-05-11-r2-sql-pricing-announced/), [Pipelines Billing](https://developers.cloudflare.com/changelog/post/2026-08-03-pipelines-billing-enabled/)).
 
 ### Vendor Claims
+
 - Cloudflare positions R2 Data Catalog as a drop-in Apache Iceberg REST catalog interoperable with DuckDB, Spark, Snowflake, and R2 SQL without manual compaction tuning ([R2 Data Catalog Dashboard](https://developers.cloudflare.com/changelog/post/2026-05-28-r2-data-catalog-dashboard/)).
 
 ### Speculation & Open Questions
+
 - Real-world `id` / `ROC Arcade` lobby message burst rates (e.g., 20 Hz presence vs. 1 msg/min signaling) will determine exact request vs. duration cost curves; a 48-hour staging soak test should verify actual billed GB-s under real reconnect churn.
 - Verifying DuckDB's Iceberg REST catalog auth token refresh and predicate pushdown behavior against R2 Data Catalog under `100+` Parquet partitions remains a hands-on prototype check.
 

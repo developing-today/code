@@ -32,22 +32,22 @@ RFC 9958 is an engineering guide to transitioning protocols, libraries, and infr
 
 ## 3. Security Levels and Key / Artifact Sizes (Sections 11, 12)
 
-| Algorithm | PQ Level | Public Key (B) | Private Key (B) | Ciphertext / Sig (B) |
-| --- | --- | --- | --- | --- |
-| `X25519` (Traditional KEM) | -- | 32 | 32 | 32 |
-| `ECDSA-P256` (Traditional Sig) | -- | 64 | 32 | 64 |
-| `RSA-2048` (Traditional Sig) | -- | 256 | 256 | 256 |
-| `ML-KEM-512` | 1 (AES-128) | 800 | 1,632 | 768 |
-| `ML-KEM-768` | 3 (AES-192) | 1,184 | 2,400 | 1,088 |
-| `ML-KEM-1024` | 5 (AES-256) | 1,568 | 3,168 | 1,568 |
-| `ML-DSA-44` | 2 (SHA-256) | 1,312 | 2,560 | 2,420 |
-| `ML-DSA-65` | 3 (AES-192) | 1,952 | 4,032 | 3,309 |
-| `ML-DSA-87` | 5 (AES-256) | 2,592 | 4,896 | 4,627 |
-| `FN-DSA-512` | 1 (AES-128) | 897 | 1,281 | 666 |
-| `FN-DSA-1024` | 5 (AES-256) | 1,793 | 2,305 | 1,280 |
-| `SLH-DSA-128s / 128f` | 1 (AES-128) | 32 | 64 | 7,856 / 17,088 |
-| `SLH-DSA-192s / 192f` | 3 (AES-192) | 48 | 96 | 16,224 / 35,664 |
-| `SLH-DSA-256s / 256f` | 5 (AES-256) | 64 | 128 | 29,792 / 49,856 |
+| Algorithm                      | PQ Level    | Public Key (B) | Private Key (B) | Ciphertext / Sig (B) |
+| ------------------------------ | ----------- | -------------- | --------------- | -------------------- |
+| `X25519` (Traditional KEM)     | --          | 32             | 32              | 32                   |
+| `ECDSA-P256` (Traditional Sig) | --          | 64             | 32              | 64                   |
+| `RSA-2048` (Traditional Sig)   | --          | 256            | 256             | 256                  |
+| `ML-KEM-512`                   | 1 (AES-128) | 800            | 1,632           | 768                  |
+| `ML-KEM-768`                   | 3 (AES-192) | 1,184          | 2,400           | 1,088                |
+| `ML-KEM-1024`                  | 5 (AES-256) | 1,568          | 3,168           | 1,568                |
+| `ML-DSA-44`                    | 2 (SHA-256) | 1,312          | 2,560           | 2,420                |
+| `ML-DSA-65`                    | 3 (AES-192) | 1,952          | 4,032           | 3,309                |
+| `ML-DSA-87`                    | 5 (AES-256) | 2,592          | 4,896           | 4,627                |
+| `FN-DSA-512`                   | 1 (AES-128) | 897            | 1,281           | 666                  |
+| `FN-DSA-1024`                  | 5 (AES-256) | 1,793          | 2,305           | 1,280                |
+| `SLH-DSA-128s / 128f`          | 1 (AES-128) | 32             | 64              | 7,856 / 17,088       |
+| `SLH-DSA-192s / 192f`          | 3 (AES-192) | 48             | 96              | 16,224 / 35,664      |
+| `SLH-DSA-256s / 256f`          | 5 (AES-256) | 64             | 128             | 29,792 / 49,856      |
 
 ## 4. Protocol Engineering Implications (Sections 7, 9, 10, 12, 14)
 

@@ -857,6 +857,7 @@ impl SchemaPlan {
     ///
     /// # Errors
     /// Refuses oversized, malformed, unsupported or invalid declarations.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_json(bytes: &[u8]) -> Result<Self, PlanWireError> {
         if bytes.len() > MAX_PLAN_WIRE_BYTES {
             return Err(PlanWireError::TooLarge);
@@ -879,6 +880,7 @@ impl SchemaPlan {
     ///
     /// # Errors
     /// Refuses serialization failure or bytes beyond the format's budget.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn to_json(&self) -> Result<Vec<u8>, PlanWireError> {
         let steps = self.steps.iter().map(step_to_wire).collect();
         let bytes = serde_json::to_vec(&PlanWire {

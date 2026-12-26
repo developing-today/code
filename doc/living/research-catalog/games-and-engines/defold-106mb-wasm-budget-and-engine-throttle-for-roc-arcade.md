@@ -33,17 +33,18 @@ Between **`Defold 1.12.0`** (January 12, 2026) and **`Defold 1.12.4`** (May 4, 2
 
 ### How Defold Reaches `1.06 MB` (and How `ROC Arcade` Replicates It)
 
-| Stripping Lever | Defold `1.12.4` Implementation | `ROC Arcade` (`Rust`/`Roc` + Wasm) Equivalent |
-| :--- | :--- | :--- |
-| **Dead Networking Removal** | Removed `luasocket` from HTML5 (`#12127`) | Feature-gate native TCP/UDP/QUIC crates out of `wasm32` targets; use browser `fetch`/`WebSocket`/`WebTransport` |
-| **Minimal Compression** | Replaced `zlib` with `miniz 3.1.0` (`#12114`) | Use `miniz_oxide` or browser-native `DecompressionStream` instead of full `flate2`/C `zlib` |
-| **Texture & Font Payloads** | `ASTC` HTML5 (`#11416`) + runtime `.ttf` `font.prewarm_text` | Compress sprites to `BasisU`/`ASTC`/`WebP`; subset fonts or use canvas/SDF glyph caches |
-| **Dead Code Elimination** | HTML5-specific stripping (`#12107`) | `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `wasm-opt -Oz --strip-debug` |
-| **CI Size Gate** | Track empty HTML5 bundle (`1.06 MB`) | Enforce `< 1.5 MB` brotli-compressed shell ceiling in CI via `twiggy` + `bloaty` diff comments |
+| Stripping Lever             | Defold `1.12.4` Implementation                               | `ROC Arcade` (`Rust`/`Roc` + Wasm) Equivalent                                                                   |
+| :-------------------------- | :----------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| **Dead Networking Removal** | Removed `luasocket` from HTML5 (`#12127`)                    | Feature-gate native TCP/UDP/QUIC crates out of `wasm32` targets; use browser `fetch`/`WebSocket`/`WebTransport` |
+| **Minimal Compression**     | Replaced `zlib` with `miniz 3.1.0` (`#12114`)                | Use `miniz_oxide` or browser-native `DecompressionStream` instead of full `flate2`/C `zlib`                     |
+| **Texture & Font Payloads** | `ASTC` HTML5 (`#11416`) + runtime `.ttf` `font.prewarm_text` | Compress sprites to `BasisU`/`ASTC`/`WebP`; subset fonts or use canvas/SDF glyph caches                         |
+| **Dead Code Elimination**   | HTML5-specific stripping (`#12107`)                          | `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `wasm-opt -Oz --strip-debug`          |
+| **CI Size Gate**            | Track empty HTML5 bundle (`1.06 MB`)                         | Enforce `< 1.5 MB` brotli-compressed shell ceiling in CI via `twiggy` + `bloaty` diff comments                  |
 
 ### Input-Woken Idle Throttling (`sys.set_engine_throttle`)
 
 A naive `requestAnimationFrame` loop burns 60–120 FPS of CPU, GPU, and battery even when the player is staring at a static arcade catalog menu, pause screen, or turn-based board. Defold's `sys.set_engine_throttle(true, cooldown)` models a clean two-state loop:
+
 1. **Active State**: Full tick + render rate while animations, physics, or audio visualizers run, or for `cooldown` seconds after the last user input event.
 2. **Throttled / Idle State**: Once `cooldown` elapses with no pending animations, the loop suspends render/update submissions (or drops to a low-frequency heartbeat) and registers an immediate wake trigger on `pointerdown`, `pointermove` (when hover-sensitive), `keydown`, `gamepad`, or network state arrival.
 
@@ -67,13 +68,16 @@ For `ROC Arcade`, adopting this exact state machine in the catalog browser shell
 ## Epistemic Separation
 
 ### Verified Facts
+
 - `Defold 1.12.0` (January 12, 2026) introduced `sys.set_engine_throttle(true, cooldown)` (`#8309`), core runtime `.ttf` Font Collections (`font.add_font`, `font.prewarm_text`), `ASTC` HTML5 texture compression (`#11416`), `AVAudio` on Apple, and Java 25 for `bob.jar` ([Defold 1.12.0 Release Notes](https://defold.com/2026/01/12/Defold-1-12-0/)).
 - `Defold 1.12.4` (May 4, 2026) reduced an empty HTML5/Wasm build to `1.06 MB` via HTML5 code stripping (`#12107`), removing `luasocket` from HTML5 (`#12127`), and replacing `zlib` with `miniz 3.1.0` (`#12114`, `Zip 0.3.8`), while adding `16` texture units per draw (`#11750`), an experimental `WebGPU` uniform-buffer fix (`#12110`), `mDNS/DNS-SD` debug discovery (`#8570`/`#3660`), and removing LiveUpdate manifest signing keys (`#12032`) ([Defold 1.12.4 Release Notes](https://defold.com/2026/05/04/Defold-1-12-4/)).
 
 ### Vendor Claims
+
 - Defold reported that the Java 25 migration for `bob.jar` in `1.12.0` yielded approximately 17% faster project opening, 10% faster builds, and 5% lower memory usage ([Defold 1.12.0 Release Notes](https://defold.com/2026/01/12/Defold-1-12-0/)).
 
 ### Speculation & Open Questions
+
 - Whether a `Roc` + Rust Wasm shell for `ROC Arcade` can hit `< 1.0 MB` brotli-compressed (beating Defold's `1.06 MB`) once `wgpu`/WebGL2 bindings and font rendering are included needs empirical measurement in a minimal prototype build.
 - Quantifying real-world Android/laptop battery savings from `cooldown = 500 ms` vs. `2000 ms` idle throttling in the `ROC Arcade` catalog lobby remains to be benchmarked once the shell exists.
 

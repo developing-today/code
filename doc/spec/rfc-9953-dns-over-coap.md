@@ -25,11 +25,11 @@ RFC 9953 specifies **DNS over CoAP (DoC)**, a standards-track transport binding 
 
 RFC 9953 establishes three normative IANA registrations:
 
-| Registry | Identifier / Value | Meaning | Section |
-| --- | --- | --- | --- |
-| CoAP Content-Formats | **`553`** | `application/dns-message` (mnemonic for DNS port 53) | 4.1, 8.1 |
-| DNS SVCB SvcParamKeys | **`10`** (`docpath`) | Mandatory DoC URI path for SVCB/DNR discovery | 3.2, 8.2 |
-| CoRE Resource Types (`rt=`) | **`core.dns`** | CoAP resource discovery type for DoC endpoints | 3.1, 8.3 |
+| Registry                    | Identifier / Value   | Meaning                                              | Section  |
+| --------------------------- | -------------------- | ---------------------------------------------------- | -------- |
+| CoAP Content-Formats        | **`553`**            | `application/dns-message` (mnemonic for DNS port 53) | 4.1, 8.1 |
+| DNS SVCB SvcParamKeys       | **`10`** (`docpath`) | Mandatory DoC URI path for SVCB/DNR discovery        | 3.2, 8.2 |
+| CoRE Resource Types (`rt=`) | **`core.dns`**       | CoAP resource discovery type for DoC endpoints       | 3.1, 8.3 |
 
 ### `docpath` SvcParamKey Wire Format (Section 3.2)
 

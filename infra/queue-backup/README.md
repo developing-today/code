@@ -25,7 +25,7 @@ Layout:
 - `tests/` — self-executing suites:
   `python3 -I infra/queue-backup/tests/test_export_d1.py` and
   `python3 -I infra/queue-backup/tests/test_restore_drill.py`.
-- `docs/RUNBOOK.md` — the operating path, the local drill, and the
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — the operating path, the local drill, and the
   production wiring steps.
 
 Status: this directory holds the local SQLite-file export and restore
@@ -34,7 +34,7 @@ production D1 backup plane (`fleet-queue` D1 -> `fleet-queue-backup`
 D1), systemd units (`fleet-queue-backup-export-d1.timer`,
 `fleet-queue-backup-d1-home.timer`, and retired Turso-source
 `fleet-queue-backup-export.timer`), and scheduled cloud workflow
-(`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` and
+([`.github/workflows/fleet-queue-backup-d1.yml`](../../.github/workflows/fleet-queue-backup-d1.yml), `15 2 * * *` and
 `45 10,16,22 * * *` UTC) now live in
-`infra/fleet-queue-backup/` and are tracked in
-`doc/fleet-schedule-registry.md` (#14943, #13458).
+[`infra/fleet-queue-backup/`](../fleet-queue-backup/README.md) and are tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 2b and Surface 4; #14943, #13458).
