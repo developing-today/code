@@ -127,20 +127,28 @@ proptest! {
             prop_assert!(matches!(
                 check_op(&other_kind, &set_op),
                 Err(TagError::KindMismatch { .. })
+            ,
+                "expected KindMismatch"
             ));
             prop_assert!(matches!(
                 check_op(&other_kind, &clear_op),
                 Err(TagError::KindMismatch { .. })
+            ,
+                "expected KindMismatch"
             ));
         }
 
         prop_assert!(matches!(
             check_op(SET_KIND, &clear_op),
             Err(TagError::KindMismatch { .. })
+        ,
+            "expected KindMismatch"
         ));
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &set_op),
             Err(TagError::KindMismatch { .. })
+        ,
+            "expected KindMismatch"
         ));
 
         let set_valid = (1..=MAX_NAME_BYTES).contains(&name_len)
@@ -151,6 +159,8 @@ proptest! {
         prop_assert!(matches!(
             check_text("name", "e\u{0301}", 1, MAX_NAME_BYTES),
             Err(TagError::Field(_))
+        ,
+            "expected Field error"
         ));
 
         let clear_valid = (1..=MAX_CLEAR_CLAIMS).contains(&clear_count);
@@ -164,6 +174,8 @@ proptest! {
             prop_assert!(matches!(
                 check_op(CLEAR_KIND, &TagOp::Clear { claims: dup_claims }),
                 Err(TagError::Field(_))
+            ,
+                "expected Field error"
             ));
         }
     }
