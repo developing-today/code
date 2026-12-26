@@ -140,7 +140,7 @@ proptest! {
         .unwrap();
 
         prop_assert_eq!(res.layer, Layer::Invite);
-        prop_assert_eq!(res.announcement, valid);
+        prop_assert_eq!(res.announcement.clone(), valid);
         prop_assert!(matches!(res.considered[1].1, Outcome::Refused(_)));
         prop_assert!(matches!(res.considered[2].1, Outcome::Refused(_)));
         prop_assert!(matches!(res.considered[3].1, Outcome::Refused(_)));
