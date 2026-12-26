@@ -148,7 +148,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &sign_event(&wrong_subj_reply, &accused).encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected SubjectMismatch");
 
         // Valid reply by accused attaches to claim and preserves summary + non-verdict evidence.
         let reply_body = EventBody {
