@@ -1680,3 +1680,57 @@ expect match RocJson.decode("{\"challenge\":{\"state\":\"playing\",\"level\":1,\
     Ok(_) => Bool.True
     Err(_) => Bool.False
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Err(DecodeError.InputTooLarge) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Err(DecodeError.InvalidJson) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    match RocJson.decode(snapshot(g3)) {
+        Err(DecodeError.NestingTooDeep) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    excised = Str.concat(List.first(parts) ?? "", "}")
+    match RocJson.decode(excised) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"challenge\":{\"state\":")
+}
