@@ -83,8 +83,7 @@ import {
 } from "./collector/events-source.ts";
 
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
-import type { Catalog } from "./mcpx-client-policy.ts";
-import { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 
 export { BoardDO };
@@ -108,7 +107,7 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
@@ -123,21 +122,7 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEven
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
   SURFACE_C?: SurfaceCComposition;
-  /** Deliberately disabled until the owner's live identity and D1 auth store are configured. */
-  PM_MCPX_MANAGEMENT?: string;
-  PM_MCPX_OWNER_ACCOUNT?: string;
-  PM_MCPX_OWNER_BINDING?: string;
-  PM_MCPX_OWNER_SUB?: string;
 }
-
-// Start with a small read-only catalogue. Managed token dispatch must re-check
-// the canonical tool schema and underlying Fleet repo authorization separately.
-const MCPX_ADMIN_CATALOG: Catalog = new Map([
-  ["launchpad.catalog.search", { scopes: ["launchpad:catalog:read"], params: ["query", "limit"], required: [] }],
-  ["fleet.repo.branches.list", { scopes: ["fleet:read"], params: ["repo", "page", "per_page", "limit"], required: ["repo"] }],
-  ["fleet.repo.pulls.list", { scopes: ["fleet:read"], params: ["repo", "state", "page", "per_page", "limit"], required: ["repo"] }],
-]);
-const PM_MCPX_ORIGIN = "https://pm.security.cab";
 
 const SURFACE_C_PATHS = new Set(["/api/agent-credentials", "/oauth/token", "/api/agent/whoami"]);
 
@@ -302,15 +287,12 @@ export async function handlePmServiceFetch(
     });
   };
   if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path)) {
-    const accountId = env.PM_MCPX_OWNER_ACCOUNT, bindingId = env.PM_MCPX_OWNER_BINDING;
-    const providerSub = env.PM_MCPX_OWNER_SUB, issuer = env.PM_OAUTH_ISSUER;
-    if (env.PM_MCPX_MANAGEMENT !== "enabled" || !env.PM_AUTH_DB || !accountId ||
-        !bindingId || !providerSub || issuer !== "https://accounts.google.com") {
+    const registry = configuredMcpxRegistry(env);
+    if (!registry) {
       return withSessionCookie(new Response('{"error":"not_found"}', { status: 404, headers: {
         "content-type": "application/json", "cache-control": "no-store",
       } }));
     }
-    const registry = new McpxClientRegistry(env.PM_AUTH_DB, { accountId, bindingId, providerSub, issuer }, MCPX_ADMIN_CATALOG);
     return withSessionCookie(path === MCPX_CLIENT_PAGE
       ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
       : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN));
