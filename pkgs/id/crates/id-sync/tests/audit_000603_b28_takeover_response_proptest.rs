@@ -127,7 +127,8 @@ proptest! {
 
         prop_assert_eq!(resp.incident_count(), 1);
         prop_assert_eq!(resp.hostile_incident_count(), 1);
-        prop_assert_eq!(resp.blast_radius("inc-takeover").as_ref(), Some(&blast));
+        let radius = resp.blast_radius("inc-takeover");
+        prop_assert_eq!(radius.as_ref(), Some(&blast));
 
         // After takeover, both keys and the server peer are immediately refused.
         prop_assert!(resp.decision(&k1, "srv-1", declare_at).is_err());
