@@ -105,7 +105,7 @@ proptest! {
         let mut kinds = BTreeSet::new();
         kinds.insert(NeedKind::KvScoped);
         let store = StorageStore {
-            backend: StoreBackend::Sqlite,
+            backend: StoreBackend::SqliteLitestream,
             kinds,
             max_bytes: Some(capacity),
             durability: StoreDurability::SyncLocal,
@@ -230,7 +230,7 @@ proptest! {
             prop_assert!(snap2.list_changed);
             prop_assert!(snap2.get(&target).is_none());
         } else {
-            prop_assert!(matches!(detach_res, Err(McpDetachRefusal::OriginNotRemovable { .. })), "expected McpDetachRefusal::OriginNotRemovable");
+            prop_assert!(matches!(detach_res, Err(McpDetachRefusal::NotRemovable { .. })), "expected McpDetachRefusal::NotRemovable");
         }
     }
 
