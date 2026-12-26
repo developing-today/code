@@ -531,3 +531,66 @@ test("oracle: suggest() handles non-finite limits symmetrically and buildHaystac
   assert.equal(infSuggest.filters.length, 1);
 });
 
+test("oracle (#32083): multi-term search requires conjunctive token coverage so single-token hits do not leak across taxonomy boundaries", () => {
+  const taxonomyListings = [
+    {
+      id: "roc-world",
+      title: "Roc World",
+      description: "ID/Roc app platform for world apps.",
+      kind: "platform",
+      category: "Platforms",
+      runtimeKind: "id-roc-platform",
+    },
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "Step through instructions and examine the registers of ID's Roc CHIP-8 virtual machine.",
+      kind: "cartridge-machine",
+      category: "Cartridge machines",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "cartridge-runtime",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "Fantasy console cartridge demonstration.",
+      kind: "cartridge-machine",
+      category: "Cartridge machines",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "fixture-preview",
+    },
+    {
+      id: "chip8",
+      title: "CHIP-8 VM",
+      description: "Trace a tiny virtual machine as it draws a sprite on a 64 by 32 display.",
+      kind: "app",
+      category: "Games",
+    },
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Fixture preview written in Roc.",
+      kind: "fixture-subset",
+      category: "Examples & Fixtures",
+      runtimeKind: "fixture-subset",
+    },
+  ];
+  const idx = buildIndex(taxonomyListings);
+
+  // "roc platform" must NOT leak chip-8 or flock-roc (which only match "roc").
+  const rocPlatformIds = search(idx, "roc platform").map((h) => h.id);
+  assert.deepEqual(rocPlatformIds, ["roc-world"]);
+
+  // "cartridge-machine" and "cartridge machine" must NOT leak chip8 (which only matches "machine").
+  assert.deepEqual(search(idx, "cartridge-machine").map((h) => h.id).sort(), ["chip-8", "wasm-4"]);
+  assert.deepEqual(search(idx, "cartridge machine").map((h) => h.id).sort(), ["chip-8", "wasm-4"]);
+
+  // "fixture-subset" must NOT leak wasm-4 (which only matches "fixture" via compatibilityTier "fixture-preview").
+  assert.deepEqual(search(idx, "fixture-subset").map((h) => h.id), ["flock-roc"]);
+
+  // Multi-word typo + last-token prefix still succeeds when all query tokens match.
+  const sampleIdx = buildIndex(SAMPLE_LISTINGS);
+  assert.equal(search(sampleIdx, "rivr slal")[0]?.id, "driftline");
+  // Non-last-token short substring ("ro") + exact token ("platform") still preserved via substring-AND safety net.
+  assert.deepEqual(search(idx, "ro platform").map((h) => h.id), ["roc-world"]);
+});

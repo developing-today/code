@@ -653,7 +653,7 @@ export function search(index, query, opts = {}) {
     }
   }
 
-  // 5. Exact title/id/alias pinning & substring-AND recall safety net
+  // 5. Exact title/id/alias pinning, multi-term conjunctive precision & substring-AND recall safety net
   const pinTiers = new Map();
   for (const entry of index.entries) {
     const isExactPin =
@@ -673,6 +673,22 @@ export function search(index, query, opts = {}) {
 
     const substringAllMatch =
       words.length > 0 && words.every((w) => entry.haystack.includes(w));
+
+    // Multi-token queries require all unique tokens to match (via exact BM25,
+    // prefix expansion, or bounded fuzzy match) unless the listing qualifies via
+    // exact/prefix pinning or the substring-AND recall safety net. This prevents
+    // single-token OR noise (e.g., "roc platform" returning cartridge machines
+    // or "cartridge-machine" returning unrelated apps mentioning "machine").
+    if (
+      uniqueTokens.length >= 2 &&
+      scores.has(entry.id) &&
+      (matchedTokenSets.get(entry.id)?.size ?? 0) < uniqueTokens.length &&
+      !isExactPin &&
+      !isPrefixPin &&
+      !substringAllMatch
+    ) {
+      scores.delete(entry.id);
+    }
 
     if (isExactPin) {
       pinTiers.set(entry.id, 3);
