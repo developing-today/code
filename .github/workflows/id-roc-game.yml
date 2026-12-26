@@ -502,12 +502,13 @@ jobs:
     # Every world program must pass the host's checkpoint probe: a restored
     # snapshot gives back the same snapshot and the same records. A program
     # that fails it can never have its journal trimmed. Four shards build
-    # and check the programs in the same order.
+    # and check the programs in the same order, then build the same apps'
+    # browser modules and require web/world parity (#23089).
     name: "world program checkpoint contract (shard ${{ matrix.shard }}/4)"
     needs: [artifact-source]
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -532,6 +533,20 @@ jobs:
 
       - name: Check this shard against the checkpoint contract
         run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/world-contract.mjs --shard ${{ matrix.shard }}/4
+
+      - name: Build the same apps' browser modules
+        # web/world parity compares each app's browser module with its world
+        # program, so this shard builds the web modules of the same apps.
+        run: |
+          nix develop ./pkgs/id --command bash -c '
+            failed=()
+            for app in $(node pkgs/id/examples/roc-world/test/web-world-parity.mjs --list --shard ${{ matrix.shard }}/4); do
+              bash "pkgs/id/apps/$app/web/build.sh" >/dev/null || failed+=("$app")
+            done
+            if ((${#failed[@]})); then echo "Web module builds failed: ${failed[*]}" >&2; exit 1; fi'
+
+      - name: Check the same inputs give the same app on web and in a world
+        run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/web-world-parity.mjs --shard ${{ matrix.shard }}/4
 
   stdio-contract:
     # Every app's terminal binary must open, take help and junk input,
