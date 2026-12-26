@@ -501,8 +501,7 @@ mod tests {
             .insert("smuggled".to_owned(), serde_json::json!(true));
         assert!(serde_json::from_value::<ChainLink>(link_val).is_err());
 
-        let mut manifest_val =
-            serde_json::to_value(manifest()).expect("serialize manifest");
+        let mut manifest_val = serde_json::to_value(manifest()).expect("serialize manifest");
         manifest_val
             .as_object_mut()
             .expect("manifest object")

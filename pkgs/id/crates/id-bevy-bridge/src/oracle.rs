@@ -333,10 +333,8 @@ mod tests {
     #[test]
     fn serde_json_rejects_unknown_fields_on_oracle_types() {
         assert!(
-            serde_json::from_str::<CanonicalPosition>(
-                r#"{"x_bits":0,"y_bits":0,"z_bits":0}"#
-            )
-            .is_err()
+            serde_json::from_str::<CanonicalPosition>(r#"{"x_bits":0,"y_bits":0,"z_bits":0}"#)
+                .is_err()
         );
         assert!(
             serde_json::from_str::<CanonicalEntity>(
