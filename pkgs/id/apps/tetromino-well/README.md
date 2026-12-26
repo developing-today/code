@@ -124,13 +124,15 @@ Failure Markers:
 
 ## Verification
 
-`game/Game.roc` defines 48 inline `expect` tests (including win-to-completion via hint/drop/next, loss-to-completion via drop/next with stage easing, hint-cap/debt surviving reset, junk-as-ERROR, and snapshot meta-extension tamper rejection); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 50 inline `expect` tests (including win-to-completion via hint/drop/next, loss-to-completion via drop/next with stage easing, hint-cap/debt surviving reset, junk-as-ERROR, and snapshot meta-extension tamper rejection); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (`web/build.sh` builds `web/tetromino-well-web.wasm`).
 
 ```sh
 roc test pkgs/id/apps/tetromino-well/game/main.roc
 roc check pkgs/id/apps/tetromino-well/program/main.roc
 roc check pkgs/id/apps/tetromino-well/web/main.roc
 roc check pkgs/id/apps/tetromino-well/stdio/main.roc
+bash pkgs/id/apps/tetromino-well/program/build.sh
 bash pkgs/id/apps/tetromino-well/web/build.sh
+bash pkgs/id/apps/tetromino-well/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app tetromino-well
 ```

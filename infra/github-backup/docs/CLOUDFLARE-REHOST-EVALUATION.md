@@ -111,3 +111,69 @@ serving protocol-v0 smart-HTTP at the custom domain
 03:20 `github-backup-rehost.timer`; and the freshness probe's
 `cloudflare_rehost` checker wired to a real HEAD comparison against
 the live advertisement. Design: `infra/github-backup/rehost/README.md`.
+
+## Addendum: Workers vs `@cloudflare/containers` evaluation (#32234, 2026-12-26)
+
+Epic #32234 extends `fleet-git-rehost` from a daily backup copy toward
+near-real-time branch/PR replication (`refs/pull/*`, immutable generation
+manifests, incremental packs, and the `/api/v1/*` freshness/PR query API).
+This addendum re-evaluates whether any part of that serving or compute path
+should move from **Workers + R2** to **`@cloudflare/containers`**, which the
+fleet already runs in three production patterns:
+
+- **`pkgs/id-explorer/src/index.ts`**: `IdExplorerContainer` (`max_instances: 1`,
+  `sleepAfter = "10m"`, ephemeral `/data` disk, fail-closed Cloudflare Access
+  JWT + `ID_WEB_TOKEN` gate).
+- **`pkgs/lab-ops-hub/src/index.ts`**: `CrawlerContainerV2`
+  (`instance_type: "lite"`, `max_instances: 2`, Queue-backed on-demand work).
+- **`pkgs/cf-container-hello/src/index.ts`**: `HelloContainer`,
+  `CrawlerProbe`, `HelloLite` (`sleepAfter = "2m"`, `instance_type: "lite"`,
+  Bearer token gate).
+
+### Live baseline measurements (2026-12-26)
+
+Observed directly on the live rehost and GitHub Actions publisher
+(`explorer_survey_1/handoff.md`):
+
+- `developing-today/code`: **223 `refs/heads`**, **102 `refs/tags`**,
+  **0 `refs/pull/*`** on `git.security.cab` (vs **251 branches** and
+  **55 open PRs** live on GitHub).
+- `developing-today/fleet`: **80 `refs/heads`**.
+- `developing-today-forks/openchamber`: **810** advertised ref lines
+  (~400 MB bundle cited above).
+- `developing-today-forks/opencode`: **1,292** advertised ref lines.
+- `github-backup-hosted-publisher.yml` run `51786332767` (all 4 repos,
+  `2026-12-25T12:38Z`): **10m 10s** total — source reconstruction **80s**,
+  plain mirror verify **12s**, rclone install **104s**, R2 bundle upload
+  **218s**, **rehost pack build + R2 upload 85s**, **live clone verify 84s**.
+
+### Side-by-side comparison
+
+| Dimension | Workers + R2 (`fleet-git-rehost`, current) | `@cloudflare/containers` (repo precedent) | GitHub Actions runners (current publisher) |
+| --- | --- | --- | --- |
+| **Memory & CPU** | 128 MB isolate memory; tight CPU burst limits — unsuitable for `git pack-objects`, multi-hundred-MB `git diff`, or full repack | Dedicated container RAM/CPU & native `git` binary; fits `git diff`, merge-base, and repack if pre-built image is kept current | Ephemeral VM with full `git`, `python3`, disk, and generous runtime (already runs 85s pack build + 84s verify) |
+| **Cold start & latency** | ~0 ms isolate start; ideal for `info/refs`, `GET /version`, `/api/v1/*`, and R2 pack streaming | Multi-second cold start on wake (`sleepAfter: "2m"-"10m"`); ephemeral local disk lost on sleep/restart | Queue/boot latency (tens of seconds); good for async sync, unsuitable for interactive HTTP requests |
+| **Read-only pack serving** | Streams R2 objects directly to the HTTP response with zero buffering (`repo size` bounded by R2/bandwidth, not isolate RAM) | Unnecessary extra hop and instance-minute burn to stream static R2 packfiles | Not a public serving endpoint |
+| **Compute-heavy compare / pack generation** | Cannot run native `git` or buffer large repos in memory; relies on precomputed manifests/packs | Viable for on-demand server-side `git diff`, commit-graph compare, or delta repack without waiting for Actions | Strong fit for event-driven coalesced sync, `refs/pull/*` extraction, SHA-256 read-back, and immutable generation manifests |
+| **Cost & retention** | Zero idle cost; R2 storage + included Workers requests; zero container image registry upkeep | Billed per active container instance-minute + image build/push pipeline (`registry.cloudflare.com`) + `max_instances` cap | Existing Actions minutes; no persistent VM or container registry overhead for backup/rehost |
+| **Security isolation** | Read-only R2 binding, no shell/exec, no git subprocess, strict path/key validation, fork/visibility filtering, zero npm deps | Runs native binaries inside a sandboxed container; requires explicit auth gate (Access JWT / Bearer token as in `id-explorer` and `cf-container-hello`) and strict SSRF/resource caps | Scoped workflow permissions, SHA-pinned actions, `R2_REHOST_*` bucket-isolated write credentials kept out of the Worker |
+
+### Recommendation
+
+1. **Keep Workers + R2 for serving (`fleet-git-rehost`, `git.security.cab`).**
+   Zero cold starts, zero idle cost, zero-buffer R2 streaming, and a minimal
+   read-only attack surface match smart-HTTP clone serving (`info/refs`,
+   `git-upload-pack` with precomputed base/delta packs) and the `/api/v1/*`
+   freshness/ref/PR JSON API.
+2. **Keep GitHub Actions hosted runners for pack/manifest generation.**
+   Building and verifying packs across all four repos takes **85s** (with
+   **84s** clone verification) in run `51786332767`; event-driven coalesced
+   sync + incremental delta packs + `refs/pull/*` publishing fit naturally on
+   Actions without putting write credentials or container images into the edge
+   serving plane.
+3. **Defer `@cloudflare/containers` until a concrete gap warrants it.**
+   Adopt the `id-explorer`/`lab-ops-hub` container pattern only if future
+   work requires low-latency, on-demand server-side `git diff`, merge-base,
+   or arbitrary repack computation that precomputed manifests + Actions
+   dispatch cannot meet within latency SLOs.
+

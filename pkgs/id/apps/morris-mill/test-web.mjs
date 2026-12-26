@@ -38,9 +38,12 @@ for (const cmd of ["place a1", "place b1", "place a2", "place c1", "place b3", "
 assert.equal(app.records().app_result.outcome, "A");
 assert.equal(app.records().turns, 7);
 
-// Bot mode blocks immediate threat at a3 (top row 0-1-2).
+// Bot mode turns on only on a fresh board, then answers each move.
 app.reset(0);
 for (const cmd of ["a1", "b1", "a2", "bot"]) app.update(1, cmd);
+assert.equal(app.records().bot_enabled, false, "bot cannot join a match in progress");
+app.reset(0);
+for (const cmd of ["bot", "a1", "a2"]) app.update(1, cmd);
 assert.equal(app.records().bot_enabled, true);
 assert.ok(app.snapshot().startsWith("M6"));
 assert.equal(app.records().turns, 4);

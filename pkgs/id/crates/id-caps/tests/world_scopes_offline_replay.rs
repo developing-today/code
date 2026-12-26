@@ -91,7 +91,10 @@ fn role_presets_and_wire_names_roundtrip_and_reject_unknown_tokens() {
     assert_eq!(WorldScopes::from_role("admin"), None);
     assert_eq!(WorldScopes::from_role("GUEST"), None);
     assert_eq!(WorldScopes::from_names(["join", "superuser"]), None);
-    assert_eq!(WorldScopes::from_names(std::iter::empty::<&str>()), Some(WorldScopes::EMPTY));
+    assert_eq!(
+        WorldScopes::from_names(std::iter::empty::<&str>()),
+        Some(WorldScopes::EMPTY)
+    );
 }
 
 #[test]
@@ -121,13 +124,12 @@ fn allows_effect_enforces_chat_history_and_join_scope_boundaries() {
 
 #[test]
 fn set_algebra_and_serde_roundtrip_preserve_exact_bits() {
-    let a = WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::INPUT);
+    let a = WorldScopes::JOIN
+        .union(WorldScopes::CHAT)
+        .union(WorldScopes::INPUT);
     let b = WorldScopes::JOIN.union(WorldScopes::HISTORY);
     assert_eq!(a.intersect(b), WorldScopes::JOIN);
-    assert_eq!(
-        a.difference(b),
-        WorldScopes::CHAT.union(WorldScopes::INPUT)
-    );
+    assert_eq!(a.difference(b), WorldScopes::CHAT.union(WorldScopes::INPUT));
     assert!(WorldScopes::EMPTY.is_empty());
     assert!(!a.is_empty());
 

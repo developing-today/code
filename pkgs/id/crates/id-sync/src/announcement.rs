@@ -69,6 +69,7 @@ pub enum Visibility {
 /// (design section 3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum Subject {
     /// A world endpoint: an iroh node id plus an optional relay
     /// hint. Never a raw IP/port.
@@ -91,6 +92,7 @@ pub enum Subject {
 /// [`SignedAnnouncement`]; the field set is exactly design
 /// section 3's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Announcement {
     /// The world's identity: its ed25519 public key, also its
     /// pkarr key and the key the signature must verify against.
@@ -230,6 +232,7 @@ impl Announcement {
 /// (a signature the receiver checks against the key the object
 /// names, with no server to ask).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedAnnouncement {
     /// The announced object.
     pub announcement: Announcement,
@@ -692,5 +695,78 @@ mod tests {
             relay: Some("https://203.0.113.7:8443/".to_owned()),
         };
         assert!(raw_ip_relay.validate().is_err());
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_announcement() -> Announcement {
+        Announcement {
+            world_id: [1_u8; 32],
+            name: "test-world".to_string(),
+            description: "defensive serde test".to_string(),
+            subject: Subject::Endpoint {
+                node_id: [2_u8; 32],
+                relay: Some("https://relay.example.invalid".to_string()),
+            },
+            occupancy: Occupancy::HasRoom,
+            tags: vec!["sync".to_string()],
+            visibility: Visibility::Listed,
+            issued_at: 1_700_000_000,
+            expires_at: 1_700_086_400,
+            seq: 1,
+            facts_hash: None,
+        }
+    }
+
+    #[test]
+    fn subject_and_announcement_reject_unknown_fields() {
+        let subject = Subject::Program {
+            content_hash: [3_u8; 32],
+        };
+        let s_json = serde_json::to_string(&subject).expect("serialize Subject");
+        let s_parsed: Subject = serde_json::from_str(&s_json).expect("deserialize Subject");
+        assert_eq!(s_parsed, subject);
+
+        let bad_subject = serde_json::json!({
+            "program": {
+                "content_hash": vec![3_u8; 32],
+                "unrecognized_field": true
+            }
+        });
+        assert!(serde_json::from_value::<Subject>(bad_subject).is_err());
+
+        let ann = sample_announcement();
+        let a_json = serde_json::to_string(&ann).expect("serialize Announcement");
+        let a_parsed: Announcement =
+            serde_json::from_str(&a_json).expect("deserialize Announcement");
+        assert_eq!(a_parsed, ann);
+
+        let mut a_val = serde_json::to_value(&ann).expect("to_value Announcement");
+        a_val
+            .as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!("smuggled"));
+        assert!(serde_json::from_value::<Announcement>(a_val).is_err());
+    }
+
+    #[test]
+    fn signed_announcement_round_trips_and_rejects_unknown_fields() {
+        let signed = SignedAnnouncement {
+            announcement: sample_announcement(),
+            signature: [9_u8; 64],
+        };
+        let json = serde_json::to_string(&signed).expect("serialize SignedAnnouncement");
+        let parsed: SignedAnnouncement =
+            serde_json::from_str(&json).expect("deserialize SignedAnnouncement");
+        assert_eq!(parsed, signed);
+
+        let mut val = serde_json::to_value(&signed).expect("to_value SignedAnnouncement");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!(1));
+        assert!(serde_json::from_value::<SignedAnnouncement>(val).is_err());
     }
 }
