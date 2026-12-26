@@ -8,8 +8,8 @@
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{
-    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePolicyRecord,
-    NotePrincipal, NoteRole,
+    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteError, NoteGrant,
+    NotePolicyRecord, NotePrincipal, NoteRole,
 };
 use p2panda_core::Hash;
 use proptest::prelude::*;
@@ -51,9 +51,9 @@ proptest! {
                 .checkpoint_on_heads(note_id, rev_id, owner, doc_ref(payload.as_bytes()))
                 .unwrap();
             prop_assert_eq!(saved.id, note_id);
-            prop_assert_eq!(saved.heads, vec![rev_id]);
+            prop_assert_eq!(&saved.heads, &vec![rev_id]);
             prop_assert_eq!(saved.revisions.len(), step + 1);
-            prop_assert_eq!(saved.revision(rev_id).unwrap().parents, vec![prev_head]);
+            prop_assert_eq!(&saved.revision(rev_id).unwrap().parents, &vec![prev_head]);
             prev_head = rev_id;
         }
 
@@ -136,7 +136,7 @@ proptest! {
                 role: NoteRole::Write,
             },
         ]);
-        log.set_access(note_id, hash(note_seed.wrapping_add(50)), owner, policy, &GroupRoles::none())
+        log.set_access(note_id, owner, policy, &GroupRoles::none())
             .unwrap();
 
         // Reader and outsider cannot append.
@@ -149,7 +149,7 @@ proptest! {
                 &GroupRoles::none(),
             )
             .unwrap_err();
-        prop_assert!(matches!(reader_err, CheckpointError::AccessDenied { .. }));
+        prop_assert!(matches!(reader_err, CheckpointError::NotAuthorized { .. }), "expected NotAuthorized for the reader");
 
         let outsider_err = log
             .checkpoint_on_heads_checked(
@@ -160,7 +160,7 @@ proptest! {
                 &GroupRoles::none(),
             )
             .unwrap_err();
-        prop_assert!(matches!(outsider_err, CheckpointError::AccessDenied { .. }));
+        prop_assert!(matches!(outsider_err, CheckpointError::NotAuthorized { .. }), "expected NotAuthorized for the outsider");
 
         // Writer can append.
         let written = log
@@ -195,8 +195,8 @@ proptest! {
         };
 
         let err = log.seed_policies(vec![bad_record]).unwrap_err();
-        prop_assert!(matches!(err, CheckpointError::PolicyOwnerMismatch { .. }));
+        prop_assert!(matches!(err, CheckpointError::Note(NoteError::Field(_))), "expected a field error for the mismatched owner");
         // Policy remains default Public after rejected seed.
-        prop_assert_eq!(log.access(note_id).unwrap(), Some(NoteAccess::Public));
+        prop_assert_eq!(log.access(note_id), Some((owner, NoteAccess::Public)));
     }
 }
