@@ -1450,7 +1450,7 @@ view = |m|
         hint =
             if m.paused {
                 "PAUSED — resume to continue."
-            } else if Str.starts_with(m.notice, "ERROR") or Str.starts_with(m.notice, "FORFEIT") {
+            } else if (Str.starts_with(m.notice, "ERROR") or Str.starts_with(m.notice, "FORFEIT")) and m.phase == "in_progress" {
                 m.notice
             } else if m.phase == "won" and m.stage >= 4 {
                 "CORE CLEARED! Score ${score(m).to_str()} Grade ${grade(m)} Combo x${m.combo.to_str()}"
