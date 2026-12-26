@@ -17,11 +17,11 @@ RFC 9963 registers three legacy RSASSA-PKCS1-v1_5 `SignatureScheme` code points 
 
 RFC 9963 assigns the following values in the IANA `TLS SignatureScheme` registry, all marked `Recommended = N`:
 
-| Value | Description | Hash Algorithm | Recommended |
-| --- | --- | --- | --- |
-| `0x0420` | `rsa_pkcs1_sha256_legacy` | SHA-256 | `N` |
-| `0x0520` | `rsa_pkcs1_sha384_legacy` | SHA-384 | `N` |
-| `0x0620` | `rsa_pkcs1_sha512_legacy` | SHA-512 | `N` |
+| Value    | Description               | Hash Algorithm | Recommended |
+| -------- | ------------------------- | -------------- | ----------- |
+| `0x0420` | `rsa_pkcs1_sha256_legacy` | SHA-256        | `N`         |
+| `0x0520` | `rsa_pkcs1_sha384_legacy` | SHA-384        | `N`         |
+| `0x0620` | `rsa_pkcs1_sha512_legacy` | SHA-512        | `N`         |
 
 ## 3. Normative Client-Only Protocol Rules (Section 3)
 

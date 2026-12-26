@@ -70,3 +70,10 @@ validated against reachable play and normalised or dropped.
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/image-viewer-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 18 inline `expect` tests)
 - **Build & test:** `roc test apps/image-viewer/core/main.roc`, `program/build.sh` (`program/image-viewer.wasm`), `web/build.sh` (`web/image-viewer-web.wasm`), and `stdio/build.sh` (`stdio/image-viewer-stdio`)
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program` (`core/App.roc:68`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program` (`core/App.roc:75-79`).
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:108-109` (`wants = |_model| "{}"`).
+- **Build scripts & outputs:** `program/build.sh` builds and validates `program/image-viewer.wasm`, `web/build.sh` builds and validates `web/image-viewer-web.wasm` (checked via `wasm_size_budget image-viewer image-viewer-web.wasm`), and `stdio/build.sh` builds `stdio/image-viewer-stdio`.

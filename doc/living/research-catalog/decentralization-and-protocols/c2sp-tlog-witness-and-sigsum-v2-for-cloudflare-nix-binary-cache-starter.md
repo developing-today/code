@@ -17,6 +17,7 @@ A Nix binary cache hosted on **Cloudflare R2** relies today on Ed25519 `.narinfo
 ### 1. Static `c2sp.org/tlog-tiles` Layout on R2
 
 `c2sp.org/tlog-tiles` eliminates traditional dynamic log-serving APIs (like Trillian gRPC endpoints) in favor of static, CDN-cacheable objects ([C2SP `tlog-tiles`](https://c2sp.org/tlog-tiles)):
+
 - **Tile Geometry**: Every full Merkle tile contains exactly **256 SHA-256 hashes (`8,192` bytes)** covering a subtree of height 8 (`n * 256^(l+1)` to `(n + 1) * 256^(l+1)`). Rightmost incomplete tiles are published at `<prefix>/tile/<L>/<N>.p/<W>` (`1..255` hashes) and MUST NOT be hashed upward.
 - **Object-Store Path Encoding**: Tile index `<N>` is split into 3-digit `x`-prefixed segments (e.g., `1234067` → `x001/x234/067`), preventing hot-partition / flat-directory listing issues in R2 and S3-compatible object stores.
 - **Cache-Control Discipline**:
@@ -35,19 +36,20 @@ A Nix binary cache hosted on **Cloudflare R2** relies today on Ed25519 `.narinfo
 ### 3. Declarative Trust Quorums (`c2sp.org/tlog-policy`, Dec 4, 2026)
 
 Instead of hardcoding public keys inside Nix wrapper scripts, clients consume a line-based **`c2sp.org/tlog-policy`** file specifying ([C2SP `tlog-policy`](https://c2sp.org/tlog-policy)):
+
 - `log <vkey> [<url>]`: Authorized log identity (`vkey` key name MUST match the checkpoint origin line).
 - `witness <name> <vkey> [<url>]`: Named witnesses (e.g., our homelab witness + 2–3 independent public omniwitnesses).
-- `group <name> <threshold> <member>...` and `quorum <name>`: E.g., a 2-of-3 quorum requiring our homelab witness *plus* at least one external public witness before a Nix closure or `Launchpad` artifact is accepted.
+- `group <name> <threshold> <member>...` and `quorum <name>`: E.g., a 2-of-3 quorum requiring our homelab witness _plus_ at least one external public witness before a Nix closure or `Launchpad` artifact is accepted.
 
 ## Comparison: Plain Nix `.narinfo` vs. C2SP `tlog-tiles` + Witness Quorum
 
-| Property | Standard Nix Cache (`.narinfo` Ed25519) | C2SP `tlog-tiles` + `tlog-witness` v1.1 on R2 | Trade-off |
-| :--- | :--- | :--- | :--- |
-| **Compromised Signing Key Detection** | None (targeted split-view undetectable) | Detected via global witness quorum + independent monitors | Adds ~100–300 ms witness RTT at publish time |
-| **Read-Path Infrastructure** | Static R2 + Cloudflare CDN | Static R2 (`8,192`-byte tiles + `/checkpoint`) + CDN | Zero extra read-path servers or DB load |
-| **Offline Client Verification** | Public key only | Inclusion proof + `k-of-n` cosigned checkpoint + `tlog-policy` | Proof bundle adds ~1–4 KB per artifact (or ~6–10 KB with `ML-DSA-44`) |
-| **Post-Quantum Readiness** | Ed25519 only | `ML-DSA-44` witness cosignatures ready now; PQ v2 leaf in `C2SP/C2SP#244` | Larger signature sizes (~2.4 KB per `ML-DSA-44` sig) |
-| **Log Pruning / Retention** | N/A | Supported via `minimum index` without altering Merkle roots | Old entries can be pruned while keeping proofs valid |
+| Property                              | Standard Nix Cache (`.narinfo` Ed25519) | C2SP `tlog-tiles` + `tlog-witness` v1.1 on R2                             | Trade-off                                                             |
+| :------------------------------------ | :-------------------------------------- | :------------------------------------------------------------------------ | :-------------------------------------------------------------------- |
+| **Compromised Signing Key Detection** | None (targeted split-view undetectable) | Detected via global witness quorum + independent monitors                 | Adds ~100–300 ms witness RTT at publish time                          |
+| **Read-Path Infrastructure**          | Static R2 + Cloudflare CDN              | Static R2 (`8,192`-byte tiles + `/checkpoint`) + CDN                      | Zero extra read-path servers or DB load                               |
+| **Offline Client Verification**       | Public key only                         | Inclusion proof + `k-of-n` cosigned checkpoint + `tlog-policy`            | Proof bundle adds ~1–4 KB per artifact (or ~6–10 KB with `ML-DSA-44`) |
+| **Post-Quantum Readiness**            | Ed25519 only                            | `ML-DSA-44` witness cosignatures ready now; PQ v2 leaf in `C2SP/C2SP#244` | Larger signature sizes (~2.4 KB per `ML-DSA-44` sig)                  |
+| **Log Pruning / Retention**           | N/A                                     | Supported via `minimum index` without altering Merkle roots               | Old entries can be pruned while keeping proofs valid                  |
 
 ## Failure Modes, Edge Cases & Cross-Platform / Wasm / Android Implications
 
@@ -66,6 +68,7 @@ Instead of hardcoding public keys inside Nix wrapper scripts, clients consume a 
 ## Epistemic Separation
 
 ### Verified Facts
+
 - `c2sp.org/tlog-witness` v1.1.0 (Oct 7, 2026) specifies `POST /add-checkpoint`, HTTP `409 Conflict` (`text/x.tlog.size`), `422`, atomic checkpoint persistence, optional `POST /sign-subtree` (`draft-ietf-plants-merkle-tree-certs-07`), `GET /<origin hash>/checkpoint` (up to 1-hour CDN delay), and recommends `ML-DSA-44` ([C2SP `tlog-witness`](https://c2sp.org/tlog-witness)).
 - `c2sp.org/tlog-tiles` (Oct 7, 2026) defines immutable `8,192`-byte (256 SHA-256 hash) tiles at `<prefix>/tile/<L>/<N>[.p/<W>]` with 3-digit `x`-prefixed path segments ([C2SP `tlog-tiles`](https://c2sp.org/tlog-tiles)).
 - `c2sp.org/tlog-policy` (Dec 4, 2026) defines the line-based `log`, `witness`, `group`, and `quorum` trust policy syntax ([C2SP `tlog-policy`](https://c2sp.org/tlog-policy)).
@@ -73,9 +76,11 @@ Instead of hardcoding public keys inside Nix wrapper scripts, clients consume a 
 - Sigsum `v2.0.0` decomposes into C2SP specs and collaborates with Sigstore on a post-quantum leaf format in `C2SP/C2SP#244` ([Transparency.dev Summit 2026](https://transparency.dev/summit2026/talks/sigsum/)).
 
 ### Vendor / Project Claims
+
 - C2SP and Sigsum authors position static `tlog-tiles` + synchronous `tlog-witness` as dramatically cheaper and simpler to operate at CDN scale than monolithic Trillian-backed logs ([Witness Prior-Art Comparison](https://witnesses.now/prior-art/comparison/)).
 
 ### Speculation & Open Questions
+
 - Final merge timeline for `C2SP/C2SP#244` (unified Sigsum v2 / Sigstore post-quantum leaf format) remains open; monitor upstream before locking public multi-org verifier schemas.
 - Onboarding a personal Cloudflare R2 Nix binary cache log into public omniwitness pools requires confirming each pool's current origin-admission policy and rate limits.
 

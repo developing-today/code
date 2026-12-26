@@ -1,7 +1,9 @@
 # Boids Flock
 
-An emergent flocking game for Plaza (`id = "boids-flock"`, `version = "0.1.0"`,
-`[interfaces.web]` `mode = "adapter"`, `route = "/boids-flock"`) on `roc-world`,
+An emergent flocking game for Plaza (`id = "boids-flock"`, `name = "Boids Flock"`,
+`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`,
+`route = "/boids-flock"`) on `roc-world`,
 `roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
 `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 (`default_surface = "text"`, `line_mode = true`,
@@ -113,7 +115,7 @@ paused and non-click pointer events stay silent.
 
 ## Wants protocol
 
-While running, `wants(model)` subscribes to a 10 Hz host tick:
+While running, `wants(model)` (`game/Game.roc:988`) subscribes to a 10 Hz host tick:
 
 ```json
 { "v": 1, "subscribe": ["time.tick:100"], "requests": [] }
@@ -183,7 +185,7 @@ node pkgs/id/apps/boids-flock/test-web.mjs
 ```
 
 `test-web.mjs` checks the browser build against an independent JavaScript port
-of the rules after every command. All rules live in `game/Game.roc`; the three
+of the rules after every command. All rules (and 39 inline `expect` checks) live in `game/Game.roc`; the three
 platform entrypoints only expose that shared implementation. The app keeps its
 own small integer stepper rather than the `id-sim-sdk`, `id-scene` and
 `id-live` packages.

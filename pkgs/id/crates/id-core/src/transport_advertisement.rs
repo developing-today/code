@@ -258,6 +258,7 @@ impl SignedAdvertisement {
     /// is *not* checked here — an expired-but-valid ad is still a
     /// last-known-good candidate (Decision 3); [`select_freshest`]
     /// owns that distinction.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify(&self, pinned_subject: &str) -> Result<&TransportAdvertisement, AdError> {
         let ad = &self.advertisement;
         if ad.subject != pinned_subject {

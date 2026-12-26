@@ -517,6 +517,7 @@ impl ChunkRecord {
     /// # Errors
     ///
     /// As [`ChunkRecord::decode`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, StreamError> {
         let fields = Fields::new(
             value,
@@ -585,6 +586,7 @@ impl ChunkRecord {
     ///
     /// [`StreamError::BadSignature`] when the key or signature does
     /// not verify; [`StreamError`] when the body cannot be encoded.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify_signature(&self) -> Result<(), StreamError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| StreamError::BadSignature)?;
         let signature = Signature::from_bytes(&self.signature);
@@ -745,6 +747,7 @@ impl TerminalRecord {
     /// # Errors
     ///
     /// As [`TerminalRecord::decode`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, StreamError> {
         let fields = Fields::new(
             value,
@@ -804,6 +807,7 @@ impl TerminalRecord {
     /// # Errors
     ///
     /// [`StreamError::BadSignature`] when verification fails.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify_signature(&self) -> Result<(), StreamError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| StreamError::BadSignature)?;
         let signature = Signature::from_bytes(&self.signature);
@@ -1301,6 +1305,7 @@ fn content_id_value(id: &ContentId) -> Value {
     ])
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn content_id_from_value(value: &Value) -> Result<ContentId, StreamError> {
     let Value::Array(parts) = value else {
         return Err(StreamError::malformed("content ID must be an array"));
@@ -1374,6 +1379,7 @@ impl<'a> Fields<'a> {
         }
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn digest(&self, field: &str) -> Result<[u8; DIGEST_BYTES], StreamError> {
         self.bytes(field)?
             .try_into()

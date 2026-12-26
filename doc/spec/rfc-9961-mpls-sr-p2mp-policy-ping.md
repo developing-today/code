@@ -37,14 +37,14 @@ RFC 9961 registers Sub-Type `41` (`SR MPLS P2MP Policy Tree Instance`) in the IA
 
 ### 3.1 Wire Layout
 
-| Field | Length (Octets) | Encoding / Constraints |
-| --- | --- | --- |
-| `Address Family` | 2 | IPv4 (`1`) or IPv6 (`2`) only |
-| `Address Length` | 1 | `4` (IPv4) or `16` (IPv6) |
-| `Reserved` | 1 | MUST be set to zero on transmission and ignored on receipt |
-| `Root` | 4 or 16 | Root node IPv4 or IPv6 address matching `Address Family` / `Address Length` |
-| `Tree-ID` | 4 | 32-bit unsigned SR P2MP Policy Tree-ID |
-| `Instance-ID` | 2 | 16-bit unsigned PTI Instance-ID |
+| Field            | Length (Octets) | Encoding / Constraints                                                      |
+| ---------------- | --------------- | --------------------------------------------------------------------------- |
+| `Address Family` | 2               | IPv4 (`1`) or IPv6 (`2`) only                                               |
+| `Address Length` | 1               | `4` (IPv4) or `16` (IPv6)                                                   |
+| `Reserved`       | 1               | MUST be set to zero on transmission and ignored on receipt                  |
+| `Root`           | 4 or 16         | Root node IPv4 or IPv6 address matching `Address Family` / `Address Length` |
+| `Tree-ID`        | 4               | 32-bit unsigned SR P2MP Policy Tree-ID                                      |
+| `Instance-ID`    | 2               | 16-bit unsigned PTI Instance-ID                                             |
 
 Total value length is 14 octets for IPv4 (`Root` = 4) or 26 octets for IPv6 (`Root` = 16).
 

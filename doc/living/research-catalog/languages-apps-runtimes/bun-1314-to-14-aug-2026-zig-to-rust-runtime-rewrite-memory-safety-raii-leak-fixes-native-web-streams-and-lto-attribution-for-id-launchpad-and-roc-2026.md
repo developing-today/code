@@ -19,37 +19,37 @@ Separating verified engineering wins from marketing framing yields four concrete
 
 ## Chronology & Architecture of the Zig → Rust Transition
 
-| Date | Milestone | Verified Scope |
-| :--- | :--- | :--- |
-| **2025-12-02** | Anthropic acquires Bun | Bun (which runs Claude Code) moves inside Anthropic ([Claude Hub](https://www.claudehub.fr/en/blog/rewrite-code-ai-agents-bun-rust/)) |
-| **2026-05-03** | Mechanical Zig → Rust port begins | File-by-file translation of ~535,000 lines of Zig preserving `1.3.14` runtime semantics ([Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite)) |
-| **2026-05-13** | `Bun v1.3.14` tagged | Final Zig-based Bun release ([Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite)) |
-| **2026-05-14** | `PR #30412` merges | Initial 11-day multi-agent port merges into main branch ([Claude Hub](https://www.claudehub.fr/en/blog/rewrite-code-ai-agents-bun-rust/)) |
-| **2026-08-20** | **`Bun v1.4.0` stable** | First public stable Rust runtime release; 2,900+ issues fixed, native Web Streams, `Bun.Image`, `Bun.WebView`, `memoryPressure`, V8/OTel profiling ([Bun 1.4 Official Blog](https://bun.com/blog/bun-v1.4)) |
+| Date           | Milestone                         | Verified Scope                                                                                                                                                                                              |
+| :------------- | :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **2025-12-02** | Anthropic acquires Bun            | Bun (which runs Claude Code) moves inside Anthropic ([Claude Hub](https://www.claudehub.fr/en/blog/rewrite-code-ai-agents-bun-rust/))                                                                       |
+| **2026-05-03** | Mechanical Zig → Rust port begins | File-by-file translation of ~535,000 lines of Zig preserving `1.3.14` runtime semantics ([Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite))                                                       |
+| **2026-05-13** | `Bun v1.3.14` tagged              | Final Zig-based Bun release ([Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite))                                                                                                                   |
+| **2026-05-14** | `PR #30412` merges                | Initial 11-day multi-agent port merges into main branch ([Claude Hub](https://www.claudehub.fr/en/blog/rewrite-code-ai-agents-bun-rust/))                                                                   |
+| **2026-08-20** | **`Bun v1.4.0` stable**           | First public stable Rust runtime release; 2,900+ issues fixed, native Web Streams, `Bun.Image`, `Bun.WebView`, `memoryPressure`, V8/OTel profiling ([Bun 1.4 Official Blog](https://bun.com/blog/bun-v1.4)) |
 
 ## Verified Benchmarks: Bun `1.4` vs. Bun `1.3`, Node.js `26.7`, and Deno `2.9`
 
-| Workload / Metric | Bun `1.4` (Rust) | Bun `1.3` (Zig) | Node.js `26` / `26.7` | Deno `2.9` | Source |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Linux `hello.js` startup / peak RSS** | **5.1 ms / 14.6 MB** | 10.9 ms / 33.0 MB | 27.2 ms / 44.5 MB | — | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4) |
-| **In-process build loop peak RSS** | **609 MB** (flat) | 6.7 GB (leaked) | — | — | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
-| **Next.js App Router SSR (4,000 pages)** | **238 MB** | Unbounded growth | 410 MB | — | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4) |
-| **Web Streams: 64 MB subprocess (4 KB chunks)** | **751 MB/s** (peak 62 MB*) | 505 MB/s | 256 MB/s | 170 MB/s | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4) |
-| **Web Streams: 64 MB transcode (4 KB chunks)** | **132 MB/s** (62 MB) | 116 MB/s (92 MB) | 52 MB/s (72 MB) | 91 MB/s (57 MB) | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4) |
-| **HTTP `Bun.serve` throughput** | **177.7k req/s** | 169.6k req/s (+4.8%) | — | — | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
-| **Binary size (Linux / Windows)** | **70 MB / 76 MB** | 88 MB / 94 MB (~20% shrink) | — | — | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
+| Workload / Metric                               | Bun `1.4` (Rust)           | Bun `1.3` (Zig)             | Node.js `26` / `26.7` | Deno `2.9`      | Source                                                      |
+| :---------------------------------------------- | :------------------------- | :-------------------------- | :-------------------- | :-------------- | :---------------------------------------------------------- |
+| **Linux `hello.js` startup / peak RSS**         | **5.1 ms / 14.6 MB**       | 10.9 ms / 33.0 MB           | 27.2 ms / 44.5 MB     | —               | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4)               |
+| **In-process build loop peak RSS**              | **609 MB** (flat)          | 6.7 GB (leaked)             | —                     | —               | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
+| **Next.js App Router SSR (4,000 pages)**        | **238 MB**                 | Unbounded growth            | 410 MB                | —               | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4)               |
+| **Web Streams: 64 MB subprocess (4 KB chunks)** | **751 MB/s** (peak 62 MB*) | 505 MB/s                    | 256 MB/s              | 170 MB/s        | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4)               |
+| **Web Streams: 64 MB transcode (4 KB chunks)**  | **132 MB/s** (62 MB)       | 116 MB/s (92 MB)            | 52 MB/s (72 MB)       | 91 MB/s (57 MB) | [Bun 1.4 Blog](https://bun.com/blog/bun-v1.4)               |
+| **HTTP `Bun.serve` throughput**                 | **177.7k req/s**           | 169.6k req/s (+4.8%)        | —                     | —               | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
+| **Binary size (Linux / Windows)**               | **70 MB / 76 MB**          | 88 MB / 94 MB (~20% shrink) | —                     | —               | [Morello.dev](https://morello.dev/blog/bun-14-rust-rewrite) |
 
-*\*Note: Peak memory figures reported across the four 64 MB stream pipelines in the Bun 1.4 announcement are 57 MB (Download), 60 MB (Upload), 62 MB (Transcode), vs. Node.js 26.7 at 86 / 84 / 72 MB ([Bun 1.4 Blog](https://bun.com/blog/bun-v1.4)).*
+_\*Note: Peak memory figures reported across the four 64 MB stream pipelines in the Bun 1.4 announcement are 57 MB (Download), 60 MB (Upload), 62 MB (Transcode), vs. Node.js 26.7 at 86 / 84 / 72 MB ([Bun 1.4 Blog](https://bun.com/blog/bun-v1.4))._
 
 ## Architectural Contrast: Why Bun Moved Zig → Rust While Roc Moved Rust → Zig
 
 This symmetry is directly instructive for `developing-today/code`, which runs **both** Rust (`id`, `fleet`, `super`, `launchpad`) and Zig/Roc ([Roc compiler](./roc-compiler-zig-rewrite-2025-2026-89-to-92pct-zig-codebase-roc-playground-wasm-and-headerless-echo-platform-2026.md), [Zig `0.17`](./zig-0170-and-0171-breaking-migration-abi-soundness-build-server-protocol-and-uring-regression-audit-2026.md)):
 
-| Dimension | Short-Lived Batch Compiler (Roc in Zig) | Long-Lived Async Server Runtime (Bun in Rust) |
-| :--- | :--- | :--- |
-| **Lifetime model** | Arena-allocated compilation phases; process exits after emitting binary | Unbounded concurrent async tasks, cancellation, streams, FFI callbacks, and GC-linked handles |
-| **Memory-bug blast radius** | Leaks are bounded by single-invocation arena lifetimes; fast compile iteration dominates | Async cancellation races (`reset()` vs. in-flight I/O) cause silent UAFs and multi-GB RSS creep |
-| **Optimal language fit** | Zig excels for compact, fast-compiling batch compilers, C-ABI shims, and arena-scoped tooling | Rust's `Drop` RAII + borrow checker pays massive dividends in long-lived daemons and multi-owner async runtimes |
+| Dimension                   | Short-Lived Batch Compiler (Roc in Zig)                                                       | Long-Lived Async Server Runtime (Bun in Rust)                                                                   |
+| :-------------------------- | :-------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| **Lifetime model**          | Arena-allocated compilation phases; process exits after emitting binary                       | Unbounded concurrent async tasks, cancellation, streams, FFI callbacks, and GC-linked handles                   |
+| **Memory-bug blast radius** | Leaks are bounded by single-invocation arena lifetimes; fast compile iteration dominates      | Async cancellation races (`reset()` vs. in-flight I/O) cause silent UAFs and multi-GB RSS creep                 |
+| **Optimal language fit**    | Zig excels for compact, fast-compiling batch compilers, C-ABI shims, and arena-scoped tooling | Rust's `Drop` RAII + borrow checker pays massive dividends in long-lived daemons and multi-owner async runtimes |
 
 ## Trade-Offs, Failure Modes & Cross-Platform / Wasm / Nix Implications
 

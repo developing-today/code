@@ -19,12 +19,12 @@ Historically, this mechanism originated as `sntrup761x25519-sha512@openssh.com` 
 
 The method reuses the SSH ECDH key exchange flow and message numbers from RFC 5656 Sections 4 and 7.1 (`SSH_MSG_KEX_ECDH_INIT` / `SSH_MSG_KEX_ECDH_REPLY`, optionally referred to symbolically as `SSH_MSG_KEX_HYBRID_INIT` / `SSH_MSG_KEX_HYBRID_REPLY`):
 
-| Value | Composition | Exact Length |
-| --- | --- | --- |
+| Value                                                         | Composition                                                              | Exact Length   |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------- |
 | Client ephemeral public value `Q_C` (`SSH_MSG_KEX_ECDH_INIT`) | `sntrup761` public key (1158 bytes) \|\| `K_A = X25519(a, 9)` (32 bytes) | **1190 bytes** |
-| Server ephemeral value `Q_S` (`SSH_MSG_KEX_ECDH_REPLY`) | `sntrup761` ciphertext (1039 bytes) \|\| `K_B = X25519(b, 9)` (32 bytes) | **1071 bytes** |
-| Combined input to SHA-512 | `sntrup761` KEM shared key (32 bytes) \|\| `X25519(a, K_B)` (32 bytes) | **64 bytes** |
-| Shared secret `K` | `SHA-512(sntrup761_key \|\| x25519_shared)` | **64 bytes** |
+| Server ephemeral value `Q_S` (`SSH_MSG_KEX_ECDH_REPLY`)       | `sntrup761` ciphertext (1039 bytes) \|\| `K_B = X25519(b, 9)` (32 bytes) | **1071 bytes** |
+| Combined input to SHA-512                                     | `sntrup761` KEM shared key (32 bytes) \|\| `X25519(a, K_B)` (32 bytes)   | **64 bytes**   |
+| Shared secret `K`                                             | `SHA-512(sntrup761_key \|\| x25519_shared)`                              | **64 bytes**   |
 
 ### Normative Processing Rules
 

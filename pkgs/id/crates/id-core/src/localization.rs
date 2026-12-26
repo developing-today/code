@@ -572,6 +572,7 @@ impl MessageCatalog {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_locale(value: &str) -> Result<LanguageIdentifier, LocalizationError> {
     LanguageIdentifier::from_str(value)
         .map_err(|_| LocalizationError::InvalidLocale(value.to_owned()))

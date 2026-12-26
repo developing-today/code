@@ -18,9 +18,9 @@ RFC 9960 defines the Segment Routing Point-to-Multipoint (SR P2MP) Policy archit
 
 An SR P2MP Policy is uniquely identified within an SR domain by the tuple `<Root, Tree-ID>`:
 
-| Field | Type / Width | Semantics |
-| --- | --- | --- |
-| `Root` | IPv4 or IPv6 address | Node address of the P2MP tree root |
+| Field     | Type / Width            | Semantics                                |
+| --------- | ----------------------- | ---------------------------------------- |
+| `Root`    | IPv4 or IPv6 address    | Node address of the P2MP tree root       |
 | `Tree-ID` | 32-bit unsigned integer | Root-unique identifier for the P2MP tree |
 
 ### 2.2 Candidate Paths (CPs)
