@@ -4297,6 +4297,13 @@ fn build_mcp_bootstrap_request_rejects_loopback_prefix_bypass() {
     for bad in [
         "http://localhost.evil.com/mcp",
         "http://127.0.0.1.evil.com/mcp",
+        "http://[::1].evil.com/mcp",
+        "http://[::1]evil.com/mcp",
+        "http://[::1]:evil/mcp",
+        "http://localhost:8787.evil.com/mcp",
+        "http://localhost:abc/mcp",
+        "http://localhost:99999/mcp",
+        "http://localhost:/mcp",
         "http://evil.example/mcp",
         "ftp://localhost/mcp",
         "http:///mcp",
@@ -4309,8 +4316,11 @@ fn build_mcp_bootstrap_request_rejects_loopback_prefix_bypass() {
     for good in [
         "https://mcpx.security.cab/mcp",
         "http://localhost:8787/mcp",
+        "http://localhost/mcp",
         "http://127.0.0.1:8787/mcp",
+        "http://127.0.0.1/mcp",
         "http://[::1]:8787/mcp",
+        "http://[::1]/mcp",
     ] {
         assert!(
             crate::enroll::build_mcp_bootstrap_request("mcpx_boot_test", None, Some(good)).is_ok(),

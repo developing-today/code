@@ -670,6 +670,10 @@ fn is_secret_query_key(key: &str) -> bool {
             | "bootstrap_token"
             | "api_key"
             | "apikey"
+            | "x-api-key"
+            | "x_api_key"
+            | "x-auth-token"
+            | "x_auth_token"
             | "access_key"
             | "key"
             | "auth"
@@ -705,7 +709,22 @@ fn push_sanitized_query(out: &mut String, query: &str) {
     }
 }
 
-fn push_sanitized_segment(out: &mut String, segment: &str) {
+fn push_sanitized_fragment(out: &mut String, frag: &str) {
+    for (idx, part) in frag.split('#').enumerate() {
+        if idx > 0 {
+            out.push('#');
+        }
+        if part.contains('=') {
+            push_sanitized_query(out, part);
+        } else if looks_like_raw_token(part) {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(part);
+        }
+    }
+}
+
+fn push_sanitized_atom(out: &mut String, segment: &str) {
     if let Some((before_q, rest)) = segment.split_once('?') {
         if looks_like_raw_token(before_q) {
             out.push_str("[REDACTED]");
@@ -713,17 +732,7 @@ fn push_sanitized_segment(out: &mut String, segment: &str) {
             out.push_str(before_q);
         }
         out.push('?');
-        if let Some((query, frag)) = rest.split_once('#') {
-            push_sanitized_query(out, query);
-            out.push('#');
-            if looks_like_raw_token(frag) {
-                out.push_str("[REDACTED]");
-            } else {
-                out.push_str(frag);
-            }
-        } else {
-            push_sanitized_query(out, rest);
-        }
+        push_sanitized_query(out, rest);
         return;
     }
     if segment.contains('&') && segment.contains('=') {
@@ -742,6 +751,16 @@ fn push_sanitized_segment(out: &mut String, segment: &str) {
     } else {
         out.push_str(segment);
     }
+}
+
+fn push_sanitized_segment(out: &mut String, segment: &str) {
+    if let Some((before_f, frag)) = segment.split_once('#') {
+        push_sanitized_atom(out, before_f);
+        out.push('#');
+        push_sanitized_fragment(out, frag);
+        return;
+    }
+    push_sanitized_atom(out, segment);
 }
 
 /// Deterministic, credential-free classifier distinguishing all five
@@ -1375,6 +1394,12 @@ mod tests {
             ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "PW_VAL_777"),
             ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "AUTH_VAL_666"),
             ("GET https://example.com/mcp?key=KEY_VAL_555 failed", "KEY_VAL_555"),
+            ("GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed", "SECRET_FRAG2"),
+            ("GET https://example.com/mcp#access_token=SECRET_FRAG1 failed", "SECRET_FRAG1"),
+            ("GET https://example.com/mcp?page=1&x-api-key=SECRET_XAPI failed", "SECRET_XAPI"),
+            ("GET https://example.com/mcp?page=1&x_api_key=SECRET_XAPI2 failed", "SECRET_XAPI2"),
+            ("GET https://example.com/mcp?page=1&x-auth-token=SECRET_XAUTH failed", "SECRET_XAUTH"),
+            ("GET https://example.com/mcp?page=1&x_auth_token=SECRET_XAUTH2 failed", "SECRET_XAUTH2"),
         ];
         for (input, secret) in cases {
             let out = sanitize_probe_text(input, &[]);
@@ -1384,6 +1409,8 @@ mod tests {
         // Non-secret param remains intact
         let mixed = sanitize_probe_text("GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed", &[]);
         assert_eq!(mixed, "GET https://example.com/mcp?api_key=[REDACTED]&foo=bar failed");
+        let frag_mixed = sanitize_probe_text("GET https://example.com/mcp?page=1#api_key=SECRET_FRAG2 failed", &[]);
+        assert_eq!(frag_mixed, "GET https://example.com/mcp?page=1#api_key=[REDACTED] failed");
     }
 
     proptest! {

@@ -552,13 +552,26 @@ fn looks_like_raw_token(value: &str) -> bool {
         || lower.contains("token=")
 }
 
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
 fn is_loopback_authority(authority: &str) -> bool {
-    let host = if let Some(rest) = authority.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if host != "::1" {
+            return false;
+        }
+        return after.is_empty() || after.strip_prefix(':').is_some_and(is_valid_port);
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
     };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    let host_ok = matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost");
+    host_ok && port.is_none_or(is_valid_port)
 }
 
 /// Validate an MCP bootstrap exchange URL (IC-2).
