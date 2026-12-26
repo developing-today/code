@@ -69,6 +69,7 @@ use paint::LogicalCell;
 mod semantic;
 pub use semantic::*;
 
+/// Maximum width accepted from one world screen.
 pub const MAX_SCREEN_WIDTH: usize = 120;
 /// Maximum height accepted from one world screen.
 pub const MAX_SCREEN_HEIGHT: usize = 50;
@@ -1720,12 +1721,19 @@ pub fn parse_tagged_surface(data: &str) -> Result<Option<ScreenSurfaceV2>> {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StyleToken {
+    /// Emphasized text; rendered bold by the terminal projection.
     Emphasis,
+    /// De-emphasized text; rendered in the dim gray of the terminal projection.
     Muted,
+    /// A heading; rendered bold by the terminal projection.
     Heading,
+    /// Code or literal text; rendered cyan by the terminal projection.
     Code,
+    /// A warning; rendered bold yellow by the terminal projection.
     Warning,
+    /// A success indication; rendered green by the terminal projection.
     Success,
+    /// A link; rendered blue by the terminal projection.
     Link,
 }
 

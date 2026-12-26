@@ -649,6 +649,9 @@ pub struct CounterRegistry {
 }
 
 impl CounterRegistry {
+    /// Creates an empty registry.
+    ///
+    /// No pair has counters until traffic is recorded for it.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -809,6 +812,7 @@ pub struct AbuseEvaluator {
 }
 
 impl AbuseEvaluator {
+    /// Creates an evaluator enforcing `policy` for the local node `local_node`.
     #[must_use]
     pub fn new(policy: AbusePolicy, local_node: NodeId) -> Self {
         Self {
@@ -1272,6 +1276,9 @@ impl AbuseEvaluator {
         }
     }
 
+    /// The number of connections currently open for `endpoint`.
+    ///
+    /// Test and test-utils accessor over the evaluator's live connection set.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn active_connection_count(&self, endpoint: &EndpointId) -> usize {
         self.endpoints

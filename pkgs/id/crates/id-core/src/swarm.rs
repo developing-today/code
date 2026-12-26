@@ -59,6 +59,7 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
+    /// Creates the half-open byte range `[start, end)`.
     pub const fn new(start: u64, end: u64) -> Self {
         Self { start, end }
     }
@@ -214,6 +215,7 @@ impl Scheduler {
         first.map(|f| ByteRange::new(f * CHUNK_GROUP_BYTES, self.group_range(last).end))
     }
 
+    /// Whether every chunk group of the blob has been verified and marked done.
     pub fn is_complete(&self) -> bool {
         self.state.iter().all(|s| *s == GroupState::Done)
     }
