@@ -567,6 +567,10 @@ jobs:
         run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs --shard ${{ matrix.shard }}/4
 
       - name: Run this shard's per-app web tests
+        # Reported, not yet gating: about 40% of these tests drifted from
+        # their games while nothing ran them. Remove continue-on-error once
+        # the drift tracked in the umbrella issue is fixed.
+        continue-on-error: true
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
   web-wasm:

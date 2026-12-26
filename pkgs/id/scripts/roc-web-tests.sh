@@ -76,6 +76,12 @@ for app in "${apps[@]}"; do
   fi
 done
 echo "web tests: $passed passed, ${#failed[@]} failed"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  {
+    echo "### Per-app web tests${shard:+ (shard $shard)}"
+    echo "$passed passed, ${#failed[@]} failed${failed[*]:+: ${failed[*]}}"
+  } >>"$GITHUB_STEP_SUMMARY"
+fi
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "failed: ${failed[*]}"
   exit 1
