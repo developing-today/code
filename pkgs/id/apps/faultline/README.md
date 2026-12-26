@@ -58,7 +58,7 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, zero host clock or capability requests).
+- **`wants`**: Returns `"{}"` (pure, zero host clock or capability requests; `wants = |_m| "{}"` in `game/Game.roc`).
 - **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
 - **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`):
   - `F1<shift:2><path>` (`4..=184` bytes, `shift` `00..=12`): classic Stage 1 replay snapshot (used when `stage == 1` and `cleared == 0`).
@@ -70,7 +70,8 @@ Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and p
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `faultline` (`version = "0.1.0"`, web adapter route `/faultline`, `wasm_bundle = "web/faultline-web.wasm"`).
+- **App ID / Name / Genres**: `faultline` (`name = "Faultline"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`).
+- **Program & Web Interface**: `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/faultline"`, `wasm_bundle = "web/faultline-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 

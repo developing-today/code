@@ -91,4 +91,19 @@ report `formation_moves_in` and `danger`.
 
 `[platforms.transport]` declares `latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`, and `degraded_warning = "Polling delays the next visible tick in a shared session; use a WebSocket client for pushed updates."`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"`.
+`game/Game.roc` emits the empty `wants` envelope `"{}"` and includes 40 inline `expect` checks.
+
+## Hosts and Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/orbit/`:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
+
+- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/orbit.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/orbit-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `stdio/build.sh` builds `stdio/orbit-stdio` (`--target=x64musl`); `stdio/main.roc` exposes `records`/`state`, `quit`/`exit`, and forwards all other lines to `Game.program.update`.

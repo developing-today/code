@@ -1,3 +1,4 @@
+import foundation.Sat
 import Health
 
 ## Deterministic combat resolver supporting multi-phase Boss Fights, 1v1 Duels, and Team Battles.
@@ -232,10 +233,10 @@ Combat := {}.{
                             Phase(p) => p.defense_bonus
                             None => 0
                         }
-                        eff_atk = sat_add(attacker.attack, Health.buff_total(attacker.health))
-                        dmg = compute_damage(eff_atk, sat_add(fight.boss.defense, def_bonus), scale_pct)
+                        eff_atk = Sat.add(attacker.attack, Health.buff_total(attacker.health))
+                        dmg = compute_damage(eff_atk, Sat.add(fight.boss.defense, def_bonus), scale_pct)
                         hit = Health.apply_damage(fight.boss.health, dmg)
-                        total_dmg = sat_add(hit.absorbed, hit.hp_lost)
+                        total_dmg = Sat.add(hit.absorbed, hit.hp_lost)
                         next_boss = { ..fight.boss, health: hit.state }
                         base_events = [PartyAttacked(attacker_id, total_dmg)]
                         if hit.died {
@@ -313,7 +314,7 @@ Combat := {}.{
                     None => 0
                 }
                 enrage_bonus = if is_enraged { 50.U64 } else { 0.U64 }
-                atk_scale = sat_add(100, sat_add(phase_bonus, enrage_bonus))
+                atk_scale = Sat.add(100, Sat.add(phase_bonus, enrage_bonus))
 
                 after_tele = match fight.telegraph {
                     None => {
@@ -322,7 +323,7 @@ Combat := {}.{
                         events: ev0,
                     }
                     Charging(tel) => {
-                        left = sat_sub(tel.remaining_ticks, 1)
+                        left = Sat.sub(tel.remaining_ticks, 1)
                         if left == 0 {
                             hit_res = if tel.aoe {
                                 apply_aoe_raw(party0, scale_percent(tel.damage, atk_scale))
@@ -769,20 +770,11 @@ Combat := {}.{
     }
 }
 
-max_u64 : U64
-max_u64 = 18446744073709551615
-
-sat_add : U64, U64 -> U64
-sat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }
-
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a < b { 0 } else { a - b }
-
 scale_percent : U64, U64 -> U64
 scale_percent = |value, pct| {
     if value == 0 or pct == 0 {
         0
-    } else if max_u64 / value < pct {
+    } else if Sat.u64_max / value < pct {
         (value / 100) * pct + ((value % 100) * pct) / 100
     } else {
         (value * pct) / 100
@@ -793,7 +785,7 @@ hp_percent : Health.State -> U64
 hp_percent = |h| {
     if h.max_hp == 0 or h.hp == 0 {
         0
-    } else if max_u64 / h.hp < 100 {
+    } else if Sat.u64_max / h.hp < 100 {
         (h.hp / (h.max_hp / 100))
     } else {
         (h.hp * 100) / h.max_hp
@@ -804,7 +796,7 @@ living_count : List(Combat.Combatant) -> U64
 living_count = |list| List.fold(list, 0, |acc, c| if Health.is_alive(c.health) { acc + 1 } else { acc })
 
 total_hp : List(Combat.Combatant) -> U64
-total_hp = |list| List.fold(list, 0, |acc, c| sat_add(acc, c.health.hp))
+total_hp = |list| List.fold(list, 0, |acc, c| Sat.add(acc, c.health.hp))
 
 find_combatant : List(Combat.Combatant), Str -> Try(Combat.Combatant, [NotFound])
 find_combatant = |list, target_id| {
@@ -860,8 +852,8 @@ apply_aoe_raw = |foes, raw_damage| List.fold(foes, { foes: [], total_damage: 0.U
         { foes: List.append(acc.foes, c), total_damage: acc.total_damage }
     } else {
         hit = Health.apply_damage(c.health, raw_damage)
-        dealt = sat_add(hit.absorbed, hit.hp_lost)
-        { foes: List.append(acc.foes, { ..c, health: hit.state }), total_damage: sat_add(acc.total_damage, dealt) }
+        dealt = Sat.add(hit.absorbed, hit.hp_lost)
+        { foes: List.append(acc.foes, { ..c, health: hit.state }), total_damage: Sat.add(acc.total_damage, dealt) }
     }
 })
 
@@ -870,7 +862,7 @@ apply_first_living_raw = |foes, raw_damage| {
     res = List.fold(foes, { hit_done: Bool.False, foes: [], total_damage: 0.U64 }, |acc, c| {
         if !acc.hit_done and Health.is_alive(c.health) {
             hit = Health.apply_damage(c.health, raw_damage)
-            dealt = sat_add(hit.absorbed, hit.hp_lost)
+            dealt = Sat.add(hit.absorbed, hit.hp_lost)
             { hit_done: Bool.True, foes: List.append(acc.foes, { ..c, health: hit.state }), total_damage: dealt }
         } else {
             { ..acc, foes: List.append(acc.foes, c) }
@@ -889,7 +881,7 @@ apply_aoe_attacker = |attacker, foes, pct| {
             {
                 foes: List.append(acc.foes, hit.defender),
                 target_ids: List.append(acc.target_ids, target.id),
-                total_damage: sat_add(acc.total_damage, hit.damage),
+                total_damage: Sat.add(acc.total_damage, hit.damage),
             }
         }
     })
@@ -900,10 +892,10 @@ strike_pair = |attacker, defender, scale_pct| {
     if !Health.is_alive(attacker.health) or Health.is_stunned(attacker.health) or !Health.is_alive(defender.health) {
         { defender, damage: 0 }
     } else {
-        eff_atk = sat_add(attacker.attack, Health.buff_total(attacker.health))
+        eff_atk = Sat.add(attacker.attack, Health.buff_total(attacker.health))
         dmg = Combat.compute_damage(eff_atk, defender.defense, scale_pct)
         hit = Health.apply_damage(defender.health, dmg)
-        { defender: { ..defender, health: hit.state }, damage: sat_add(hit.absorbed, hit.hp_lost) }
+        { defender: { ..defender, health: hit.state }, damage: Sat.add(hit.absorbed, hit.hp_lost) }
     }
 }
 

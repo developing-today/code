@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import rng.Rng
@@ -490,7 +491,7 @@ cpu_clue = |m, team, cap| {
         initial_clue(m, team)
     } else {
         name = cat_name(best.idx)
-        { word: name, count: min_u64(best.own, cap), kind: "category",
+        { word: name, count: RocNum.min_u64(best.own, cap), kind: "category",
           note: "${team} ${name} words, look-alikes bite",
           cells: cells_in_category(m, name) }
     }
@@ -567,7 +568,7 @@ rank_cell : Model, Str, U64 -> U64
 rank_cell = |m, team, cell| {
     noise = Rng.step(m.seed + cell * 2654435761 + m.round * 97 + m.steps * 13) % 100
     role = List.get(m.key, cell - 1) ?? 2
-    bonus = if role == team_role(team) { min_u64(40 + 15 * m.round, 100) } else { 0 }
+    bonus = if role == team_role(team) { RocNum.min_u64(40 + 15 * m.round, 100) } else { 0 }
     noise + bonus
 }
 
@@ -598,10 +599,10 @@ apply_guess = |m, cell| {
             { ..fined, phase: "over", winner: other(m.team), streak: 0,
                 last_msg: "ASSASSIN ${word}; ${other(m.team)} wins -300 press [Next]" }
         } else if role == team_role(m.team) {
-            points = 100 + 25 * min_u64(m.streak, 4)
+            points = 100 + 25 * RocNum.min_u64(m.streak, 4)
             scored = add_score(with_found(base, role), m.team, points)
             streak = m.streak + 1
-            grown = { ..scored, streak: streak, best_streak: max_u64(m.best_streak, streak),
+            grown = { ..scored, streak: streak, best_streak: RocNum.max_u64(m.best_streak, streak),
                 turn_correct: m.turn_correct + 1 }
             if found_for(grown, m.team) >= target_for(m.team) {
                 bonus = 500 + (if m.cpu_active and m.team == "red" { 50 * m.turns_left } else { 0 })
@@ -862,12 +863,6 @@ contains_str = |xs, x| List.any(xs, |y| y == x)
 
 remove_u64 : List(U64), U64 -> List(U64)
 remove_u64 = |xs, x| List.fold(xs, [], |acc, y| if y == x { acc } else { List.append(acc, y) })
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
 
 ascii_lower : Str -> Str
 ascii_lower = |s| bytes_str(List.map(Str.to_utf8(s), |byte|

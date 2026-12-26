@@ -22,7 +22,7 @@ public final class NotebookFiles0752zTest {
     public void isPayloadWithinLimitEnforcesNullAndMaxCharBound() {
         assertFalse(NotebookFiles.isPayloadWithinLimit(null));
         assertTrue(NotebookFiles.isPayloadWithinLimit(""));
-        assertTrue(NotebookFiles.isPayloadWithinLimit("{"id":1}"));
+        assertTrue(NotebookFiles.isPayloadWithinLimit("{\"id\":1}"));
 
         char[] atLimit = new char[NotebookFiles.MAX_MESSAGE_CHARS];
         assertTrue(NotebookFiles.isPayloadWithinLimit(new String(atLimit)));

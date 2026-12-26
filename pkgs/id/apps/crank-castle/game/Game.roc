@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Crank Castle: Two clocksmiths share one sliding floor inside a clocktower.
@@ -263,9 +264,6 @@ left_ring = |mode, n| floor_spec(mode, n).left
 right_ring : U64, U64 -> U64
 right_ring = |mode, n| floor_spec(mode, n).right
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 clamp_gear : U64 -> U64
 clamp_gear = |offset_val|
     if offset_val <= 2 { 0 }
@@ -315,7 +313,7 @@ resolve_beat = |m| {
     amber_coil_ok = amber_wants_coil and m.charges > 0
     amber_catch =
         (amber_wants_std and gear == spec.left)
-        or (amber_coil_ok and abs_diff(gear, spec.left) <= 1)
+        or (amber_coil_ok and RocNum.abs_diff(gear, spec.left) <= 1)
     charges_after_a = if amber_coil_ok { m.charges - 1 } else { m.charges }
 
     blue_wants_std = !m.blue and m.b == "m"
@@ -323,7 +321,7 @@ resolve_beat = |m| {
     blue_coil_ok = blue_wants_coil and charges_after_a > 0
     blue_catch =
         (blue_wants_std and gear == spec.right)
-        or (blue_coil_ok and abs_diff(gear, spec.right) <= 1)
+        or (blue_coil_ok and RocNum.abs_diff(gear, spec.right) <= 1)
     charges_after_b = if blue_coil_ok { charges_after_a - 1 } else { charges_after_a }
 
     amber_miss = (amber_wants_std or amber_wants_coil) and !amber_catch
@@ -505,7 +503,7 @@ cpu_order = |m| {
     held = position({ ..m, b: "k" })
     if !m.blue and held == spec.right {
         "m"
-    } else if !m.blue and m.amber and abs_diff(held, spec.right) == 1 and m.charges > 0 {
+    } else if !m.blue and m.amber and RocNum.abs_diff(held, spec.right) == 1 and m.charges > 0 {
         "i"
     } else if held < target {
         "l"
@@ -584,7 +582,7 @@ hint_line = |m| {
         "All chimes ring! retry to replay or mode for harder tower"
     } else if timed_out(m) {
         "Time ran out! undo rewinds last beat, retry restarts mode"
-    } else if !m.amber and !m.blue and abs_diff(m.gear, spec.left) <= 1 and abs_diff(m.gear, spec.right) <= 1 and m.charges >= 2 and spec.left != m.gear and spec.right != m.gear {
+    } else if !m.amber and !m.blue and RocNum.abs_diff(m.gear, spec.left) <= 1 and RocNum.abs_diff(m.gear, spec.right) <= 1 and m.charges >= 2 and spec.left != m.gear and spec.right != m.gear {
         "SYNC! Queue W+I to grapple both rings (+200 & +1 coil)"
     } else if !m.amber and !m.blue and m.gear == spec.left and m.gear == spec.right {
         "SYNC! Queue X+M now for double catch (+200 & +1 coil)"
@@ -592,9 +590,9 @@ hint_line = |m| {
         "Amber aligned at ${spec.left.to_str()}! Queue X to hook"
     } else if !m.blue and m.gear == spec.right {
         "Blue aligned at ${spec.right.to_str()}! Queue M to hook"
-    } else if !m.amber and abs_diff(m.gear, spec.left) == 1 and m.charges > 0 {
+    } else if !m.amber and RocNum.abs_diff(m.gear, spec.left) == 1 and m.charges > 0 {
         "Amber 1 off ring ${spec.left.to_str()}: W coils now, or wind"
-    } else if !m.blue and abs_diff(m.gear, spec.right) == 1 and m.charges > 0 {
+    } else if !m.blue and RocNum.abs_diff(m.gear, spec.right) == 1 and m.charges > 0 {
         "Blue 1 off ring ${spec.right.to_str()}: I coils now, or wind"
     } else {
         target = if !m.amber { spec.left } else { spec.right }

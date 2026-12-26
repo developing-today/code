@@ -1,3 +1,4 @@
+import midway.HistorySave
 import lib.RocJson
 import lib.Pointer
 import lib.RocText
@@ -873,8 +874,8 @@ char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and
 ## still restore exactly as before. (A notice set by invalid input is
 ## feedback, not game state, and is not in the log; every other notice is
 ## re-derived by replay.)
-snapshot : Model -> Str
-snapshot = |m| RocJson.encode_or(
+snapshot_body : Model -> Str
+snapshot_body = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
@@ -890,8 +891,8 @@ snapshot = |m| RocJson.encode_or(
     "{}",
 )
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         table = RocJson.get_number_u64_or(doc, "table", 1)
         actions = RocJson.get_string_or(doc, "actions", "")
@@ -914,6 +915,15 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+
+restore : Str -> Model
+restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
 
 ## Plays a string of action characters from a fresh game; Err if one is not
 ## an action or cannot be taken at that point. Strict replay also rejects

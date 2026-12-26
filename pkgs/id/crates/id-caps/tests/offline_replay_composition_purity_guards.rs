@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::composition_purity::{
-    CapabilityProfile, CompositionMode, ISOLATION_BOUNDARY_VIOLATION,
-    check_cross_boundary_call, evaluate,
+    CapabilityProfile, CompositionMode, ISOLATION_BOUNDARY_VIOLATION, check_cross_boundary_call,
+    evaluate,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 

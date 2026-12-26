@@ -119,7 +119,7 @@ current-rules table.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "pinball-table"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/pinball-table`):
+Declared in `app.toml` (`id = "pinball-table"`, `name = "Pinball Table"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/pinball-table`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pinball-table-web.wasm"`

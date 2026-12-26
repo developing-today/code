@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.RocText
 import kit.Tape
@@ -9,6 +10,10 @@ import kit.Tape
 # The alert field is a one-character feedback code; the notice line is
 # always derived from it (plus the current state), so a checkpoint only
 # needs the code to restore the exact feedback the player last saw.
+# Hints are a scarce oracle, not an autopilot: at most 9 per run and
+# each costs 10 points (hint+tick used to win hands-free for 560).
+# Courses are seeds 0-9 (0/1 keep their exact legacy patrol/hive
+# phases); Next advances to the following course, Reset replays this one.
 Model : {
     seed : U64,
     stage : U64,
@@ -24,6 +29,7 @@ Model : {
     phase : Str,
     notice : Str,
     alert : Str,
+    hints : U64,
 }
 
 Game := {}.{
@@ -44,7 +50,7 @@ Game := {}.{
 
 init : U64 -> Model
 init = |seed| {
-    seed: seed % 2,
+    seed: seed % 10,
     stage: 1,
     hearts: 3,
     bonus: 0,
@@ -58,6 +64,7 @@ init = |seed| {
     phase: "in_progress",
     notice: "Fly B to * then meet H above",
     alert: ".",
+    hints: 0,
 }
 
 target : U64 -> U64
@@ -80,12 +87,14 @@ flowers : List(U64)
 flowers = [27, 30, 32, 34, 36, 54, 58, 60, 63, 69, 74]
 
 # The hive ping-pongs along row 0, x in 4..8: every 2 ticks on shifts
-# 1-2, every tick on shift 3. Odd seeds mirror its travel.
+# 1-2, every tick on shift 3. Odd seeds mirror its travel; courses
+# 2-9 also phase-shift it (0/1 keep the legacy phase exactly).
 hive : U64, U64, U64 -> U64
 hive = |seed, stage, ticks| {
-    p = if stage == 3 { ticks % 8 } else { (ticks / 2) % 8 }
+    offset = if seed < 2 { 0 } else { seed }
+    p = if stage == 3 { (ticks + offset) % 8 } else { (ticks / 2 + offset) % 8 }
     x = if p <= 4 { 4 + p } else { 12 - p }
-    if seed == 0 { x } else { 12 - x }
+    if seed % 2 == 0 { x } else { 12 - x }
 }
 
 # Wasps patrol rows 3 and 6 in opposite directions. From shift 2 a
@@ -93,7 +102,8 @@ hive = |seed, stage, ticks| {
 # each wasp's column (12 - col) on the same rows.
 wasp : U64, U64, U64, U64, U64 -> Bool
 wasp = |seed, stage, ticks, x, y| {
-    p = (ticks + seed * 12) % 24
+    offset = if seed == 0 { 0 } else if seed == 1 { 12 } else { (seed * 7) % 24 }
+    p = (ticks + offset) % 24
     col = if p <= 12 { p } else { 24 - p }
     first = (y == 3 and x == col) or (y == 6 and x == 12 - col)
     second = stage >= 2 and ((y == 3 and x == 12 - col) or (y == 6 and x == col))
@@ -109,11 +119,8 @@ pollen = |blooms| {
     n * (n + 1) / 2
 }
 
-diff : U64, U64 -> U64
-diff = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| diff(x1, x2) + diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 dest_x : Model, Str -> U64
 dest_x = |m, key|
@@ -132,6 +139,36 @@ edge_bump = |m, key|
     (key == "w" and m.y == 0) or (key == "s" and m.y == 6)
     or (key == "a" and m.x == 0) or (key == "d" and m.x == 12)
 
+hint_budget : U64
+hint_budget = 9
+
+hint_cost : U64
+hint_cost = 10
+
+score : Model -> U64
+score = |m| {
+    gross = m.honey * 10 + m.bonus
+    penalty = m.hints * hint_cost
+    if gross > penalty { gross - penalty } else { 0 }
+}
+
+# S-F grade on net score. Provisional while flying; a lost run
+# (stung/dusk) is capped at C however much honey it banked.
+grade : Model -> Str
+grade = |m| {
+    points = score(m)
+    raw =
+        if points >= 570 { "S" }
+        else if points >= 500 { "A" }
+        else if points >= 430 { "B" }
+        else if points >= 340 { "C" }
+        else if points >= 220 { "D" }
+        else if points >= 100 { "E" }
+        else { "F" }
+    if (m.phase == "stung" or m.phase == "dusk") and (raw == "S" or raw == "A" or raw == "B") { "C" }
+    else { raw }
+}
+
 dir_word : Str -> Str
 dir_word = |key|
     if key == "w" { "W" }
@@ -147,11 +184,12 @@ notice_for = |m, code| {
     dir_text = dir_word(m.pending)
     load = pollen(m.blooms)
     prev_stage = if m.stage > 1 { m.stage - 1 } else { 1 }
-    points = m.honey * 10 + m.bonus
+    points = score(m)
+    hints_left = if m.hints < hint_budget { hint_budget - m.hints } else { 0 }
     left = if m.ticks <= limit(m.stage) { limit(m.stage) - m.ticks } else { 0 }
-    if code == "W" { "Harvest complete! ${points.to_str()} pts - [Next] mirrored meadow or [Reset] same course" }
-    else if code == "S" { "Stung out! ${points.to_str()} pts - [Next] mirrored meadow or [Reset] same course" }
-    else if code == "D" { "Dusk fell at ${m.honey.to_str()}/${target(m.stage).to_str()} honey. [Next] mirrored meadow or [Reset] same course - ${points.to_str()} pts" }
+    if code == "W" { "Harvest complete! ${points.to_str()} pts, grade ${grade(m)} - [Next] next meadow or [Reset] same course" }
+    else if code == "S" { "Stung out! ${points.to_str()} pts, grade ${grade(m)} - [Next] next meadow or [Reset] same course" }
+    else if code == "D" { "Dusk fell at ${m.honey.to_str()}/${target(m.stage).to_str()} honey. [Next] next meadow or [Reset] same course - ${points.to_str()} pts, grade ${grade(m)}" }
     else if code == "c" { "Shift ${prev_stage.to_str()} cleared! Bonus banked (${m.bonus.to_str()} total), fly on" }
     else if code == "!" { "Wasp sting! Lost pollen and a heart - ${m.hearts.to_str()} left; flowers refreshed" }
     else if code == "k" { "Spent bloom! Chain broken, load lost; flowers refreshed" }
@@ -160,15 +198,18 @@ notice_for = |m, code| {
     else if code == "e" { "Edge bump! Bee stayed put, beat spent" }
     else if code == "g" { "Enough pollen! Dock at h (H next beat) to bank ${load.to_str()}" }
     else if code == "q" { "Queued ${dir_text} for the next beat" }
-    else if code == "f" { "Hint: fly ${dir_text} - nearest fresh bloom" }
-    else if code == "h" { "Hint: fly ${dir_text} - chain is enough, dock at H" }
-    else if code == "u" { "Hint: fly ${dir_text} - dusk is close, dock at H" }
-    else if code == "v" { "Hint: fly ${dir_text} - no fresh blooms left, dock at H" }
-    else if code == "y" { "Hint: run over - [Next] mirrored meadow or [Reset] same course" }
-    else if code == "t" { "Run over (${m.phase}) - [Next] mirrored meadow, [Reset] same course, [Hint] explains" }
+    else if code == "f" { "Hint (-${hint_cost.to_str()} pts, ${hints_left.to_str()} left): fly ${dir_text} - nearest fresh bloom" }
+    else if code == "h" { "Hint (-${hint_cost.to_str()} pts, ${hints_left.to_str()} left): fly ${dir_text} - chain is enough, dock at H" }
+    else if code == "u" { "Hint (-${hint_cost.to_str()} pts, ${hints_left.to_str()} left): fly ${dir_text} - dusk is close, dock at H" }
+    else if code == "v" { "Hint (-${hint_cost.to_str()} pts, ${hints_left.to_str()} left): fly ${dir_text} - no fresh blooms left, dock at H" }
+    else if code == "y" { "Hint: run over - [Next] next meadow or [Reset] same course" }
+    else if code == "t" { "Run over (${m.phase}) - [Next] next meadow, [Reset] same course, [Hint] explains" }
+    else if code == "z" { "No hints left (${hint_budget.to_str()} used) - fly [W] [A] [S] [D] or [Hover], [Tick] steps the beat" }
+    else if code == "j" { "Hint already queued (${dir_text}) - [Tick] steps it; a repeat hint is not charged" }
     else if code == "n" { "Next locked until the run ends - bank ${m.honey.to_str()}/${target(m.stage).to_str()} honey first; [Reset] replays this course" }
     else if code == "i" and m.phase != "in_progress" { "Unknown command - run over, try [Hint] [Next] [Reset]" }
-    else if code == "i" { "Unknown command - try [W] [A] [S] [D] [Hover] [Hint] [Tick] [Next] [Reset]" }
+    else if code == "i" and m.hints >= hint_budget { "Unknown command - try [W] [A] [S] [D] [Hover] [Tick] [Reset]" }
+    else if code == "i" { "Unknown command - try [W] [A] [S] [D] [Hover] [Hint] [Tick] [Reset]" }
     else if code == "." { "Fly B to * then meet H above" }
     else if code == "r" and flower(m.x, m.y) and spent(m, m.x, m.y) { "On a bloom - chain ${List.len(m.blooms).to_str()}, pollen ${load.to_str()}; keep chaining or dock at H" }
     else if code == "r" { "Beat spent - chain ${List.len(m.blooms).to_str()}, pollen ${load.to_str()}, dusk in ${left.to_str()}" }
@@ -318,7 +359,7 @@ command = |key| key == "a" or key == "d" or key == "w" or key == "s" or key == "
 
 # Every accepted spelling canonicalises here, before anything reaches
 # pending or the tape: capitals, button labels, arrows, and words.
-# step is Tick, new is Next (mirrored meadow), restart is Reset.
+# step is Tick, new is Next (next meadow), restart is Reset.
 canonical_exact : Str -> Str
 canonical_exact = |key|
     if key == "w" or key == "W" or key == "[w]" or key == "[W]" or key == "up" or key == "Up" or key == "UP" or key == "[up]" or key == "north" or key == "North" or key == "NORTH" or key == "[north]" or key == "[North]" or key == "[NORTH]" or key == "[Up]" or key == "[UP]" or key == "↑" or key == "[↑]" or key == "^" or key == "[^]" { "w" }
@@ -350,9 +391,6 @@ tile = |m, x, y| {
     else if flower(x, y) { if spent(m, x, y) { "-" } else { "*" } }
     else { "." }
 }
-
-score : Model -> U64
-score = |m| m.honey * 10 + m.bonus
 
 # Warnings about the beat that is about to happen: a wasp sharing the
 # queued landing cell next beat, a spent bloom or the meadow edge
@@ -386,10 +424,20 @@ danger_lines = |m| {
     Str.concat(Str.concat(Str.concat(Str.concat(Str.concat(wasp_line, spent_line), edge_line), dusk_line), heart_line), ready_line)
 }
 
+# Verbatim state-aware buttons: every label is an exact typed command.
+# Next is gated while a run is live, so it is not offered then; Hint
+# disappears once the hint budget is spent. Typed [Next]/[Hint] in
+# those states still answer with an ERROR and change nothing else.
 button_row : Model -> Str
 button_row = |m|
-    if m.phase == "in_progress" { "[W] [A] [S] [D] [Hover] [Hint] [Tick] [Next] [Reset]" }
-    else { "[Hint] [Next] [Reset]" }
+    if m.phase != "in_progress" { "[Hint] [Next] [Reset]" }
+    else if m.hints >= hint_budget { "[W] [A] [S] [D] [Hover] [Tick] [Reset]" }
+    else { "[W] [A] [S] [D] [Hover] [Hint] [Tick] [Reset]" }
+
+feedback_label : Model -> Str
+feedback_label = |m|
+    if m.alert == "i" or m.alert == "n" or m.alert == "t" or m.alert == "z" or m.alert == "j" { "ERROR" }
+    else { "NOTICE" }
 
 view : Model -> Str
 view = |m| {
@@ -402,7 +450,7 @@ view = |m| {
     left = if m.ticks <= limit(m.stage) { limit(m.stage) - m.ticks } else { 0 }
     load = pollen(m.blooms)
     chain = List.len(m.blooms)
-    goal = "Goal: bank ${target(m.stage).to_str()} honey before dusk (shifts 10/24/40); chain fresh blooms (*) and dock at H; unused beats bank bonus"
+    goal = "GOAL: bank ${target(m.stage).to_str()} honey before dusk (shifts 10/24/40); chain fresh blooms (*) and dock at H; unused beats bank bonus"
     shift_note =
         if m.stage == 2 { "Shift 2: a second wasp pair joins; dusk comes sooner" }
         else if m.stage == 3 { "Shift 3: H steps every beat; dusk comes soonest" }
@@ -415,7 +463,8 @@ view = |m| {
         else if m.pending == "." { "Hover (default)" }
         else { dir_word(m.pending) }
     buttons_text = button_row(m)
-    "HONEY RUN  Shift ${m.stage.to_str()}/3  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts\n${goal}\n${shift_note}\n${grid}\nB bee  H hive  h hive next beat  @ docked  * fresh  - spent  ! wasp  = hive path\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk in ${left.to_str()}  Hearts ${m.hearts.to_str()}\n${danger_text}Alert: ${m.notice}\nQueued: ${queued}\n${buttons_text}"
+    hints_left = if m.hints < hint_budget { hint_budget - m.hints } else { 0 }
+    "HONEY RUN  Course ${m.seed.to_str()}  Shift ${m.stage.to_str()}/3  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts  Grade ${grade(m)}\n${goal}\n${shift_note}\n${grid}\nB bee  H hive  h hive next beat  @ docked  * fresh  - spent  ! wasp  = hive path\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk in ${left.to_str()}  Hearts ${m.hearts.to_str()}  Hints ${hints_left.to_str()} left (-${hint_cost.to_str()} pts each)\n${danger_text}${feedback_label(m)}: ${m.notice}\nQueued: ${queued}\nButtons: ${buttons_text}"
 }
 
 records : Model -> Str
@@ -423,7 +472,7 @@ records = |m| {
     points = score(m).to_str()
     honey = m.honey.to_str()
     stage = m.stage.to_str()
-    "{\"honey\":${honey},\"stage\":${stage},\"hearts\":${m.hearts.to_str()},\"ticks\":${m.ticks.to_str()},\"score\":${points},\"app_result\":{\"app_id\":\"honey-run\",\"result_kind\":\"completion\",\"players\":[\"bee\"],\"outcome\":\"${m.phase}\",\"score\":${points},\"summary\":\"shift ${stage}, ${honey} honey, ${m.phase}\"}}"
+    "{\"honey\":${honey},\"stage\":${stage},\"hearts\":${m.hearts.to_str()},\"ticks\":${m.ticks.to_str()},\"hints\":${m.hints.to_str()},\"grade\":\"${grade(m)}\",\"score\":${points},\"app_result\":{\"app_id\":\"honey-run\",\"result_kind\":\"completion\",\"players\":[\"bee\"],\"outcome\":\"${m.phase}\",\"score\":${points},\"summary\":\"shift ${stage}, ${honey} honey, ${m.phase}\"}}"
 }
 
 queue : Model, Str -> Model
@@ -443,13 +492,16 @@ clock = |key|
         Err(_) => Bool.False
     }
 
-mirrored : Model -> U64
-mirrored = |m| if m.seed == 0 { 1 } else { 0 }
+next_course : Model -> U64
+next_course = |m| (m.seed + 1) % 10
 
-# Reset replays the same course. Next is gated while a run is live
-# (it explains instead of acting) and, once the run has ended, starts
-# the mirrored meadow. A manual Tick steps the queued beat and starts
-# a paused shift by hovering; a clock tick leaves a paused shift idle.
+# Reset replays the same course (preserving the setup). Next is gated
+# while a run is live (it explains instead of acting) and, once the
+# run has ended, starts the next course. Hints cost points from a
+# 9-per-run budget; a repeat hint for the already-queued beat and a
+# hint past the budget are refused with no charge and no state change
+# beyond the ERROR line. Terminal Hint guidance is free. A manual
+# Tick steps the queued beat and starts a paused shift by hovering; a clock tick leaves a paused shift idle.
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     trimmed = Str.trim(key)
@@ -461,11 +513,13 @@ update = |m, _pid, key| {
     else if List.len(Str.to_utf8(trimmed)) > 512 { with_alert(m, "i") }
     else if canon == "reset" { init(m.seed) }
     else if canon == "next" {
-        if m.phase == "in_progress" { with_alert(m, "n") } else { init(mirrored(m)) }
+        if m.phase == "in_progress" { with_alert(m, "n") } else { init(next_course(m)) }
     }
     else if canon == "hint" {
-        if m.phase == "in_progress" { with_alert(queue(m, hint_key(m)), hint_code(m)) }
-        else { with_alert(m, "y") }
+        if m.phase != "in_progress" { with_alert(m, "y") }
+        else if m.hints >= hint_budget { with_alert(m, "z") }
+        else if (m.alert == "f" or m.alert == "h" or m.alert == "u" or m.alert == "v") and m.pending == hint_key(m) { with_alert(m, "j") }
+        else { with_alert({ ..queue(m, hint_key(m)), hints: m.hints + 1 }, hint_code(m)) }
     }
     else if canon == "tick" {
         if m.phase != "in_progress" { with_alert(m, "t") }
@@ -488,15 +542,20 @@ wants = |m|
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${beat_ms(m.stage).to_str()}\"],\"requests\":[]}" }
 
 # Canonical replay has a version tag, course digit, queued key, the
-# one-character alert code and one byte per completed beat across all
-# three shifts (at most 48 + 44 + 40 = 132 beats). No externally
-# supplied score or timer. Legacy H1 checkpoints (no alert code) still
-# restore, validated against their own format; the alert is whatever
-# the replayed tape last raised. Legacy single-shift tapes replay
-# under the three-shift rules: the old harvest route now clears
-# shift 1 and continues into shift 2.
+# one-character alert code, the hints-used digit and one byte per
+# completed beat across all three shifts (at most 48 + 44 + 40 = 132
+# beats). No externally supplied score or timer. Legacy H2
+# checkpoints (no hints digit; hints were free then, so they restore
+# with 0 used) and H1 checkpoints (no alert code either; the alert is
+# whatever the replayed tape last raised) still restore, validated
+# against their own formats, and re-snapshot as H3. Legacy
+# single-shift tapes replay under the three-shift rules: the old
+# harvest route now clears shift 1 and continues into shift 2.
 snapshot : Model -> Str
-snapshot = |m| "H2${m.seed.to_str()}${m.pending}${m.alert}${m.tape}"
+snapshot = |m| "H3${m.seed.to_str()}${m.pending}${m.alert}${m.hints.to_str()}${m.tape}"
+
+h2_snapshot : Model -> Str
+h2_snapshot = |m| "H2${m.seed.to_str()}${m.pending}${m.alert}${m.tape}"
 
 legacy_snapshot : Model -> Str
 legacy_snapshot = |m| "H1${m.seed.to_str()}${m.pending}${m.tape}"
@@ -511,36 +570,70 @@ code_ok : Model, Str -> Bool
 code_ok = |m, code|
     # A queued move may sit beside a beat-raised code: that is exactly
     # what a legacy H1 checkpoint with a queued key restores to, and
-    # its H2 snapshot must round-trip. What is checked is that the
-    # state could have raised the code at all.
-    if code == "W" { m.phase == "harvested" }
-    else if code == "S" { m.phase == "stung" }
-    else if code == "D" { m.phase == "dusk" }
+    # its H3 snapshot must round-trip. What is checked is that the
+    # state could have raised the code at all, including where the bee
+    # must be standing: a bank/empty-dock alert means on the hive cell,
+    # a sting means sharing a wasp cell with an empty load, a spent
+    # bloom means standing on a flower with the chain cleared, and an
+    # edge bump means on the meadow edge. Hint codes allow 0 hints
+    # used only because a legacy H2 hint checkpoint restores that way.
+    if m.hints > hint_budget { Bool.False }
+    else if code == "W" {
+        m.phase == "harvested" and m.stage == 3 and m.honey >= 40
+        and m.blooms == [] and m.y == 0 and m.x == hive(m.seed, m.stage, m.ticks)
+    }
+    else if code == "S" {
+        m.phase == "stung" and m.hearts == 0 and m.blooms == []
+        and wasp(m.seed, m.stage, m.ticks, m.x, m.y)
+    }
+    else if code == "D" { m.phase == "dusk" and m.ticks == limit(m.stage) }
     else if code == "y" or code == "t" { m.phase != "in_progress" }
     else if code == "n" { m.phase == "in_progress" }
+    else if code == "z" { m.phase == "in_progress" and m.hints >= hint_budget }
+    else if code == "j" {
+        m.phase == "in_progress" and m.hints > 0 and m.pending == hint_key(m)
+    }
     else if code == "f" or code == "h" or code == "u" or code == "v" {
         m.phase == "in_progress" and code == hint_code(m) and m.pending == hint_key(m)
     }
     else if code == "q" { m.phase == "in_progress" and command(m.pending) }
-    else if code == "c" { m.phase == "in_progress" and m.stage > 1 and m.ticks == 0 }
-    else if code == "." { m.tape == "" }
+    else if code == "c" {
+        m.phase == "in_progress" and m.stage > 1 and m.ticks == 0
+        and m.x == 6 and m.y == 5 and m.blooms == []
+        and m.honey >= target(m.stage - 1)
+    }
+    else if code == "." {
+        m.tape == "" and m.stage == 1 and m.honey == 0 and m.hearts == 3
+        and m.bonus == 0 and m.hints == 0 and m.x == 6 and m.y == 5
+        and m.blooms == [] and m.ticks == 0 and m.phase == "in_progress"
+    }
     else if code == "i" { Bool.True }
     else if code == "g" {
         m.phase == "in_progress" and m.ticks > 0
         and m.honey + pollen(m.blooms) >= target(m.stage)
     }
     else if code == "b" {
-        m.phase == "in_progress" and m.ticks > 0 and m.blooms == [] and m.honey > 0
+        m.phase == "in_progress" and m.ticks > 0 and m.blooms == []
+        and m.honey > 0 and m.honey < target(m.stage)
+        and m.y == 0 and m.x == hive(m.seed, m.stage, m.ticks)
     }
     else if code == "k" {
         m.phase == "in_progress" and m.ticks > 0 and m.blooms == []
+        and flower(m.x, m.y)
     }
     else if code == "!" {
         m.phase == "in_progress" and m.ticks > 0 and m.hearts < 3
+        and m.blooms == [] and wasp(m.seed, m.stage, m.ticks, m.x, m.y)
     }
-    else if code == "e" or code == "o" or code == "r" {
+    else if code == "o" {
+        m.phase == "in_progress" and m.ticks > 0 and m.blooms == []
+        and m.y == 0 and m.x == hive(m.seed, m.stage, m.ticks)
+    }
+    else if code == "e" {
         m.phase == "in_progress" and m.ticks > 0
+        and (m.x == 0 or m.x == 12 or m.y == 0 or m.y == 6)
     }
+    else if code == "r" { m.phase == "in_progress" and m.ticks > 0 }
     else { Bool.False }
 
 restore : Str -> Model
@@ -556,9 +649,9 @@ restore = |text| {
         }
         pending_key = RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))
         # A checkpoint that fails validation restarts fresh, but on the
-        # course its header named: a corrupt mirrored-meadow save must
-        # not silently drop the player back onto the seed-0 course.
-        fallback = if seed == 0 or seed == 1 { init(seed) } else { init(0) }
+        # course its header named: a corrupt course-7 save must not
+        # silently drop the player back onto the seed-0 course.
+        fallback = init(seed)
         if version == "H1" {
             played = play(init(seed), RocText.text_of(List.drop_first(bytes, 4)))
             candidate = queue(played, pending_key)
@@ -567,9 +660,19 @@ restore = |text| {
             alert_code = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
             played2 = play(init(seed), RocText.text_of(List.drop_first(bytes, 5)))
             candidate2 = with_alert(queue(played2, pending_key), alert_code)
-            if code_ok(candidate2, alert_code) and snapshot(candidate2) == text { candidate2 }
+            if code_ok(candidate2, alert_code) and h2_snapshot(candidate2) == text { candidate2 }
             else { fallback }
-        } else if version == "H1" or version == "H2" {
+        } else if version == "H3" and List.len(bytes) >= 6 {
+            alert3 = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
+            hints_used = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) {
+                Ok(n) => n
+                Err(_) => 0
+            }
+            played3 = play(init(seed), RocText.text_of(List.drop_first(bytes, 6)))
+            candidate3 = with_alert({ ..queue(played3, pending_key), hints: hints_used }, alert3)
+            if code_ok(candidate3, alert3) and snapshot(candidate3) == text { candidate3 }
+            else { fallback }
+        } else if version == "H1" or version == "H2" or version == "H3" {
             fallback
         } else {
             init(0)
@@ -614,7 +717,7 @@ expect tick(init(0)) == init(0) and wants(init(0)) == "{}"
 expect {
     unknown = update(init(1), 1, "?")
     unknown.alert == "i" and unknown.pending == "." and unknown.tape == ""
-    and Str.contains(view(unknown), "Alert: Unknown command")
+    and Str.contains(view(unknown), "ERROR: Unknown command")
 }
 expect update(queue(init(0), "s"), 0, "{\"cap\":\"time.tick\"}") == play(init(0), "s")
 expect update(play(init(1), "s."), 1, "reset") == init(1)
@@ -628,11 +731,11 @@ expect win.phase == "harvested" and win.stage == 3 and win.ticks == 14 and win.h
 expect {
     after_win = update(win, 1, "a")
     after_win.alert == "t" and after_win.phase == "harvested" and after_win.tape == win.tape
-    and Str.contains(view(after_win), "[Next] mirrored meadow")
+    and Str.contains(view(after_win), "[Next] next meadow") and Str.contains(view(after_win), "ERROR: Run over")
     and tick(win) == win and wants(win) == "{}"
 }
 expect restore(snapshot(win)) == win and restore(snapshot(finish)) == finish and restore("${snapshot(win)}.") == init(0)
-expect restore("H10.s?") == init(0) and restore("H12.s") == init(0) and restore("H20.s") == init(0)
+expect restore("H10.s?") == init(0) and restore("H20.s") == init(0) and restore("H12.s").seed == 2
 expect play(init(0), "wddaa").blooms == []
 expect pollen(play(init(0), "wxx").blooms) == 1
 expect pollen(play(init(0), "wddwwaa").blooms) == 10
@@ -640,8 +743,8 @@ expect play(init(0), "ww....").hearts == 2 and play(init(0), "ww....").blooms ==
 expect stung_run.phase == "stung" and stung_run.hearts == 0 and stung_run.stage == 1
 expect dusk_run.phase == "dusk" and dusk_run.stage == 1 and dusk_run.hearts == 3
 expect wants(queue(init(0), "x")) == "{\"v\":1,\"subscribe\":[\"time.tick:460\"],\"requests\":[]}" and wants(queue(finish, "x")) == "{\"v\":1,\"subscribe\":[\"time.tick:400\"],\"requests\":[]}" and wants(queue(shift3, "x")) == "{\"v\":1,\"subscribe\":[\"time.tick:340\"],\"requests\":[]}"
-expect Str.contains(view(finish), "HONEY RUN  Shift 2/3  Honey 10/24  172 pts") and Str.contains(view(finish), "Hearts 3") and Str.contains(view(finish), "Shift 1 cleared!") and Str.contains(records(win), "\"stage\":3") and Str.contains(records(win), "\"hearts\":3") and Str.contains(records(win), "shift 3, 40 honey, harvested")
-expect Str.contains(view(init(0)), "Goal: bank 10 honey before dusk (shifts 10/24/40)") and Str.contains(view(init(0)), "[W] [A] [S] [D] [Hover] [Hint] [Tick] [Next] [Reset]") and Str.contains(view(win), "[Hint] [Next] [Reset]") and !Str.contains(view(win), "[W]")
+expect Str.contains(view(finish), "HONEY RUN  Course 0  Shift 2/3  Honey 10/24  172 pts  Grade E") and Str.contains(view(finish), "Hearts 3") and Str.contains(view(finish), "Shift 1 cleared!") and Str.contains(records(win), "\"stage\":3") and Str.contains(records(win), "\"hearts\":3") and Str.contains(records(win), "shift 3, 40 honey, harvested")
+expect Str.contains(view(init(0)), "GOAL: bank 10 honey before dusk (shifts 10/24/40)") and Str.contains(view(init(0)), "Buttons: [W] [A] [S] [D] [Hover] [Hint] [Tick] [Reset]") and !Str.contains(view(init(0)), "[Next]") and Str.contains(view(win), "Buttons: [Hint] [Next] [Reset]") and !Str.contains(view(win), "[W]")
 expect canonical("[W]") == "w" and canonical("↑") == "w" and canonical("north") == "w" and canonical("Left") == "a" and canonical("←") == "a" and canonical("DOWN") == "s" and canonical("east") == "d" and canonical("Hover") == "x" and canonical("wait") == "x" and canonical("Hint") == "hint" and canonical("[Hint]") == "hint" and canonical("Next") == "next" and canonical("new") == "next" and canonical("Reset") == "reset" and canonical("restart") == "reset" and canonical("Tick") == "tick" and canonical("step") == "tick" and canonical("[Hover]") == "x" and canonical("?") == ""
 expect alias_run.tape == "wdd" and alias_run.x == 8 and alias_run.y == 4 and alias_run.pending == "."
 expect {
@@ -656,8 +759,8 @@ expect {
 expect {
     hinted = update(init(0), 0, "Hint")
     hinted.pending == "w" and hinted.alert == "f"
-    and Str.contains(view(hinted), "Hint: fly W - nearest fresh bloom")
-    and snapshot(hinted) == "H20wf" and restore(snapshot(hinted)) == hinted
+    and Str.contains(view(hinted), "NOTICE: Hint (-10 pts, 8 left): fly W - nearest fresh bloom") and hinted.hints == 1 and score(hinted) == 0
+    and snapshot(hinted) == "H30wf1" and restore(snapshot(hinted)) == hinted and restore("H20wf").pending == "w" and restore("H20wf").hints == 0
 }
 expect {
     enough_hint = update(play(init(0), "wddwwaa"), 0, "[Hint]")
@@ -669,7 +772,7 @@ expect {
     and dusk_hint.pending == "w" and dusk_hint.alert == "u"
     and Str.contains(view(dusk_hint), "dusk is close, dock at H")
     and terminal_hint.alert == "y" and terminal_hint.pending == "."
-    and Str.contains(view(terminal_hint), "[Next] mirrored meadow or [Reset] same course")
+    and Str.contains(view(terminal_hint), "[Next] next meadow or [Reset] same course") and terminal_hint.hints == 0
 }
 expect {
     wasp_state = play(init(0), "ww...")
@@ -707,7 +810,7 @@ expect {
 expect {
     gated = update(queue(init(0), "w"), 0, "[Next]")
     gated.alert == "n" and gated.pending == "w" and gated.seed == 0 and gated.stage == 1
-    and Str.contains(view(gated), "Next locked until the run ends")
+    and Str.contains(view(gated), "ERROR: Next locked until the run ends") and gated.tape == "" and gated.hints == 0
     and update(win, 0, "Next") == init(1)
     and update(win, 0, "Reset") == init(0)
 }
@@ -724,10 +827,10 @@ expect {
 expect {
     queued = update(init(0), 0, "[W]")
     unknown = update(init(0), 0, "?")
-    snapshot(init(0)) == "H20.." and snapshot(finish) == "H20.cwddwwaaww..."
+    snapshot(init(0)) == "H30..0" and snapshot(finish) == "H30.c0wddwwaaww..." and restore("H20.cwddwwaaww...") == finish
     and queued.alert == "q" and restore(snapshot(queued)) == queued
     and unknown.alert == "i" and restore(snapshot(unknown)) == unknown
-    and restore(snapshot(win)) == win and restore("H20.W") == init(0)
+    and restore(snapshot(win)) == win and restore("H20.W") == init(0) and restore("H20.W${win.tape}") == win
 }
 expect button_win.phase == "harvested" and score(button_win) == 590 and button_win.tape == win.tape and button_win.alert == "W" and button_win.hearts == 3
 expect {
@@ -753,7 +856,7 @@ expect {
 expect {
     unknown_queued = update(queue(init(0), "w"), 0, "bogus")
     unknown_queued.alert == "i" and unknown_queued.pending == "w" and unknown_queued.tape == ""
-    and Str.contains(view(unknown_queued), "Alert: Unknown command")
+    and Str.contains(view(unknown_queued), "ERROR: Unknown command")
     and Str.contains(view(unknown_queued), "Queued: W")
 }
 expect Str.contains(view(init(0)), "Paused - queue a direction/[Hover] or press [Tick]") and Str.contains(view(init(0)), "Shift 1: one wasp pair patrols") and Str.contains(view(init(0)), "h hive next beat") and Str.contains(view(finish), "Shift 2: a second wasp pair joins") and Str.contains(view(finish), "Paused - queue") and Str.contains(view(shift3), "Shift 3: H steps every beat") and Str.contains(view(shift3), "H h =")
@@ -769,8 +872,8 @@ expect {
     and plain_beat.alert == "r" and Str.contains(view(plain_beat), "Beat spent - chain 0, pollen 0, dusk in 47")
     and restore(snapshot(on_bloom)) == on_bloom and restore(snapshot(plain_beat)) == plain_beat
 }
-expect Str.contains(view(win), "Harvest complete! 590 pts") and Str.contains(view(finish), "Bonus banked (72 total)") and Str.contains(view(play(init(0), "ww....")), "2 left; flowers refreshed") and Str.contains(view(play(init(0), "wddaa")), "load lost; flowers refreshed")
-expect restore("H20.gw") == init(0) and restore("H21.gw") == init(1) and restore("H11.s?") == init(1) and restore("H20wcwddwwaaww...").pending == "w"
+expect Str.contains(view(win), "Harvest complete! 590 pts, grade S") and Str.contains(view(win), "Grade S") and Str.contains(records(win), "\"grade\":\"S\"") and Str.contains(view(finish), "Bonus banked (72 total)") and Str.contains(view(play(init(0), "ww....")), "2 left; flowers refreshed") and Str.contains(view(play(init(0), "wddaa")), "load lost; flowers refreshed")
+expect restore("H20.gw") == init(0) and restore("H21.gw") == init(1) and restore("H11.s?") == init(1) and restore("H20wcwddwwaaww...").pending == "w" and restore("H30.e0w") == init(0) and restore("H30.o0w") == init(0) and restore("H30.k0w") == init(0) and restore("H30.!0w") == init(0) and restore("H30.b0w") == init(0)
 expect update(update(win, 0, "[Next]"), 0, "[Reset]") == init(1)
 expect {
     dusk_button = List.fold(List.repeat("", 48), init(0), |m, _z| update(m, 0, "[Tick]"))
@@ -778,4 +881,35 @@ expect {
     and update(dusk_button, 0, "[Hint]").alert == "y"
     and update(dusk_button, 0, "[Next]") == init(1)
     and update(dusk_button, 0, "[Reset]") == init(0)
+}
+
+# Hint is no longer free autopilot: 9 charged hints per run, a repeat
+# hint for the queued beat is refused uncharged, and the 10th distinct
+# hint is refused with no state change beyond the ERROR line.
+expect {
+    dup = update(update(init(0), 0, "[Hint]"), 0, "[Hint]")
+    dup.alert == "j" and dup.hints == 1 and dup.pending == "w" and dup.tape == ""
+    and Str.contains(view(dup), "ERROR: Hint already queued")
+    and restore(snapshot(dup)) == dup
+}
+expect {
+    spent_hints = List.fold(List.repeat("", 9), init(0), |m, _z| update(update(m, 0, "[Hint]"), 0, "[Tick]"))
+    refused = update(spent_hints, 0, "[Hint]")
+    spent_hints.hints == 9 and spent_hints.phase == "in_progress"
+    and refused.alert == "z" and refused.hints == 9
+    and refused.tape == spent_hints.tape and refused.pending == spent_hints.pending
+    and refused.honey == spent_hints.honey and refused.hearts == spent_hints.hearts
+    and Str.contains(view(refused), "ERROR: No hints left")
+    and Str.contains(view(spent_hints), "Buttons: [W] [A] [S] [D] [Hover] [Tick] [Reset]")
+    and restore(snapshot(refused)) == refused
+    and score({ ..win, hints: 9 }) == 500 and grade({ ..win, hints: 9 }) == "A"
+}
+expect grade(win) == "S" and grade(finish) == "E" and grade(dusk_run) == "F" and grade(stung_run) == "F" and grade({ ..win, phase: "dusk" }) == "C"
+expect init(12).seed == 2 and init(9).seed == 9 and snapshot(init(7)) == "H37..0" and restore(snapshot(init(7))) == init(7) and hive(0, 1, 0) == 4 and hive(1, 1, 0) == 8 and wasp(0, 1, 0, 0, 3) and wasp(1, 1, 0, 12, 3)
+expect {
+    course9_dusk = List.fold(List.repeat("", 48), init(9), |m, _z| update(m, 0, "[Tick]"))
+    course9_dusk.phase == "dusk" and course9_dusk.seed == 9
+    and update(course9_dusk, 0, "[Next]") == init(0)
+    and update(course9_dusk, 0, "[Reset]") == init(9)
+    and restore(snapshot(course9_dusk)) == course9_dusk
 }

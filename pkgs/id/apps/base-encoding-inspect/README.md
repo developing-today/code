@@ -7,7 +7,7 @@ Commands:
 - `encode <text>` shows the UTF-8 bytes of the text in every encoding.
 - `hex`, `base32`, `base58`, `base64` or `base64url` and encoded text decodes it, then shows the bytes in every encoding and as text when they are printable UTF-8. Hex may be split by spaces, like `hex 68 65 6c`.
 - `detect <text>` tries every decoder and says which accept the text and why the others refuse it.
-- `example`, `help` and `reset` work across hosts.
+- `example`, `help` and `reset` work across hosts. Commands must be single-line and at most 1024 UTF-8 bytes (`limit = 1024` via `Commands.read(canonical_command(raw), limit)` in `core/App.roc`).
 
 Invalid input is named by its first bad character and its position, counted from 1, and the previous result stays on screen. Hex and base32 accept either case. `=` padding is optional when decoding but must fill out the last block when present, and unused bits in the last character must be zero, so each byte string has exactly one accepted encoding. Base58 writes each leading zero byte as `1` and leaves out `0`, `O`, `I` and `l`.
 
@@ -23,7 +23,9 @@ While a game is running the inspector commands (`encode`, `hex`, `base32`, `base
 
 ## Platforms and build
 
-`app.toml` (`id = "base-encoding-inspect"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/base-encoding-inspect`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`), and `wasm_bundle = "web/base-encoding-inspect-web.wasm"`.
+`app.toml` (`id = "base-encoding-inspect"`, `name = "Base Encoding Inspector"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/base-encoding-inspect"`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`), and `wasm_bundle = "web/base-encoding-inspect-web.wasm"`.
+
+`core/App.roc` wraps `program` with `Panel.keep_status`, renders `layout` via `Panel.with_help(panel(model), "Try an example")`, emits `records = |model| Panel.records(panel(model))`, and exports `stdio_program` for line-oriented hosts. `snapshot` returns `model.command` when no game is active or `<snapshot_core> |msg <0|1> <message>` (carrying `|game ...` fields) otherwise; `restore` tries `restore_game` first and falls back to `legacy_restore` requiring `snapshot(restored) == text`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

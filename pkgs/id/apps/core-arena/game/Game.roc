@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocText
 import replay.Overlay
 import roguelike.RunHistory
@@ -617,11 +618,8 @@ step_coord = |x, y, dir| match dir {
     E => if x + 1 >= grid_w { Err(OutOfBounds) } else { Ok({ x: x + 1, y }) }
 }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 living_bot_at : List(Bot), U64, U64 -> Bool
 living_bot_at = |bots, x, y| List.any(bots, |b| b.hp > 0 and b.x == x and b.y == y)

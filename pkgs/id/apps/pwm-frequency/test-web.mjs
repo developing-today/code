@@ -28,7 +28,7 @@ const duty = (bp) => milli(bp * 10n) + "%";
 const volt = (mv) => milli(mv) + " V";
 
 app.update(1, "example");
-assert.deepEqual(app.records().lines, ["Period 1 ms at 1 kHz", "High 250 us, low 750 us (25% duty)", "Average 1.25 V from 5 V"]);
+assert.deepEqual(app.records().lines, ["Period 500 us at 2 kHz", "High 125 us, low 375 us (25% duty)", "Average 1 V from 4 V", "Buttons: [play] [example] [help] [reset]"]);
 
 let tested = 0;
 // pwm: frequency in hertz, duty in hundredths of a percent, supply in mV.
@@ -47,6 +47,7 @@ for (const hz of [1n, 50n, 440n, 1000n, 20000n, 16000000n]) {
         "High " + time(high) + ", low " + time(period - high) + " (" + duty(bp) + " duty)",
       ];
       if (mv) want.push("Average " + volt(round(mv * bp, 10000n)) + " from " + volt(mv));
+      want.push("Buttons: [play] [example] [help] [reset]");
       assert.deepEqual(app.records().lines, want, command);
       const saved = app.snapshot();
       app.update(1, "reset");
@@ -75,7 +76,7 @@ for (const clock of [1000000n, 8000000n, 16000000n]) {
       app.update(1, "reset");
       app.update(1, command);
       if (!best) {
-        assert.equal(app.records().lines.length, 0, command);
+        assert.deepEqual(app.records().lines, ["Buttons: [play] [example] [help] [reset]"], command);
         continue;
       }
       const compare = round(best.counts * 5000n, 10000n);
@@ -86,6 +87,7 @@ for (const clock of [1000000n, 8000000n, 16000000n]) {
         "Actual " + freq(best.actual) + ", " + error,
         `Compare ${compare} gives ${duty(got)} duty` + (got === 5000n ? "" : " (asked 50%)"),
         `Duty resolution: ${best.counts} steps`,
+        "Buttons: [play] [example] [help] [reset]",
       ], command);
       tested++;
     }

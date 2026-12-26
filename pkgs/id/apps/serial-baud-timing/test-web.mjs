@@ -47,8 +47,9 @@ const update = (line) => {
 
 const IDLE = [
   "GOAL: type play, clear 8 rounds by guessing exact answers.",
-  "hint helps once a round (-15); next banks a win, harder each time.",
+  "hint helps once a round (15 hint debt); next banks a win, harder each time.",
   "No game running. Type play to start the 8-round challenge.",
+  "Buttons: [example] [play] [score] [help]",
 ];
 assert.deepEqual(app.records().lines, IDLE, "a fresh instance shows the challenge goal");
 
@@ -126,32 +127,45 @@ assert.equal(resumed.snapshot(), saved);
 assert.deepEqual(resumed.records(), app.records());
 assert.equal(resumed.view(), app.view());
 
-// Reset returns a fresh instance.
+// Reset preserves the calculator plan and rotates the question variant.
 app.update(1, "reset");
-assert.equal(snapshotBody(app.snapshot()), "");
-assert.deepEqual(app.records().lines, IDLE);
-
-// Challenge: invalid guesses and a forged saved-game line burn no try;
-// a full win banks into a harder campaign on next; a full loss retries.
+assert.equal(snapshotBody(app.snapshot()), "uart 9600 8 n 1 16000000; game 0 0 3 3 0 0 0 1 0 1 1 0");
+assert.deepEqual(app.records().lines.slice(-IDLE.length), IDLE);
+// The rotated variant is a different paper: round 1 now asks 19200 baud,
+// and the calculator figures are masked while the round is live.
 update("play");
-const live = snapshotBody(app.snapshot());
+assert.match(app.records().message, /19200 baud/);
+assert.ok(!app.records().lines.some((line) => line.startsWith("Throughput:")), "figures masked mid-round");
+update("quit");
+app.update(1, "reset");
+
+// Challenge (fresh instance, legacy variant): invalid guesses and a
+// forged saved-game line burn no try; a full win banks into a harder
+// campaign on next with the variant rotated; a full loss retries.
+const game = await WebWasmApp.instantiate(bytes);
+const gupdate = (line) => {
+  game.update(1, line);
+  return game.records();
+};
+gupdate("play");
+const live = snapshotBody(game.snapshot());
 assert.equal(live, "game 1 0 3 3 1 0 0 1");
-for (const bad of ["guess abc", "guess 0", "guess 960 extra", "game 8 100000 3 3 2 0 8 1", "example", "quit now"]) {
-  assert.equal(update(bad).ok, false, bad);
-  assert.equal(snapshotBody(app.snapshot()), live, `${bad} changed nothing`);
+for (const bad of ["guess abc", "guess 0", "guess 960 extra", "game 8 100000 3 3 2 0 8 1", "example", "quit now", "florp zorp"]) {
+  assert.equal(gupdate(bad).ok, false, bad);
+  assert.equal(snapshotBody(game.snapshot()), live, `${bad} changed nothing`);
 }
 for (const answer of [960, 12, 11520, 1042, 104, 5760, 91, 22727]) {
-  assert.equal(update(`guess ${answer}`).ok, true, `guess ${answer}`);
+  assert.equal(gupdate(`guess ${answer}`).ok, true, `guess ${answer}`);
 }
-assert.match(app.records().message, /YOU WIN! Final score: 2020/);
-update("next");
-assert.equal(snapshotBody(app.snapshot()), "game 1 0 3 2 1 0 0 1 2020 2", "next banks 2020, campaign 2 has 2 tries");
+assert.match(game.records().message, /YOU WIN! Final score: 2020 \(bank: 0\) Grade: S/);
+gupdate("next");
+assert.equal(snapshotBody(game.snapshot()), "game 1 0 3 2 1 0 0 1 2020 2 1 0", "next banks 2020, campaign 2 has 2 tries, variant rotates");
 const loser = await WebWasmApp.instantiate(bytes);
 loser.update(1, "play");
 for (let i = 0; i < 9; i++) loser.update(1, "guess 999999");
-assert.match(loser.records().message, /GAME OVER/);
+assert.match(loser.records().message, /GAME OVER\. Final score: 0 \(bank: 0\) Grade: F/);
 loser.update(1, "next");
-assert.equal(snapshotBody(loser.snapshot()), "game 1 0 3 3 1 0 0 1", "next after a loss retries campaign 1");
+assert.equal(snapshotBody(loser.snapshot()), "game 1 0 3 3 1 0 0 1 0 1 1 0", "next after a loss retries campaign 1 on a rotated variant");
 
 console.log(
   `Serial Baud Timing web WASM: worked example plus ${cases.length} independent cases matched; ${refusals.length} refusals kept prior state; challenge win banks and loss retries`,

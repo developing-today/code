@@ -5,6 +5,7 @@
 # 1v1 best-of-3 duels, run history & KO ghosts via rogue.RunHistory, and simultaneous
 # replay traces via replay.Overlay.
 
+import lib.RocNum
 import lib.RocText
 import rpg.Health
 import rpg.Inventory
@@ -125,6 +126,10 @@ Model : {
     history : RunHistory.Ledger,
     timeline : Overlay.Timeline,
     run_recorded : Bool,
+    cycle : U64,
+    debt : U64,
+    hints : U64,
+    assist : U64,
 }
 
 Game := {}.{
@@ -166,6 +171,15 @@ combo_window = 4
 
 max_ticks_limit : U64
 max_ticks_limit = 220
+
+max_cycle : U64
+max_cycle = 9
+
+max_debt : U64
+max_debt = 2000
+
+max_assist : U64
+max_assist = 3
 
 fighter_spec : FighterId -> FighterSpec
 fighter_spec = |fid| match fid {
@@ -318,12 +332,6 @@ bat_def = {
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if a < b { 0 } else { a - b }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 clamp_u64 : U64, U64, U64 -> U64
 clamp_u64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
@@ -432,6 +440,51 @@ style_multiplier = |pts|
     else if pts >= 115 { 2 }
     else if pts >= 75 { 2 }
     else { 1 }
+
+# Escalation cycle (won runs raise it, lost runs ease it): foes gain
+# +10% HP and +1 ATK per cycle and the bell comes 5 ticks sooner.
+# Assist (retrying after a loss via reset) shaves 5% foe HP per level.
+tick_limit : Model -> U64
+tick_limit = |m| sat_sub(max_ticks_limit, RocNum.min_u64(m.cycle, max_cycle) * 5)
+
+scale_enemy : Enemy, U64, U64 -> Enemy
+scale_enemy = |e, cycle, assist| {
+    c = RocNum.min_u64(cycle, max_cycle)
+    a = RocNum.min_u64(assist, max_assist)
+    scaled_hp = e.max_hp + (e.max_hp * c) / 10
+    final_hp = RocNum.min_u64(sat_sub(scaled_hp, (scaled_hp * a) / 20), scaled_hp)
+    hp = if final_hp == 0 { 1 } else { final_hp }
+    { ..e, hp, max_hp: hp, attack: e.attack + c }
+}
+
+# S-F grade: effective score is score minus anti-farm debt; a win floors
+# at C, assist caps at B, deep debt caps at D, a loss grades on progress.
+grade : Model -> Str
+grade = |m| {
+    eff = sat_sub(m.score, m.debt)
+    base =
+        if m.phase == "won" {
+            if eff >= 3500 { "S" }
+            else if eff >= 2600 { "A" }
+            else if eff >= 1800 { "B" }
+            else { "C" }
+        } else if m.stage >= 3 or m.duel_wins >= 1 or eff >= 1500 {
+            "D"
+        } else if m.stage >= 2 or eff >= 700 {
+            "E"
+        } else {
+            "F"
+        }
+    if m.debt >= 600 and (base == "S" or base == "A" or base == "B" or base == "C") {
+        "D"
+    } else if m.assist > 0 and (base == "S" or base == "A") {
+        "B"
+    } else if m.hints > 6 and base == "S" {
+        "A"
+    } else {
+        base
+    }
+}
 
 # ---------------------------------------------------------------------------
 # Enemy & Wave Spawning
@@ -576,17 +629,21 @@ spawn_wave = |m, stage_num, wave_num| {
     def = stage_def(stage_num)
     spec = fighter_spec(m.fighter)
     if wave_num == 1 {
-        e1_kind = if stage_num == 1 { Brawler } else { archetype_for_roll(stage_num, r1 % 100) }
-        e2_kind = if stage_num == 1 { Knife } else { archetype_for_roll(stage_num, r2 % 100) }
-        e3_kind = if stage_num == 1 { Guard } else { archetype_for_roll(stage_num, r3 % 100) }
-        e1 = make_enemy(m.next_entity_id, e1_kind, 1, 7 + (r1 % 2), stage_num)
-        e2 = make_enemy(m.next_entity_id + 1, e2_kind, 0, 9 + (r2 % 3), stage_num)
-        e3 = make_enemy(m.next_entity_id + 2, e3_kind, 2, 11 + (r3 % 2), stage_num)
+        # Seed actually shapes stage 1 too: archetypes, lane rotation and
+        # pickup cells all roll, so a memorised seed-0 line does not port.
+        e1_kind = archetype_for_roll(stage_num, r1 % 100)
+        e2_kind = archetype_for_roll(stage_num, r2 % 100)
+        e3_kind = archetype_for_roll(stage_num, r3 % 100)
+        lane_off = r1 % 3
+        e1 = scale_enemy(make_enemy(m.next_entity_id, e1_kind, (1 + lane_off) % 3, 7 + (r1 % 2), stage_num), m.cycle, m.assist)
+        e2 = scale_enemy(make_enemy(m.next_entity_id + 1, e2_kind, lane_off % 3, 9 + (r2 % 3), stage_num), m.cycle, m.assist)
+        e3 = scale_enemy(make_enemy(m.next_entity_id + 2, e3_kind, (2 + lane_off) % 3, 11 + (r3 % 2), stage_num), m.cycle, m.assist)
         p_kind = if stage_num == 2 { Bat } else { Pipe }
+        p_lane = r2 % 3
         p1 : Pickup
-        p1 = { id: m.next_entity_id + 3, kind: p_kind, lane: 1, col: 5 }
+        p1 = { id: m.next_entity_id + 3, kind: p_kind, lane: p_lane, col: 4 + (r1 % 3) }
         p2 : Pickup
-        p2 = { id: m.next_entity_id + 4, kind: Token, lane: 0, col: 6 }
+        p2 = { id: m.next_entity_id + 4, kind: Token, lane: (p_lane + 1) % 3, col: 5 + (r3 % 2) }
         {
             ..m,
             stage: stage_num,
@@ -600,10 +657,10 @@ spawn_wave = |m, stage_num, wave_num| {
         }
     } else {
         escort_kind = if stage_num == 1 { Brawler } else if stage_num == 2 { Biker } else { Grappler }
-        escort = make_enemy(m.next_entity_id, escort_kind, (r1 % 3), 10, stage_num)
-        boss = make_enemy(m.next_entity_id + 1, Boss, 1, 11, stage_num)
+        escort = scale_enemy(make_enemy(m.next_entity_id, escort_kind, (r1 % 3), 9 + (r3 % 3), stage_num), m.cycle, m.assist)
+        boss = scale_enemy(make_enemy(m.next_entity_id + 1, Boss, 1, 11, stage_num), m.cycle, m.assist)
         food : Pickup
-        food = { id: m.next_entity_id + 2, kind: Food, lane: 2, col: 4 }
+        food = { id: m.next_entity_id + 2, kind: Food, lane: r2 % 3, col: 3 + (r1 % 3) }
         bf = build_boss_fight(spec, def, r2)
         {
             ..m,
@@ -624,7 +681,7 @@ spawn_duel_round = |m, round_num| {
     stage_num = clamp_u64(round_num, 1, max_stage)
     def = stage_def(stage_num)
     spec = fighter_spec(m.fighter)
-    boss = make_enemy(m.next_entity_id, Boss, 1, 9, stage_num)
+    boss = scale_enemy(make_enemy(m.next_entity_id, Boss, 1, 8 + ((m.rng + round_num) % 3), stage_num), m.cycle, m.assist)
     fresh_p = { ..make_player(m.fighter), lane: 1, col: 3 }
     duel = if round_num == 1 { build_duel_state(spec, def, m.rng) } else { m.duel_state }
     bf = build_boss_fight(spec, def, next_rng(m.rng))
@@ -647,8 +704,8 @@ spawn_duel_round = |m, round_num| {
 # Initialization & Run Finalization
 # ---------------------------------------------------------------------------
 
-make_run : U64, GameMode, FighterId, U64, RunHistory.Ledger, Overlay.Timeline -> Model
-make_run = |raw_seed, mode, fighter, best_score, history, timeline| {
+make_run : U64, GameMode, FighterId, U64, RunHistory.Ledger, Overlay.Timeline, U64, U64, U64 -> Model
+make_run = |raw_seed, mode, fighter, best_score, history, timeline, cycle, debt, assist| {
     seed = raw_seed % (max_seed + 1)
     start_rng = next_rng(seed + 17)
     base : Model
@@ -683,20 +740,51 @@ make_run = |raw_seed, mode, fighter, best_score, history, timeline| {
         history,
         timeline,
         run_recorded: Bool.False,
+        cycle: RocNum.min_u64(cycle, max_cycle),
+        debt: RocNum.min_u64(debt, max_debt),
+        hints: 0,
+        assist: RocNum.min_u64(assist, max_assist),
     }
-    match mode {
+    spawned = match mode {
         Arcade => spawn_wave(base, 1, 1)
         Duel => spawn_duel_round(base, 1)
+    }
+    boosted = if spawned.assist > 0 {
+        { ..spawned, player: { ..spawned.player, meter: RocNum.min_u64(spawned.player.meter + spawned.assist * 15, spawned.player.max_meter) } }
+    } else {
+        spawned
+    }
+    if boosted.cycle > 0 or boosted.debt > 0 or boosted.assist > 0 {
+        { ..boosted, notice: "${boosted.notice} Cycle ${U64.to_str(boosted.cycle + 1)}, debt ${U64.to_str(boosted.debt)}, assist ${U64.to_str(boosted.assist)}." }
+    } else {
+        boosted
     }
 }
 
 init : U64 -> Model
-init = |seed| make_run(seed, Arcade, Kira, 0, RunHistory.empty, Overlay.empty)
+init = |seed| make_run(seed, Arcade, Kira, 0, RunHistory.empty, Overlay.empty, 0, 0, 0)
 
-reset_keep_meta : Model, U64, GameMode, FighterId -> Model
-reset_keep_meta = |m, seed, mode, fighter| {
-    best = if m.score > m.best_score { m.score } else { m.best_score }
-    make_run(seed, mode, fighter, best, m.history, m.timeline)
+# Anti-farm transitions, applied however the next run is started (reset,
+# next, seed, char, mode) so no door dodges them: unfinished score never
+# banks into best; abandoning a started run adds debt; a win escalates
+# the cycle; a loss eases it (next/switch) or grants capped assist
+# (reset-retry). Debt/cycle/assist ride the snapshot, so quitting and
+# restoring does not shed them. Setup before tick 1 stays free.
+reset_keep_meta : Model, U64, GameMode, FighterId, Str -> Model
+reset_keep_meta = |m, seed, mode, fighter, via| {
+    meta =
+        if m.phase == "won" {
+            { cycle: RocNum.min_u64(m.cycle + 1, max_cycle), debt: sat_sub(m.debt, 100), assist: 0 }
+        } else if m.phase == "lost" and via == "reset" {
+            { cycle: m.cycle, debt: sat_sub(m.debt, 50), assist: RocNum.min_u64(m.assist + 1, max_assist) }
+        } else if m.phase == "lost" {
+            { cycle: sat_sub(m.cycle, 1), debt: sat_sub(m.debt, 50), assist: 0 }
+        } else if m.ticks > 0 {
+            { cycle: m.cycle, debt: RocNum.min_u64(m.debt + 150, max_debt), assist: 0 }
+        } else {
+            { cycle: m.cycle, debt: m.debt, assist: m.assist }
+        }
+    make_run(seed, mode, fighter, m.best_score, m.history, m.timeline, meta.cycle, meta.debt, meta.assist)
 }
 
 record_frame : Model, Str -> Model
@@ -797,10 +885,10 @@ find_front_target = |enemies, lane, col, facing_right, reach|
             if !in_front {
                 best
             } else {
-                dist = abs_diff(e.col, col)
+                dist = RocNum.abs_diff(e.col, col)
                 match best {
                     Err(_) => Ok(e)
-                    Ok(prev) => if dist < abs_diff(prev.col, col) { Ok(e) } else { best }
+                    Ok(prev) => if dist < RocNum.abs_diff(prev.col, col) { Ok(e) } else { best }
                 }
             }
         }
@@ -818,7 +906,7 @@ apply_knockback = |enemies, target_id, push_right, steps|
             Err(_) => { enemies, bowling_hits: 0 }
             Ok(target) => {
                 dest_col = if push_right {
-                    min_u64(target.col + steps, grid_cols - 1)
+                    RocNum.min_u64(target.col + steps, grid_cols - 1)
                 } else {
                     sat_sub(target.col, steps)
                 }
@@ -843,7 +931,7 @@ apply_knockback = |enemies, target_id, push_right, steps|
                             { enemies: moved, bowling_hits: 0 }
                         }
                         Ok(bystander) => {
-                            stop_col = if push_right { sat_sub(bystander.col, 1) } else { min_u64(bystander.col + 1, grid_cols - 1) }
+                            stop_col = if push_right { sat_sub(bystander.col, 1) } else { RocNum.min_u64(bystander.col + 1, grid_cols - 1) }
                             bowled = List.map(enemies, |e| {
                                 if e.id == target.id {
                                     { ..e, col: stop_col, hp: sat_sub(e.hp, 6), intent: Dizzy(1) }
@@ -874,7 +962,7 @@ sync_boss_hp : Model, U64 -> Model
 sync_boss_hp = |m, new_hp| match m.boss_fight {
     None => m
     Active(bf) => {
-        b_hp = { ..bf.boss.health, hp: min_u64(new_hp, bf.boss.health.max_hp), alive: new_hp > 0 }
+        b_hp = { ..bf.boss.health, hp: RocNum.min_u64(new_hp, bf.boss.health.max_hp), alive: new_hp > 0 }
         { ..m, boss_fight: Active({ ..bf, boss: { ..bf.boss, health: b_hp } }) }
     }
 }
@@ -924,7 +1012,7 @@ collect_pickup = |m, pk, allow_weapon| {
             { ..m, player: p, pickups: remaining, notice: "Ramen! +${U64.to_str(healed.restored)} HP." }
         }
         Token => {
-            next_meter = min_u64(m.player.meter + 25, m.player.max_meter)
+            next_meter = RocNum.min_u64(m.player.meter + 25, m.player.max_meter)
             p = { ..m.player, meter: next_meter, style_points: m.player.style_points + 10 }
             { ..m, player: p, pickups: remaining, score: m.score + 150, notice: "Gold Token! +150 pts +25 meter." }
         }
@@ -964,9 +1052,9 @@ do_move = |m, dir| {
     p = m.player
     next_pos =
         if dir == "w" { { lane: sat_sub(p.lane, 1), col: p.col, right: p.facing_right } }
-        else if dir == "s" { { lane: min_u64(p.lane + 1, grid_lanes - 1), col: p.col, right: p.facing_right } }
+        else if dir == "s" { { lane: RocNum.min_u64(p.lane + 1, grid_lanes - 1), col: p.col, right: p.facing_right } }
         else if dir == "a" { { lane: p.lane, col: sat_sub(p.col, 1), right: Bool.False } }
-        else { { lane: p.lane, col: min_u64(p.col + 1, grid_cols - 1), right: Bool.True } }
+        else { { lane: p.lane, col: RocNum.min_u64(p.col + 1, grid_cols - 1), right: Bool.True } }
     if next_pos.lane == p.lane and next_pos.col == p.col {
         { ..m, notice: "Edge of arena!" }
     } else if enemy_occupied(m.enemies, next_pos.lane, next_pos.col) {
@@ -1032,7 +1120,7 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     mult = style_multiplier(new_style)
     hit_pts = (final_dmg * 3 + kos_now * 100 + kb_res.bowling_hits * 60) * mult
     meter_gain = if next_chain == 4 { 0 } else { 10 + (if counter_bonus > 0 { 10 } else { 0 }) }
-    next_meter = min_u64(m.player.meter + meter_gain, m.player.max_meter)
+    next_meter = RocNum.min_u64(m.player.meter + meter_gain, m.player.max_meter)
     next_p = {
         ..m.player,
         inventory: w_res.inv,
@@ -1131,7 +1219,7 @@ do_special = |m| {
         m0 = { ..m, player: spent_p }
         if spec.special_aoe {
             in_range = List.keep_if(m0.enemies, |e|
-                abs_diff(e.lane, m0.player.lane) <= 1 and abs_diff(e.col, m0.player.col) <= 2
+                RocNum.abs_diff(e.lane, m0.player.lane) <= 1 and RocNum.abs_diff(e.col, m0.player.col) <= 2
             )
             if List.len(in_range) == 0 {
                 { ..m0, notice: "${spec.special_name}! (No foes nearby)" }
@@ -1157,15 +1245,21 @@ do_special = |m| {
 }
 
 do_block : Model -> Model
-do_block = |m| {
-    p = {
-        ..m.player,
-        stance: "PARRY",
-        guard_ticks: 1,
-        parry_ready: Bool.True,
+do_block = |m|
+    # Guard costs stamina (regen 4/tick): holding [b] cannot parry forever.
+    match Health.spend_stamina(m.player.health, 10) {
+        Err(_) => { ..m, notice: "Too tired to guard! Move, roll, or wait (p)." }
+        Ok(h_spent) => {
+            p = {
+                ..m.player,
+                health: h_spent,
+                stance: "PARRY",
+                guard_ticks: 1,
+                parry_ready: Bool.True,
+            }
+            { ..m, player: p, notice: "Guard up! Parry window active." }
+        }
     }
-    { ..m, player: p, notice: "Guard up! Parry window active." }
-}
 
 do_roll : Model -> Model
 do_roll = |m| {
@@ -1174,8 +1268,8 @@ do_roll = |m| {
         Ok(h_spent) => {
             h_inv = Health.grant_invuln(h_spent, 1)
             dir_right = m.player.facing_right
-            step1 = if dir_right { min_u64(m.player.col + 1, grid_cols - 1) } else { sat_sub(m.player.col, 1) }
-            step2 = if dir_right { min_u64(m.player.col + 2, grid_cols - 1) } else { sat_sub(m.player.col, 2) }
+            step1 = if dir_right { RocNum.min_u64(m.player.col + 1, grid_cols - 1) } else { sat_sub(m.player.col, 1) }
+            step2 = if dir_right { RocNum.min_u64(m.player.col + 2, grid_cols - 1) } else { sat_sub(m.player.col, 2) }
             dest = if !enemy_occupied(m.enemies, m.player.lane, step2) { step2 }
                 else if !enemy_occupied(m.enemies, m.player.lane, step1) { step1 }
                 else { m.player.col }
@@ -1213,10 +1307,14 @@ do_pickup = |m| match pickup_on_cell(m.pickups, m.player.lane, m.player.col) {
 
 do_wait : Model -> Model
 do_wait = |m| {
+    # Meter from waiting is capped per run: stalling a stuck foe cannot
+    # farm specials. Stamina recovery stays available.
+    waits_done = List.fold(m.cmd_log, 0, |n, c| if c == "p" { n + 1 } else { n })
+    meter_gain = if waits_done < 8 { 5 } else { 0 }
     h_rest = Health.restore_stamina(m.player.health, 15)
-    next_meter = min_u64(m.player.meter + 5, m.player.max_meter)
+    next_meter = RocNum.min_u64(m.player.meter + meter_gain, m.player.max_meter)
     p = { ..m.player, health: h_rest, meter: next_meter, stance: "READY" }
-    { ..m, player: p, notice: "Caught breath (+15 stam, +5 meter)." }
+    { ..m, player: p, notice: "Caught breath (+15 stam, +${U64.to_str(meter_gain)} meter)." }
 }
 
 # ---------------------------------------------------------------------------
@@ -1227,8 +1325,11 @@ hurt_player : Model, Enemy, U64, Str -> Model
 hurt_player = |m, attacker, raw_dmg, move_label| {
     spec = fighter_spec(m.fighter)
     if m.player.parry_ready {
-        bonus_meter = if m.fighter == Vex { 30 } else { 20 }
-        next_meter = min_u64(m.player.meter + bonus_meter, m.player.max_meter)
+        # Parry rewards diminish and stop: baiting windups is not a score farm.
+        bonus_meter = if m.parry_count >= 12 { 0 } else if m.fighter == Vex { 30 } else { 20 }
+        parry_pts = if m.parry_count < 6 { 120 } else if m.parry_count < 12 { 30 } else { 0 }
+        parry_style = if m.parry_count < 6 { 25 } else if m.parry_count < 12 { 10 } else { 0 }
+        next_meter = RocNum.min_u64(m.player.meter + bonus_meter, m.player.max_meter)
         stunned_enemies = List.map(m.enemies, |e|
             if e.id == attacker.id { { ..e, intent: Dizzy(2), cooldown: 2 } } else { e }
         )
@@ -1238,14 +1339,14 @@ hurt_player = |m, attacker, raw_dmg, move_label| {
             parry_ready: Bool.False,
             guard_ticks: 0,
             counter_ticks: 2,
-            style_points: m.player.style_points + 25,
+            style_points: m.player.style_points + parry_style,
             stance: "PARRY!",
         }
         {
             ..m,
             player: p,
             enemies: stunned_enemies,
-            score: m.score + 120,
+            score: m.score + parry_pts,
             parry_count: m.parry_count + 1,
             notice: "PARRY ${attacker.name}! Stunned + counter open!",
         }
@@ -1286,12 +1387,12 @@ step_enemy_toward = |enemies, e, target_lane, target_col, max_step| {
             { lane: e.lane, col: e.col }
         }
     } else {
-        dist = abs_diff(e.col, target_col)
+        dist = RocNum.abs_diff(e.col, target_col)
         if dist <= 1 {
             { lane: e.lane, col: e.col }
         } else {
-            step = min_u64(max_step, sat_sub(dist, 1))
-            next_col = if e.col > target_col { sat_sub(e.col, step) } else { min_u64(e.col + step, grid_cols - 1) }
+            step = RocNum.min_u64(max_step, sat_sub(dist, 1))
+            next_col = if e.col > target_col { sat_sub(e.col, step) } else { RocNum.min_u64(e.col + step, grid_cols - 1) }
             if !enemy_occupied(enemies, e.lane, next_col) and !(next_col == target_col and e.lane == target_lane) {
                 { lane: e.lane, col: next_col }
             } else {
@@ -1322,10 +1423,10 @@ tick_single_enemy = |m, e|
                     # Execute telegraphed strike!
                     same_lane = e.lane == m.player.lane
                     reach = if e.kind == Biker { 4 } else if e.kind == Boss { 2 } else { 1 }
-                    in_range = same_lane and abs_diff(e.col, m.player.col) <= reach
+                    in_range = same_lane and RocNum.abs_diff(e.col, m.player.col) <= reach
                     reset_i = if e.kind == Guard { Guarding } else { Idle }
                     moved_col = if e.kind == Biker {
-                        if e.facing_left { sat_sub(e.col, 3) } else { min_u64(e.col + 3, grid_cols - 1) }
+                        if e.facing_left { sat_sub(e.col, 3) } else { RocNum.min_u64(e.col + 3, grid_cols - 1) }
                     } else {
                         e.col
                     }
@@ -1344,12 +1445,12 @@ tick_single_enemy = |m, e|
                     }
                 }
             GrabReady => {
-                in_grab = e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 1
+                in_grab = e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 1
                 m_updated = { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: Idle, cooldown: 2 } } else { x }) }
                 if in_grab { hurt_player(m_updated, e, e.attack + 3, "Suplex") } else { m_updated }
             }
             Guarding => {
-                dist_x = abs_diff(e.col, m.player.col)
+                dist_x = RocNum.abs_diff(e.col, m.player.col)
                 if e.lane == m.player.lane and dist_x <= 1 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: Windup(1) } } else { x }) }
                 } else {
@@ -1358,7 +1459,7 @@ tick_single_enemy = |m, e|
                 }
             }
             Idle => {
-                dist_x = abs_diff(e.col, m.player.col)
+                dist_x = RocNum.abs_diff(e.col, m.player.col)
                 same_lane = e.lane == m.player.lane
                 if e.cooldown > 0 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, cooldown: e.cooldown - 1 } } else { x }) }
@@ -1440,7 +1541,7 @@ check_progression = |m|
             done = { ..m, score: m.score + bonus, phase: "won", notice: "CHAMPION! Cleared all 3 stages! +${U64.to_str(bonus)}" }
             finalize_run(done, Cleared, "")
         }
-    } else if m.ticks >= max_ticks_limit {
+    } else if m.ticks >= tick_limit(m) {
         bell = if m.mode == Duel { "Time over! Duel bell rings." } else { "Time over! Arcade bell rings." }
         done = { ..m, phase: "lost", notice: bell }
         finalize_run(done, Failed, "timeout")
@@ -1532,28 +1633,30 @@ hint_text : Model -> Str
 hint_text = |m| {
     spec = fighter_spec(m.fighter)
     winding = List.any(m.enemies, |e| match e.intent { Windup(_) => Bool.True, GrabReady => Bool.True, _ => Bool.False })
-    guarding = List.any(m.enemies, |e| e.intent == Guarding and e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 2)
+    guarding = List.any(m.enemies, |e| e.intent == Guarding and e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 2)
     on_gear = match pickup_on_cell(m.pickups, m.player.lane, m.player.col) {
         Ok(pk) => pk.kind == Pipe or pk.kind == Bat
         Err(_) => Bool.False
     }
-    foe_close = List.any(m.enemies, |e| e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 1)
+    foe_close = List.any(m.enemies, |e| e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 1)
+    next_effect = if m.phase == "won" { "cycle escalates" } else { "cycle eases" }
+    reset_effect = if m.phase == "won" { "also escalates" } else { "retries with assist" }
     if m.phase != "in_progress" {
-        "Hint: run ${m.phase} at ${U64.to_str(m.score)} pts. [Next] starts seed ${U64.to_str((m.seed + 1) % (max_seed + 1))}, [Reset] replays this seed."
+        "Hint: run ${m.phase}, grade ${grade(m)}, ${U64.to_str(m.score)} pts, debt ${U64.to_str(m.debt)}. [next] starts seed ${U64.to_str((m.seed + 1) % (max_seed + 1))} (${next_effect}), [reset] ${reset_effect}."
     } else if winding {
-        "Hint: a foe is winding up (!/G) - [Parry] B to stun it for a counter, [Roll] R through it, or shift lane with [Up]/[Down]."
+        "Hint: a foe is winding up (!/G) - Parry with [b] to stun it for a counter, [r] roll through it, or shift lane with [w]/[s]."
     } else if guarding {
-        "Hint: [s] guard halves jabs - break it with [Heavy] K or [Throw] T, then chain j -> j -> k -> u."
+        "Hint: guard [s] halves jabs - break it with [k] heavy or [t] throw, then chain j -> j -> k -> u."
     } else if on_gear {
-        "Hint: weapon underfoot - [Gear] E equips it before you engage."
+        "Hint: weapon underfoot - [e] equips it before you engage."
     } else if foe_close and m.player.meter >= spec.special_cost {
-        "Hint: foe in reach and meter full enough - ${spec.special_name} [Special] U, ideally after j -> j -> k for the finisher."
+        "Hint: foe in reach and meter full enough - ${spec.special_name} with [u], ideally after j -> j -> k for the finisher."
     } else if foe_close {
-        "Hint: in jab range - chain [Jab] J, J, [Heavy] K; watch for ! windups and [Parry] B."
+        "Hint: in jab range - chain [j], [j], [k]; watch for ! windups and Parry with [b]."
     } else if m.player.health.hp * 4 <= m.player.health.max_hp {
-        "Hint: HP critical - grab + ramen if spawned, keep distance, [Wait] P only when no foe can reach you."
+        "Hint: HP critical - grab + ramen if spawned, keep distance, [p] wait only when no foe can reach you."
     } else {
-        "Hint: close on the nearest foe on its lane ([Left]/[Right]/[Up]/[Down]); grab | / $ pickups on the way. Clear both waves per stage, beat the stage-3 boss before tick ${U64.to_str(max_ticks_limit)}."
+        "Hint: close on the nearest foe on its lane ([a]/[d]/[w]/[s]); grab | / $ pickups on the way. Clear both waves per stage, beat the stage-3 boss before tick ${U64.to_str(tick_limit(m))}."
     }
 }
 
@@ -1561,43 +1664,52 @@ handle_setup_cmd : Model, Str -> Try(Model, [NotSetup])
 handle_setup_cmd = |m, cmd| {
     trimmed = ascii_lower(Str.trim(cmd))
     if trimmed == "reset" or trimmed == "restart" or trimmed == "retry" or trimmed == "again" {
-        Ok(reset_keep_meta(m, m.seed, m.mode, m.fighter))
+        Ok(reset_keep_meta(m, m.seed, m.mode, m.fighter, "reset"))
     } else if trimmed == "next" and m.phase != "in_progress" {
-        Ok(reset_keep_meta(m, (m.seed + 1) % (max_seed + 1), m.mode, m.fighter))
+        Ok(reset_keep_meta(m, (m.seed + 1) % (max_seed + 1), m.mode, m.fighter, "next"))
     } else if trimmed == "next" {
-        Ok({ ..m, notice: "Next unlocks when the run ends - finish it, or [Reset] to restart this seed now." })
+        Ok({ ..m, notice: "ERROR: Next unlocks when the run ends - no turn taken. Finish it, or [reset] (abandon debt +150) to restart this seed now." })
     } else if trimmed == "hint" {
-        Ok({ ..m, notice: hint_text(m) })
+        # First 3 hints per run are free; further hints add debt that
+        # survives reset/seed/char/mode and snapshot restore.
+        hint_cost = if m.hints >= 3 { 25 } else { 0 }
+        next_debt = RocNum.min_u64(m.debt + hint_cost, max_debt)
+        cost_txt = if hint_cost > 0 { " (hint debt +25, total ${U64.to_str(next_debt)})" } else { "" }
+        Ok({ ..m, hints: m.hints + 1, debt: next_debt, notice: "${hint_text(m)}${cost_txt}" })
     } else if trimmed == "help" or trimmed == "?" or trimmed == "commands" {
         Ok({ ..m, view_mode: Help, notice: "Help screen (any move returns)." })
     } else if trimmed == "legend" {
         Ok({ ..m, view_mode: Legend, notice: "Symbol legend (any move returns)." })
     } else if trimmed == "char" {
-        Ok({ ..m, notice: "Usage: char kira|brutus|vex" })
+        Ok({ ..m, notice: "ERROR: Usage: char kira|brutus|vex - no turn taken." })
     } else if trimmed == "char kira" or trimmed == "kira" {
-        Ok(reset_keep_meta(m, m.seed, m.mode, Kira))
+        Ok(reset_keep_meta(m, m.seed, m.mode, Kira, "switch"))
     } else if trimmed == "char brutus" or trimmed == "brutus" {
-        Ok(reset_keep_meta(m, m.seed, m.mode, Brutus))
+        Ok(reset_keep_meta(m, m.seed, m.mode, Brutus, "switch"))
     } else if trimmed == "char vex" or trimmed == "vex" {
-        Ok(reset_keep_meta(m, m.seed, m.mode, Vex))
+        Ok(reset_keep_meta(m, m.seed, m.mode, Vex, "switch"))
     } else if trimmed == "mode" {
-        Ok({ ..m, notice: "Usage: mode arcade|duel" })
+        Ok({ ..m, notice: "ERROR: Usage: mode arcade|duel - no turn taken." })
     } else if trimmed == "mode arcade" or trimmed == "arcade" {
-        Ok(reset_keep_meta(m, m.seed, Arcade, m.fighter))
+        Ok(reset_keep_meta(m, m.seed, Arcade, m.fighter, "switch"))
     } else if trimmed == "mode duel" or trimmed == "duel" {
-        Ok(reset_keep_meta(m, m.seed, Duel, m.fighter))
+        Ok(reset_keep_meta(m, m.seed, Duel, m.fighter, "switch"))
     } else if trimmed == "seed" {
-        Ok({ ..m, notice: "Usage: seed <0..999999>" })
+        Ok({ ..m, notice: "ERROR: Usage: seed <0..999999> - no turn taken." })
     } else if Str.starts_with(trimmed, "seed ") {
         val_str = Str.trim(Str.drop_prefix(trimmed, "seed "))
         match U64.from_str(val_str) {
             Ok(s) => if s > max_seed {
-                Ok({ ..m, notice: "Usage: seed <0..999999> (no wrap-around)" })
+                Ok({ ..m, notice: "ERROR: Usage: seed <0..999999> (no wrap-around) - no turn taken." })
             } else {
-                Ok(reset_keep_meta(m, s, m.mode, m.fighter))
+                Ok(reset_keep_meta(m, s, m.mode, m.fighter, "switch"))
             }
-            Err(_) => Ok({ ..m, notice: "Usage: seed <0..999999>" })
+            Err(_) => Ok({ ..m, notice: "ERROR: Usage: seed <0..999999> - no turn taken." })
         }
+    } else if Str.starts_with(trimmed, "char ") {
+        Ok({ ..m, notice: "ERROR: Usage: char kira|brutus|vex - no turn taken." })
+    } else if Str.starts_with(trimmed, "mode ") {
+        Ok({ ..m, notice: "ERROR: Usage: mode arcade|duel - no turn taken." })
     } else {
         Err(NotSetup)
     }
@@ -1610,74 +1722,159 @@ update = |m, _pid, raw| {
         Ok(next) => next
         Err(NotSetup) =>
             if m.phase != "in_progress" {
-                { ..m, notice: "Run ended (${m.phase}). [Next] new run, or reset, mode, char, seed." }
+                { ..m, notice: "ERROR: run ended (${m.phase}) - no turn taken. Use [next] [reset] [hint] [help] [legend], or char/mode/seed." }
             } else {
                 match canonical_cmd(cmd) {
                     Ok(tok) => step_turn({ ..m, view_mode: Play }, tok)
-                    Err(Unknown) => { ..m, notice: "Unknown cmd '${cmd}'. Try help or legend." }
+                    Err(Unknown) =>
+                        if cmd == "" {
+                            { ..m, notice: "ERROR: empty command - no turn taken. Buttons list exact commands; [help] explains." }
+                        } else if List.len(Str.to_utf8(cmd)) > 24 {
+                            { ..m, notice: "ERROR: unknown command - no turn taken. Buttons list exact commands; [help] explains." }
+                        } else {
+                            { ..m, notice: "ERROR: unknown command '${cmd}' - no turn taken. Buttons list exact commands; [help] explains." }
+                        }
                 }
             }
     }
 }
 
 # ---------------------------------------------------------------------------
-# Snapshot / Restore (SB1:<seed>:<mode>:<char>:<cmds>)
+# Snapshot / Restore
+# SB1:<seed>:<mode>:<char>:<cmds>            (legacy, default meta only;
+#                                            byte-identical to old encodes)
+# SB2:<seed>:<mode>:<char>:<cycle>:<debt>:<hints>:<assist>:<view>:<best>:<cmds>:<check>
+# SB2 carries anti-farm/escalation meta so quitting cannot shed it, plus a
+# checksum: tampering is rejected, not silently played. Numbers must be
+# canonical, every field is bounds-checked, token count and total length
+# are capped, and the replay must re-encode to the exact input string.
+# Notice/history/timeline are transient meta and are not encoded.
 # ---------------------------------------------------------------------------
+
+view_snap_code : ViewMode -> Str
+view_snap_code = |v| match v {
+    Play => "P"
+    Help => "H"
+    Legend => "L"
+}
+
+parse_view_snap : Str -> Try(ViewMode, [Invalid])
+parse_view_snap = |v|
+    if v == "P" { Ok(Play) }
+    else if v == "H" { Ok(Help) }
+    else if v == "L" { Ok(Legend) }
+    else { Err(Invalid) }
+
+snap_checksum : Str -> Str
+snap_checksum = |payload| {
+    h = List.fold(Str.to_utf8(payload), 5381, |acc, b| (acc * 33 + U8.to_u64(b)) % 1000003)
+    U64.to_str(h)
+}
 
 snapshot : Model -> Str
 snapshot = |m| {
     cmds = Str.join_with(m.cmd_log, ",")
-    "SB1:${U64.to_str(m.seed)}:${mode_snap_code(m.mode)}:${fighter_snap_code(m.fighter)}:${cmds}"
+    if m.cycle == 0 and m.debt == 0 and m.hints == 0 and m.assist == 0 and m.view_mode == Play and m.best_score == 0 {
+        "SB1:${U64.to_str(m.seed)}:${mode_snap_code(m.mode)}:${fighter_snap_code(m.fighter)}:${cmds}"
+    } else {
+        payload = "SB2:${U64.to_str(m.seed)}:${mode_snap_code(m.mode)}:${fighter_snap_code(m.fighter)}:${U64.to_str(m.cycle)}:${U64.to_str(m.debt)}:${U64.to_str(m.hints)}:${U64.to_str(m.assist)}:${view_snap_code(m.view_mode)}:${U64.to_str(m.best_score)}:${cmds}"
+        "${payload}:${snap_checksum(payload)}"
+    }
 }
 
 replay_tokens : Model, List(Str) -> Try(Model, [BadToken])
 replay_tokens = |start, tokens|
-    List.fold_until(tokens, Ok(start), |acc_res, tok|
-        match acc_res {
-            Err(e) => Break(Err(e))
-            Ok(curr) =>
-                if tok == "" {
-                    Break(Err(BadToken))
-                } else {
-                    match canonical_cmd(tok) {
-                        Err(Unknown) => Break(Err(BadToken))
-                        Ok(norm) =>
-                            if norm != tok or curr.phase != "in_progress" {
-                                Break(Err(BadToken))
-                            } else {
-                                Continue(Ok(step_turn(curr, norm)))
-                            }
+    if List.len(tokens) > max_ticks_limit {
+        Err(BadToken)
+    } else {
+        List.fold_until(tokens, Ok(start), |acc_res, tok|
+            match acc_res {
+                Err(e) => Break(Err(e))
+                Ok(curr) =>
+                    if tok == "" {
+                        Break(Err(BadToken))
+                    } else {
+                        match canonical_cmd(tok) {
+                            Err(Unknown) => Break(Err(BadToken))
+                            Ok(norm) =>
+                                if norm != tok or curr.phase != "in_progress" {
+                                    Break(Err(BadToken))
+                                } else {
+                                    Continue(Ok(step_turn(curr, norm)))
+                                }
+                        }
                     }
-                }
-        }
-    )
+            }
+        )
+    }
+
+# Canonical bounded number: rejects leading zeros, signs and overflow text.
+parse_bounded : Str, U64 -> Try(U64, [Invalid])
+parse_bounded = |text, hi| match U64.from_str(text) {
+    Ok(n) => if n <= hi and U64.to_str(n) == text { Ok(n) } else { Err(Invalid) }
+    Err(_) => Err(Invalid)
+}
 
 restore : Str -> Model
-restore = |raw| {
-    parts = Str.split_on(raw, ":")
-    match parts {
-        [ver, seed_s, mode_s, char_s, cmds_s] =>
-            if ver != "SB1" {
-                init(0)
-            } else {
-                match (U64.from_str(seed_s), parse_mode_snap(mode_s), parse_fighter_snap(char_s)) {
-                    (Ok(seed), Ok(mode), Ok(fighter)) =>
-                        if seed > max_seed {
-                            init(0)
-                        } else {
-                            start = make_run(seed, mode, fighter, 0, RunHistory.empty, Overlay.empty)
+restore = |raw|
+    if List.len(Str.to_utf8(raw)) > 1200 {
+        init(0)
+    } else {
+        match Str.split_on(raw, ":") {
+            [ver, seed_s, mode_s, char_s, cmds_s] =>
+                if ver != "SB1" {
+                    init(0)
+                } else {
+                    match (parse_bounded(seed_s, max_seed), parse_mode_snap(mode_s), parse_fighter_snap(char_s)) {
+                        (Ok(seed), Ok(mode), Ok(fighter)) => {
+                            start = make_run(seed, mode, fighter, 0, RunHistory.empty, Overlay.empty, 0, 0, 0)
                             tokens = if cmds_s == "" { [] } else { Str.split_on(cmds_s, ",") }
                             match replay_tokens(start, tokens) {
                                 Ok(replayed) => if snapshot(replayed) == raw { replayed } else { init(0) }
                                 Err(_) => init(0)
                             }
                         }
-                    _ => init(0)
+                        _ => init(0)
+                    }
                 }
-            }
-        _ => init(0)
+            [ver, seed_s, mode_s, char_s, cycle_s, debt_s, hints_s, assist_s, view_s, best_s, cmds_s, check_s] =>
+                if ver != "SB2" {
+                    init(0)
+                } else {
+                    parsed = (
+                        parse_bounded(seed_s, max_seed),
+                        parse_mode_snap(mode_s),
+                        parse_fighter_snap(char_s),
+                        parse_bounded(cycle_s, max_cycle),
+                        parse_bounded(debt_s, max_debt),
+                        parse_bounded(hints_s, 999),
+                        parse_bounded(assist_s, max_assist),
+                        parse_view_snap(view_s),
+                        parse_bounded(best_s, 10000000),
+                    )
+                    match parsed {
+                        (Ok(seed), Ok(mode), Ok(fighter), Ok(cycle), Ok(debt), Ok(hints), Ok(assist), Ok(view_mode), Ok(best)) => {
+                            payload = "SB2:${seed_s}:${mode_s}:${char_s}:${cycle_s}:${debt_s}:${hints_s}:${assist_s}:${view_s}:${best_s}:${cmds_s}"
+                            if snap_checksum(payload) != check_s {
+                                init(0)
+                            } else {
+                                start = make_run(seed, mode, fighter, best, RunHistory.empty, Overlay.empty, cycle, debt, assist)
+                                tokens = if cmds_s == "" { [] } else { Str.split_on(cmds_s, ",") }
+                                match replay_tokens(start, tokens) {
+                                    Ok(replayed) => {
+                                        restored = { ..replayed, hints, view_mode, best_score: best, debt }
+                                        if snapshot(restored) == raw { restored } else { init(0) }
+                                    }
+                                    Err(_) => init(0)
+                                }
+                            }
+                        }
+                        _ => init(0)
+                    }
+                }
+            _ => init(0)
+        }
     }
-}
 
 # ---------------------------------------------------------------------------
 # Rendering & Views
@@ -1761,9 +1958,9 @@ enemy_telemetry = |m| {
 goal_line : Model -> Str
 goal_line = |m|
     if m.mode == Duel {
-        "GOAL: win 2 duel rounds (best of 3) before tick ${U64.to_str(max_ticks_limit)}; lose 2 rounds, all HP, or time and the run ends."
+        "GOAL: win 2 duel rounds (best of 3) before tick ${U64.to_str(tick_limit(m))} for grade S-F; lose 2 rounds, all HP, or time and the run ends. Win escalates cycle, loss eases it."
     } else {
-        "GOAL: clear both waves on all 3 stages and KO the stage-3 boss before tick ${U64.to_str(max_ticks_limit)}; HP 0 or time out loses."
+        "GOAL: clear both waves on all 3 stages and KO the stage-3 boss before tick ${U64.to_str(tick_limit(m))} for grade S-F; HP 0 or time out loses. Win escalates cycle, loss eases it."
     }
 
 danger_line : Model -> Str
@@ -1775,16 +1972,18 @@ danger_line = |m| {
             _ => Continue(Err(None))
         }
     )
-    if m.phase != "in_progress" {
-        "\nDANGER: none - run ${m.phase}. [Next] new seed or [Reset] replay."
+    if m.phase == "won" {
+        "\nDANGER: none - run won, grade ${grade(m)}. [next] or [reset] escalates to cycle ${U64.to_str(RocNum.min_u64(m.cycle + 1, max_cycle) + 1)}."
+    } else if m.phase != "in_progress" {
+        "\nDANGER: none - run ${m.phase}, grade ${grade(m)}. [next] eases the cycle; [reset] retries with assist ${U64.to_str(RocNum.min_u64(m.assist + 1, max_assist))}."
     } else {
         match winding {
-            Ok(e) => "\nDANGER: ${e.name} telegraphs a strike - [Parry] B, [Roll] R, or shift lane now!"
+            Ok(e) => "\nDANGER: ${e.name} telegraphs a strike - [b] parry, [r] roll, or shift lane now!"
             Err(_) =>
                 if m.player.health.hp * 4 <= m.player.health.max_hp {
                     "\nDANGER: HP critical (${U64.to_str(m.player.health.hp)}) - find + ramen, keep distance!"
-                } else if m.ticks + 30 >= max_ticks_limit {
-                    "\nDANGER: bell at tick ${U64.to_str(max_ticks_limit)} - finish the wave now!"
+                } else if m.ticks + 30 >= tick_limit(m) {
+                    "\nDANGER: bell at tick ${U64.to_str(tick_limit(m))} - finish the wave now!"
                 } else {
                     ""
                 }
@@ -1792,14 +1991,49 @@ danger_line = |m| {
     }
 }
 
-# Declared button rows for the default-controls deck; every label is a real
-# command in the state shown (combat buttons vanish once the run ends).
+# Declared button row for the default-controls deck: labels are exact
+# lowercase commands, sent verbatim by deck, text box and terminal alike,
+# and only commands that do something in the current state are listed
+# (no dead [e] with nothing underfoot, no [u] without meter/target, no
+# edge moves, no tired [k]/[b]/[r]/[t]). Typed aliases still work.
+btn : Bool, Str -> List(Str)
+btn = |cond, label| if cond { [label] } else { [] }
+
 buttons_line : Model -> Str
 buttons_line = |m|
     if m.phase != "in_progress" {
-        "Buttons: [Next] [Reset] [Hint] [Help]"
+        "Buttons: [next] [reset] [hint] [help] [legend]"
     } else {
-        "Buttons: [Left] [Up] [Down] [Right] [Jab] [Heavy] [Special] [Parry]\nButtons: [Roll] [Throw] [Gear] [Wait] [Hint] [Help] [Reset]"
+        spec = fighter_spec(m.fighter)
+        p = m.player
+        stam = p.health.stamina
+        left_blocked = enemy_occupied(m.enemies, p.lane, sat_sub(p.col, 1))
+        right_blocked = enemy_occupied(m.enemies, p.lane, RocNum.min_u64(p.col + 1, grid_cols - 1))
+        jab_ok = match find_front_target(m.enemies, p.lane, p.col, p.facing_right, 1) { Ok(_) => Bool.True, Err(_) => Bool.False }
+        heavy_ok = match find_front_target(m.enemies, p.lane, p.col, p.facing_right, 2) { Ok(_) => Bool.True, Err(_) => Bool.False }
+        special_target = if spec.special_aoe {
+            List.any(m.enemies, |e| RocNum.abs_diff(e.lane, p.lane) <= 1 and RocNum.abs_diff(e.col, p.col) <= 2)
+        } else {
+            match find_front_target(m.enemies, p.lane, p.col, p.facing_right, 3) { Ok(_) => Bool.True, Err(_) => Bool.False }
+        }
+        gear_ok = match pickup_on_cell(m.pickups, p.lane, p.col) { Ok(_) => Bool.True, Err(_) => Bool.False }
+        labels = List.concat(
+            List.concat(
+                List.concat(btn(p.col > 0 and (!left_blocked or p.facing_right), "[a]"), btn(p.lane > 0 and !enemy_occupied(m.enemies, p.lane - 1, p.col), "[w]")),
+                List.concat(btn(p.lane < grid_lanes - 1 and !enemy_occupied(m.enemies, p.lane + 1, p.col), "[s]"), btn(p.col < grid_cols - 1 and (!right_blocked or !p.facing_right), "[d]")),
+            ),
+            List.concat(
+                List.concat(
+                    List.concat(btn(jab_ok, "[j]"), btn(heavy_ok and stam >= 15, "[k]")),
+                    List.concat(btn(special_target and p.meter >= spec.special_cost, "[u]"), btn(stam >= 10, "[b]")),
+                ),
+                List.concat(
+                    List.concat(btn(stam >= 12, "[r]"), btn(jab_ok and stam >= 12, "[t]")),
+                    List.concat(btn(gear_ok, "[e]"), ["[p]", "[hint]", "[help]", "[legend]", "[reset]"]),
+                ),
+            ),
+        )
+        "Buttons: ${Str.join_with(labels, " ")}"
     }
 
 help_view : Model -> Str
@@ -1809,7 +2043,9 @@ help_view = |m|
         "Move: w/up  a/left  s/down  d/right",
         "Combat: j/jab (chain!)  k/heavy (guard break+kb)  u/special (meter)",
         "Defense: b/block (parry window!)  r/roll (i-frames)  t/throw (vs guard)",
-        "Other: e/gear  p/wait  hint  reset  next (after a run)  help  legend",
+        "Other: e/gear  p/wait  hint (3 free, then debt)  reset  next (after a run)  help  legend",
+        "Buttons row lists exact commands valid right now; win escalates cycle, loss eases/assists, abandoning adds debt.",
+        m.notice,
         "Setup: char kira|brutus|vex   mode arcade|duel   seed <N>",
         "Combo: j -> j -> k -> u for massive cancel & finisher bonus!",
         "Back: enter any move command. (${m.phase})",
@@ -1826,6 +2062,7 @@ legend_view = |m|
         "Pickups: + Food(+25HP)  | Pipe(+6ATK)  / Bat(+9ATK+KB)  $ Token(+150)",
         "KO Ghost: x (prior failed run on this stage & seed)",
         "Back: enter any move command. (Stage ${U64.to_str(m.stage)})",
+        m.notice,
         buttons_line(m),
     ], "\n")
 
@@ -1844,7 +2081,7 @@ view = |m|
             }
             hdr = "STREET BRAWLER  ${mode_hdr}  ${def.name}  [${m.phase}]"
             stats = "${spec.name} HP ${U64.to_str(m.player.health.hp)}/${U64.to_str(m.player.health.max_hp)}  STM ${U64.to_str(m.player.health.stamina)}  MTR ${U64.to_str(m.player.meter)}/${U64.to_str(m.player.max_meter)}  WEP ${equipped_weapon_label(m.player.inventory)}"
-            combo = "SCORE ${U64.to_str(m.score)} (BEST ${U64.to_str(m.best_score)})  COMBO ${U64.to_str(m.player.combo_count)}  RANK ${style_rank(m.player.style_points)}  TICK ${U64.to_str(m.ticks)}/${U64.to_str(max_ticks_limit)}"
+            combo = "SCORE ${U64.to_str(m.score)} (BEST ${U64.to_str(m.best_score)})  GRADE ${grade(m)}  CYCLE ${U64.to_str(m.cycle + 1)}  DEBT ${U64.to_str(m.debt)}  COMBO ${U64.to_str(m.player.combo_count)}  RANK ${style_rank(m.player.style_points)}  TICK ${U64.to_str(m.ticks)}/${U64.to_str(tick_limit(m))}"
             border = "  +${Str.repeat("---", grid_cols)}+"
             ghosts = RunHistory.ghosts_on_floor_for_seed(m.history, m.stage, m.seed)
             lanes = Str.join_with([render_lane(m, ghosts, 0), render_lane(m, ghosts, 1), render_lane(m, ghosts, 2)], "\n")
@@ -1957,6 +2194,11 @@ records = |m| {
         "\"parry_count\":${U64.to_str(m.parry_count)}",
         "\"ticks\":${U64.to_str(m.ticks)}",
         "\"phase\":${quote_json(m.phase)}",
+        "\"grade\":${quote_json(grade(m))}",
+        "\"cycle\":${U64.to_str(m.cycle)}",
+        "\"debt\":${U64.to_str(m.debt)}",
+        "\"hints\":${U64.to_str(m.hints)}",
+        "\"assist\":${U64.to_str(m.assist)}",
         "\"snapshot\":${quote_json(snapshot(m))}",
         "\"app_result\":${app_result}",
         "\"graph_records\":${graph_records_json(m)}",
@@ -2216,13 +2458,14 @@ expect {
         Str.contains(view(stepped), " x ")
 }
 
-# 26. Best score persists across reset, char change, and seed change
+# 26. Best score persists across reset, char change, and seed change, but
+# unfinished score never banks into it (reset-farming a partial score).
 expect {
-    m0 = { ..init(0), score: 777 }
+    m0 = { ..init(0), score: 777, best_score: 555 }
     m1 = update(m0, 1, "reset")
     m2 = update(m1, 1, "seed 12")
     m3 = update(m2, 1, "char brutus")
-    m1.best_score == 777 and m2.best_score == 777 and m3.best_score == 777 and m3.score == 0
+    m1.best_score == 555 and m2.best_score == 555 and m3.best_score == 555 and m3.score == 0
 }
 
 # 27. Duel mode starts best-of-3 with Combat.DuelState and tracks round wins/champion
@@ -2323,7 +2566,7 @@ expect {
 }
 
 # 37. Quarter fixes: arrow-key escapes move, buttons in view, next after end.
-expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and Str.contains(view(init(0)), "[Jab]")
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and Str.contains(view(init(0)), "Buttons: [a] [w] [s] [d]")
 expect {
     ended = { ..init(0), phase: "lost" }
     update(ended, 1, "next").seed == 1 and update(ended, 1, "next").phase == "in_progress" and update(init(0), 1, "next").seed == 0
@@ -2335,10 +2578,10 @@ expect {
     m0 = init(0)
     v = view(m0)
     ended = { ..m0, phase: "lost" }
-    Str.contains(v, "Buttons: [Left] [Up] [Down] [Right] [Jab]") and
-        Str.contains(v, "[Gear] [Wait] [Hint] [Help] [Reset]") and
-        Str.contains(v, "GOAL:") and
-        Str.contains(view(ended), "Buttons: [Next] [Reset] [Hint] [Help]") and
+    Str.contains(v, "Buttons: [a] [w] [s] [d] [b] [r] [p] [hint] [help] [legend] [reset]") and
+        !Str.contains(v, "[j]") and !Str.contains(v, "[u]") and !Str.contains(v, "[e]") and
+        Str.contains(v, "GOAL:") and Str.contains(v, "GRADE F") and
+        Str.contains(view(ended), "Buttons: [next] [reset] [hint] [help] [legend]") and
         update(m0, 1, "Gear") == update(m0, 1, "e") and
         update(m0, 1, "Left") == update(m0, 1, "a") and
         update(m0, 1, "^") == update(m0, 1, "w") and
@@ -2396,4 +2639,119 @@ expect {
     m = play(init(0), List.repeat("p", 220))
     m.phase == "lost" and m.run_recorded and
         update(m, 1, "Reset").phase == "in_progress"
+}
+
+# 43. Buttons are state-aware exact commands: adjacent foe adds [j]/[k]/[t],
+# meter+target adds [u], gear underfoot adds [e], top lane drops [w],
+# tired drops [k]/[b]/[r]/[t]; every listed label works verbatim.
+expect {
+    foe = make_enemy(99, Brawler, 1, 3, 1)
+    pk : Pickup
+    pk = { id: 60, kind: Pipe, lane: 1, col: 2 }
+    near = { ..init(0), enemies: [foe], pickups: [pk], player: { ..make_player(Kira), meter: 80 } }
+    v = view(near)
+    top = { ..near, player: { ..near.player, lane: 0 } }
+    tired_h = match Health.spend_stamina(make_health(90, 60, 0), 55) { Ok(h) => h, Err(_) => make_health(90, 60, 0) }
+    tired = { ..near, player: { ..near.player, health: tired_h } }
+    Str.contains(v, "[j] [k] [u] [b] [r] [t] [e] [p]") and
+        !Str.contains(view(top), "[w]") and
+        !Str.contains(view(tired), "[k]") and !Str.contains(view(tired), "[b]") and
+        update(near, 1, "j").ticks == 1 and update(near, 1, "e").ticks == 1
+}
+
+# 44. Junk is a loud ERROR with zero state change beyond the notice:
+# unknown, empty, bad setup args, and combat commands after the run ends.
+expect {
+    m0 = play(init(0), ["d", "p"])
+    junk = update(m0, 1, "frobnicate")
+    empty = update(m0, 1, "   ")
+    bad_char = update(m0, 1, "char nobody")
+    bad_mode = update(m0, 1, "mode turbo")
+    ended = { ..m0, phase: "lost" }
+    late = update(ended, 1, "j")
+    Str.starts_with(junk.notice, "ERROR:") and junk.ticks == m0.ticks and
+        junk.score == m0.score and junk.enemies == m0.enemies and junk.cmd_log == m0.cmd_log and
+        Str.starts_with(empty.notice, "ERROR:") and empty.ticks == m0.ticks and
+        Str.starts_with(bad_char.notice, "ERROR:") and bad_char.fighter == m0.fighter and
+        Str.starts_with(bad_mode.notice, "ERROR:") and bad_mode.mode == m0.mode and
+        Str.starts_with(late.notice, "ERROR:") and late.ticks == ended.ticks
+}
+
+# 45. Anti-farm debt: hints past the free 3 cost debt; abandoning a started
+# run via reset OR seed switch adds debt; debt survives both.
+expect {
+    hinted = play(init(0), ["hint", "hint", "hint", "hint", "hint"])
+    moved = update(hinted, 1, "d")
+    via_reset = update(moved, 1, "reset")
+    via_seed = update(moved, 1, "seed 7")
+    hinted.hints == 5 and hinted.debt == 50 and hinted.ticks == 0 and
+        via_reset.debt == 200 and via_seed.debt == 200 and via_seed.seed == 7
+}
+
+# 46. Hold-[b] parry farm is capped: guard costs stamina and parry score
+# diminishes to zero, so 30 blocks cannot bank unbounded score.
+expect {
+    m = play(init(0), List.repeat("b", 30))
+    m.score <= 900 and m.player.health.stamina < m.player.health.max_stamina
+}
+
+# 47. Win button-only to completion (only [j] presses, staged 1-hit foes),
+# grade shown, then [next] escalates: cycle up, foes scaled, bell sooner.
+expect {
+    weak = { ..make_enemy(1, Brawler, 1, 3, 1), hp: 4 }
+    s1 = { ..init(0), enemies: [weak] }
+    a = update(s1, 1, "j")
+    b = update({ ..a, enemies: [weak] }, 1, "j")
+    c = update({ ..b, enemies: [weak] }, 1, "j")
+    d = update({ ..c, enemies: [weak] }, 1, "j")
+    e = update({ ..d, enemies: [weak] }, 1, "j")
+    won = update({ ..e, enemies: [weak] }, 1, "j")
+    nxt = update(won, 1, "next")
+    Str.contains(view(s1), "[j]") and won.phase == "won" and
+        Str.contains(view(won), "GRADE ") and Str.contains(view(won), "[next]") and
+        nxt.cycle == 1 and nxt.seed == 1 and tick_limit(nxt) == 215 and
+        List.any(nxt.enemies, |x| x.max_hp > 24 or x.attack > 8)
+}
+
+# 48. Lose button-only to completion ([p] only), then [reset] retries with
+# assist + starting meter and [next] eases a raised cycle back down.
+expect {
+    lost = play(init(0), List.repeat("p", 220))
+    retry = update(lost, 1, "reset")
+    hard_lost = { ..lost, cycle: 3 }
+    eased = update(hard_lost, 1, "next")
+    lost.phase == "lost" and Str.contains(view(lost), "GRADE ") and
+        retry.assist == 1 and retry.player.meter == 40 and retry.phase == "in_progress" and
+        eased.cycle == 2 and eased.assist == 0
+}
+
+# 49. SB2 snapshot carries debt/hints/cycle/view/best with checksum;
+# legacy SB1 stays byte-identical; tampered, out-of-bounds, non-canonical
+# and over-long snapshots are rejected to init(0).
+expect {
+    hinted = play(init(0), ["hint", "hint", "hint", "hint"])
+    moved = update(hinted, 1, "d")
+    snap = snapshot(moved)
+    back = restore(snap)
+    legacy = "SB1:0:A:K:d,d"
+    Str.starts_with(snap, "SB2:0:A:K:0:25:4:0:P:0:d:") and
+        snapshot(back) == snap and back.debt == 25 and back.hints == 4 and
+        snapshot(restore(legacy)) == legacy and
+        restore("SB1:007:A:K:") == init(0) and
+        restore("SB2:0:A:K:99:0:0:0:P:0::0") == init(0) and
+        restore("SB2:0:A:K:0:25:4:0:P:0:d:1") == init(0) and
+        restore("SB1:0:A:K:${Str.join_with(List.repeat("p", 221), ",")}") == init(0)
+}
+
+# 50. Seed shapes stage 1 (archetypes/lanes/pickups roll) and grade bands
+# cap under debt/assist.
+expect {
+    a = init(0)
+    b = init(5)
+    rich = { ..init(0), phase: "won", score: 4000 }
+    indebted = { ..rich, debt: 700 }
+    assisted = { ..rich, assist: 1 }
+    (a.enemies != b.enemies or a.pickups != b.pickups) and
+        grade(rich) == "S" and grade(indebted) == "D" and grade(assisted) == "B" and
+        grade(init(0)) == "F"
 }

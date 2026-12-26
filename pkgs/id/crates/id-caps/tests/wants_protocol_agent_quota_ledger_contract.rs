@@ -33,10 +33,8 @@ fn quota(frames: u64, tool_calls: u64, program_invocations: u64) -> Quota {
 fn class_with(budget: Quota, replenishment: Option<(u64, Quota)>) -> QuotaClass {
     QuotaClass {
         budget,
-        replenishment: replenishment.map(|(every_secs, amount)| Replenishment {
-            every_secs,
-            amount,
-        }),
+        replenishment: replenishment
+            .map(|(every_secs, amount)| Replenishment { every_secs, amount }),
     }
 }
 
@@ -392,11 +390,17 @@ fn store_stale_generation_close_is_ignored_while_and_after_new_holder_runs() -> 
     // Current holder closes cleanly and banks spend = 2.
     assert!(store.close(holder));
     assert!(!store.is_checked_out(&AGENT_A, "w1"));
-    assert_eq!(store.spend_for_agent(&AGENT_A, "w1", 1), Some(quota(0, 2, 0)));
+    assert_eq!(
+        store.spend_for_agent(&AGENT_A, "w1", 1),
+        Some(quota(0, 2, 0))
+    );
 
     // Stale close even AFTER the new holder has closed must still return false and not overwrite.
     assert!(!store.close(stale_a));
-    assert_eq!(store.spend_for_agent(&AGENT_A, "w1", 1), Some(quota(0, 2, 0)));
+    assert_eq!(
+        store.spend_for_agent(&AGENT_A, "w1", 1),
+        Some(quota(0, 2, 0))
+    );
     Ok(())
 }
 
@@ -414,7 +418,10 @@ fn store_owner_views_read_per_agent_and_per_role_without_advancing_clock() -> Te
     charge_ok(&mut b, 0, quota(0, 3, 0))?;
     assert!(store.close(b));
 
-    assert_eq!(store.spend_for_agent(&AGENT_A, "w1", 60), Some(quota(0, 1, 0)));
+    assert_eq!(
+        store.spend_for_agent(&AGENT_A, "w1", 60),
+        Some(quota(0, 1, 0))
+    );
     assert_eq!(store.spend_for_agent(&AGENT_A, "missing", 60), None);
     assert_eq!(store.spend_for_agent(&AGENT_C, "w1", 60), None);
 

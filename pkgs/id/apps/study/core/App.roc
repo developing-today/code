@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -364,13 +365,13 @@ reveal_quiz = |model| {
 resolve_quiz : Model, Str -> Model
 resolve_quiz = |model, prefix| {
     if model.quiz_lives == 0 {
-        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, quiz_best: max_u64(model.quiz_best, model.quiz_score),
+        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, quiz_best: RocNum.max_u64(model.quiz_best, model.quiz_score),
             last_msg: "${prefix} GAME_OVER LOSE score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} restart for a new quarter or study" }
     } else if model.quiz_round >= model.quiz_rounds_total {
         won = model.quiz_correct >= model.quiz_needed
         outcome = if won { "WIN" } else { "LOSE" }
-        { ..model, quiz_over: Bool.True, quiz_won: won, quiz_best: max_u64(model.quiz_best, model.quiz_score),
-            last_msg: "${prefix} GAME_OVER ${outcome} score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(max_u64(model.quiz_best, model.quiz_score))} restart for a new quarter or study" }
+        { ..model, quiz_over: Bool.True, quiz_won: won, quiz_best: RocNum.max_u64(model.quiz_best, model.quiz_score),
+            last_msg: "${prefix} GAME_OVER ${outcome} score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(RocNum.max_u64(model.quiz_best, model.quiz_score))} restart for a new quarter or study" }
     } else {
         { ..model, last_msg: "${prefix} enter next for round ${U64.to_str(model.quiz_round + 1)}" }
     }
@@ -429,9 +430,6 @@ builtin_question = |round| {
 
 normalize_answer : Str -> Str
 normalize_answer = |raw| RocText.text_of(List.map(Str.to_utf8(trim_text(raw)), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
 
 add_card : Model, Str, Str -> Model
 add_card = |model, front, back| {

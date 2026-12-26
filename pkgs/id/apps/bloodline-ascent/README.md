@@ -22,7 +22,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 
 `app.toml` declares app ID `bloodline-ascent` (`name = "Bloodline Ascent"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "lineage"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/bloodline-ascent` (`mode = "adapter"`, `wasm_bundle = "web/bloodline-ascent-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`).
 
 ## Spire Map (5x5 per Floor, 6 Floors)
 

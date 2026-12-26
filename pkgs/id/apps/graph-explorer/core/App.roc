@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -957,14 +958,14 @@ challenge_tries_for : U64 -> U64
 challenge_tries_for = |level| if level >= 6 { 2 } else { 3 }
 
 challenge_hint_cost_for : U64 -> U64
-challenge_hint_cost_for = |level| if level >= 7 { 90 } else { 30 + sat_sub(level, 1) * 10 }
+challenge_hint_cost_for = |level| if level >= 7 { 90 } else { 30 + RocNum.sub_floor(level, 1) * 10 }
 
 # Round-order variant: each new attempt rotates which statistic each round
 # asks, so restart/next is not a replay of a memorised sequence. Attempt 1
 # (and legacy snapshots with no attempt count) keep the original order.
 challenge_variant : U64 -> U64
 challenge_variant = |attempts| {
-    v = sat_sub(attempts, 1)
+    v = RocNum.sub_floor(attempts, 1)
     v - (v / 3) * 3
 }
 
@@ -1013,7 +1014,7 @@ challenge_buttons = |ch|
     }
 
 challenge_base_for : U64, U64 -> U64
-challenge_base_for = |round, level| 100 + sat_sub(round, 1) * 50 + sat_sub(level, 1) * 50
+challenge_base_for = |round, level| 100 + RocNum.sub_floor(round, 1) * 50 + RocNum.sub_floor(level, 1) * 50
 
 challenge_max_from : U64, U64, U64 -> U64
 challenge_max_from = |round, level, streak|
@@ -1031,7 +1032,7 @@ challenge_score_cap = |level, completed, correct|
     if correct == 0 or completed == 0 {
         0
     } else {
-        challenge_base_sum(level, sat_sub(completed, correct) + 1, completed) + 25 * (correct * sat_sub(correct, 1) / 2)
+        challenge_base_sum(level, RocNum.sub_floor(completed, correct) + 1, completed) + 25 * (correct * RocNum.sub_floor(correct, 1) / 2)
     }
 
 challenge_base_sum : U64, U64, U64 -> U64
@@ -1047,13 +1048,13 @@ challenge_base_sum = |level, from_round, to_round|
 challenge_banked_cap : U64 -> U64
 challenge_banked_cap = |level| {
     # Closed form of sum over lower levels of (1250 + 250 * (level - 1)).
-    n = sat_sub(level, 1)
-    n * 1250 + 125 * n * sat_sub(n, 1)
+    n = RocNum.sub_floor(level, 1)
+    n * 1250 + 125 * n * RocNum.sub_floor(n, 1)
 }
 
 challenge_danger : Challenge -> Str
 challenge_danger = |ch|
-    if ch.phase == "playing" and ch.score + sat_sub(challenge_max_from(ch.round, ch.level, ch.streak), ch.penalty) < ch.goal {
+    if ch.phase == "playing" and ch.score + RocNum.sub_floor(challenge_max_from(ch.round, ch.level, ch.streak), ch.penalty) < ch.goal {
         " DANGER: goal out of reach even with perfect answers - play for the grade, or restart/off."
     } else if ch.phase == "playing" and ch.tries == 1 and ch.lives == 1 {
         " DANGER: last try and last life - a miss ends the run!"
@@ -1131,9 +1132,6 @@ challenge_locked = |model| {
     challenge_reply(model, ch, "challenge_locked", challenge_playing_lines(ch, head))
 }
 
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a >= b { a - b } else { 0 }
-
 clamp_u64 : U64, U64 -> U64
 clamp_u64 = |v, cap| if v > cap { cap } else { v }
 
@@ -1147,7 +1145,7 @@ challenge_question_for = |frame, level, round, variant| {
     ring1 = List.len(List.keep_if(frame.nodes, |n| n.ring == 1))
     beyond_focus = List.len(List.keep_if(frame.nodes, |n| n.ring >= 1))
     tree_edges = List.len(List.keep_if(frame.edges, |e| e.is_tree))
-    non_tree = sat_sub(edges, tree_edges)
+    non_tree = RocNum.sub_floor(edges, tree_edges)
     more_sum = List.fold(frame.nodes, 0, |acc, n| acc + n.more)
     badge_sum = List.fold(frame.nodes, 0, |acc, n| acc + List.len(n.badges))
     angle_max = List.fold(frame.nodes, 0, |acc, n| if n.angle > acc { n.angle } else { acc })
@@ -1424,7 +1422,7 @@ apply_answer_value = |model, guess| {
     } else if guess == ch.answer {
         base = challenge_base_for(ch.round, ch.level)
         bonus = ch.streak * 25
-        award = sat_sub(base + bonus, ch.penalty)
+        award = RocNum.sub_floor(base + bonus, ch.penalty)
         next_streak = ch.streak + 1
         next_ch = {
             ..ch,
@@ -1432,18 +1430,18 @@ apply_answer_value = |model, guess| {
             streak: next_streak,
             best_streak: if next_streak > ch.best_streak { next_streak } else { ch.best_streak },
             correct: ch.correct + 1,
-            penalty: sat_sub(ch.penalty, base + bonus),
+            penalty: RocNum.sub_floor(ch.penalty, base + bonus),
         }
         head = "CORRECT +${U64.to_str(award)} points (base ${U64.to_str(base)} + streak bonus ${U64.to_str(bonus)} - hint penalty ${U64.to_str(ch.penalty)}) streak=${U64.to_str(next_streak)}"
         challenge_advance(model, next_ch, head)
     } else {
-        tries_left = sat_sub(ch.tries, 1)
+        tries_left = RocNum.sub_floor(ch.tries, 1)
         if tries_left > 0 {
             next_ch = { ..ch, tries: tries_left, streak: 0 }
             head = ["WRONG tries_left=${U64.to_str(tries_left)} lives=${U64.to_str(ch.lives)} streak reset.${challenge_danger(next_ch)}"]
             challenge_reply(model, next_ch, "", challenge_playing_lines(next_ch, head))
         } else {
-            lives_left = sat_sub(ch.lives, 1)
+            lives_left = RocNum.sub_floor(ch.lives, 1)
             failed_ch = { ..ch, tries: 0, lives: lives_left, streak: 0 }
             head = "WRONG round ${U64.to_str(ch.round)} failed - a life lost, lives_left=${U64.to_str(lives_left)}."
             if lives_left == 0 {
@@ -2287,12 +2285,12 @@ restore_challenge = |doc, frame| {
     penalty = clamp_u64(RocJson.get_number_u64_or(doc, "ch_penalty", 0), 999999)
     attempts = clamp_u64(RocJson.get_number_u64_or(doc, "ch_attempts", 0), 9999)
     if (phase == "playing" or phase == "won" or phase == "lost") and round >= 1 and round <= challenge_rounds and !(phase == "playing" and !frame.ok) {
-        completed = if phase == "playing" { sat_sub(round, 1) } else { challenge_rounds }
+        completed = if phase == "playing" { RocNum.sub_floor(round, 1) } else { challenge_rounds }
         correct = clamp_u64(RocJson.get_number_u64_or(doc, "ch_correct", 0), completed)
-        failures = sat_sub(completed, correct)
+        failures = RocNum.sub_floor(completed, correct)
         lives_cap = challenge_lives_for(level)
         # Lives are derived, never trusted: failures already spent them.
-        lives = sat_sub(lives_cap, failures)
+        lives = RocNum.sub_floor(lives_cap, failures)
         tries_cap = challenge_tries_for(level)
         tries_raw = clamp_u64(RocJson.get_number_u64_or(doc, "ch_tries", tries_cap), tries_cap)
         # Score is capped at what the correct rounds could have earned, so

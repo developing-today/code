@@ -37,8 +37,17 @@ for (const cents of [0, 1, 5, 99, 4250, 99999999]) {
 const snapshot = bill.snapshot();
 bill.update(1, "split 12.00 0 0");
 assert.equal(bill.records().ok, false);
-assert.equal(bill.snapshot(), snapshot);
+// Panel.keep_status preserves the rejection without changing the saved split.
+const rejected = bill.snapshot();
+assert.match(snapshot, /\n#status 1 [^\n]*$/);
+assert.match(rejected, /\n#status 0 [^\n]*$/);
+const body = text => text.slice(0, text.lastIndexOf("\n#status "));
+assert.equal(body(rejected), body(snapshot));
+bill.restore(rejected);
+assert.equal(bill.records().ok, false);
+assert.equal(bill.snapshot(), rejected);
 bill.restore(snapshot);
+assert.equal(bill.records().ok, true);
 assert.equal(bill.snapshot(), snapshot);
 
 // Oracle: scaling back must recover the original quantities after

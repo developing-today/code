@@ -190,7 +190,9 @@ async fn the_bridge_answers_a_live_form_and_the_host_accepts_it() {
                 | RemoteSessionUpdate::Records(_)
                 | RemoteSessionUpdate::Documents(_)
                 | RemoteSessionUpdate::Document(_)
-                | RemoteSessionUpdate::ProviderRequest(_) => {}
+                | RemoteSessionUpdate::ProviderRequest(_)
+                | RemoteSessionUpdate::BlobStored(_)
+                | RemoteSessionUpdate::Shared(_) => {}
             }
         }
     })

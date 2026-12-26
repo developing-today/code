@@ -9,6 +9,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// The snapshot keeps the notice line so a restored world publishes the same
+// records (#32066); a refused command may change only that line.
+const withoutStatus = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/killer-sudoku-web.wasm", import.meta.url));
 
@@ -74,6 +82,10 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
     assert.ok(total >= 1 && total <= 30, `cage ${k} total ${total}`);
   }
   assert.equal(initial.won, false);
+  assert.equal(initial.lost, false);
+  assert.match(game.view(), /GOAL: fill every row, column and box/);
+  assert.match(game.view(), /DANGER: \d mistakes lose the game/);
+  assert.match(game.view(), /^Buttons: \[hint\]$/m);
   assert.ok(Object.keys(clues).includes(initial.level));
   const givens = parse(initial.givens);
   assert.deepEqual(parse(initial.cells), givens);
@@ -89,7 +101,8 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   for (const bad of [`place ${spot(given)} 5`, `clear ${spot(given)}`, `place ${spot(empties[0])} 0`, "place 10 1 1", `clear ${spot(empties[0])}`, "7", "nonsense", click("primary", 9, 0)]) {
     const before = game.snapshot();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.equal(withoutStatus(game.snapshot()), withoutStatus(before), `illegal move changed state: ${bad}`);
+    assert.match(game.view(), /Notice: REJECTED:/, `illegal move not loud: ${bad}`);
   }
 
   // A wrong digit that repeats in its row is a mistake and is flagged.
@@ -98,6 +111,7 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   game.update(1, click("primary", e % 9, Math.floor(e / 9)));
   assert.equal(game.records().selected, e);
   assert.match(game.view(), /cage \S+ total \d+ over \d cells/);
+  assert.match(game.view(), /^Buttons: \[1\] \[2\] \[3\] \[4\] \[5\] \[6\] \[7\] \[8\] \[9\] \[n1\]/m);
   game.update(1, String(rowDigit));
   assert.equal(game.records().mistakes, 1);
   assert.ok(game.records().conflicts.includes(e));
@@ -127,9 +141,76 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.deepEqual(parse(done.cells), answer);
   assert.equal(done.mistakes, 1);
   assert.equal(done.app_result.outcome, "won");
+  assert.match(game.view(), /SOLVED grade [SABC]/);
+  assert.match(game.view(), /^Buttons: \[next\] \[undo\] \[reset\]$/m);
   const after = game.snapshot();
   game.update(1, click("secondary", e % 9, Math.floor(e / 9)));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(after), "moves after the win are rejected");
   played += 1;
 }
 console.log(`Killer Sudoku web WASM solved and won ${played} seeded deals from the givens and cages alone`);
+
+// Lose to completion on easy: replaying a row-conflicting digit reaches
+// the mistake limit, after which board moves are rejected loudly and the
+// reset/next button labels preserve the setup. Then the hint cap and
+// snapshot forgery bounds.
+{
+  const game = await WebWasmApp.instantiate(bytes, 0n);
+  game.update(1, "new 2 easy");
+  const start = game.records();
+  assert.equal(start.level, "easy");
+  assert.equal(start.mistake_limit, 5);
+  const givens = parse(start.givens);
+  const e = givens.findIndex((v, i) => !v && givens.slice(i - (i % 9), i - (i % 9) + 9).some(Boolean));
+  const rowDigit = givens.slice(e - (e % 9), e - (e % 9) + 9).find(Boolean);
+  game.update(1, click("primary", e % 9, Math.floor(e / 9)));
+  for (let k = 0; k < 5; k++) {
+    game.update(1, String(rowDigit));
+    if (k < 4) game.update(1, "0");
+  }
+  const doomed = game.records();
+  assert.equal(doomed.lost, true);
+  assert.equal(doomed.grade, "F");
+  assert.equal(doomed.app_result.outcome, "lost");
+  assert.match(game.view(), /GAME OVER grade F/);
+  assert.match(game.view(), /^Buttons: \[reset\] \[next\]$/m);
+  const frozen = game.snapshot();
+  game.update(1, "hint");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(frozen), "hint after a loss changed state");
+  assert.match(game.view(), /Notice: REJECTED:/);
+  game.update(1, "reset");
+  assert.equal(game.records().lost, false);
+  assert.equal(game.records().mistakes, 0);
+  assert.equal(game.records().seed, 2);
+
+  // Addressed hints are rejected (no oracle probing); bare hints cap out.
+  const beforeProbe = game.snapshot();
+  game.update(1, `hint ${Math.floor(e / 9) + 1} ${(e % 9) + 1} ${rowDigit}`);
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(beforeProbe), "addressed hint changed state");
+  for (let k = 0; k < 5; k++) game.update(1, "hint");
+  assert.equal(game.records().hints, 5);
+  assert.equal(game.records().hints_left, 0);
+  const capped = game.snapshot();
+  game.update(1, "hint");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(capped), "hint past the cap changed state");
+  assert.match(game.view(), /Notice: REJECTED: hint cap reached/);
+  assert.ok(!/^Buttons:.*\[hint\]/m.test(game.view()), "capped hint still offered as a button");
+
+  // Forged snapshots restore the fresh seed-zero game.
+  const forgedHints = JSON.parse(game.snapshot());
+  forgedHints.hints = 999;
+  const resumed = await WebWasmApp.instantiate(bytes, 0n);
+  resumed.restore(JSON.stringify(forgedHints));
+  assert.equal(resumed.records().seed, 0);
+  assert.equal(resumed.records().hints, 0);
+  const { first: answer } = solve(givens, start.cage_of, start.cage_sums);
+  const rows = Array.from({ length: 9 }, (_, r) => answer.slice(r * 9, r * 9 + 9).join(""));
+  const forgedGivens = JSON.parse(game.snapshot());
+  forgedGivens.givens = rows;
+  forgedGivens.cells = rows;
+  forgedGivens.won = true;
+  resumed.restore(JSON.stringify(forgedGivens));
+  assert.equal(resumed.records().seed, 0);
+  assert.equal(resumed.records().won, false);
+}
+console.log("Killer Sudoku loss, hint cap, oracle rejection and snapshot forgery bounds checked");

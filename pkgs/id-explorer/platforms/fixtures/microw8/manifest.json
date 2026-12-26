@@ -1,0 +1,56 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "microw8/beacon-wasm",
+    "systemId": "microw8",
+    "profileId": "microw8-v1",
+    "title": "Beacon (.wasm)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "78472c84ae31fdba28db4bf595d7e332cbf6a0d9d8f6dda372c42f757a9f67bd",
+    "sizeBytes": 579,
+    "description": "Original clean-room MicroW8 Zig 0.16.0 fixture exercising 320x240 8bpp framebuffer, custom 256-color palette, TIME_MS, BUTTONS, MOUSE_X/Y, and allowlisted drawing helpers.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/microw8.json",
+    "quirks": {
+      "format": "wasm"
+    },
+    "keyMap": {
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "Button A (expand pulse)"
+    },
+    "deepLink": "/try/system/microw8/cart/beacon-wasm/?sha256=78472c84ae31"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "microw8/beacon-uw8",
+    "systemId": "microw8",
+    "profileId": "microw8-v1",
+    "title": "Beacon (.uw8)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "7d62063d7d197fbea740ac730bd5f648b87e7c0483f8ed5e1d2ea16b688a0845",
+    "sizeBytes": 591,
+    "description": "Beacon packaged in a validated uncompressed .uw8 container header.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/microw8.json",
+    "quirks": {
+      "format": "uw8"
+    },
+    "keyMap": {
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "Button A (expand pulse)"
+    },
+    "deepLink": "/try/system/microw8/cart/beacon-uw8/?sha256=7d62063d7d19"
+  }
+]

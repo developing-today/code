@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -240,14 +241,8 @@ upper_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >=
 tabs_to_spaces : Str -> Str
 tabs_to_spaces = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b == 9 { 32 } else { b }))
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 clamp_u64 : U64, U64, U64 -> U64
-clamp_u64 = |v, lo, hi| min_u64(max_u64(v, lo), hi)
+clamp_u64 = |v, lo, hi| RocNum.min_u64(RocNum.max_u64(v, lo), hi)
 
 arity_msg : Model, Str -> Model
 arity_msg = |model, usage| with_msg(model, "ERROR usage: ${usage} - nothing changed")
@@ -315,8 +310,8 @@ help_msg = |model| if model.game_status == 1 { "${help_text} ${buttons_of(model)
 ## raises difficulty), exactly as starting the next campaign would.
 reset_model : Model -> Model
 reset_model = |model| {
-    campaign = if model.game_level > 0 { min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
-    difficulty = if model.game_status == 2 { min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
+    campaign = if model.game_level > 0 { RocNum.min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
+    difficulty = if model.game_status == 2 { RocNum.min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
     shown_campaign = campaign + 1
     {
         ..model,
@@ -432,7 +427,7 @@ variant_of : Model -> U64
 variant_of = |model| (model.seed % 8 + model.game_campaign % 8) % 8
 
 difficulty_step : Model -> U64
-difficulty_step = |model| min_u64(model.game_difficulty, 3)
+difficulty_step = |model| RocNum.min_u64(model.game_difficulty, 3)
 
 round_of : U64, U64 -> Round
 round_of = |level, variant| match level {
@@ -503,7 +498,7 @@ current_round = |model| round_of(model.game_level, variant_of(model))
 
 ## Difficulty tightens the tolerance (never below 1).
 tol_of : Model, Round -> U64
-tol_of = |model, round| max_u64(round.tol / (1 + difficulty_step(model)), 1)
+tol_of = |model, round| RocNum.max_u64(round.tol / (1 + difficulty_step(model)), 1)
 
 ## Hints already paid for stay visible in every prompt/status, so a
 ## score/help/restore round-trip never loses revealed information.
@@ -591,8 +586,8 @@ game_start = |model| {
     if model.game_status == 1 {
         with_msg(model, "GAME already playing round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first")
     } else {
-        campaign = if model.game_level > 0 { min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
-        difficulty = if model.game_status == 2 { min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
+        campaign = if model.game_level > 0 { RocNum.min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
+        difficulty = if model.game_status == 2 { RocNum.min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
         next = {
             ..save_prev(model),
             game_level: 1,
@@ -690,7 +685,7 @@ game_adjust = |model, verb| {
             1000
         }
         pending = if Str.starts_with(verb, "add") {
-            min_u64(model.game_pending + amount, 99999)
+            RocNum.min_u64(model.game_pending + amount, 99999)
         } else if model.game_pending >= amount {
             model.game_pending - amount
         } else {
@@ -821,18 +816,18 @@ game_undo = |model| {
         with_msg(model, "GAME finished - undo cannot resurrect a won or lost challenge. Type play or next for another campaign, or use the calculator.")
     } else {
         live = model.game_status == 1 and model.prev_status == 1
-        lives = if live { min_u64(model.prev_lives, model.game_lives) } else { model.prev_lives }
+        lives = if live { RocNum.min_u64(model.prev_lives, model.game_lives) } else { model.prev_lives }
         tries = if live and model.game_lives < model.prev_lives {
             model.game_tries
         } else if live and model.prev_level == model.game_level {
-            min_u64(model.prev_tries, model.game_tries)
+            RocNum.min_u64(model.prev_tries, model.game_tries)
         } else {
             model.prev_tries
         }
-        hints = if live { max_u64(model.prev_hints, model.game_hints) } else { model.prev_hints }
-        score = if live { min_u64(model.prev_score, model.game_score) } else { model.prev_score }
-        streak = if live { min_u64(model.prev_streak, model.game_streak) } else { model.prev_streak }
-        misses = if live { max_u64(model.prev_misses, model.game_misses) } else { model.prev_misses }
+        hints = if live { RocNum.max_u64(model.prev_hints, model.game_hints) } else { model.prev_hints }
+        score = if live { RocNum.min_u64(model.prev_score, model.game_score) } else { model.prev_score }
+        streak = if live { RocNum.min_u64(model.prev_streak, model.game_streak) } else { model.prev_streak }
+        misses = if live { RocNum.max_u64(model.prev_misses, model.game_misses) } else { model.prev_misses }
         next = {
             ..model,
             game_level: model.prev_level,
@@ -1756,7 +1751,7 @@ sanitize_game = |g| {
     lives = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.lives, 1, 3) } else if level == 0 { 3 } else { clamp_u64(g.lives, 0, 3) }
     tries = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.tries, 1, 3) } else if level == 0 { 3 } else { clamp_u64(g.tries, 0, 3) }
     campaign = clamp_u64(g.campaign, 0, 1000000)
-    difficulty = min_u64(clamp_u64(g.difficulty, 0, 1000000), campaign)
+    difficulty = RocNum.min_u64(clamp_u64(g.difficulty, 0, 1000000), campaign)
     completed = if status == 2 { 6 } else if level == 0 { 0 } else { level - 1 }
     streak_cap = if status == 3 { 0 } else if status == 2 { 6 } else { completed }
     misses = if level == 0 {
@@ -1768,11 +1763,11 @@ sanitize_game = |g| {
     }
     {
         level,
-        score: min_u64(g.score, max_completed_score(completed, min_u64(difficulty, 3))),
+        score: RocNum.min_u64(g.score, max_completed_score(completed, RocNum.min_u64(difficulty, 3))),
         lives,
         tries,
         hints: if level == 0 { 0 } else { clamp_u64(g.hints, 0, 2) },
-        streak: min_u64(g.streak, streak_cap),
+        streak: RocNum.min_u64(g.streak, streak_cap),
         status,
         campaign,
         difficulty,
