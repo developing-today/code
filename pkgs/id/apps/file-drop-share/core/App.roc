@@ -202,7 +202,7 @@ show = |model, result, message| { ..model, lines: result, ok: Bool.True, message
 apply_cmd : Model, List(Str), U64 -> Model
 apply_cmd = |model, words, depth| {
     cmd = lower_ascii(Commands.arg(words, 0))
-    if model.challenge_active and !is_challenge_cmd(cmd) and !(List.len(words) == 1 and parse_u64(cmd).ok) {
+    if model.challenge_active and !is_challenge_cmd(cmd) and cmd != "pin" and cmd != "unpin" and !(List.len(words) == 1 and parse_u64(cmd).ok) {
         challenge_blocked(model)
     } else {
         match cmd {
