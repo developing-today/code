@@ -1322,3 +1322,43 @@ expect {
     crashed = run(1, ["tick", "tick", "w", "tick", "a", "tick", "a", "tick", "s", "tick"])
     winner(crashed) == "B" and restore(snapshot(crashed)) == crashed
 }
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    race.ticks == 11
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    winner(race) == "A"
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "T=11  SCORE 760  GRADE B  ROUND 1  SPEED 100ms")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "GOAL REACHED: A wins! SCORE 760 GRADE B")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "A>(human) Bx<(human) winner=A")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), ".....aaaaaaaaaaaA.................b.....")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "SCORE 750")
+}
+
+expect {
+    race = run(1, List.concat(["i"], List.repeat("tick", 11)))
+    Str.contains(view(race), "GRADE A")
+}

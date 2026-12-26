@@ -1034,3 +1034,12 @@ expect {
     spammed = words(init(2), List.concat(["[start]", "[wait]"], List.repeat("[right]", 998)))
     spammed.phase == "lost" and spammed.saved == 0 and spammed.beats == 1 and grade(spammed) == "F" and restore(snapshot(spammed)) == spammed
 }
+
+expect play(init(0), "....").beats == 0
+expect play(init(0), "....").path == "WWWW"
+expect play(init(0), "uq").path == "UQ"
+expect !(play(init(0), "uq").started)
+expect restore(snapshot(play(init(0), "uq"))) == play(init(0), "uq")
+expect play(init(0), "uq").path == "uq"
+expect play(init(0), "....").path == "...."
+expect Str.starts_with(snapshot(play(init(0), "x.")), "LR")
