@@ -3048,3 +3048,50 @@ expect {
         restore("HV1:0:0:1:") == init(0) and restore("HV1:0:0:0:T05") == init(0) and
         restore("HV1:0:0:0:B0") == init(0) and restore("HV1:0:0:0:C0,H0") != init(0)
 }
+
+expect {
+    arc = update(init(0), 1, "char arcanist")
+    Str.contains(view(arc), "[char vanguard] [char bulwark]") and !Str.contains(view(arc), "[char arcanist]")
+}
+
+expect {
+    heated = update(init(0), 1, "heat 1")
+    Str.contains(view(heated), "[heat 2]") and !Str.contains(view(heated), "[heat 1]")
+}
+
+expect {
+    rich_dead = { ..init(0), phase: "dead", health: (Health.apply_true_damage(init(0).health, 999)).state, meta: Progression.earn_currency(init(0).meta, 50) }
+    Str.contains(view(rich_dead), "[buy vitality]")
+}
+
+expect {
+    rich_dead = { ..init(0), phase: "dead", health: (Health.apply_true_damage(init(0).health, 999)).state, meta: Progression.earn_currency(init(0).meta, 50) }
+    bought_dead = update(rich_dead, 1, "buy vitality")
+    has_perk(bought_dead.meta, "vitality") and bought_dead.health.hp == 0
+}
+
+expect update({ ..init(0), score: 100 }, 1, "hint").score == 95
+
+expect {
+    rich_dead = { ..init(0), phase: "dead", health: (Health.apply_true_damage(init(0).health, 999)).state, meta: Progression.earn_currency(init(0).meta, 50) }
+    update({ ..rich_dead, score: 100 }, 1, "hint").score == 100
+}
+
+expect update(init(0), 1, "w junk").ticks == 0
+expect Str.contains(update(init(0), 1, "hint now").notice, "Usage: hint")
+expect Str.contains(update(init(0), 1, "").notice, "No command")
+
+expect {
+    alias = play_cmds(init(0), ["NORTH", "Hold", "dash\td"])
+    alias.ticks == 3
+}
+
+expect {
+    alias = play_cmds(init(0), ["NORTH", "Hold", "dash\td"])
+    Str.contains(snapshot(alias), ":w,.,Dd")
+}
+
+expect {
+    alias = play_cmds(init(0), ["NORTH", "Hold", "dash\td"])
+    restore(snapshot(alias)) == alias
+}
