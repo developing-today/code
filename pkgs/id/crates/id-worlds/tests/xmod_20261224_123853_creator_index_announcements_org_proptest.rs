@@ -208,7 +208,7 @@ proptest! {
 
         if expected_fresh {
             prop_assert_eq!(status, IndexStatus::Fresh);
-            prop_assert_eq!(view.index.source, IndexSource::Fresh);
+            prop_assert_eq!(&view.index.source, &IndexSource::Fresh);
         } else {
             prop_assert!(matches!(status, IndexStatus::Rebuilt(RebuildReason::Stale(_))));
             match &view.index.source {
