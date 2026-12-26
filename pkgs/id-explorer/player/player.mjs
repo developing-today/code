@@ -3849,7 +3849,7 @@ async function start() {
     else sendCommands(list);
     if (toolRestoreApps.has(id) && list.length === 1) {
       let successful = false;
-      try { successful = JSON.parse(app.records()).ok !== false; } catch {}
+      try { successful = app.records()?.ok !== false; } catch {}
       if (successful) {
         lastToolCommand=list[0];
         await activity?.save();
