@@ -140,7 +140,7 @@ proptest! {
         prop_assert!(matches!(
             check_session_checkpoint("not.checkpoint", &cp),
             Err(CheckpointError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch");
 
         // Empty, oversized, and NFD purposes are refused.
         let mut empty_purpose = cp.clone();
@@ -287,7 +287,7 @@ proptest! {
         prop_assert!(matches!(
             replay_session(forked),
             Err(ReplayError::Fork { segment_seq, .. }) if segment_seq == fork_seq
-        ));
+        ), "expected Fork at the fork segment");
 
         // BrokenLink on segment k >= 1.
         let link_idx = 1 + (target_raw % (n - 1));
