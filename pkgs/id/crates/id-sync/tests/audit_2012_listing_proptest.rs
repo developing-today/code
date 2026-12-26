@@ -128,7 +128,7 @@ proptest! {
             prop_assert_eq!(listing.world_id(), world_key.verifying_key().to_bytes());
             prop_assert_eq!(listing.content_address, expected_addr);
             prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-            prop_assert_eq!(listing.facts, ListingFacts::Verified(record.clone()));
+            prop_assert_eq!(&listing.facts, &ListingFacts::Verified(record.clone()));
             prop_assert_eq!(listing.operator(), Some(&record.facts.operator));
         }
 
@@ -183,7 +183,7 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -315,7 +315,7 @@ proptest! {
             }
         };
         prop_assert_eq!(app_listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(app_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&app_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(app_listing.operator(), None);
     }
 }
