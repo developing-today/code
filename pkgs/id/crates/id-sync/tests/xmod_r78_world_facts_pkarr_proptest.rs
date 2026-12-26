@@ -108,7 +108,8 @@ proptest! {
 
         let raw_records = facts_records(&item.dns_packet, &world_pub).unwrap();
         prop_assert_eq!(raw_records.len(), 1);
-        prop_assert_eq!(raw_records[0], record.to_bytes());
+        let record_bytes = record.to_bytes();
+        prop_assert_eq!(&raw_records[0], &record_bytes);
     }
 
     /// Publishing an announcement without facts yields `Ok(None)` from
