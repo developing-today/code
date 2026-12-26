@@ -113,7 +113,7 @@ proptest! {
         let mut surfaces = WorkSurfaces::new(world);
         let def = DocumentDefinition {
             name: doc_name.clone(),
-            conflict_model: ConflictModel::Optimistic,
+            conflict_model: ConflictModel::LastWriterWins,
             roles: BTreeMap::from([(
                 "participant".to_owned(),
                 DocumentPermissions {
@@ -123,7 +123,7 @@ proptest! {
                 },
             )]),
         };
-        prop_assert!(surfaces.define_document(&registry, &owner, def, now).is_ok());
+        prop_assert!(surfaces.define_document(&owner, def, now).is_ok());
 
         let host = SurfaceHost::new(surfaces);
         let outcome = host.edit_with_retry(&registry, &editor, &doc_name, 3, now + 1, |_view, _| {
