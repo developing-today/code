@@ -38,5 +38,5 @@ A live arcade score kept across puzzles (500 a tiled puzzle, 10 a covered cell a
 - **Manifest:** `pkgs/id/apps/pentomino-tiling/app.toml` (`id = "pentomino-tiling"`, `name = "Pentomino Tiling"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`)
 - **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/pentomino-tiling"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pentomino-tiling-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:158`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (29 `expect` checks via `roc test pkgs/id/apps/pentomino-tiling/core/main.roc`)

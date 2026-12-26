@@ -101,7 +101,7 @@ fn drive(holders: Vec<(String, HeldRanges)>, mut fixtures: Vec<Fixture>) -> Run 
                 let dead = fx
                     .dies_after_deliveries
                     .is_some_and(|cap| fx.delivered_total >= cap);
-                if dead || !fx.actual[g as usize] {
+                if dead || !fx.actual[usize::try_from(g).unwrap()] {
                     // A holder that left, and a holder reporting a
                     // range it lacks, both surface to the scheduler
                     // as a range it cannot serve: the group requeues
@@ -188,18 +188,21 @@ fn drive_endgame() -> Run {
 
 fn complete_fixture() -> Fixture {
     Fixture {
-        actual: vec![true; GROUPS as usize],
+        actual: vec![true; usize::try_from(GROUPS).unwrap()],
         dies_after_deliveries: None,
         delivered_total: 0,
     }
 }
 
 fn partial_fixture(first_half: bool) -> Fixture {
-    let mut actual = vec![false; GROUPS as usize];
+    let mut actual = vec![false; usize::try_from(GROUPS).unwrap()];
     let (lo, hi) = if first_half {
-        (0, GROUPS as usize / 2)
+        (0, usize::try_from(GROUPS).unwrap() / 2)
     } else {
-        (GROUPS as usize / 2, GROUPS as usize)
+        (
+            usize::try_from(GROUPS).unwrap() / 2,
+            usize::try_from(GROUPS).unwrap(),
+        )
     };
     actual[lo..hi].fill(true);
     Fixture {
@@ -267,7 +270,7 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
                 vec![
                     complete_fixture(),
                     Fixture {
-                        actual: vec![true; GROUPS as usize],
+                        actual: vec![true; usize::try_from(GROUPS).unwrap()],
                         dies_after_deliveries: Some(8),
                         delivered_total: 0,
                     },
