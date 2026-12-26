@@ -11,23 +11,23 @@ The Network Configuration Protocol (NETCONF) originally defined multiple transpo
 
 Active NETCONF deployments rely on standardized, maintained transport bindings whose IANA port assignments remain **unchanged** by RFC 9900:
 
-| Service Name | Port | Transport | Reference | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| `netconf-ssh` | `830` | TCP/UDP | RFC 6242 | Active (unchanged) |
-| `netconf-ch-ssh` / `netconf-ch-tls` | `4334` | TCP | RFC 8071 | Active (Call Home, unchanged) |
-| `netconf-tls` | `6513` | TCP | RFC 7589 | Active (unchanged) |
+| Service Name                        | Port   | Transport | Reference | Status                        |
+| :---------------------------------- | :----- | :-------- | :-------- | :---------------------------- |
+| `netconf-ssh`                       | `830`  | TCP/UDP   | RFC 6242  | Active (unchanged)            |
+| `netconf-ch-ssh` / `netconf-ch-tls` | `4334` | TCP       | RFC 8071  | Active (Call Home, unchanged) |
+| `netconf-tls`                       | `6513` | TCP       | RFC 7589  | Active (unchanged)            |
 
 Because well-known system port numbers (`0-1023`) are a scarce shared resource, RFC 9900 instructs IANA to release ports `831`, `832`, and `833` back to the unassigned pool.
 
 ## 2. IANA Registry Updates
 
-RFC 9900 updates the IANA *Service Name and Transport Protocol Port Number Registry*. In strict accordance with Section 8.2 of RFC 6335, **service names are never de-assigned**; only the associated port numbers are released, and historical notes plus updated references are recorded:
+RFC 9900 updates the IANA _Service Name and Transport Protocol Port Number Registry_. In strict accordance with Section 8.2 of RFC 6335, **service names are never de-assigned**; only the associated port numbers are released, and historical notes plus updated references are recorded:
 
-| Service Name | Released Port | Transport | Updated Reference | Registry Action |
-| :--- | :--- | :--- | :--- | :--- |
-| `netconf-beep` | `831` | TCP, UDP | `[RFC4744] RFC 9900` | Port `831` de-assigned; note added to port `831`; service name retained |
-| `netconfsoaphttp` | `832` | TCP, UDP | `[RFC4743] RFC 9900` | Port `832` de-assigned; note added to port `832`; service name retained |
-| `netconfsoapbeep` | `833` | TCP, UDP | `[RFC4743] RFC 9900` | Port `833` de-assigned; note added to port `833`; service name retained |
+| Service Name      | Released Port | Transport | Updated Reference    | Registry Action                                                         |
+| :---------------- | :------------ | :-------- | :------------------- | :---------------------------------------------------------------------- |
+| `netconf-beep`    | `831`         | TCP, UDP  | `[RFC4744] RFC 9900` | Port `831` de-assigned; note added to port `831`; service name retained |
+| `netconfsoaphttp` | `832`         | TCP, UDP  | `[RFC4743] RFC 9900` | Port `832` de-assigned; note added to port `832`; service name retained |
+| `netconfsoapbeep` | `833`         | TCP, UDP  | `[RFC4743] RFC 9900` | Port `833` de-assigned; note added to port `833`; service name retained |
 
 ## 3. Implementation and Operational Guidance
 

@@ -11,6 +11,7 @@
 ## 1. Purpose and Motivation
 
 X.509 certificates are frequently used as standalone containers for a subject's public key and attributes in contexts where the certificate's own cryptographic signature is never verified -- for example:
+
 - Root trust anchors distributed out-of-band.
 - TLS server certificates authenticated strictly via out-of-band certificate fingerprints.
 - Certificates carrying Key Encapsulation Mechanism (KEM)-only public keys that cannot produce signatures.
@@ -21,18 +22,21 @@ RFC 9925 defines an explicit placeholder signature algorithm (`id-alg-unsigned`)
 ## 2. Construction Requirements (Section 3)
 
 ### 2.1 Signature Algorithm and Value
+
 - **OID:** `id-alg-unsigned` (`1.3.6.1.5.5.7.6.36`).
 - Both `Certificate.signatureAlgorithm` and `TBSCertificate.signature` MUST carry `id-alg-unsigned`.
 - Algorithm parameters MUST be omitted (`PARAMS ARE absent` -- NOT ASN.1 `NULL`).
 - `Certificate.signatureValue` MUST be a zero-length `BIT STRING` (zero unused bits, zero octets).
 
 ### 2.2 Issuer Field (Section 3.2)
+
 - `TBSCertificate.issuerUniqueID` MUST be omitted.
 - Producers MAY populate `TBSCertificate.issuer` in either of two ways:
   1. Copy `TBSCertificate.subject` verbatim when `subject` is non-empty.
   2. Use a single-RDN distinguished name containing `id-rdna-unsigned` (`1.3.6.1.5.5.7.25.1`) with a zero-length `UTF8String` value (RFC 4514 string encoding: `1.3.6.1.5.5.7.25.1=#0C00`).
 
 ### 2.3 Extensions and RFC 5280 Update (Section 3.3)
+
 - **Update to RFC 5280 Section 4.2.1.1:** Permits omitting the Authority Key Identifier (AKI) extension in unsigned certificates.
 - Unsigned certificates SHOULD omit both Authority Key Identifier (AKI) and Issuer Alternative Name (IAN).
 - **CA subjects:** SHOULD assert `keyCertSign` in `keyUsage` and include `basicConstraints` with `cA=TRUE`.
@@ -52,11 +56,11 @@ RFC 9925 defines an explicit placeholder signature algorithm (`id-alg-unsigned`)
 
 ## 5. IANA Registrations and ASN.1 Module (Section 6, Appendix A)
 
-| Registry | Value | Symbol / Description |
-| --- | --- | --- |
-| SMI Security for PKIX Module Identifier | `122` | `id-mod-algUnsigned-2025` |
-| SMI Security for PKIX Algorithms | `36` | `id-alg-unsigned` (`1.3.6.1.5.5.7.6.36`) |
-| SMI Security for PKIX (new arc) | `25` | `Relative Distinguished Name Attribute` (`1.3.6.1.5.5.7.25`, Specification Required) |
-| PKIX Relative Distinguished Name Attribute | `1` | `id-rdna-unsigned` (`1.3.6.1.5.5.7.25.1`) |
+| Registry                                   | Value | Symbol / Description                                                                 |
+| ------------------------------------------ | ----- | ------------------------------------------------------------------------------------ |
+| SMI Security for PKIX Module Identifier    | `122` | `id-mod-algUnsigned-2025`                                                            |
+| SMI Security for PKIX Algorithms           | `36`  | `id-alg-unsigned` (`1.3.6.1.5.5.7.6.36`)                                             |
+| SMI Security for PKIX (new arc)            | `25`  | `Relative Distinguished Name Attribute` (`1.3.6.1.5.5.7.25`, Specification Required) |
+| PKIX Relative Distinguished Name Attribute | `1`   | `id-rdna-unsigned` (`1.3.6.1.5.5.7.25.1`)                                            |
 
 Appendix A defines the normative ASN.1 module `SignatureAlgorithmNone` specifying `sa-unsigned` (`PARAMS ARE absent`) and `at-unsigned` (`UTF8String (SIZE (0))`).

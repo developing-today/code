@@ -17,20 +17,20 @@ An LTX file consists of **four sequential sections** using **big-endian** fixed-
 
 ### 2.1 Header (100 Bytes)
 
-| Offset | Size (Bytes) | Field | Semantics |
-| :--- | :--- | :--- | :--- |
-| `0` | `4` | `Magic` | `LTX1` (shared across format v2 and v3; no version byte) |
-| `4` | `4` | `Flags` | Bit 1 (`0x00000002`, `HeaderFlagNoChecksum`) disables DB pre/post-apply checksum tracking (sets both to `0`); all other bits invalid |
-| `8` | `4` | `PageSize` | SQLite database page size in bytes (`512`–`65536`) |
-| `12` | `4` | `Commit` | Database size in pages after applying this LTX file |
-| `16` | `8` | `MinTXID` | Minimum transaction ID represented by this file |
-| `24` | `8` | `MaxTXID` | Maximum transaction ID represented by this file |
-| `32` | `8` | `Timestamp` | Milliseconds since Unix epoch |
-| `40` | `8` | `PreApplyChecksum` | Rolling DB checksum before applying file (`0` for snapshot or `HeaderFlagNoChecksum`) |
-| `56` | `8` | `WALSize` | WAL segment size (`0` for a journal) |
-| `64` | `4` | `WALSalt1` | First WAL salt (`0` for a journal or compaction) |
+| Offset | Size (Bytes) | Field              | Semantics                                                                                                                            |
+| :----- | :----------- | :----------------- | :----------------------------------------------------------------------------------------------------------------------------------- |
+| `0`    | `4`          | `Magic`            | `LTX1` (shared across format v2 and v3; no version byte)                                                                             |
+| `4`    | `4`          | `Flags`            | Bit 1 (`0x00000002`, `HeaderFlagNoChecksum`) disables DB pre/post-apply checksum tracking (sets both to `0`); all other bits invalid |
+| `8`    | `4`          | `PageSize`         | SQLite database page size in bytes (`512`–`65536`)                                                                                   |
+| `12`   | `4`          | `Commit`           | Database size in pages after applying this LTX file                                                                                  |
+| `16`   | `8`          | `MinTXID`          | Minimum transaction ID represented by this file                                                                                      |
+| `24`   | `8`          | `MaxTXID`          | Maximum transaction ID represented by this file                                                                                      |
+| `32`   | `8`          | `Timestamp`        | Milliseconds since Unix epoch                                                                                                        |
+| `40`   | `8`          | `PreApplyChecksum` | Rolling DB checksum before applying file (`0` for snapshot or `HeaderFlagNoChecksum`)                                                |
+| `56`   | `8`          | `WALSize`          | WAL segment size (`0` for a journal)                                                                                                 |
+| `64`   | `4`          | `WALSalt1`         | First WAL salt (`0` for a journal or compaction)                                                                                     |
 
-*(Remaining bytes in the fixed 100-byte header cover WAL offset/salt metadata and reserved zero-padded space as defined in `superfly/ltx`.)*
+_(Remaining bytes in the fixed 100-byte header cover WAL offset/salt metadata and reserved zero-padded space as defined in `superfly/ltx`.)_
 
 ### 2.2 Page Block (Ascending Page-Number Order)
 
@@ -41,6 +41,7 @@ An LTX file consists of **four sequential sections** using **big-endian** fixed-
 ### 2.3 Page Index (Random-Access Directory)
 
 Immediately after the 6-byte zero page header sits a sorted list of entries—one per page in ascending page-number order—each encoded as **three consecutive unsigned varints**:
+
 1. `PageNumber`
 2. `AbsoluteByteOffset` of the page frame from byte `0` of the LTX file
 3. `EncodedFrameSize` (including its 6-byte header, optional 4-byte size prefix, and LZ4 payload)
@@ -68,13 +69,13 @@ A zero `PageNumber` varint terminates the list, followed by an **8-byte big-endi
 
 ## 4. Interoperability: LTX vs. Hrana / libSQL WAL Streaming
 
-| Dimension | LTX + Litestream VFS | Hrana + libSQL / Turso Embedded Replicas |
-| :--- | :--- | :--- |
-| Primary transport | Pull-based immutable object-storage files (S3 / R2 / GCS / Azure / NATS / SFTP) | Push/pull HTTP/2 pipelining & WebSocket SQL/WAL frame streaming ([Hrana & SQLite WAL](./hrana-sqlite-wal.md)) |
-| Write model | Strictly single-writer primary; VFS replicas are read-only | Single-writer WAL forwarding, plus Turso `tursodb` preview `BEGIN CONCURRENT` row-level MVCC |
-| Cold-start replica cost | O(page indexes) only—no full DB download required for point lookups | Embedded replicas sync WAL frames locally; HTTP Hrana avoids local file entirely |
-| Latency profile | +5–50 ms over local disk in same region for uncached pages; sequential scans hurt | Sub-ms local reads on embedded replicas; 1 RTT for remote Hrana SQL |
-| Checksum & compaction | Built-in CRC-64/ISO over decompressed pages + `L0`..`L9` compaction | Protocol-level frame sequencing + server-managed WAL checkpoints |
+| Dimension               | LTX + Litestream VFS                                                              | Hrana + libSQL / Turso Embedded Replicas                                                                      |
+| :---------------------- | :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| Primary transport       | Pull-based immutable object-storage files (S3 / R2 / GCS / Azure / NATS / SFTP)   | Push/pull HTTP/2 pipelining & WebSocket SQL/WAL frame streaming ([Hrana & SQLite WAL](./hrana-sqlite-wal.md)) |
+| Write model             | Strictly single-writer primary; VFS replicas are read-only                        | Single-writer WAL forwarding, plus Turso `tursodb` preview `BEGIN CONCURRENT` row-level MVCC                  |
+| Cold-start replica cost | O(page indexes) only—no full DB download required for point lookups               | Embedded replicas sync WAL frames locally; HTTP Hrana avoids local file entirely                              |
+| Latency profile         | +5–50 ms over local disk in same region for uncached pages; sequential scans hurt | Sub-ms local reads on embedded replicas; 1 RTT for remote Hrana SQL                                           |
+| Checksum & compaction   | Built-in CRC-64/ISO over decompressed pages + `L0`..`L9` compaction               | Protocol-level frame sequencing + server-managed WAL checkpoints                                              |
 
 ## 5. Failure Modes & Cross-Platform / Wasm / Android Implications
 

@@ -36,11 +36,11 @@ In `0.9.5`, local multiplayer required running separate melonDS OS processes coo
 
 melonDS now maintains three distinct 3D rendering backends, each illustrating a classic accuracy-vs-portability trade-off:
 
-| Renderer | Accuracy | Upscaling | Platform Availability (Dec 2026) | Key Trade-Off |
-| :--- | :--- | :--- | :--- | :--- |
-| **Software (CPU)** | **Highest** (32-bit division fix in `1.1`, pixel-accurate DS edge cases) | 1x native only | Universal (all desktop, Android, iOS, handhelds) | Zero GPU driver bugs; safe automatic fallback in `melonDS DS` when OpenGL context fails. |
-| **Classic OpenGL / GLES 3.2** | Medium (prone to polygon-splitting and depth glitches on edge-case titles) | Up to 8x (2x–4x practical on Android) | Desktop + Android (`melonDS-android` v1.10+ requires OpenGL ES 3.2) | Fast upscaling on mobile, but breaks per-game accuracy on tricky DS 3D effects. |
-| **OpenGL Compute Shader** | **High** (reproduces DS rasterization algorithms in GPU compute shaders) | Yes | Windows & Linux (`melonDS 1.0+` & `melonDS DS`) | Best accuracy + upscaling, but **unsupported on Android and Apple** due to OpenGL compute limits. |
+| Renderer                      | Accuracy                                                                   | Upscaling                             | Platform Availability (Dec 2026)                                    | Key Trade-Off                                                                                     |
+| :---------------------------- | :------------------------------------------------------------------------- | :------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------ |
+| **Software (CPU)**            | **Highest** (32-bit division fix in `1.1`, pixel-accurate DS edge cases)   | 1x native only                        | Universal (all desktop, Android, iOS, handhelds)                    | Zero GPU driver bugs; safe automatic fallback in `melonDS DS` when OpenGL context fails.          |
+| **Classic OpenGL / GLES 3.2** | Medium (prone to polygon-splitting and depth glitches on edge-case titles) | Up to 8x (2x–4x practical on Android) | Desktop + Android (`melonDS-android` v1.10+ requires OpenGL ES 3.2) | Fast upscaling on mobile, but breaks per-game accuracy on tricky DS 3D effects.                   |
+| **OpenGL Compute Shader**     | **High** (reproduces DS rasterization algorithms in GPU compute shaders)   | Yes                                   | Windows & Linux (`melonDS 1.0+` & `melonDS DS`)                     | Best accuracy + upscaling, but **unsupported on Android and Apple** due to OpenGL compute limits. |
 
 ### 2.3 DSi DSP HLE, `blip-buf` 48 kHz Audio, and On-Demand Mic (`1.1`)
 
@@ -55,7 +55,7 @@ Released **November 18, 2025** ([melonDS 1.1](https://melonds.kuribo64.net/comme
 
 - **`melonDS DS` (`JesseTG/melonds-ds`):** Replaces the outdated legacy `libretro/melonDS` fork by **statically linking upstream standalone `melonDS`** ([GitHub](https://github.com/JesseTG/melonds-ds)). Key host/UX innovations include:
   - Auto DS/DSi Console Mode + region-matched DSi NAND auto-selection.
-  - Up to **8 hot-swappable screen layouts** (including sideways rotations for games like *Brain Age*, hybrid 3:1 ratios, and right-handed variants) plus an `L2` "Speedup Pointer" multiplier for fast stylus flicks on analog sticks.
+  - Up to **8 hot-swappable screen layouts** (including sideways rotations for games like _Brain Age_, hybrid 3:1 ratios, and right-handed variants) plus an `L2` "Speedup Pointer" multiplier for fast stylus flicks on analog sticks.
   - **Homebrew DLDI 4 GB virtual SD card** (`dldi_sd_card.bin`) for homebrew saves (note: savestates remain unsupported for homebrew titles).
   - Full Wi-Fi emulation (defaulting to Kaeru WFC), libretro microphone & battery/power state APIs, Slot-2 peripherals (Rumble Pak with strong/weak motor scaling, Memory Expansion Pak, Solar Sensor, Motion Pak), and official **Tracy-instrumented `RelWithDebInfo` CI builds** ([Releases](https://github.com/JesseTG/melonds-ds/releases)).
 - **`melonDS-android` `2.0` (`rafaelvcaetano/melonDS-android`):** After DraStic's February 2025 Play Store removal, `melonDS-android` upgraded its core to `melonDS 1.1`, adding **native dual-screen and foldable hardware support** (tested with AYANEO and AYN dual-screen handhelds), RetroAchievements integration, Rumble Pak, direct DSiWare launch, OpenGL ES 3.2 upscaling, and reduced audio latency ([Releases](https://github.com/rafaelvcaetano/melonDS-android/releases)). It is distributed exclusively via GitHub Releases (~21 MB APK, not on Google Play as of Dec 2026) and requires 64-bit Android for its JIT recompiler.

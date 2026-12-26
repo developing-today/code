@@ -28,11 +28,11 @@ Terminating service providers advertise which CPS endpoint serves their telephon
 
 Each JSON member maps a hyphen-separated string encoding an RFC 8226 `TNAuthList` `TNEntry` to a CPS `https://` URI (RFC 9110 Section 4.2.2):
 
-| `TNEntry` Choice | Prefix | Key Format | Example |
-| :--- | :---: | :--- | :--- |
-| Service Provider Code (SPC) | `0` | `0-<spc>` | `"0-1234": "https://cps.example.net/v1"` |
-| Telephone Number Range | `1` | `1-<start-tn>-<count>` | `"1-15714341000-99": "https://cps.example.net/v1"` |
-| Single Telephone Number | `2` | `2-<tn>` | `"2-15714341000": "https://cps.example.net/v1"` |
+| `TNEntry` Choice            | Prefix | Key Format             | Example                                            |
+| :-------------------------- | :----: | :--------------------- | :------------------------------------------------- |
+| Service Provider Code (SPC) |  `0`   | `0-<spc>`              | `"0-1234": "https://cps.example.net/v1"`           |
+| Telephone Number Range      |  `1`   | `1-<start-tn>-<count>` | `"1-15714341000-99": "https://cps.example.net/v1"` |
+| Single Telephone Number     |  `2`   | `2-<tn>`               | `"2-15714341000": "https://cps.example.net/v1"`    |
 
 ### 3.2 Authentication and Distribution
 

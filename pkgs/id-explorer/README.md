@@ -187,7 +187,7 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download by file descriptor ID or content ID                            |
-| `?name=OWNER/PATH`, `&version=1.2`              | The object a name points at now, or at a version. Says which rule chose it               |
+| `?name=OWNER/PATH`, `&version=1.2`               | The object a name points at now, or at a version. Says which rule chose it               |
 | `?name=OWNER/PATH&history=1`                     | Every binding of a name, newest first                                                    |
 | `?names=ID`                                      | Names that point at this object now                                                      |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
