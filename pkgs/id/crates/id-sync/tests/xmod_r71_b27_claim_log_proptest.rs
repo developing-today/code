@@ -247,7 +247,7 @@ proptest! {
         prop_assert!(matches!(
             unbound_res,
             Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        ), "expected UnboundKey");
         // BadSignature (flip last byte of signature)
         let mut bad_sig = make_claim(&author, &subject, b"ok".to_vec(), &key);
         let last = bad_sig.len() - 1;
