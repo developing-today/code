@@ -2283,6 +2283,17 @@ test(
 
       const visibleCardIds = () =>
         page.$$eval("#cards button[data-id]", (els) => els.map((e) => e.dataset.id));
+      const readSpacedDomText = (selector) =>
+        page.$eval(selector, (el) => {
+          const parts = [];
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            const t = node.nodeValue?.trim();
+            if (t) parts.push(t);
+          }
+          return parts.join(" ");
+        });
 
       // ------------------------------------------------------------------
       // 1. /try/store/ Interactive Search Combobox, Filters & Badge Honesty
@@ -2453,14 +2464,16 @@ test(
       for (const card of machineCardSubtitles) {
         assert.equal(card.subtitle, "Cartridge machine", `unexpected subtitle on '${card.id}'`);
       }
+      const machineCardsText = await readSpacedDomText("#cards");
+      assert.doesNotMatch(machineCardsText, /\b(?:browser platform|platform previews?)\b/i);
 
       // Click wasm-4 card -> verify #detail honest classification + click real link to /try/system/wasm4/.
       await page.click('#cards button[data-id="wasm-4"]');
       await page.waitForSelector('#detail a[href="/try/system/wasm4/"]', { timeout: 10000 });
-      const wasm4DetailText = await page.$eval("#detail", (el) => el.textContent || "");
+      const wasm4DetailText = await readSpacedDomText("#detail");
       assert.match(wasm4DetailText, /Cartridge machine runtime/i);
       assert.match(wasm4DetailText, /#21467/);
-      assert.doesNotMatch(wasm4DetailText, /\bBrowser platform\b/i);
+      assert.doesNotMatch(wasm4DetailText, /\b(?:browser platform|platform previews?)\b/i);
 
       // ------------------------------------------------------------------
       // 2. Cross-Surface Click Navigation -> /try/system/wasm4/ -> Deep Link -> Switcher -> CHIP-8
@@ -2484,15 +2497,17 @@ test(
       assert.equal(wasm4ClsAttrs.tier, "cartridge-runtime");
       assert.match(wasm4ClsAttrs.badge, /^Cartridge Machine/);
       assert.match(wasm4ClsAttrs.scope, /Not an ID\/Roc app platform \(promotion requires #21467 conformance\)\./);
+      const wasm4ClsText = await readSpacedDomText("#runtime-classification");
+      assert.doesNotMatch(wasm4ClsText, /\b(?:browser platform|platform previews?)\b/i);
 
       const wasm4DiagText = await page.textContent(
         '#diagnostics-mount section[role="region"][aria-label="VM Performance Diagnostics"]',
       );
       assert.match(wasm4DiagText || "", /wasm4 \/ wasm4-v1/);
       assert.match(wasm4DiagText || "", /Remote State:\s*unknown|unknown/i);
-      const wasm4NoticesText = await page.textContent("#notices-mount section[data-notices-panel]");
-      assert.ok((wasm4NoticesText || "").length > 20, "expected notices panel content on /try/system/wasm4/");
-      assert.equal(FORBIDDEN_LIC_RE.test(wasm4NoticesText || ""), false, "notices panel leaked NC/GPL");
+      const wasm4NoticesText = await readSpacedDomText("#notices-mount section[data-notices-panel]");
+      assert.ok(wasm4NoticesText.length > 20, "expected notices panel content on /try/system/wasm4/");
+      assert.equal(FORBIDDEN_LIC_RE.test(wasm4NoticesText), false, "notices panel leaked NC/GPL");
 
       // Click Beacon cartridge deep link inside #cartridge-list -> URL updates cleanly with ?sha256=.
       const beaconLink = page.locator('#cartridge-list a.cart-link[href*="/try/system/wasm4/cart/beacon/"]').first();
@@ -2583,6 +2598,10 @@ test(
       await page.waitForSelector('body[data-ready="wasm-4"]', { timeout: 20000 });
       assert.equal(await page.$eval("#classification", (el) => el.dataset.runtimeKind), "cartridge-machine");
       assert.equal(await page.$eval("#classification", (el) => el.dataset.rocAppPlatform), "false");
+      const wasm4PlatformClsText = await readSpacedDomText("#classification");
+      assert.doesNotMatch(wasm4PlatformClsText, /\b(?:browser platform|platform previews?)\b/i);
+      const wasm4PlatformMainText = await readSpacedDomText("#main-content");
+      assert.doesNotMatch(wasm4PlatformMainText, /\b(?:browser platform|platform previews?)\b/i);
       await Promise.all([
         page.waitForURL("**/try/system/wasm4/", { timeout: 20000 }),
         page.click('#actions a[href="/try/system/wasm4/"]'),
@@ -2609,9 +2628,9 @@ test(
       await creditsBtn.waitFor({ state: "visible", timeout: 10000 });
       await creditsBtn.click();
       await page.waitForSelector("dialog#panel section[data-notices-panel]", { timeout: 10000 });
-      const superNoticesText = await page.textContent("dialog#panel section[data-notices-panel]");
-      assert.match(superNoticesText || "", /CC0-1\.0|MIT/);
-      assert.equal(FORBIDDEN_LIC_RE.test(superNoticesText || ""), false, "/try/super/ credits leaked NC/GPL");
+      const superNoticesText = await readSpacedDomText("dialog#panel section[data-notices-panel]");
+      assert.match(superNoticesText, /CC0-1\.0|MIT/);
+      assert.equal(FORBIDDEN_LIC_RE.test(superNoticesText), false, "/try/super/ credits leaked NC/GPL");
 
       // ------------------------------------------------------------------
       // 5. Strict Zero-Error Gate across ALL 4 Surfaces

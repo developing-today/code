@@ -586,10 +586,11 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
   const catalog = createCartridgeCatalog(manifest, defaultRegistry);
   const saveStore = createMemorySaveStore();
   const beaconSha = sha256Hex(beaconBytes);
+  const wasm4Desc = defaultRegistry.get("wasm4");
   const ticDesc = defaultRegistry.get("tic80");
   const chip8Desc = defaultRegistry.get("chip8");
 
-  // Seed private saves for tic80 and chip8 under the same ROM SHA-256.
+  // Seed private saves for tic80, chip8, and cross-family (tic80/wasm4-v1) under the same ROM SHA-256.
   const ticEnv = createSaveEnvelope({
     systemId: ticDesc.systemId,
     profileId: ticDesc.profileId,
@@ -610,8 +611,18 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
   });
   assert.equal(saveStore.put(chip8Env).ok, true);
 
+  const ticCrossFamilyEnv = createSaveEnvelope({
+    systemId: ticDesc.systemId,
+    profileId: wasm4Desc.profileId,
+    cartId: "tic80/cross-family-probe",
+    sha256: beaconSha,
+    stateVersion: 1,
+    payload: { secret: "TIC80_CROSS_FAMILY_SAVE" },
+  });
+  assert.equal(saveStore.put(ticCrossFamilyEnv).ok, true);
+
   let ejectCalls = 0;
-  let hijackWasm4WithTic80 = false;
+  let wasm4SpoofDesc = null;
   let restoredPayloads = [];
 
   const wrapWithDescriptor = (baseAdapter, spoofDesc) => ({
@@ -619,6 +630,7 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
     describe: () => spoofDesc,
     getDiagnostics: () => ({
       ...baseAdapter.getDiagnostics(),
+      runtimeId: spoofDesc.runtimeId,
       systemId: spoofDesc.systemId,
       profileId: spoofDesc.profileId,
       stepMode: spoofDesc.capabilities.stepMode,
@@ -636,8 +648,8 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
     adapterFactories: {
       wasm4: (sys) => {
         const inner = createWasm4Adapter(sys);
-        if (hijackWasm4WithTic80) {
-          return wrapWithDescriptor(inner, ticDesc);
+        if (wasm4SpoofDesc) {
+          return wrapWithDescriptor(inner, wasm4SpoofDesc);
         }
         return {
           ...inner,
@@ -655,7 +667,7 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
     },
   });
 
-  // Boot legitimate active wasm4 cartridge first.
+  // Boot legitimate active wasm4 cartridge first and persist its save.
   const initRes = switcher.switchTo({
     systemId: "wasm4",
     cartridgeId: "wasm4/beacon",
@@ -665,9 +677,14 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
   const activeAdapterBefore = switcher.getState().adapter;
   activeAdapterBefore.runFrame();
   const framesBefore = activeAdapterBefore.getDiagnostics().frameCount;
+  assert.equal(switcher.saveActive().ok, true);
+  const wasm4SaveBefore = structuredClone(
+    saveStore.get(wasm4Desc.systemId, wasm4Desc.profileId, beaconSha),
+  );
+  assert.ok(wasm4SaveBefore, "expected active wasm4 save before hijack attempts");
 
   // 1. Cross-system hijack: wasm4 factory returns valid tic80 descriptor.
-  hijackWasm4WithTic80 = true;
+  wasm4SpoofDesc = ticDesc;
   const crossSysRes = switcher.switchTo({
     systemId: "wasm4",
     cartridgeId: null,
@@ -683,6 +700,10 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
     saveStore.get(ticDesc.systemId, ticDesc.profileId, beaconSha)?.payload,
     { secret: "TIC80_PRIVATE_SAVE_STATE" },
   );
+  assert.deepEqual(
+    saveStore.get(wasm4Desc.systemId, wasm4Desc.profileId, beaconSha),
+    wasm4SaveBefore,
+  );
 
   // 2. Cross-profile hijack: superchip factory returns valid chip8 descriptor on same ROM SHA.
   const crossProfRes = switcher.switchTo({
@@ -694,10 +715,64 @@ test("consoleSwitcher blocks cross-system and cross-profile save hijacking pre-c
   assert.equal(crossProfRes.code, "adapter_system_mismatch");
   assert.equal(ejectCalls, 0, "cross-profile mismatch must fail pre-commit without ejecting active cart");
   assert.equal(switcher.getState().adapter, activeAdapterBefore);
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, framesBefore);
   assert.equal(restoredPayloads.length, 0, "chip8 save must never be handed to superchip adapter");
   assert.deepEqual(
     saveStore.get(chip8Desc.systemId, chip8Desc.profileId, beaconSha)?.payload,
     { secret: "CHIP8_CLASSIC_SAVE" },
+  );
+  assert.deepEqual(
+    saveStore.get(wasm4Desc.systemId, wasm4Desc.profileId, beaconSha),
+    wasm4SaveBefore,
+  );
+
+  // 3. Cross-family systemId hijack (isolated !sameFamily guard): same runtimeId & profileId,
+  // cross-family systemId ("tic80") with matching cabinetRoute so validateSystemDescriptor passes.
+  wasm4SpoofDesc = {
+    ...wasm4Desc,
+    systemId: "tic80",
+    cabinetRoute: "/try/system/tic80/",
+  };
+  const crossFamilyRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: null,
+    romBytes: beaconBytes,
+  });
+  assert.equal(crossFamilyRes.ok, false);
+  assert.equal(crossFamilyRes.code, "adapter_system_mismatch");
+  assert.equal(ejectCalls, 0, "cross-family systemId mismatch must fail pre-commit without ejecting active cart");
+  assert.equal(switcher.getState().adapter, activeAdapterBefore);
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, framesBefore);
+  assert.equal(restoredPayloads.length, 0, "cross-family spoof must never restore another system's save");
+  assert.deepEqual(
+    saveStore.get(ticDesc.systemId, wasm4Desc.profileId, beaconSha)?.payload,
+    { secret: "TIC80_CROSS_FAMILY_SAVE" },
+  );
+  assert.deepEqual(
+    saveStore.get(wasm4Desc.systemId, wasm4Desc.profileId, beaconSha),
+    wasm4SaveBefore,
+  );
+
+  // 4. Spoofed runtimeId hijack (isolated descRuntimeId !== targetSys.runtimeId guard):
+  // same systemId & profileId, spoofed runtimeId ("tic80-lua-subset").
+  wasm4SpoofDesc = {
+    ...wasm4Desc,
+    runtimeId: "tic80-lua-subset",
+  };
+  const spoofRuntimeRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: null,
+    romBytes: beaconBytes,
+  });
+  assert.equal(spoofRuntimeRes.ok, false);
+  assert.equal(spoofRuntimeRes.code, "adapter_system_mismatch");
+  assert.equal(ejectCalls, 0, "spoofed runtimeId mismatch must fail pre-commit without ejecting active cart");
+  assert.equal(switcher.getState().adapter, activeAdapterBefore);
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, framesBefore);
+  assert.equal(restoredPayloads.length, 0, "spoofed runtimeId must never trigger save restore");
+  assert.deepEqual(
+    saveStore.get(wasm4Desc.systemId, wasm4Desc.profileId, beaconSha),
+    wasm4SaveBefore,
   );
 });
 
