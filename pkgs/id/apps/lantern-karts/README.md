@@ -34,7 +34,7 @@ For a quick classic draw, send **w** and **i** on Circuit 1 then advance 45 tick
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "lantern-karts"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/lantern-karts`.
+`app.toml` declares `id = "lantern-karts"`, `name = "Lantern Karts"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` at route `/lantern-karts`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
@@ -56,4 +56,4 @@ bash pkgs/id/apps/lantern-karts/web/build.sh
 bash pkgs/id/apps/lantern-karts/stdio/build.sh
 ```
 
-All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` passes 166 tests via `roc test`.
+All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/main.roc` passes 166 tests via `roc test` (including 39 inline `expect` tests in `game/Game.roc`).

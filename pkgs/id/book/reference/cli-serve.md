@@ -67,6 +67,13 @@ Gallery administration itself is covered in [Gallery, match-audit and walk](cli-
 | `--registry-list` | `PATH`   | none    | Serve this signed registry list, or every list in this directory, read-only under `/api/registry` with `--web` (#18467): browse, search, and detail with every list's standing on every row (matching `id registry`). Repeatable; the order given is the attribution order. Every list is verified at startup, and only aggregate request counters are kept. Requires `--web`. |
 | `--registry-key`  | `HEX`    | none    | Serve only registry lists signed by this hex Ed25519 registry key. Repeatable. Requires `--registry-list`.                                                                                                                                                                                                                                                                     |
 
+### Journal gossip flags
+
+| Flag                       | Argument | Default | Meaning                                                                                                                                                                                                                                                                  |
+| -------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--journal-gossip-store`   | `PATH`   | none    | Open this `GraphJournalStore`, seed each named journal's maintenance records (witness handovers, prune tombstones, and writer fences) into a verified `GossipState`, and register `JournalGossipProtocol` on `/id-journal-gossip/1` (`IDEA-0686`, #27653). Requires `--journal-gossip-journal`. |
+| `--journal-gossip-journal` | `HEX`    | none    | A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID. Repeatable. Requires `--journal-gossip-store`.                                                                                                                                                           |
+
 ### World hosting flags
 
 Every flag in this section requires `--world`, except `--world` itself, which requires `--world-admin-token`.

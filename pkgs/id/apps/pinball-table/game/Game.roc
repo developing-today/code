@@ -1,3 +1,4 @@
+import midway.HistorySave
 import lib.RocJson
 import lib.Pointer
 import lib.RocText
@@ -725,7 +726,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -782,8 +783,8 @@ char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and
 ## Legacy snapshots have no table key and restore as table 1, exactly as
 ## before. (A notice set by invalid input is feedback, not game state, and
 ## is not in the log; every other notice is re-derived by replay.)
-snapshot : Model -> Str
-snapshot = |m| RocJson.encode_or(
+snapshot_body : Model -> Str
+snapshot_body = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
@@ -795,8 +796,8 @@ snapshot = |m| RocJson.encode_or(
     "{}",
 )
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         table = RocJson.get_number_u64_or(doc, "table", 1)
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and table >= 1 and table <= 999
@@ -808,6 +809,16 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+
+restore : Str -> Model
+restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
+
 
 ## Plays a string of action characters from a fresh game; Err if one is not
 ## an action or cannot be taken at that point.
@@ -978,7 +989,7 @@ expect {
     # Intentionally changed: input after game over now answers with a notice
     # (tick/score/log untouched) instead of silently returning the model.
     blocked = update(over, 0, "l")
-    blocked.tick == over.tick and blocked.log == over.log and Str.contains(blocked.notice, "rematch") and Str.contains(update(over, 0, "launch").notice, "next") and Str.contains(wants(over), "[]") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and Str.contains(wants(init(0)), "[]")
+    blocked.tick == over.tick and blocked.log == over.log and Str.contains(blocked.notice, "rematch") and Str.contains(update(over, 0, "launch").notice, "next") and (wants(over) == "{}") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and (wants(init(0)) == "{}")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(play(init(5), ["l"]), ["restart"]) == init(5)
 # Intentionally changed: invalid input is no longer silent - it sets a

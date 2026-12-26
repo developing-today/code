@@ -9,8 +9,8 @@
 # - Invalid commands are rejected idempotently without mutating the model.
 # - `restore(snapshot(m)) == m` holds for all reachable states, and legacy
 #   `B1s...` / `B1c...` snapshots continue to restore cleanly.
+import lib.RocNum
 import lib.RocText
-
 
 ModeSpec : {
     name : Str,
@@ -102,15 +102,6 @@ streak_bonus_cap = 375
 ## The list [0, 1, ..., n-1], built recursively.
 range_list : U64 -> List(U64)
 range_list = |n| if n == 0 { [] } else { List.append(range_list(n - 1), n - 1) }
-
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a > b { a - b } else { 0 }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
 
 ## Result.with_default does not exist in the pinned Roc nightly;
 ## this is the local equivalent.
@@ -361,7 +352,7 @@ score_of : Str, Str -> Score
 score_of = |secret, guess| {
     secret_bytes = Str.to_utf8(secret)
     guess_bytes = Str.to_utf8(guess)
-    len = min_u64(List.len(secret_bytes), List.len(guess_bytes))
+    len = RocNum.min_u64(List.len(secret_bytes), List.len(guess_bytes))
     bulls = List.fold(range_list(len), 0, |n, i|
         if (List.get(secret_bytes, i) |> with_default(0)) == (List.get(guess_bytes, i) |> with_default(1)) {
             n + 1
@@ -370,9 +361,9 @@ score_of = |secret, guess| {
         })
     total_matches = List.fold(digit_pool, 0, |acc, d| {
         byte = digit_to_byte(d)
-        acc + min_u64(count_byte(secret_bytes, byte), count_byte(guess_bytes, byte))
+        acc + RocNum.min_u64(count_byte(secret_bytes, byte), count_byte(guess_bytes, byte))
     })
-    { bulls, cows: sat_sub(total_matches, bulls) }
+    { bulls, cows: RocNum.sub_floor(total_matches, bulls) }
 }
 
 digit_at : Str, U64 -> U64
@@ -477,16 +468,16 @@ round_score = |m, guesses_used, streak_after| {
         if guesses_used <= spec.par {
             spec.base_score + (spec.par - guesses_used) * par_bonus_per_guess
         } else {
-            sat_sub(spec.base_score, (guesses_used - spec.par) * par_penalty_per_guess)
+            RocNum.sub_floor(spec.base_score, (guesses_used - spec.par) * par_penalty_per_guess)
         }
     hint_pen = List.len(m.hint_positions) * hint_cost + m.undos * undo_cost
     streak_bonus =
         if streak_after <= 1 {
             0
         } else {
-            min_u64((streak_after - 1) * streak_bonus_step, streak_bonus_cap)
+            RocNum.min_u64((streak_after - 1) * streak_bonus_step, streak_bonus_cap)
         }
-    max_u64(100, sat_sub(par_adj + streak_bonus, hint_pen))
+    RocNum.max_u64(100, RocNum.sub_floor(par_adj + streak_bonus, hint_pen))
 }
 
 rating_label : Model -> Str
@@ -563,7 +554,7 @@ apply_guess = |m, guess| {
                 guesses,
                 phase: "won",
                 streak: new_streak,
-                best_streak: max_u64(m.best_streak, new_streak),
+                best_streak: RocNum.max_u64(m.best_streak, new_streak),
                 rounds_won: m.rounds_won + 1,
                 rounds_played: m.rounds_played + 1,
                 total_score: m.total_score + earned,
@@ -670,11 +661,11 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 marker_bar : Score, U64 -> Str
 marker_bar = |score, code_len| {
-    misses = sat_sub(code_len, score.bulls + score.cows)
+    misses = RocNum.sub_floor(code_len, score.bulls + score.cows)
     "${repeat_str("X", score.bulls)}${repeat_str("o", score.cows)}${repeat_str(".", misses)}"
 }
 

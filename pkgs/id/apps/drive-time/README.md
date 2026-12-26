@@ -4,7 +4,7 @@
 
 Enter departure in 24-hour HH:MM format, distance in miles (0.01–99999.99), average speed in mph while moving (1–999.99) and total planned stop time in whole minutes (0–1440). Driving time rounds up to a whole minute. The result keeps the departure time zone and omits clock changes. It does not query traffic or routing services.
 
-Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation (the legacy `drive …` snapshot format is unchanged; a challenge in progress is not part of the snapshot). Declared in `app.toml` (`id = "drive-time"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/drive-time`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/drive-time-web.wasm"`, `purity = "pure"`, `permissions = []`), the same local Roc program runs across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 35 inline `expect` tests.
+Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation (the legacy `drive …` snapshot format is unchanged; a challenge in progress is not part of the snapshot). Declared in `app.toml` (`id = "drive-time"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `kind = "roc-world"`, web adapter route `/drive-time`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/drive-time-web.wasm"`, `purity = "pure"`, `permissions = []`), the same local Roc program runs across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 44 inline `expect` tests.
 
 ## Challenge Mode
 
@@ -17,3 +17,10 @@ The view shows a button row: `[Challenge] [Hint] [Next] [Undo] [Reset] [Help]`. 
 - `pin a` / `pin b` / `compare`
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
+
+## Builds & Checks
+
+- **World (`program/build.sh`):** compiles `program/main.roc` to `program/drive-time.wasm` (optimized with `wasm-opt -Os --all-features`, stripped, and validated with `wasm-tools`).
+- **Web (`web/build.sh`):** compiles `web/main.roc` to `web/drive-time-web.wasm` and enforces the budget in `pkgs/id/examples/wasm-size-budget.sh`.
+- **Stdio (`stdio/build.sh`):** compiles `stdio/main.roc` to the native `x64musl` binary `stdio/drive-time-stdio`.
+- **Tests:** `roc test pkgs/id/apps/drive-time/core/main.roc` runs the 44 inline `expect` checks in `core/App.roc`.

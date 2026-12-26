@@ -28,8 +28,16 @@ export function commandPad(id) {
       hint:"Try rect box 20 30, then undo box or copy new box. Other shapes are line, circle and text.",
     };
     case "chip8": return {
+      layout:"chip8-debugger",
+      toolbarKeys:[["step","Step"],["frame","Run 4"],["sample","Load example"]],
+      keypadRows:[
+        [["1","1"],["2","2"],["3","3"],["c","C"]],
+        [["4","4"],["5","5"],["6","6"],["d","D"]],
+        [["7","7"],["8","8"],["9","9"],["e","E"]],
+        [["a","A"],["0","0"],["b","B"],["f","F"]],
+      ],
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
-      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
+      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Paste ROM hex below to load a program.",
     };
     case "basalt-borough": return boroughPad;
     case "cells": return {
@@ -281,7 +289,7 @@ export function commands(id, token, records) {
       const code = parseInt(key,16);
       return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
     }
-    return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+    return /^(step|reset|restart|eject|pause|stop|resume|play|run|runframe|demo(?: [123])?|next|tick|keyup [0-9a-f]|load .+)$/.test(key) ? [key] : [];
   }
   if (id === "cloud-cobbler") {
     if (["shift","arrowup","arrowdown","a"].includes(key)) return ["shift"];
@@ -312,4 +320,43 @@ export function commands(id, token, records) {
   if (!["burrow","colony","orbit"].includes(id)) return [token];
   if (key === "reset" || key === "r") return [event("Reset")];
   return id === "orbit" ? orbit(key,records) : move(id,key,records);
+}
+
+export const CHIP8_MAX_ROM_BYTES = 3584;
+
+/** Validate raw CHIP-8 ROM hex input before sending `load <hex>` to the VM. */
+export function validateChip8RomHex(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
+  }
+  const compact = raw.replace(/\s+/g, "");
+  if (!compact.length) {
+    return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
+  }
+  if (/[^0-9a-fA-F]/.test(compact)) {
+    return { ok: false, error: "ROM hex may only contain hexadecimal digits (0-9, A-F) and whitespace." };
+  }
+  if (compact.length % 2 !== 0) {
+    return { ok: false, error: "ROM hex must have an even number of digits (2 hex digits per byte)." };
+  }
+  const bytes = compact.length / 2;
+  if (bytes > CHIP8_MAX_ROM_BYTES) {
+    return { ok: false, error: `ROM is ${bytes} bytes; maximum base CHIP-8 ROM size is ${CHIP8_MAX_ROM_BYTES} bytes.` };
+  }
+  const hex = compact.toUpperCase();
+  return { ok: true, hex, bytes, command: "load " + hex };
+}
+
+/** Format an accessible CHIP-8 VM state summary from the guest's records(). */
+export function formatChip8StateSummary(records) {
+  const rec = records && typeof records === "object" ? records : {};
+  const pc = typeof rec.pc === "number" && Number.isFinite(rec.pc)
+    ? "0x" + Math.max(0, Math.trunc(rec.pc)).toString(16).toUpperCase().padStart(4, "0")
+    : "?";
+  const num = value => (typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "?");
+  const err = typeof rec.error === "string" ? rec.error.trim() : "";
+  const status = rec.halted === true
+    ? (err ? `Halted (${err})` : "Halted")
+    : (err ? `Error: ${err}` : "Running");
+  return `PC ${pc} · Cycles ${num(rec.cycles)} · DT ${num(rec.dt)} · ST ${num(rec.st)} · SP ${num(rec.sp)} · ${status}`;
 }

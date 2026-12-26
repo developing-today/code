@@ -1,6 +1,6 @@
 # Built-in commands
 
-The `fleet` binary has five root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work. A sixth root built-in, `git-credential`, sits beside them in `main.rs` (see its section at the end of this chapter): it belongs to no domain either, but it is built only with the `gh` feature, and git — not an operator — is its normal caller.
+The `fleet` binary has five always-compiled root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work. Three additional release-workflow built-ins — `pre-release`, `release`, and `build` — sit beside them in `main.rs` (`release_cli.rs`) behind the `release` Cargo feature (answering with exit 69 `EX_UNAVAILABLE` when compiled without it), and a final root built-in, `git-credential`, sits beside them behind the `gh` feature (see their sections at the end of this chapter).
 
 Two rules govern the five, without exception:
 
@@ -192,6 +192,22 @@ Aliases (argv0): repo-queue
 Commands: validate, enqueue, list, meta, claim, release, lane, bind, heartbeat, checkpoint, reprioritize, resume-update, manual-only-update, park, wake, block, unblock, dep-recheck, quarantine-recheck, repair, resolution-backfill, cancel, revive, fail, complete, verify-disposition, timeline, history, staleness, lane-share, needs-user, show, note, link, models, health, signal, fallback, dispatch, session, surfaces, outbox, stack
 Status: included in this build
 ```
+
+## fleet pre-release, fleet release, and fleet build
+
+```text
+fleet pre-release [args...]
+fleet release [args...]
+fleet build [args...]
+```
+
+These three root built-ins live in `crates/fleet/src/release_cli.rs` behind the `release` Cargo feature (backed by `fleet-release`):
+
+- **`fleet pre-release`** — mint `-dev.N+meta` prerelease tags only (spec §7.2).
+- **`fleet release`** — promote or release verified units with atomic tags and ledger records.
+- **`fleet build`** — stamp a derived local build version (`R-PRE-5`; no local compile).
+
+When `fleet` is built without the `release` feature, each command prints `fleet <cmd>: unavailable in this build (missing 'release' feature)` to stderr and exits `69` (`EX_UNAVAILABLE`).
 
 ## fleet git-credential
 

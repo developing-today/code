@@ -208,8 +208,9 @@ threshold, status: "dispatched"}` as JSON.
 ### The Turso jobs store
 
 The endpoint is `[dispatch-test] turso_url`, default
-`https://fleet-dispatch-jobs-dezren39.aws-us-east-1.turso.io`; requests are
-`POST {url}/v2/pipeline` in the hrana-over-HTTP v2 shape. A non-2xx is exit
+`https://d1-gateway.developing-today.workers.dev/db/fleet-dispatch-jobs`
+(backed by Cloudflare D1 `fleet-dispatch-jobs` via `d1-gateway`, #14840);
+requests are `POST {url}/v2/pipeline` in the hrana-over-HTTP v2 shape. A non-2xx is exit
 4 with the first 300 characters of the body; a non-JSON body or a
 pipeline-level error object is a failure, never an empty result.
 

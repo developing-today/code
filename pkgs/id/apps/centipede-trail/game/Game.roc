@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import kit.Tape
 import rng.Rng
@@ -22,6 +23,7 @@ Model : {
     campaign : Bool, wave : U64, lives : U64, invuln : U64, queen_hp : U64,
     combo : U64, combo_timer : U64, splits : U64, pest_kills : U64,
     poison_cleared : U64, dive_kills : U64, cues : List(Str), event_msg : Str,
+    hints_used : U64, carried_hints : U64,
 }
 
 Game := {}.{
@@ -71,6 +73,13 @@ seed_count = 90
 
 max_wave : U64
 max_wave = 3
+
+## Hints are capped per run and cost points, so they cannot be farmed.
+max_hints : U64
+max_hints = 3
+
+hint_cost : U64
+hint_cost = 25
 
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
@@ -131,7 +140,7 @@ start = |seed, difficulty| {
         kills: 0, intent: "", phase: "in_progress", path: "",
         campaign: Bool.False, wave: 1, lives: 1, invuln: 0, queen_hp: 0,
         combo: 0, combo_timer: 0, splits: 0, pest_kills: 0,
-        poison_cleared: 0, dive_kills: 0, cues: ["menu"], event_msg: "",
+        poison_cleared: 0, dive_kills: 0, cues: ["menu"], event_msg: "", hints_used: 0, carried_hints: 0,
     }
 }
 
@@ -143,6 +152,23 @@ start_campaign = |seed, difficulty| {
     base = start(seed, difficulty)
     { ..base, campaign: Bool.True, lives: 3, path: "c", event_msg: "CAMPAIGN W1: 3 lives + AI visitors + combo!" }
 }
+
+## Assist debt survives every fresh start (reset/next/campaign/difficulty):
+## hints already spent stay spent, and each carried hint is a 25-point
+## grade debt in the new run. Carried hints ride the snapshot tape as
+## leading `j` marks (see tape_key), so restore rebuilds the same debt;
+## typing `j` as a command is junk and changes nothing.
+carry_assist : Model, Model -> Model
+carry_assist = |fresh, old| {
+    ..fresh,
+    hints_used: old.hints_used,
+    carried_hints: old.hints_used,
+    path: "${Str.join_with(List.repeat("j", old.hints_used), "")}${fresh.path}",
+}
+
+## Difficulty past Hard (won via `next`) is Overdrive: visitors arrive faster.
+overdrive : Model -> U64
+overdrive = |m| if m.difficulty > 3 { m.difficulty - 3 } else { 0 }
 
 ## ---- the shot ------------------------------------------------------------------
 
@@ -207,10 +233,10 @@ kill_seg = |m, cell| {
             "DIVE INTERCEPT +${worth.to_str()}"
         } else if m.campaign and cb.combo >= 2 {
             "COMBO x${mult.to_str()} +${worth.to_str()}"
-        } else if m.campaign {
-            if hit_seg.head { "HEAD +${worth.to_str()}" } else { m.event_msg }
+        } else if hit_seg.head {
+            "HEAD +${worth.to_str()}"
         } else {
-            m.event_msg
+            "Segment +${worth.to_str()} (the one behind leads now)"
         }
         {
             ..m,
@@ -245,7 +271,7 @@ strike = |m, cell| {
             m: {
                 ..m, spider: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
                 combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "explosion"),
-                event_msg: if m.campaign { "SPIDER +${pts.to_str()}!" } else { m.event_msg },
+                event_msg: "SPIDER +${pts.to_str()}!",
             },
             hit: Bool.True,
         }
@@ -257,7 +283,7 @@ strike = |m, cell| {
             m: {
                 ..m, flea: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
                 combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "explosion"),
-                event_msg: if m.campaign { "FLEA +${pts.to_str()}!" } else { m.event_msg },
+                event_msg: "FLEA +${pts.to_str()}!",
             },
             hit: Bool.True,
         }
@@ -269,7 +295,7 @@ strike = |m, cell| {
             m: {
                 ..m, scorpion: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
                 combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "score"),
-                event_msg: if m.campaign { "SCORPION +${pts.to_str()}!" } else { m.event_msg },
+                event_msg: "SCORPION +${pts.to_str()}!",
             },
             hit: Bool.True,
         }
@@ -286,15 +312,15 @@ strike = |m, cell| {
                         ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False),
                         score: m.score + pts, poison_cleared: m.poison_cleared + 1,
                         combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "clear"),
-                        event_msg: if m.campaign { "POISON PURGED +${pts.to_str()}" } else { m.event_msg },
+                        event_msg: "POISON PURGED +${pts.to_str()}",
                     },
                     hit: Bool.True,
                 }
             } else {
-                { m: { ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False), score: m.score + 1, cues: add_cue(m.cues, "hit") }, hit: Bool.True }
+                { m: { ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False), score: m.score + 1, cues: add_cue(m.cues, "hit"), event_msg: "Mushroom cleared +1" }, hit: Bool.True }
             }
         } else {
-            { m: { ..m, hp: set_hp(m.hp, cell, left), cues: add_cue(m.cues, "hit") }, hit: Bool.True }
+            { m: { ..m, hp: set_hp(m.hp, cell, left), cues: add_cue(m.cues, "hit"), event_msg: "Mushroom chipped" }, hit: Bool.True }
         }
     } else {
         { m, hit: Bool.False }
@@ -318,9 +344,6 @@ shoot = |m| {
 }
 
 ## ---- the centipede & pincer AI -------------------------------------------------
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
 
 pincer_ready : Model, Seg -> Bool
 pincer_ready = |m, s|
@@ -373,7 +396,7 @@ flea_ai_spawn_col = |m| {
     pcol = m.at % cols
     List.fold(RocList.indices(cols), { col: pcol, score: -999.I64 }, |acc, c| {
         cnt = col_lower_mushrooms(m.hp, c).to_i64_wrap()
-        near_bonus = (14 - abs_diff(c, pcol).to_i64_wrap()) * 2
+        near_bonus = (14 - RocNum.abs_diff(c, pcol).to_i64_wrap()) * 2
         s = (8 - cnt) * 15 + near_bonus
         if s > acc.score { { col: c, score: s } } else { acc }
     }).col
@@ -381,7 +404,7 @@ flea_ai_spawn_col = |m| {
 
 flea_turn : Model -> Model
 flea_turn = |m| {
-    interval = if m.campaign and m.wave >= 3 { 28 } else if m.campaign and m.wave == 2 { 32 } else { 40 }
+    interval = (if m.campaign and m.wave >= 3 { 28 } else if m.campaign and m.wave == 2 { 32 } else { 40 }) - overdrive(m) * 5
     moved = if m.flea != gone {
         f = m.flea
         row = f / cols
@@ -428,7 +451,7 @@ spider_ai_move = |m| {
             in_line = m.bullet != gone and nc == bcol and nr <= brow and brow - nr <= 5
             dodge_pen = if in_line { 500.I64 } else { 0.I64 }
             ## Chase/weave pressure toward player zone.
-            chase = (20 - abs_diff(nc, pcol).to_i64_wrap() - abs_diff(nr, prow).to_i64_wrap()) * 5
+            chase = (20 - RocNum.abs_diff(nc, pcol).to_i64_wrap() - RocNum.abs_diff(nr, prow).to_i64_wrap()) * 5
             mush_bonus = if hp_at(m.hp, cell) > 0 { 45.I64 } else { 0.I64 }
             weave = if (m.beats % 4 < 2) == (nr > row) { 25.I64 } else { 0.I64 }
             s = chase + mush_bonus + weave - dodge_pen
@@ -441,7 +464,7 @@ spider_ai_move = |m| {
 
 spider_turn : Model -> Model
 spider_turn = |m| {
-    interval = if m.campaign and m.wave >= 3 { 20 } else if m.campaign and m.wave == 2 { 24 } else { 30 }
+    interval = (if m.campaign and m.wave >= 3 { 20 } else if m.campaign and m.wave == 2 { 24 } else { 30 }) - overdrive(m) * 5
     offset = interval / 2
     moved = if m.spider != gone {
         if m.campaign {
@@ -483,7 +506,7 @@ scorpion_ai_row = |m|
 
 scorpion_turn : Model -> Model
 scorpion_turn = |m| {
-    interval = if m.campaign and m.wave >= 3 { 45 } else if m.campaign and m.wave == 2 { 55 } else { 70 }
+    interval = (if m.campaign and m.wave >= 3 { 45 } else if m.campaign and m.wave == 2 { 55 } else { 70 }) - overdrive(m) * 10
     offset = interval / 2
     if m.scorpion != gone {
         if m.scorpion % cols + 1 < cols {
@@ -512,8 +535,10 @@ walk = |m, key| {
     col = m.at % cols
     ok = if key == "w" { row > zone_top } else if key == "a" { col > 0 } else if key == "s" { row < rows - 1 } else { col + 1 < cols }
     t = if key == "w" { m.at - cols } else if key == "a" { m.at - 1 } else if key == "s" { m.at + cols } else { m.at + 1 }
-    if !ok or hp_at(m.hp, t) > 0 {
-        m
+    if !ok {
+        { ..m, event_msg: "Blocked: that step leaves your four rows or the field." }
+    } else if hp_at(m.hp, t) > 0 {
+        { ..m, event_msg: "Blocked: a mushroom is in the way. Shoot it down first." }
     } else {
         touched = m.invuln == 0 and (seg_at(m.segs, t) or t == m.spider or t == m.flea or t == m.scorpion)
         { ..m, at: t, alive: m.alive and !touched }
@@ -586,6 +611,8 @@ tick = |m| {
         walk(beat, key)
     } else if key == "x" and m.bullet == gone {
         { ..beat, bullet: m.at, cues: ["shoot"] }
+    } else if key == "x" {
+        { ..beat, event_msg: "Shot already in flight: one shot at a time." }
     } else { beat }
     shot = if acted.alive and acted.bullet != gone { shoot(acted) } else { acted }
     crawled = if shot.alive and wave_acts(shot) {
@@ -600,7 +627,7 @@ tick = |m| {
         if after.campaign {
             respawn_player(after)
         } else {
-            { ..after, lives: 0, phase: "lost", cues: add_cue(after.cues, "loss") }
+            { ..after, lives: 0, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "CAUGHT." }
         }
     } else if List.is_empty(after.segs) {
         if after.campaign and after.wave < max_wave {
@@ -609,10 +636,10 @@ tick = |m| {
             win_bonus = 1000 + after.lives * 250
             { ..after, phase: "won", score: after.score + win_bonus, cues: add_cue(after.cues, "win"), event_msg: "CAMPAIGN CLEAR! +${win_bonus.to_str()}" }
         } else {
-            { ..after, phase: "won", score: after.score + 500, cues: add_cue(after.cues, "win") }
+            { ..after, phase: "won", score: after.score + 500, cues: add_cue(after.cues, "win"), event_msg: "CENTIPEDE CLEAR! +500" }
         }
     } else if after.beats >= max_beats {
-        { ..after, phase: "lost", cues: add_cue(after.cues, "loss") }
+        { ..after, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "TIME UP." }
     } else { after }
 }
 
@@ -633,15 +660,23 @@ canon = |key|
     else if key == "\u(1b)" { "esc" }
     else {
         lo = RocText.lowercase(Str.trim(key))
-        if lo == "up" { "w" }
-        else if lo == "left" { "a" }
-        else if lo == "down" { "s" }
-        else if lo == "right" { "d" }
-        else if lo == "space" or lo == "fire" { "x" }
-        else if lo == "pause" or lo == "/pause" { "p" }
-        else if lo == "help" or lo == "/help" or lo == "?" { "h" }
-        else if lo == "escape" or lo == "esc" { "esc" }
-        else if lo == "campaign" or lo == "arcade" { "c" }
+        if lo == "up" or lo == "[w]" { "w" }
+        else if lo == "left" or lo == "[a]" { "a" }
+        else if lo == "down" or lo == "[s]" { "s" }
+        else if lo == "right" or lo == "[d]" { "d" }
+        else if lo == "space" or lo == "fire" or lo == "shoot" or lo == "/fire" or lo == "[x]" { "x" }
+        else if lo == "pause" or lo == "/pause" or lo == "[p]" { "p" }
+        else if lo == "help" or lo == "/help" or lo == "?" or lo == "[h]" { "h" }
+        else if lo == "escape" or lo == "esc" or lo == "[esc]" { "esc" }
+        else if lo == "campaign" or lo == "arcade" or lo == "/campaign" or lo == "[c]" { "c" }
+        else if lo == "hint" or lo == "/hint" or lo == "[hint]" { "i" }
+        else if lo == "difficulty" or lo == "[v]" { "v" }
+        else if lo == "restart" or lo == "retry" or lo == "/reset" or lo == "[reset]" { "reset" }
+        else if lo == "n" or lo == "/next" or lo == "[next]" { "next" }
+        else if lo == "north" { "w" }
+        else if lo == "south" { "s" }
+        else if lo == "west" { "a" }
+        else if lo == "east" { "d" }
         else { lo }
     }
 
@@ -649,7 +684,7 @@ count_byte : Str, U8 -> U64
 count_byte = |text, needle| List.len(List.keep_if(Str.to_utf8(text), |b| b == needle))
 
 started : Model -> Bool
-started = |m| List.any(Str.to_utf8(m.path), |b| b != 104 and b != 112)
+started = |m| List.any(Str.to_utf8(m.path), |b| b != 104 and b != 112 and b != 105 and b != 106)
 
 toggle_byte : Str, U8 -> Str
 toggle_byte = |path, byte| {
@@ -668,39 +703,112 @@ paused = |m| count_byte(m.path, 112) % 2 == 1
 help_open : Model -> Bool
 help_open = |m| count_byte(m.path, 104) % 2 == 1
 
+## Junk/mistimed input is an ERROR with zero gameplay change: no beat, no
+## tape byte, no score or hint spent, snapshot identical. Only the
+## feedback line differs, and it is not recorded, so a snapshot restores
+## the run itself, not the last typo.
+reject : Model, Str -> Model
+reject = |m, msg| { ..m, event_msg: "ERROR: ${msg}" }
+
+## Tactical hint from the visible field only: where the nearest head is
+## relative to you, or to get clear of a diver. Never a route or answer.
+hint_text : Model -> Str
+hint_text = |m| {
+    left_after = max_hints - (m.hints_used + 1)
+    head = List.fold(m.segs, { col: 99, dist: 99 }, |acc, seg| {
+        if seg.head and RocNum.abs_diff(seg.at % cols, m.at % cols) < acc.dist {
+            { col: seg.at % cols, dist: RocNum.abs_diff(seg.at % cols, m.at % cols) }
+        } else { acc }
+    })
+    diving = List.any(m.segs, |seg| seg.dive)
+    in_zone = List.any(m.segs, |seg| seg.at / cols >= zone_top)
+    tip = if diving {
+        "a segment is diving: leave its column, then shoot it for the intercept"
+    } else if in_zone {
+        "segments are in your rows: keep moving sideways and fire up their column"
+    } else if m.bullet != gone {
+        "your shot is in flight: reposition under the next head while it climbs"
+    } else if head.col == 99 {
+        "no heads left to track: pick off the stragglers"
+    } else if head.col == m.at % cols {
+        "you are under a head (column ${head.col.to_str()}): fire, unless a mushroom blocks the lane"
+    } else if head.col < m.at % cols {
+        "nearest head is left of you (column ${head.col.to_str()}): move a, then fire from its column"
+    } else {
+        "nearest head is right of you (column ${head.col.to_str()}): move d, then fire from its column"
+    }
+    "HINT (-${hint_cost.to_str()} pts, ${left_after.to_str()} left); cap+debt carry across reset/next: ${tip}."
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canon(raw)
-    if key == "reset" or key == "r" {
-        if m.campaign { start_campaign(m.seed, m.difficulty) } else { start(m.seed, m.difficulty) }
+    if RocCap.is_beat(key) {
+        # The clock is not a player command: it never ticks a title,
+        # paused, help, or finished screen, and it is never an error.
+        if started(m) and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)) {
+            capped(tick(m))
+        } else { m }
+    } else if key == "reset" or key == "r" {
+        # Reset replays this exact seed/difficulty/mode, but spent hints
+        # and their grade debt carry over: no hint farming by resetting.
+        carry_assist(if m.campaign { start_campaign(m.seed, m.difficulty) } else { start(m.seed, m.difficulty) }, m)
     } else if key == "c" and (!(started(m)) or m.phase != "in_progress") {
-        start_campaign(m.seed, m.difficulty)
+        carry_assist(start_campaign(m.seed, m.difficulty), m)
     } else if key == "next" and m.phase != "in_progress" {
-        if m.campaign { start_campaign(m.seed + 1, m.difficulty) } else { start(m.seed + 1, m.difficulty) }
+        # Next is a new field (seed + 1) keeping mode; a win escalates
+        # difficulty (Hard, then Overdrive, capped at 5), a loss eases it
+        # one step (floored at Easy). Assist debt carries either way.
+        stepped = if m.phase == "won" and m.difficulty < 5 { m.difficulty + 1 } else if m.phase == "lost" and m.difficulty > 1 { m.difficulty - 1 } else { m.difficulty }
+        carry_assist(if m.campaign { start_campaign(m.seed + 1, stepped) } else { start(m.seed + 1, stepped) }, m)
     } else if key == "h" {
-        capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"] })
+        capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"], event_msg: "" })
     } else if key == "esc" {
         if help_open(m) {
-            capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"] })
+            capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"], event_msg: "" })
         } else if m.phase == "in_progress" {
-            capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"] })
+            capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"], event_msg: "" })
         } else {
-            m
+            reject(m, "nothing to close here. next, reset, or c starts a run.")
+        }
+    } else if key == "i" {
+        if m.phase != "in_progress" {
+            reject(m, "the run is over. next, reset, or c starts a run.")
+        } else if paused(m) or help_open(m) {
+            reject(m, "close pause/help first; no hint was spent.")
+        } else if !(started(m)) {
+            reject(m, "make a move, fire, or start campaign (c) before asking for a hint.")
+        } else if m.hints_used >= max_hints {
+            reject(m, "all ${max_hints.to_str()} hints are spent this run.")
+        } else {
+            capped({
+                ..m,
+                hints_used: m.hints_used + 1,
+                score: if m.score >= hint_cost { m.score - hint_cost } else { 0 },
+                path: "${m.path}i",
+                event_msg: hint_text(m),
+            })
         }
     } else if m.phase != "in_progress" {
-        m
+        reject(m, "the run is over. next, reset, or c starts a run (h for help).")
     } else if key == "p" {
-        capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"] })
+        capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"], event_msg: "" })
     } else if paused(m) or help_open(m) {
-        m
-    } else if RocCap.is_beat(key) {
-        if !(started(m)) { m } else { capped(tick(m)) }
-    } else if key == "v" and !(started(m)) {
-        start(m.seed, 1 + m.difficulty % 3)
+        reject(m, if help_open(m) { "help is open: h or esc closes it first." } else { "paused: p or esc resumes first." })
+    } else if key == "v" {
+        if !(started(m)) {
+            carry_assist(start(m.seed, 1 + m.difficulty % 3), m)
+        } else {
+            reject(m, "difficulty is locked once the run starts. reset, then v.")
+        }
+    } else if key == "c" {
+        reject(m, "campaign (c) only starts before a run or after it ends.")
+    } else if key == "next" {
+        reject(m, "next only works after a win or loss. reset restarts this field.")
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
-        capped({ ..m, intent: key, path: "${m.path}${key}", cues: [] })
+        capped({ ..m, intent: key, path: "${m.path}${key}", cues: [], event_msg: "" })
     } else {
-        m
+        reject(m, "unknown command. Use the Buttons row below, or h for help.")
     }
 }
 
@@ -710,7 +818,7 @@ wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| Record.level_name(m.difficulty)
+level = |m| if m.difficulty == 4 { "Overdrive" } else if m.difficulty >= 5 { "Overdrive+" } else { Record.level_name(m.difficulty) }
 
 goals_done : Model -> U64
 goals_done = |m|
@@ -760,34 +868,101 @@ board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))
 
+## Provisional while playing, final at win/loss. Grade score is the raw
+## score minus carried hint debt, scaled by difficulty (Easy counts half,
+## Hard/Overdrive more), so neither hints nor Easy farming buy a grade.
+## S needs a win; the bands run S/A/B/C/D/E/F.
+grade_score : Model -> U64
+grade_score = |m| {
+    debt = m.carried_hints * hint_cost
+    raw = if m.score >= debt { m.score - debt } else { 0 }
+    raw * m.difficulty / 2
+}
+
+grade : Model -> Str
+grade = |m|
+    if m.phase == "won" and grade_score(m) >= 1500 { "S" }
+    else if grade_score(m) >= 1200 { "A" }
+    else if grade_score(m) >= 900 { "B" }
+    else if grade_score(m) >= 600 { "C" }
+    else if grade_score(m) >= 300 { "D" }
+    else if grade_score(m) >= 100 { "E" }
+    else { "F" }
+
+goal_line : Model -> Str
+goal_line = |m|
+    if m.campaign {
+        "GOAL: clear wave ${m.wave.to_str()} of ${max_wave.to_str()} (every segment) before your ${m.lives.to_str()} lives run out."
+    } else {
+        "GOAL: shoot every segment before one touches you (one life, ${max_beats.to_str()} beats)."
+    }
+
+## Shown on its own line so a score message can never mask it.
+danger_line : Model -> Str
+danger_line = |m|
+    if List.any(m.segs, |seg| seg.dive) {
+        "DANGER: a segment is diving to the bottom row - leave its column!"
+    } else if List.any(m.segs, |seg| seg.at / cols >= zone_top) {
+        "DANGER: segments in your rows - keep moving!"
+    } else if m.spider != gone {
+        "DANGER: spider in your rows!"
+    } else if m.flea != gone and m.flea / cols >= zone_top {
+        "DANGER: flea dropping into your rows!"
+    } else { "DANGER: none right now." }
+
+## Declared controls, state-aware: every label works exactly as typed.
+buttons : Model -> Str
+buttons = |m|
+    if help_open(m) and m.phase != "in_progress" {
+        "Buttons: [h] [esc] [next] [reset] [c]"
+    } else if help_open(m) {
+        "Buttons: [h] [esc] [p] [reset]"
+    } else if m.phase != "in_progress" {
+        "Buttons: [next] [reset] [c] [h]"
+    } else if paused(m) {
+        "Buttons: [p] [esc] [h] [reset]"
+    } else if !(started(m)) {
+        "Buttons: [w] [a] [s] [d] [x] [c] [v] [p] [h] [reset]"
+    } else if m.hints_used >= max_hints {
+        # No dead buttons: an exhausted hint leaves the row.
+        "Buttons: [w] [a] [s] [d] [x] [p] [h] [reset]"
+    } else {
+        "Buttons: [w] [a] [s] [d] [x] [hint] [p] [h] [reset]"
+    }
+
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if help_open(m) { "HELP OPEN. H, ?, or Esc closes." }
-    else if paused(m) { "PAUSED. P or Esc resumes." }
-    else if m.phase == "won" { if m.campaign { "Campaign clear! Next or Reset to play again." } else { "The centipede is gone! C for AI Campaign or Reset." } }
-    else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
-    else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
-    else if m.phase == "lost" { "Caught. Reset to retry (or C for 3-life Campaign)." }
+    if Str.starts_with(m.event_msg, "ERROR:") { m.event_msg }
+    else if help_open(m) { "HELP OPEN. h, ?, or esc closes." }
+    else if m.phase == "won" { "Won! GRADE: ${grade(m)} at ${m.score.to_str()} pts. next escalates, reset replays, c is Campaign." }
+    else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. GRADE: ${grade(m)}. next or reset to retry." }
+    else if m.phase == "lost" and m.alive { "Time is up. GRADE: ${grade(m)}. next or reset to retry." }
+    else if m.phase == "lost" { "Caught. GRADE: ${grade(m)}. next, reset, or c for 3-life Campaign." }
+    else if paused(m) { "PAUSED. p or esc resumes." }
     else if m.event_msg != "" { m.event_msg }
-    else if m.path == "" { "WASD moves in the bottom four rows, X fires. C starts 3-life AI Campaign." }
-    else if List.any(m.segs, |s| s.at / cols >= rows - 4) { "DANGER: segments in your rows!" }
-    else if m.spider != gone { "Spider in your rows!" }
+    else if !(started(m)) { "Queue a step (w/a/s/d) or shot (x) for the next beat; v sets difficulty, c starts Campaign." }
     else { "A hit segment turns into a mushroom and the one behind leads." }
 
 help_overlay : Str
 help_overlay = Str.join_with([
     "+---------- CENTIPEDE TRAIL HELP ----------+",
-    "| WASD/Arrows Move | X/Space Fire | R Reset|",
-    "| P Pause | H/? Help | Esc Close/Pause     |",
-    "| C = 3-Life AI Campaign (Waves 1-3 + Boss)|",
-    "| V = Cycle Difficulty (before start)      |",
-    "| @ Player  | Shot  O Head  o Body  Q Queen|",
-    "| M/m/, Mushroom   P/p/; Poison (Dive!)    |",
-    "| F Flea(200) S Spider(300) Z Scorpion(1k) |",
-    "| Campaign: AI dodges shots, seeks poison, |",
-    "|   combos up to x5, Dive Intercept +150x! |",
-    "| Goals: Split | Pest | Poison | Dive/W3   |",
+    "| Buttons row = exact commands. Words too: |",
+    "| up/left/down/right, fire, pause, help,   |",
+    "| campaign, hint, difficulty, next, reset. |",
+    "| w/a/s/d move, x fires (one shot in air). |",
+    "| Last key before a beat counts; queued    |",
+    "| step shows in the status line.           |",
+    "| c = 3-life Campaign, waves 1-3 + Queen.  |",
+    "| v = difficulty, only before you start.   |",
+    "| hint: max 3 ever, -25 pts; debt carries. |",
+    "| next: after win/loss, new seed; a win    |",
+    "|   raises difficulty, a loss eases it.    |",
+    "|   reset replays seed/mode, debt carries. |",
+    "| @ you  | shot  O head  o body  Q Queen   |",
+    "| M/m/, mushroom   P/p/; poison (dives!)   |",
+    "| F flea 200  S spider 300  Z scorpion 1k  |",
+    "| GRADE S-F: score-debt, scaled by level.  |",
     "+------------------------------------------+",
 ], "\n")
 
@@ -795,10 +970,13 @@ view : Model -> Str
 view = |m| {
     mode_tag = if m.campaign { "W${m.wave.to_str()}/${max_wave.to_str()} HP${m.lives.to_str()}" } else { level(m) }
     combo_s = if m.campaign and m.combo >= 2 { "  x${combo_mult(m).to_str()}" } else { "" }
-    status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}  Goals ${goals_done(m).to_str()}/4${combo_s}"
-    hint = "[<][^][v][>] [Fire X] [Campaign C] [Pause P] [Help H] [Reset]"
+    queued = if m.intent == "" { "" } else { "  Queued ${m.intent}" }
+    hints_left = if m.hints_used >= max_hints { 0 } else { max_hints - m.hints_used }
+    status_a = "Seed ${m.seed.to_str()}  Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}"
+    status_b = "Mushrooms ${mushrooms(m).to_str()}  Goals ${goals_done(m).to_str()}/4  Hints ${hints_left.to_str()}  HintDebt ${(m.carried_hints * hint_cost).to_str()}${combo_s}${queued}"
+    status = "${status_a}  ${status_b}"
     body = if help_open(m) { "${board(m)}\n${help_overlay}" } else { board(m) }
-    "CENTIPEDE TRAIL  ${mode_tag}  ${m.score.to_str()} pts\n${body}\n${status}\n${notice(m)}\n${hint}"
+    "CENTIPEDE TRAIL  ${mode_tag}  SCORE: ${m.score.to_str()} pts  GRADE: ${grade(m)}\n${goal_line(m)}\n${body}\n${status}\n${notice(m)}\n${danger_line(m)}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -933,7 +1111,7 @@ records = |m| {
     is_boss = m.campaign and m.wave >= 3 and m.queen_hp > 0
     cues_j = "[${Str.join_with(List.map(m.cues, Line.json_quote), ",")}]"
     music_j = "{\"theme\":\"retro8bit\",\"boss\":${if is_boss { "true" } else { "false" }},\"intensity\":${intensity_str(m)},\"mml\":${Line.json_quote(mml)}}"
-    summary = Line.json_quote("Centipede Trail ${m.phase} on ${level(m)}, ${pts} points")
+    summary = Line.json_quote("Centipede Trail ${m.phase} on ${level(m)}, ${pts} points, grade ${grade(m)}")
     result = "{\"app_id\":\"centipede-trail\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${Line.json_quote(m.phase)},\"summary\":${summary}}"
     Str.join_with([
         "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts}",
@@ -944,6 +1122,7 @@ records = |m| {
         "\"show_help\":${if help_open(m) { "true" } else { "false" }}",
         "\"goals_done\":${goals_done(m).to_str()},\"goals_total\":4",
         "\"splits\":${m.splits.to_str()},\"pest_kills\":${m.pest_kills.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()},\"carried_hints\":${m.carried_hints.to_str()},\"hint_debt\":${(m.carried_hints * hint_cost).to_str()},\"grade\":${Line.json_quote(grade(m))}",
         "\"poison_cleared\":${m.poison_cleared.to_str()},\"dive_kills\":${m.dive_kills.to_str()}",
         "\"audio_cues\":${cues_j},\"mml\":${Line.json_quote(mml)},\"music\":${music_j}",
         "\"scene\":${scene_json(m)},\"app_result\":${result}}",
@@ -956,9 +1135,20 @@ records = |m| {
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, tape_key)
 
-## A dot on the tape is a manual tick.
+## A dot on the tape is a manual tick. A `j` mark is carried hint debt
+## written by carry_assist: it only ever raises the hint count/debt
+## (capped at max_hints), so forging marks can only hurt the forger.
+## It is not a player command; update("j") is junk.
 tape_key : Model, Str -> Model
-tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
+tape_key = |m, key|
+    if key == "." {
+        update(m, 1, "tick")
+    } else if key == "j" {
+        bumped = if m.hints_used < max_hints { m.hints_used + 1 } else { m.hints_used }
+        { ..m, hints_used: bumped, carried_hints: bumped, path: "${m.path}j" }
+    } else {
+        update(m, 1, key)
+    }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the field and the run.
@@ -966,7 +1156,7 @@ snapshot : Model -> Str
 snapshot = |m| Tape.write("CT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "CT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text| Tape.replay(text, "CT1", { seeds: seed_count, levels: 5, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -1019,11 +1209,11 @@ expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), route_zero), 1, "reset") == init(0)
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect play(init(0), "....").beats == 0 and play(init(0), "dq").path == "d" and play(init(0), "dddd").intent == "d"
 expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
-expect restore("CT1104") == init(0) and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
+expect restore("CT1106") == init(0) and restore("CT1104").difficulty == 4 and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
 expect restore("CT19999999999999999999") == init(0) and restore("CT1-12") == init(0)
 # Oracle: records emit completion fields, retro8bit MML, audio cues, and declarative scene.
 expect {
@@ -1171,6 +1361,170 @@ expect {
 }
 expect {
     out = play(init(0), route_zero)
-    update(out, 1, "next") == start(1, 2) and update(play(init(0), "v"), 1, "reset").difficulty == 3 and Str.contains(view(init(0)), "[Fire X]") and Str.contains(view(init(0)), "[Help H]")
+    # next after a win escalates: new seed and difficulty Normal -> Hard.
+    update(out, 1, "next") == start(1, 3) and update(play(init(0), "v"), 1, "reset").difficulty == 3
 }
 
+# Second pass: declared Buttons rows are state-aware and every label works
+# exactly as typed; goal, grade and hints are visible from the title.
+expect {
+    title = view(init(0))
+    playing = view(play(init(0), "d"))
+    held = view(play(init(0), "dp"))
+    helped = view(update(play(init(0), "d"), 1, "h"))
+    won = view(play(init(0), route_zero))
+    Str.contains(title, "Buttons: [w] [a] [s] [d] [x] [c] [v] [p] [h] [reset]")
+        and Str.contains(title, "GOAL: shoot every segment")
+        and Str.contains(title, "GRADE: F") and Str.contains(title, "SCORE: 0 pts") and Str.contains(title, "DANGER: none")
+        and !(Str.contains(title, "[Fire X]"))
+        and Str.contains(playing, "Buttons: [w] [a] [s] [d] [x] [hint] [p] [h] [reset]")
+        and Str.contains(playing, "Queued d")
+        and Str.contains(held, "Buttons: [p] [esc] [h] [reset]")
+        and Str.contains(helped, "Buttons: [h] [esc] [p] [reset]")
+        and Str.contains(won, "Buttons: [next] [reset] [c] [h]")
+        and Str.contains(won, "GRADE: S")
+        and update(init(0), 1, "w").intent == "w"
+        and update(init(0), 1, "x").intent == "x"
+        and update(init(0), 1, "c").campaign
+        and update(init(0), 1, "v").difficulty == 3
+        and paused(update(init(0), 1, "p"))
+        and help_open(update(init(0), 1, "h"))
+        and update(play(init(0), "d"), 1, "reset") == init(0)
+        and !(paused(update(play(init(0), "dp"), 1, "esc")))
+}
+# Second pass: aliases canonicalise before tape recording, so snapshots
+# stay canonical however the command was typed.
+expect {
+    update(init(0), 1, "UP") == update(init(0), 1, "w")
+        and update(init(0), 1, " Fire ") == update(init(0), 1, "x")
+        and update(init(0), 1, "shoot") == update(init(0), 1, "x")
+        and update(init(0), 1, "Campaign") == update(init(0), 1, "c")
+        and update(play(init(0), "d"), 1, "HINT") == update(play(init(0), "d"), 1, "hint")
+        and update(play(init(0), "d"), 1, "hint").path == "di"
+        and update(play(init(0), route_zero), 1, "Next") == update(play(init(0), route_zero), 1, "next")
+        and update(play(init(0), "d"), 1, "Reset") == init(0)
+}
+# Second pass: hints are capped at 3, cost 25 points, are tape-recorded,
+# and a fourth (or a pre-start) hint is rejected without spending anything.
+expect {
+    rich = play(init(0), "d.d.d.x.x.x.w.x....x.a.a.a.")
+    hinted = update(rich, 1, "hint")
+    spent = update(update(update(play(init(0), "d"), 1, "hint"), 1, "hint"), 1, "hint")
+    fourth = update(spent, 1, "hint")
+    early = update(init(0), 1, "hint")
+    rich.score == 111 and hinted.score == 86 and hinted.hints_used == 1
+        and Str.contains(view(hinted), "HINT (-25 pts, 2 left)")
+        and restore(snapshot(hinted)) == hinted
+        and spent.hints_used == 3 and spent.path == "diii"
+        and fourth.hints_used == 3 and fourth.path == spent.path and fourth.beats == spent.beats
+        and Str.contains(view(fourth), "ERROR:")
+        and early.hints_used == 0 and early.path == "" and Str.contains(view(early), "ERROR:")
+        and Str.contains(records(hinted), "\"hints_used\":1")
+}
+# Second pass: no silent no-ops. Unknown, mistimed, paused, and post-game
+# commands explain themselves and consume no beat, tape, or score.
+expect {
+    base = play(init(0), "d.")
+    bogus = update(base, 1, "bogus")
+    late_v = update(base, 1, "v")
+    early_next = update(base, 1, "next")
+    mid_c = update(base, 1, "c")
+    held_move = update(play(init(0), "dp"), 1, "a")
+    won = play(init(0), route_zero)
+    won_x = update(won, 1, "x")
+    bogus.path == base.path and bogus.beats == base.beats and bogus.score == base.score
+        and Str.contains(view(bogus), "ERROR: unknown command")
+        and late_v.difficulty == base.difficulty and late_v.path == base.path and Str.contains(view(late_v), "difficulty is locked")
+        and early_next.path == base.path and Str.contains(view(early_next), "next only works")
+        and !(mid_c.campaign) and Str.contains(view(mid_c), "campaign (c) only starts")
+        and held_move.path == "dp" and held_move.intent == "d" and Str.contains(view(held_move), "paused:")
+        and won_x.phase == "won" and won_x.path == won.path and Str.contains(view(won_x), "run is over")
+        and update(base, 1, "tick").beats == base.beats + 1
+}
+# Second pass: blocked steps and a busy shot explain themselves on the
+# beat, and DANGER is its own line that score messages cannot mask.
+expect {
+    blocked = play(init(0), "s.")
+    busy = play(init(0), "x.x.")
+    danger_m = { ..play(init(0), "d."), segs: [{ at: 187, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.True }], event_msg: "Segment +10" }
+    blocked.at == 202 and Str.contains(view(blocked), "Blocked:")
+        and Str.contains(view(busy), "Shot already in flight")
+        and Str.contains(view(danger_m), "DANGER: a segment is diving")
+        and Str.contains(view(danger_m), "Segment +10")
+}
+# Second pass: a full loss plays to completion (caught or time up), and
+# legacy snapshot strings still restore byte-for-byte at idle.
+expect {
+    idle_lost = List.fold(RocList.indices(900), play(init(0), "d"), |m, _| update(m, 1, "tick"))
+    idle_lost.phase == "lost" and idle_lost.beats <= max_beats
+        and restore(snapshot(idle_lost)) == idle_lost
+        and Str.contains(view(idle_lost), "Buttons: [next] [reset] [c] [h]")
+        and snapshot(init(0)) == "CT1102"
+        and restore("CT1102") == init(0)
+        and restore("CT1102d.").beats == 1 and restore("CT1102d.").at == 203
+        and update(idle_lost, 1, "next").seed == 1 and update(idle_lost, 1, "next").difficulty == 1
+        and update(idle_lost, 1, "reset") == init(0)
+}
+
+# Arcade-quarter pass: assist cap+debt survive reset/campaign/difficulty
+# and restore; `j` is a tape debt mark, never a player command, and
+# forged marks are capped and can only hurt the forger.
+expect {
+    spent_q = update(update(update(play(init(0), "d"), 1, "hint"), 1, "hint"), 1, "hint")
+    reset_q = update(spent_q, 1, "reset")
+    again_q = update(reset_q, 1, "d")
+    hint_try_q = update(again_q, 1, "hint")
+    camp_q = update(reset_q, 1, "c")
+    diff_q = update(reset_q, 1, "v")
+    forged_q = restore("CT1102jjjj")
+    reset_q.hints_used == 3 and reset_q.carried_hints == 3 and reset_q.path == "jjj" and reset_q.score == 0
+        and snapshot(reset_q) == "CT1102jjj" and restore(snapshot(reset_q)) == reset_q
+        and Str.contains(view(reset_q), "HintDebt 75") and Str.contains(view(reset_q), "GRADE: F")
+        and Str.contains(view(reset_q), "Buttons: [w] [a] [s] [d] [x] [c] [v] [p] [h] [reset]")
+        and hint_try_q.hints_used == 3 and hint_try_q.path == "jjjd" and Str.contains(view(hint_try_q), "ERROR:")
+        and camp_q.campaign and camp_q.path == "jjjc" and camp_q.hints_used == 3 and restore(snapshot(camp_q)) == camp_q
+        and diff_q.difficulty == 3 and diff_q.path == "jjj" and restore(snapshot(diff_q)) == diff_q
+        and Str.contains(records(reset_q), "\"carried_hints\":3") and Str.contains(records(reset_q), "\"hint_debt\":75")
+        and update(init(0), 1, "j").path == "" and Str.contains(view(update(init(0), 1, "j")), "ERROR:")
+        and forged_q.hints_used == 3 and forged_q.carried_hints == 3 and forged_q.path == "jjjj"
+        and !(Str.contains(view(spent_q), "[hint]")) and Str.contains(view(spent_q), "Buttons: [w] [a] [s] [d] [x] [p] [h] [reset]")
+}
+# Arcade-quarter pass: WIN completion escalates (Normal->Hard->Overdrive,
+# capped), LOSE completion eases (floored at Easy), grades run S-F with
+# debt/difficulty scaling, and bracketed Button labels work verbatim.
+expect {
+    won_q = play(init(0), route_zero)
+    won_next_q = update(won_q, 1, "[next]")
+    hard_next_q = update({ ..won_q, difficulty: 3 }, 1, "next")
+    cap_next_q = update({ ..won_q, difficulty: 5 }, 1, "next")
+    lost_q = List.fold(RocList.indices(900), play(init(0), "d"), |m, _| update(m, 1, "tick"))
+    lost_next_q = update(lost_q, 1, "next")
+    easy_next_q = update({ ..lost_q, difficulty: 1 }, 1, "next")
+    won_q.phase == "won" and grade(won_q) == "S"
+        and won_next_q == start(1, 3)
+        and hard_next_q.difficulty == 4 and hard_next_q.seed == 1 and Str.contains(view(hard_next_q), "Overdrive")
+        and restore(snapshot(hard_next_q)) == hard_next_q
+        and cap_next_q.difficulty == 5
+        and lost_q.phase == "lost" and Str.contains(view(lost_q), "GRADE:")
+        and lost_next_q.seed == 1 and lost_next_q.difficulty == 1
+        and easy_next_q.difficulty == 1
+        and grade({ ..init(0), score: 99 }) == "F" and grade({ ..init(0), score: 100 }) == "E"
+        and grade({ ..won_q, score: 1520, carried_hints: 1 }) == "A"
+        and grade({ ..won_q, score: 2400, difficulty: 1 }) == "A"
+        and grade({ ..init(0), score: 3000 }) == "A"
+        and update(init(0), 1, "[w]") == update(init(0), 1, "w")
+        and update(play(init(0), "d"), 1, "[hint]") == update(play(init(0), "d"), 1, "hint")
+        and !(paused(update(play(init(0), "dp"), 1, "[esc]")))
+}
+# Arcade-quarter pass: junk is an ERROR with zero gameplay change --
+# identical snapshot, and the model differs only in the feedback line.
+expect {
+    base_q = play(init(0), "d.")
+    bogus_q = update(base_q, 1, "bogus")
+    quit_q = update(base_q, 1, "quit")
+    snapshot(bogus_q) == snapshot(base_q)
+        and bogus_q == { ..base_q, event_msg: bogus_q.event_msg }
+        and Str.contains(view(bogus_q), "ERROR: unknown command")
+        and snapshot(quit_q) == snapshot(base_q) and Str.contains(view(quit_q), "ERROR:")
+        and restore("CT1106") == init(0) and restore("CT1105").difficulty == 5
+}

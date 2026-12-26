@@ -1,16 +1,16 @@
 // Static HTML/CSS/JS UI, accessibility, and mobile conformance guard.
 // Oracles (doc/agents/testing-doctrine.md):
-//   1. HTML button oracle: every <button> in all 20 pkgs/id-explorer/**/*.html
+//   1. HTML button oracle: every <button> in all 21 pkgs/id-explorer/**/*.html
 //      entrypoints declares an explicit type in {"button", "submit", "reset"}.
 //   2. HTML landmark/nav/icon oracle: every entrypoint defines <link rel="icon">,
 //      <main>, <h1>, and a first-in-body .skip-link whose #fragment resolves to
 //      an existing id in the same document (specifically the <main> landmark).
-//   3. JS button oracle: every document.createElement("button") in the 13
+//   3. JS button oracle: every document.createElement("button") in the 14
 //      owned modules assigns .type within the following 8 lines.
 //      Blocked open-PR files are explicitly listed and skipped until merged:
 //      - player/player.mjs (#30796)
-//   4. CSS mobile/a11y oracle across all 46 active stylesheets (including
-//      super/hotel.css and crew/style.css = 46/46 total):
+//   4. CSS mobile/a11y oracle across all 47 active stylesheets (including
+//      super/hotel.css and crew/style.css = 47/47 total):
 //      - zero font-size declarations below 11px
 //      - at least one :focus-visible selector rule
 //      - every :hover selector sits inside an @media (...) block matching hover: hover
@@ -43,6 +43,7 @@ const EXPECTED_HTML_FILES = [
   "starter/index.html",
   "store/index.html",
   "super/index.html",
+  "system/index.html",
   "tables/index.html",
 ];
 
@@ -60,6 +61,7 @@ const OWNED_JS_BUTTON_FILES = [
   "services/atlas-notes/notes.mjs",
   "signal/app.mjs",
   "store/account.mjs",
+  "system/system.mjs",
 ];
 
 // Documented exclusions for files claimed by open PRs.
@@ -113,6 +115,7 @@ const OWNED_CSS_FILES = [
   "store/store.css",
   "super/fixtures.css",
   "super/hotel.css",
+  "system/system.css",
   "tables/workshop.css",
 ];
 
@@ -340,7 +343,7 @@ function findUnguardedHoverSelectors(css) {
   return violations;
 }
 
-test("HTML inventory matches all 20 pkgs/id-explorer entrypoints", () => {
+test("HTML inventory matches all 21 pkgs/id-explorer entrypoints", () => {
   const found = discoverHtmlFiles(ROOT);
   assert.deepEqual(found, EXPECTED_HTML_FILES);
 });
@@ -484,7 +487,7 @@ for (const rel of EXPECTED_HTML_FILES) {
   });
 }
 
-test("JS button oracle: createElement('button') sets explicit .type in 13 owned modules", () => {
+test("JS button oracle: createElement('button') sets explicit .type in 14 owned modules", () => {
   const missing = [];
   for (const rel of OWNED_JS_BUTTON_FILES) {
     assert.ok(!(rel in BLOCKED_JS_BUTTON_FILES), `${rel} is listed as PR-blocked`);

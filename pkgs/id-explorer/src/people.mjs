@@ -220,11 +220,11 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
       const nextNicknames=parsedNicknames ?? parseJsonField(prior?.nicknames,[]);
       let nextDefault=parsedDefault ?? prior?.default_nickname ?? "";
       const nextVisibility=parsedVisibility ?? parseJsonField(prior?.show_true_name_by_app,{});
-      if (parsedDefault!==undefined && nextDefault!=="" && nextNicknames.length>0 && !nextNicknames.includes(nextDefault)) {
+      if (parsedDefault!==undefined && nextDefault!=="" && !nextNicknames.includes(nextDefault)) {
         return problem("Default nickname must be one of your saved nicknames.");
       }
-      if (nextDefault!=="" && nextNicknames.length>0 && !nextNicknames.includes(nextDefault)) {
-        nextDefault=nextNicknames[0];
+      if (nextDefault!=="" && !nextNicknames.includes(nextDefault)) {
+        nextDefault=nextNicknames[0]??"";
       }
       if (!nextNicknames.length && !nextDefault && !Object.keys(nextVisibility).length) {
         sql("DELETE FROM profile_identities WHERE id=?",viewer);

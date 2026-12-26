@@ -11,7 +11,11 @@ Missing service or context configuration fails closed. The local-only
 declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
-(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`),
+`REGISTRY_CACHE_TTL_MS = "30000"` (#29625, allowing bodyless data-plane
+requests to route on a 30 s cached registry row while `UserDO` verifies
+the forwarded `x-hosted-registry-stamp` at least every 10 s and
+`POST /v1/registry/drop` clears it on rebind), and both
 cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
 plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
 metering rollup, #29651) while omitting account-entitled bindings
@@ -49,7 +53,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   subject. Both the ID and the stub come from the same
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
-- `src/user-do.ts` — `UserDO`: versioned SQLite schema bootstrapped
+- `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
+  core KV/blob/meter tables, 17 `bridge_*` tables, and `sync_coord` /
+  `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or

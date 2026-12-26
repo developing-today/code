@@ -30,12 +30,12 @@ The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows
 
 ## Manifest, build, and test (`app.toml`)
 
-- **App ID & version:** `id = "rhythm-lanes"`, `version = "0.1.0"`.
+- **App & Program:** `id = "rhythm-lanes"` (`name = "Rhythm Lanes"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`).
 - **Route & bundle:** `[interfaces.web]` serves `/rhythm-lanes` (`mode = "adapter"`)
   using `wasm_bundle = "web/rhythm-lanes-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
   with `default_surface = "text"` and `line_mode = false`.
-- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
 - **Build scripts:** `program/build.sh` (`roc-world`), `web/build.sh` (`roc-web-wasm`),
   and `stdio/build.sh` (`roc-stdio`).
 
@@ -47,3 +47,20 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio_status(Game.program, "rhythm-lanes", summary, status)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

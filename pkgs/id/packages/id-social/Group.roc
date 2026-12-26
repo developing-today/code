@@ -1,3 +1,5 @@
+import foundation.Ascii
+import foundation.JsonString
 ## Parties, guilds/clans, and custom lobbies with roles, invites, moderation,
 ## ready checks, privacy controls, and capacity enforcement.
 Group := {}.{
@@ -103,9 +105,9 @@ Group := {}.{
 
     create : CreateRequest -> Try(State, Error)
     create = |req| {
-        id = trim_ascii_str(req.id)
-        name = trim_ascii_str(req.name)
-        leader_id = trim_ascii_str(req.leader_id)
+        id = Ascii.trim(req.id)
+        name = Ascii.trim(req.name)
+        leader_id = Ascii.trim(req.leader_id)
         if id == "" or leader_id == "" {
             Err(EmptyId)
         } else if name == "" {
@@ -144,7 +146,7 @@ Group := {}.{
     ## Invite a user. Only Leaders and Officers may invite. Respects capacity and duplicates.
     invite : State, Str, Str -> Try(State, Error)
     invite = |state, actor_id, raw_target_id| {
-        target_id = trim_ascii_str(raw_target_id)
+        target_id = Ascii.trim(raw_target_id)
         if target_id == "" {
             Err(EmptyId)
         } else if actor_id == target_id {
@@ -205,7 +207,7 @@ Group := {}.{
     ## Join a Public room/group directly without an invitation.
     join_public : State, Str -> Try(State, Error)
     join_public = |state, raw_user_id| {
-        user_id = trim_ascii_str(raw_user_id)
+        user_id = Ascii.trim(raw_user_id)
         if user_id == "" {
             Err(EmptyId)
         } else if state.settings.privacy != Public {
@@ -353,7 +355,7 @@ Group := {}.{
         match member_role(state, actor_id) {
             Err(NotMember) => Err(NotMember)
             Ok(role) => {
-                name = trim_ascii_str(raw_settings.name)
+                name = Ascii.trim(raw_settings.name)
                 if role != Leader {
                     Err(PermissionDenied)
                 } else if name == "" {
@@ -452,21 +454,21 @@ Group := {}.{
     encode_group_json = |state| {
         members_json = Str.join_with(
             List.map(state.members, |m|
-                "{\"user_id\":${quote_json(m.user_id)},\"role\":\"${role_label(m.role)}\",\"ready\":\"${ready_label(m.ready)}\"}"
+                "{\"user_id\":${JsonString.quote(m.user_id)},\"role\":\"${role_label(m.role)}\",\"ready\":\"${ready_label(m.ready)}\"}"
             ),
             ",",
         )
         invites_json = Str.join_with(
             List.map(state.invites, |inv|
-                "{\"user_id\":${quote_json(inv.user_id)},\"invited_by\":${quote_json(inv.invited_by)}}"
+                "{\"user_id\":${JsonString.quote(inv.user_id)},\"invited_by\":${JsonString.quote(inv.invited_by)}}"
             ),
             ",",
         )
         active = if state.ready_check_active { "true" } else { "false" }
         Str.join_with([
-            "{\"id\":${quote_json(state.id)}",
+            "{\"id\":${JsonString.quote(state.id)}",
             "\"kind\":\"${kind_label(state.kind)}\"",
-            "\"name\":${quote_json(state.settings.name)}",
+            "\"name\":${JsonString.quote(state.settings.name)}",
             "\"privacy\":\"${privacy_label(state.settings.privacy)}\"",
             "\"capacity\":${U64.to_str(state.settings.capacity)}",
             "\"ready_check_active\":${active}",
@@ -494,59 +496,3 @@ is_staff = |role| match role {
 set_member_role : List(Group.MemberEntry), Str, Group.Role -> List(Group.MemberEntry)
 set_member_role = |members, user_id, new_role|
     List.map(members, |m| if m.user_id == user_id { { ..m, role: new_role } } else { m })
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
-
-trim_left_idx : List(U8), U64, U64 -> U64
-trim_left_idx = |bytes, pos, n|
-    if pos >= n { n }
-    else if is_ws(byte_at(bytes, pos)) { trim_left_idx(bytes, pos + 1, n) }
-    else { pos }
-
-trim_right_idx : List(U8), U64 -> U64
-trim_right_idx = |bytes, end|
-    if end == 0 { 0 }
-    else if is_ws(byte_at(bytes, end - 1)) { trim_right_idx(bytes, end - 1) }
-    else { end }
-
-trim_ascii_str : Str -> Str
-trim_ascii_str = |text| {
-    bytes = Str.to_utf8(text)
-    n = List.len(bytes)
-    start = trim_left_idx(bytes, 0, n)
-    end = trim_right_idx(bytes, n)
-    slice = if start >= end { [] } else { List.sublist(bytes, { start, len: end - start }) }
-    match Str.from_utf8(slice) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }

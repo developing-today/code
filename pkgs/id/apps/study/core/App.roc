@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -75,7 +76,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 
     stdio_program : {
         init : U64 -> Model,
@@ -364,13 +365,13 @@ reveal_quiz = |model| {
 resolve_quiz : Model, Str -> Model
 resolve_quiz = |model, prefix| {
     if model.quiz_lives == 0 {
-        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, quiz_best: max_u64(model.quiz_best, model.quiz_score),
+        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, quiz_best: RocNum.max_u64(model.quiz_best, model.quiz_score),
             last_msg: "${prefix} GAME_OVER LOSE score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} restart for a new quarter or study" }
     } else if model.quiz_round >= model.quiz_rounds_total {
         won = model.quiz_correct >= model.quiz_needed
         outcome = if won { "WIN" } else { "LOSE" }
-        { ..model, quiz_over: Bool.True, quiz_won: won, quiz_best: max_u64(model.quiz_best, model.quiz_score),
-            last_msg: "${prefix} GAME_OVER ${outcome} score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(max_u64(model.quiz_best, model.quiz_score))} restart for a new quarter or study" }
+        { ..model, quiz_over: Bool.True, quiz_won: won, quiz_best: RocNum.max_u64(model.quiz_best, model.quiz_score),
+            last_msg: "${prefix} GAME_OVER ${outcome} score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(RocNum.max_u64(model.quiz_best, model.quiz_score))} restart for a new quarter or study" }
     } else {
         { ..model, last_msg: "${prefix} enter next for round ${U64.to_str(model.quiz_round + 1)}" }
     }
@@ -429,9 +430,6 @@ builtin_question = |round| {
 
 normalize_answer : Str -> Str
 normalize_answer = |raw| RocText.text_of(List.map(Str.to_utf8(trim_text(raw)), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
 
 add_card : Model, Str, Str -> Model
 add_card = |model, front, back| {
@@ -1467,4 +1465,27 @@ expect {
         and resumed.quiz_active and resumed.quiz_round == 1 and resumed.quiz_score == 80
         and resumed.quiz_hint_used and resumed.quiz_lives == 3 and resumed.quiz_front == hinted.quiz_front
         and resumed_wrong.quiz_lives == 2 and resumed_wrong.quiz_answered and resumed_wrong.quiz_score == 80
+}
+
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry `last_msg`, so the program's snapshot
+## keeps them on marker lines after the app's own snapshot, which is unchanged.
+last_msg_marker : Str
+last_msg_marker = "\n#status "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |model| Str.concat(Str.concat(snapshot(model), last_msg_marker), model.last_msg)
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    rest0 = text
+    split0 = Str.split_on(rest0, last_msg_marker)
+    rest1 = List.first(split0) ?? ""
+    last_msg_value = List.last(split0) ?? ""
+    restored = restore(rest1)
+    if List.len(split0) == 2 and snapshot(restored) == rest1 {
+        { ..restored, last_msg: last_msg_value }
+    } else {
+        restore(text)
+    }
 }

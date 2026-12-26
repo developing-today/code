@@ -1,6 +1,8 @@
 # Ribbon Rush
 
-Guide your growing ribbon across three escalating neon stages while dodging your own tail, rock barriers, patrolling hazards, and pursuit AI.
+Guide your growing ribbon across three escalating neon stages while dodging your own tail, rock barriers, patrolling hazards, and pursuit AI. Stages unlock in order — there is no stage-skip — and clearing all three wins the run.
+
+Every view shows a `GOAL:` line (fruit target, stage, grade on completion), a `DANGER:` line (hazard moving onto your tile, wall/rock/hazard/ribbon ahead, adjacent hazard, low time, last life, shield), and a state-aware `Buttons:` row listing verbatim command tokens valid in the current state (e.g. `Buttons: w a s d up down left right x shed e dash t hint v skill p pause escape h ? help r reset` at Stage 1 start; shed/dash/hint/skill tokens only appear when they would actually fire). Tokens work exactly as typed — case-insensitive — in the deck, text box, and Quake terminal alike. Junk or unavailable input (unknown words, bracketed labels, multi-token input) never executes or fails silently: it sets a visible `ERROR:` status explaining why, with zero game-state change and no turn consumed.
 
 ## Stages
 
@@ -14,29 +16,30 @@ Guide your growing ribbon across three escalating neon stages while dodging your
 
 | Key | Action |
 | --- | --- |
-| `WASD` / Arrow keys | Steer one tile (border bumps cost no time; reversals into tail are ignored unless shed) |
-| `X` | One-shot Shed: drops entire tail to allow a 180° reversal (refilled by Golden Bonus Star `$`) |
-| `E` | Dash Boost: spends 2 tail segments to surge 2 tiles forward and phase past mid-tile hazards (4-turn cooldown) |
-| `P` / `Esc` | Toggle Pause (freezes clock subscription and ticks) |
-| `H` / `?` | Toggle boxed Help & Legend overlay (`Esc`, `Enter`, or `Space` closes help first) |
-| `V` | Cycle skill before first move: Easy (`600` ms), Normal (`420` ms), Hard (`300` ms) |
-| `2` / `3` | Jump directly to Stage 2 or Stage 3 before the first move |
-| `N` / `Enter` / `Space` | Advance to the next stage after clearing Stage 1 or 2 |
-| `R` / `reset` | Reset back to Stage 1 Normal with the same seed |
+| `w` `a` `s` `d` / Arrow keys / `up` `down` `left` `right` | Steer one tile (border bumps and reversals into your tail are refused with a notice and cost no time; coasting into a wall on the clock costs a life) |
+| `x` / `shed` | One-shot Shed: drops entire tail to allow a 180° reversal (refilled by Golden Bonus Star `$`; refused with a notice when spent or when the tail is already empty) |
+| `e` / `dash` | Dash Boost: spends 2 tail segments to surge 2 tiles forward and phase past mid-tile hazards (4-turn cooldown; cooldown/short-tail/wall/rock/own-ribbon-blocked dashes are refused with an `ERROR:` status) |
+| `t` / `hint` | Hint: suggests a safe step toward the fruit. Costs 25 points, max 3 per stage, never advances the clock |
+| `p` / `escape` / `pause` / `resume` | Toggle Pause (freezes clock subscription and ticks) |
+| `h` / `?` / `help` | Toggle boxed Help & Legend overlay (`escape`, `enter`, or `space` closes help first) |
+| `v` / `skill` | Cycle skill on Stage 1 before any move or hint: Easy (`600` ms), Normal (`420` ms), Hard (`300` ms); locked once the run starts and on Stages 2–3, so carried score cannot be re-priced. On the loss screen, `v` re-picks skill for the retry (loss easing) |
+| `n` / `next` / `enter` / `space` | Advance to the next stage after clearing Stage 1 or 2; on the final clear, `enter`/`space` starts a new run with skill escalated one tier (Hard stays Hard) |
+| `enter` / `space` (after a loss) | Retry the current stage shielded for 2 turns, keeping seed and the skill picked on the loss screen; score resets |
+| `r` / `reset` | Restart the current stage at any time, keeping seed and skill; score resets so retrying cannot farm carried points (after a loss, `r` is the shielded retry) |
 
-Each ordinary move frees the oldest tail tip. Eating a fruit (`*`) grows your tail and builds your combo chain (`Combo xN`). After fruit 3 on each stage, a Golden Bonus Star (`$`) spawns briefly for `+150` points and refills your shed. All hazards telegraph their next cell with `+`. Near-miss grazes reward extra style points on Stages 2–3 or during a dash.
+Each ordinary move frees the oldest tail tip. Eating a fruit (`*`) grows your tail and builds your combo chain (`Combo xN`). After fruit 3 on each stage, a Golden Bonus Star (`$`) spawns briefly for `+150` points and refills your shed. All hazards telegraph their next cell with `+`. Near-miss grazes reward `+10` style points on Stages 2–3 or during a dash, capped at 10 scoring grazes per stage and never paid while invulnerable, so oscillating next to a hazard cannot farm score.
 
-Stage 1 preserves the classic score formula (`100` per fruit, `120` clear bonus plus unused turns and `+30` unused shed; seed-zero route scores `781`). Multi-stage runs award additional combo, dash, graze, and bonus-star points, and add `+1` life when advancing to Stages 2–3.
+Scoring: `100` per fruit, combo/dash/graze/bonus-star points, and a clear bonus of `120` (Normal) plus unused turns and `+30` for an unused shed; Hard pays `+100` more clear bonus and Easy `100` less, and each hint deducts `25`. Stage 1 preserves the classic Normal formula (seed-zero route scores `781`). Clearing a stage carries the score forward and adds `+1` life. Letter grades: clear grades scale with stage (`S`/`A`/`B`/`C` at `850`/`750`/`650` × stage points; the classic `781` clear is an `A`), a loss one fruit short grades `D`, otherwise `F`.
 
 ## Records, audio, and scenes
 
 `records` is JSON-encoded with `RocJson` and emits:
-- `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `turns`, `stage`, `lives`, `combo`, `grazes`, `paused`, `app_result`
-- `cues` and `audio_cues` event arrays (`start`, `move`, `fruit`, `combo`, `bonus`, `shed`, `dash`, `graze`, `hurt`, `win`, `loss`, `pause`, `resume`, `help`)
+- `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `turns`, `stage`, `lives`, `combo`, `grazes`, `hints`, `grade`, `paused`, `app_result`
+- `cues` and `audio_cues` event arrays (`start`, `move`, `fruit`, `combo`, `bonus`, `shed`, `dash`, `graze`, `hurt`, `win`, `loss`, `pause`, `resume`, `help`, `hint`, `reject`)
 - `mml` and `music` (`theme: "synthwave"`, multi-bar chiptune scaling tempo/intensity across stages and urgency, `boss: true` on Stage 3)
 - `scene` (declarative `theme: "dusk"` 11×9 tilemap, player, tail segments, fruit/bonus pickups, hazard entities, next-turn telegraph beams, and burst particles compatible with `scene-canvas.mjs`)
 
-Snapshots keep legacy `RR1` replay compatibility for classic Stage 1 saves and emit bounded, overflow-safe `RR2` JSON snapshots for full multi-stage state (clamping out-of-range fields, rejecting >18-digit/negative numbers without trapping, sanitizing paths/cues, and coercing `lives == 0` to `phase = "lost"`).
+Snapshots keep legacy `RR1` replay compatibility for classic Stage 1 saves — `RR1` is only emitted when replaying the recorded path reproduces the state exactly, so pause/resume and help-close states (whose `resume` cue is not in the path) emit exact `RR2` instead — and emit bounded, overflow-safe `RR2` JSON snapshots for full multi-stage state. `RR2` gained additive `hints`/`notice` fields; older `RR2` saves without them restore with defaults. Restore clamps out-of-range fields to reachable states, rejects >18-digit/negative numbers without trapping, sanitizes paths (truncated to `turns`)/cues (known-cue allowlist, deduped)/notices, caps lives by stage number, fruit/combo/grazes by turns/fruit, cooldowns/shield/bonus-TTL to their real maxima, `bonus_pts` to per-stage legit maxima (`450`/`2200`/`4000`, carried-only at stage entry), tail length to `3 + fruit` with unique non-rock segments touching the head, the bonus star to its stage spawn tile after fruit 3, and the Stage 3 stalker to a present non-rock tile; a `turns == 0` save is coerced to stage-entry shape, live heads are sanitized out of rocks/fruit/hazards, and inconsistent phases coerce to live play — a claimed `won` without the fruit or `lost` with lives and time left is downgraded, and `lives == 0` coerces to `phase = "lost"`. (`RR2` is unsigned, so restore bounds forgery to consistent states rather than eliminating it.)
 
 ## Hosts and checks
 

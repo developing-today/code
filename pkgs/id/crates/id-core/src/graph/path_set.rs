@@ -125,12 +125,19 @@ pub trait PathSource {
 /// One host's answer to a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathSetResponse {
-    /// The journal sequence the answer was read at.
+    /// The journal sequence the answer was read at. When `consistent` is
+    /// false this is a lower bound: the reads began at it and the journal
+    /// moved while they ran.
     pub as_of_seq: u64,
     /// One outcome per requested path, in request order.
     pub outcomes: Vec<PathOutcome>,
-    /// Distinct lookups the request cost.
+    /// Lookups the request cost, across every attempt.
     pub lookups: usize,
+    /// Whether every lookup saw one journal state, the one `as_of_seq`
+    /// names (#31663). A source must advance its journal sequence whenever
+    /// a write could change what `objects` returns; [`resolve`] reads the
+    /// sequence before and after, and retries once when it moved.
+    pub consistent: bool,
 }
 
 impl PathSetResponse {
@@ -144,20 +151,41 @@ impl PathSetResponse {
 
 type Lookup = Result<Vec<Term>, String>;
 
+/// How many times [`resolve`] reads a request before it reports the
+/// answer as inconsistent.
+pub const MAX_ATTEMPTS: usize = 2;
+
 /// Resolves every path in `request` against `source`.
+///
+/// The journal sequence is read before and after the lookups. When it
+/// did not move, every lookup saw that one state and the response is
+/// `consistent`. When it moved, the request is read again from scratch,
+/// up to [`MAX_ATTEMPTS`] times; if it moved on the last attempt too, the
+/// last answer is returned with `consistent: false` and the sequence it
+/// started at, so a client never takes a mixed answer for a current one.
 #[must_use]
 pub fn resolve(request: &PathSetRequest, source: &impl PathSource) -> PathSetResponse {
-    let as_of_seq = source.journal_seq();
-    let mut cache: HashMap<(Term, Term), Lookup> = HashMap::new();
-    let outcomes = request
-        .paths
-        .iter()
-        .map(|path| resolve_path(path, source, &mut cache))
-        .collect();
-    PathSetResponse {
-        as_of_seq,
-        outcomes,
-        lookups: cache.len(),
+    let mut lookups = 0;
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let before = source.journal_seq();
+        let mut cache: HashMap<(Term, Term), Lookup> = HashMap::new();
+        let outcomes = request
+            .paths
+            .iter()
+            .map(|path| resolve_path(path, source, &mut cache))
+            .collect();
+        lookups += cache.len();
+        let consistent = source.journal_seq() == before;
+        if consistent || attempt >= MAX_ATTEMPTS {
+            return PathSetResponse {
+                as_of_seq: before,
+                outcomes,
+                lookups,
+                consistent,
+            };
+        }
     }
 }
 
@@ -198,10 +226,12 @@ fn resolve_path(
 
 /// Combines several hosts' answers to one request.
 ///
-/// For each path it takes the success read at the highest journal
-/// sequence, or the failure from the freshest host when no host succeeded. The merged answer's sequence is
-/// the highest any host read at. Returns `None` for no responses or
-/// responses of different shapes.
+/// For each path it takes a success over a failure, a consistent answer
+/// over an inconsistent one, and then the one read at the highest journal
+/// sequence. The merged answer's sequence is the highest any host read
+/// at, and it is consistent only when every outcome it took came from a
+/// consistent answer. Returns `None` for no responses or responses of
+/// different shapes.
 #[must_use]
 pub fn merge(responses: &[PathSetResponse]) -> Option<PathSetResponse> {
     let first = responses.first()?;
@@ -213,7 +243,7 @@ pub fn merge(responses: &[PathSetResponse]) -> Option<PathSetResponse> {
         return None;
     }
     let as_of_seq = responses.iter().map(|response| response.as_of_seq).max()?;
-    let outcomes = (0..width)
+    let picks = (0..width)
         .map(|index| {
             let pick = |successes: bool| {
                 responses
@@ -221,16 +251,18 @@ pub fn merge(responses: &[PathSetResponse]) -> Option<PathSetResponse> {
                     .filter(|response| {
                         matches!(response.outcomes[index], PathOutcome::Values(_)) == successes
                     })
-                    .max_by_key(|response| response.as_of_seq)
-                    .map(|response| response.outcomes[index].clone())
+                    .max_by_key(|response| (response.consistent, response.as_of_seq))
+                    .map(|response| (response.outcomes[index].clone(), response.consistent))
             };
             pick(true).or_else(|| pick(false))
         })
         .collect::<Option<Vec<_>>>()?;
+    let consistent = picks.iter().all(|(_, consistent)| *consistent);
     Some(PathSetResponse {
         as_of_seq,
-        outcomes,
+        outcomes: picks.into_iter().map(|(outcome, _)| outcome).collect(),
         lookups: responses.iter().map(|response| response.lookups).sum(),
+        consistent,
     })
 }
 
@@ -401,6 +433,84 @@ mod tests {
         assert_eq!(merged.outcomes[1], PathOutcome::Values(vec![]));
         assert!(old.is_stale(merged.as_of_seq));
         assert!(!merged.is_stale(9));
+        assert!(merged.consistent);
         assert_eq!(merge(&[]), None);
+    }
+
+    /// A store whose journal advances after its `writes_after`-th lookup,
+    /// and on every lookup after that when `keeps_writing`, with the write
+    /// changing what `alice follows`.
+    struct Moving {
+        calls: Cell<usize>,
+        seq: Cell<u64>,
+        writes_after: usize,
+        keeps_writing: bool,
+    }
+
+    impl PathSource for Moving {
+        fn objects(&self, subject: &Term, predicate: &Term) -> Result<Vec<Term>, String> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            let answer = if subject == &t("alice") && predicate == &t("follows") {
+                vec![t(&format!("friend-at-{}", self.seq.get()))]
+            } else {
+                vec![]
+            };
+            if call == self.writes_after || (self.keeps_writing && call > self.writes_after) {
+                self.seq.set(self.seq.get() + 1);
+            }
+            Ok(answer)
+        }
+
+        fn journal_seq(&self) -> u64 {
+            self.seq.get()
+        }
+    }
+
+    fn two_hop() -> PathSetRequest {
+        PathSetRequest::new(vec![path("alice", &["follows", "name"])]).unwrap()
+    }
+
+    #[test]
+    fn a_write_during_the_read_is_retried_onto_one_state() {
+        let store = Moving {
+            calls: Cell::new(0),
+            seq: Cell::new(5),
+            writes_after: 1,
+            keeps_writing: false,
+        };
+        let response = resolve(&two_hop(), &store);
+        assert!(response.consistent);
+        assert_eq!(
+            response.as_of_seq, 6,
+            "the retry reads the state after the write"
+        );
+        assert_eq!(response.lookups, 4, "both attempts are counted");
+        assert_eq!(store.calls.get(), 4);
+    }
+
+    #[test]
+    fn a_journal_that_keeps_moving_is_reported_not_passed_off_as_current() {
+        let store = Moving {
+            calls: Cell::new(0),
+            seq: Cell::new(5),
+            writes_after: 1,
+            keeps_writing: true,
+        };
+        let response = resolve(&two_hop(), &store);
+        assert!(!response.consistent);
+        assert!(
+            response.as_of_seq < store.journal_seq(),
+            "the sequence is the lower bound the last attempt started at"
+        );
+        assert_eq!(store.calls.get(), 2 * MAX_ATTEMPTS);
+        // A consistent answer from another host wins the merge, even read
+        // at a lower sequence.
+        let steady = resolve(&two_hop(), &world(3));
+        let merged = merge(&[response.clone(), steady.clone()]).unwrap();
+        assert_eq!(merged.outcomes, steady.outcomes);
+        assert!(merged.consistent);
+        // Alone, the inconsistent answer keeps its mark through a merge.
+        assert!(!merge(&[response]).unwrap().consistent);
     }
 }

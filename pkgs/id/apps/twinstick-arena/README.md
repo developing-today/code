@@ -51,7 +51,7 @@ Records are JSON with the tick, wave, phase, score, multiplier, lives, enemy, qu
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "twinstick-arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/twinstick-arena"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio` with `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/twinstick-arena-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`). In `game/Game.roc`, `wants` returns `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while active and `{"v":1,"subscribe":[],"requests":[]}` once the game is finished or paused, verified by 54 inline `expect` checks.
+`app.toml` declares `[app]` (`id = "twinstick-arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/twinstick-arena"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio` with `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/twinstick-arena-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`). In `game/Game.roc`, `wants` returns `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while active and `"{}"` once the game is finished or paused, verified by 54 inline `expect` checks.
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
@@ -62,3 +62,20 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio_status(Game.program, ...)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

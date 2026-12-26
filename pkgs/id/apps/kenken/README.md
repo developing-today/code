@@ -50,7 +50,7 @@ cages from the same number.
 
 ## State, Wants, Records, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host
+- **`wants`**: Returns `{}` (pure; no host
   clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"kenken"`), `seed`, `puzzle`
   (string), `cages`, `values`, `notes`, `selected` (cell name or `null`),

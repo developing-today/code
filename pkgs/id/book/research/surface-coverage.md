@@ -90,6 +90,72 @@ stops only its own scratch writer process. These receipts do not prove
 power-loss durability, torn-write behavior, hosted backup recovery, or
 parity with other backends or deployed stores.
 
+## Separate ledger: native REPL dispatch
+
+This table counts **19 named command families** in the
+[dispatcher at `03f49ee5c97d`](https://github.com/developing-today/code/blob/03f49ee5c97d1b6072eb45361929e7701cb1b650/pkgs/id/crates/id-cli/src/repl/runner.rs#L243-L451).
+It is separate from the 302-row source ledger above. “Untargeted” means no
+explicit `@NODE_ID` in the command; it does not prove all work is local.
+An em dash in the last column means the dispatcher has no explicit
+node-targeted arm for that family. The table does not inventory subcommands,
+arguments, shell and input preprocessing, authorizations, or live reachability.
+
+| Untargeted command | Untargeted aliases | Explicit node-targeted spellings |
+| --- | --- | --- |
+| `list` | `ls` | `list`, `ls` |
+| `put` | `in` | `put` |
+| `get` | — | `get` |
+| `cat` | `output`, `out` | `cat` |
+| `gethash` | — | — |
+| `delete` | `rm` | `delete`, `rm` |
+| `rename` | — | — |
+| `send` | — | — |
+| `copy` | `cp` | — |
+| `peers` | — | `peers` |
+| `find` | — | — |
+| `search` | — | — |
+| `tag` | `label`, `link` | — |
+| `tags` | `labels`, `links` | — |
+| `migrate-tags` | `migrate` | — |
+| `show` | `view` | — |
+| `peek` | — | — |
+| `help` | `?` | — |
+| `quit` | `exit`, `q` | — |
+
+Six families have an explicit node-targeted arm. These are source declarations,
+not test or deployment results. Web routes, Rust types, CLI flags and the
+physical-device matrix remain separate inventory gaps.
+
+## Separate ledger: explicit root CLI flags
+
+The [root Clap parser](https://github.com/developing-today/code/blob/a80ec5b35d32267a5f06b41c5989be8921f163ba/pkgs/id/crates/id-cli/src/cli/mod.rs#L204-L283) declares six explicit global flags. This covers the root struct, not generated help or version flags, subcommand options, or environment combinations.
+
+| Global flag | Argument | Source contract |
+| --- | --- | --- |
+| `--debug` | none | Debug logging takes precedence over explicit log level and environment. |
+| `--log-level` | `LEVEL` | Overrides environment logging settings unless debug is set. |
+| `--data-dir`, `-d` | `DIR` | Selects the instance data directory; conflicts with `--new`. |
+| `--new` | optional `NAME` | Selects a new instance under `.iroh/`; generates a name if omitted. Conflicts with `--data-dir`. |
+| `--groups-log` | `FILE` | Overrides `groups.jsonl`; relative paths resolve within the data directory. |
+| `--event-store` | `DIR` | Overrides `events`; relative paths resolve within the data directory. |
+
+These declarations are not runtime access evidence. The complete subcommand and device inventories remain open under [#22200](https://github.com/developing-today/code/issues/22200).
+
+## Separate ledger: native web shell page entrypoints
+
+The [native id-web router](https://github.com/developing-today/code/blob/92934b61f69ce14cd62a2309f52f36cf1e00a77c/pkgs/id/crates/id-web/src/routes.rs#L554-L608) is separate from the hosted Worker inventory above. These are route registrations, not a statement that a deployed listener exposes them anonymously.
+
+| Native shell route (GET) | Role |
+| --- | --- |
+| `/` | Full shell landing page. |
+| `/files` | Files page. |
+| Configured world path | World page, using the host's configured `web_route` rather than a fixed URL. |
+| `/settings`, `/peers`, `/blocks`, `/groups` | Individual shell pages for settings, peers, blocks and groups. |
+| `/edit/{*name}`, `/view/{*name}` | Named file edit and view entrypoints. |
+| `/hash/{hash}` | Redirect entrypoint for a hash, not the raw blob route. |
+
+The program-only router registers a bound-world page at `/`, its service worker at `/sw.js`, and `/assets/{*path}`. It also mounts the world bridge with the configured socket path (default `/ws/world`); that is not an additional shell page. This ledger excludes raw blobs, machine discovery, API calls, dynamic mounts and live reachability. These categories remain separate under [#22200](https://github.com/developing-today/code/issues/22200).
+
 ## Reproducing the ledger
 
 Use a checkout or archive at the commit above as the first argument to `python3 extract-surface-coverage.py REPOSITORY_ROOT OUTPUT_DIRECTORY`. The extraction script uses Python's standard library. It identifies Clap `Subcommand` enums, checks the known parent mapping against the set of declarations, checks that every nested group has its canonical parent, and extracts explicit names/aliases and local feature gates. It reads workspace and frame schemas as TOML/JSON, scans the normal/declared client manifests, identifies both literal and patterned Worker routes, and explicitly expands the PoC gateway's two union branches. Each pair of surface type and name must be unique. This parser is specific to the reviewed source conventions; a renamed enum, changed attribute form, generated command or router change requires reviewing its extraction coverage. For a release proof, compare the static names with deployed feature-specific help and handler tests through Fleet and require each row to link to a stable chapter anchor before release. [Generator](evidence/extract-surface-coverage.py)

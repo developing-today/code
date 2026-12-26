@@ -1,11 +1,12 @@
 import { LinkedIDs, LINK_RELATIONS, inverseLinkRelation, normalizeLinkNote, validPersonID } from "./linked-ids.mjs";
-import { androidPresenters, GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { androidPresenters, GoogleSignInError, validClientId, verifyGoogleClaims } from "./google.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
 
+export const SUPER_ADMIN_OWNER_EMAIL = "drewrypope@gmail.com";
 const name = "__Host-launchpad";
 const lifetime = 7 * 86400;
 const hex = bytes => Array.from(new Uint8Array(bytes), b=>b.toString(16).padStart(2,"0")).join("");
@@ -71,9 +72,44 @@ export class PublisherAccounts {
       }
     }
     this.sql("CREATE TABLE IF NOT EXISTS auth_buckets (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
+    this.sql("CREATE TABLE IF NOT EXISTS google_emails (publisher TEXT PRIMARY KEY, email TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)");
     for (const table of ["login_nonce","web_sessions","android_grants","android_id_links","auth_buckets"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
     }
+  }
+  isSuperRootAdmin(publisher, extraEmails = "") {
+    if (!validPersonID(publisher) || publisher === guest.id) return false;
+    const allowed = new Set([SUPER_ADMIN_OWNER_EMAIL.toLowerCase()]);
+    if (typeof extraEmails === "string" && extraEmails.trim()) {
+      for (const e of extraEmails.split(",")) {
+        const clean = e.trim().toLowerCase();
+        if (clean) allowed.add(clean);
+      }
+    }
+    const candidates = new Set([publisher]);
+    try {
+      const peers = this.links.list(publisher);
+      const callerMetas = new Map(
+        this.sql("SELECT peer, relation FROM id_link_meta WHERE owner=?", publisher)
+          .map(r => [r.peer, r.relation])
+      );
+      for (const peer of peers) {
+        if (!validPersonID(peer)) continue;
+        const callerRel = callerMetas.get(peer) ?? "same_person";
+        const peerRel = this.sql(
+          "SELECT relation FROM id_link_meta WHERE owner=? AND peer=?",
+          peer, publisher,
+        )[0]?.relation ?? "same_person";
+        if (callerRel === "same_person" && peerRel === "same_person") candidates.add(peer);
+      }
+    } catch {}
+    for (const id of candidates) {
+      const row = this.sql("SELECT email, verified FROM google_emails WHERE publisher=?", id)[0];
+      if (row && row.verified === 1 && allowed.has(String(row.email).trim().toLowerCase())) {
+        return true;
+      }
+    }
+    return false;
   }
   profileSummary(id) {
     let alias = "", avatar = "";
@@ -596,15 +632,21 @@ export class PublisherAccounts {
           result.authenticationInfo.newCounter,row.credential,row.counter);
         publisher = updated[0].publisher;
       } else if (flow === "google" && this.clientId) {
-        let sub;
+        let claims;
         try {
-          sub = await verifyGoogle(response.id,this.clientId,pending.challenge,this.androidClientId);
+          claims = await verifyGoogleClaims(response.id,this.clientId,pending.challenge,this.androidClientId);
         } catch (error) {
           // Malformed JSON/base64 and WebCrypto errors can contain input data.
           const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();
           return reply({error:failure.message,code:failure.code},failure.status);
         }
-        publisher = this.links.google(await digest("google:"+sub),()=>"u-"+random());
+        publisher = this.links.google(await digest("google:"+claims.sub),()=>"u-"+random());
+        if (claims.email) {
+          this.sql(
+            "INSERT OR REPLACE INTO google_emails(publisher,email,verified,updated_at) VALUES(?,?,1,?)",
+            publisher, claims.email, Date.now(),
+          );
+        }
       } else if (flow === "key") {
         await verifyDevice(response,pending.challenge);
         publisher = "u-"+response.id;
