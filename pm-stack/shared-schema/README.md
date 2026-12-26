@@ -423,3 +423,11 @@ proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose
 database.
+
+## Scheduled CI coverage
+
+Nightly regression testing for `pm-stack/shared-schema` runs via `.github/workflows/pm-stack-tests.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/pm-stack-tests.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It executes `pm-stack/shared-schema/test_ainventory_turso_guards.py`, `pm-stack/shared-schema/test_orchestration_writer_args.py`, `pm-stack/shared-schema/test_orchestration_writer_turso.py`, `pm-stack/shared-schema/test-migration.sh`, and `pm-stack/shared-schema/test-orchestration-migration.sh`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test suite list changes.

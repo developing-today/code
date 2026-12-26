@@ -51,7 +51,10 @@ fn canonical_roundtrip_and_non_minimal_varint_rejection() {
     // Trailing garbage and truncated buffers fail closed.
     let mut with_trailing = encoded.clone();
     with_trailing.extend_from_slice(&[0xde, 0xad]);
-    assert_eq!(FrameV1::decode(&with_trailing), Err(FrameError::Trailing(2)));
+    assert_eq!(
+        FrameV1::decode(&with_trailing),
+        Err(FrameError::Trailing(2))
+    );
 
     let truncated = &encoded[..encoded.len() - 1];
     assert_eq!(FrameV1::decode(truncated), Err(FrameError::Truncated));
@@ -188,12 +191,27 @@ fn idbundle_carrier_roundtrip_and_tampered_archive_rejection() {
 
 #[test]
 fn carrier_registry_security_tiers_and_error_code_mapping_fail_closed() {
-    assert_eq!(carrier::class_of("quic"), Some(carrier::CarrierClass::Stream));
-    assert_eq!(carrier::class_of("tor"), Some(carrier::CarrierClass::Stream));
-    assert_eq!(carrier::class_of("wss"), Some(carrier::CarrierClass::Message));
-    assert_eq!(carrier::class_of("mqtt"), Some(carrier::CarrierClass::Message));
+    assert_eq!(
+        carrier::class_of("quic"),
+        Some(carrier::CarrierClass::Stream)
+    );
+    assert_eq!(
+        carrier::class_of("tor"),
+        Some(carrier::CarrierClass::Stream)
+    );
+    assert_eq!(
+        carrier::class_of("wss"),
+        Some(carrier::CarrierClass::Message)
+    );
+    assert_eq!(
+        carrier::class_of("mqtt"),
+        Some(carrier::CarrierClass::Message)
+    );
     assert_eq!(carrier::class_of("rest"), Some(carrier::CarrierClass::Text));
-    assert_eq!(carrier::class_of("email"), Some(carrier::CarrierClass::Text));
+    assert_eq!(
+        carrier::class_of("email"),
+        Some(carrier::CarrierClass::Text)
+    );
     assert_eq!(
         carrier::class_of("idbundle"),
         Some(carrier::CarrierClass::IdBundle)
