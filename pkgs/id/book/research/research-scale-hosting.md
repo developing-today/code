@@ -100,3 +100,11 @@ Checked against open issues on 2026-12-03: the scale spine (#6281 → #6304 → 
 
 1. **The cliff-test programme** (IDEA-0516 to IDEA-0519): attach the four unmeasured cliff tests (query fan-out, journal replay at 10⁷, blob GC under partition, namespace resolution) to the #6304 spine as named sub-work, so the 100× question in #13088 inherits their evidence.
 2. **The hosting-shape contract** (IDEA-0520, IDEA-0521): one design issue stating the four shapes, the per-shape platform obligations, and the capacity-honesty surface.
+
+## Offline capacity preview and live reporting
+
+[The operator capacity issue #23054](https://github.com/developing-today/code/issues/23054) now tracks IDEA-0521. The four-shape contract and the offline forecast do not by themselves establish live operator reporting.
+
+The [offline capacity preview](../../crates/id-worlds/examples/capacity_preview.rs) reads one regular JSON file, up to 256 KiB. Give it an explicit report time (`now_secs`) and one to three distinct curves named `members`, `storage_bytes` or `fan_out`. Each curve supplies its cap and timestamped measurements; an empty sample list represents an unmeasured dimension. Duplicate dimensions are rejected. The report labels observations as caller-supplied and distinguishes measured, stale and missing evidence rather than treating missing observations as spare capacity.
+
+[The preview verification](https://github.com/developing-today/code/pull/28121) used local input fixtures; [the later arithmetic verification](https://github.com/developing-today/code/pull/32266) covered a rising rate whose intermediate scaling would otherwise overflow. These are offline checks, not evidence of collection, live operator alerts or a demonstrated hosting limit. Wiring per-host observations into a live report and verifying that operators see measured headroom before refusals remains open under #23054.
