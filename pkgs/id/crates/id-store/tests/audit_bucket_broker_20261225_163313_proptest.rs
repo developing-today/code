@@ -295,7 +295,7 @@ proptest! {
                 .expect("authorized put succeeds");
             model.insert(key, payload.clone());
 
-            prop_assert_eq!(broker.get(&req, &key).expect("get matches"), *payload);
+            prop_assert_eq!(broker.get(&req, &key).expect("get matches"), payload.clone());
             prop_assert_eq!(
                 broker.head(&req, &key).expect("head matches"),
                 u64::try_from(payload.len()).expect("len fits u64")
