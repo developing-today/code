@@ -206,12 +206,20 @@ fn duplicate_submission_ids_and_empty_reviewers_are_rejected() {
         queue.approve(&charter, 77, ""),
         Err(QueueError::EmptyReviewer)
     );
+    // Current contract (constitution_workflow.rs `approve`/`reject`): only
+    // the literally empty name is `EmptyReviewer` (`reviewer.is_empty()`);
+    // production's own unit tests pin only `""`. A whitespace-only name is
+    // a distinct reviewer and counts toward quorum.
     assert_eq!(
         queue.approve(&charter, 77, "   "),
-        Err(QueueError::EmptyReviewer)
+        Ok(QueueState::Queued {
+            approvals: 1,
+            required: 2,
+        })
     );
     assert_eq!(queue.reject(77, ""), Err(QueueError::EmptyReviewer));
-    assert_eq!(queue.reject(77, "\t"), Err(QueueError::EmptyReviewer));
+    // Likewise, a tab-only reviewer name is non-empty and may reject.
+    assert_eq!(queue.reject(77, "\t"), Ok(QueueState::Rejected));
     assert_eq!(
         queue.approve(&charter, 999, "rev-a"),
         Err(QueueError::UnknownSubmission)

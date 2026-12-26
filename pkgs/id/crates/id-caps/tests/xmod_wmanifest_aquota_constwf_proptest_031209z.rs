@@ -91,8 +91,14 @@ proptest! {
             .map(|g| format!("\"{g}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        // Current contract (world_manifest.rs `plan`): the seed is part of
+        // install identity — it is only carried by an `InstallModule` step.
+        // A seed-only manifest with no module installed or desired plans
+        // no install, so the seed would never land in `WorldState`. The
+        // manifest therefore names a module hash, exactly like
+        // production's own seed tests (`module_hash = "abc"` + `seed`).
         let raw = format!(
-            "seed = {seed}\ngrants = [{grants_toml}]\n\n[schedules]\ntick = {schedule_at}\n"
+            "module_hash = \"abc123\"\nseed = {seed}\ngrants = [{grants_toml}]\n\n[schedules]\ntick = {schedule_at}\n"
         );
 
         let Ok(manifest) = parse(&raw) else {
