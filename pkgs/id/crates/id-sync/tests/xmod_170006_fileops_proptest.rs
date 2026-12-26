@@ -106,45 +106,45 @@ proptest! {
 
         // Leading or trailing padding refused (never silently trimmed).
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{pad}{path}")),
+            FileOps::validate_name(&format!("{}{}", pad, path)),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}{pad}")),
+            FileOps::validate_name(&format!("{}{}", path, pad)),
             Err(FileOpError::InvalidName(_))
         ));
 
         // Rooted paths and Windows drive prefixes refused.
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("/{path}")),
+            FileOps::validate_name(&format!("/{}", path)),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("\\{path}")),
+            FileOps::validate_name(&format!("\\{}", path)),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{drive}:{path}")),
+            FileOps::validate_name(&format!("{}:{}", drive, path)),
             Err(FileOpError::InvalidName(_))
         ));
 
         // Empty components and dot traversal components refused.
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}/")),
+            FileOps::validate_name(&format!("{}/", path)),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}//{path}")),
+            FileOps::validate_name(&format!("{}//{}", path, path)),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}/{traversal}/tail")),
+            FileOps::validate_name(&format!("{}/{}/tail", path, traversal)),
             Err(FileOpError::InvalidName(_))
         ));
 
         // Control characters refused.
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}{ctrl}x")),
+            FileOps::validate_name(&format!("{}{}x", path, ctrl)),
             Err(FileOpError::InvalidName(_))
         ));
     }
