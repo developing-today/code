@@ -77,6 +77,7 @@ impl CompositionMode {
 
 /// Partitioned capability profile for an app, component, or composed unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityProfile {
     /// Capabilities classified as [`PurityClass::Pure`].
     pub pure: BTreeSet<String>,
@@ -553,6 +554,7 @@ pub enum EmbedBreach {
 /// - `envelope_level` is the least upper bound across the host and all
 ///   contained/integrated children.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldPurityVector {
     /// Composition mode requested.
     pub mode: CompositionMode,
@@ -740,6 +742,7 @@ pub fn evaluate_dual_vector(
 /// Specification of one embedded or integrated child slot inside a host
 /// workspace layout (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SlotCompositionSpec {
     /// Stable slot identifier within the workspace layout.
     pub slot_id: String,
@@ -755,6 +758,7 @@ pub struct SlotCompositionSpec {
 
 /// Evaluated purity record for a single workspace slot (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SlotPurity {
     /// Stable slot identifier.
     pub slot_id: String,
@@ -781,6 +785,7 @@ pub struct SlotPurity {
 /// `envelope_level`; `Integrate` slots or B1/B2/B3 breached `Embed` slots lift
 /// `self_level` as well.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspacePurityEnvelope {
     /// Effective purity level of the outer/host workspace itself.
     pub self_level: PurityLevel,
@@ -869,6 +874,7 @@ pub fn evaluate_workspace_purity(
 
 /// Pinned purity ceiling for a single workspace slot (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinnedSlotCeiling {
     /// Expected child app identifier.
     pub app_id: String,
@@ -883,6 +889,7 @@ pub struct PinnedSlotCeiling {
 /// Pinned workspace purity baseline used by [`evaluate_purity_regression_gate`]
 /// (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinnedPurityEnvelope {
     /// Maximum tolerated outer workspace `self_level`.
     pub max_self_level: PurityLevel,
@@ -948,6 +955,7 @@ pub enum SlotBadgeKind {
 
 /// Per-slot purity diff badge rendered for operator review (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SlotPurityDiffBadge {
     /// Slot identifier.
     pub slot_id: String,
@@ -1042,6 +1050,7 @@ pub enum PurityRegression {
 
 /// Outcome of [`evaluate_purity_regression_gate`] (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PurityRegressionGateVerdict {
     /// True iff zero [`PurityRegression`]s were raised.
     pub passed: bool,
@@ -1903,5 +1912,15 @@ mod tests {
                 prop_assert_eq!(ab_c, a_bc);
             }
         }
+    }
+
+    #[test]
+    fn composition_purity_types_reject_unknown_fields() {
+        let mut val =
+            serde_json::to_value(CapabilityProfile::default()).expect("serialize profile");
+        val.as_object_mut()
+            .expect("profile object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<CapabilityProfile>(val).is_err());
     }
 }
