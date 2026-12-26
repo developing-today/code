@@ -56,12 +56,15 @@ proptest! {
                     let prev_owner = ledger.pin_of(k).map(|pin| pin.pinner.clone());
                     let res = ledger.pin(p, k, bytes, until, now);
                     if until < now {
-                        prop_assert_eq!(res, Err(PinRefusal::TermInPast));
+                        prop_assert_eq!(res.clone(), Err(PinRefusal::TermInPast));
                     } else if quotas.get(p).copied().unwrap_or(0) == 0 {
-                        prop_assert_eq!(res, Err(PinRefusal::NoQuota));
+                        prop_assert_eq!(res.clone(), Err(PinRefusal::NoQuota));
                     } else if let Some(owner) = prev_owner.as_deref() {
                         if owner != p {
-                            prop_assert_eq!(res, Err(PinRefusal::HeldByAnother(owner.to_owned())));
+                            prop_assert_eq!(
+                                res.clone(),
+                                Err(PinRefusal::HeldByAnother(owner.to_owned()))
+                            );
                         }
                     }
                     if res.is_ok() {
