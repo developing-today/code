@@ -318,7 +318,7 @@ proptest! {
         reversed_snapshots.reverse();
         let reversed = HostCapacitySnapshot::aggregate(&reversed_snapshots);
 
-        prop_assert_eq!(forward, reversed);
+        prop_assert_eq!(forward.clone(), reversed);
         prop_assert_eq!(
             forward.active_worlds,
             u64::try_from(snapshots.len()).unwrap_or(u64::MAX)
