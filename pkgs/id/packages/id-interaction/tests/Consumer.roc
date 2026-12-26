@@ -17,6 +17,7 @@ import interaction.SwipeGesture
 import interaction.PinchZoom
 import interaction.HoverDelay
 import interaction.KeyRepeat
+import interaction.CaretClamp
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -352,3 +353,5 @@ expect HoverDelay.init(60001, 100) == Err(InvalidDelay)
 
 ## KeyRepeat: one public behaviour each, through the package.
 expect KeyRepeat.init(0, 50) == Err(InvalidConfig)
+
+expect CaretClamp.clamp_to_length(CaretClamp.range(8, 3), 5) == { anchor: 5, focus: 3 }

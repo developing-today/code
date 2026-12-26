@@ -22,6 +22,7 @@ import sync.SequenceGap
 import sync.ReplicaLag
 import sync.AckTracker
 import sync.ChunkProgress
+import sync.DeliveryWindow
 
 Consumer := {}.{}
 
@@ -481,3 +482,10 @@ expect AckTracker.init(0) == Err(InvalidWindow)
 
 ## ChunkProgress: one public behaviour each, through the package.
 expect ChunkProgress.init(1024, 0) == Err(InvalidChunkSize)
+
+expect {
+    match DeliveryWindow.init(10, 4) {
+        Ok(window) => DeliveryWindow.classify(window, 14) == BeyondWindow
+        Err(_) => Bool.False
+    }
+}
