@@ -112,7 +112,7 @@ proptest! {
         let suite_sum = report.by_suite(ConformanceSuite::DeclarationMatrix).len()
             + report.by_suite(ConformanceSuite::C1CapabilityHonesty).len()
             + report.by_suite(ConformanceSuite::C3SpecializationHonesty).len()
-            + report.by_suite(ConformanceSuite::C4PreflightOracle).len();
+            + report.by_suite(ConformanceSuite::C4PreflightExpressionOracle).len();
         prop_assert_eq!(suite_sum, report.total);
 
         // JSON round-trip preserves report and all_passed.
