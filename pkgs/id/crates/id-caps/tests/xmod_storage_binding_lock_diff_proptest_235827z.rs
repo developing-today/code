@@ -23,6 +23,8 @@ fn arb_verb() -> impl Strategy<Value = Verb> {
         Just(Verb::Enter),
         Just(Verb::Use),
         Just(Verb::Speak),
+        Just(Verb::Build),
+        Just(Verb::Delegate),
     ]
 }
 
@@ -114,7 +116,9 @@ proptest! {
         let other_verb = match verb {
             Verb::Enter => Verb::Use,
             Verb::Use => Verb::Speak,
-            Verb::Speak => Verb::Enter,
+            Verb::Speak => Verb::Build,
+            Verb::Build => Verb::Delegate,
+            Verb::Delegate => Verb::Enter,
         };
         unlocked.insert(other_verb, other_expr.clone());
         const_true.insert(other_verb, other_expr);
