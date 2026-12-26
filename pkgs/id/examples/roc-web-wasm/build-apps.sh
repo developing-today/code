@@ -178,6 +178,13 @@ for app in "${queued[@]}"; do
   fi
 done
 
+# A successful build's log is otherwise dropped, so show its size warning.
+for app in "${queued[@]}"; do
+  while IFS= read -r warning; do
+    echo "${GITHUB_ACTIONS:+::warning::}$warning"
+  done < <(grep -h '^WASM size budget warning: ' "$logs/$app.log" 2>/dev/null | sort -u)
+done
+
 echo "Staged $built standalone browser WASM module(s) in pkgs/id/examples/roc-web-wasm/web/apps/"
 ls -lh web/apps/*.wasm 2>/dev/null || true
 

@@ -1,3 +1,4 @@
+import midway.HistorySave
 import lib.RocJson
 import lib.RocText
 
@@ -1221,19 +1222,10 @@ restore_body = |text|
 ## that restores the snapshot publishes the same records (#32066). Older
 ## snapshots without them restore as before.
 snapshot : Model -> Str
-snapshot = |model| RocJson.with_field(snapshot_body(model), "audio_cues", RocJson.from_strings(model.cues))
+snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
 
 restore : Str -> Model
-restore = |text| {
-    model = restore_body(text)
-    kept = match RocJson.decode(text) {
-        Ok(doc) => RocJson.get_strings_or(doc, "audio_cues", model.cues)
-        Err(_) => model.cues
-    }
-    restored = { ..model, cues: kept }
-    # A refused snapshot restores the fresh game as it is.
-    if snapshot(restored) == text { restored } else { model }
-}
+restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
 
 
 # --- safe helpers ------------------------------------------------------------

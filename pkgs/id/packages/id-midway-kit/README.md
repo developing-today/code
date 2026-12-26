@@ -176,3 +176,11 @@ restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m
 `keep_note` keeps the note only when the text is exactly the save of the
 noted game, so an edited or refused save restores as `restore_body` left it,
 and a save written before the note existed keeps the replayed note.
+
+`with_list` and `keep_list` do the same for a list of lines, such as the audio
+cues of the last frame:
+
+```roc
+snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
+```
