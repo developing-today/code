@@ -159,7 +159,7 @@ proptest! {
             "protocol": proto_str,
         });
         let conn = validate_net_connect(&args).unwrap();
-        prop_assert_eq!(conn.host, host.clone());
+        prop_assert_eq!(conn.host.clone(), host.clone());
         prop_assert_eq!(conn.port, port);
         prop_assert_eq!(
             conn.protocol,
