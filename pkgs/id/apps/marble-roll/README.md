@@ -12,11 +12,11 @@ Each new checkpoint banks 150 points on the spot (once per checkpoint). Reaching
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "marble-roll"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`):
+Declared in `app.toml` (`id = "marble-roll"`, `name = "Marble Roll"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/marble-roll"`):
 
 - Platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - Surface: `default_surface = "text"`, `line_mode = true`, web route `/marble-roll`, bundle `web/marble-roll-web.wasm`
-- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and defines 24 `expect` checks)
+- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:375` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and `game/Game.roc` defines 24 `expect` checks)
 
 From `pkgs/id`, inside `nix develop`:
 
