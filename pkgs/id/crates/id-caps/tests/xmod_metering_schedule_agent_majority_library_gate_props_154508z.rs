@@ -72,7 +72,7 @@ fn make_registry() -> RoleRegistry {
     let _ = registry.upsert(starter_visitor_role(), OWNER, T0);
     let mut chat_visitor = starter_visitor_role();
     chat_visitor.name = "chat_visitor".to_owned();
-    chat_visitor.ceiling = WorldScopes::JOIN | WorldScopes::CHAT;
+    chat_visitor.ceiling = WorldScopes::JOIN.union(WorldScopes::CHAT);
     let _ = registry.upsert(chat_visitor, OWNER, T0);
     let mut contributor = starter_visitor_role();
     contributor.name = "contributor".to_owned();
@@ -89,7 +89,7 @@ proptest! {
     /// and refuses arithmetic overflow without wrapping.
     #[test]
     fn metering_schedule_rounding_linearity_and_overflow_refusal(
-        version in 1_u64..=10_000,
+        version in 1_u32..=10_000,
         rows_rate in 0_u64..=50_000,
         bytes_rate in 0_u64..=50_000,
         rows_amt in 0_u64..=10_000,
@@ -155,8 +155,8 @@ proptest! {
     /// reprices historical samples strictly under their recorded version.
     #[test]
     fn schedule_history_strict_monotonicity_and_versioned_repricing(
-        v1 in 1_u64..=1_000,
-        delta_v in 1_u64..=1_000,
+        v1 in 1_u32..=1_000,
+        delta_v in 1_u32..=1_000,
         r1 in 1_u64..=5_000,
         r2 in 1_u64..=5_000,
         amt in 1_u64..=1_000,
@@ -218,6 +218,7 @@ proptest! {
                 refill_per_tick,
                 tick_ceiling,
             },
+            0,
         );
         // 1_000 milli-units per row => 1 HostUnit per row.
         let sched = MeteringSchedule::new(1).with_rate("graph", WorkDimension::RowsVisited, 1_000);
@@ -229,7 +230,7 @@ proptest! {
         let p_a = sched.price(&WorkSample::new("graph", [(WorkDimension::RowsVisited, charge_a)]));
         prop_assert!(p_a.is_ok());
         if let Ok(priced_a) = p_a {
-            let rec_a = meter.charge("fn_alpha", 1, priced_a);
+            let rec_a = meter.charge(\"fn_alpha\", priced_a, 1);
             prop_assert_eq!(rec_a.class, class);
             if charge_a > tick_ceiling {
                 prop_assert_eq!(rec_a.refused, Some(MeterRefusal::TickCeiling));
@@ -255,7 +256,7 @@ proptest! {
         let p_b = sched.price(&WorkSample::new("graph", [(WorkDimension::RowsVisited, charge_b)]));
         prop_assert!(p_b.is_ok());
         if let Ok(priced_b) = p_b {
-            let rec_b = meter.charge("fn_alpha", tick2, priced_b);
+            let rec_b = meter.charge(\"fn_alpha\", priced_b, tick2);
             prop_assert_eq!(rec_b.class, class);
             records.push(rec_b);
             let unmetered = meter.charge("fn_unregistered", tick2, priced_b);
@@ -382,7 +383,7 @@ proptest! {
 
         let (role_name, ceiling) = match role_idx {
             0 => ("visitor", WorldScopes::JOIN),
-            1 => ("chat_visitor", WorldScopes::JOIN | WorldScopes::CHAT),
+            1 => ("chat_visitor", WorldScopes::JOIN.union(WorldScopes::CHAT)),
             _ => ("contributor", WorldScopes::GUEST),
         };
         prop_assert_eq!(visitors.grant(&registry, OWNER, human_key, role_name, T0 + 1), Ok(()));
