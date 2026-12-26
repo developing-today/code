@@ -24,7 +24,7 @@ Type `challenge` (or tap `[Challenge]`) to play 6 escalating forum-moderation ro
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `phpbb` (`Forums`, `0.1.0`), web adapter route `/phpbb`
+- **App:** `phpbb` (`name = "Forums"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/phpbb`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/phpbb-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["boards", "stream.post"]` (`core/App.roc` currently subscribes to `["boards"]` with empty `requests`; 20 `expect` tests in `core/App.roc`)
