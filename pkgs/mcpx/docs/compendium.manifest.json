@@ -84,6 +84,12 @@
       "order": 12,
       "title": "MCPX research and implementation plan",
       "source": "docs/program/"
+    },
+    {
+      "id": "oauth-enrollment",
+      "order": 13,
+      "title": "Fleet MCP OAuth enrollment and onboarding",
+      "source": "docs/OAUTH-ONBOARDING.md"
     }
   ],
   "entries": [
