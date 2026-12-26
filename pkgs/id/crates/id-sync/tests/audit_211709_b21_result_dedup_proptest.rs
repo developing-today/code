@@ -94,10 +94,10 @@ proptest! {
         for k in 1..=dup_count {
             let dup = coord.observe(req, wrong_resv, expires_at, now);
             prop_assert_eq!(
-                dup,
-                ShortCircuit::Attached {
+                &dup,
+                &ShortCircuit::Attached {
                     reservation: resv,
-                    attachments: k,
+                    attachments: k as u32,
                 }
             );
             prop_assert!(!dup.requires_execution());
