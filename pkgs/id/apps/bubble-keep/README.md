@@ -72,5 +72,9 @@ roc check pkgs/id/apps/bubble-keep/stdio/main.roc
 roc check pkgs/id/apps/bubble-keep/web/main.roc
 roc test pkgs/id/apps/bubble-keep/game/main.roc
 roc test pkgs/id/apps/bubble-keep/stdio/main.roc
+bash pkgs/id/apps/bubble-keep/program/build.sh
 bash pkgs/id/apps/bubble-keep/web/build.sh
+bash pkgs/id/apps/bubble-keep/stdio/build.sh
 ```
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`; `game/Game.roc` contains 46 inline `expect` checks and `stdio/main.roc` contains 4 inline `expect` checks.
