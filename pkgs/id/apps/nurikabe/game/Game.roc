@@ -925,6 +925,13 @@ expect {
     m.history == ["sea B2", "dot B2", "undo", "new", "sea D4", "dot E5"] and hash(m) == 2933067739660071260 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 
+# A wide host seed and a replay that crosses resets must keep its full tape.
+expect {
+    m = play(1766560007919, ["new", "new", "new", "hint", "undo", "new", "sea B3", "reset", "reset"])
+    saved = snapshot(m)
+    snapshot(restore(saved)) == saved
+}
+
 # Rejected commands change nothing but the message: a visible notice,
 # no move spent, nothing taped.
 expect {
