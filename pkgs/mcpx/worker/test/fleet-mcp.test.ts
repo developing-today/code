@@ -163,6 +163,7 @@ function makeFaithfulUpstreams(options?: {
   customToolHandler?: (body: Record<string, unknown>, req: Request) => Response | Promise<Response>;
   bridgeTools?: Array<{ name: string; description?: string }>;
   bridgeSse?: boolean;
+  bridgeFailure?: "network" | number;
   fleetListError?: Response;
 }) {
   const fleetCalls: RecordedCall[] = [];
@@ -294,6 +295,8 @@ function makeFaithfulUpstreams(options?: {
 
     if (urlStr.startsWith(BRIDGE_BASE)) {
       bridgeCalls.push({ url: urlStr, method, headers, body: parsedBody });
+      if (options?.bridgeFailure === "network") throw new TypeError("bridge fetch failed");
+      if (typeof options?.bridgeFailure === "number") return new Response(null, { status: options.bridgeFailure });
       const tools = options?.bridgeTools ?? [
         { name: "mcpx_namespaces" },
         { name: "mcpx_catalog" },
@@ -376,6 +379,104 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     );
     expect(notifRes.status).toBe(202);
     expect(bridgeCalls).toHaveLength(0);
+    expect(fleetCalls).toHaveLength(0);
+  });
+
+  it.each(["network", 503] as const)("keeps authorized hosted tools usable when the bridge is unavailable (%s)", async (bridgeFailure) => {
+    const { env, kv } = makeEnv();
+    const token = "tok_dual_bridge_offline";
+    await seedAccessToken(kv, token, {
+      scope: "mcpx fleet:read",
+      capabilities: ["mcpx:discovery", "fleet.enrollment.status"],
+    });
+    const { bridgeCalls, fleetCalls } = makeFaithfulUpstreams({ bridgeFailure });
+    const init = await worker.fetch(
+      mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, token),
+      env,
+    );
+    expect(init.status).toBe(200);
+    expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "mcpx" } } });
+    const notification = await worker.fetch(
+      mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token), env,
+    );
+    expect(notification.status).toBe(202);
+    const ping = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "ping" }, token), env);
+    expect(await ping.json()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    const list = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/list" }, token), env);
+    expect(list.status).toBe(200);
+    const body = await list.json() as { result: { tools: Array<{ name: string }>; _meta: unknown } };
+    expect(body.result.tools.map((tool) => tool.name)).toEqual(["fleet.enrollment.status"]);
+    expect(body.result._meta).toEqual({ bridge_tools_error: "bridge_tools_unavailable" });
+    expect(bridgeCalls).toHaveLength(4);
+    const call = await worker.fetch(
+      mcpPost({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, token),
+      env,
+    );
+    expect(call.status).toBe(200);
+    expect(fleetCalls).toHaveLength(2);
+    expect(bridgeCalls).toHaveLength(4);
+  });
+
+  it("lists and calls hosted Fleet and private Launchpad under one owner grant while the laptop is offline", async () => {
+    const { env, kv } = makeEnv();
+    const token = "tok_owner_catalog_and_fleet_with_offline_bridge";
+    await seedAccessToken(kv, token, {
+      scope: "mcpx fleet:read launchpad:catalog:read",
+      capabilities: ["mcpx:discovery", "fleet.enrollment.status", "launchpad.catalog.search"],
+      launchpad_owner_grant: true,
+    });
+    const { handler, bridgeCalls } = makeFaithfulUpstreams({ bridgeFailure: "network" });
+    const catalogCalls = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBeNull();
+      expect(headers.get("cookie")).toBeNull();
+      return Response.json([{ id: "chess", title: "Chess", service: false, private_id: "do not return" }]);
+    });
+    vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) =>
+      String(input) === "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json"
+        ? catalogCalls(input, init)
+        : handler(input, init),
+    ));
+    const init = await worker.fetch(
+      mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, token),
+      env,
+    );
+    expect(init.status).toBe(200);
+    const list = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list" }, token), env);
+    expect(await list.json()).toMatchObject({
+      result: {
+        tools: [{ name: "fleet.enrollment.status" }, { name: "launchpad.catalog.search" }],
+        _meta: { bridge_tools_error: "bridge_tools_unavailable" },
+      },
+    });
+    const beforeCalls = bridgeCalls.length;
+    const catalog = await worker.fetch(mcpPost({
+      jsonrpc: "2.0", id: 3, method: "tools/call",
+      params: { name: "launchpad.catalog.search", arguments: { query: "Chess" } },
+    }, token), env);
+    expect(catalog.status).toBe(200);
+    const text = await catalog.text();
+    expect(JSON.parse(text)).toMatchObject({ result: { structuredContent: { results: [{ id: "chess", title: "Chess" }] } } });
+    expect(text).not.toContain("private_id");
+    expect(catalogCalls).toHaveBeenCalledTimes(1);
+    const fleet = await worker.fetch(mcpPost({
+      jsonrpc: "2.0", id: 4, method: "tools/call",
+      params: { name: "fleet.enrollment.status", arguments: {} },
+    }, token), env);
+    expect(fleet.status).toBe(200);
+    expect(bridgeCalls).toHaveLength(beforeCalls);
+  });
+
+  it("does not treat a bridge authorization denial as an offline fallback", async () => {
+    const { env, kv } = makeEnv();
+    const token = "tok_dual_bridge_denied";
+    await seedAccessToken(kv, token, {
+      scope: "mcpx fleet:read",
+      capabilities: ["mcpx:discovery", "fleet.enrollment.status"],
+    });
+    const { fleetCalls } = makeFaithfulUpstreams({ bridgeFailure: 403 });
+    const response = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize" }, token), env);
+    expect(response.status).toBe(403);
     expect(fleetCalls).toHaveLength(0);
   });
 
