@@ -3850,7 +3850,7 @@ async function start() {
     else sendCommands(list);
     if (before !== null && list.length === 1 && app.snapshot() !== before) {
       let successful = false;
-      try { successful = JSON.parse(app.records()).ok === true; } catch {}
+      try { successful = JSON.parse(app.records()).ok !== false; } catch {}
       if (successful) {
         lastToolCommand=list[0];
         await activity?.save();
