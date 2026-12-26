@@ -718,3 +718,39 @@ expect restore("{\"v\":3,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0
 expect restore("{\"v\":3,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0,\"base\":0,\"note\":8,\"hints\":1,\"level\":0,\"tide\":0,\"retries\":0}") == init(0)
 expect restore("{\"v\":3,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0,\"base\":0,\"note\":15,\"hints\":0,\"level\":0,\"tide\":0,\"retries\":0}") == init(0)
 expect restore("{\"v\":3,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0,\"base\":0,\"note\":16,\"hints\":0,\"level\":0,\"tide\":0,\"retries\":1}") == init(0)
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2 == init(0)
+}
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2.stage == m1.stage and m2.x == m1.x and m2.y == m1.y
+}
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2.flips == m1.flips
+}
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2.base == m1.base
+}
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2.note == m1.note
+}
+
+expect {
+    m1 = restore(legacy_snapshot(play(init(0), ["x"])))
+    m2 = restore(snapshot(m1))
+    m2.mirrors == m1.mirrors and m2.tide == m1.tide and m2.retries == m1.retries and m2.beam == m1.beam
+}
