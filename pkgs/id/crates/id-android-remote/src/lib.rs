@@ -969,6 +969,23 @@ pub async fn connect_and_read_view(
     Ok(view)
 }
 
+/// Input affordances of the Android remote-drive shell, sent as the
+/// join's `device_input` (#32177). The phone types with its soft
+/// keyboard, taps and drags with touch, and sends any key byte through
+/// the text box and the key row; it has no rotary encoder. This is
+/// descriptive session metadata, not an authority grant: the host
+/// checks a form presented during this session's input against it
+/// instead of its own device manifest.
+#[must_use]
+pub fn device_input_manifest() -> Value {
+    json!({
+        "keys": 128,
+        "encoder": false,
+        "pointer": true,
+        "text_entry": "keyboard",
+    })
+}
+
 /// Join an existing Iroh world session and return its first view plus the
 /// still-open stream for later views.
 ///
@@ -1041,6 +1058,9 @@ pub async fn join_world_session_from(
         "screen_patches": true,
         "screen_msgpack": true,
         "screen_compress": true,
+        // #32177: what this presenter can enter, so a world's form is
+        // gated on the phone's own inputs, not the host's.
+        "device_input": device_input_manifest(),
     });
     if let Some(token) = resume.and_then(|point| point.resume_token.as_deref()) {
         join_frame["resume_token"] = Value::String(token.to_owned());

@@ -15,6 +15,9 @@ import sync.Backpressure
 import sync.RetryWindow
 import sync.BatchCursor
 import sync.CheckpointWindow
+import sync.CompactionPlan
+import sync.QuorumVote
+import sync.EpochFence
 
 Consumer := {}.{}
 
@@ -458,3 +461,9 @@ expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
 ## BatchCursor, CheckpointWindow: one public behaviour each, through the package.
 expect BatchCursor.init(100, 0) == Err(InvalidConfig)
 expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
+
+expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
+
+expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
+
+expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
