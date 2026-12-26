@@ -986,12 +986,16 @@ mod serde_tests {
             "unexpected WireOffer error: {err_offer}"
         );
 
+        let payload = vec![1, 2, 3];
         let env = WireEnvelope {
             signer: "replica-a".to_owned(),
             verifying_key: [7u8; 32],
             signature: None,
             scope: "scope-a".to_owned(),
-            payload: vec![1, 2, 3],
+            payload_digest: super::super::slices::b32_ingest_gate::payload_digest(&payload),
+            payload,
+            event_id: [8; 32],
+            issued_at: 1_700_000_000,
         };
         let mut env_val = serde_json::to_value(&env).unwrap();
         let env_rt: WireEnvelope = serde_json::from_value(env_val.clone()).unwrap();
