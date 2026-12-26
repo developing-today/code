@@ -2138,7 +2138,9 @@ defineSuperCase(
       s.ws.close();
     }
   },
-);// Observe the real camera transform at the overscanned scene clear without
+);
+
+// Observe the real camera transform at the overscanned scene clear without
 // replacing any drawing. The later exact-viewport lighting fills do not match.
 function observeSceneTransform() {
   const nativeFill = CanvasRenderingContext2D.prototype.fillRect;
@@ -2229,5 +2231,3 @@ defineSuperCase(
     }, opts);
   },
 );
-
-
