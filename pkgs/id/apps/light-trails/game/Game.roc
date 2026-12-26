@@ -1002,7 +1002,7 @@ seed_fits = |bytes| {
     limit = Str.to_utf8("18446744073709551615")
     compared = List.fold(
         List.map_with_index(limit, |_z, i| i),
-        0,
+        0u64,
         |acc, i| {
             digit = digit_at(bytes, 839 + i)
             bound = digit_at(limit, i)
