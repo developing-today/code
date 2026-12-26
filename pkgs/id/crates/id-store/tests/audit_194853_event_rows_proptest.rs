@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_store::event_rows::{RowRead, RowWrite, with_write_transaction};
 use id_store::event_types::StoreError;
 use proptest::prelude::*;
-use redb::{Database, MultimapTableDefinition, TableDefinition};
+use redb::{Database, MultimapTableDefinition, ReadableDatabase, TableDefinition};
 
 const KV_TABLE: &str = "audit_194853_kv";
 const MM_TABLE: &str = "audit_194853_mm";
