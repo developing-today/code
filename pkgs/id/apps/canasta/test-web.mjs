@@ -328,11 +328,18 @@ function agree(app, ref, label) {
   assert.equal(app.view(), view(ref), `${label}: view`);
   checked++;
 }
+// A rejected command tapes "invalid" so its message replays; the play
+// state and its hash stay the same.
+const played = (text) => {
+  const doc = JSON.parse(text);
+  doc.history = doc.history.filter((entry) => entry !== "invalid");
+  return JSON.stringify(doc);
+};
 function step(app, ref, cmd, label) {
-  const before = app.snapshot();
+  const before = played(app.snapshot());
   app.update(1, cmd);
   const next = apply(ref, cmd);
-  if (!next) assert.equal(app.snapshot(), before, `${label}: rejected ${cmd} changed state`);
+  if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
   return next || ref;
 }
 
