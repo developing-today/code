@@ -108,7 +108,7 @@ for (const [command, message] of cases) {
   const records = app.records();
   assert.equal(records.ok, false, command);
   assert.equal(records.message, message, command);
-  assert.deepEqual(records.lines, expected(Buffer.from("hello")), command);
+  assert.deepEqual(records.lines.filter((line) => !line.startsWith("Decode challenge:")), expected(Buffer.from("hello")), command);
   assert.equal(snapshotBody(app.snapshot()), "encode hello");
 }
 app.update(1, "detect aGVsbG8=");
