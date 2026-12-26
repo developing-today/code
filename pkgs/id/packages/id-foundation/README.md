@@ -81,7 +81,6 @@ expect Duration.format(3661) == "1:01:01"
 - **Clamp** provides overflow-safe unsigned closed-interval clamping, intersection, and basis-point scaling.
 - **ByteSize** provides overflow-safe unsigned byte-size arithmetic, IEC/SI unit conversions, quotas, and alignment.
 - **Slug** provides platform-neutral ASCII URL, file, and identifier slug normalization and validation.
-- **Pagination** provides deterministic offset/page pagination arithmetic (superseded by `id-interaction` `Pagination`, #32030; new code should import that instead).
 - **Percent** provides fixed-point percentage arithmetic in basis points (`0..10_000`, representing `0.00%` to `100.00%`).
 - **Interval** provides platform-neutral, overflow-safe half-open unsigned interval primitives.
 - **Quota** provides deterministic resource quota and warning/critical threshold tracking.
