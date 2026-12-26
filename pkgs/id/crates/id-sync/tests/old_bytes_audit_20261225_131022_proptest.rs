@@ -63,7 +63,7 @@ proptest! {
 
         // Derivation errors propagate cleanly without altering the record.
         let err_res: Result<_, &'static str> =
-            record.derive("failing-derivation/v1", |_, _| Err("boom"));
+            record.derive("failing-derivation/v1", |_, _| Err::<(), _>("boom"));
         prop_assert_eq!(err_res, Err("boom"));
         prop_assert_eq!(record.original(), bytes.as_slice());
     }
@@ -168,7 +168,7 @@ proptest! {
         .unwrap();
         let text = String::from_utf8(bytes).unwrap();
         let tampered = text.replacen(&orig, &mutated, 1);
-        prop_assert_ne!(text, tampered);
+        prop_assert_ne!(text, tampered.clone());
         let res = verify_record(tampered.as_bytes(), &ProfileDispatch::default());
         prop_assert!(matches!(res, Err(OldBytesError::Unverified(_))));
     }
