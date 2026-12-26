@@ -410,7 +410,7 @@ trim_tokens = |path| {
     bytes = Str.to_utf8(path)
     last = List.last(bytes) ?? 0
     if List.contains([33, 63, 64, 35, 36, 37, 38, 42, 126, 43, 58], last) {
-        trim_tokens(Str.from_utf8(List.drop_last(bytes)) ?? "")
+        trim_tokens(Str.from_utf8(List.drop_last(bytes, 1)) ?? "")
     } else { path }
 }
 
@@ -614,7 +614,7 @@ snapshot = |m|
     if m.debt == 0 and m.seed <= 89 { Tape.write("WF1", m.seed, m.difficulty, m.path) }
     else { "WF2:${m.seed.to_str()}:${m.difficulty.to_str()}:${m.debt.to_str()}:${m.path}" }
 
-tape_byte : U64 -> Bool
+tape_byte : U8 -> Bool
 tape_byte = |b| List.contains([119, 97, 115, 100, 120, 110, 103, 104, 118, 33, 63, 64, 35, 36, 37, 38, 42, 126, 43, 58], b)
 
 restore_wf2 : Str -> Model
