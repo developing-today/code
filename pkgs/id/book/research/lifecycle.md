@@ -19,7 +19,22 @@ The #5884 setup record and parent #5684 require a familiar login ceremony and an
 
 Evidence for the table: [Keyset][keyset] · [Encrypted backup][backup] · [Recovery-code decision][codes] · [Guardian verification][guardians] · [Recovery CLI][recoverycli]. NIST also treats codes and recovery contacts as distinct methods. [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
+### Checked-in recovery fixtures
+
+These are component fixtures, not results from a production recovery drill or a complete client journey.
+
+| Scenario | Checked-in evidence | Still to verify together |
+| --- | --- | --- |
+| Revoked device | The [keyset tests][keyset] reject later records from a revoked dual-role key and refuse re-enrollment of a revoked device key. | Reconnect a device through a real client, refresh its head, and show the owner what happened to pending offline work. |
+| Backup confirmation | [Backup tests][backup] keep the newer restore pending after a stale confirmation, reject an earlier generation's token even when the restore epoch repeats, and prevent a deleted backup from being recreated by an old upload. | Demonstrate the complete client restore, including retaining the current local identity after a failed unlock. |
+| Recovery codes | The [recovery-code decision][codes] describes cutover, cancellation and replay; it is not evidence of a full shipping ceremony. | Verify code-based settlement, cancellation and generation replacement in a supported client. |
+| Guardians | [Guardian tests][guardian-fixtures] check distinct approvals, cancellation, delay and competing ordinary continuations. | Replay the combined scenario on independent receivers and compare what the CLI reports before and after the outcome. |
+
+[guardian-fixtures]: https://github.com/developing-today/code/blob/bec2f28e7c55285b66c01e84738c380dbd4db225/pkgs/id/crates/id-directory/src/recovery_tests.rs
+
 **Migration and ownership.** A preexisting identity may have zero enrolled recovery paths. Its account page should show the authenticated methods that genuinely exist. Neither successful OIDC login nor a synchronized journal proves a recoverable signing key. Offer optional enrollment and verify the committed enrollment before advertising recoverability. Variant a grants the service signing power. Variant b keeps decryption client-side. Variant c enables controlled successor rotation. Preserve any existing custody choice and record when the choice is unknown. The census marked #5684 assigned. Route findings to its current owner. The code count, entropy and threshold were already decided. [Service-held proposal][custody-a] · [Client-encrypted proposal][custody-b] · [Code decision][codes]
+
+**Directory sign-in after a restart.** The [current directory implementation](https://github.com/developing-today/code/blob/838f4824536c6fff362cca19c41e6238aaf779e5/pkgs/id/crates/id-directory/src/directory_auth.rs) keeps sessions and pending email codes in memory. After a restart, users sign in again and request fresh codes when needed. Replaying the directory data journal does not restore those sessions. Durable session open/close records and replay remain proposals tracked in [#22187](https://github.com/developing-today/code/issues/22187) and [#22963](https://github.com/developing-today/code/issues/22963), not an operator guarantee today.
 
 ## Permission UX and revocation
 
@@ -60,6 +75,8 @@ The local authoring loop compiles an app directory, runs a disposable world, gat
 A participant sees permitted operations and their release-specific changes. An author sees differences between declared and certified use for releases they own. An operator sees bounded effective/observed facts for authorized instances. The current owner report streams the journal, tracks missing timestamps in older records, distinguishes partial windows and separates live-only evidence from history. [Observability design][observe] · [Owner report][report]
 
 **Proposed diagnostic envelope.** Record operation category, capability class, app version, outcome, evidence source and time interval. Separate attempts, admitted operations, fuel and transmitted/decoded bytes. Keep resource names, raw payloads, recovery information, bearer grants and hashes that expose private relationships out of general telemetry. Restrict detailed audit access and retention. Make the diagnostic export field allowlist explicit. Do not rely on an external telemetry service to read an owner’s own authorized audit. [Observability][observe] · [OpenTelemetry data handling](https://opentelemetry.io/docs/security/handling-sensitive-data/)
+
+[PR #30672](https://github.com/developing-today/code/pull/30672) implements a standalone reference policy in `scripts/diagnostic_envelope.py`. It constrains fields and values, uses hour buckets in place of exact times, and suppresses small counts in category/outcome aggregates. The helper does not wire diagnostic export into the host, establish consent or retention behavior, or demonstrate how live telemetry is handled.
 
 **Oracle — missing data stays visible.** Inspect a window containing joins before and after timestamp recording. Display known counts and the incomplete time window, preserving missing times. With no live sample, show live state unavailable; with no certification, show unknown discovered usage. Submit an operation twice. Attempts are two, while completed logical operations remain one where the operation has an idempotency key. Revoke access before export; the actual export decision must enforce current visibility.
 

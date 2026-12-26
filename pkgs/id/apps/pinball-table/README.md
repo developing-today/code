@@ -68,12 +68,12 @@ checks the tick and score, so an edited snapshot restores a fresh game.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "pinball-table"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/pinball-table`):
+Declared in `app.toml` (`id = "pinball-table"`, `name = "Pinball Table"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/pinball-table`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pinball-table-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "play"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 17 `expect` checks in `game/Game.roc`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "play"` and emits `{}` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`, and 27 `expect` checks in `game/Game.roc`
 
 ## Tests
 
@@ -83,3 +83,20 @@ snapshots and input. `test-web.mjs` runs the web build against an
 independent fixed-point model, renderer and bot.
 
 Nudge with N (or the [Nudge] button): it shoves the ball sideways, but the third nudge on one ball tilts the table and kills the flippers until it drains. Extra ball at 5000. Buttons under the table: [Launch] [Left] [Both] [Right] [Nudge].
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

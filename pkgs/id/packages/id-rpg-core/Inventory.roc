@@ -1,3 +1,4 @@
+import foundation.Sat
 ## Capacity- and weight-bounded bag, stackable/unique items, equipment slots, durability, and item tags.
 Inventory := {}.{
     Slot : [Weapon, Armor, Helm, Ring, Trinket, Tool]
@@ -70,26 +71,26 @@ Inventory := {}.{
 
     bag_weight : State -> U64
     bag_weight = |state| List.fold(state.bag, 0, |acc, stack| {
-        sat_add(acc, sat_mul(stack.def.weight, stack.quantity))
+        Sat.add(acc, sat_mul(stack.def.weight, stack.quantity))
     })
 
     equipped_weight : State -> U64
     equipped_weight = |state| List.fold(all_slots, 0, |acc, slot| {
         match get_slot(state.equipment, slot) {
             Empty => acc
-            Equipped(stack) => sat_add(acc, sat_mul(stack.def.weight, stack.quantity))
+            Equipped(stack) => Sat.add(acc, sat_mul(stack.def.weight, stack.quantity))
         }
     })
 
     total_weight : State -> U64
-    total_weight = |state| sat_add(bag_weight(state), equipped_weight(state))
+    total_weight = |state| Sat.add(bag_weight(state), equipped_weight(state))
 
     has_tag : ItemDef, Str -> Bool
     has_tag = |def, tag| List.any(def.tags, |t| t == tag)
 
     count_by_id : State, Str -> U64
     count_by_id = |state, item_id| List.fold(state.bag, 0, |acc, stack| {
-        if stack.def.id == item_id { sat_add(acc, stack.quantity) } else { acc }
+        if stack.def.id == item_id { Sat.add(acc, stack.quantity) } else { acc }
     })
 
     count_by_id_total : State, Str -> U64
@@ -97,10 +98,10 @@ Inventory := {}.{
         eq_count = List.fold(all_slots, 0, |acc, slot| {
             match get_slot(state.equipment, slot) {
                 Empty => acc
-                Equipped(stack) => if stack.def.id == item_id { sat_add(acc, stack.quantity) } else { acc }
+                Equipped(stack) => if stack.def.id == item_id { Sat.add(acc, stack.quantity) } else { acc }
             }
         })
-        sat_add(count_by_id(state, item_id), eq_count)
+        Sat.add(count_by_id(state, item_id), eq_count)
     }
 
     find_by_tag : State, Str -> List(ItemStack)
@@ -226,7 +227,7 @@ Inventory := {}.{
                 if stack.def.max_durability == 0 {
                     Err(Indestructible)
                 } else {
-                    next_dur = sat_sub(stack.durability, wear)
+                    next_dur = Sat.sub(stack.durability, wear)
                     next_stack = { ..stack, durability: next_dur }
                     Ok({
                         state: { ..state, equipment: set_slot(state.equipment, slot, Equipped(next_stack)) },
@@ -246,7 +247,7 @@ Inventory := {}.{
                 if stack.def.max_durability == 0 {
                     Err(Indestructible)
                 } else {
-                    next_dur = min_u64(sat_add(stack.durability, amount), stack.def.max_durability)
+                    next_dur = Sat.min(Sat.add(stack.durability, amount), stack.def.max_durability)
                     next_stack = { ..stack, durability: next_dur }
                     Ok({ ..state, equipment: set_slot(state.equipment, slot, Equipped(next_stack)) })
                 }
@@ -271,11 +272,11 @@ Inventory := {}.{
 
     ## Remaining unoccupied bag slots (saturating).
     remaining_slots : State -> U64
-    remaining_slots = |state| sat_sub(state.max_slots, used_slots(state))
+    remaining_slots = |state| Sat.sub(state.max_slots, used_slots(state))
 
     ## Remaining bag weight capacity (saturating).
     remaining_weight : State -> U64
-    remaining_weight = |state| sat_sub(state.max_weight, bag_weight(state))
+    remaining_weight = |state| Sat.sub(state.max_weight, bag_weight(state))
 
     ## Whether the bag contains zero stacks.
     is_bag_empty : State -> Bool
@@ -339,35 +340,23 @@ Inventory := {}.{
 all_slots : List(Inventory.Slot)
 all_slots = [Weapon, Armor, Helm, Ring, Trinket, Tool]
 
-max_u64 : U64
-max_u64 = 18446744073709551615
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-sat_add : U64, U64 -> U64
-sat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }
-
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a < b { 0 } else { a - b }
-
 sat_mul : U64, U64 -> U64
 sat_mul = |a, b| {
     if a == 0 or b == 0 { 0 }
-    else if max_u64 / a < b { max_u64 }
+    else if Sat.u64_max / a < b { Sat.u64_max }
     else { a * b }
 }
 
 checked_mul : U64, U64 -> Try(U64, [Overflow])
 checked_mul = |a, b| {
     if a == 0 or b == 0 { Ok(0) }
-    else if max_u64 / a < b { Err(Overflow) }
+    else if Sat.u64_max / a < b { Err(Overflow) }
     else { Ok(a * b) }
 }
 
 checked_add : U64, U64 -> Try(U64, [Overflow])
 checked_add = |a, b| {
-    if max_u64 - a < b { Err(Overflow) } else { Ok(a + b) }
+    if Sat.u64_max - a < b { Err(Overflow) } else { Ok(a + b) }
 }
 
 sat_add_i64 : I64, I64 -> I64
@@ -430,7 +419,7 @@ add_stack = |state, incoming| {
                                     stack.durability == incoming.durability and
                                     stack.quantity < eff_max {
                                     space = eff_max - stack.quantity
-                                    take = min_u64(acc.rem, space)
+                                    take = Sat.min(acc.rem, space)
                                     { rem: acc.rem - take, out: List.append(acc.out, { ..stack, quantity: stack.quantity + take }) }
                                 } else {
                                     { ..acc, out: List.append(acc.out, stack) }
@@ -459,7 +448,7 @@ append_chunks = |bag, def, durability, eff_max, rem, max_slots| {
     } else if List.len(bag) >= max_slots {
         Err(BagFull)
     } else {
-        chunk = min_u64(rem, eff_max)
+        chunk = Sat.min(rem, eff_max)
         next_bag = List.append(bag, { def, quantity: chunk, durability })
         append_chunks(next_bag, def, durability, eff_max, rem - chunk, max_slots)
     }

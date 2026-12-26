@@ -1,4 +1,5 @@
-# Five hands a shoe. Stake and target rise every shoe; a natural pays 3:2.
+# Five hands a shoe. Winning raises stake/target and the dealer hits
+# soft 17 from shoe 2; drawing retries, losing eases. Natural pays 3:2.
 import lib.RocText
 import lib.Pointer
 import lib.RocJson
@@ -9,6 +10,7 @@ Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
     player : List(U64), dealer : List(U64), reserve : List(U64),
     active : Bool, status : Str, logbook : Str, shoe : U64, err : Str,
+    bet : U64, resets : U64, wins : U64, losses : U64, pushes : U64,
 }
 
 Game := {}.{
@@ -67,7 +69,7 @@ init = |seed| {
     seed: seed % 2147483646, rng: seed % 2147483646 + 1, chips: 10, rounds: 0,
     player: [], dealer: [], reserve: [], active: Bool.False,
     status: "Get closer to 21 than the dealer. Finish 5 hands above 10 chips.",
-    logbook: "", shoe: 0, err: "",
+    logbook: "", shoe: 0, err: "", bet: 1, resets: 0, wins: 0, losses: 0, pushes: 0,
 }
 
 # Count aces as one, then promote exactly one ace when it fits.
@@ -77,8 +79,17 @@ total = |hand| {
     if low <= 11 and List.any(hand, |c| c % 13 == 0) { low + 10 } else { low }
 }
 
+base_stake : Model -> U64
+base_stake = |m| 2 + m.shoe
+
+# The player may press the bet to double the base stake before a deal
+# (button b); it falls back to 1x after every hand, so pressing is a
+# fresh risk decision each hand, never a stuck setting.
 stake : Model -> U64
-stake = |m| 2 + m.shoe
+stake = |m| base_stake(m) * m.bet
+
+can_bet : Model -> Bool
+can_bet = |m| m.bet == 2 or m.chips >= 2 * base_stake(m)
 
 # The bar rises with the stake: shoe 1 finishes above 10, shoe 2 above
 # 15, and so on, so carrying a fat bankroll into the next shoe is not
@@ -86,14 +97,24 @@ stake = |m| 2 + m.shoe
 target : Model -> U64
 target = |m| 10 + 5 * m.shoe
 
-grade : Model -> Str
-grade = |m|
+grade_raw : Model -> Str
+grade_raw = |m|
     if m.chips >= target(m) + 10 { "S" }
     else if m.chips >= target(m) + 6 { "A" }
     else if m.chips > target(m) { "B" }
     else if m.chips == target(m) { "C" }
     else if m.chips + 4 >= target(m) { "D" }
     else { "F" }
+
+# Reset refunds a fresh bankroll, so it caps the grade: S/A need a
+# no-reset session, and cycling resets for a kind shuffle caps at C.
+grade : Model -> Str
+grade = |m| {
+    raw = grade_raw(m)
+    if m.resets >= 3 and (raw == "S" or raw == "A" or raw == "B") { "C" }
+    else if m.resets >= 1 and (raw == "S" or raw == "A") { "B" }
+    else { raw }
+}
 
 soft : List(U64) -> Bool
 soft = |hand| {
@@ -107,9 +128,11 @@ natural = |hand| List.len(hand) == 2 and total(hand) == 21
 settle : Model, U64 -> Model
 settle = |m, wager| {
     p = total(m.player)
+    # The dealer never peeks: draws are forced by the visible rule
+    # alone (stand on 17; hit soft 17 from shoe 2 up, as escalated).
     dealer =
         if p > 21 or natural(m.player) { m.dealer }
-        else { List.fold(m.reserve, m.dealer, |hand, c| if total(hand) < 17 { List.append(hand, c) } else { hand }) }
+        else { List.fold(m.reserve, m.dealer, |hand, c| if total(hand) < 17 or (m.shoe >= 1 and total(hand) == 17 and soft(hand)) { List.append(hand, c) } else { hand }) }
     d = total(dealer)
     both = natural(m.player) and natural(dealer)
     lost = p > 21 or (d <= 21 and d > p)
@@ -117,15 +140,18 @@ settle = |m, wager| {
     gain = if natural(m.player) { wager + wager / 2 } else { wager }
     chips = if push { m.chips } else if lost { m.chips - wager } else { m.chips + gain }
     status =
-        if push { "Push / wager returned" }
-        else if p > 21 { "Bust  -${wager.to_str()}" }
-        else if lost { "Dealer wins  -${wager.to_str()}" }
-        else if natural(m.player) { "Blackjack!  +${gain.to_str()}" }
-        else if d > 21 { "Dealer bust  +${gain.to_str()}" }
-        else { "You win  +${gain.to_str()}" }
+        if push { "Push ${p.to_str()} vs ${d.to_str()} / wager returned" }
+        else if p > 21 { "Bust ${p.to_str()} vs ${d.to_str()}  -${wager.to_str()}" }
+        else if lost { "Dealer wins ${p.to_str()} vs ${d.to_str()}  -${wager.to_str()}" }
+        else if natural(m.player) { "Blackjack! ${p.to_str()} vs ${d.to_str()}  +${gain.to_str()}" }
+        else if d > 21 { "Dealer bust ${p.to_str()} vs ${d.to_str()}  +${gain.to_str()}" }
+        else { "You win ${p.to_str()} vs ${d.to_str()}  +${gain.to_str()}" }
     {
         ..m, rounds: m.rounds + 1, dealer: dealer, reserve: [], status: status,
-        active: Bool.False, chips: chips, err: "",
+        active: Bool.False, chips: chips, err: "", bet: 1,
+        wins: if !push and !lost { m.wins + 1 } else { m.wins },
+        losses: if lost and !push { m.losses + 1 } else { m.losses },
+        pushes: if push { m.pushes + 1 } else { m.pushes },
     }
 }
 
@@ -140,7 +166,7 @@ deal = |m| {
     next = {
         ..m, active: Bool.True, rng: hand.rng, player: player, dealer: dealer,
         reserve: List.drop_first(c, 4),
-        status: "Stake ${stake(m).to_str()} / dealer stands on 17 / finish above ${target(m).to_str()}",
+        status: "Stake ${stake(m).to_str()} / dealer ${if m.shoe >= 1 { "hits soft 17" } else { "stands on 17" }} / finish above ${target(m).to_str()}",
         logbook: "${m.logbook}x", err: "",
     }
     if natural(player) or natural(dealer) { settle(next, stake(m)) } else { next }
@@ -152,12 +178,26 @@ can_double = |m| m.active and List.len(m.player) == 2 and m.chips >= 2 * stake(m
 ## The exact commands available right now. The view's Buttons row is
 ## built from this list verbatim, and update accepts nothing else,
 ## so no button is ever dead and no command is ever hidden.
+# Winning escalates, drawing retries the same shoe, losing eases to
+# the shoe below (floor shoe 1) with chips carried over -- a loss
+# never raises the stake and target into a death spiral.
+next_shoe : Model -> U64
+next_shoe = |m|
+    if outcome(m) == "won" { m.shoe + 1 }
+    else if outcome(m) == "draw" { m.shoe }
+    else if m.shoe == 0 { 0 }
+    else { m.shoe - 1 }
+
+can_next : Model -> Bool
+can_next = |m| outcome(m) != "in_progress" and m.chips >= 2 + next_shoe(m)
+
 buttons : Model -> List(Str)
 buttons = |m|
     if outcome(m) != "in_progress" {
-        if m.chips >= stake(m) + 1 { ["n", "reset"] } else { ["reset"] }
-    } else if !m.active { ["x", "reset"] }
-    else if can_double(m) { ["x", "z", "d", "s", "reset"] }
+        if can_next(m) { ["n", "reset"] } else { ["reset"] }
+    } else if !m.active {
+        if can_bet(m) { ["x", "b", "reset"] } else { ["x", "reset"] }
+    } else if can_double(m) { ["x", "z", "d", "s", "reset"] }
     else if List.len(m.player) == 2 { ["x", "z", "s", "reset"] }
     else { ["x", "z", "reset"] }
 
@@ -217,6 +257,7 @@ canon = |ev| {
     else if lower == "stand" { "z" }
     else if lower == "double" { "d" }
     else if lower == "surrender" { "s" }
+    else if lower == "bet" or lower == "wager" { "b" }
     else if lower == "next" { "n" }
     else if lower == "r" { "reset" }
     else { lower }
@@ -233,37 +274,60 @@ reason = |m, cmd| {
     } else if cmd == "s" and m.active {
         "ERROR: surrender only on your first two cards. Use one of: ${valid}"
     } else if cmd == "n" and outcome(m) != "in_progress" {
-        "ERROR: next shoe needs ${(stake(m) + 1).to_str()} chips. Use one of: ${valid}"
+        "ERROR: continuing needs ${(2 + next_shoe(m)).to_str()} chips; reset instead. Use one of: ${valid}"
+    } else if cmd == "b" and !m.active and outcome(m) == "in_progress" {
+        "ERROR: pressing the bet needs ${(2 * base_stake(m)).to_str()} chips. Use one of: ${valid}"
+    } else if cmd == "b" {
+        "ERROR: bet only before the deal. Use one of: ${valid}"
     } else { "ERROR: that command is not available now. Use one of: ${valid}" }
 }
 
-# Reset is a fresh quarter, not a replay: same seed setup, bankroll
-# and shoe back to the start, but the shuffle stream advances so the
-# cards are not the identical shoe again. Logged as "r" so snapshots
-# replay it exactly.
+# Reset is a fresh quarter, not a replay, and it is not free: same
+# seed setup and shoe back to the start, the shuffle stream advances
+# so the cards are not the identical shoe again, but each reset costs
+# a starting chip (floor 6) and caps the grade (see grade), so
+# dodging a bad hand or cycling for a kind shuffle cannot farm an
+# S/A. Logged as "r" so snapshots replay it exactly.
+fresh_chips : Model -> U64
+fresh_chips = |m| if m.resets >= 3 { 6 } else { 9 - m.resets }
+
 fresh : Model -> Model
 fresh = |m| {
     ..init(m.seed),
     rng: Rng.park_miller_sample(m.rng, 52).rng,
+    chips: fresh_chips(m), resets: m.resets + 1,
     logbook: "${m.logbook}r",
-    status: "Fresh bankroll, fresh shuffle. Finish 5 hands above 10 chips.",
+    status: "Fresh session: ${fresh_chips(m).to_str()} chips (reset costs a chip; S/A need a no-reset session), fresh shuffle. Finish 5 hands above 10.",
 }
 
 apply : Model, Str -> Model
 apply = |m, cmd|
     if cmd == "reset" { fresh(m) }
     else if outcome(m) != "in_progress" {
-        # Next shoe: stake and target rise, chips carry over.
-        { ..m, shoe: m.shoe + 1, rounds: 0, active: Bool.False, player: [], dealer: [], reserve: [],
-          status: "Shoe ${(m.shoe + 2).to_str()} / stake ${(stake(m) + 1).to_str()} a hand / finish above ${(target(m) + 5).to_str()}",
+        # Continue: win escalates, draw retries, loss eases (see
+        # next_shoe). Chips and the W/L/P record carry over.
+        ns = next_shoe(m)
+        label =
+            if outcome(m) == "won" { "Shoe ${(ns + 1).to_str()} harder" }
+            else if outcome(m) == "draw" { "Retry shoe ${(ns + 1).to_str()}" }
+            else { "Easier shoe ${(ns + 1).to_str()}" }
+        { ..m, shoe: ns, rounds: 0, active: Bool.False, player: [], dealer: [], reserve: [], bet: 1,
+          status: "${label} / stake ${(2 + ns).to_str()} a hand / finish above ${(10 + 5 * ns).to_str()}${if ns >= 1 { " / dealer hits soft 17" } else { "" }}",
           logbook: "${m.logbook}n", err: "" }
+    }
+    else if cmd == "b" {
+        pressed = if m.bet == 1 { 2 } else { 1 }
+        { ..m, bet: pressed, logbook: "${m.logbook}b", err: "",
+          status: "Bet ${(base_stake(m) * pressed).to_str()} chips a hand / finish above ${target(m).to_str()}" }
     }
     else if !m.active { deal(m) }
     else if cmd == "s" {
         # Surrender costs half the stake, rounded up.
         cost = (stake(m) + 1) / 2
-        { ..m, rounds: m.rounds + 1, active: Bool.False, reserve: [], chips: m.chips - cost,
-          status: "Surrender  -${cost.to_str()}", logbook: "${m.logbook}s", err: "" }
+        { ..m, rounds: m.rounds + 1, active: Bool.False, reserve: [], chips: m.chips - cost, bet: 1,
+          losses: m.losses + 1,
+          status: "Surrender ${total(m.player).to_str()} vs ${face(List.get(m.dealer, 0) ?? 0)}  -${cost.to_str()}",
+          logbook: "${m.logbook}s", err: "" }
     }
     else if cmd == "z" { settle({ ..m, logbook: "${m.logbook}z" }, stake(m)) }
     else {
@@ -288,8 +352,13 @@ update = |m, _pid, ev|
 
 view : Model -> Str
 view = |m| {
-    head = "VELVET 21  shoe ${(m.shoe + 1).to_str()}  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}  stake ${stake(m).to_str()}"
-    goal = "GOAL finish 5 hands above ${target(m).to_str()} chips (S grade at ${(target(m) + 10).to_str()}+)  DANGER bust over 21, or fall below the ${stake(m).to_str()}-chip stake"
+    resets_text = if m.resets == 0 { "" } else { "  resets ${m.resets.to_str()}" }
+    head = "VELVET 21  shoe ${(m.shoe + 1).to_str()}  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}  stake ${stake(m).to_str()}  W${m.wins.to_str()} L${m.losses.to_str()} P${m.pushes.to_str()}${resets_text}"
+    pace =
+        if outcome(m) != "in_progress" { "shoe complete" }
+        else if m.chips > target(m) { "ahead by ${(m.chips - target(m)).to_str()}, defend it" }
+        else { "need +${(target(m) + 1 - m.chips).to_str()} net in ${(5 - m.rounds).to_str()} hands" }
+    goal = "GOAL finish 5 hands above ${target(m).to_str()} chips (${pace}; S grade at ${(target(m) + 10).to_str()}+)  DANGER bust over 21, or fall below the ${stake(m).to_str()}-chip stake${if m.shoe >= 1 { "; dealer hits soft 17" } else { "" }}"
     empty = List.is_empty(m.player)
     visible = if m.active { [(List.get(m.dealer, 0) ?? 0)] } else { m.dealer }
     d_label = if empty { "-" } else if m.active { "?" } else { total(visible).to_str() }
@@ -298,11 +367,18 @@ view = |m| {
     p_cards = if empty { "?? ??" } else { faces(m.player) }
     table = "Dealer ${d_label}\n${d_cards}\nYou ${p_label}\n${p_cards}"
     result = outcome(m)
+    reset_offer = "reset new session (${fresh_chips(m).to_str()} chips, grade cap ${if m.resets + 1 >= 3 { "C" } else { "B" }})"
     prompt =
-        if result != "in_progress" and m.chips >= stake(m) + 1 {
-            "${result} / grade ${grade(m)}  n next shoe (stake ${(stake(m) + 1).to_str()}, finish above ${(target(m) + 5).to_str()})  reset new session"
-        } else if result != "in_progress" { "${result} / grade ${grade(m)}  reset new session" }
-        else if !m.active { "x deal for ${stake(m).to_str()} chips" }
+        if result == "won" {
+            "${result} / grade ${grade(m)}  n next shoe harder (stake ${(base_stake(m) + 1).to_str()}, finish above ${(target(m) + 5).to_str()}, dealer hits soft 17)  ${reset_offer}"
+        } else if result == "draw" {
+            "${result} / grade ${grade(m)}  n retry this shoe (stake ${base_stake(m).to_str()}, finish above ${target(m).to_str()})  ${reset_offer}"
+        } else if result != "in_progress" and can_next(m) {
+            "${result} / grade ${grade(m)}  n easier shoe (stake ${(2 + next_shoe(m)).to_str()}, finish above ${(10 + 5 * next_shoe(m)).to_str()})  ${reset_offer}"
+        } else if result != "in_progress" { "${result} / grade ${grade(m)}  ${reset_offer}" }
+        else if !m.active and can_bet(m) {
+            "x deal for ${stake(m).to_str()} chips  b change bet to ${(base_stake(m) * (if m.bet == 1 { 2 } else { 1 })).to_str()}"
+        } else if !m.active { "x deal for ${stake(m).to_str()} chips  (pressing the bet needs ${(2 * base_stake(m)).to_str()} chips)" }
         else if can_double(m) { "x hit  z stand  d double for ${(2 * stake(m)).to_str()}  s surrender" }
         else if List.len(m.player) == 2 { "x hit  z stand  s surrender  (double needs ${(2 * stake(m)).to_str()} chips)" }
         else { "x hit  z stand" }
@@ -329,7 +405,7 @@ records = |m| {
     result = outcome(m)
     chips = m.chips.to_str()
     rounds = m.rounds.to_str()
-    "{\"chips\":${chips},\"rounds\":${rounds},\"shoe\":${m.shoe.to_str()},\"stake\":${stake(m).to_str()},\"target\":${target(m).to_str()},\"grade\":\"${grade(m)}\",\"app_result\":{\"app_id\":\"velvet-twenty-one\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}, grade ${grade(m)}\"}}"
+    "{\"chips\":${chips},\"rounds\":${rounds},\"shoe\":${m.shoe.to_str()},\"stake\":${stake(m).to_str()},\"target\":${target(m).to_str()},\"grade\":\"${grade(m)}\",\"resets\":${m.resets.to_str()},\"wins\":${m.wins.to_str()},\"losses\":${m.losses.to_str()},\"pushes\":${m.pushes.to_str()},\"app_result\":{\"app_id\":\"velvet-twenty-one\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}, grade ${grade(m)}\"}}"
 }
 
 play : Model, Str -> Model
@@ -345,7 +421,9 @@ seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { st
 # nine hits and one stand. Invalid and trailing events cannot enter a
 # canonical log, and restore accepts only a log that replays to itself,
 # so a forged snapshot cannot invent chips, cards or a grade. Legacy
-# V1 snapshots (no "r") restore exactly as before.
+# V1 snapshots still restore; "n"/"r" in an old log replay under the
+# current easing/reset-cost rules, so their state may differ from the
+# day they were saved, but they are never refused as forgeries.
 snapshot : Model -> Str
 snapshot = |m| {
     seed = m.seed + 10000000000
@@ -393,7 +471,9 @@ expect {
     first = play(init(0), "x")
     both = { ..first, player: [0, 12], dealer: [13, 25] }
     # Natural pays 3:2 at any stake (was wager+1: only right at stake 2).
-    settle(both, 2).chips == 10 and settle({ ..both, dealer: [1, 2] }, 2).chips == 13
+    settle(both, 2).chips == 10 and settle(both, 2).pushes == 1
+        and Str.contains(settle(both, 2).status, "Push 21 vs 21")
+        and settle({ ..both, dealer: [1, 2] }, 2).chips == 13
         and settle({ ..both, dealer: [1, 2] }, 3).chips == 14
         and settle({ ..both, dealer: [1, 2] }, 4).chips == 16
 }
@@ -409,11 +489,12 @@ expect {
     Str.contains(ticked.err, "ERROR") and ticked.chips == finish.chips and ticked.logbook == finish.logbook
         and trailed.chips == finish.chips and trailed.rounds == finish.rounds and trailed.logbook == finish.logbook
 }
-# Reset is a fresh session with a fresh shuffle, not a replay of init(0);
-# the snapshot still replays it exactly via the logged "r".
+# Reset is a fresh session with a fresh shuffle, not a replay of
+# init(0), and it costs a chip; the snapshot still replays it exactly
+# via the logged "r".
 expect {
     reset = update(finish, 1, "reset")
-    reset.chips == 10 and reset.shoe == 0 and reset.seed == 0 and reset != init(0)
+    reset.chips == 9 and reset.resets == 1 and reset.shoe == 0 and reset.seed == 0 and reset != init(0)
         and reset.logbook == "xxzxzxzxzxzr" and restore(snapshot(reset)) == reset
 }
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}xx") == init(0)
@@ -426,7 +507,7 @@ expect {
     pending = play(init(2147483645), "x")
     reset = update(pending, 1, "reset")
     restore(snapshot(pending)) == pending and reset.seed == 2147483645
-        and reset.chips == 10 and reset.logbook == "xr" and restore(snapshot(reset)) == reset
+        and reset.chips == 9 and reset.logbook == "xr" and restore(snapshot(reset)) == reset
 }
 expect {
     ticked = update(init(1), 1, "tick")
@@ -435,16 +516,17 @@ expect {
         and Str.contains(queried.err, "ERROR") and queried.chips == 10
 }
 
-# Lane QY oracles: surrender, next shoe at higher stake, buttons.
+# Lane QY oracles: surrender, draw retries the same shoe, buttons.
 expect play(init(0), "xs").chips == 9 and play(init(0), "xs").rounds == 1 and !play(init(0), "xs").active
+    and play(init(0), "xs").losses == 1
 expect {
-    shoe2 = play(finish, "n")
-    shoe2.shoe == 1 and shoe2.rounds == 0 and stake(shoe2) == 3 and target(shoe2) == 15
-        and restore(snapshot(play(shoe2, "xz"))) == play(shoe2, "xz")
-        and play(finish, "nxs").chips == 8
+    retry = play(finish, "n")
+    retry.shoe == 0 and retry.rounds == 0 and stake(retry) == 2 and target(retry) == 10
+        and restore(snapshot(play(retry, "xz"))) == play(retry, "xz")
+        and play(finish, "nxs").chips == 9
 }
 # Buttons row is verbatim and state-aware; dead buttons are gone.
-expect Str.contains(view(init(0)), "Buttons: [x] [reset]")
+expect Str.contains(view(init(0)), "Buttons: [x] [b] [reset]")
     and Str.contains(view(play(init(0), "x")), "Buttons: [x] [z] [d] [s] [reset]")
     and Str.contains(view(play(init(0), "xx")), "Buttons: [x] [z] [reset]")
     and Str.contains(view(finish), "Buttons: [n] [reset]")
@@ -499,11 +581,91 @@ expect {
 expect grade({ ..finish, chips: 20 }) == "S" and grade({ ..finish, chips: 16 }) == "A"
     and grade({ ..finish, chips: 11 }) == "B" and grade({ ..finish, chips: 6 }) == "D"
     and grade({ ..finish, chips: 5 }) == "F"
-    and outcome({ ..play(finish, "n"), rounds: 5, chips: 13 }) == "lost"
-    and outcome({ ..play(finish, "n"), rounds: 5, chips: 16 }) == "won"
+    and outcome({ ..finish, shoe: 1, chips: 13 }) == "lost"
+    and outcome({ ..finish, shoe: 1, chips: 16 }) == "won"
 # Reset does not deal the identical shoe again.
 expect {
     again = play(update(init(0), 1, "reset"), "x")
-    again.chips == 10 and again.player != play(init(0), "x").player
+    again.chips == 9 and again.player != play(init(0), "x").player
         and restore(snapshot(again)) == again
+}
+
+# Pressing the bet doubles the stake for one hand only: surrender,
+# double and natural all scale, then it falls back to 1x.
+expect {
+    pressed = play(init(0), "bxs")
+    pressed.chips == 8 and pressed.bet == 1 and pressed.logbook == "bxs"
+        and restore(snapshot(pressed)) == pressed
+        and play(init(0), "bbxs").chips == 9 and play(init(0), "bxd").chips == 2
+        and Str.contains(view(play(init(0), "b")), "stake 4")
+        and update(init(0), 1, "bet") == play(init(0), "b")
+        and update(play(init(0), "b"), 1, "WAGER").logbook == "bb"
+}
+# Bet needs the chips to cover the pressed stake; extra-arg junk
+# ("x z", "hit me", "bet 2") is a loud ERROR with zero state change.
+expect {
+    poor = { ..init(0), chips: 3 }
+    first = play(init(0), "x")
+    buttons(poor) == ["x", "reset"] and Str.contains(update(poor, 1, "b").err, "ERROR")
+        and update(poor, 1, "b").chips == 3 and update(poor, 1, "b").logbook == ""
+        and Str.contains(update(init(0), 1, "x z").err, "ERROR")
+        and update(init(0), 1, "x z").logbook == ""
+        and Str.contains(update(first, 1, "hit me").err, "ERROR")
+        and update(first, 1, "hit me").player == first.player
+        and Str.contains(update(init(0), 1, "bet 2").err, "ERROR")
+        and Str.contains(update(first, 1, "b").err, "ERROR")
+}
+# Reset anti-farm: dodging a dealt hand costs a chip and the grade
+# cap; cycling resets floors the bankroll at 6 and caps at C.
+expect {
+    dodge = play(init(0), "xr")
+    cycled = play(init(0), "rrrr")
+    dodge.chips == 9 and dodge.resets == 1 and restore(snapshot(dodge)) == dodge
+        and cycled.chips == 6 and cycled.resets == 4
+        and grade({ ..finish, chips: 20, resets: 1 }) == "B"
+        and grade({ ..finish, chips: 20, resets: 3 }) == "C"
+        and Str.contains(view(finish), "grade cap B")
+}
+# Loss eases instead of escalating: surrendering out a shoe retries
+# it with chips carried; a shoe-3 loss drops to shoe 2 terms.
+expect {
+    surrendered = play(init(0), "xsxsxsxsxs")
+    eased = play(surrendered, "n")
+    high = update({ ..finish, shoe: 2, chips: 13 }, 1, "n")
+    outcome(surrendered) == "lost" and surrendered.chips == 5
+        and buttons(surrendered) == ["n", "reset"]
+        and eased.shoe == 0 and eased.chips == 5 and eased.rounds == 0
+        and play(surrendered, "nxs").chips == 4
+        and high.shoe == 1 and stake(high) == 3 and target(high) == 15 and high.chips == 13
+}
+# Winning escalates: stake and target rise and the dealer starts
+# hitting soft 17, all named in the status and prompt.
+expect {
+    won = play(init(0), "xzxzxzxsxz")
+    harder = play(won, "n")
+    harder.shoe == 1 and stake(harder) == 3 and target(harder) == 15 and harder.chips == 11
+        and Str.contains(harder.status, "hits soft 17")
+        and Str.contains(view(won), "next shoe harder")
+        and buttons(harder) == ["x", "b", "reset"]
+        and restore(snapshot(harder)) == harder
+}
+# Dealer fairness: soft 17 stands on shoe 1 and is hit from shoe 2,
+# by rule alone; settlement reports both totals and the W/L record.
+expect {
+    soft17 = { ..play(init(0), "x"), player: [9, 7], dealer: [0, 5], reserve: [1], chips: 10 }
+    stood = settle(soft17, 2)
+    hit = settle({ ..soft17, shoe: 1 }, 2)
+    stood.chips == 12 and List.len(stood.dealer) == 2 and stood.wins == 1
+        and Str.contains(stood.status, "You win 18 vs 17  +2")
+        and hit.chips == 8 and List.len(hit.dealer) == 3 and hit.losses == 1
+}
+# No hole-card leak in view or records; pace and W/L/P are public.
+expect {
+    first = play(init(0), "x")
+    after = play(init(0), "xs")
+    !Str.contains(records(first), "6D") and Str.contains(view(first), "need +1 net in 5 hands")
+        and Str.contains(view(first), "W0 L0 P0")
+        and Str.contains(view(after), "W0 L1 P0")
+        and Str.contains(view(after), "need +2 net in 4 hands")
+        and Str.contains(records(after), "\"losses\":1")
 }

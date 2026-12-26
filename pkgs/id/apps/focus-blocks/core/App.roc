@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -295,9 +296,6 @@ is_won = |m| m.blocks > 0 and m.done >= m.blocks
 is_lost : Model -> Bool
 is_lost = |m| m.blocks > 0 and m.done < m.blocks and m.energy == 0
 
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a > b { a - b } else { 0 }
-
 cap_energy : U64 -> U64
 cap_energy = |n| if n > 100 { 100 } else { n }
 
@@ -346,11 +344,11 @@ do_block = |model, sprinting| {
     } else {
         drain = if sprinting { sprint_drain(model) } else { steady_drain(model) }
         pace = if sprinting { "sprint" } else { "steady" }
-        spent = sub_floor(model.energy, drain)
+        spent = RocNum.sub_floor(model.energy, drain)
         done = model.done + 1
         energy = if done < model.blocks and spent > 0 { cap_energy(spent + model.rest) } else { spent }
         points = (if sprinting { model.work * 15 + 50 } else { model.work * 10 }) + model.done * 25
-        bonus = if done == model.blocks { sub_floor(spent * 5 + model.level * 100, model.hints * 25) } else { 0 }
+        bonus = if done == model.blocks { RocNum.sub_floor(spent * 5 + model.level * 100, model.hints * 25) } else { 0 }
         note = if done == model.blocks {
             " YOU WIN!"
         } else if energy == 0 {
@@ -478,7 +476,7 @@ energy_bar = |m| "[${Str.join_with(List.repeat("#", m.energy / 10), "")}${Str.jo
 ## S needs sustained sprinting (plain steady on the example grades A).
 grade : Model -> Str
 grade = |m| {
-    run = sub_floor(m.score, m.banked)
+    run = RocNum.sub_floor(m.score, m.banked)
     par = m.blocks * m.work * 10
     if run >= par + m.blocks * (m.work * 4 + 50) {
         "S"

@@ -1,3 +1,4 @@
+import lib.RocNum
 # Eight Queens: place 8 queens on an 8x8 board so none attacks another.
 # Arcade controls: WASD/arrows move the [] cursor, X/Space toggles a
 # queen there, H jumps the cursor to a safe square (hint, costs
@@ -64,14 +65,11 @@ row_of = |pos| pos / 8
 col_of : U64 -> U64
 col_of = |pos| pos % 8
 
-diff : U64, U64 -> U64
-diff = |a, b| if a >= b { a - b } else { b - a }
-
 attacks : U64, U64 -> Bool
 attacks = |a, b|
     row_of(a) == row_of(b)
     or col_of(a) == col_of(b)
-    or diff(row_of(a), row_of(b)) == diff(col_of(a), col_of(b))
+    or RocNum.abs_diff(row_of(a), row_of(b)) == RocNum.abs_diff(col_of(a), col_of(b))
 
 conflicts : List(U64) -> U64
 conflicts = |queens|

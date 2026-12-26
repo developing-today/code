@@ -72,5 +72,6 @@ Build and test commands (all 75 inline `expect` tests live in `game/Game.roc` an
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
+bash stdio/build.sh
 roc check stdio/main.roc
 ```

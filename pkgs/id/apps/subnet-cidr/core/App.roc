@@ -44,19 +44,21 @@ App := {}.{
     }
 }
 
-## `command` is the last calculator command that worked, as typed;
+## `command` is the last calculator command that worked, canonicalised;
 ## `output` is its result (or the challenge HUD while a game is present).
 ## A failed command keeps both and only changes the message. `game` is the
-## encoded challenge state ("" when idle) and `prev` the one-step undo
-## state ("" when there is nothing to undo); both are omitted from an idle
-## snapshot, so idle snapshots stay byte-identical to the pre-game format.
-Model : { command : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool, game : Str, prev : Str }
+## encoded challenge state ("" when idle) and `prev` is only carried for
+## legacy snapshots (undo is retired, so it is inert). `seed` and `runs`
+## vary the challenge questions; `debt` is hint/miss debt owed between
+## runs. All three are omitted from a snapshot while zero, so an untouched
+## idle snapshot stays byte-identical to the pre-game format.
+Model : { command : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool, game : Str, prev : Str, seed : U64, runs : U64, debt : U64 }
 
 Outcome : { lines : List(Str), note : Str }
 
 title = "Subnet Calculator"
 app_id = "subnet-cidr"
-help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500, an IPv6 address such as 2001:db8::1/64, next for the next worked example, pin or unpin, or challenge for a 6-round CIDR quiz (answer <n> or a bare number, hint -25, undo, next after it finishes for a harder set, quit/off to leave)"
+help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500, an IPv6 address such as 2001:db8::1/64, next for the next worked example, pin or unpin, or challenge for a 6-round CIDR quiz (tap an answer button, or answer <n> / a bare number; hint costs 25 once per round, answers are final, next after it finishes starts fresh harder or retry questions, quit/off to leave)"
 
 max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
@@ -71,10 +73,42 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.output, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| {
-    goal = if model.game == "" { "Goal: size the network, then press [Next] for the next worked example, or [Challenge] for the CIDR quiz." } else { "Goal: answer the challenge round; [Hint] costs 25, [Undo] takes back one move, [Quit] leaves." }
-    "${Panel.with_help(panel(model), "Try an example")}\n${goal}\n[Example] [Next] [Help] [Reset] [Pin] [Challenge] [Hint] [Undo] [Quit]"
-}
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${goal_line(model)}\nButtons: ${buttons_line(model)}"
+
+## The declared button row: every label is the exact typed command it
+## sends, and the row only offers moves that are legal right now.
+buttons_line : Model -> Str
+buttons_line = |model|
+    if model.game == "" {
+        "[example] [next] [challenge] [help] [${if model.pinned { "unpin" } else { "pin" }}] [reset]"
+    } else {
+        match decode_game(model.seed, model.game) {
+            Err(_) => "[challenge] [help] [reset]"
+            Ok(g) => if g.phase == "live" {
+                answers = Str.join_with(List.map(question(model.seed, g.run, g.level, g.round).options, |n| "[answer ${n.to_str()}]"), " ")
+                "${answers}${if g.hint_used { "" } else { " [hint]" }} [quit] [help]"
+            } else {
+                "[next] [quit] [help]"
+            }
+        }
+    }
+
+goal_line : Model -> Str
+goal_line = |model|
+    if model.game == "" {
+        "GOAL: size the network, then [next] for the worked-example tour or [challenge] for the 6-round CIDR quiz."
+    } else {
+        match decode_game(model.seed, model.game) {
+            Err(_) => "GOAL: [challenge] starts the 6-round CIDR quiz."
+            Ok(g) => if g.phase == "live" {
+                "GOAL: reach ${goal_for(g.level).to_str()} by round 6. DANGER: a wrong answer costs one of ${g.lives.to_str()} lives, and the calculator, example and worked help are locked until the run ends."
+            } else if g.phase == "won" {
+                "GOAL: [next] starts level ${next_level(g.level).to_str()} with fresh questions; [quit] returns to the calculator."
+            } else {
+                "GOAL: [next] retries level ${g.level.to_str()} with fresh questions and hint/miss debt carried; [quit] returns to the calculator."
+            }
+        }
+    }
 
 ## Worked examples cycled by `next`, in teaching order.
 tour : List(Str)
@@ -91,44 +125,123 @@ tour_index = |command, i|
     }
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${goal_line(model)}\nButtons: ${buttons_line(model)}"
 
 init : U64 -> Model
-init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game: "", prev: "" }
+init = |seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game: "", prev: "", seed: seed % 1000000007, runs: 0, debt: 0 }
+
+## Help is masked while a challenge is live: no worked example or
+## calculator recipe may leak into a round.
+help_for : Model -> Str
+help_for = |model|
+    if model.game == "" {
+        "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}"
+    } else {
+        "Challenge live: the calculator, example and worked help are locked. Tap an answer button, or type answer <n>, hint (costs 25, once per round), or quit/off. Answers, hints and misses are final."
+    }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}", { reset: init, example: |m| apply(m, ["192.168.1.0/26"]), apply })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 300, help_for(model), { reset: |_seed| reset_model(model), example: |m| apply(m, ["192.168.1.0/26"]), apply })
+
+## Reset clears the panel and any run, but keeps the setup: seed, pin,
+## run counter and hint/miss debt all survive, so reset cannot refund
+## a hint or a miss or replay a memorised set.
+reset_model : Model -> Model
+reset_model = |model| {
+    debt = match decode_game(model.seed, model.game) {
+        Ok(g) => carry_for(g)
+        Err(_) => model.debt
+    }
+    { ..init(model.seed), pinned: model.pinned, runs: model.runs, debt, rev: model.rev + 1, message: "Reset. Seed, pin and any hint/miss debt are kept. ${help}" }
+}
+
+lower_str : Str -> Str
+lower_str = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Command aliases canonicalise to the button verb.
+canon_word : Str -> Str
+canon_word = |word|
+    if word == "quiz" or word == "game" { "challenge" }
+    else if word == "clue" { "hint" }
+    else if word == "ans" { "answer" }
+    else if word == "q" or word == "exit" or word == "leave" { "quit" }
+    else if word == "tour" { "next" }
+    else if word == "subnet" { "split" }
+    else if word == "combine" or word == "merge" { "aggregate" }
+    else if word == "cover" { "range" }
+    else if word == "host" { "hosts" }
+    else if word == "net" { "cidr" }
+    else { word }
 
 apply : Model, List(Str) -> Model
-apply = |model, words|
-    if Commands.arg(words, 0) == "challenge" {
+apply = |model, raw_words| {
+    lowered = List.map(raw_words, lower_str)
+    words = if List.is_empty(lowered) { [] } else { List.concat([canon_word(Commands.arg(lowered, 0))], List.drop_first(lowered, 1)) }
+    verb = Commands.arg(words, 0)
+    count = List.len(words)
+    if count == 0 {
+        Commands.fail(model, "Enter a command, such as 192.168.1.0/26, hosts 500, next, or challenge. Nothing changed.")
+    } else if words == ["help"] or words == ["?"] {
+        { ..model, ok: Bool.True, message: help_for(model) }
+    } else if words == ["reset"] {
+        reset_model(model)
+    } else if words == ["example"] {
+        if model.game != "" {
+            Commands.fail(model, "The example is locked during the challenge; answer, hint, or quit/off first. Nothing changed.")
+        } else {
+            apply(model, ["192.168.1.0/26"])
+        }
+    } else if verb == "challenge" {
         challenge_cmd(model, words)
-    } else if List.len(words) == 1 and (Commands.arg(words, 0) == "quit" or Commands.arg(words, 0) == "off") and model.game != "" {
-        quit_game(model)
-    } else if Commands.arg(words, 0) == "answer" {
+    } else if verb == "quit" or verb == "off" {
+        if count != 1 {
+            Commands.fail(model, "Use quit on its own to leave the challenge. Nothing changed.")
+        } else if model.game == "" {
+            Commands.fail(model, "No challenge to leave; type challenge to start. Nothing changed.")
+        } else {
+            quit_game(model)
+        }
+    } else if verb == "answer" {
         answer_cmd(model, words)
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "hint" {
-        hint_cmd(model)
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "undo" {
-        undo_cmd(model)
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "next" and model.game != "" {
-        next_cmd(model)
-    } else if List.len(words) == 1 and model.game != "" and is_whole(Commands.arg(words, 0)) {
-        answer_value(model, Commands.arg(words, 0))
+    } else if verb == "hint" {
+        if count != 1 { Commands.fail(model, "Use hint on its own; it costs 25 once per round. Nothing changed.") } else { hint_cmd(model) }
+    } else if verb == "undo" {
+        Commands.fail(model, "Undo is retired: answers, hints and misses are final, so they cannot be refunded. Nothing changed.")
+    } else if verb == "again" or verb == "retry" {
+        if count != 1 {
+            Commands.fail(model, "Use again on its own after a finished challenge. Nothing changed.")
+        } else if model.game == "" {
+            Commands.fail(model, "No finished challenge to retry; type challenge to start. Nothing changed.")
+        } else {
+            next_cmd(model)
+        }
+    } else if verb == "next" {
+        if count != 1 {
+            Commands.fail(model, "Use next on its own. Nothing changed.")
+        } else if model.game != "" {
+            next_cmd(model)
+        } else {
+            apply(model, Str.split_on(List.get(tour, tour_index(model.command, 0)) ?? "192.168.1.0/26", " "))
+        }
+    } else if count == 1 and model.game != "" and is_answer_text(verb) {
+        answer_value(model, verb)
     } else if model.game != "" {
-        Commands.fail(model, "The calculator is paused during the challenge: answer <n>, hint, undo, next (once finished), or quit/off first.")
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "next" {
-        apply(model, Str.split_on(List.get(tour, tour_index(model.command, 0)) ?? "192.168.1.0/26", " "))
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
-        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
-    } else if List.len(words) == 1 and Commands.arg(words, 0) == "unpin" {
-        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
+        Commands.fail(model, "The calculator is locked during the challenge: tap an answer button, or type answer <n>, hint, or quit/off. Nothing changed.")
+    } else if verb == "pin" or verb == "unpin" {
+        if count != 1 {
+            Commands.fail(model, "Use ${verb} on its own. Nothing changed.")
+        } else if verb == "pin" {
+            { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+        } else {
+            { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
+        }
     } else {
         match run(words) {
             Ok(result) => { ..model, command: Str.join_with(words, " "), output: result.lines, rev: model.rev + 1, message: result.note, ok: Bool.True }
             Err(message) => Commands.fail(model, message)
         }
     }
+}
 
 run : List(Str) -> Try(Outcome, Str)
 run = |words| {
@@ -154,8 +267,10 @@ run = |words| {
         mask(Commands.arg(words, 1))
     } else if command == "hosts" and count == 2 {
         hosts(Commands.arg(words, 1))
+    } else if command == "split" or command == "range" or command == "mask" or command == "hosts" or command == "cidr" or command == "ipv4" or command == "ipv6" or command == "aggregate" {
+        Err("That command needs different arguments. ${help}")
     } else {
-        Err(help)
+        Err("I don't understand that command. ${help}")
     }
 }
 
@@ -617,26 +732,33 @@ ipv6 = |text| {
 ##
 ## `challenge` starts a 6-round quiz over this app's own CIDR maths
 ## (usable hosts, block sizes, splits, host-count sizing, aggregation,
-## ranges, IPv6 subnet counts), escalating within a run and across the
-## level sets reached with `next` after a win. 3 lives: a wrong answer
-## costs one and moves on. A correct answer scores
-## 100 + (round - 1) * 25 + streak * 25, so a perfect run scores 1350.
-## `hint` costs 25 once per round. Finishing all 6 rounds at or above
-## the goal wins; running out of lives, or finishing below goal, loses.
-## `undo` takes back one move (answer, hint, or a `next` restart).
-## The calculator is paused while a game is present so the HUD, the
-## stored calculator command and the snapshot always agree.
+## ranges, IPv6 subnet counts). Questions are generated from the app
+## seed plus a run counter that advances on every start, so a quit,
+## reset or retry deals fresh questions instead of replaying a
+## memorised set, and levels escalate the parameter ranges and goal.
+## 3 lives: a wrong answer costs one and moves on. A correct answer
+## scores 100 + (round - 1) * 25 + streak * 25, so a perfect run
+## scores 1350. `hint` costs 25 once per round; any shortfall at a low
+## score becomes debt that later gains pay off first, and quitting,
+## resetting or retrying carries unpaid hint debt plus 25 per miss
+## (capped at 300) into the next run, so none of them refund a hint
+## or a miss. Winning clears the debt. There is no undo. Finishing
+## all 6 rounds at or above the goal wins; running out of lives, or
+## finishing below goal, loses, with an S-F grade either way. The
+## calculator, example and worked help are locked while a run is
+## live, and each round offers four answer buttons (the exact
+## `answer <n>` commands) so the game is playable button-only.
 ##
 ## State is encoded in `model.game` as
-## "1|level|round|score|lives|streak|hint_used|phase|note" ("" idle);
-## `model.prev` holds the previous encoding for undo. The note carries
-## no "|", and output/message are derived from the decoded game, so a
-## snapshot restores a live or finished game exactly.
+## "2|level|round|score|lives|streak|hint|phase|run|debt|event|value"
+## ("" idle). The note is derived from the event, never stored, and
+## decode validates reachable state (answered/miss/correct counts,
+## streak, score ceiling and granularity, event value against the
+## generated question), so a forged snapshot cannot invent score,
+## lives, a win, or a hint. Legacy "1|..." games (fixed questions,
+## free-text note, run 0) still decode and play to completion.
 
-Game : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hint_used : Bool, phase : Str, note : Str }
-
-make_game : U64, U64, U64, U64, U64, Bool, Str, Str -> Game
-make_game = |level, round, score, lives, streak, hint_used, phase, note| { level, round, score, lives, streak, hint_used, phase, note }
+Game : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hint_used : Bool, phase : Str, run : U64, debt : U64, event : Str, value : U64, note : Str }
 
 goal_for : U64 -> U64
 goal_for = |level| if level <= 1 { 700 } else if level == 2 { 800 } else if level == 3 { 900 } else if 900 + (level - 3) * 50 > 1200 { 1200 } else { 900 + (level - 3) * 50 }
@@ -644,191 +766,371 @@ goal_for = |level| if level <= 1 { 700 } else if level == 2 { 800 } else if leve
 grade_for : U64 -> Str
 grade_for = |score| if score >= 1200 { "S" } else if score >= 1000 { "A" } else if score >= 800 { "B" } else if score >= 600 { "C" } else if score >= 400 { "D" } else { "F" }
 
-encode_game : Game -> Str
-encode_game = |g| "1|${g.level.to_str()}|${g.round.to_str()}|${g.score.to_str()}|${g.lives.to_str()}|${g.streak.to_str()}|${if g.hint_used { "1" } else { "0" }}|${g.phase}|${g.note}"
+next_level : U64 -> U64
+next_level = |level| if level >= 9 { 9 } else { level + 1 }
+
+## A legacy run (run 0) keeps the v1 encoding and its fixed questions
+## until it finishes; every generated run encodes as v2.
+encode_game : U64, Game -> Str
+encode_game = |seed, g|
+    if g.run == 0 {
+        "1|${g.level.to_str()}|${g.round.to_str()}|${g.score.to_str()}|${g.lives.to_str()}|${g.streak.to_str()}|${if g.hint_used { "1" } else { "0" }}|${g.phase}|${note_for(seed, g)}"
+    } else {
+        "2|${g.level.to_str()}|${g.round.to_str()}|${g.score.to_str()}|${g.lives.to_str()}|${g.streak.to_str()}|${if g.hint_used { "1" } else { "0" }}|${g.phase}|${g.run.to_str()}|${g.debt.to_str()}|${g.event}|${g.value.to_str()}"
+    }
 
 field_u64 : List(Str), U64 -> U64
 field_u64 = |parts, i| match whole(List.get(parts, i) ?? "", 10) { Ok(v) => v Err(_) => 999999 }
 
-decode_game : Str -> Try(Game, Str)
-decode_game = |text| {
+## Highest score reachable with `correct` correct answers among
+## `answered` rounds: the correct ones are the last rounds, streaking.
+max_score : U64, U64 -> U64
+max_score = |correct, answered|
+    List.fold(RocList.range(0, correct), 0, |acc, i| acc + 100 + (answered - correct + i) * 25 + i * 25)
+
+reachable : Game -> Bool
+reachable = |g| {
+    answered = if g.phase == "live" { if g.round >= 1 { g.round - 1 } else { 0 } } else if g.phase == "won" { 6 } else if g.lives == 0 { g.round } else { 6 }
+    misses = if g.lives <= 3 { 3 - g.lives } else { 99 }
+    correct = if misses <= answered { answered - misses } else { 0 }
+    phase_ok = (g.phase == "live" and g.lives >= 1)
+        or (g.phase == "won" and g.round == 6 and g.lives >= 1 and g.score >= goal_for(g.level))
+        or (g.phase == "lost" and (g.lives == 0 or (g.round == 6 and g.score < goal_for(g.level))))
+    g.level >= 1 and (g.level <= 9 or (g.event == "legacy" and g.level <= 99))
+        and g.round >= 1 and g.round <= 6
+        and g.lives <= 3 and g.streak <= 6 and g.run <= 999999
+        and g.score % 25 == 0 and g.debt % 25 == 0 and g.debt <= 100000
+        and phase_ok and misses <= answered
+        and g.streak <= correct
+        and g.score <= max_score(correct, answered)
+}
+
+note_prefix_ok : Str -> Bool
+note_prefix_ok = |note|
+    List.len(Str.to_utf8(note)) <= 160
+        and (note == "" or Str.starts_with(note, "CHALLENGE START") or Str.starts_with(note, "CORRECT")
+            or Str.starts_with(note, "WRONG") or Str.starts_with(note, "HINT") or Str.starts_with(note, "UNDO"))
+
+decode_game : U64, Str -> Try(Game, Str)
+decode_game = |seed, text| {
     parts = Str.split_on(text, "|")
-    if List.len(parts) != 9 or (List.first(parts) ?? "") != "1" {
-        Err("no challenge")
+    version = List.first(parts) ?? ""
+    if version == "1" and List.len(parts) == 9 {
+        g = { level: field_u64(parts, 1), round: field_u64(parts, 2), score: field_u64(parts, 3), lives: field_u64(parts, 4), streak: field_u64(parts, 5), hint_used: (List.get(parts, 6) ?? "") == "1", phase: List.get(parts, 7) ?? "", run: 0, debt: 0, event: "legacy", value: 0, note: List.get(parts, 8) ?? "" }
+        hint_ok = (List.get(parts, 6) ?? "") == "0" or (List.get(parts, 6) ?? "") == "1"
+        if hint_ok and note_prefix_ok(g.note) and reachable(g) { Ok(g) } else { Err("no challenge") }
+    } else if version == "2" and List.len(parts) == 12 {
+        g = { level: field_u64(parts, 1), round: field_u64(parts, 2), score: field_u64(parts, 3), lives: field_u64(parts, 4), streak: field_u64(parts, 5), hint_used: (List.get(parts, 6) ?? "") == "1", phase: List.get(parts, 7) ?? "", run: field_u64(parts, 8), debt: field_u64(parts, 9), event: List.get(parts, 10) ?? "", value: field_u64(parts, 11), note: "" }
+        hint_ok = (List.get(parts, 6) ?? "") == "0" or (List.get(parts, 6) ?? "") == "1"
+        prev_round = if g.phase == "live" { if g.round >= 1 { g.round - 1 } else { 0 } } else if g.event == "wrong" { g.round } else { 6 }
+        event_ok = if g.event == "start" {
+            g.phase == "live" and g.round == 1 and g.score == 0 and g.lives == 3 and g.streak == 0 and !g.hint_used and g.value == 0
+        } else if g.event == "hint" {
+            g.phase == "live" and g.hint_used and g.value == 0
+        } else if g.event == "correct" {
+            g.streak >= 1 and prev_round >= 1 and g.value == 100 + (prev_round - 1) * 25 + (g.streak - 1) * 25
+        } else if g.event == "wrong" {
+            g.phase != "won" and g.streak == 0 and g.lives <= 2 and prev_round >= 1 and prev_round <= 6
+                and g.value == question(seed, g.run, g.level, prev_round).answer
+        } else {
+            Bool.False
+        }
+        if hint_ok and g.run >= 1 and event_ok and reachable(g) { Ok(g) } else { Err("no challenge") }
     } else {
-        g = make_game(field_u64(parts, 1), field_u64(parts, 2), field_u64(parts, 3), field_u64(parts, 4), field_u64(parts, 5), (List.get(parts, 6) ?? "") == "1", List.get(parts, 7) ?? "", List.get(parts, 8) ?? "")
-        phase_ok = (g.phase == "live" and g.lives >= 1)
-            or (g.phase == "won" and g.round == 6 and g.lives >= 1 and g.score >= goal_for(g.level))
-            or (g.phase == "lost" and (g.lives == 0 or g.round == 6))
-        sane = g.level >= 1 and g.level <= 99 and g.round >= 1 and g.round <= 6
-            and g.score <= 1350 and g.lives <= 3 and g.streak <= 6
-            and ((List.get(parts, 6) ?? "") == "0" or (List.get(parts, 6) ?? "") == "1")
-            and phase_ok
-        if sane { Ok(g) } else { Err("no challenge") }
+        Err("no challenge")
     }
 }
 
-Question : { prompt : Str, answer : U64, hint : Str }
+Question : { prompt : Str, answer : U64, hint : Str, options : List(U64) }
 
-## Answers are computed with the calculator's own usable/block/pow2.
-question : U64, U64 -> Question
-question = |level, round|
-    if level <= 1 {
-        if round == 1 { { prompt: "How many usable hosts are in a /26?", answer: usable(26), hint: "A /26 holds ${commas(block(26))} addresses; usable hosts exclude network and broadcast." } }
-        else if round == 2 { { prompt: "How many total addresses are in a /24?", answer: block(24), hint: "Total addresses are 2^(32 - prefix)." } }
-        else if round == 3 { { prompt: "Splitting a /24 into /26 subnets gives how many subnets?", answer: pow2(26 - 24), hint: "Each extra prefix bit doubles the subnet count." } }
-        else if round == 4 { { prompt: "How many usable hosts are in a /25?", answer: usable(25), hint: "A /25 is half a /24, minus network and broadcast." } }
-        else if round == 5 { { prompt: "500 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 23, hint: "A /24 gives ${commas(usable(24))} usable hosts, so go one bit shorter." } }
-        else { { prompt: "Splitting a /16 into /24 subnets gives how many subnets?", answer: pow2(24 - 16), hint: "That is 2^(24 - 16) subnets." } }
+RawQ : { prompt : Str, answer : U64, hint : Str, kind : Str }
+
+## Bounded mixing of seed/run/level/round/salt; every product stays
+## far below U64 overflow.
+mix : U64, U64, U64, U64, U64 -> U64
+mix = |seed, run_no, level, round, salt|
+    List.fold([seed % 100000, run_no % 100000, level, round, salt], 17, |acc, c| (acc * 131 + c + 7) % 1000000007)
+
+pick : U64, U64, U64, U64, U64, U64 -> U64
+pick = |seed, run_no, level, round, salt, span| mix(seed, run_no, level, round, salt) % span
+
+tier : U64 -> U64
+tier = |level| if level >= 3 { 3 } else { level }
+
+hint_for_round : U64, U64 -> Str
+hint_for_round = |level, round|
+    if round == 1 { "Block size is 2^(32 - prefix); usable hosts exclude the network and broadcast addresses." }
+    else if round == 2 { "Total addresses are 2^(32 - prefix)." }
+    else if round == 4 { "Find the smallest block whose usable-host count reaches the target; a one-bit-shorter prefix doubles the block." }
+    else if round == 5 and tier(level) == 2 { "Cover the range greedily with the largest aligned blocks and count them." }
+    else if round == 5 { "Adjacent equal blocks merge into one block with a shorter prefix." }
+    else if round == 6 and tier(level) >= 2 { "Each bit between the prefixes doubles the subnet count: 2^(64 - prefix)." }
+    else { "Each extra prefix bit doubles the count: 2^(new prefix - old prefix)." }
+
+## The pre-seed fixed sets, kept so legacy snapshots (run_no 0) play the
+## questions they started with.
+legacy_raw : U64, U64 -> RawQ
+legacy_raw = |level, round| {
+    base = if level <= 1 {
+        if round == 1 { { prompt: "How many usable hosts are in a /26?", answer: usable(26), kind: "count" } }
+        else if round == 2 { { prompt: "How many total addresses are in a /24?", answer: block(24), kind: "count" } }
+        else if round == 3 { { prompt: "Splitting a /24 into /26 subnets gives how many subnets?", answer: pow2(2), kind: "count" } }
+        else if round == 4 { { prompt: "How many usable hosts are in a /25?", answer: usable(25), kind: "count" } }
+        else if round == 5 { { prompt: "500 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 23, kind: "prefix" } }
+        else { { prompt: "Splitting a /16 into /24 subnets gives how many subnets?", answer: pow2(8), kind: "count" } }
     } else if level == 2 {
-        if round == 1 { { prompt: "How many usable hosts are in a /27?", answer: usable(27), hint: "A /27 holds ${commas(block(27))} addresses before excluding network and broadcast." } }
-        else if round == 2 { { prompt: "How many usable hosts are in a /20?", answer: usable(20), hint: "A /20 holds ${commas(block(20))} addresses; subtract 2." } }
-        else if round == 3 { { prompt: "Splitting a /20 into /24 subnets gives how many subnets?", answer: pow2(24 - 20), hint: "Four extra prefix bits, doubling each time." } }
-        else if round == 4 { { prompt: "1000 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 22, hint: "A /22 gives ${commas(usable(22))} usable hosts; a /23 gives only ${commas(usable(23))}." } }
-        else if round == 5 { { prompt: "Aggregating 10.0.0.0/24 and 10.0.1.0/24 gives one block with what prefix length? Answer the prefix number.", answer: 23, hint: "Two adjacent /24s make one block one bit shorter." } }
-        else { { prompt: "How many usable hosts are in a /18?", answer: usable(18), hint: "A /18 holds ${commas(block(18))} addresses; subtract 2." } }
+        if round == 1 { { prompt: "How many usable hosts are in a /27?", answer: usable(27), kind: "count" } }
+        else if round == 2 { { prompt: "How many usable hosts are in a /20?", answer: usable(20), kind: "count" } }
+        else if round == 3 { { prompt: "Splitting a /20 into /24 subnets gives how many subnets?", answer: pow2(4), kind: "count" } }
+        else if round == 4 { { prompt: "1000 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 22, kind: "prefix" } }
+        else if round == 5 { { prompt: "Aggregating 10.0.0.0/24 and 10.0.1.0/24 gives one block with what prefix length? Answer the prefix number.", answer: 23, kind: "prefix" } }
+        else { { prompt: "How many usable hosts are in a /18?", answer: usable(18), kind: "count" } }
     } else {
-        if round == 1 { { prompt: "How many usable hosts are in a /28?", answer: usable(28), hint: "A /28 holds ${commas(block(28))} addresses before excluding network and broadcast." } }
-        else if round == 2 { { prompt: "Splitting a /12 into /20 subnets gives how many subnets?", answer: pow2(20 - 12), hint: "Eight extra prefix bits." } }
-        else if round == 3 { { prompt: "5000 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 19, hint: "A /19 gives ${commas(usable(19))} usable hosts; a /20 gives only ${commas(usable(20))}." } }
-        else if round == 4 { { prompt: "How many usable hosts are in a /17?", answer: usable(17), hint: "A /17 is half a /16, minus network and broadcast." } }
-        else if round == 5 { { prompt: "The range 10.0.0.1 to 10.0.0.9 needs how many CIDR blocks to cover exactly?", answer: 4, hint: "Try range 10.0.0.1 10.0.0.9 after the game: /32, /31, /30, /31." } }
-        else { { prompt: "How many /64 subnets does an IPv6 /48 hold?", answer: pow2(64 - 48), hint: "That is 2^(64 - 48) subnets." } }
+        if round == 1 { { prompt: "How many usable hosts are in a /28?", answer: usable(28), kind: "count" } }
+        else if round == 2 { { prompt: "Splitting a /12 into /20 subnets gives how many subnets?", answer: pow2(8), kind: "count" } }
+        else if round == 3 { { prompt: "5000 hosts need the smallest block with what prefix length? Answer the prefix number.", answer: 19, kind: "prefix" } }
+        else if round == 4 { { prompt: "How many usable hosts are in a /17?", answer: usable(17), kind: "count" } }
+        else if round == 5 { { prompt: "The range 10.0.0.1 to 10.0.0.9 needs how many CIDR blocks to cover exactly?", answer: 4, kind: "blocks" } }
+        else { { prompt: "How many /64 subnets does an IPv6 /48 hold?", answer: pow2(16), kind: "count" } }
     }
+    { prompt: base.prompt, answer: base.answer, hint: hint_for_round(level, round), kind: base.kind }
+}
+
+## Generated questions: the round fixes the skill, the tier widens the
+## parameter range, and seed+run_no pick the parameters. Answers are
+## computed with the calculator's own usable/block/pow2/blocks.
+gen_raw : U64, U64, U64, U64 -> RawQ
+gen_raw = |seed, run_no, level, round| {
+    t = tier(level)
+    h = |salt, span| pick(seed, run_no, level, round, salt, span)
+    raw = if round == 1 {
+        lo = if t == 1 { 25 } else if t == 2 { 21 } else { 17 }
+        span = if t == 1 { 4 } else if t == 2 { 6 } else { 8 }
+        p = lo + h(1, span)
+        { prompt: "How many usable hosts are in a /${p.to_str()}?", answer: usable(p), kind: "count" }
+    } else if round == 2 {
+        lo = if t == 1 { 24 } else if t == 2 { 20 } else { 16 }
+        span = if t == 1 { 4 } else if t == 2 { 6 } else { 8 }
+        p = lo + h(1, span)
+        { prompt: "How many total addresses are in a /${p.to_str()}?", answer: block(p), kind: "count" }
+    } else if round == 3 {
+        lo = if t == 1 { 20 } else if t == 2 { 16 } else { 12 }
+        span = if t == 1 { 5 } else if t == 2 { 7 } else { 9 }
+        dlo = if t == 1 { 2 } else if t == 2 { 3 } else { 4 }
+        dspan = if t == 1 { 3 } else if t == 2 { 4 } else { 5 }
+        a = lo + h(1, span)
+        d = dlo + h(2, dspan)
+        { prompt: "Splitting a /${a.to_str()} into /${(a + d).to_str()} subnets gives how many subnets?", answer: pow2(d), kind: "count" }
+    } else if round == 4 {
+        lo = if t == 1 { 23 } else if t == 2 { 20 } else { 17 }
+        span = if t == 1 { 4 } else if t == 2 { 5 } else { 6 }
+        p = lo + h(1, span)
+        target = usable(p) - h(2, usable(p) - usable(p + 1))
+        { prompt: "${commas(target)} hosts need the smallest block with what prefix length? Answer the prefix number.", answer: p, kind: "prefix" }
+    } else if round == 5 and t == 1 {
+        p = 24 + h(1, 4)
+        unit = block(p)
+        base = 167772160 + h(2, 128) * 2 * unit
+        { prompt: "Aggregating ${dotted(base)}/${p.to_str()} and ${dotted(base + unit)}/${p.to_str()} gives one block with what prefix length? Answer the prefix number.", answer: p - 1, kind: "prefix" }
+    } else if round == 5 and t == 2 {
+        a = 1 + h(1, 7)
+        b = a + 7 + h(2, 24)
+        { prompt: "The range 10.0.0.${a.to_str()} to 10.0.0.${b.to_str()} needs how many CIDR blocks to cover exactly?", answer: List.len(blocks(167772160 + a, 167772160 + b, [])), kind: "blocks" }
+    } else if round == 5 {
+        p = 22 + h(1, 5)
+        unit = block(p)
+        base = 167772160 + h(2, 64) * 4 * unit
+        { prompt: "Aggregating ${dotted(base)}/${p.to_str()}, ${dotted(base + unit)}/${p.to_str()}, ${dotted(base + 2 * unit)}/${p.to_str()} and ${dotted(base + 3 * unit)}/${p.to_str()} gives one block with what prefix length? Answer the prefix number.", answer: p - 2, kind: "prefix" }
+    } else if t == 1 {
+        a = 14 + h(1, 5)
+        d = 6 + h(2, 4)
+        { prompt: "Splitting a /${a.to_str()} into /${(a + d).to_str()} subnets gives how many subnets?", answer: pow2(d), kind: "count" }
+    } else {
+        lo = if t == 2 { 48 } else { 44 }
+        p = lo + h(1, 9)
+        { prompt: "How many /64 subnets does an IPv6 /${p.to_str()} hold?", answer: pow2(64 - p), kind: "count" }
+    }
+    { prompt: raw.prompt, answer: raw.answer, hint: hint_for_round(level, round), kind: raw.kind }
+}
+
+question : U64, U64, U64, U64 -> Question
+question = |seed, run_no, level, round| {
+    raw = if run_no == 0 { legacy_raw(level, round) } else { gen_raw(seed, run_no, level, round) }
+    a = raw.answer
+    distractors = if raw.kind == "count" { [a + 2, a / 2, a * 2] } else { [a - 1, a + 1, a + 2] }
+    pos = pick(seed, run_no, level, round, 3, 4)
+    options = List.map(RocList.range(0, 4), |i|
+        if i == pos { a } else { List.get(distractors, if i > pos { i - 1 } else { i }) ?? a })
+    { prompt: raw.prompt, answer: a, hint: raw.hint, options }
+}
+
+debt_suffix : Game -> Str
+debt_suffix = |g| if g.debt > 0 { " Debt ${g.debt.to_str()} owed from hints/misses; gains pay it first." } else { "" }
+
+## The note is derived from the validated event, so it cannot be
+## forged into a fake verdict in a snapshot.
+note_for : U64, Game -> Str
+note_for = |seed, g|
+    if g.event == "legacy" { g.note }
+    else if g.event == "start" { "CHALLENGE START level ${g.level.to_str()}: 6 rounds, 3 lives, goal ${goal_for(g.level).to_str()}.${debt_suffix(g)}" }
+    else if g.event == "hint" { "HINT (-25): ${question(seed, g.run, g.level, g.round).hint} Score ${g.score.to_str()}.${debt_suffix(g)}" }
+    else if g.event == "correct" { "CORRECT +${g.value.to_str()} score ${g.score.to_str()} streak ${g.streak.to_str()} lives ${g.lives.to_str()}.${debt_suffix(g)}" }
+    else { "WRONG: the answer was ${commas(g.value)}. Lives ${g.lives.to_str()} score ${g.score.to_str()} streak 0.${debt_suffix(g)}" }
 
 verdict : Game -> Str
 verdict = |g| "${if g.phase == "won" { "WIN" } else { "LOSE" }} grade ${grade_for(g.score)} score ${g.score.to_str()} goal ${goal_for(g.level).to_str()} lives ${g.lives.to_str()} streak ${g.streak.to_str()}"
 
-game_lines : Game -> List(Str)
-game_lines = |g| {
-    hud = "CHALLENGE level ${g.level.to_str()} round ${g.round.to_str()}/6 lives ${g.lives.to_str()} score ${g.score.to_str()} streak ${g.streak.to_str()} goal ${goal_for(g.level).to_str()}"
+game_lines : U64, Game -> List(Str)
+game_lines = |seed, g| {
+    hud = "CHALLENGE level ${g.level.to_str()} round ${g.round.to_str()}/6 lives ${g.lives.to_str()} score ${g.score.to_str()} streak ${g.streak.to_str()} goal ${goal_for(g.level).to_str()}${if g.debt > 0 { " debt ${g.debt.to_str()}" } else { "" }}"
     danger = if g.phase == "live" and g.lives == 1 { ["DANGER last life!"] } else { [] }
-    note = if g.note == "" { [] } else { [g.note] }
+    note = note_for(seed, g)
+    notes = if note == "" { [] } else { [note] }
     body = if g.phase == "live" {
-        ["Round ${g.round.to_str()}: ${question(g.level, g.round).prompt}", "Answer with answer <n> or a bare number. hint costs 25, undo takes back one move, quit/off leaves."]
+        ["Round ${g.round.to_str()}: ${question(seed, g.run, g.level, g.round).prompt}", "Tap an answer button, or type answer <n> or a bare number. hint costs 25 once per round, quit/off leaves; answers are final."]
     } else {
-        [verdict(g), if g.phase == "won" { "Type next for a harder set, undo to replay the last move, or quit/off." } else { "Type next to retry this level, undo to replay the last move, or quit/off." }]
+        [verdict(g), if g.phase == "won" { "Type next for a harder set with fresh questions, or quit/off." } else { "Type next to retry this level with fresh questions (debt carried), or quit/off." }]
     }
-    List.concat(List.concat([hud], danger), List.concat(note, body))
+    List.concat(List.concat([hud], danger), List.concat(notes, body))
 }
 
-game_message : Game -> Str
-game_message = |g| if g.phase == "live" { g.note } else { "${g.note} ${verdict(g)}" }
+game_message : U64, Game -> Str
+game_message = |seed, g| if g.phase == "live" { note_for(seed, g) } else { "${note_for(seed, g)} ${verdict(g)}" }
 
-with_game : Model, Game, Str -> Model
-with_game = |model, g, prev| { ..model, output: game_lines(g), rev: model.rev + 1, ok: Bool.True, message: game_message(g), game: encode_game(g), prev }
+with_game : Model, Game -> Model
+with_game = |model, g| { ..model, output: game_lines(model.seed, g), rev: model.rev + 1, ok: Bool.True, message: game_message(model.seed, g), game: encode_game(model.seed, g), prev: "", debt: 0 }
 
-start_game : Model, U64, Str -> Model
-start_game = |model, level, prev| with_game(model, make_game(level, 1, 0, 3, 0, Bool.False, "live", "CHALLENGE START level ${level.to_str()}: 6 rounds, 3 lives, goal ${goal_for(level).to_str()}"), prev)
+## Debt carried out of a run that did not win: unpaid hint debt plus
+## 25 per miss, capped so the next run stays winnable. A win clears it.
+carry_for : Game -> U64
+carry_for = |g|
+    if g.phase == "won" { 0 } else {
+        total = g.debt + 25 * (3 - g.lives)
+        if total > 300 { 300 } else { total }
+    }
 
-is_whole : Str -> Bool
-is_whole = |text| match whole(text, 10) { Ok(_) => Bool.True Err(_) => Bool.False }
+start_game : Model, U64, U64 -> Model
+start_game = |model, level, carry| {
+    run_no = if model.runs >= 999999 { 1 } else { model.runs + 1 }
+    g = { level, round: 1, score: 0, lives: 3, streak: 0, hint_used: Bool.False, phase: "live", run: run_no, debt: carry, event: "start", value: 0, note: "" }
+    with_game({ ..model, runs: run_no }, g)
+}
+
+next_game : Model, Game -> Model
+next_game = |model, g|
+    if g.phase == "won" { start_game(model, next_level(g.level), 0) } else { start_game(model, g.level, carry_for(g)) }
 
 challenge_cmd : Model, List(Str) -> Model
 challenge_cmd = |model, words|
     if List.len(words) == 2 and (Commands.arg(words, 1) == "off" or Commands.arg(words, 1) == "quit") {
-        if model.game == "" { Commands.fail(model, "No challenge to leave; type challenge to start.") } else { quit_game(model) }
+        if model.game == "" { Commands.fail(model, "No challenge to leave; type challenge to start. Nothing changed.") } else { quit_game(model) }
     } else if List.len(words) != 1 {
-        Commands.fail(model, "Use challenge to start, or challenge off to leave.")
+        Commands.fail(model, "Use challenge to start, or challenge off to leave. Nothing changed.")
     } else if model.game == "" {
-        start_game(model, 1, "")
+        start_game(model, 1, model.debt)
     } else {
-        match decode_game(model.game) {
+        match decode_game(model.seed, model.game) {
             Ok(g) => if g.phase == "live" {
-                Commands.fail(model, "CHALLENGE already live; answer, hint, undo, or quit/off.")
+                Commands.fail(model, "CHALLENGE already live; answer, hint, or quit/off. Nothing changed.")
             } else {
-                start_game(model, g.level, model.game)
+                next_game(model, g)
             }
-            Err(_) => start_game(model, 1, "")
+            Err(_) => start_game(model, 1, model.debt)
         }
     }
 
 quit_game : Model -> Model
 quit_game = |model| {
+    debt = match decode_game(model.seed, model.game) {
+        Ok(g) => carry_for(g)
+        Err(_) => model.debt
+    }
     restored = if model.command == "" { { output: [], note: help } } else {
         match run(Str.split_on(model.command, " ")) {
             Ok(result) => { output: result.lines, note: result.note }
             Err(_) => { output: [], note: help }
         }
     }
-    { ..model, output: restored.output, rev: model.rev + 1, ok: Bool.True, message: "Challenge off. ${restored.note}", game: "", prev: "" }
+    { ..model, output: restored.output, rev: model.rev + 1, ok: Bool.True, message: "Challenge off.${if debt > 0 { " Debt ${debt.to_str()} carries into the next run." } else { "" }} ${restored.note}", game: "", prev: "", debt }
 }
 
 hint_cmd : Model -> Model
-hint_cmd = |model| match decode_game(model.game) {
-    Err(_) => Commands.fail(model, "No challenge live; type challenge to start.")
+hint_cmd = |model| match decode_game(model.seed, model.game) {
+    Err(_) => Commands.fail(model, "No challenge live; type challenge to start. Nothing changed.")
     Ok(g) => if g.phase != "live" {
-        Commands.fail(model, "The challenge is finished; type next, undo, or quit/off.")
+        Commands.fail(model, "The challenge is finished; type next, again, or quit/off. Nothing changed.")
     } else if g.hint_used {
-        Commands.fail(model, "Hint already used this round.")
+        Commands.fail(model, "Hint already used this round; it cannot be bought twice. Nothing changed.")
     } else {
         score = if g.score >= 25 { g.score - 25 } else { 0 }
-        with_game(model, make_game(g.level, g.round, score, g.lives, g.streak, Bool.True, "live", "HINT (-25): ${question(g.level, g.round).hint} Score ${score.to_str()}."), model.game)
+        debt = if g.score >= 25 { g.debt } else { g.debt + 25 - g.score }
+        with_game(model, { ..g, score, debt, hint_used: Bool.True, event: "hint", value: 0, note: "" })
     }
-}
-
-undo_cmd : Model -> Model
-undo_cmd = |model| match decode_game(model.prev) {
-    Err(_) => Commands.fail(model, "Nothing to undo.")
-    Ok(g) => with_game(model, make_game(g.level, g.round, g.score, g.lives, g.streak, g.hint_used, g.phase, "UNDO: back to round ${g.round.to_str()} score ${g.score.to_str()} lives ${g.lives.to_str()}."), "")
 }
 
 next_cmd : Model -> Model
-next_cmd = |model| match decode_game(model.game) {
-    Err(_) => Commands.fail(model, "No challenge live; type challenge to start, or next for the worked-example tour.")
+next_cmd = |model| match decode_game(model.seed, model.game) {
+    Err(_) => Commands.fail(model, "No challenge live; type challenge to start, or next for the worked-example tour. Nothing changed.")
     Ok(g) => if g.phase == "live" {
-        Commands.fail(model, "Next is only for a finished challenge; answer this round first, or quit/off.")
+        Commands.fail(model, "Next is only for a finished challenge; answer this round first, or quit/off. Nothing changed.")
     } else {
-        start_game(model, if g.phase == "won" { g.level + 1 } else { g.level }, model.game)
+        next_game(model, g)
     }
 }
+
+## Answers accept commas, a leading slash (prefix answers) and
+## leading zeros; anything else is a notice, never a state change.
+parse_answer : Str -> Try(U64, Str)
+parse_answer = |text| {
+    bare = if Str.starts_with(text, "/") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), 1)) } else { text }
+    digits = List.keep_if(Str.to_utf8(bare), |b| b != 44)
+    if List.is_empty(digits) or List.len(digits) > 10 or List.any(digits, |b| b < 48 or b > 57) {
+        Err("digits")
+    } else {
+        Ok(List.fold(digits, 0, |acc, b| acc * 10 + (b - 48).to_u64()))
+    }
+}
+
+is_answer_text : Str -> Bool
+is_answer_text = |text| match parse_answer(text) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 answer_cmd : Model, List(Str) -> Model
 answer_cmd = |model, words|
     if List.len(words) != 2 {
-        Commands.fail(model, "Answer with answer <n> or a bare number.")
+        Commands.fail(model, "Answer with one number: tap an answer button, or type answer <n>. Nothing changed.")
     } else {
         answer_value(model, Commands.arg(words, 1))
     }
 
 answer_value : Model, Str -> Model
-answer_value = |model, text| match decode_game(model.game) {
-    Err(_) => Commands.fail(model, "No challenge live; type challenge to start.")
+answer_value = |model, text| match decode_game(model.seed, model.game) {
+    Err(_) => Commands.fail(model, "No challenge live; type challenge to start. Nothing changed.")
     Ok(g) => if g.phase != "live" {
-        Commands.fail(model, "The challenge is finished; type next, undo, or quit/off.")
+        Commands.fail(model, "The challenge is finished; type next, again, or quit/off. Nothing changed.")
     } else {
-        match whole(text, 10) {
-            Err(_) => Commands.fail(model, "Answer with a whole number, such as answer 62.")
+        match parse_answer(text) {
+            Err(_) => Commands.fail(model, "Answer with a whole number, such as answer 62. Nothing changed.")
             Ok(value) => {
-                q = question(g.level, g.round)
+                q = question(model.seed, g.run, g.level, g.round)
                 if value == q.answer {
                     gain = 100 + (g.round - 1) * 25 + g.streak * 25
-                    score = g.score + gain
-                    streak = g.streak + 1
-                    head = "CORRECT +${gain.to_str()} score ${score.to_str()} streak ${streak.to_str()} lives ${g.lives.to_str()}."
-                    if g.round >= 6 {
-                        finish_game(model, g, score, g.lives, streak, head)
-                    } else {
-                        with_game(model, make_game(g.level, g.round + 1, score, g.lives, streak, Bool.False, "live", head), model.game)
-                    }
+                    paid = if g.debt < gain { g.debt } else { gain }
+                    moved = { ..g, score: g.score + gain - paid, debt: g.debt - paid, streak: g.streak + 1, hint_used: Bool.False, event: "correct", value: gain, note: "" }
+                    if g.round >= 6 { finish_game(model, moved) } else { with_game(model, { ..moved, round: g.round + 1 }) }
                 } else {
                     lives = if g.lives > 0 { g.lives - 1 } else { 0 }
-                    head = "WRONG: the answer was ${commas(q.answer)}. Lives ${lives.to_str()} score ${g.score.to_str()} streak 0."
-                    if lives == 0 or g.round >= 6 {
-                        finish_game(model, g, g.score, lives, 0, head)
-                    } else {
-                        with_game(model, make_game(g.level, g.round + 1, g.score, lives, 0, Bool.False, "live", head), model.game)
-                    }
+                    moved = { ..g, lives, streak: 0, hint_used: Bool.False, event: "wrong", value: q.answer, note: "" }
+                    if lives == 0 or g.round >= 6 { finish_game(model, moved) } else { with_game(model, { ..moved, round: g.round + 1 }) }
                 }
             }
         }
     }
 }
 
-finish_game : Model, Game, U64, U64, U64, Str -> Model
-finish_game = |model, g, score, lives, streak, head| {
-    won = lives > 0 and score >= goal_for(g.level)
-    with_game(model, make_game(g.level, g.round, score, lives, streak, g.hint_used, if won { "won" } else { "lost" }, head), model.game)
+finish_game : Model, Game -> Model
+finish_game = |model, g| {
+    won = g.lives > 0 and g.score >= goal_for(g.level)
+    with_game(model, { ..g, phase: if won { "won" } else { "lost" } })
 }
 
 
@@ -838,7 +1140,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model|
     if model.pinned {
         "pinned_permanent"
-    } else if model.rev > 0 or model.command != "" {
+    } else if model.rev > 0 or model.command != "" or model.game != "" or model.debt > 0 {
         "auto_saved"
     } else {
         "ephemeral"
@@ -850,6 +1152,23 @@ jbool = |b| if b { "true" } else { "false" }
 jobj : List(Str) -> Str
 jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
 
+## Additive snapshot fields, each omitted while at its legacy default
+## so older snapshots and untouched idle snapshots keep their bytes.
+extra_fields : Model -> List(Str)
+extra_fields = |model| List.concat(
+    List.concat(
+        List.concat(
+            if model.seed == 0 { [] } else { ["\"seed\":${U64.to_str(model.seed)}"] },
+            if model.runs == 0 { [] } else { ["\"runs\":${U64.to_str(model.runs)}"] },
+        ),
+        if model.debt == 0 { [] } else { ["\"debt\":${U64.to_str(model.debt)}"] },
+    ),
+    List.concat(
+        if model.game == "" { [] } else { ["\"game\":${jq(model.game)}"] },
+        if model.prev == "" { [] } else { ["\"prev\":${jq(model.prev)}"] },
+    ),
+)
+
 workspace_snapshot_json : Model -> Str
 workspace_snapshot_json = |model| jobj(List.concat([
     "\"schema\":\"id.workspace/v1\"",
@@ -858,11 +1177,11 @@ workspace_snapshot_json = |model| jobj(List.concat([
     "\"rev\":${U64.to_str(model.rev)}",
     "\"pinned\":${jbool(model.pinned)}",
     "\"command\":${jq(model.command)}",
-], if model.game == "" { [] } else { ["\"game\":${jq(model.game)}", "\"prev\":${jq(model.prev)}"] }))
+], extra_fields(model)))
 
 snapshot : Model -> Str
 snapshot = |model|
-    if model.command == "" and !model.pinned and model.rev == 0 and model.game == "" {
+    if model.command == "" and !model.pinned and model.rev == 0 and model.game == "" and model.seed == 0 and model.runs == 0 and model.debt == 0 {
         ""
     } else {
         workspace_snapshot_json(model)
@@ -906,6 +1225,16 @@ j_opt_str = |j, k| match RocJson.get(j, k) {
     }
 }
 
+## An optional number field: absent is 0, present-but-wrong-type fails.
+j_opt_u64 : RocJson, Str -> Try(U64, [Bad])
+j_opt_u64 = |j, k| match RocJson.get(j, k) {
+    Err(_) => Ok(0)
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(ns) => parse_u64_str(ns)
+        Err(_) => Err(Bad)
+    }
+}
+
 j_u64 : RocJson, Str -> Try(U64, [Bad])
 j_u64 = |j, k| match RocJson.get(j, k) {
     Ok(v) => match RocJson.as_number(v) {
@@ -936,34 +1265,36 @@ j_arr = |j, k| match RocJson.get(j, k) {
 restore_legacy_command : Str -> Model
 restore_legacy_command = |text| {
     restored = update(init(0), 1, text)
-    if text != "" and restored.ok and restored.command == text { restored } else { init(0) }
+    if text != "" and restored.ok and lower_str(restored.command) == lower_str(text) { restored } else { init(0) }
 }
 
 restore_workspace_json : RocJson -> Model
 restore_workspace_json = |root|
-    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "command"), j_opt_str(root, "game"), j_opt_str(root, "prev")) {
-        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(command), Ok(game), Ok(prev)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id => {
-            game_ok = game == "" or (match decode_game(game) { Ok(_) => Bool.True Err(_) => Bool.False })
-            prev_ok = prev == "" or (match decode_game(prev) { Ok(_) => Bool.True Err(_) => Bool.False })
+    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "command"), j_opt_str(root, "game"), j_opt_str(root, "prev"), j_opt_u64(root, "seed"), j_opt_u64(root, "runs"), j_opt_u64(root, "debt")) {
+        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(command), Ok(game), Ok(prev), Ok(seed), Ok(runs), Ok(debt)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id => {
+            setup_ok = seed < 1000000007 and runs <= 999999 and debt <= 300 and debt % 25 == 0
+            decoded = decode_game(seed, game)
+            game_ok = game == "" or (match decoded { Ok(g) => g.run <= runs and debt == 0 Err(_) => Bool.False })
+            prev_ok = prev == "" or (Str.starts_with(game, "1|") and (match decode_game(seed, prev) { Ok(_) => Bool.True Err(_) => Bool.False }))
             base = if command == "" {
-                Ok({ ..init(0), rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } })
+                Ok({ ..init(seed), rev, pinned, runs, debt, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } })
             } else {
-                restored = update(init(0), 1, command)
-                if restored.ok and restored.command == command {
-                    Ok({ ..restored, rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { restored.message } })
+                restored = update(init(seed), 1, command)
+                if restored.ok and lower_str(restored.command) == lower_str(command) {
+                    Ok({ ..restored, rev, pinned, runs, debt, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { restored.message } })
                 } else {
                     Err(Bad)
                 }
             }
             match base {
                 Err(_) => init(0)
-                Ok(m) => if !game_ok or !prev_ok or (game == "" and prev != "") {
+                Ok(m) => if !setup_ok or !game_ok or !prev_ok or (game == "" and prev != "") {
                     init(0)
                 } else if game == "" {
                     m
                 } else {
-                    match decode_game(game) {
-                        Ok(g) => { ..m, rev, pinned, output: game_lines(g), message: game_message(g), ok: Bool.True, game, prev }
+                    match decoded {
+                        Ok(g) => { ..m, rev, pinned, output: game_lines(seed, g), message: game_message(seed, g), ok: Bool.True, game, prev }
                         Err(_) => init(0)
                     }
                 }
@@ -1021,7 +1352,7 @@ records = |model| {
         "\"rev\":${U64.to_str(model.rev)}",
         "\"pinned\":${jbool(model.pinned)}",
         "\"command\":${jq(model.command)}",
-    ], if model.game == "" { [] } else { ["\"game\":${jq(model.game)}", "\"prev\":${jq(model.prev)}"] }))
+    ], extra_fields(model)))
     backup_obj = build_backup_manifest_json(model, gp_str, ws_json)
     jobj([
         "\"app_id\":${jq(app_id)}",
@@ -1211,65 +1542,160 @@ expect {
     first.ok and first.command == "192.168.1.0/26" and
         second.command == "split 10.0.0.0/24 26" and
         hosts_step.command == "hosts 500" and
-        Str.contains(view(first), "[Next]") and
+        Str.contains(view(first), "Buttons: [example] [next] [challenge] [help] [pin] [reset]") and
         restore(snapshot(second)).command == second.command
 }
 
 ## ---- challenge oracles ---------------------------------------------------------
+##
+## Seed 0, run 1, level 1 questions (generated): usable /28, total
+## /26, split /24->/27, 337 hosts, aggregate /27 pair, split /16->/25.
+## Run 2 / level 2 and run 3 / level 3 sets are likewise fixed by the
+## generator, so these playthroughs pin seed+run variation exactly.
 
 play_cmds : List(Str) -> Model
 play_cmds = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
 
-## A perfect level-1 run (answer <n> and bare numbers) wins with streak
-## scoring; next then starts the harder level-2 set, and winning that
-## reaches the level-3 set.
+## Button-only win: every move is a declared button label, from the
+## live answer options through next into the harder level-2 set, and
+## winning that reaches level 3. Typed bare numbers also still work.
 expect {
-    won = play_cmds(["challenge", "answer 62", "256", "answer 4", "126", "answer 23", "256"])
+    live = play_cmds(["challenge"])
+    won = play_cmds(["challenge", "answer 14", "answer 64", "answer 8", "answer 23", "answer 26", "answer 512"])
     level2 = update(won, 1, "next")
-    won2 = List.fold(["30", "4094", "16", "22", "23", "16382"], level2, |m, c| update(m, 1, c))
+    won2 = List.fold(["62", "256", "32", "22", "4", "65,536"], level2, |m, c| update(m, 1, c))
     level3 = update(won2, 1, "next")
-    Str.contains(won.message, "WIN grade S score 1350 goal 700 lives 3 streak 6")
+    Str.contains(view(live), "Buttons: [answer 16] [answer 14] [answer 7] [answer 28] [hint] [quit] [help]")
+    and Str.contains(view(live), "GOAL: reach 700 by round 6. DANGER:")
+    and Str.contains(won.message, "WIN grade S score 1350 goal 700 lives 3 streak 6")
+    and Str.contains(view(won), "Buttons: [next] [quit] [help]")
     and Str.contains(level2.message, "CHALLENGE START level 2")
-    and Str.contains(Str.join_with(level2.output, "\n"), "usable hosts are in a /27")
+    and Str.contains(Str.join_with(level2.output, "\n"), "usable hosts are in a /26")
     and Str.contains(won2.message, "WIN grade S score 1350 goal 800")
-    and Str.contains(Str.join_with(level3.output, "\n"), "usable hosts are in a /28")
+    and Str.contains(Str.join_with(level3.output, "\n"), "usable hosts are in a /20")
     and restore(snapshot(won)) == won
+    and restore(snapshot(level3)) == level3
 }
 
-## Three wrong answers spend the 3 lives (DANGER on the last one) and
-## lose; next retries the same level and quit/off leaves it idle.
+## Button-only lose: three wrong answer buttons spend the 3 lives
+## (DANGER on the last one); next retries the same level with fresh
+## questions and miss debt, and quit leaves it idle with debt kept.
+## The quit notice is transient (the snapshot stores no message), so
+## restore rebuilds the canonical idle message over identical state.
 expect {
-    danger = play_cmds(["challenge", "answer 1", "1"])
-    lost = update(danger, 1, "answer 1")
+    danger = play_cmds(["challenge", "answer 16", "answer 66"])
+    lost = update(danger, 1, "answer 10")
     retry = update(lost, 1, "next")
     off = update(retry, 1, "quit")
     Str.contains(Str.join_with(danger.output, "\n"), "DANGER last life!")
     and Str.contains(lost.message, "LOSE grade F score 0 goal 700 lives 0 streak 0")
     and Str.contains(retry.message, "CHALLENGE START level 1")
-    and off.game == "" and !(Str.contains(snapshot(off), "\"game\""))
+    and Str.contains(retry.message, "Debt 75 owed")
+    and retry.output != play_cmds(["challenge"]).output
+    and off.game == "" and off.debt == 75 and !(Str.contains(snapshot(off), "\"game\""))
+    and Str.contains(snapshot(off), "\"debt\":75")
     and restore(snapshot(lost)) == lost
+    and Str.contains(off.message, "Challenge off. Debt 75 carries into the next run.")
+    and restore(snapshot(off)) == { ..off, message: help }
 }
 
-## Hint costs 25 once per round; undo takes back the hint (and an
-## answer), restoring score and hint availability.
+## Hint costs 25 once per round and is never free: at score 0 the
+## shortfall becomes debt, gains pay it first, and quit/reset/retry
+## cannot refund it. Undo is retired and changes nothing.
 expect {
-    hinted = play_cmds(["challenge", "answer 62", "hint"])
+    hinted = play_cmds(["challenge", "answer 14", "hint"])
     again = update(hinted, 1, "hint")
     undone = update(hinted, 1, "undo")
-    rehinted = update(undone, 1, "hint")
-    answered = update(rehinted, 1, "answer 256")
+    answered = update(hinted, 1, "answer 64")
+    broke = play_cmds(["challenge", "hint"])
+    quit_debt = update(broke, 1, "quit")
+    restarted = update(quit_debt, 1, "challenge")
+    repaid = update(restarted, 1, "answer 30")
     Str.contains(hinted.message, "HINT (-25)") and Str.contains(hinted.message, "Score 75")
     and !again.ok and again.game == hinted.game
-    and Str.contains(undone.message, "UNDO: back to round 2 score 100")
-    and Str.contains(rehinted.message, "Score 75")
+    and !undone.ok and undone.game == hinted.game and Str.contains(undone.message, "Undo is retired")
     and Str.contains(answered.message, "CORRECT +150 score 225 streak 2")
+    and Str.contains(broke.message, "Score 0. Debt 25 owed")
+    and quit_debt.debt == 25
+    and Str.contains(restarted.message, "Debt 25 owed")
+    and restarted.output != broke.output
+    and Str.contains(repaid.message, "CORRECT +100 score 75 streak 1")
     and restore(snapshot(hinted)) == hinted
-    and restore(snapshot(answered)) == answered
+    and restore(snapshot(restarted)) == restarted
+}
+
+## Seed actually varies the set, case and aliases canonicalise, and
+## junk or locked-oracle commands during a run are notices that
+## change no game state.
+expect {
+    seed1 = update(init(1), 1, "QUIZ")
+    seed2 = update(init(2), 1, "challenge")
+    live = play_cmds(["challenge"])
+    junk = List.fold(["hosts 500", "example", "answer banana", "answer", "hint extra", "next", "pin", "bogus"], live, |m, c| update(m, 1, c))
+    masked_help = update(live, 1, "help")
+    clue = update(live, 1, "Clue")
+    ans = update(clue, 1, "ANS /14")
+    seed1.output != seed2.output
+    and Str.contains(Str.join_with(seed1.output, "\n"), "usable hosts are in a /26")
+    and Str.contains(Str.join_with(seed2.output, "\n"), "usable hosts are in a /27")
+    and !junk.ok and junk.game == live.game and junk.output == live.output
+    and Str.contains(masked_help.message, "locked") and !(Str.contains(masked_help.message, "192.168"))
+    and masked_help.game == live.game
+    and Str.contains(clue.message, "HINT (-25)")
+    and Str.contains(ans.message, "CORRECT +100 score 75 streak 1")
+    and update(init(0), 1, "HOSTS 500").command == "hosts 500"
+    and update(init(0), 1, "Combine 10.0.0.0/24 10.0.1.0/24").command == "aggregate 10.0.0.0/24 10.0.1.0/24"
+}
+
+## Reset preserves setup (seed, pin, runs, debt) while clearing the
+## run, so it cannot refund a hint or replay the same questions. The
+## reset notice is transient (the snapshot stores no message), so
+## restore rebuilds the canonical pinned message over identical state.
+expect {
+    pinned = update(init(7), 1, "pin")
+    live = List.fold(["challenge", "hint"], pinned, |m, c| update(m, 1, c))
+    reset = update(live, 1, "RESET")
+    again = update(reset, 1, "challenge")
+    reset.game == "" and reset.output == [] and reset.pinned and reset.seed == 7 and reset.debt == 25 and reset.runs == 1
+    and Str.contains(again.message, "Debt 25 owed")
+    and again.output != live.output
+    and Str.contains(reset.message, "Reset. Seed, pin and any hint/miss debt are kept.")
+    and restore(snapshot(reset)) == { ..reset, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+    and restore(snapshot(again)) == again
+}
+
+## Snapshot forgery is bounded to reachable state, while legacy v1
+## games and legacy command strings still restore and play.
+expect {
+    forged_score = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|1|1|1350|3|0|0|live|1|0|start|0\"}")
+    forged_win = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|1|6|600|3|6|0|won|1|0|correct|350\"}")
+    forged_wrong = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|1|2|0|2|0|0|live|1|0|wrong|999\"}")
+    forged_streak = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|1|2|100|3|2|0|live|1|0|correct|100\"}")
+    forged_debt = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"debt\":10}")
+    forged_prev = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":1,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|1|1|0|3|0|0|live|1|0|start|0\",\"prev\":\"2|1|1|0|3|0|0|live|1|0|start|0\"}")
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":5,\"pinned\":false,\"command\":\"\",\"game\":\"1|1|2|100|3|1|0|live|CORRECT +100 score 100 streak 1 lives 3.\",\"prev\":\"1|1|1|0|3|0|0|live|CHALLENGE START level 1: 6 rounds, 3 lives, goal 700\"}")
+    legacy_next = update(legacy, 1, "answer 256")
+    forged_score == init(0) and forged_win == init(0) and forged_wrong == init(0)
+    and forged_streak == init(0) and forged_debt == init(0) and forged_prev == init(0)
+    and Str.contains(Str.join_with(legacy.output, "\n"), "total addresses are in a /24")
+    and Str.contains(legacy_next.message, "CORRECT +150 score 250 streak 2")
+    and restore(snapshot(legacy_next)) == legacy_next
+    and restore("HOSTS 500").command == "hosts 500"
+}
+
+## Level is capped at 9 so next after a top-level win still deals a
+## fresh, restorable set instead of an unrestorable level 100.
+expect {
+    champion = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":9,\"pinned\":false,\"command\":\"\",\"runs\":1,\"game\":\"2|9|6|1200|3|6|0|won|1|0|correct|350\"}")
+    next = update(champion, 1, "next")
+    Str.contains(champion.message, "WIN grade S score 1200 goal 1200")
+    and Str.contains(next.message, "CHALLENGE START level 9")
+    and restore(snapshot(next)) == next
 }
 
 ## Idle behaviour is preserved: the tour, calculator, exact idle
 ## snapshot bytes, legacy restore, and errors outside a game. During a
-## game the calculator is paused and the HUD/button row are declared.
+## game the calculator is locked and the HUD/button row are declared.
 expect {
     calc = update(init(0), 1, "192.168.1.0/26")
     live = update(calc, 1, "challenge")
@@ -1279,11 +1705,12 @@ expect {
     and !update(init(0), 1, "answer 62").ok
     and !update(init(0), 1, "hint").ok
     and !update(init(0), 1, "undo").ok
+    and !update(init(0), 1, "again").ok
     and update(init(0), 1, "next").command == "192.168.1.0/26"
     and !paused.ok and paused.output == live.output and paused.command == calc.command
     and Str.contains(Str.join_with(live.output, "\n"), "CHALLENGE level 1 round 1/6 lives 3 score 0 streak 0 goal 700")
-    and Str.contains(view(live), "[Challenge] [Hint] [Undo] [Quit]")
-    and Str.contains(view(calc), "[Example] [Next] [Help] [Reset] [Pin] [Challenge] [Hint] [Undo] [Quit]")
+    and Str.contains(view(calc), "Buttons: [example] [next] [challenge] [help] [pin] [reset]")
+    and Str.contains(stdio_view(live), "Buttons: [answer 16] [answer 14] [answer 7] [answer 28] [hint] [quit] [help]")
     and restore(snapshot(live)) == live
     and update(live, 1, "challenge off").output == calc.output
 }

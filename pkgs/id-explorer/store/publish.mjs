@@ -24,8 +24,8 @@ const pageTemplate = `
   <button type="button">Remove page</button>
 `;
 
-// Browser-safe mirror of GENRE_CATALOG in ../src/store.mjs (build-starter.sh
-// copies store/ standalone without src/). Keep sorted and excluding "default".
+// Single canonical source of truth for GENRE_CATALOG (shared with ../src/store.mjs
+// and ./store.mjs without duplicating the list). Keep sorted and excluding "default".
 export const GENRE_CATALOG = Object.freeze([
   "action", "action-roguelike", "adventure", "arcade", "automation",
   "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
@@ -334,8 +334,12 @@ export function publishForm(container, data, submit, existing, apiCall) {
       listing.primaryGenre = primaryGenre;
       listing.genres = [primaryGenre, ...extraGenres];
       for (const key of ["image", "video", "launch"]) {
-        if (listing[key] && new URL(listing[key]).protocol !== "https:") {
-          invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+        if (listing[key]) {
+          let parsed = null;
+          try { parsed = new URL(listing[key]); } catch {}
+          if (!parsed || parsed.protocol !== "https:") {
+            invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+          }
         }
       }
       for (const key of ["platforms", "required", "optional"]) listing[key] = listOf(field(key));

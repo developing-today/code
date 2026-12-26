@@ -6,7 +6,10 @@ A deterministic single-player number-placement puzzle for `roc-world`,
 Fill the 9×9 grid so every row, column and 3×3 box holds the digits 1 to 9
 once each, and the digits in each dashed cage add up to the cage's total
 without repeating. The game is won when every cell is filled, nothing
-repeats and every cage adds up.
+repeats and every cage adds up, and lost when the mistake limit is reached
+(5 mistakes on easy, 4 on medium, 3 on hard). A win grades S (no mistakes
+or hints) through C; a loss grades F. The view always shows `GOAL:` and
+`DANGER:` lines with the limits for the current level.
 
 ## Deals
 
@@ -32,9 +35,9 @@ Rows and columns are numbered from 1 in text commands.
 | ----------- | --------------------------------------------------------------------------------------------- |
 | stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
 | stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again (defaults to `easy`)  |
-| stdio, text | `hint` fills the selected (or first unfinished) cell for 30 score; `undo` takes back the last move; `next` after a win deals the next seed at the same level |
-| web, world  | The view's `[Hint] [Undo] [Next] [Reset]` button row sends those same text commands. |
+| stdio, text | `reset` redeals the same seed and level; `new <seed> [easy\|medium\|hard]` deals again (keeps the current level unless one is named) |
+| stdio, text | `hint` fills the selected (or first unfinished) cell, capped at 5/3/2 by level and costing 30 score, then 15 more each time; `undo` takes back the last move; `next` after a win or loss deals the next seed at the same level |
+| web, world  | The view declares a state-aware `Buttons: [cmd] [cmd] ...` row; every bracket label is exactly a command the parser accepts in that state (digit/note/clear labels for a selected playable cell, `hint` only while the cap allows, `undo`/`reset` only when there is something to take back, `next` only after a win or loss), so a button deck can send a label verbatim. |
 | web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
 
 The text view draws the digits beside a cage map, where each cage has a
@@ -45,15 +48,20 @@ the digits placed in it so far and what is still to go.
 placement that repeats a digit in the same row, column, box or cage, or
 takes its cage past its total (or fills the cage to a different total),
 counts as a mistake and is marked `!` until changed, with a conflict line
-naming the clashing cells. Illegal moves (a given cell, out of
-range, malformed, no change, or any move after the win) leave the state
-unchanged.
+naming the clashing cells and a notice counting the mistakes left before
+the loss. Illegal moves (a given cell, out of range, malformed, no change,
+an addressed `hint <row> <col> <digit>` — rejected so hints cannot be
+probed as an oracle — or any board move after the win or loss) change
+nothing on the board, in the history or in the score; they only set the
+notice line to a loud `REJECTED:` reason. Mistakes and hint debt survive
+`undo`, so a loss stands until `reset` or `next`.
 
 Score is live in the view and records: 10 per placed digit that clashes
 with nothing, 25 per completed cage the player touched, and a win bonus of
-200 per level, less 15 per mistake and 30 per hint, never below zero. It is
+200 per level, less 15 per mistake and the escalating hint debt (30 for
+the first hint, 45 for the second, and so on), never below zero. It is
 worked out from the board, so it never reveals whether a quiet digit is
-right. Undoing a hint does not refund its cost.
+right. Undoing a hint or a mistake does not refund either.
 
 ## Platform contract, state, and records
 
@@ -63,19 +71,26 @@ for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
 `roc-ssh` with `default_surface = "text"`, `line_mode = true`,
 `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
-`snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore)
+`snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
 rebuilds the seed's solution and cages, checks that the saved givens are digits
-of it and at least the level's count, and replays the history; it restores a
-fresh seed-zero game (`init(0)`) if any of that fails or a check field
-disagrees.
+of it and number between the level's clue target and twelve more (so a
+snapshot cannot smuggle in the full solution as givens), bounds the history
+to 4096 moves and the saved hint/mistake counts to 81, and replays the
+history; saved hints and mistakes may exceed the replayed counts because
+undo does not refund them. It restores a fresh seed-zero game (`init(0)`) if
+any of that fails or a check field disagrees. The snapshot format is
+unchanged, so legacy snapshots restore byte-identically — including
+legacy histories over the new hint cap or mistake limit, which replay and
+land hint-exhausted or lost rather than being destroyed.
 
 `records` emits JSON with `app_id`, `seed`, `level`, `givens`, `cage_of`,
-`cage_sums`, `cells`, `notes`, `selected`, `conflicts`, `mistakes`, `hints`,
-`score`, `moves`,
-`won`, and `app_result` (`app_id: "killer-sudoku"`, `result_kind: "completion"`,
-`players: ["player"]`, `outcome: "won" | "in_progress"`, `summary`). The
-solution is never included.
+`cage_sums`, `cells`, `notes`, `selected`, `conflicts`, `mistakes`,
+`mistake_limit`, `hints`, `hints_left`, `score`, `moves`, `won`, `lost`,
+`grade`, `notice`, and `app_result` (`app_id: "killer-sudoku"`,
+`result_kind: "completion"`, `players: ["player"]`,
+`outcome: "won" | "lost" | "in_progress"`, `summary`). The solution is
+never included.
 
 ## Build and test
 
@@ -89,7 +104,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc` (which includes 27 inline `expect`
+All game rules live in `game/Game.roc` (which includes 35 inline `expect`
 tests); the three entrypoints only expose it. The build scripts emit
 `program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
 `stdio/killer-sudoku-stdio`.

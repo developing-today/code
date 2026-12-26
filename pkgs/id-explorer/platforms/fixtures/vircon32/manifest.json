@@ -1,0 +1,132 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/beacon",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "10d3222d134f5d0ff5115e744e4d2e6da895ba783b4bbe2a479b3e059e5a084f",
+    "sizeBytes": 1128,
+    "description": "Original clean-room Vircon32-subset fixture assembled from beacon.asm exercising CPU branches, CALL/RET, gamepad IN polling, 640x360 GPU OUT rendering + texture blit, Memory Card persistence, muted SPU trigger, and WAIT frame sync.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowLeft": "Move beacon left",
+      "ArrowRight": "Move beacon right",
+      "ArrowUp": "Move beacon up",
+      "ArrowDown": "Move beacon down",
+      "z": "Button A (muted SPU event)"
+    },
+    "deepLink": "/try/system/vircon32/cart/beacon/?sha256=10d3222d134f"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/bad-magic",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "Bad Magic Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "e19f77023c7290d59406f1af6fc5eacc66c29dbfe774e443db1c97affe321257",
+    "sizeBytes": 136,
+    "description": "Negative validation fixture with invalid header magic instead of V32-CART.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/vircon32/cart/bad-magic/?sha256=e19f77023c72"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/truncated",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "Truncated Header Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "36163196a44b51e1f6fcdadf9c8950a1ea1911602c7a81ffbe5f5e742bb9009e",
+    "sizeBytes": 64,
+    "description": "Negative validation fixture shorter than the 128-byte V32-CART header.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/vircon32/cart/truncated/?sha256=36163196a44b"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/oob-section",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "OOB Section Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "1ac78946aeaaea52556a135943ccead7a540157d3b115cc98c1ffe159d977584",
+    "sizeBytes": 136,
+    "description": "Negative validation fixture declaring programRomSize past EOF.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/vircon32/cart/oob-section/?sha256=1ac78946aeaa"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/infinite-loop",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "Infinite Loop Guard",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "f74920f08e1043d124aa03b259bfce85bdf0b506c71e0e77ec00562828cb1347",
+    "sizeBytes": 136,
+    "description": "Negative fuel-budget fixture running a self-jump loop to verify deterministic fuel_exhausted cutoff.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/vircon32/cart/infinite-loop/?sha256=f74920f08e10"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "vircon32/oob-memory",
+    "systemId": "vircon32",
+    "profileId": "vircon32-v1",
+    "title": "OOB Memory Fault Guard",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "bdd5f494a362f26915d56acd0dcbce1c71cb86ca00e8b066a8bf790315752971",
+    "sizeBytes": 152,
+    "description": "Negative runtime fault fixture attempting LOAD past bounded 1 MiB RAM.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/vircon32.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/vircon32/cart/oob-memory/?sha256=bdd5f494a362"
+  }
+]

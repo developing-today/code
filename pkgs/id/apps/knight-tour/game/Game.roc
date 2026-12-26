@@ -1,12 +1,17 @@
+import lib.RocNum
 # Knight's Tour: move a knight in L-steps to unvisited squares.
 # Goal: visit every square exactly once. A move is two digits "rc"
 # (row, column). Buttons (case/space/bracket-insensitive, same words
-# typed in the text box): Go plays the Warnsdorff hint, Hint toggles
-# that hint, Undo takes back a move, Next banks a won board and
-# levels up (5x5 -> 6x6 -> 8x8 -> 8x8...) or retries after a dead
-# end / give-up with nothing banked, Reset restarts this board, and
-# Size5/Size6/Size8 start a fresh run. Hint/Go/Undo each cost a
-# 5-point assist, so autoplaying a tour scores less than riding it.
+# typed in the text box) are state-aware: legal-move buttons plus
+# Go/Hint only while a move exists, Undo only once a move can be
+# taken back. Go plays the hinted move, Hint reveals it for this
+# position only (any move or Undo spends it), Undo takes back a
+# move, Next banks a won board and levels up (5x5 -> 6x6 -> 8x8
+# -> 8x8...) or moves on after a dead end / give-up with nothing
+# banked, Reset restarts this board, and Size5/Size6/Size8 start a
+# fresh run. Hint/Go/Undo/Reset each cost a 5-point assist and
+# unpaid assists carry across Reset and an unbanked Next, so a
+# tour learned with help cannot be replayed as a clean one.
 Model : {
     seed : U64,
     size : U64,
@@ -82,13 +87,10 @@ row_of = |m, pos| pos / m.size
 col_of : Model, U64 -> U64
 col_of = |m, pos| pos % m.size
 
-diff : U64, U64 -> U64
-diff = |a, b| if a >= b { a - b } else { b - a }
-
 is_knight_move : Model, U64, U64 -> Bool
 is_knight_move = |m, from, to| {
-    dr = diff(row_of(m, from), row_of(m, to))
-    dc = diff(col_of(m, from), col_of(m, to))
+    dr = RocNum.abs_diff(row_of(m, from), row_of(m, to))
+    dc = RocNum.abs_diff(col_of(m, from), col_of(m, to))
     (dr == 1 and dc == 2) or (dr == 2 and dc == 1)
 }
 
@@ -106,7 +108,7 @@ won = |m| List.len(m.visited) == m.size * m.size
 stuck : Model -> Bool
 stuck = |m| !won(m) and List.is_empty(legal_moves(m))
 
-## Warnsdorff: the legal move with the fewest onward moves.
+## The hinted move: the legal move with the fewest onward moves.
 hint : Model -> U64
 hint = |m|
     List.fold(legal_moves(m), 999, |best, pos|
@@ -143,8 +145,27 @@ board_score = |m| {
     if gross > penalty { gross - penalty } else { 0 }
 }
 
+## A dead end loses the board, so its points leave the score at
+## once instead of lingering in the view/records until Next.
 total_score : Model -> U64
-total_score = |m| m.banked + board_score(m)
+total_score = |m| if stuck(m) { m.banked } else { m.banked + board_score(m) }
+
+## Final grade for a finished board; every band is reachable:
+## clean win S, assisted wins A-E by assist count, dead end F.
+grade : Model -> Str
+grade = |m|
+    if won(m) {
+        if m.assists == 0 { "S" }
+        else if m.assists <= 4 { "A" }
+        else if m.assists <= 10 { "B" }
+        else if m.assists <= 20 { "C" }
+        else if m.assists <= 40 { "D" }
+        else { "E" }
+    } else if stuck(m) {
+        "F"
+    } else {
+        "-"
+    }
 
 digit : U8 -> U64
 digit = |b| if b >= 48 and b <= 57 { (b - 48).to_u64() } else { 99 }
@@ -173,8 +194,21 @@ normalize = |raw|
 bump_assists : Model -> U64
 bump_assists = |m| if m.assists >= 100000 { m.assists } else { m.assists + 1 }
 
+## Mix the seed instead of seed+1, so the next start square is
+## not the neighbouring square a player can plan around (and
+## repeated give-ups do not walk the start across the board).
+## Bounded arithmetic: the product stays far inside U64.
+mix_seed : U64 -> U64
+mix_seed = |seed| ((seed % 999983) * 48271 + 12345) % 999983
+
 next_seed : Model -> U64
-next_seed = |m| if m.seed > 1000000000000 { m.seed % 1000000 + 1 } else { m.seed + 1 }
+next_seed = |m| mix_seed(m.seed)
+
+## A run nobody has touched yet: choosing a size here is setup,
+## not a reroll, so it keeps the seed (no start-square shopping
+## by pressing Size5/Size6/Size8 until a favourite start shows).
+untouched : Model -> Bool
+untouched = |m| List.len(m.visited) == 1 and m.assists == 0 and !m.hint_on and m.level == 1 and m.banked == 0
 
 next_size : U64 -> U64
 next_size = |size| if size == 5 { 6 } else { 8 }
@@ -218,7 +252,9 @@ attempt_move = |m, cmd| {
     } else if stuck(m) {
         { ..m, notice: "Dead end - Undo to retry this board, Next for a new start, or Reset." }
     } else if List.contains(legal_moves(m), pos) {
-        moved = step_pos(m, pos)
+        # A paid hint covers one position only; moving spends it
+        # instead of revealing every later hint for the same 5 pts.
+        moved = { ..step_pos(m, pos), hint_on: Bool.False }
         to_go = m.size * m.size - List.len(moved.visited)
         { ..moved, notice: outcome_notice(moved, "Moved to ${cmd} - ${to_go.to_str()} squares to go.") }
     } else {
@@ -226,56 +262,75 @@ attempt_move = |m, cmd| {
     }
 }
 
+## No single-letter aliases: a stray "r"/"n"/"g"/"h"/"u" is junk
+## input, and junk must never reset, abandon or assist a board.
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = normalize(raw)
-    if cmd == "reset" or cmd == "restart" or cmd == "r" {
-        base_model(m.seed, m.size, m.level, m.banked, goal_notice)
-    } else if cmd == "next" or cmd == "new" or cmd == "n" {
+    if cmd == "reset" or cmd == "restart" {
+        if List.len(m.visited) == 1 and m.assists == 0 and !m.hint_on {
+            { ..m, notice: goal_notice }
+        } else {
+            # Same start square, so help already taken on this
+            # board stays paid for: assists carry, and the reset
+            # itself is one more assist (a clean tour is one
+            # ride, not a rehearsal followed by a replay).
+            { ..base_model(m.seed, m.size, m.level, m.banked,
+                "Restarted this board - reset is an assist and earlier assists carry (-5 pts each)."),
+              assists: bump_assists(m) }
+        }
+    } else if cmd == "next" or cmd == "new" {
         if won(m) {
             new_level = if m.level >= 99 { 99 } else { m.level + 1 }
             new_size = next_size(m.size)
             base_model(next_seed(m), new_size, new_level, m.banked + board_score(m),
                 "Level ${new_level.to_str()} on a ${new_size.to_str()}x${new_size.to_str()} board - ${board_score(m).to_str()} pts banked.")
         } else if stuck(m) {
-            base_model(next_seed(m), m.size, m.level, m.banked,
-                "Dead end scored nothing - new start at level ${m.level.to_str()}.")
+            # Nothing banks and unpaid assists carry, so driving
+            # into a dead end cannot erase help already taken.
+            { ..base_model(next_seed(m), m.size, m.level, m.banked,
+                "Dead end scored nothing - new start at level ${m.level.to_str()}, assists carry."),
+              assists: m.assists }
         } else {
-            base_model(next_seed(m), m.size, m.level, m.banked,
-                "Gave up that board - new start at level ${m.level.to_str()}, no points banked.")
+            # Giving up also carries assists, plus five more, so
+            # abandoning boards cannot shop for an easy start or
+            # shed an assist debt at zero score.
+            { ..base_model(next_seed(m), m.size, m.level, m.banked,
+                "Gave up that board - new start at level ${m.level.to_str()}, no points banked, assists carry plus five."),
+              assists: if m.assists >= 99995 { 100000 } else { m.assists + 5 } }
         }
-    } else if cmd == "go" or cmd == "auto" or cmd == "g" {
+    } else if cmd == "go" or cmd == "auto" {
         if won(m) {
             { ..m, notice: "Tour already complete - Next banks the points and levels up." }
         } else if stuck(m) {
             { ..m, notice: "No move to play - Undo, Next or Reset." }
         } else {
             target = hint(m)
-            moved = step_pos({ ..m, assists: bump_assists(m) }, target)
+            moved = { ..step_pos({ ..m, assists: bump_assists(m) }, target), hint_on: Bool.False }
             { ..moved, notice: outcome_notice(moved, "Go played the hinted move ${rc_str(target, m.size)} (-5 pts assist).") }
         }
-    } else if cmd == "hint" or cmd == "h" {
+    } else if cmd == "hint" {
         if m.hint_on {
             { ..m, hint_on: Bool.False, notice: "Hint off." }
         } else if won(m) or stuck(m) {
             { ..m, notice: "No hint to give - the board is finished. Next or Reset." }
         } else {
-            { ..m, hint_on: Bool.True, assists: bump_assists(m), notice: "Hint on (-5 pts assist) - follow the Hint line, or Go to play it." }
+            { ..m, hint_on: Bool.True, assists: bump_assists(m), notice: "Hint on for this position (-5 pts assist) - follow the Hint line, or Go to play it." }
         }
-    } else if cmd == "undo" or cmd == "back" or cmd == "u" {
+    } else if cmd == "undo" or cmd == "back" {
         if List.len(m.visited) > 1 {
-            { ..m, visited: List.drop_last(m.visited, 1), assists: bump_assists(m), notice: "Undid the last move (-5 pts assist)." }
+            { ..m, visited: List.drop_last(m.visited, 1), hint_on: Bool.False, assists: bump_assists(m), notice: "Undid the last move (-5 pts assist)." }
         } else {
             { ..m, notice: "Nothing to undo - the knight is on its start square." }
         }
     } else if cmd == "help" or cmd == "?" {
         { ..m, notice: "Move with two digits rc (row then column), or Go, Hint, Undo, Next, Reset, Size5, Size6, Size8. Visit every square once - a dead end banks nothing." }
     } else if cmd == "size5" or cmd == "5x5" or cmd == "small" {
-        base_model(m.seed, 5, 1, 0, "New run on a 5x5 board - level and banked score reset.")
+        base_model(if untouched(m) { m.seed } else { next_seed(m) }, 5, 1, 0, "New run on a 5x5 board - level and banked score reset.")
     } else if cmd == "size6" or cmd == "6x6" or cmd == "medium" {
-        base_model(m.seed, 6, 1, 0, "New run on a 6x6 board - level and banked score reset.")
+        base_model(if untouched(m) { m.seed } else { next_seed(m) }, 6, 1, 0, "New run on a 6x6 board - level and banked score reset.")
     } else if cmd == "size8" or cmd == "8x8" or cmd == "large" {
-        base_model(m.seed, 8, 1, 0, "New run on an 8x8 board - level and banked score reset.")
+        base_model(if untouched(m) { m.seed } else { next_seed(m) }, 8, 1, 0, "New run on an 8x8 board - level and banked score reset.")
     } else {
         attempt_move(m, cmd)
     }
@@ -328,17 +383,30 @@ view = |m| {
     total = m.size * m.size
     moves = legal_moves(m)
     status =
-        if won(m) { "Tour complete! Score ${total_score(m).to_str()} pts." }
-        else if stuck(m) { "Dead end at ${List.len(m.visited).to_str()}/${total.to_str()} - board score lost. Score ${total_score(m).to_str()} pts." }
+        if won(m) { "Tour complete! Grade ${grade(m)}. Score ${total_score(m).to_str()} pts." }
+        else if stuck(m) { "Dead end at ${List.len(m.visited).to_str()}/${total.to_str()} - board score lost. Grade ${grade(m)}. Score ${total_score(m).to_str()} pts." }
         else { "Visited ${List.len(m.visited).to_str()}/${total.to_str()}  Score ${total_score(m).to_str()} pts (banked ${m.banked.to_str()}, assists ${m.assists.to_str()})  ${List.len(moves).to_str()} moves" }
+    # Trap warnings are part of what a paid hint reveals, not a
+    # free oracle on every position.
     danger =
-        if won(m) or stuck(m) { "" }
+        if !m.hint_on or won(m) or stuck(m) { "" }
         else if trap_moves(m) > 0 { "\nDANGER: ${trap_moves(m).to_str()} of ${List.len(moves).to_str()} moves strand the knight at once." }
         else if List.len(moves) == 1 { "\nDANGER: only one legal move remains." }
         else { "" }
-    hint_line = if m.hint_on and !won(m) and !stuck(m) { "\nHint: ${rc_str(hint(m), m.size)} (fewest onward moves)" } else { "" }
+    hint_line = if m.hint_on and !won(m) and !stuck(m) { "\nHint: ${rc_str(hint(m), m.size)}" } else { "" }
+    # State-aware Buttons row: every bracketed word is a command
+    # update accepts right now (legal moves first), and no dead
+    # Go/Hint/Undo button is offered on a finished board or at
+    # the start square.
+    undo_button = if List.len(m.visited) > 1 { " [Undo]" } else { "" }
     move_buttons = Str.join_with(List.map(moves, |pos| "[${rc_str(pos, m.size)}]"), " ")
-    "KNIGHT'S TOUR ${m.size.to_str()}x${m.size.to_str()}  Level ${m.level.to_str()}\nGoal: visit all ${total.to_str()} squares exactly once - a dead end banks nothing.\n${board(m)}${status}\nNotice: ${m.notice}${danger}${hint_line}\nMoves: ${move_buttons}\nButtons: [Go] [Hint] [Undo] [Next] [Reset] [Size5] [Size6] [Size8]\nType two digits rc, or a button word (Help lists them)."
+    buttons =
+        if won(m) or stuck(m) {
+            "Buttons:${undo_button} [Next] [Reset] [Size5] [Size6] [Size8]"
+        } else {
+            "Buttons: ${move_buttons} [Go] [Hint]${undo_button} [Next] [Reset] [Size5] [Size6] [Size8]"
+        }
+    "KNIGHT'S TOUR ${m.size.to_str()}x${m.size.to_str()}  Level ${m.level.to_str()}\nGoal: visit all ${total.to_str()} squares exactly once - a dead end banks nothing.\n${board(m)}${status}\nNotice: ${m.notice}${danger}${hint_line}\n${buttons}\nType two digits rc, or a button word (Help lists them)."
 }
 
 records : Model -> Str
@@ -346,7 +414,7 @@ records = |m| {
     outcome = if won(m) { "tour_complete" } else if stuck(m) { "dead_end" } else { "in_progress" }
     summary = "Knight's Tour level ${m.level.to_str()}: ${List.len(m.visited).to_str()} of ${(m.size * m.size).to_str()} squares on a ${m.size.to_str()}x${m.size.to_str()} board"
     result = "{\"app_id\":\"knight-tour\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"outcome\":\"${outcome}\",\"score\":${total_score(m).to_str()},\"summary\":\"${summary}\"}"
-    "{\"visited\":${List.len(m.visited).to_str()},\"size\":${m.size.to_str()},\"level\":${m.level.to_str()},\"banked\":${m.banked.to_str()},\"assists\":${m.assists.to_str()},\"score\":${total_score(m).to_str()},\"app_result\":${result}}"
+    "{\"visited\":${List.len(m.visited).to_str()},\"size\":${m.size.to_str()},\"level\":${m.level.to_str()},\"banked\":${m.banked.to_str()},\"assists\":${m.assists.to_str()},\"grade\":\"${grade(m)}\",\"score\":${total_score(m).to_str()},\"app_result\":${result}}"
 }
 
 enc : U64 -> Str
@@ -377,6 +445,31 @@ chunks = |text| {
 num_or : Str, U64 -> U64
 num_or = |text, fallback| U64.from_str(text) |> with_default(fallback)
 
+## Most that can have been banked on reaching a level: a clean
+## 8x8 win at every earlier level. Level 1 has banked nothing,
+## because banking a win is what raises the level.
+banked_cap : U64 -> U64
+banked_cap = |level|
+    if level <= 1 {
+        0
+    } else if level >= 99 {
+        # The level stops rising at 99 but wins there keep
+        # banking, so only the old outer bound applies.
+        100000000
+    } else {
+        banked_cap(level - 1) + (64 * (10 + (level - 2) * 5) + 250 * (level - 1) + 100)
+    }
+
+## Notices the game itself writes are short printable ASCII
+## with no brackets, so a restored notice cannot smuggle a fake
+## Buttons row or a fake verdict line into the view.
+notice_ok : Str -> Bool
+notice_ok = |text| {
+    bytes = Str.to_utf8(text)
+    List.len(bytes) >= 1 and List.len(bytes) <= 200 and
+    List.fold(bytes, Bool.True, |ok, b| ok and b >= 32 and b <= 126 and b != 91 and b != 93)
+}
+
 restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, ":")
@@ -399,20 +492,30 @@ restore = |text| {
                     if is_k3 {
                         { ..rebuilt0, hint_on: hint_on, level: num_or(List.get(parts, 3) |> with_default(""), 0), banked: num_or(List.get(parts, 4) |> with_default(""), 100000001), assists: num_or(List.get(parts, 5) |> with_default(""), 100001), notice: List.get(parts, 6) |> with_default("") }
                     } else {
-                        { ..rebuilt0, hint_on: hint_on, notice: "Restored tour." }
+                        # A legacy lit hint counts as the assist it
+                        # is, so re-snapshotting as K3 round-trips.
+                        { ..rebuilt0, hint_on: hint_on, assists: if hint_on { 1 } else { 0 }, notice: "Restored tour." }
                     }
                 head_ok = head == "K1${size.to_str()}" or head == "K2${size.to_str()}" or head == "K3${size.to_str()}"
                 moves_ok = moves_text == "${if hint_on { "h" } else { "" }}${enc_moves(rebuilt)}" and
                     !(Str.starts_with(head, "K1") and hint_on)
                 numbers_ok =
                     if is_k3 {
+                        # Reachable states only: the level ladder
+                        # fixes which sizes a level can sit on
+                        # (level 2 is 6x6/8x8, level 3+ is 8x8),
+                        # banked is capped by the wins that could
+                        # have produced it, and a lit hint was paid
+                        # for. Legacy K1/K2 saves skip all of this.
                         rebuilt.level >= 1 and rebuilt.level <= 99 and
-                        rebuilt.banked <= 100000000 and
+                        (rebuilt.level == 1 or (rebuilt.level == 2 and size != 5) or (rebuilt.level >= 3 and size == 8)) and
+                        rebuilt.banked <= banked_cap(rebuilt.level) and
                         rebuilt.assists <= 100000 and
+                        (!hint_on or rebuilt.assists >= 1) and
                         rebuilt.level.to_str() == (List.get(parts, 3) |> with_default("")) and
                         rebuilt.banked.to_str() == (List.get(parts, 4) |> with_default("")) and
                         rebuilt.assists.to_str() == (List.get(parts, 5) |> with_default("")) and
-                        rebuilt.notice != ""
+                        notice_ok(rebuilt.notice)
                     } else {
                         Bool.True
                     }
@@ -469,7 +572,8 @@ expect restore(snapshot(update(init(0), 1, "hint"))) == update(init(0), 1, "hint
 expect update(init(0), 1, "go").visited == [0, 10]
 expect Str.contains(view(init(0)), "[12]") and Str.contains(view(init(0)), " K")
 # Declared buttons work as sent: capitalised, bracketed, spaced.
-expect Str.contains(view(init(0)), "Buttons: [Go] [Hint] [Undo] [Next] [Reset] [Size5] [Size6] [Size8]")
+expect Str.contains(view(init(0)), "Buttons: [12] [21] [Go] [Hint] [Next] [Reset] [Size5] [Size6] [Size8]") and
+    Str.contains(view(play(init(0), ["12"])), "[Undo]")
 expect {
     hinted = play(init(0), ["Hint"])
     hinted.hint_on and hinted.assists == 1 and
@@ -505,7 +609,8 @@ expect {
 # fatal move, and Next retries the level with nothing banked.
 expect {
     danger = play(init(0), ["Size5", "12", "31", "23"])
-    Str.contains(view(danger), "DANGER")
+    !Str.contains(view(danger), "DANGER") and
+    Str.contains(view(play(danger, ["Hint"])), "DANGER")
 }
 expect {
     dead = play(init(0), ["Size5", "12", "31", "23", "04"])
@@ -515,10 +620,74 @@ expect {
 }
 expect {
     retry = play(init(0), ["Size5", "12", "31", "23", "04", "Next"])
-    retry.level == 1 and retry.size == 5 and retry.banked == 0 and retry.visited == [1]
+    retry.level == 1 and retry.size == 5 and retry.banked == 0 and retry.seed == 12345 and retry.visited == [20]
 }
 # Next mid-board is a give-up, not a dead button.
 expect {
     gave_up = play(init(0), ["12", "Next"])
-    gave_up.seed == 1 and List.len(gave_up.visited) == 1 and Str.contains(gave_up.notice, "Gave up")
+    gave_up.seed == 12345 and gave_up.visited == [57] and gave_up.assists == 5 and Str.contains(gave_up.notice, "Gave up")
 }
+
+# Second pass regressions. A paid hint covers one position:
+# moving or undoing spends it, and re-lighting it costs again.
+expect {
+    hinted = play(init(0), ["Hint", "12"])
+    !hinted.hint_on and hinted.assists == 1 and
+    play(hinted, ["Hint"]).assists == 2 and
+    !(play(init(0), ["12", "Hint", "Undo"])).hint_on and
+    play(init(0), ["Hint", "Hint", "Hint"]).assists == 2 and
+    !Str.contains(view(play(init(0), ["Hint"])), "fewest")
+}
+# Help taken on a board cannot be erased by Reset/Next and
+# replayed clean: assists carry, Reset itself is an assist, a
+# dead end carries them too, and giving up adds five more.
+expect {
+    rehearsed = play(init(0), ["Go", "Undo", "Reset"])
+    rehearsed.visited == [0] and rehearsed.assists == 3 and
+    play(init(0), ["12", "Reset"]).assists == 1 and
+    play(init(0), ["Go", "Next"]).assists == 6
+}
+expect {
+    dead = play(init(0), ["Size5", "Hint", "12", "31", "23", "04"])
+    stuck(dead) and total_score(dead) == dead.banked and
+    play(dead, ["Next"]).assists == 1 and
+    Str.contains(records(dead), "\"grade\":\"F\"") and
+    !Str.contains(view(dead), "[Go]") and !Str.contains(view(dead), "[Hint]") and
+    Str.contains(view(dead), "[Undo]")
+}
+# Junk mutates nothing, single letters included.
+expect {
+    junk = play(init(0), ["r", "n", "g", "h", "u", "", "banana", "12x", "size9", "nextt"])
+    junk.visited == [0] and junk.assists == 0 and junk.seed == 0 and junk.size == 8
+}
+# Size is setup while untouched (same seed, no start shopping)
+# and a fresh mixed-seed run once the board has been touched.
+expect {
+    chosen = play(init(0), ["Size5", "Size5"])
+    chosen.seed == 0 and chosen.visited == [0] and
+    play(init(0), ["12", "Size5"]).seed == 12345 and
+    play(init(0), ["12", "Size5"]).visited == [20]
+}
+# Grades: clean win S, one assist A and no clean bonus, and the
+# B-E bands by assist count; banking a win clears the assists.
+expect {
+    tour = play(init(0), ["Size5", "12", "04", "23", "44", "32", "40", "21", "02", "10", "31", "43", "24", "03", "11", "30", "42", "34", "13", "01", "20", "41", "22", "14", "33"])
+    grade(tour) == "S" and Str.contains(records(tour), "\"grade\":\"S\"") and
+    !Str.contains(view(tour), "[Go]") and
+    grade({ ..tour, assists: 7 }) == "B" and grade({ ..tour, assists: 15 }) == "C" and
+    grade({ ..tour, assists: 30 }) == "D" and grade({ ..tour, assists: 50 }) == "E" and
+    grade(init(0)) == "-"
+}
+expect {
+    assisted = play(init(0), ["Size5", "Hint", "12", "04", "23", "44", "32", "40", "21", "02", "10", "31", "43", "24", "03", "11", "30", "42", "34", "13", "01", "20", "41", "22", "14", "33"])
+    won(assisted) and grade(assisted) == "A" and board_score(assisted) == 495 and
+    play(assisted, ["Next"]).banked == 495 and play(assisted, ["Next"]).assists == 0
+}
+# Forged K3 states outside the reachable set fall back, while a
+# reachable K3 (and the legacy saves above) still restore.
+expect restore("K35:0::99:100000000:0:Fake.") == init(0) and
+    restore("K38:0::1:500:0:Fake.") == init(0) and
+    restore("K35:0::2:0:0:Fake.") == init(0) and
+    restore("K38:0:h:1:0:0:Hint on.") == init(0) and
+    restore("K38:0::1:0:0:Fake [Size5] button.") == init(0) and
+    restore("K38:0::1:0:0:Visit every square exactly once.").visited == [0]

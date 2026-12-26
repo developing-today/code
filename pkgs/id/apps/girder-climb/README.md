@@ -18,17 +18,28 @@ continues at Loop 2+ with faster hazards, shorter spawn intervals, more
 Sparks, and a shrinking bonus clock (5000 → 4500 → … → 2500 floor). The
 bonus timer drains as you play; hazards, hard falls, shaft pits,
 the Ape, and an empty bonus each cost one of 3 lives. At 0 lives the run is
-**lost** (`GAME OVER` with final/best score); `[Next]` or `[Restart]` starts a
-fresh climb with the best score kept. The view always shows the current
+**lost** (`GAME OVER` with final/best score and S–F **grade**: S ≥25000,
+A ≥18000, B ≥12000, C ≥7000, D ≥3000, else F — also shown live as `Grade:`
+and in records as `grade`); `[Next]` or `[Restart]` starts a
+fresh climb with the best score kept (seed and best preserved). The view always shows the current
 `Goal:` line and a named `DANGER:` warning when a hazard is close, the bonus
 is almost out, the Ape is pounding, or a hammer is expiring.
 
 ## Controls
 
-Declared button row in the view (same commands via the default-controls deck,
-the text box, and the Quake terminal):
+Verbatim, state-aware button row in the view (same commands via the
+default-controls deck, the text box, and the Quake terminal; only buttons
+that do something in the current state are declared):
 
-`[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]`
+- Playing: `Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]`
+- Paused: `Buttons: [Next] [Pause] [Hint] [Restart] [Help]`
+- Help open: `Buttons: [Next] [Help] [Hint] [Restart]`
+- Game over: `Buttons: [Next] [Restart] [Hint] [Help]`
+
+Each successful move/climb/jump advances the world exactly one tick
+(hazards, bonus clock, hammer, elevators, conveyors), so button/text-only
+play faces the same danger and clock as real-time `time.tick` play — the
+stage cannot be walked with the world frozen. Blocked input does not tick.
 
 - **Move**: `a` / `d`, `left` / `Left` / `LEFT` / `[Left]` / `west` (and right/east mirrors), or Left / Right arrow keys
 - **Climb ladders**: `w` / `s`, `up` / `Up` / `climb` / `Climb` / `down` / `Down` / `[Up]` / `[Down]`, or Up / Down arrow keys (disabled while an Iron Hammer is active)
@@ -41,18 +52,29 @@ the text box, and the Quake terminal):
 
 Bracketed button labels typed in the text box / Quake terminal work exactly
 like the declared buttons. Unknown words are ignored whole — they are never
-decomposed into single-key commands — and now answer with an
-`Unknown command` notice instead of silence; blocked moves (edge of girder,
-no climbable ladder, mid-jump climb, ladder jump), and input while paused /
-in Help / after game over likewise explain themselves in the notice line.
+decomposed into single-key commands — and answer with an
+`ERROR: Unknown command` notice instead of silence; blocked moves (edge of
+girder, no climbable ladder, mid-jump climb, ladder jump, hammer-locked
+ladder), empty input, `resume` when not paused, Escape with nothing open,
+and input while paused / in Help / after game over likewise answer
+`ERROR: …` with zero state change (position, facing, ticks, and score
+untouched).
 The Iron Ape is too big to smash: touching it costs a life even with a
 hammer active (the `DANGER:` line warns when it is close).
 
 ## Contracts & Data
 
 - **Sprites**: Exposes `Game.palette` (33-color Grove/id-sprites-compatible indexed palette, index `0` transparent), `Game.sprites` (8×8 indexed frames for `hero`, `ape`, `barrel`, `spark`, `hammer`, and `rivet`), and `Game.sprite_manifest_json`.
-- **Records**: Emits `stage`, `loop`, `lives`, `score`, `best_score`, `bonus`, `rivets_left`, `hammer_ticks`, `paused`, `phase`, `audio_cues` (per-transition SFX events: `jump`, `pickup`, `powerup`, `hit`, `explosion`, `boss`, `levelup`, `hurt`, `combo`, `score`), `mml`, `music` (`{ theme: "arcade", boss, intensity, mml }`), compact `scene` JSON summary, and `app_result`.
-- **Determinism & Persistence**: All coordinates use exact signed 64-bit integers (`I64`, zero floats) with `id-rng` xorshift64 transitions and strictly validated JSON `snapshot`/`restore`.
+- **Records**: Emits `stage`, `loop`, `lives`, `score`, `best_score`, `bonus`, `rivets_left`, `hammer_ticks`, `paused`, `phase`, `grade`, `audio_cues` (per-transition SFX events: `jump`, `pickup`, `powerup`, `hit`, `explosion`, `boss`, `levelup`, `hurt`, `combo`, `score`), `mml`, `music` (`{ theme: "arcade", boss, intensity, mml }`), compact `scene` JSON summary, and `app_result`.
+- **Determinism & Persistence**: All coordinates use exact signed 64-bit integers (`I64`, zero floats) with `id-rng` xorshift64 transitions and strictly validated JSON `snapshot`/`restore`. Restore rejects states the game never deals: more than 3 lives, bonus above the loop cap, invented/duplicate pickup points, off-stage hammers, and hazards the stage never spawns (springs only Stage 3, tubs only Stage 2, barrels Stages 1/4, sparks Stages 1/2/4). Legacy snapshots (which only contain dealt items) still restore unchanged; `grade` is computed, never stored.
+
+## Manifest & Wants Contract (`app.toml`)
+
+- **App:** `id = "girder-climb"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/girder-climb"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/girder-climb-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `time.tick:<ms>` starting at `260` ms and stepping down by `(loop - 1) * 30 + (stage - 1) * 10` to a `120` ms floor; otherwise it emits `{}`.
 
 ## Verification
 

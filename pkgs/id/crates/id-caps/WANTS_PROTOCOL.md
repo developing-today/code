@@ -25,28 +25,41 @@ A program returns a UTF-8 JSON object from `plaza_wants`:
 
 Parsing rules enforced by `id_caps::world_caps::parse_wants`:
 
-- `v` (optional integer): if present, must equal `WANTS_VERSION = 1`.
+- Document size is checked before JSON parsing: UTF-8 byte length must be at
+  most `MAX_WANTS_BYTES` (`65536`).
 - Duplicate JSON keys anywhere in the document are **rejected** at parse time
   (`id_core::json_unique::parse_json_without_duplicate_keys`), preventing
   last-wins collapsing of `v`, `subscribe`, `requests`, or request `args`.
-- Top-level value must be a JSON object.
-- `subscribe` (optional array of strings): at most `MAX_WANTS_ENTRIES` entries;
-  each spec must be `1..=MAX_NAME_BYTES` bytes. Entries are parsed via
+- Top-level value must be a JSON object. Unknown top-level keys (outside `v`,
+  `subscribe`, `requests`) and unknown per-request keys (outside `id`, `cap`,
+  `args`) are silently ignored.
+- `v` (optional unsigned integer): if present, must equal `WANTS_VERSION = 1`
+  (`version.as_u64() == Some(1)`; `null` and floats such as `1.0` are rejected).
+- `subscribe` (optional array of strings; if present, must be a JSON array, not
+  `null`): at most `MAX_WANTS_ENTRIES` entries; each spec must be
+  `1..=MAX_NAME_BYTES` bytes (byte length only; unlike `request.id`, control
+  characters are not rejected at parse time). Entries are parsed via
   `Subscription::parse` and deduplicated into a `BTreeSet<Subscription>` before
   interval-count limits are checked:
   - `"players"` → `Subscription::Players`.
-  - `"time.tick:<ms>"` with `ms: u64` and `ms > 0` → `Subscription::Tick(ms)`
-    (at most `MAX_TICK_INTERVALS` distinct `time.tick` intervals per document,
-    enforced at parse time after deduplication). Zero or non-numeric intervals
-    parse as `Subscription::Unknown(spec)`; valid intervals below the world's
+  - `"time.tick:<ms>"` with `<ms>` parsed via Rust `u64::from_str` and `ms > 0`
+    → `Subscription::Tick(ms)` (at most `MAX_TICK_INTERVALS` distinct
+    `time.tick` intervals per document, enforced at parse time after
+    deduplication). Leading zeros and a leading `+` (for example,
+    `"time.tick:00500"` or `"time.tick:+500"`) parse to the same `u64`,
+    deduplicate, and canonicalize via `Subscription::spec()` to
+    `"time.tick:<ms>"`. Zero or non-numeric intervals parse as
+    `Subscription::Unknown(spec)`; valid intervals below the world's
     `min_tick_ms` floor are refused at subscription-application time by
     `id-worlds` (`apply_subscriptions` via `subscription_refused_event` with
     `error: "bad_args"`), not rejected by `parse_wants`.
-  - `"loc.watch"` (canonicalized to `MIN_LOC_WATCH_INTERVAL_MS = 5000`) or
-    `"loc.watch:<ms>"` with `ms >= MIN_LOC_WATCH_INTERVAL_MS` →
-    `Subscription::LocWatch(ms)` (at most `MAX_LOC_WATCHES` distinct
-    `loc.watch` subscriptions per document, enforced at parse time after
-    deduplication). A `loc.watch*` spec that fails
+  - `"loc.watch"` (canonicalized via `Subscription::spec()` to
+    `"loc.watch:5000"`, `MIN_LOC_WATCH_INTERVAL_MS = 5000`) or
+    `"loc.watch:<ms>"` with `<ms>` parsed via `u64::from_str` and
+    `ms >= MIN_LOC_WATCH_INTERVAL_MS` → `Subscription::LocWatch(ms)` (at most
+    `MAX_LOC_WATCHES` distinct `loc.watch` subscriptions per document, enforced
+    at parse time after deduplication; leading zeros and a leading `+`
+    canonicalize identically to `time.tick`). A `loc.watch*` spec that fails
     `parse_loc_watch_interval_ms` (sub-floor interval, non-numeric interval, or
     foreign suffix) does not fail `parse_wants`; it parses as
     `Subscription::Unknown(spec)` and is refused once per spec at
@@ -55,14 +68,17 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
   - Any other non-empty spec up to `MAX_NAME_BYTES` parses as
     `Subscription::Unknown(spec)` (with `sub.cap() == spec`) and is decided by
     `CapLedger::decide`.
-- `requests` (optional array of objects): at most `MAX_WANTS_ENTRIES` entries.
+- `requests` (optional array of objects; if present, must be a JSON array, not
+  `null`): at most `MAX_WANTS_ENTRIES` entries, preserved in input order.
   - `id`: required string, `1..=MAX_NAME_BYTES` bytes, no control characters,
     unique within `requests`.
-  - `cap`: required string, `1..=MAX_NAME_BYTES` bytes.
-  - `args`: optional; if present, **must be a JSON object or `null`**
-    (numbers, strings, arrays, and booleans are rejected so handlers cannot
-    silently widen omitted-field defaults). Serialized `args` must be at most
-    `MAX_ARGS_BYTES` bytes.
+  - `cap`: required string, `1..=MAX_NAME_BYTES` bytes (byte length only;
+    control characters are not rejected at parse time and unknown names are
+    later decided by `CapLedger::decide`).
+  - `args`: optional (defaults to `null` when omitted); if present, **must be a
+    JSON object or `null`** (numbers, strings, arrays, and booleans are
+    rejected so handlers cannot silently widen omitted-field defaults).
+    Serialized `args` must be at most `MAX_ARGS_BYTES` bytes.
 
 ## 2. Enforced Limits
 
@@ -200,15 +216,15 @@ Decision precedence enforced by `CapLedger::decide_for(cap, actor_permits)`:
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 75 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 90 entries)
 
-Total: **62 runtime providers** (requests, subscriptions, events) +
+Total: **77 runtime providers** (requests, subscriptions, events) +
 **13 `PlatformModule`s**. Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (62)
+### 4.1 Runtime providers (77)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -274,6 +290,21 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `timer.delay`               | Request      | Excluded          |
 | `timer.sound`               | Request      | Excluded          |
 | `netplay.rollback`          | Request      | Excluded          |
+| `display.text-stream`       | Request      | Excluded          |
+| `display.tile-text`         | Request      | Excluded          |
+| `input.controller`          | Request      | Excluded          |
+| `input.keyboard-text`       | Request      | Excluded          |
+| `program.bundle`            | Request      | Excluded          |
+| `program.gba`               | Request      | Excluded          |
+| `program.rom`               | Request      | Excluded          |
+| `program.story`             | Request      | Excluded          |
+| `program.world`             | Request      | Excluded          |
+| `step.frame`                | Request      | Excluded          |
+| `step.instruction`          | Request      | Excluded          |
+| `step.turn`                 | Request      | Excluded          |
+| `storage.memory-card`       | Request      | Excluded          |
+| `storage.snapshot`          | Request      | Excluded          |
+| `storage.sram`              | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 
@@ -308,3 +339,78 @@ Both use `RequiredScope::Join` and `DefaultCeiling::Excluded`:
 
 When the Cargo feature `test-provider` is enabled, `EXTRA_CATALOG_ENTRIES`
 appends a single test-only manifest after `CLIENT_CATALOG_ENTRIES`.
+
+## 5. Admission locks
+
+An admission lock narrows an existing world capability for one verb in one
+domain (world, parcel, or room). The host checks the verb's scope before
+checking its lock. A lock cannot grant a scope the caller does not have.
+
+| Verb | Required world scope |
+| --- | --- |
+| `enter` | `JOIN` |
+| `use` | `INPUT` |
+| `speak` | `CHAT` |
+| `build` | `BUILDER` |
+| `delegate` | `DELEGATE` |
+
+### 5.1 Authoring and expression forms
+
+`parse_lock_doc` accepts TOML with one `[lock.<verb>]` table per declared verb.
+Each expression is a single-key object with a kebab-case key:
+
+```toml
+[lock.speak]
+all-of = [{ role = "member" }, { not = { tag = "muted" } }]
+```
+
+The equivalent JSON encoding of the expression is
+`{"all-of":[{"role":"member"},{"not":{"tag":"muted"}}]}`. This is the
+serialized expression shape, not a second input format for `parse_lock_doc`.
+
+| Key | Operand |
+| --- | --- |
+| `all-of`, `any-of` | Array of expressions; an empty `all-of` passes and an empty `any-of` fails. |
+| `not` | A single expression; no descendant may be a `scope` or `lock` atom. |
+| `key`, `member` | 64 hexadecimal characters for an agent key or writer-set ID, respectively; hex is case-insensitive. |
+| `role`, `tag` | A world-held role or tag name. |
+| `scope` | A presented scope: `join`, `chat`, `input`, `delegate`, `history`, `builder`, or `moderator`. |
+| `lock` | An object with `domain` and `verb` fields for another lock in the same world. |
+| `const` | Boolean literal. |
+
+| Limit | Maximum |
+| --- | ---: |
+| `MAX_LOCK_DEPTH` (atom depth is 1) | 12 |
+| `MAX_LOCK_NODES` (per expression) | 128 |
+| `MAX_INDIRECT_HOPS` (per reference path) | 4 |
+| `MAX_NAME_BYTES` (role, tag, or domain name) | 64 |
+| `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) | 16384 |
+
+New names cannot be empty, have surrounding whitespace, or contain control
+characters. Previously persisted names still use length-only validation so
+a world with older journal entries can reopen.
+
+### 5.2 Save refusals and evaluation
+
+| Stable refusal code | Meaning |
+| --- | --- |
+| `lock.parse` | Invalid TOML or lock-document schema. |
+| `lock.too_large` | Authoring document exceeds the byte limit. |
+| `lock.unknown_verb` | Unknown verb in a `[lock.<verb>]` table. |
+| `lock.too_deep` | Expression exceeds the nesting limit. |
+| `lock.too_many_nodes` | Expression exceeds the node count limit. |
+| `lock.bad_name` | Invalid role, tag, or domain name. |
+| `lock.bad_key` | Agent key or writer-set ID is not 64 hex characters. |
+| `lock.unknown_scope` | Unrecognized scope name. |
+| `lock.negated_presented_fact` | A `not` subtree contains a `scope` or `lock` atom. |
+| `lock.cycle` | Saving the lock would introduce a reference cycle. |
+| `lock.too_many_hops` | Saving the lock would exceed the indirect-hop limit. |
+
+Parsing and expression validation are separate from save-time reference
+validation against other locks in the world. A missing reference is legal
+to save but evaluates false until the target exists. An indirect branch
+also evaluates false if following it would exceed the hop limit. An unknown
+role, tag, or writer-set fact evaluates false. These are branch results;
+another branch of an `any-of` can still pass. The ban on negating a
+`scope` or `lock` subtree prevents the requester's missing scope or a
+changing indirect target from becoming an admission rule.
