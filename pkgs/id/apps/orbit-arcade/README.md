@@ -12,7 +12,7 @@ The last row is a state-aware `Buttons:` row showing only live commands as their
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/orbit-arcade"`)
+- **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/orbit-arcade"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-arcade-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)` for a 500 ms beat after the first burn/shot while `in_progress` and unpaused)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` via `Record.completion` with `kills`/`wrecks`/`hull`/`fuel`/`beats`/`debt`/`streak`, `wants`, `snapshot`, and `restore`; 36 `expect` checks via `roc test pkgs/id/apps/orbit-arcade/game/main.roc`)
@@ -23,8 +23,8 @@ The last row is a state-aware `Buttons:` row showing only live commands as their
 - **Platform bindings**:
   - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
   - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/orbit-arcade-web.wasm"`).
-  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` to the `roc-stdio` platform.
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` to the [`roc-stdio`](../../examples/roc-stdio/README.md) platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "impure"`, `permissions = ["time.tick"]`.
-  - `wants` (`game/Game.roc:396-397`) calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)`, emitting `time.tick:500` when active and `"{}"` otherwise — matching `purity = "impure"` and `permissions = ["time.tick"]` with zero runtime ABI drift.
+  - `wants` (`game/Game.roc:396-397`) calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), emitting `time.tick:500` when active and `"{}"` otherwise — matching `purity = "impure"` and `permissions = ["time.tick"]` with zero runtime ABI drift.
