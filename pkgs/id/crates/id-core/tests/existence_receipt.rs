@@ -104,7 +104,6 @@ fn model_digest(content: &[u8]) -> [u8; 32] {
 
 /// The model's verdict for a signed ack at `now`, computed with
 /// dalek directly: `Ok(())` or the error class as a string.
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), &'static str> {
     if body.valid_from > body.valid_until {
         return Err("invalid_interval");
@@ -478,11 +477,7 @@ proptest! {
         let decoded = SignedAck::decode(&ack.encode()).expect("own wire form decodes");
         prop_assert_eq!(&decoded, &ack);
         // Verify agrees with the model at a generated time.
-        // The strategies bound observed_at to 1_000_000..2_000_000 and
-        // now_offset to 0..20_000, so the offset converts losslessly
-        // and the sum is plain u64 arithmetic (the old i64 detour's
-        // `.max(0)` was already a no-op on these ranges).
-        let now = observed_at + u64::try_from(now_offset).unwrap();
+        let now = (observed_at as i64 + now_offset).max(0) as u64;
         let got = verify(&ack, now).map(|_| ()).map_err(|e| err_class(&e));
         let want = model_verify(&ack.body, &ack.signature, now);
         // The module checks the signature strictly; the model uses

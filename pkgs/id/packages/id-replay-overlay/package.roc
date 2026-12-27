@@ -1,1 +1,1 @@
-package [Overlay] { foundation: "../id-foundation/package.roc" }
+package [Overlay] {}

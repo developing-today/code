@@ -1,10 +1,3 @@
-//! ABI.md drift audit (20261227-051349, base aa87628744ee): verified zero ABI drift
-//! against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
-//! and `pkgs/id/examples/roc-stdio/platform.roc`. Pure safe Rust integration test
-//! verifying streaming `HashProfile::AtlasChunkSha256Utf8` multibyte UTF-8 updates
-//! with zero `unsafe` blocks, zero FFI exports, and zero Roc host ABI bindings.
-//! Refs #20792, Refs #20785.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::hash_profile::ProfileDispatch;

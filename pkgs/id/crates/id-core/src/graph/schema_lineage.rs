@@ -238,7 +238,6 @@ fn content_ref(id: &ContentId) -> Value {
     ])
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn content_from(value: &Value) -> Result<ContentId, LineageError> {
     let Value::Array(parts) = value else {
         return Err(LineageError::Malformed("content id is not an array"));
@@ -319,7 +318,6 @@ impl Derivative {
     ///
     /// [`LineageError::Malformed`] for anything but the exact layout
     /// [`Self::payload_bytes`] writes.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_payload(bytes: &[u8]) -> Result<Self, LineageError> {
         let value =
             decode_canonical(bytes).map_err(|_| LineageError::Malformed("not canonical CBOR"))?;

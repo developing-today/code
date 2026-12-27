@@ -28,24 +28,19 @@ exit with status `0`.
   with mode `0o700` (removed on failure so partial bundles are never left
   behind). `--wasm-memory`, when supplied, must be a positive decimal integer
   without leading zeros in `1..4294967296` bytes (4 GiB).
-- `check <bundle> [--source <entry>] [--json]` — validates `provenance.json`
-  (schema `2` or legacy schema `1`) and `module.wasm` against the active
-  compiler pin in `pkgs/id/nix/roc-version` and the resolved Roc entrypoint.
-  Passing `--source <entry>` also verifies the receipt's recorded `"source"`
-  entry basename (a regular `.roc` file) and SHA-256 against `<entry>`, failing
-  closed on schema `1` receipts because they do not record a source entry.
+- `check <bundle>` — validates `provenance.json` and `module.wasm` against the
+  active compiler pin in `pkgs/id/nix/roc-version` and the resolved Roc
+  entrypoint.
 
-For automation, `check <bundle> [--source <entry>] --json` writes the validated
-receipt (schema `2`, or legacy schema `1`) as one JSON line only after every
-check passes. A failure still returns status `1` and reports its reason on
-stderr with no stdout. Without `--json`, the success message remains
-human-readable. JSON output is not an attestation.
+For automation, `check <bundle> --json` writes the validated schema-1 receipt
+as one JSON line only after every check passes. A failure still returns status
+`1` and reports its reason on stderr with no stdout. Without `--json`,
+the success message remains human-readable. JSON output is not an attestation.
 
 The expected compiler version pin is read from `pkgs/id/nix/roc-version`.
 Version checks enforce a 15-second timeout and `roc build` enforces a
 240-second timeout; the compiler binary's SHA-256 is re-checked after both
-`roc version` and `roc build`, and the `.roc` source entry's SHA-256 is
-re-checked after `roc build`, to reject mid-run replacement or edits.
+`roc version` and `roc build` to reject mid-run replacement.
 
 ## Receipt schema and guarantees
 
@@ -53,18 +48,14 @@ re-checked after `roc build`, to reject mid-run replacement or edits.
 `module.wasm` (verified to be a regular, non-symlink file starting with the
 core WebAssembly v1 magic/version header `\x00asm\x01\x00\x00\x00`) and a
 structured `provenance.json` (regular, non-symlink file capped at 4,096 bytes)
-with exact schema `2` (#26108):
+with exact schema `1`:
 
 ```json
 {
-  "schema": 2,
+  "schema": 1,
   "compiler": {
     "version": "<pkgs/id/nix/roc-version>",
     "entrypoint_sha256": "<64 lowercase hex chars>"
-  },
-  "source": {
-    "name": "<entry>.roc",
-    "sha256": "<64 lowercase hex chars>"
   },
   "artifact": {
     "name": "module.wasm",
@@ -72,9 +63,6 @@ with exact schema `2` (#26108):
   }
 }
 ```
-
-Legacy schema `1` receipts (which omit the `"source"` object) remain accepted
-by `check <bundle>` unless `--source <entry>` is passed.
 
 If the resolved command is a launcher (including the repository's Nix wrapper),
 its `entrypoint_sha256` covers the launcher, not anything it executes. To bind

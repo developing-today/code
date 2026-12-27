@@ -1,5 +1,3 @@
-//! Content-address core identity: the Iroh BLAKE3-256 content ID and its profile token.
-//!
 //! Content-address core identity: the raw exact-byte Iroh BLAKE3-256
 //! content ID with its profile token, and the existing Iroh binary and
 //! text forms preserved unchanged (slice A9120-content-id, issue #10227;
@@ -252,7 +250,7 @@ pub fn parse_content_text(
     policy: ParsePolicy,
 ) -> Result<ContentId, ContentIdError> {
     match form {
-        ContentTextForm::Profiled => match Id::parse_text_with(text, policy)? {
+        ContentTextForm::Profiled => match Id::parse_text_with(text, &policy)? {
             Id::Content(id) => Ok(id),
             // A well-formed ID of another shape is not a content ID.
             other => Err(ContentIdError::Shape(IdShapeError::UnsupportedShape {

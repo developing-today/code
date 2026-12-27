@@ -550,7 +550,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scoped_ledger_observability_tracks_headroom_and_tombstones() -> Result<(), BudgetError> {
+    fn scoped_ledger_observability_tracks_headroom_and_tombstones() {
         let mut limits = BTreeMap::new();
         limits.insert((Scope::Node, Dimension::PeerSlots), 10);
         let mut ledger = ScopedLedger::new(limits, 30);
@@ -565,7 +565,9 @@ mod tests {
         let mut vec = Vector::new();
         vec.insert(Dimension::PeerSlots, 4);
         let id = [7u8; 32];
-        ledger.reserve(id, vec, vec![Scope::Node], 100, 10)?;
+        ledger
+            .reserve(id, vec, vec![Scope::Node], 100, 10)
+            .expect("reserve within cap");
         assert_eq!(ledger.open_reservation_count(), 1);
         assert_eq!(ledger.tombstone_count(), 0);
         assert_eq!(
@@ -573,7 +575,7 @@ mod tests {
             Some(6)
         );
 
-        ledger.close(&id)?;
+        ledger.close(&id).expect("close open reservation");
         assert_eq!(ledger.open_reservation_count(), 0);
         assert_eq!(ledger.tombstone_count(), 1);
         assert_eq!(ledger.reservation_count(), 1);
@@ -581,11 +583,10 @@ mod tests {
             ledger.available(&Scope::Node, Dimension::PeerSlots),
             Some(10)
         );
-        Ok(())
     }
 
     #[test]
-    fn child_allocator_can_forward_checks_deadline_hops_and_slots() -> Result<(), AllocError> {
+    fn child_allocator_can_forward_checks_deadline_hops_and_slots() {
         let mut vec = Vector::new();
         vec.insert(Dimension::Hops, 2);
         vec.insert(Dimension::PeerSlots, 1);
@@ -602,8 +603,9 @@ mod tests {
 
         let mut child_vec = Vector::new();
         child_vec.insert(Dimension::Hops, 1);
-        alloc.allocate("peer-a", child_vec, 10)?;
+        alloc
+            .allocate("peer-a", child_vec, 10)
+            .expect("allocate sole peer slot");
         assert!(!alloc.can_forward(10));
-        Ok(())
     }
 }

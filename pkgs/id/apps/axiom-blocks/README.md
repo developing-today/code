@@ -16,7 +16,7 @@ Each room displays two synchronized **7×5** planes side-by-side (or stacked whe
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions (`app.toml`):** `purity = "pure"`, `permissions = ["graph", "graph.read"]`
-- **Runtime `wants` (`game/Game.roc`):** unconditionally returns `"{}"` (`wants = |_m| "{}"`; graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
+- **Runtime `wants` (`game/Game.roc`):** unconditionally emits `{"v":1,"subscribe":[],"requests":[]}` (graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
 
 ## Controls
 
@@ -165,9 +165,7 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```
 
@@ -178,27 +176,3 @@ snapshot replay and score agree); the board declares a button row
 `[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]` for the
 default-controls deck, auto text box and Quake terminal, states the goal
 with par danger warnings, and grades a full clear S/A/B/C/D.
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, 8-field record at `game/Game.roc:63-73`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
-  platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:1248-1249` unconditionally returns
-  `"{}"` (zero live subscriptions or capability requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
-  note the manifest-vs-code discrepancy that `app.toml` declares
-  `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
-  though the guest emits no runtime `graph` requests (36 inline `expect`
-  checks in `game/Game.roc`).

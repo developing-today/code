@@ -473,7 +473,6 @@ impl ExtendedTime {
     /// # Errors
     ///
     /// Any [`TimeTagError`] rule in the module docs.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, TimeTagError> {
         let Value::Map(entries) = value else {
             return Err(TimeTagError::NotAMap);
@@ -546,7 +545,6 @@ impl ExtendedTime {
         Ok(())
     }
 
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn set_fraction(&mut self, key: i64, value: &Value) -> Result<(), TimeTagError> {
         if self.fraction.is_some() {
             return Err(TimeTagError::MultipleFractions);
@@ -646,7 +644,6 @@ impl ExtendedTime {
     }
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn u8_of(value: &Value, key: i64) -> Result<u8, TimeTagError> {
     let n = uint_at_most(value, u64::from(u8::MAX), key)?;
     u8::try_from(n).map_err(|_| TimeTagError::InvalidValue { key })

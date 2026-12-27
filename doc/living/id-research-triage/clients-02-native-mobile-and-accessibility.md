@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21481`, `#21535`, `#21537`, `#194`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27 at `5573de5ddb`)**: Foundational portions of Packets **C2-A/C2-D**, **C2-B**, and **C2-E** have landed on `main` since the `1fa949378b` triage snapshot:
->
-> - **Packets C2-A & C2-D (`IDEA-0640`, `IDEA-0357`)**: Shared semantic document lowering across HTML, terminal, Gopher, and Gemini targets is implemented in `pkgs/id/crates/id-render/src/lower_semantic.rs` (`SemanticDocAction`, `SemanticDocNode`, `SemanticDoc`, `lower_semantic_html`, `lower_semantic_terminal`), `pkgs/id/crates/id-render/src/lower_semantic/protocols.rs` (`lower_semantic_gopher`, `lower_semantic_gemini`), `pkgs/id/crates/id-render/src/lower_semantic/composite.rs`, and `pkgs/id/crates/id-render/src/lower_semantic/composite_line.rs`; full WCAG 2.2 AA / UAX #9/#29/#11 verification and the multi-renderer preview fixture consumer (`IDEA-0352`) remain open.
-> - **Packet C2-B (`IDEA-0642`)**: Native shell audio cue modeling is implemented in `pkgs/id/crates/id-native-shell/src/audio.rs` (`AudioCueModel`, `AudioModel`, `CuePhase`, `cue_tone_hz`, `from_surface`, `from_view`); declarative `Ui.roc` music, spatial sound, and speech primitives remain open.
-> - **Packet C2-E (`IDEA-0347`, `#194`)**: Seitan token generation and parsing are implemented in `pkgs/id/crates/id-directory/src/seitan/token.rs` (`ALPHABET`, `TOKEN_LEN`, `PLUS_INDEX`, `Token`, `TokenError`, `generate`, `parse`); real-client Seitan accept fixture capture, Burrow blocked-dig oracle tests (`IDEA-0346`), and Packet C2-C (`IDEA-0345`, `IDEA-0354`, `IDEA-0355`) remain open.
-
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                            |
@@ -72,3 +66,15 @@
 - **Problem statement**: Burrow's oracle needs explicit blocked-dig rock vs soil assertions, and Keybase Seitan vectors lack a real-client accept signature sample (`#194`).
 - **Acceptance criteria**:
   1. Add Burrow blocked-dig oracle tests and attach a captured real-client Seitan accept fixture.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0345` | 3 | **Clustered -> Packet C2-C** | Wire a bold font asset in the native shell renderer so bold UI spans are visually distinct. |
+     | `IDEA-0346` | 3 | **Clustered -> Packet C2-E** | Burrow blocked-dig semantics distinguishing attempted moves from successful excavations in the oracle. |
+     | `IDEA-0347` | 3 | **Clustered -> Packet C2-E** | Capture a real-client Keybase Seitan accept sample (`#194` capture blocker). |
+     | `IDEA-0352` | 3 | **Clustered -> Packet C2-D** | Give `id-render` a fixture-based preview consumer comparing native and web action IDs and a11y roles. |
+     | `IDEA-0354` | 3 | **Clustered -> Packet C2-C** | Native reference shell with a settled WIT/component-model boundary for hosted components. |
+     | `IDEA-0355` | 3 | **Clustered -> Packet C2-C** | One `id-shell` v1 contract across missing shells (Android, more-shells v2 completion rung, third-party). |
+     | `IDEA-0357` | 3 | **Clustered -> Packet C2-D** | Semantic presentation: one tagged state consumed by many renderers with portable theme format. |
+     | `IDEA-0546` | 3 | **Deduped -> open `#21481`** | VRChat-style static Performance Rank budgets and trust-tiered safety shields is verbatim `#21481`. |
+     | `IDEA-0640` | 2 | **Clustered -> Packet C2-A** | WCAG 2.2 AA lowering, UAX #9 BiDi isolation + Trojan-Source stripping, and UAX #29/#11 cell widths in `id-render` and `id-tui-shell`. |
+     | `IDEA-0642` | 2 | **Clustered -> Packet C2-B** | Declarative audio, music, spatial sound, and speech components (`audio-cue`, `music-score`, `ambient-loop`, `spatial-source`, `speech-utterance`). |

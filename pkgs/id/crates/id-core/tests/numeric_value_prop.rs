@@ -95,11 +95,8 @@ fn parts_binary(value: &NumericValue) -> (bool, u128, i128) {
 /// Exact reconstruction of `sig * 2^exp` as an `f64`, stepping the
 /// power so no intermediate over- or underflows before the (finite,
 /// representable) result.
-// The significand is decomposed from an f64 by `parts_binary`, so it
-// is below 2^53 and the conversion to f64 is exact.
-#[allow(clippy::cast_precision_loss)] // f64-decomposed significand, exact - see #30152
-fn ldexp(significand: u128, mut exponent: i128) -> f64 {
-    let mut x = significand as f64;
+fn ldexp(significand: f64, mut exponent: i128) -> f64 {
+    let mut x = significand;
     while exponent != 0 {
         let step = exponent.clamp(-1000, 1000);
         x *= 2f64.powi(i32::try_from(step).unwrap());
@@ -201,7 +198,7 @@ fn extreme_f64_values_are_exact() {
         let numeric = NumericValue::from_f64(value).unwrap();
         let (negative, significand, exponent) = parts_binary(&numeric);
         assert_eq!(significand % 2, 1);
-        let magnitude = ldexp(significand, exponent);
+        let magnitude = ldexp(significand as f64, exponent);
         assert_eq!(if negative { -magnitude } else { magnitude }, value);
         assert_round_trip(&numeric);
     }
@@ -488,7 +485,7 @@ proptest! {
             prop_assert_eq!((negative, significand, exponent), (false, 0, 0));
         } else {
             prop_assert_eq!(significand % 2, 1);
-            let magnitude = ldexp(significand, exponent);
+            let magnitude = ldexp(significand as f64, exponent);
             prop_assert_eq!(if negative { -magnitude } else { magnitude }, x);
         }
         assert_round_trip(&value);

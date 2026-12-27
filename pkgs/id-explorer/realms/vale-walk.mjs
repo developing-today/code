@@ -321,7 +321,7 @@ export function createWalk(canvas,{interact,focus,arrive,blocked,step}={}) {
     if (!stick) return;
     const id=stick.id;
     stick=null;
-    try { if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture?.(id); } catch {}
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
   function stop() {
     releaseStick();
@@ -571,7 +571,7 @@ export function createWalk(canvas,{interact,focus,arrive,blocked,step}={}) {
     if (event.button!==0 || !event.isPrimary || stick || !visible() || modal()) return;
     suppressClick=true;
     stick={id:event.pointerId,x:event.clientX,y:event.clientY,dx:0,dy:0};
-    try { canvas.setPointerCapture?.(event.pointerId); } catch {}
+    canvas.setPointerCapture(event.pointerId);
     canvas.focus({preventScroll:true});
   });
   on(canvas,"pointermove",event=>{

@@ -6,17 +6,13 @@ export const group = (label, items, kind) => ({ label, kind, items: items.flat()
 export const keys = (...items) => group(undefined, items);
 
 /** Arrow keys around an optional middle key. Held arrows repeat. */
-export function pad([up, left, down, right], { mid, corners = {}, repeat, stick, stickRelease } = {}) {
+export function pad([up, left, down, right], { mid, corners = {}, repeat } = {}) {
   const arrow = (at, t, act, name) => act !== undefined && { at, t, do: act, name, tone: "arrow", repeat };
-  const out = group(undefined, [
+  return group(undefined, [
     arrow("up", "▲", up, "Up"), arrow("left", "◀", left, "Left"), mid && { ...mid, at: "mid" },
     arrow("right", "▶", right, "Right"), arrow("down", "▼", down, "Down"),
     ...Object.entries(corners).map(([at, item]) => item && { ...item, at }),
   ], "pad");
-  if (stick) out.stick = stick;
-  if (repeat !== undefined) out.repeat = repeat;
-  if (stickRelease !== undefined) out.stickRelease = stickRelease;
-  return out;
 }
 
 /** A value with − and + around it: `set(next)` is the command for a new value. */

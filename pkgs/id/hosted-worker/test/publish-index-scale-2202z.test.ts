@@ -15,7 +15,6 @@ import {
   publishPreimage,
   retract,
   type PublishIndexSql,
-  type PublishListCursor,
   type PublishInput,
 } from "../src/publish-index.ts";
 
@@ -36,9 +35,7 @@ function hashOf(n: number): string {
 async function setupMultiTenant() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  for (const file of readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort()) {
+  for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
     db.exec(readFileSync(join(migrationsDir, file), "utf8"));
   }
   for (const statement of PUBLISH_INDEX_SCHEMA_STATEMENTS) db.exec(statement);
@@ -63,7 +60,7 @@ async function setupMultiTenant() {
       "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by, revoked_at) VALUES (?, 'publisher', ?, ?, 'test', NULL)",
     ).run(binding, binding, at);
     db.prepare(
-      `INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at) VALUES (?, ?, 'fully_trusted', '["accept_data","send_data"]', 0, ?, 1, NULL, NULL)`,
+      "INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at) VALUES (?, ?, 'fully_trusted', '["accept_data","send_data"]', 0, ?, 1, NULL, NULL)",
     ).run(binding, binding, binding);
   }
 
@@ -137,7 +134,7 @@ test("lookupPublishBatch chunks >100 hashes and listPublishedByTenant exhausts k
 
   // Full keyset traversal for tenant A documents yields all 62 items with zero duplicates.
   const seen = new Set<string>();
-  let cursor: PublishListCursor | undefined;
+  let cursor = undefined;
   let pages = 0;
   for (;;) {
     const page = listPublishedByTenant(s.sql, BINDING_A, { kind: "document", limit: 15, cursor });

@@ -1,88 +1,25 @@
 # `cargo-zigbuild` & Nix Cross-Compilation Workflows
 
-- **Slug**: `cargo-zigbuild-nix-cross-compilation`
-- **Category**: `software-tools`
+- **Status**: `r1` (Starter Draft)
 - **Lane**: Lane 3 — Languages, Apps & Runtimes (`research-library-lane3-b015-v1`)
-- **Status**: `r2` (Deep Research Complete)
-- **Last Researched**: `2026-12-26`
-- **Next Refresh**: `2027-03-26`
-- **Tracking**: `Refs #20785`
-- **Related Catalog Entries**:
-  - [Zig Cross-Compilation & `zig cc` Hermetic Toolchains](./zig-cross-compilation-abi-hermetic-toolchains.md)
-  - [Android 16 KB Memory Page Sizes & NDK ELF Alignment](../topics-concepts/android-16kb-page-size-ndk-elf-alignment.md)
-  - [Nix Rust Linker Audit (`rust-lld`, `mold`, `wild`)](./nix-rust-linker-audit-rust-lld-mold-wild.md)
-  - [Roc Programming Language & Platform Architecture](./roc.md)
+- **Last Verified**: 2026-12-21
+- **Tracking**: Refs #20785
 
-## 1. Executive Summary
+## Scope & Why It Matters
 
-Combining [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild) with **Nix flakes** (`crane` or `naersk`) enables a single `x86_64-linux` or `aarch64-darwin` build host to cross-compile Rust binaries with C/C++ dependencies (`ring`, `zstd-sys`, `libsqlite3-sys`) for `x86_64`/`aarch64` Linux (`glibc` version-pinned via target suffixes like `.2.17` or `.2.28`, plus `musl` static) and macOS (`MACOSX_DEPLOYMENT_TARGET`) without maintaining heavyweight multi-arch Docker sysroots. In pure Nix sandboxes, success depends on three concrete invariants: (1) pointing `ZIG_GLOBAL_CACHE_DIR` and `ZIG_LOCAL_CACHE_DIR` at writable `$TMPDIR` directories (never `$HOME`, which is `/homeless-shelter` inside Nix), (2) keeping cross-language ThinLTO disabled or strictly LLVM-version-locked between `rustc` and `zig cc`, and (3) recognizing where `zig cc` **cannot** replace **Android NDK r28+** (bionic sysroots, JNI headers, and mandatory 16 KB ELF `LOAD` segment alignment for Google Play's February 1, 2027 Android 15+ enforcement).
+Combining [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild) with Nix flakes promises single-host cross-compilation for `x86_64`/`aarch64` Linux (`glibc` version-pinned and `musl` static) and macOS (`MACOSX_DEPLOYMENT_TARGET`) without maintaining heavyweight multi-arch Docker sysroots. Documenting exact cache paths (`global_cache_dir`, `CARGO_TARGET_DIR`), `bindgen`/`libclang 18+` pinning for Zig `0.15+`, and Nix sandbox compatibility closes a recurring CI friction point.
 
-## 2. Architecture, History & Evolution
+## Research Questions for `r2` Promotion
 
-1. **The Rust Cross-Compilation Bottleneck**: Pure-Rust crates cross-compile smoothly once `rust-std` targets are installed, but real-world binaries almost always pull in C build scripts (`cc-rs`, `bindgen`, `cmake`). Historically, targeting older Linux distros required CentOS 7 / `manylinux` Docker containers so binaries would not bind to newer `GLIBC_2.34+` symbols.
-2. **`zig cc` as a Hermetic Sysroot**: Zig bundles Clang/LLVM alongside versioned `glibc` ABI stubs (generated via `ziglang/glibc-abi-tool`), `musl`, `compiler-rt`, and `libc++` headers inside one self-contained binary (see [`zig-cross-compilation-abi-hermetic-toolchains.md`](./zig-cross-compilation-abi-hermetic-toolchains.md)).
-3. **`cargo-zigbuild` Wrapper Layer**: `cargo-zigbuild` generates thin wrapper scripts invoking `zig cc -target <triple>` and injects `CARGO_TARGET_<TRIPLE>_LINKER`, `CC_<triple>`, `CXX_<triple>`, and `AR_<triple>` automatically—supporting `glibc` version suffixes (`--target aarch64-unknown-linux-gnu.2.17`) and respecting `MACOSX_DEPLOYMENT_TARGET` for macOS builds (without `MACOSX_DEPLOYMENT_TARGET`, Zig falls back to its own default minimum macOS version, per [`rust-cross/cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild)).
+1. **Nix Sandbox & Zig Cache Isolation**: Configure `ZIG_GLOBAL_CACHE_DIR` and `ZIG_LOCAL_CACHE_DIR` cleanly inside pure Nix derivations (`crane` / `naersk`).
+2. **Cross-Language LTO (`rustc` + `zig cc`)**: Verify LLVM version alignment required for ThinLTO across Rust and C crates (`ring`, `zstd`, `sqlite3`).
+3. **Android NDK vs. `zig cc`**: Test where `zig cc` can and cannot substitute for Android NDK r28 (`16 KB` ELF alignment + bionic sysroots).
 
-## 3. Mechanics: Nix Sandbox Isolation, `bindgen` & Cross-Language LTO
+## Related Catalog Entries
 
-### 1. Pure Nix Sandbox Cache Isolation (`crane` / `naersk`)
+- [Zig Cross-Compilation & `zig cc` Hermetic Toolchains](../software-tools/zig-cross-compilation-abi-hermetic-toolchains.md)
+- [Android 16 KB Memory Page Sizes & NDK ELF Alignment](../topics-concepts/android-16kb-page-size-ndk-elf-alignment.md)
 
-Inside a pure Nix Linux sandbox, `$HOME` is unwritable (`/homeless-shelter`) and network access is disabled. Because `zig cc` compiles `compiler-rt`, `libc` stubs, and `musl` objects on demand into its cache directory, omitting cache overrides causes immediate `AccessDenied` build failures:
+## Initial Sources
 
-- Set **`ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global-cache"`** and **`ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local-cache"`** in `preBuild` (or `env`) of the `crane` derivation.
-- Set **`CARGO_ZIGBUILD_CACHE_DIR="$TMPDIR/cargo-zigbuild-cache"`** (or `XDG_CACHE_HOME="$TMPDIR/xdg-cache"`) so wrapper scripts generated by `cargo-zigbuild` write cleanly inside the sandbox.
-- Preserve `CARGO_TARGET_DIR` isolation across `buildDepsOnly` and `buildPackage` phases in `crane` so compiled Zig `glibc`/`musl` stub artifacts are not unnecessarily invalidated when only workspace Rust sources change.
-
-### 2. `bindgen` / `libclang` Pinning with Zig `0.15+`
-
-- `bindgen` invokes `libclang` (`LIBCLANG_PATH` in Nix) to parse C headers while `cc-rs` invokes `zig cc` to compile C sources.
-- In Nix, explicitly set `LIBCLANG_PATH = "${pkgs.llvmPackages_18.libclang.lib}/lib"` (or newer matching `llvmPackages`) and pass target include flags via `BINDGEN_EXTRA_CLANG_ARGS_<triple>` pointing at the target headers rather than host `/usr/include`—otherwise `bindgen` emits host-architecture struct layouts (`x86_64` `c_char` signedness vs. `aarch64` unsigned `c_char`, or wrong `size_t` / `time_t` widths) while `zig cc` compiles for the target architecture.
-
-### 3. Cross-Language LTO (`rustc` + `zig cc`)
-
-- **Rust-only ThinLTO (`lto = "thin"`)**: Works reliably with `cargo-zigbuild` because LLVM bitcode stays inside `rustc` / `lld` and C static libraries (`libzstd.a`, `libsqlite3.a`) link as standard native ELF/Mach-O object files.
-- **Cross-Language LTO (`-Clinker-plugin-lto` + `-flto=thin` in C crates)**: Requires the **exact same LLVM major version** between `rustc`'s embedded LLVM and `zig cc`'s bundled Clang/LLVM. When `rustc` and `zig` ship different LLVM majors (common across Nixpkgs updates), bitcode verification fails at link time. For reproducible Nix CI, keep Rust-only ThinLTO enabled and avoid cross-language LTO unless `rustc` and `zig` LLVM majors are explicitly pinned together.
-
-## 4. Trade-Offs, Failure Modes & Android NDK Boundary
-
-| Build Target / Scenario                                         | `cargo-zigbuild` + Nix Flake                                                                        | Native Target Sysroot / Android NDK r28+                                                          | Recommendation                                                                                                                                               |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Linux `x86_64` / `aarch64` `glibc` (pinned `.2.17`/`.2.28`)** | Single host, no Docker, verify via `readelf -W --version-info`                                      | Requires `manylinux` container or full Nix `pkgsCross`                                            | **Use `cargo-zigbuild`** for fast single-host release binaries                                                                                               |
-| **Linux `musl` Static Binaries**                                | Hermetic `musl` + `compiler-rt` via `zig cc`                                                        | Nix `pkgsStatic` (rebuilds full C closure)                                                        | **`cargo-zigbuild`** for quick CLI builds; **`pkgsStatic`** for full Nix closure purity                                                                      |
-| **macOS Cross from Linux**                                      | Requires macOS SDK headers/stubs (`MACOSX_DEPLOYMENT_TARGET` must be set)                           | Native Apple Silicon runner / Xcode SDK                                                           | Prefer native macOS runner for codesigning & framework linking                                                                                               |
-| **Android `aarch64-linux-android` (`cdylib` `.so`)**            | Lacks Android NDK bionic headers, JNI/AAudio/Vulkan NDK libs, and automatic NDK r28 16 KB alignment | **NDK r28+** compiles 16 KB ELF `LOAD` alignment by default; AGP 8.5.1+ aligns uncompressed `.so` | **Use Android NDK r28+**, not `zig cc` (see [`android-16kb-page-size-ndk-elf-alignment.md`](../topics-concepts/android-16kb-page-size-ndk-elf-alignment.md)) |
-
-### Key Failure Modes
-
-1. **Silent `GLIBC` Symbol Drift**: Passing `--target x86_64-unknown-linux-gnu` without a `.2.xx` suffix links against Zig's default `glibc` version, which may still be newer than Debian Stable / RHEL 8 targets. Always assert max `GLIBC_*` versions in CI with `readelf -W --version-info`.
-2. **Host-Target `bindgen` ABI Mismatch**: Forgetting `BINDGEN_EXTRA_CLANG_ARGS_<triple>` causes `x86_64` host headers to leak into `aarch64` Rust FFI bindings, producing silent memory corruption at runtime.
-3. **Android 16 KB Page Rejection**: Shipping a `zig cc`-linked `.so` without `-z max-page-size=16384` and NDK r28 bionic compatibility risks rejection on Android 15+ devices under Google Play's February 1, 2027 enforcement deadline.
-
-## 5. Cross-Platform, Wasm & Android Implications
-
-- **Linux & Homelab `Fleet` (`x86_64` + `aarch64`)**: `cargo-zigbuild` inside a Nix flake lets a single Threadripper build node emit both `x86_64-unknown-linux-gnu.2.28` and `aarch64-unknown-linux-gnu.2.28` release artifacts for Raspberry Pi / ARM64 homelab nodes without QEMU user-mode emulation slowdowns.
-- **WebAssembly (`wasm32-unknown-unknown`)**: `cargo-zigbuild` is unnecessary for pure-Rust Wasm targets (`wasm-ld` or `wild` `0.11+` suffices), though `zig cc` can still compile C dependencies targeting `wasm32-wasi`.
-- **Android**: Keep Android native `.so` builds on **Android NDK r28+** via `cargo-ndk` (or Nix-wrapped NDK) to guarantee bionic ABI fidelity and 16 KB `LOAD` alignment.
-
-## 6. Verification Status: Verified Facts vs. Vendor Claims vs. Speculation
-
-- **Verified Facts (Primary Sources)**:
-  - `cargo-zigbuild` supports versioned `glibc` target suffixes (`*-gnu.<version>`) and respects `MACOSX_DEPLOYMENT_TARGET` (defaulting to Zig's built-in minimum macOS version if omitted) ([`rust-cross/cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild)).
-  - Android 15+ supports 16 KB virtual memory pages, Android NDK r28+ compiles 16 KB-aligned ELF segments by default, AGP 8.5.1+ aligns uncompressed `.so` files on 16 KB boundaries, and Google Play enforces 16 KB compliance starting February 1, 2027 ([Android Developers: Support 16 KB page sizes](https://developer.android.com/guide/practices/page-sizes), [Android Developers Blog](https://android-developers.googleblog.com/2025/07/transition-to-16-kb-page-sizes-android-apps-games-android-studio.html)).
-- **Tooling / Ecosystem Conventions**:
-  - Nix pure sandboxes require explicit writable `$TMPDIR` paths for `ZIG_GLOBAL_CACHE_DIR`, `ZIG_LOCAL_CACHE_DIR`, and `XDG_CACHE_HOME` because `$HOME` is read-only inside Linux derivations.
-- **Speculation / Open Local Verification**:
-  - Exact build-time speedup of `crane` + `cargo-zigbuild` vs. `pkgsCross` for `developing-today/code` (`id`, `super`, `fleet`) across `x86_64` and `aarch64` has **not** been benchmarked locally yet.
-  - Exact LLVM major parity between the repo's pinned `rustc` and `zig` versions for cross-language ThinLTO on `ring`/`zstd`/`sqlite3` must be checked per `flake.lock` bump.
-
-## 7. Relevance to `developing-today/code` (`id`, `Roc`, `Launchpad`, `Super`, `Fleet`)
-
-- **`id` & `Super`**: Single-host Nix + `cargo-zigbuild` CI jobs can cut release-matrix complexity for `x86_64` and `aarch64` Linux `id` and `super` binaries while pinning conservative `glibc` baselines for older homelab/VPS hosts.
-- **`Fleet` & Cloudflare Nix Binary Cache**: Combining `crane` + `cargo-zigbuild` with the Cloudflare Nix binary cache lets the Threadripper builder pre-populate ARM64 Linux artifacts rapidly without QEMU emulation overhead.
-- **`Roc` & `Launchpad`**: `Roc`'s Zig compiler backend already aligns with Zig's hermetic cross-compilation model; standardizing `ZIG_GLOBAL_CACHE_DIR` conventions across both `Roc` and `cargo-zigbuild` derivations prevents recurring Nix sandbox breakage.
-
-## 8. Primary Citations
-
-1. [GitHub — `rust-cross/cargo-zigbuild` (Versioned `glibc` Targets & `MACOSX_DEPLOYMENT_TARGET`)](https://github.com/rust-cross/cargo-zigbuild)
-2. [Android Developers — Support 16 KB Page Sizes (NDK r28+, AGP 8.5.1+ & Feb 1, 2027 Play Enforcement)](https://developer.android.com/guide/practices/page-sizes)
-3. [Android Developers Blog — Transition to 16 KB Page Sizes for Android Apps & Games (Jul 2025)](https://android-developers.googleblog.com/2025/07/transition-to-16-kb-page-sizes-android-apps-games-android-studio.html)
+- [rust-cross/cargo-zigbuild (GitHub)](https://github.com/rust-cross/cargo-zigbuild)

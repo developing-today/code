@@ -20,8 +20,6 @@ pub struct GraphArgs {
 /// Operations on a single portable collection.
 #[derive(Subcommand, Debug)]
 pub enum GraphCommand {
-    /// Manage signed branches of one exact owner binding in this collection.
-    Fork(ForkArgs),
     /// Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.
     Eval,
     /// Apply an app proposal from stdin as a single transaction.
@@ -179,13 +177,6 @@ pub enum GraphCommand {
         /// Local reference pack.
         #[arg(long)]
         pack: PathBuf,
-    },
-    /// Maintain a persistent `id.journal/v1` store: status, witness
-    /// handovers, prefix prunes, retention pins and fork resolution.
-    Journal {
-        /// Journal maintenance operation.
-        #[command(subcommand)]
-        action: crate::commands::graph_journal::GraphJournalAction,
     },
     /// Merge a verified pack without removing existing local data.
     Unpack {
@@ -434,114 +425,4 @@ pub struct GraphQueryIrArgs {
     /// Treat unauthorized named graphs as empty instead of returning `unauthorized_graph`.
     #[arg(long)]
     pub low_disclosure: bool,
-}
-
-/// Native forks stay inside the caller-authorized portable graph collection.
-#[derive(Args, Debug)]
-pub struct ForkArgs {
-    /// Signed name assertion ID returned by graph bind, never a bare name.
-    #[arg(long)]
-    pub binding: String,
-    /// Branch operation.
-    #[command(subcommand)]
-    pub action: ForkAction,
-}
-
-/// A personal edit may be publicly readable without being nominated.
-#[derive(Args, Debug, Default)]
-pub struct ForkIntent {
-    /// Mark new content as public. All inputs must already be public.
-    #[arg(long)]
-    pub public: bool,
-    /// Nominate a public edit as a candidate for ranking.
-    #[arg(long, requires = "public")]
-    pub nominate: bool,
-}
-
-/// A new portable file revision under one parent.
-#[derive(Args, Debug)]
-pub struct ForkEdit {
-    /// Exact parent descriptor ID.
-    pub parent: String,
-    /// New bytes in the parent's format.
-    pub source: PathBuf,
-    /// Publication intent.
-    #[command(flatten)]
-    pub intent: ForkIntent,
-}
-
-/// Operations on a signed lineage. No operation rebinds a name.
-#[derive(Subcommand, Debug)]
-pub enum ForkAction {
-    /// Authorize the signed binding target as the root of this lineage.
-    Start {
-        /// The owner explicitly attests that this root is publicly readable.
-        #[arg(long)]
-        public: bool,
-    },
-    /// Show the parents, children, provenance and binding history of a revision.
-    Inspect {
-        /// Exact revision descriptor ID.
-        target: String,
-    },
-    /// Compare revisions by ID, retaining line endings and positions.
-    Compare {
-        /// Left revision.
-        left: String,
-        /// Right revision.
-        right: String,
-    },
-    /// Branch from an exact revision, including an older head.
-    Create(ForkEdit),
-    /// Add a new revision with an explicit parent.
-    Update(ForkEdit),
-    /// Preview a three-way merge. Commit only with its exact review ID.
-    Merge {
-        /// Common ancestor.
-        base: String,
-        /// Left revision.
-        left: String,
-        /// Right revision.
-        right: String,
-        /// Confirm the immutable preview ID.
-        #[arg(long)]
-        review: Option<String>,
-        /// JSON array of explicit conflict resolutions from this preview.
-        #[arg(long, requires = "review")]
-        resolutions: Option<PathBuf>,
-        /// Publication intent.
-        #[command(flatten)]
-        intent: ForkIntent,
-    },
-    /// Record an immutable choice of one exact child.
-    Pin {
-        /// Parent descriptor.
-        parent: String,
-        /// Direct child descriptor.
-        child: String,
-        /// Why this child is pinned.
-        #[arg(long)]
-        reason: String,
-    },
-    /// Record the nominated child selected by a trusted ranking snapshot.
-    Follow {
-        /// Parent descriptor.
-        parent: String,
-        /// Private captured ranking JSON from the authorized resolver.
-        ranking: PathBuf,
-        /// Expected raw content ID of the ranking bytes, from trusted policy.
-        #[arg(long)]
-        expect: String,
-        /// Trusted policy ID required in the ranking trace.
-        #[arg(long)]
-        policy: String,
-        /// Why this selection follows the resolver.
-        #[arg(long)]
-        reason: String,
-    },
-    /// Read the original pin or ranked result without consulting live ranking.
-    Replay {
-        /// Signed choice property ID.
-        choice: String,
-    },
 }

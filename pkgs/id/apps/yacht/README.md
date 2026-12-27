@@ -63,18 +63,15 @@ past its caps) restores a new game.
 
 ## Build and test
 
-Per `app.toml` (`id = "yacht"`, `name = "Yacht"`, `version = "0.1.0"`,
-`primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`), this pure,
-permission-free app (`purity = "pure"`, `permissions = []`,
-`default_surface = "text"`, `line_mode = true`, web adapter route `/yacht`,
-`wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`, `roc-web-wasm`,
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
-from the shared `game/Game.roc` package (84 in-source `expect` tests in
-`game/Game.roc` plus 6 in `stdio/main.roc`, 90 total):
+Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
+`permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter
+route `/yacht`, `wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
+and `roc-ssh` from the shared `game/Game.roc` package (which carries the 84
+in-source `expect` tests):
 
 ```sh
 roc test game/main.roc        # 84 in-source expect tests in game/Game.roc
-roc test stdio/main.roc       # 6 in-source expect tests in stdio/main.roc
 bash program/build.sh         # builds program/yacht.wasm (roc-world)
 bash web/build.sh             # builds web/yacht-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/yacht-stdio (roc-stdio)
@@ -90,10 +87,3 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/yacht
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 726f6c6c  (roll)
 ```
-## Host ABI & Platform Contracts
-
-- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
-- **Manifest (`app.toml`):** `id = "yacht"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/yacht"`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/yacht-web.wasm"`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Target bindings:** `program/main.roc` (`Game.program` on `roc-world`), `web/main.roc` (`Game.program` on `roc-web-wasm`), and `stdio/main.roc` (custom `roc-stdio` wrapper over `Game.State`)
-- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `game/Game.roc` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)

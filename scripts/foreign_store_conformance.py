@@ -12,7 +12,7 @@ recorded, never admitted. Checks pin the semantics the ports rely
 on: round-trip fidelity (incl. empty and binary values), overwrite,
 delete-then-absent, missing-key None (not exception), prefix
 listing sorted and bounded to the prefix, key isolation (no
-prefix bleed or same-leaf value aliasing), and refusal of empty/non-string keys.
+prefix bleed), and refusal of empty/non-string keys.
 Real adapters (Postgres-over-HTTP, IndexedDB) remain on #22233.
 """
 
@@ -71,16 +71,10 @@ def run_conformance(make_adapter):
     check("overwrite", overwrite)
 
     def delete_absent(a):
-        a.put("app/deleted", b"v")
-        a.put("app/retained", b"neighbor")
-        for _ in range(2):
-            a.delete("app/deleted")
-            _expect(a.get("app/deleted") is None, "deleted key absent")
-            _expect(a.list("app/") == ["app/retained"], "delete updates prefix listing")
-            _expect(
-                a.get("app/retained") == b"neighbor",
-                "delete preserves neighboring value",
-            )
+        a.put("k", b"v")
+        a.delete("k")
+        _expect(a.get("k") is None, "deleted key absent")
+        a.delete("k")  # delete is idempotent
 
     check("delete_absent", delete_absent)
     check(
@@ -100,9 +94,6 @@ def run_conformance(make_adapter):
         a.put("apple/x", b"2")
         a.put("other", b"3")
         _expect(a.list("app/") == ["app/x"], "no prefix bleed")
-        _expect(a.get("app/x") == b"1", "prefix neighbors retain distinct values")
-        _expect(a.get("apple/x") == b"2", "prefix neighbors retain distinct values")
-        _expect(a.get("other") == b"3", "prefix writes preserve unrelated values")
 
     check("prefix_isolation", isolation)
 

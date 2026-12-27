@@ -47,12 +47,12 @@ export async function ok(pending) {
   return response;
 }
 
-export async function signIn(mf, signingPair) {
+export async function signIn(mf) {
   const auth = command => ok(mf.dispatchFetch(origin + "/try/store/auth", {
     method: "POST", body: JSON.stringify(command), headers: { origin, "content-type": "application/json" },
   }));
   const { ticket, options } = await (await auth({ op: "key" })).json();
-  const keys = signingPair ?? await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const id = Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString("hex");
   const signature = Buffer.from(await crypto.subtle.sign(
     "Ed25519", keys.privateKey, Buffer.from(options.challenge),

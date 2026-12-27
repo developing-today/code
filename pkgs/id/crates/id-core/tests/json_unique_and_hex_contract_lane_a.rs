@@ -1,10 +1,4 @@
 //! Integration contract tests for `id_core::json_unique` and `id_core::hex`.
-//!
-//! ABI.md drift audit (2026-12-27T00:05:09Z, base `2662b5814ea5`, Refs #20792, Refs #20785):
-//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust `id_core::json_unique`
-//! and `id_core::hex` contract tests with zero FFI exports, `unsafe` blocks,
-//! or Roc host ABI drift.
 
 use id_core::hex::hex_encode;
 use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};

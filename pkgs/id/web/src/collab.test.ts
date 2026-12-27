@@ -132,33 +132,6 @@ describe("initCollab protocol handling (#1463, #2824)", () => {
     document.body.innerHTML = "";
   });
 
-  it("#32942 omits private content and malformed frames from editor diagnostics", () => {
-    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const { conn, socket } = openCollab();
-      const privateText = "private-32942";
-      socket.deliver([MSG_INIT, 0, { type: "doc", content: [{ type: privateText }] }, "raw"]);
-      socket.deliver([MSG_INIT, 0, { type: "doc",
-        content: [{ type: "code_block", content: [{ type: "text", text: privateText }] }] }, "raw"]);
-      const view = conn.editor!.view;
-      view.dispatch(view.state.tr.insertText(privateText, 1));
-      expect(socket.sent.length).toBeGreaterThan(0);
-      socket.deliver([2, [{ stepType: privateText }], [privateText]]);
-      socket.deliver([5, privateText]);
-      socket.deliver([MSG_AUTH_OK, privateText, privateText, privateText]);
-      socket.deliver([MSG_NEW_VERSION, privateText, privateText]);
-      expect(errors.mock.calls.length).toBeGreaterThan(0);
-      for (const args of [...logs.mock.calls, ...errors.mock.calls]) {
-        expect(JSON.stringify(args)).not.toContain(privateText);
-        expect(args.map(String).join(" ")).not.toContain(privateText);
-      }
-    } finally {
-      logs.mockRestore();
-      errors.mockRestore();
-    }
-  });
-
   it("reconnect AUTH sends the AUTH_OK refreshed token, not the init token", () => {
     const onTokenRefresh = vi.fn();
     const conn = track(

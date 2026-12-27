@@ -14,8 +14,7 @@ explaining the rejection instead of failing silently.
 
 Declared in `app.toml`:
 
-- `id`: `"hex-minesweeper"`, `name`: `"Hex Minesweeper"`, `version`: `"0.1.0"`, `primary_genre`: `"puzzle"`, `genres`: `["puzzle", "logic"]`
-- `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/hex-minesweeper"`
+- `id`: `"hex-minesweeper"`, `route`: `"/hex-minesweeper"`, `mode`: `"adapter"`
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/hex-minesweeper-web.wasm"`
 - `purity`: `"pure"`, `permissions`: `[]` (`wants` returns `"{}"`)
@@ -74,16 +73,3 @@ node pkgs/id/apps/hex-minesweeper/test-web.mjs
 Build outputs: `program/hex-minesweeper.wasm`, `web/hex-minesweeper-web.wasm`, and `stdio/hex-minesweeper-stdio`. All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint costs), `GOAL`/`DANGER` lines, mines-left/safe-left/hints counts with an over-flagged warning, a verbatim `Buttons: [Hint] [Next] [Reset] [Help]` row whose labels work as typed (case-insensitive, with `r`/`f`/`c` aliases for the cell commands), rejection notices for every illegal input, capped/costly hints recorded as `"hint"` in the history, `next` escalating radius then mine count after a win and rematching after a loss, and `reset` preserving radius/mines on a fresh seed.
-## Host ABI & Platform Contracts
-
-`hex-minesweeper` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/hex-minesweeper"`, `wasm_bundle = "web/hex-minesweeper-web.wasm"`):
-
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/hex-minesweeper`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
-
-### Capabilities & Wants Contract
-
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:562-563`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
-- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

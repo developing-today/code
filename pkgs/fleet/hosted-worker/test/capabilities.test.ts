@@ -44,7 +44,6 @@ test("health answers publicly with the hosted door's identity", async () => {
     "secrets",
     "decisions",
     "feed",
-    "mcp-tools",
   ]);
   assert.deepEqual(body.auth, { rp_configured: true, tenancy_configured: true, service_auth_configured: true });
 });
@@ -137,7 +136,6 @@ test("capabilities mirrors the native shape with hosted values", async () => {
       ["secrets", "#17180"],
       ["decisions", "#18224"],
       ["feed", "#18229"],
-      ["mcp-tools", "#32235"],
     ],
   );
   const doorById = new Map(doc.doors.map((d) => [d.id, d]));
@@ -158,8 +156,6 @@ test("capabilities mirrors the native shape with hosted values", async () => {
   assert.equal(doorById.get("decisions")?.state, "live");
   // #18229 added the feed door.
   assert.equal(doorById.get("feed")?.state, "live");
-  // #32235 added the typed fleet.* MCP tools door.
-  assert.equal(doorById.get("mcp-tools")?.state, "live");
 });
 
 // Health reports metadata durability (#16096). Oracle: buildDeps in

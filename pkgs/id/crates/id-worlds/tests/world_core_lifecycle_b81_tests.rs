@@ -1,7 +1,3 @@
-//! ABI drift audit (`2026-12-26T04:04:50Z`): Rust-only `WorldCore` lifecycle test with no C FFI
-//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
-//!
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::{CapabilityBounds, WorldCore, WorldEventKind, WorldLimits, WorldScopes};

@@ -25,38 +25,25 @@ Seed zero route `dxaxdxaxdxax` alternates Bank and Player. It finishes with 12 c
 
 All chips are fictional, local to the run and have no monetary value. There are no purchases or external services. The seeded sequence is reproducible. Use `reset` to replay it. Snapshots use the `B1` encoding in `game/Game.roc` (odd length 15 to 27 UTF-8 bytes encoding the offset seed, current side/stake, and deal logbook; malformed or non-canonical snapshots fall back to `init(0)`).
 
-## Manifest & Platforms
+## Platforms and capabilities
 
 Declared in `app.toml`:
 
-- **Identity:** `id = "twin-banco"`, `name = "Twin Banco"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
-- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/twin-banco"`
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/twin-banco-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:233` declares `wants = |_m| "{}"`; 31 inline `expect` checks in `game/Game.roc`)
-- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`. From the repository root:
+- Route: `/twin-banco` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/twin-banco-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+
+## Tests and builds
+
+Run in the pinned ID build environment from `pkgs/id/apps/twin-banco/` (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/twin-banco/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/twin-banco/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/twin-banco/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/twin-banco/stdio/build.sh
+roc test game/main.roc        # 31 expect checks in game/Game.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 Arcade pass (lane RJ): word/button controls (`player`/`bank`/`tie`/`stake`/`deal`, enter/space deals), goal-progress and last-deal warnings in view, and `next` after a result starts a fresh shoe instead of replaying the same seed. Arcade-quarter pass (lane WV, issue #31641 tranche FR): bracketed/capitalized button labels and aliases (`banker`, `p`/`b`/`t`, `1`/`2`, `go`, `h`/`?`, `r`, `n`) all drive the same commands as the declared state-aware `Buttons: [...]` row; invalid input, premature `next`, and locked stakes give status feedback; the view carries Goal/DANGER/Hint lines; `next` preserves the finished side/stake setup on the escalated seed; win, lose, bust, and draw are playable to completion in expects; the legacy `B1` snapshot format is unchanged.

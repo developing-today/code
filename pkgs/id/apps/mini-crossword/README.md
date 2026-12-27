@@ -27,10 +27,3 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/mini-crossword/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mini-crossword/stdio/build.sh
 node pkgs/id/apps/mini-crossword/test-web.mjs
 ```
-
-## Host ABI & Platform Contracts
-
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). `wants = |_m| "{}"` at `game/Game.roc:902` matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/mini-crossword.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. Built by standalone `web/build.sh` to `web/mini-crossword-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:40`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/mini-crossword-stdio`.
-- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

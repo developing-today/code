@@ -20,7 +20,7 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/compass-flip-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `"{}"` from `wants`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
 - **Tests:** 12 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), including full win and lose playthroughs
 
 From this app's directory inside the `pkgs/id` Nix development shell:
@@ -50,9 +50,3 @@ Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/spac
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
-  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (lines 25, 395),
-  matching `purity = "pure"` and `permissions = []` in `app.toml` per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (verified by 12 inline `expect` tests in `game/Game.roc`).

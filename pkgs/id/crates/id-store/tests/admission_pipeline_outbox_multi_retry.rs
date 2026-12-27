@@ -1,10 +1,4 @@
 //! Multi-attempt OutboxHook retry convergence oracle for `AdmissionPipeline::run` (issue #10192).
-//!
-//! ABI.md drift audit (2026-12-26T23:31:37Z, base `6b9baf186025`, Refs #20792, Refs #20785):
-//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust multi-attempt
-//! `OutboxHook` retry convergence oracle for `AdmissionPipeline::run` with
-//! zero FFI exports, `unsafe` blocks, or Roc host ABI drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

@@ -39,7 +39,6 @@ use crate::graph_journal_store::{
 };
 
 mod codec;
-mod gossip;
 mod handover_prune;
 mod reconcile_replay;
 mod types;
@@ -61,7 +60,6 @@ use reconcile_replay::{
     walk_strict_chain_from_tables,
 };
 
-pub use gossip::{GossipApplyReport, GossipSeed};
 pub use types::{
     ArchivedForkEntry, HandoverOutcome, JournalMaintenanceError, JournalPinReason,
     JournalRetentionPin, MAX_RETENTION_PIN_ID_BYTES, PruneOutcome, PruneReport, ReconcileOutcome,

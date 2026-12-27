@@ -1,4 +1,3 @@
-import routes.Heuristic
 import routes.GridPath
 
 Consumer := {}.{}
@@ -347,6 +346,3 @@ expect {
         _ => Bool.False
     }
 }
-
-expect Heuristic.manhattan({ x: 4, y: 1 }, { x: 1, y: 5 }) == 7
-    and Heuristic.chebyshev({ x: 4, y: 1 }, { x: 1, y: 5 }) == 4

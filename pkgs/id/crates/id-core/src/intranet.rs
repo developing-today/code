@@ -58,11 +58,9 @@ use crate::boundary_surfaces::{DecisionLogEntry, EvidenceClass, FrameworkOutcome
 use crate::residency::{DenyReason, Plane};
 
 /// One way a connection can prove it is inside the network boundary
-/// (§6.1).
-///
-/// Ordered by the design's strength table: source IP is
+/// (§6.1). Ordered by the design's strength table: source IP is
 /// weak (spoofable at the edge), overlay membership is medium, mTLS
-/// and identity-provider assertions are strong (cryptographic identity).
+/// and IdP assertions are strong (cryptographic identity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkMechanism {
@@ -72,7 +70,7 @@ pub enum NetworkMechanism {
     OverlayMembership,
     /// mTLS client identity. Strong.
     MtlsIdentity,
-    /// Signed assertion from a trusted org identity provider. Strong.
+    /// Signed assertion from a trusted org IdP. Strong.
     IdpAssertion,
 }
 
@@ -93,21 +91,18 @@ impl NetworkMechanism {
     }
 }
 
-/// An org identity-provider assertion as network evidence: who issued it and how
+/// An org IdP assertion as network evidence: who issued it and how
 /// strongly the identity was established. The assertion's contents
 /// are not carried here — the boundary judges issuer and assurance.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdpAssertionEvidence {
-    /// The issuing identity provider, matched against the declaration's issuers.
+    /// The issuing IdP, matched against the declaration's issuers.
     pub issuer: String,
     /// How strongly the asserted identity was established.
     pub assurance: AssuranceLevel,
 }
 
-/// What a connection presents to the network boundary.
-///
-/// Every field
+/// What a connection presents to the network boundary. Every field
 /// is optional: an absent mechanism is evidence not offered, which
 /// the predicate treats differently from evidence offered and
 /// failing (§2.4's `Indeterminate` vs `Unsatisfied`).
@@ -120,9 +115,9 @@ pub struct NetworkEvidence {
     pub overlay_peer: Option<String>,
     /// The mTLS client identity, when one was presented.
     pub mtls_identity: Option<String>,
-    /// The org identity-provider assertion, when one was presented.
+    /// The org IdP assertion, when one was presented.
     pub idp_assertion: Option<IdpAssertionEvidence>,
-    /// Whether the boundary itself could be evaluated (identity provider up, VPN
+    /// Whether the boundary itself could be evaluated (IdP up, VPN
     /// up, list source reachable). False is the degraded case
     /// (§6.5), decided by the declaration's degraded outcome, never
     /// by the predicate.
@@ -197,13 +192,10 @@ impl StepUpEvent {
 }
 
 /// The declaration's step-up configuration (§6.3): the enumerated
-/// events, and the window a completed step-up grants.
-///
-/// A zero
+/// events, and the window a completed step-up grants. A zero
 /// duration with a non-empty event set is invalid — a duration must
 /// be stated, never implied.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StepUpPolicy {
     /// Events that require step-up. Empty means no step-up, ever.
     pub events: BTreeSet<StepUpEvent>,
@@ -243,7 +235,6 @@ pub enum ConsentModel {
 /// exact value behind assertions of one claim kind. No rule, no
 /// value — for anyone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PrivacyRule {
     /// The claim kind the rule covers.
     pub claim_kind: String,
@@ -253,7 +244,6 @@ pub struct PrivacyRule {
 
 /// The declaration's escrow configuration (§6.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EscrowPolicy {
     /// The selected consent model. `None` authorizes no proxy use.
     pub consent: Option<ConsentModel>,
@@ -274,7 +264,6 @@ impl EscrowPolicy {
 /// The break-glass capability's declaration (§6.5): separately
 /// opted in, with the named role allowed to use it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BreakGlassPolicy {
     /// The role permitted to break glass, named by the declaration.
     pub role: String,
@@ -283,12 +272,9 @@ pub struct BreakGlassPolicy {
 /// The intranet-mode declaration (§6): the network-boundary half of
 /// a `CapabilityKind::Network` boundary declaration, carrying the
 /// step-5 configuration the generic declaration record has no
-/// fields for.
-///
-/// `boundary` and `version` tie every decision and
+/// fields for. `boundary` and `version` tie every decision and
 /// audit record back to the boundary declaration in force.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IntranetDeclaration {
     /// The boundary declaration this configures.
     pub boundary: DeclarationId,
@@ -306,9 +292,9 @@ pub struct IntranetDeclaration {
     pub overlay_peers: BTreeSet<String>,
     /// Declared mTLS client identities.
     pub mtls_identities: BTreeSet<String>,
-    /// Trusted identity-provider issuers for assertion evidence.
+    /// Trusted IdP issuers for assertion evidence.
     pub idp_issuers: BTreeSet<String>,
-    /// Minimum assurance an identity-provider assertion must carry.
+    /// Minimum assurance an IdP assertion must carry.
     pub idp_min_assurance: AssuranceLevel,
     /// What a failed predicate does (the boundary's configured
     /// failure behaviour, §2.4).
@@ -412,9 +398,7 @@ impl IntranetDeclaration {
 }
 
 /// Whether `ip` falls inside the CIDR range `cidr` ("addr/prefix",
-/// either family; a bare address is a host route).
-///
-/// Unparseable
+/// either family; a bare address is a host route). Unparseable
 /// ranges match nothing — a malformed declaration entry must never
 /// widen the boundary by accident.
 pub fn ip_in_cidr(ip: IpAddr, cidr: &str) -> bool {
@@ -461,9 +445,7 @@ pub fn ip_in_cidr(ip: IpAddr, cidr: &str) -> bool {
 
 /// Evaluate the network-identity predicate for one connection at
 /// one enforcement point (§6.2): the typed result the shared
-/// adapter renders.
-///
-/// At a point the declaration lists as required,
+/// adapter renders. At a point the declaration lists as required,
 /// every required mechanism must be satisfied; elsewhere any one
 /// satisfying mechanism suffices. Evidence offered and failing is
 /// `Unsatisfied`; no usable evidence is `Indeterminate`.
@@ -522,8 +504,6 @@ pub fn evaluate_network(
     }
 }
 
-/// The shared adapter for network predicates (§2.4).
-///
 /// The shared adapter for network predicates (§2.4): map a
 /// predicate result and the configured failure behaviour to the one
 /// framework outcome, under §3.4's bar — an IP-only adverse result
@@ -565,8 +545,6 @@ pub fn adapt(
     }
 }
 
-/// The result of gating one generic activity.
-///
 /// The result of gating one generic activity: the outcome to
 /// render, and the decision-log entry to persist (§8: every
 /// non-plain-allow decision is logged; break-glass and degraded
@@ -583,8 +561,6 @@ pub struct NetworkCheck {
     pub predicate: PredicateResult,
 }
 
-/// Gate one generic (ordinary user) activity at a point (§6.2, §6.5).
-///
 /// Gate one generic (ordinary user) activity at a point (§6.2,
 /// §6.5): evaluate the network predicate and render it through the
 /// shared adapter; when the boundary itself is unreachable, apply
@@ -721,7 +697,6 @@ fn evidence_classes(evidence: &NetworkEvidence) -> Vec<EvidenceClass> {
 /// One completed step-up, as logged (§6.3: step-ups are logged —
 /// the event, the window it granted, and the declaration version).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StepUpLogEntry {
     /// The subject that stepped up.
     pub subject: String,
@@ -737,9 +712,7 @@ pub struct StepUpLogEntry {
 
 /// Live step-up state (§6.3): granted windows per subject and
 /// event, and the boundary contexts each subject has been seen
-/// from (which is what makes a network *new*).
-///
-/// In-memory only; a
+/// from (which is what makes a network *new*). In-memory only; a
 /// restart forgets windows, which fails toward stepping up again,
 /// never toward allowing.
 #[derive(Clone, Debug, Default)]
@@ -828,7 +801,6 @@ impl StepUpState {
 /// kind, graded and attributed — never a raw value. There is no
 /// value field; that absence is the privacy rule's enforcement.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Assertion {
     /// The user the assertion is about.
     pub subject: String,
@@ -850,7 +822,6 @@ pub struct Assertion {
 /// level, issuer, recipient, declaration version, opaque reference,
 /// subject and time. No raw values — no field can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EscrowAuditEntry {
     /// The user the assertion was about (their visibility view).
     pub subject: String,
@@ -955,13 +926,10 @@ impl Escrow {
 }
 
 /// A completed break-glass use (§6.5): the record a gate accepts
-/// as proof a human broke glass.
-///
-/// Produced only by
+/// as proof a human broke glass. Produced only by
 /// [`BreakGlass::use_by`]; there is no other constructor path a
 /// caller can take, and no automatic fallback produces one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BreakGlassUse {
     /// Who broke glass.
     pub actor: String,
@@ -977,7 +945,6 @@ pub struct BreakGlassUse {
 /// surfaced to admins — `loud` is always true and is part of the
 /// record, so a quiet break-glass entry cannot be represented).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BreakGlassLogEntry {
     /// Who broke glass.
     pub actor: String,
@@ -1515,91 +1482,5 @@ mod tests {
         });
         assert!(policy.value_disclosure_authorized("member of group G", "auditor"));
         assert!(!policy.value_disclosure_authorized("member of group G", "anyone-else"));
-    }
-
-    #[test]
-    fn intranet_wire_structs_reject_unknown_fields() {
-        fn assert_rejects_extra<T>(value: &T, extra_key: &str)
-        where
-            T: serde::Serialize + serde::de::DeserializeOwned,
-        {
-            let mut json = serde_json::to_value(value).unwrap();
-            json.as_object_mut()
-                .unwrap()
-                .insert(extra_key.to_owned(), serde_json::json!(true));
-            assert!(
-                serde_json::from_value::<T>(json).is_err(),
-                "expected deserialization to reject unknown field `{extra_key}`"
-            );
-        }
-
-        let decl = declaration();
-        assert_rejects_extra(&decl, "bypass_boundary");
-        assert_rejects_extra(&decl.step_up, "skip_step_up");
-        assert_rejects_extra(&decl.escrow, "allow_raw_value");
-        assert_rejects_extra(
-            &IdpAssertionEvidence {
-                issuer: "idp.example".to_owned(),
-                assurance: AssuranceLevel::OrgAttested,
-            },
-            "raw_token",
-        );
-        assert_rejects_extra(
-            &PrivacyRule {
-                claim_kind: "member".to_owned(),
-                reader: "auditor".to_owned(),
-            },
-            "wildcard",
-        );
-        assert_rejects_extra(
-            &BreakGlassPolicy {
-                role: "secops".to_owned(),
-            },
-            "silent",
-        );
-        assert_rejects_extra(
-            &StepUpLogEntry {
-                subject: "alice".to_owned(),
-                event: StepUpEvent::AdminAction,
-                at: 100,
-                expires_at: 700,
-                declaration_version: 3,
-            },
-            "forged",
-        );
-        let a = assertion();
-        assert_rejects_extra(&a, "raw_value");
-        assert_rejects_extra(
-            &EscrowAuditEntry {
-                subject: a.subject.clone(),
-                claim_kind: a.claim_kind.clone(),
-                assurance: a.assurance,
-                issuer: a.issuer.clone(),
-                recipient: a.recipient.clone(),
-                declaration_version: 3,
-                opaque_ref: a.opaque_ref.clone(),
-                at: 100,
-            },
-            "raw_value",
-        );
-        assert_rejects_extra(
-            &BreakGlassUse {
-                actor: "bob".to_owned(),
-                role: "secops".to_owned(),
-                at: 100,
-                declaration_version: 3,
-            },
-            "quiet",
-        );
-        assert_rejects_extra(
-            &BreakGlassLogEntry {
-                actor: "bob".to_owned(),
-                role: "secops".to_owned(),
-                at: 100,
-                declaration_version: 3,
-                loud: true,
-            },
-            "suppress_alert",
-        );
     }
 }

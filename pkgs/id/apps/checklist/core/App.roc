@@ -1,4 +1,3 @@
-import lib.RocNum
 import lib.Ui
 import lib.Line
 import sync.OrderedLog
@@ -598,7 +597,7 @@ sync_all = |model| {
         ..model,
         replicas: List.map(model.replicas, |r| {
             own = Dict.get(highest, r.name) ?? 0
-            { ..r, ops: everything, seq: RocNum.max_u64(r.seq, own + 1) }
+            { ..r, ops: everything, seq: max_u64(r.seq, own + 1) }
         }),
         last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
     }
@@ -684,8 +683,8 @@ op_lt = |a, b| {
 ## snapshot. Advance the writer past those IDs before accepting new edits.
 with_log : Str, U64, List(Op) -> Replica
 with_log = |name, next, ops| {
-    own = List.fold(ops, 0, |acc, o| if o.writer == name { RocNum.max_u64(acc, o.seq) } else { acc })
-    { name, ops, seq: RocNum.max_u64(next, own + 1) }
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
+    { name, ops, seq: max_u64(next, own + 1) }
 }
 
 has_replica : Model, Str -> Bool
@@ -861,6 +860,7 @@ digest_line = |it| {
     o = if it.rank_conflict { "O" } else { "-" }
     "${it.uid}|${it.list}|${it.text}|${mark}|${t}${d}${o}"
 }
+
 
 # --- Arcade challenge mode -------------------------------------------------
 #
@@ -1449,6 +1449,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
         }
 }
 
+
 ## Challenge state from a snapshot's "challenge" object. Legacy snapshots
 ## have no such object and restore to the inactive defaults; an invalid
 ## object also falls back to defaults rather than rejecting the lists.
@@ -1544,6 +1545,9 @@ valid_vtodo_uid = |text| {
         b == 43 or b == 45 or b == 46 or b == 64 or b == 95)
 }
 
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a > b { a } else { b }
+
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -1574,6 +1578,7 @@ bytes_lt = |a, b, idx| {
     }
 }
 
+
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.
 encode_snapshot : RocJson -> Str
@@ -1587,6 +1592,7 @@ json_field = |obj, key| match RocJson.get(obj, key) {
     Ok(value) => value
     Err(_) => RocJson.Null
 }
+
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -1818,9 +1824,11 @@ expect {
     })
 }
 
+
 # Dot-separated component boundaries must survive punctuation in a namespace or item.
 expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
 expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
+
 
 # Oracle: filtering changes presentation only. The live projection excludes
 # removed text and other lists, and deleting the selection keeps saves valid.
@@ -1972,6 +1980,8 @@ expect {
     and Str.contains(g, "id.checklist/v1:todo:item:a%3Ab%2Fc\ttext\t\"Check\\tescaping\"")
     and !Line.has_escape(g)
 }
+
+
 
 # Challenge oracle: button row and goal/score/round/tries/streak HUD are in
 # both views, and every set's answers worked out by hand from the scenario

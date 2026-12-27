@@ -46,27 +46,16 @@ Only tile `1` remains: `blocked` with `44/45` points in six turns. Shutting ever
 
 ## Portability & Saves
 
-This pure solo game (`id = "shutter-nine"`, `name = "Shutter Nine"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/shutter-nine"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 50 inline `expect` tests in `game/Game.roc`) needs no clock or network and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/shutter-nine-web.wasm"`. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles (including pause/hint-seen flag bits), turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, the current turn's undo stack, and a trailing `a=` assist count. Pre-assist 19-field `S2` snapshots still restore (a shown hint is grandfathered as seen, assists 0), as do legacy `S1` snapshots, strictly decoded for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
-
-## Host ABI & Platform Contracts
-
-Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
-
-- **Identity & genres:** `id = "shutter-nine"`, `name = "Shutter Nine"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
-- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/shutter-nine"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/shutter-nine-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:75`; 50 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`
+This pure solo game (`id = "shutter-nine"`, `version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/shutter-nine"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 50 inline `expect` tests in `game/Game.roc`) needs no clock or network and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/shutter-nine-web.wasm"`. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles (including pause/hint-seen flag bits), turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, the current turn's undo stack, and a trailing `a=` assist count. Pre-assist 19-field `S2` snapshots still restore (a shown hint is grandfathered as seen, assists 0), as do legacy `S1` snapshots, strictly decoded for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
 
 ## Build and test
 
-From the repository root, through Fleet:
+From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
 # Run the 50 inline `expect` tests in game/Game.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/shutter-nine/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/shutter-nine/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/shutter-nine/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/shutter-nine/stdio/build.sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
 ```

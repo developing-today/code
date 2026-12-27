@@ -1,6 +1,6 @@
 # Masyu (masyu)
 
-Masyu targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `id = "masyu"`, `name = "Masyu"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` / `source = "program/"`, `[interfaces.web] mode = "adapter"` / `route = "/masyu"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/masyu-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` (`core/App.roc:185`), 23 inline `expect` tests in `core/App.roc`, and checked-in build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`). Draw one closed loop through the centres of the cells so that it passes through every pearl.
+Masyu targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `id = "masyu"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/masyu`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/masyu-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, and 23 inline `expect` tests in `core/App.roc`. Draw one closed loop through the centres of the cells so that it passes through every pearl.
 
 - The loop runs between the centres of side-by-side cells. It never crosses itself and never branches.
 - At a white pearl (`o`) the loop goes straight through, and it turns in the cell before the pearl, the cell after it, or both.
@@ -33,20 +33,3 @@ GOAL and DANGER lines, a live arcade score (100 a pearl met, 25 off a dead end, 
 | `next`                                     | Deal the next puzzle once solved or lost     |
 | `new <seed>`                               | Start a new match                            |
 | `help`, `quit`                             | Show the commands, or end the session        |
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
