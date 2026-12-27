@@ -500,9 +500,6 @@ pub struct LedgerEntry {
     pub receipt: AdmissionReceipt,
     /// Annotations accumulated by completed prepare hooks.
     pub annotations: Vec<Annotation>,
-    /// Follow-up operations requested by completed prepare hooks.
-    /// These are returned to the caller only after the parent commits.
-    pub follow_ups: Vec<QueuedOperation>,
     /// Index of the next prepare hook to run.
     pub prepare_cursor: usize,
     /// Follow-up operations requested by completed prepare hooks.
@@ -1194,7 +1191,6 @@ impl AdmissionPipeline {
                         envelope_id: receipt.envelope_id().clone(),
                         receipt: receipt.clone(),
                         annotations: Vec::new(),
-                        follow_ups: Vec::new(),
                         prepare_cursor: 0,
                         follow_ups: Vec::new(),
                         state: OpState::Admitted,
@@ -1205,7 +1201,6 @@ impl AdmissionPipeline {
                 envelope_id: receipt.envelope_id().clone(),
                 receipt: receipt.clone(),
                 annotations: Vec::new(),
-                follow_ups: Vec::new(),
                 prepare_cursor: 0,
                 follow_ups: Vec::new(),
                 state: OpState::Admitted,
@@ -1243,7 +1238,6 @@ impl AdmissionPipeline {
                     });
                 }
             }
-            entry.follow_ups.extend(follow_ups.drain());
             entry.prepare_cursor += 1;
             entry.follow_ups = follow_ups.snapshot();
             self.ledger.record(operation_id.clone(), entry.clone());
