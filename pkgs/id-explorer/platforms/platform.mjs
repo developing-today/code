@@ -7,7 +7,6 @@ const screen = $("#screen");
 const profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
 function button(label, action) {
   const b = document.createElement("button");
-  b.type = "button";
   b.textContent = label;
   b.addEventListener("click", action);
   $("#actions").append(b);
@@ -35,7 +34,7 @@ function output(message, records) {
 }
 async function get(file) {
   const response = await fetch(file);
-  if (!response.ok) throw new Error("Runtime asset missing ("+response.status+").");
+  if (!response.ok) throw new Error("Platform asset missing ("+response.status+").");
   return response;
 }
 
@@ -106,7 +105,7 @@ async function plaza(p) {
 }
 
 async function webGuest(p) {
-  let app = await WebWasmApp.load(p.file);
+  const app = await WebWasmApp.load(p.file);
   const update = value=>app.update(1,value);
   let draw;
   const send = value=>{ update(value); draw(); };
@@ -120,55 +119,26 @@ async function webGuest(p) {
     button("Previous",()=>send("prev"));
     line("Enter a quote command",send);
   } else if (p.type === "study") {
-    const storageKey = "id-explorer.study-preview.v1."+p.id;
-    let storageBlocked = false;
-    let storageMessage = "";
-    const seed = async () => {
-      const deck = await (await get("si-prefixes.json")).json();
-      update("import "+JSON.stringify(deck));
-      update("next");
-    };
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        app.restore(saved);
-        if (app.records()?.last_msg !== "RESUMED study") throw new Error("Study snapshot was not accepted.");
-      } else await seed();
-    } catch {
-      storageBlocked = true;
-      storageMessage = "Saved preview could not be restored; existing saved data was left untouched.";
-      app = await WebWasmApp.load(p.file);
-      await seed();
-    }
-    const persist = command => {
-      const previous = JSON.stringify(app.records());
-      update(command);
-      const current = app.records();
-      if (!storageBlocked && current && !/^(?:ERR|ERROR)\b/i.test(current.last_msg || "") &&
-          JSON.stringify(current) !== previous) {
-        try { localStorage.setItem(storageKey,app.snapshot()); }
-        catch { storageBlocked = true; storageMessage = "Browser storage unavailable; this session will not be saved."; }
-      }
-      draw();
-    };
+    const deck = await (await get("si-prefixes.json")).json();
+    update("import "+JSON.stringify(deck));
+    update("next");
     draw = () => {
       const r = app.records();
-      if (!r) { output("Study module did not start.",{}); return; }
-      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer+(storageMessage ? "\n\n"+storageMessage : ""),r);
+      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer,r);
     };
     const commands = {r:"show",k:"remember",m:"miss",n:"next"};
-    button("Reveal / hide",()=>persist("show"));
-    button("Remembered",()=>persist("remember"));
-    button("Missed",()=>persist("miss"));
-    button("Next due",()=>persist("next"));
-    const advance = ()=>persist("day "+(app.records().day+1));
+    button("Reveal / hide",()=>send("show"));
+    button("Remembered",()=>send("remember"));
+    button("Missed",()=>send("miss"));
+    button("Next due",()=>send("next"));
+    const advance = ()=>send("day "+(app.records().day+1));
     button("Advance day",advance);
-    if (p.id === "roc-egui") line("add question | answer",value=>persist(value));
+    if (p.id === "roc-egui") line("add question | answer",send);
     else document.addEventListener("keydown",event=>{
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "d") advance();
-      else if (Object.hasOwn(commands,key)) persist(commands[key]);
+      else if (Object.hasOwn(commands,key)) send(commands[key]);
     });
   } else {
     const sample = "load 600170011202";
@@ -184,12 +154,6 @@ async function webGuest(p) {
     a.href = withTarget("/try/player/?app=chip8");
     a.textContent = "Full debugger →";
     $("#actions").append(a);
-    if (p.consoleRoute) {
-      const consoleLink = document.createElement("a");
-      consoleLink.href = withTarget(p.consoleRoute);
-      consoleLink.textContent = "Full CHIP-8 console →";
-      $("#actions").append(consoleLink);
-    }
   }
   draw();
 }
@@ -233,61 +197,15 @@ async function trail(p) {
     event.preventDefault();
     step(keys[key]);
   });
-  if (p.consoleRoute) {
-    const consoleLink = document.createElement("a");
-    consoleLink.href = withTarget(p.consoleRoute);
-    consoleLink.textContent = "Full WASM-4 console →";
-    $("#actions").append(consoleLink);
-  }
   instance.exports.start();
   step(0);
 }
 
 async function main() {
-  if (!profile) throw new Error("Choose an available platform or runtime in Launchpad.");
+  if (!profile) throw new Error("Choose an available platform in Launchpad.");
   if (profile.launch) return location.replace(withTarget(profile.launch));
   document.title = $("#title").textContent = profile.title;
-  const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
-  const isCartridgeMachine = profile.kind === "cartridge-machine";
-  const isGuestSdk = profile.previewRole === "guest-sdk";
-  const isDesktopPreview = profile.previewRole === "desktop-preview";
-  $("#target").textContent = isCartridgeMachine
-    ? profile.target+" · Cartridge machine preview"
-    : isGuestSdk
-      ? profile.target+" · Guest SDK preview"
-      : isDesktopPreview
-        ? profile.target+" · Desktop preview"
-        : !isRocPlatform
-          ? profile.target+" · Fixture preview"
-          : profile.target+" · Local session";
-  const clsEl = $("#classification");
-  if (clsEl) {
-    clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
-    clsEl.dataset.rocAppPlatform = String(Boolean(isRocPlatform));
-    const stripDuplicateNonPlatformClause = (scope) => {
-      const trimmed = String(scope || "")
-        .trim()
-        .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
-        .trim();
-      return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
-    };
-    if (isCartridgeMachine) {
-      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
-      clsEl.textContent =
-        "Cartridge machine ("+(profile.compatibilityTier || "cartridge-runtime")+
-        ") · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
-        (cleanScope ? " "+cleanScope : "");
-    } else if (!isRocPlatform) {
-      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
-      clsEl.textContent =
-        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
-        " · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
-        (cleanScope ? " "+cleanScope : "");
-    } else {
-      clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");
-    }
-    clsEl.hidden = false;
-  }
+  $("#target").textContent = profile.target+" · Local session";
   $("#instructions").textContent = profile.instructions;
   $("#source").href = "https://github.com/developing-today/code/tree/main/pkgs/id/"+profile.path;
   $("#source").hidden = false;
@@ -301,6 +219,6 @@ async function main() {
   document.body.dataset.ready = profile.id;
 }
 main().catch(error=>{
-  $("#title").textContent = "Unable to load preview";
+  $("#title").textContent = "Unable to load platform";
   $("#error").textContent = error.message;
 });

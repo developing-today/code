@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21503`, closed `#21434`, `#2819`) and `pkgs/id/crates/id-store/src/` (`store_traits.rs:606`, `graph_journal_store.rs`), `pkgs/id/crates/id-core/src/graph/journal.rs`, `pkgs/id/crates/id-worlds/src/world_store.rs`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `6b927894a9`)**: Major journal replay, handover, reconciliation, and capture-bridge items triaged above have landed in `pkgs/id/`:
->
-> - **`IDEA-0449` & `IDEA-0558` (Packet S2-B)**: Verified fast graph-journal replay landed across `pkgs/id/crates/id-core/src/graph/journal.rs` (3,129 lines), `pkgs/id/crates/id-core/src/graph/journal_batch.rs` (1,537 lines; weak-key-guarded `validate_ed25519_public_key`, `verify_ed25519_batch`, `open_entries_batch`, `open_checkpoints_batch`), and `pkgs/id/crates/id-store/src/graph_journal_store.rs` (2,870 lines; anti-spam composite indexing, checkpoint fast-resume, rollback pins, and $O(\log N)$ `skip_prev` bisection).
-> - **`IDEA-0655` & `IDEA-0656` (Packet S2-C)**: Witness-set handover checkpoints, verifiable prefix-pruning tombstones, and operator fork-proof reconciliation landed in `pkgs/id/crates/id-core/src/graph/journal_handover/mod.rs` (and sibling modules, 4,660 lines total; `WitnessHandoverCheckpoint`, `verify_handover_chain`), `pkgs/id/crates/id-core/src/graph/journal_reconcile/mod.rs` (and sibling modules, 5,938 lines total; `ForkResolutionPolicy`, `inspect_fork`, `verify_fork_resolution`), `pkgs/id/crates/id-store/src/graph_journal_maintenance/mod.rs` (with `handover_prune.rs` and `reconcile_replay.rs`; `GraphJournalMaintenanceStore`), and `pkgs/id/crates/id-cli/src/commands/graph_journal.rs` (1,340 lines; `GraphJournalAction`, `cmd_graph_journal`).
-> - **`IDEA-0559` (`#21503`)**: Flat-file high-frequency capture bridge landed in `pkgs/id/crates/id-worlds/src/capture_bridge.rs` (1,363 lines; `CaptureConfig`, `SegmentSealer`, `SegmentCommit`, `SealedSegment`).
-> - **Line drift & still open**: `prune_entries_tx` (`IDEA-0163`, Packet S2-D) shifted from `store_traits.rs:606` to `pkgs/id/crates/id-store/src/store_traits.rs:610` and still returns `TraitStoreError::Unsupported` pending task 10. Packets S2-A (`IDEA-0157`, `IDEA-0178`, `IDEA-0626`), S2-D (`IDEA-0163`, `IDEA-0181`), and S2-E (`IDEA-0174`) remain open.
-
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                                  |

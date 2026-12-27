@@ -1,11 +1,9 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
-    lib: "../../../examples/roc-world/package.roc",
 }
 
 import game.Game
-import lib.RocText
 
 Model : { game : Game.State, reply : Str }
 
@@ -19,27 +17,11 @@ init = |seed| {
 
 update : Model, Str -> Model
 update = |model, raw_line| {
-    line = RocText.trim(raw_line)
+    line = trim_ascii(raw_line)
     if line == "quit" or line == "exit" {
         { game: model.game, reply: "BYE chip8 pc=${model.game.pc.to_str()} cycles=${model.game.cycles.to_str()}" }
-    } else if line == "help" or line == "?" {
-        { game: model.game, reply: Game.help_text }
     } else if line == "records" or line == "regs" or line == "state" {
         { game: model.game, reply: (Game.program.records)(model.game) }
-    } else if line == "snapshot" {
-        { game: model.game, reply: (Game.program.snapshot)(model.game) }
-    } else if line == "restore" {
-        { game: model.game, reply: "ERR invalid_snapshot" }
-    } else if Str.starts_with(line, "restore ") {
-        restored = (Game.program.restore)(RocText.text_of(List.drop_first(Str.to_utf8(line), 8)))
-        if is_snapshot_refusal(restored.error) {
-            { game: model.game, reply: "ERR ${restored.error}" }
-        } else if !List.is_empty(model.game.cart_rom) and restored.cart_profile != model.game.cart_profile {
-            { game: model.game, reply: "ERR profile_mismatch" }
-        } else {
-            err_part = if restored.error == "" { "none" } else { restored.error }
-            { game: restored, reply: "OK pc=${restored.pc.to_str()} cycles=${restored.cycles.to_str()} halted=${if restored.halted { "true" } else { "false" }} error=${err_part}" }
-        }
     } else {
         next = (Game.program.update)(model.game, 1, line)
         err_part = if next.error == "" { "none" } else { next.error }
@@ -50,12 +32,24 @@ update = |model, raw_line| {
 view : Model -> Str
 view = |model| model.reply
 
-is_snapshot_refusal : Str -> Bool
-is_snapshot_refusal = |err|
-    err == "unsupported_profile"
-    or err == "profile_mismatch"
-    or err == "invalid_rom_hex"
-    or err == "rom_too_large"
-    or err == "invalid_snapshot"
-    or err == "unsupported_snapshot_version"
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    match Str.from_utf8(trimmed) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
 
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}

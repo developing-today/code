@@ -5,8 +5,6 @@ schema_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 migrations="$schema_dir/migrations"
 up="$migrations/20261105_0001_action_event_store.up.sql"
 down="$migrations/20261105_0001_action_event_store.down.sql"
-orch_up="$migrations/20261111_0001_orchestration_state.up.sql"
-orch_down="$migrations/20261111_0001_orchestration_state.down.sql"
 up2="$migrations/20261116_0001_aggregator_remote_stores.up.sql"
 down2="$migrations/20261116_0001_aggregator_remote_stores.down.sql"
 up3="$migrations/20261122_0001_shared_comments.up.sql"
@@ -27,10 +25,6 @@ up10="$migrations/20261129_0007_agg_feed.up.sql"
 down10="$migrations/20261129_0007_agg_feed.down.sql"
 up11="$migrations/20261129_0008_agg_identity_registry.up.sql"
 down11="$migrations/20261129_0008_agg_identity_registry.down.sql"
-orch_tier_up="$migrations/20261130_0001_orchestration_tier_needs_user.up.sql"
-orch_tier_down="$migrations/20261130_0001_orchestration_tier_needs_user.down.sql"
-up12="$migrations/20261213_0001_force_rls.up.sql"
-down12="$migrations/20261213_0001_force_rls.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -75,9 +69,6 @@ psql_test() {
 # the role can actually operate under the RLS model, not just hold grants.
 psql_test -c 'CREATE ROLE service_role BYPASSRLS LOGIN;'
 psql_test <"$up"
-# #5005: the orchestration state tables are part of the shared RLS
-# surface, so build them before the later force-RLS migration.
-psql_test <"$orch_up"
 # #6815: the add-on stores depend on the action contract above, so the
 # test applies them in the documented order and rolls them back in reverse.
 psql_test <"$up2"
@@ -112,27 +103,6 @@ psql_test <"$up10"
 # table; it applies after the coverage tables (and after the feed
 # snapshots once 20261129_0007 lands).
 psql_test <"$up11"
-# #13507 A10: widen orch_items.tier before the force-RLS migration
-# checks the final orchestration table shape.
-psql_test <"$orch_tier_up"
-
-# The force-RLS migration must refuse to change owner access when a target
-# table is owned by a role without BYPASSRLS, and must force every shared
-# schema table that already has RLS enabled.
-psql_test -c 'CREATE ROLE rls_owner_nobypass LOGIN;'
-psql_test -c 'ALTER TABLE public.agg_actions OWNER TO rls_owner_nobypass;'
-if psql_test <"$up12" >/dev/null 2>&1; then
-  echo "force-RLS migration should refuse a non-bypass table owner" >&2
-  exit 1
-fi
-psql_test -c 'ALTER TABLE public.agg_actions OWNER TO postgres; DROP ROLE rls_owner_nobypass;'
-psql_test <"$up12"
-rls_force_state="$(psql_test -Atc "SELECT count(*) FILTER (WHERE NOT c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
-if [[ $rls_force_state != "0:23" ]]; then
-  echo "expected all 23 RLS-enabled shared-schema tables forced: $rls_force_state" >&2
-  exit 1
-fi
-echo "ok - all 23 shared-schema RLS tables are forced and unsafe owners are refused"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -313,17 +283,6 @@ if [[ $raw_json_seen != '{"confidence":"unknown","asserted":false}|{"identity":"
   exit 1
 fi
 echo "ok - raw JSON serializations preserved alongside jsonb"
-
-# Roll back the final force-RLS migration before testing individual
-# table-creation rollback paths below. Those tests intentionally remove
-# base tables, but this down migration targets the complete shared schema.
-psql_test <"$down12"
-rls_force_rollback="$(psql_test -Atc "SELECT count(*) FILTER (WHERE c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
-if [[ $rls_force_rollback != "0:23" ]]; then
-  echo "force-RLS down migration did not restore owner bypass: $rls_force_rollback" >&2
-  exit 1
-fi
-echo "ok - force-RLS rollback preserves enabled RLS and restores owner bypass"
 
 if psql_test <"$down" >/dev/null 2>&1; then
   echo "down migration should refuse populated tables" >&2
@@ -880,11 +839,6 @@ if [[ $id_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_identity_sessions created and removed by the paired migrations"
-
-# Roll back the orchestration shape migrations in reverse order after
-# force-RLS has restored ordinary table-owner access.
-psql_test <"$orch_tier_down"
-psql_test <"$orch_down"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"

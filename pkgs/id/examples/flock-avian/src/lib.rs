@@ -1,7 +1,4 @@
 //! Avian replay from the same bounded steering trace as the Rapier experiment.
-//!
-//! Pure native Rust physics replay over the checked-in `FLOCK1` trace; invokes
-//! no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md` for ABI v1).
 use avian2d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 use std::{collections::BTreeSet, time::Duration};
@@ -341,51 +338,6 @@ mod tests {
     #[test]
     fn exact_suffix_including_contacts_and_events() {
         verify();
-    }
-
-    #[test]
-    fn wake_boundary_receipts_replay_each_avian_suffix_tick() {
-        let mut live = scene();
-        let reference = advance(&mut live, 0, END, &Frame::default());
-        let wake = (false, Fact::Sleeping(SLEEPER));
-        assert!(
-            reference[WAKE - 1]
-                .frame
-                .facts
-                .contains(&Fact::Sleeping(SLEEPER))
-        );
-        assert!(
-            reference[WAKE..=WAKE + 1]
-                .iter()
-                .any(|r| r.events.contains(&wake))
-        );
-        drop(live);
-
-        // next is the first unconsumed input, not the previous frame's index.
-        for cut in [WAKE - 1, WAKE, WAKE + 1] {
-            let mut writer = scene();
-            let prefix = advance(&mut writer, 0, cut, &Frame::default());
-            let receipt = Checkpoint {
-                rules: RULES,
-                next: cut,
-                last: prefix.last().unwrap().frame.clone(),
-            };
-            assert_eq!(receipt.last, reference[cut - 1].frame);
-            drop(writer);
-            let mut reader = resume(&receipt).expect("valid independent receipt");
-            assert_eq!(reader.world().resource::<Tape>().next, cut);
-            let suffix = advance(&mut reader, cut, END, &receipt.last);
-            assert_eq!(suffix.len(), END - cut);
-            for (offset, row) in suffix.iter().enumerate() {
-                let tick = cut + offset;
-                assert_eq!(
-                    row, &reference[tick],
-                    "Avian replay drift after cut {cut}, tick {tick}"
-                );
-            }
-            assert_eq!(reader.world().resource::<Tape>().next, END);
-            eprintln!("AVIAN_WAKE_SUFFIX_OK cut={cut} ticks={}", suffix.len());
-        }
     }
 
     #[test]

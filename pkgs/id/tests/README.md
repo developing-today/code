@@ -12,9 +12,9 @@ in the
   Roc binary is missing.
 - `remote_write_access.rs`: remote writes over QUIC on loopback, with write
   authorization.
-- `tuple_properties.rs`: property tests for the tuple encoding in `crates/id-core/src/tuple.rs`,
+- `tuple_properties.rs`: property tests for the tuple encoding in `src/tuple.rs`,
   and a fixed-seed fuzz run.
-- `chain_properties.rs`: property tests for the event header in `crates/id-store/src/chain.rs`:
+- `chain_properties.rs`: property tests for the event header in `src/chain.rs`:
   round trips, canonical re-encoding, the `after` limit, and a decoder that never
   panics.
 - `regression_replay.rs`: replays every case in `regressions/`.
@@ -23,9 +23,7 @@ in the
   workload, and the oracle checks the reopened state. `corpus.tsv` is the static
   replay list. See `crash/main.rs`. `crash/store.rs` is the event store's first
   creation (plan P1.3): a simulated directory with its directory steps as crash
-  points, and the in-place control that must fail. `crash/identity.rs` and
-  `crash/identity_corpus.tsv` run the same crash gate for the identity store
-  (plan P1.10; requires `--features web`).
+  points, and the in-place control that must fail.
 - `common/mod.rs`: the tuple checker shared by the property tests and the replay.
 - `common/chain.rs`: the event decoder's contract, shared the same way.
 - `regressions/`: checked-in failing cases. See its [README](regressions/README.md).
@@ -47,14 +45,14 @@ suites cannot silently pass a broken implementation.
     concurrent operations of a removed member take effect instead of
     being voided. Caught by `voiding_scenarios` (seven S2 tests fail
     with it planted). Plant history (task 6582): mutations at
-    `Engine::void` in `crates/id-events/src/groups/delegation.rs` SURVIVED these suites —
+    `Engine::void` in `src/groups/delegation.rs` SURVIVED these suites —
     they exercise authority voiding through the event store (membership
     adds and content) and have no delegation-grant coverage, so they
     never reach `Engine::void`; the plant moved to the exercised path.
     The delegation-grant gap was closed by #7071: see the
     `delegation-voiding` plant below.
   - `delegation-voiding.patch`: the strong-removal gate at
-    `Engine::void` (`crates/id-events/src/groups/delegation.rs`) is inverted, so a grant
+    `Engine::void` (`src/groups/delegation.rs`) is inverted, so a grant
     concurrent with its grantor's removal stands under strong remove and
     is voided under weak remove. Caught by `delegation_voiding_scenarios`
     (#7071), which judge a grant, its grantor's concurrent removal, and
@@ -66,10 +64,10 @@ suites cannot silently pass a broken implementation.
     Caught by the `membership::frontier` unit tests and
     `membership_properties` / `membership_scenarios`.
   - `tag-fold-clear.patch`: the causal-past filter in `live_claims`
-    (`crates/id-store/src/tag_claims.rs`) is inverted, so a clear removes exactly the
+    (`src/tag_claims.rs`) is inverted, so a clear removes exactly the
     claims its author had NOT seen and keeps the ones it had — both
     halves of the tag observed-remove rule (plan P5.1, §13 layer 11,
-    #1421). Caught by the `tag_claims` unit tests in `crates/id-store/src/tag_claims.rs`
+    #1421). Caught by the `tag_claims` unit tests in `src/tag_claims.rs`
     (the compacted-fold pair) and by the `tag_claims` / `tag_index`
     integration suites (the live-set oracle property under any delivery
     order and the compacted-fold agreement property).
@@ -97,19 +95,3 @@ suites cannot silently pass a broken implementation.
   `clippy::expect_used`.
 - A test that touches the network or starts a process must have a deadline, so a
   hang fails the test instead of blocking the run.
-
-## Scheduled CI
-
-In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (inventoried in
-[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 08:41 UTC
-(`41 8 * * *`) and on `workflow_dispatch` (10–360 minute per-job timeout;
-no `push` or `pull_request` triggers). It executes the guard, the native
-arm64 snapshot determinism test on scheduled runs, the no-world build, and
-the full `pkgs/id` Nix flake check ([`pkgs/id/flake.nix`](../flake.nix)).
-On `workflow_dispatch`, it also runs three dispatch-only jobs:
-`firmware-host` (45 min, FakeDevice firmware conformance),
-`atlas-notes-hosts` (60 min, Atlas Notes browser and terminal hosts), and
-`app-browsers` (60 min, Playwright Meeting Planner and Study Cards checks).
-
-Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
-whenever this schedule or entrypoint changes.

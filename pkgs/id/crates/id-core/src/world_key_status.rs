@@ -461,7 +461,7 @@ impl SignedKeyHistoryEvent {
     /// Encode the complete signed record as canonical CBOR.
     pub fn encode(&self) -> Result<Vec<u8>, KeyStatusError> {
         self.event.validate()?;
-        Ok(encode_canonical(&self.to_value())?)
+        Ok(encode_canonical(&self.to_value()?)?)
     }
 
     /// Decode a canonical signed record.  Call [`Self::verify`] before trust.
@@ -470,7 +470,7 @@ impl SignedKeyHistoryEvent {
         Self::from_value(&value)
     }
 
-    fn to_value(&self) -> Value {
+    fn to_value(&self) -> Result<Value, KeyStatusError> {
         let event = &self.event;
         let mut entries = vec![
             ("v", Value::UInt(RECORD_VERSION)),
@@ -493,7 +493,7 @@ impl SignedKeyHistoryEvent {
         if let Some(reason) = &event.reason {
             entries.push(("reason", text(reason.token())));
         }
-        map(entries)
+        Ok(map(entries))
     }
 
     fn from_value(value: &Value) -> Result<Self, KeyStatusError> {
@@ -509,16 +509,16 @@ impl SignedKeyHistoryEvent {
             key: fields.fixed_bytes::<32>("key")?,
             successor_key_id: fields
                 .optional("successor_key_id")
-                .map(|value| Fields::text_value(value, "successor_key_id"))
+                .map(|value| fields.text_value(value, "successor_key_id"))
                 .transpose()?,
             successor_key: fields
                 .optional("successor_key")
-                .map(|value| Fields::fixed_bytes_value::<32>(value, "successor_key"))
+                .map(|value| fields.fixed_bytes_value::<32>(value, "successor_key"))
                 .transpose()?,
             reason: fields
                 .optional("reason")
                 .map(|value| {
-                    let token = Fields::text_value(value, "reason")?;
+                    let token = fields.text_value(value, "reason")?;
                     RevocationReason::from_token(&token)
                 })
                 .transpose()?,
@@ -534,10 +534,6 @@ impl SignedKeyHistoryEvent {
         })
     }
 
-    /// Overwrites the record's signing domain.
-    ///
-    /// Test-only: lets a test present the record under a foreign
-    /// domain so signature verification must reject it.
     #[cfg(test)]
     pub fn set_domain_for_test(&mut self, domain: &str) {
         self.domain = domain.to_owned();
@@ -579,7 +575,7 @@ impl KeyHistory {
 
     /// The sequence the next event must carry.
     #[must_use]
-    pub const fn next_sequence(&self) -> u64 {
+    pub fn next_sequence(&self) -> u64 {
         self.last_sequence + 1
     }
 
@@ -740,7 +736,7 @@ impl KeyHistory {
             })
     }
 
-    const fn check_chain_time(&self, event: &KeyHistoryEvent) -> Result<(), KeyStatusError> {
+    fn check_chain_time(&self, event: &KeyHistoryEvent) -> Result<(), KeyStatusError> {
         if event.effective_at < self.chain_effective_at {
             return Err(KeyStatusError::Field {
                 field: "effective_at",
@@ -839,7 +835,7 @@ impl KeyHistory {
     }
 }
 
-const fn check_label(field: &'static str, value: &str) -> Result<(), KeyStatusError> {
+fn check_label(field: &'static str, value: &str) -> Result<(), KeyStatusError> {
     if value.is_empty() {
         return Err(KeyStatusError::Field {
             field,
@@ -860,7 +856,7 @@ fn signature_preimage(
     author_key: &[u8; 32],
     domain: &str,
 ) -> Result<Vec<u8>, KeyStatusError> {
-    let body = map_event(event);
+    let body = map_event(event)?;
     let encoded = encode_canonical(&body)?;
     let domain_bytes = domain.as_bytes();
     let domain_len = u32::try_from(domain_bytes.len()).map_err(|_error| KeyStatusError::Field {
@@ -878,7 +874,7 @@ fn signature_preimage(
     Ok(out)
 }
 
-fn map_event(event: &KeyHistoryEvent) -> Value {
+fn map_event(event: &KeyHistoryEvent) -> Result<Value, KeyStatusError> {
     let mut entries = vec![
         ("signer_id", text(&event.signer_id)),
         ("signer_key_id", text(&event.signer_key_id)),
@@ -896,7 +892,7 @@ fn map_event(event: &KeyHistoryEvent) -> Value {
     if let Some(reason) = &event.reason {
         entries.push(("reason", text(reason.token())));
     }
-    map(entries)
+    Ok(map(entries))
 }
 
 fn text(value: &str) -> Value {
@@ -958,10 +954,10 @@ impl<'a> Fields<'a> {
     }
 
     fn text(&self, field: &'static str) -> Result<String, KeyStatusError> {
-        Self::text_value(self.required(field)?, field)
+        self.text_value(self.required(field)?, field)
     }
 
-    fn text_value(value: &Value, field: &'static str) -> Result<String, KeyStatusError> {
+    fn text_value(&self, value: &Value, field: &'static str) -> Result<String, KeyStatusError> {
         match value {
             Value::Text(value) => Ok(value.clone()),
             _ => Err(KeyStatusError::Field {
@@ -982,10 +978,11 @@ impl<'a> Fields<'a> {
     }
 
     fn fixed_bytes<const N: usize>(&self, field: &'static str) -> Result<[u8; N], KeyStatusError> {
-        Self::fixed_bytes_value(self.required(field)?, field)
+        self.fixed_bytes_value(self.required(field)?, field)
     }
 
     fn fixed_bytes_value<const N: usize>(
+        &self,
         value: &Value,
         field: &'static str,
     ) -> Result<[u8; N], KeyStatusError> {

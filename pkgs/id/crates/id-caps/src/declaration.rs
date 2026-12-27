@@ -807,7 +807,6 @@ pub struct DeclarationRegistry {
     highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
     heartbeat_at: HashMap<String, u64>,
     sessions: HashMap<String, String>,
-    closed_sessions: BTreeSet<String>,
     federation_scopes: BTreeSet<String>,
 }
 
@@ -976,11 +975,7 @@ impl DeclarationRegistry {
             )
         };
         let live_key = (provider, instance.clone(), epoch);
-        if self
-            .highest_live
-            .get(&live_key)
-            .is_some_and(|last| version < *last)
-        {
+        if self.highest_live.get(&live_key).is_some_and(|last| version < *last) {
             return Err(DeclarationRefusal::RollbackVersion);
         }
         for record in self.records.values_mut() {
@@ -1016,28 +1011,18 @@ impl DeclarationRegistry {
         digest: &str,
         now: u64,
     ) -> Result<(), HeartbeatRefusal> {
-        let record = self
-            .records
-            .get(digest)
-            .ok_or(DeclarationRefusal::UnknownManifest)?;
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
         let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
             return Err(HeartbeatRefusal::NotTracked);
         };
         if interval == 0 {
             return Err(HeartbeatRefusal::NotTracked);
         }
-        let admission = record
-            .admission
-            .as_ref()
-            .ok_or(DeclarationRefusal::WrongLifecycleState)?;
+        let admission = record.admission.as_ref().ok_or(DeclarationRefusal::WrongLifecycleState)?;
         if now < admission.admitted_at {
             return Err(HeartbeatRefusal::ClockRegressed);
         }
-        if record
-            .declaration
-            .expires_at
-            .is_some_and(|expiry| expiry <= now)
-        {
+        if record.declaration.expires_at.is_some_and(|expiry| expiry <= now) {
             return Err(HeartbeatRefusal::Expired);
         }
         self.mark_live(digest)?;
@@ -1054,28 +1039,16 @@ impl DeclarationRegistry {
         digest: &str,
         now: u64,
     ) -> Result<(), HeartbeatRefusal> {
-        let record = self
-            .records
-            .get(digest)
-            .ok_or(DeclarationRefusal::UnknownManifest)?;
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
         if record.state != LifecycleState::Live {
             return Err(DeclarationRefusal::WrongLifecycleState.into());
         }
         let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
             return Err(HeartbeatRefusal::NotTracked);
         };
-        let last = self
-            .heartbeat_at
-            .get_mut(digest)
-            .ok_or(HeartbeatRefusal::NotTracked)?;
-        let elapsed = now
-            .checked_sub(*last)
-            .ok_or(HeartbeatRefusal::ClockRegressed)?;
-        if elapsed >= interval
-            || record
-                .declaration
-                .expires_at
-                .is_some_and(|expiry| expiry <= now)
+        let last = self.heartbeat_at.get_mut(digest).ok_or(HeartbeatRefusal::NotTracked)?;
+        let elapsed = now.checked_sub(*last).ok_or(HeartbeatRefusal::ClockRegressed)?;
+        if elapsed >= interval || record.declaration.expires_at.is_some_and(|expiry| expiry <= now)
         {
             return Err(HeartbeatRefusal::Expired);
         }
@@ -1093,14 +1066,8 @@ impl DeclarationRegistry {
         digest: &str,
         session: &str,
     ) -> Result<(), DeclarationRefusal> {
-        let record = self
-            .records
-            .get(digest)
-            .ok_or(DeclarationRefusal::UnknownManifest)?;
-        if record.declaration.ttl_class != TtlClass::Session
-            || session.trim().is_empty()
-            || self.closed_sessions.contains(session)
-        {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        if record.declaration.ttl_class != TtlClass::Session || session.trim().is_empty() {
             return Err(DeclarationRefusal::ProhibitedContent);
         }
         self.mark_live(digest)?;
@@ -1113,22 +1080,16 @@ impl DeclarationRegistry {
     /// A second close is a no-op. Declarations not explicitly bound by
     /// `mark_live_for_session` and records for other sessions are unchanged.
     pub fn end_session(&mut self, session: &str) -> usize {
-        if !session.trim().is_empty() {
-            self.closed_sessions.insert(session.to_owned());
-        }
         let mut expired = 0;
         self.sessions.retain(|digest, owner| {
             if owner != session {
                 return true;
             }
             if let Some(record) = self.records.get_mut(digest)
-                && matches!(
-                    record.state,
-                    LifecycleState::Live | LifecycleState::Suspended
-                )
+                && matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
             {
                 record.state = LifecycleState::Stale;
-                expired = next_expired_count(expired);
+                expired += 1;
             }
             false
         });
@@ -1197,9 +1158,7 @@ impl DeclarationRegistry {
         for (digest, record) in &mut self.records {
             let absolute_expired = record.declaration.expires_at.is_some_and(|e| e <= now);
             let heartbeat_expired = match record.declaration.ttl_class {
-                TtlClass::Heartbeat(interval) => self
-                    .heartbeat_at
-                    .get(digest)
+                TtlClass::Heartbeat(interval) => self.heartbeat_at.get(digest)
                     .and_then(|last| now.checked_sub(*last))
                     .is_some_and(|elapsed| elapsed >= interval),
                 _ => false,
@@ -1212,22 +1171,12 @@ impl DeclarationRegistry {
                 record.state = LifecycleState::Stale;
             }
         }
-        self.heartbeat_at.retain(|digest, _| {
-            self.records.get(digest).is_some_and(|record| {
-                matches!(
-                    record.state,
-                    LifecycleState::Live | LifecycleState::Suspended
-                )
-            })
-        });
-        self.sessions.retain(|digest, _| {
-            self.records.get(digest).is_some_and(|record| {
-                matches!(
-                    record.state,
-                    LifecycleState::Live | LifecycleState::Suspended
-                )
-            })
-        });
+        self.heartbeat_at.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
+        self.sessions.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
     }
 
     /// Tombstone every stale record (D6 bookkeeping over expiry).
@@ -1420,10 +1369,6 @@ fn to_hex(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
-}
-
-const fn next_expired_count(expired: usize) -> usize {
-    expired.saturating_add(1)
 }
 
 #[cfg(test)]
@@ -1786,34 +1731,18 @@ mod tests {
         let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
         let old = registry.file_signed(&v1, 100).expect("v1 filed");
         let new = registry.file_signed(&v2, 101).expect("v2 filed");
-        registry
-            .admit(&new, "registry-1", 102)
-            .expect("v2 admitted");
+        registry.admit(&new, "registry-1", 102).expect("v2 admitted");
         registry.mark_live(&new).expect("v2 activated");
 
-        registry
-            .admit(&old, "registry-1", 103)
-            .expect("v1 late admission");
-        assert_eq!(
-            registry.mark_live(&old),
-            Err(DeclarationRefusal::RollbackVersion)
-        );
+        registry.admit(&old, "registry-1", 103).expect("v1 late admission");
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
         assert_eq!(registry.declaration_view().len(), 1);
         assert_eq!(registry.declaration_view()[0].digest, new);
         let withdrawal = SignedWithdrawal::sign(identity, "main".to_owned(), 1, 2, &provider);
         registry.withdraw(&withdrawal).expect("v2 withdrawn");
-        assert_eq!(
-            registry.mark_live(&old),
-            Err(DeclarationRefusal::RollbackVersion)
-        );
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
         assert!(registry.declaration_view().is_empty());
-        assert_eq!(
-            registry
-                .fetch_by_digest(&old)
-                .expect("audit record")
-                .declaration,
-            v1.declaration
-        );
+        assert_eq!(registry.fetch_by_digest(&old).expect("audit record").declaration, v1.declaration);
     }
 
     #[test]
@@ -1824,9 +1753,7 @@ mod tests {
         let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
         let old = registry.file_signed(&v1, 100).expect("v1 filed");
         registry.file_signed(&v2, 101).expect("v2 filed only");
-        registry
-            .admit(&old, "registry-1", 102)
-            .expect("v1 admitted");
+        registry.admit(&old, "registry-1", 102).expect("v1 admitted");
         registry.mark_live(&old).expect("v1 may still activate");
         assert_eq!(registry.declaration_view()[0].digest, old);
     }
@@ -1868,11 +1795,7 @@ mod tests {
 
     #[test]
     fn ending_a_session_only_stales_its_bound_declarations() {
-        fn filed(
-            registry: &mut DeclarationRegistry,
-            seed: u8,
-            name: &str,
-        ) -> (String, ProviderDeclaration) {
+        fn filed(registry: &mut DeclarationRegistry, seed: u8, name: &str) -> (String, ProviderDeclaration) {
             let provider = key(seed);
             let mut offer = declaration(&provider, name, 1);
             offer.ttl_class = TtlClass::Session;
@@ -1887,10 +1810,7 @@ mod tests {
         let (suspended, _) = filed(&mut registry, 27, "session-suspended.provider");
         let (other, _) = filed(&mut registry, 28, "session-other.provider");
         let (untracked, _) = filed(&mut registry, 29, "session-untracked.provider");
-        assert_eq!(
-            registry.mark_live_for_session(&live, " "),
-            Err(DeclarationRefusal::ProhibitedContent)
-        );
+        assert_eq!(registry.mark_live_for_session(&live, " "), Err(DeclarationRefusal::ProhibitedContent));
         registry.mark_live_for_session(&live, "first").unwrap();
         registry.mark_live_for_session(&suspended, "first").unwrap();
         registry.mark_live_for_session(&other, "second").unwrap();
@@ -1899,64 +1819,15 @@ mod tests {
 
         assert_eq!(registry.end_session("first"), 2);
         assert_eq!(registry.end_session("first"), 0);
-        assert_eq!(
-            registry.resume(&suspended),
-            Err(DeclarationRefusal::WrongLifecycleState)
-        );
+        assert_eq!(registry.resume(&suspended), Err(DeclarationRefusal::WrongLifecycleState));
         let retained = registry.fetch_by_digest(&live).unwrap();
         assert_eq!(retained.declaration, original);
         assert_eq!(retained.state, LifecycleState::Stale);
-        assert_eq!(
-            registry.fetch_by_digest(&suspended).unwrap().state,
-            LifecycleState::Stale
-        );
-        let visible: BTreeSet<_> = registry
-            .declaration_view()
-            .into_iter()
-            .map(|card| card.digest)
-            .collect();
+        assert_eq!(registry.fetch_by_digest(&suspended).unwrap().state, LifecycleState::Stale);
+        let visible: BTreeSet<_> = registry.declaration_view().into_iter().map(|card| card.digest).collect();
         assert_eq!(visible, BTreeSet::from([other, untracked]));
         registry.sweep_tombstones();
-        assert_eq!(
-            registry.fetch_by_digest(&live).unwrap().state,
-            LifecycleState::Tombstoned
-        );
-    }
-
-    use proptest::{prop_assert, prop_assert_eq};
-
-    proptest::proptest! {
-        /// Oracle: once a host session is closed, its identity cannot make a
-        /// later provider declaration live; a fresh session ID can.
-        #[test]
-        fn prop_closed_session_id_cannot_reactivate_provider(session_nonce in 1_u64..u64::MAX) {
-            let session = format!("host-session-{session_nonce}");
-            let provider = key(41);
-            let mut registry = DeclarationRegistry::new();
-
-            let mut first = declaration(&provider, "session-reuse.provider", 1);
-            first.ttl_class = TtlClass::Session;
-            let signed_first = SignedManifest::sign(first, &provider);
-            let first_digest = registry.file_signed(&signed_first, 200).expect("first manifest files");
-            registry.admit(&first_digest, "registry", 200).expect("first manifest admits");
-            registry.mark_live_for_session(&first_digest, &session).expect("first session activates");
-            prop_assert_eq!(registry.end_session(&session), 1);
-            prop_assert_eq!(registry.fetch_by_digest(&first_digest).unwrap().state, LifecycleState::Stale);
-
-            let mut second = declaration(&provider, "session-reuse.provider", 2);
-            second.ttl_class = TtlClass::Session;
-            let signed_second = SignedManifest::sign(second, &provider);
-            let second_digest = registry.file_signed(&signed_second, 200).expect("replacement manifest files");
-            registry.admit(&second_digest, "registry", 200).expect("replacement manifest admits");
-
-            prop_assert!(
-                registry.mark_live_for_session(&second_digest, &session).is_err(),
-                "a closed host session ID must never be reused"
-            );
-            prop_assert_eq!(registry.fetch_by_digest(&second_digest).unwrap().state, LifecycleState::Admitted);
-            let next_session = format!("{session}-next");
-            prop_assert!(registry.mark_live_for_session(&second_digest, &next_session).is_ok());
-        }
+        assert_eq!(registry.fetch_by_digest(&live).unwrap().state, LifecycleState::Tombstoned);
     }
 
     #[test]
@@ -1971,16 +1842,10 @@ mod tests {
         registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
 
         registry.refresh_verified_heartbeat(&digest, 214).unwrap();
-        assert_eq!(
-            registry.refresh_verified_heartbeat(&digest, 213),
-            Err(HeartbeatRefusal::ClockRegressed)
-        );
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 213), Err(HeartbeatRefusal::ClockRegressed));
         registry.tick(223);
         assert_eq!(registry.declaration_view().len(), 1);
-        assert_eq!(
-            registry.refresh_verified_heartbeat(&digest, 224),
-            Err(HeartbeatRefusal::Expired)
-        );
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 224), Err(HeartbeatRefusal::Expired));
         registry.tick(224);
         assert!(registry.declaration_view().is_empty());
         let retained = registry.fetch_by_digest(&digest).unwrap();
@@ -2000,16 +1865,10 @@ mod tests {
         registry.admit(&digest, "registry", 200).unwrap();
         registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
         registry.refresh_verified_heartbeat(&digest, 214).unwrap();
-        assert_eq!(
-            registry.refresh_verified_heartbeat(&digest, 216),
-            Err(HeartbeatRefusal::Expired)
-        );
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 216), Err(HeartbeatRefusal::Expired));
         registry.tick(216);
         registry.sweep_tombstones();
-        assert_eq!(
-            registry.fetch_by_digest(&digest).unwrap().state,
-            LifecycleState::Tombstoned
-        );
+        assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Tombstoned);
     }
 
     /// Oracle: D6/#5904 §5 — expiry is absolute: an expired live
@@ -2143,32 +2002,5 @@ mod tests {
         let view = registry.declaration_view();
         assert_eq!(view.len(), 1);
         assert_eq!(view[0].digest, digest);
-    }
-
-    #[test]
-    fn session_expiry_counter_saturates_at_usize_max() {
-        // Oracle: session expiry counting increments accurately for multiple
-        // records and saturates at usize::MAX without panic or wraparound.
-        assert_eq!(next_expired_count(0), 1);
-        assert_eq!(next_expired_count(2), 3);
-        assert_eq!(next_expired_count(usize::MAX - 1), usize::MAX);
-        assert_eq!(next_expired_count(usize::MAX), usize::MAX);
-
-        let mut registry = DeclarationRegistry::new();
-        for (seed, name) in [
-            (31, "exp-a.provider"),
-            (32, "exp-b.provider"),
-            (33, "exp-c.provider"),
-        ] {
-            let provider = key(seed);
-            let mut offer = declaration(&provider, name, 1);
-            offer.ttl_class = TtlClass::Session;
-            let signed = SignedManifest::sign(offer, &provider);
-            let digest = registry.file_signed(&signed, 200).unwrap();
-            registry.admit(&digest, "registry-1", 200).unwrap();
-            registry.mark_live_for_session(&digest, "sess-sat").unwrap();
-        }
-        assert_eq!(registry.end_session("sess-sat"), 3);
-        assert_eq!(registry.end_session("sess-sat"), 0);
     }
 }

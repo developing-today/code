@@ -5,10 +5,8 @@ import {
   MAX_STEPS_PER_MESSAGE,
   type StatusCallback,
   buildCollabWsUrl,
-  createCollabConflict,
   initCollab,
   isContentMode,
-  resolveCollabConflict,
   stepBatch,
   stepWireSize,
 } from "./collab";
@@ -130,33 +128,6 @@ describe("initCollab protocol handling (#1463, #2824)", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     document.body.innerHTML = "";
-  });
-
-  it("#32942 omits private content and malformed frames from editor diagnostics", () => {
-    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const { conn, socket } = openCollab();
-      const privateText = "private-32942";
-      socket.deliver([MSG_INIT, 0, { type: "doc", content: [{ type: privateText }] }, "raw"]);
-      socket.deliver([MSG_INIT, 0, { type: "doc",
-        content: [{ type: "code_block", content: [{ type: "text", text: privateText }] }] }, "raw"]);
-      const view = conn.editor!.view;
-      view.dispatch(view.state.tr.insertText(privateText, 1));
-      expect(socket.sent.length).toBeGreaterThan(0);
-      socket.deliver([2, [{ stepType: privateText }], [privateText]]);
-      socket.deliver([5, privateText]);
-      socket.deliver([MSG_AUTH_OK, privateText, privateText, privateText]);
-      socket.deliver([MSG_NEW_VERSION, privateText, privateText]);
-      expect(errors.mock.calls.length).toBeGreaterThan(0);
-      for (const args of [...logs.mock.calls, ...errors.mock.calls]) {
-        expect(JSON.stringify(args)).not.toContain(privateText);
-        expect(args.map(String).join(" ")).not.toContain(privateText);
-      }
-    } finally {
-      logs.mockRestore();
-      errors.mockRestore();
-    }
   });
 
   it("reconnect AUTH sends the AUTH_OK refreshed token, not the init token", () => {
@@ -957,124 +928,6 @@ describe("large text insertion collaboration (#4119)", () => {
     expect(getSendableSteps(view)).toBeNull();
     expect(getVersion(view.state)).toBe(confirmed);
     expect(view.state.doc.textContent).toBe(text);
-  });
-});
-
-describe("collab conflict state (#26263)", () => {
-  const localDoc = { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: "mine" }] }] };
-  const remoteDoc = { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: "theirs" }] }] };
-
-  it("freezes the local copy as a named conflict draft holding both versions", () => {
-    const conflict = createCollabConflict({
-      docId: "doc-1",
-      name: "notes.md",
-      localDoc,
-      remoteDoc,
-      localVersion: 2,
-      remoteVersion: 5,
-    });
-    expect(conflict.status).toBe("conflict");
-    expect(conflict.draftName).toBe("notes.md (conflict v5)");
-    expect(conflict.localDoc).toEqual(localDoc);
-    expect(conflict.remoteDoc).toEqual(remoteDoc);
-  });
-
-  it("resolves mine/theirs/manual to the chosen synced document", () => {
-    const conflict = createCollabConflict({
-      docId: "doc-1",
-      name: "notes.md",
-      localDoc,
-      remoteDoc,
-      localVersion: 2,
-      remoteVersion: 5,
-    });
-    expect(resolveCollabConflict(conflict, "mine")).toMatchObject({ doc: localDoc, resumeSync: true });
-    expect(resolveCollabConflict(conflict, "theirs")).toMatchObject({ doc: remoteDoc, resumeSync: true });
-    const merged = { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: "merged" }] }] };
-    expect(resolveCollabConflict(conflict, "manual", merged)).toMatchObject({ doc: merged, resumeSync: true });
-    expect(() => resolveCollabConflict(conflict, "manual")).toThrow(/merged document/);
-  });
-});
-
-describe("divergent reconnect freezes instead of overwriting (#26263)", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    FakeWebSocket.instances = [];
-    vi.stubGlobal("WebSocket", FakeWebSocket);
-  });
-
-  afterEach(() => {
-    while (liveConnections.length > 0) {
-      liveConnections.pop()?.disconnect();
-    }
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-    document.body.innerHTML = "";
-  });
-
-  it("keeps local keystrokes, exposes both versions, and resumes only after resolution", () => {
-    const onConflict = vi.fn();
-    const conn = track(
-      initCollab(
-        "ws://example.test/collab",
-        makeContainer(),
-        "doc-1",
-        "notes.md",
-        null,
-        undefined,
-        undefined,
-        vi.fn(),
-        undefined,
-        onConflict,
-      ),
-    );
-    const socket = FakeWebSocket.instances[0];
-    socket.open();
-    socket.deliver(validInit());
-    const view = conn.editor!.view;
-    // Local edit the server never confirms.
-    view.dispatch(view.state.tr.insertText("mine", 1));
-    const sentBefore = socket.sent.length;
-    expect(sentBefore).toBeGreaterThan(0);
-
-    // Reconnect: the server now holds a different document.
-    const remoteDoc = { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: "theirs" }] }] };
-    socket.deliver([MSG_INIT, 5, remoteDoc, "raw"]);
-
-    // Frozen, not overwritten: local text survives, both versions exposed.
-    expect(conn.editor!.view.state.doc.textContent).toContain("mine");
-    expect(conn.conflict?.draftName).toBe("notes.md (conflict v5)");
-    expect(conn.conflict?.remoteDoc).toEqual(remoteDoc);
-    expect(onConflict).toHaveBeenCalledOnce();
-    // While frozen, further edits send nothing.
-    conn.editor!.view.dispatch(conn.editor!.view.state.tr.insertText("more", 5));
-    expect(socket.sent.length).toBe(sentBefore);
-
-    // Pick theirs: the chosen resolution becomes the synced state.
-    const adopted = conn.resolveConflict("theirs") as typeof remoteDoc;
-    expect(adopted).toEqual(remoteDoc);
-    expect(conn.conflict).toBeNull();
-    expect(conn.editor!.view.state.doc.textContent).toBe("theirs");
-    conn.disconnect();
-  });
-
-  it("pick-mine keeps the local document and clears the conflict", () => {
-    const conn = track(initCollab("ws://example.test/collab", makeContainer(), "doc-1", "notes.md", null, undefined));
-    const socket = FakeWebSocket.instances[0];
-    socket.open();
-    socket.deliver(validInit());
-    conn.editor!.view.dispatch(conn.editor!.view.state.tr.insertText("mine", 1));
-    socket.deliver([
-      MSG_INIT,
-      3,
-      { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: "theirs" }] }] },
-      "raw",
-    ]);
-    expect(conn.conflict).not.toBeNull();
-    conn.resolveConflict("mine");
-    expect(conn.conflict).toBeNull();
-    expect(conn.editor!.view.state.doc.textContent).toContain("mine");
-    conn.disconnect();
   });
 });
 

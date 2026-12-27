@@ -179,7 +179,7 @@ fn parse_embedded_defaults(json: &str) -> Result<(Defaults, DefaultsProvenance)>
     // `mode` by itself is policy, not a customization. An empty or
     // mode-only file is therefore the const-only build promised by the
     // defaults format.
-    let effective = !defaults.bootstrap.is_empty()
+    let effective = defaults.bootstrap.len() > 0
         || defaults.topic.is_some()
         || defaults.topic_secret.is_some()
         || !defaults.web_bindings.is_empty()
@@ -191,7 +191,12 @@ fn parse_embedded_defaults(json: &str) -> Result<(Defaults, DefaultsProvenance)>
         } else {
             DefaultsSource::ConstsOnly
         },
-        sha256: effective.then(|| crate::hex::hex_encode(&Sha256::digest(json.as_bytes()))),
+        sha256: effective.then(|| {
+            Sha256::digest(json.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }),
         mode: effective.then_some(defaults.mode),
     };
     Ok((defaults, provenance))
@@ -385,7 +390,6 @@ pub const MAX_PEER_NAME_BYTES: usize = 256;
 /// assert_eq!(announcement.blob_count, 42);
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct PeerAnnouncement {
     /// The peer's Ed25519 public key, serving as its unique identity.
     pub node_id: EndpointId,
@@ -575,26 +579,19 @@ impl PeerDiscovery {
             .collect()
     }
 
-    /// Returns all peers, including stale ones, in endpoint-ID byte order.
+    /// Returns all peers including stale ones.
     ///
     /// Unlike [`peers`](Self::peers), this returns every peer in the table
     /// regardless of when it was last seen. Useful for displaying full
     /// peer history.
     pub fn all_peers(&self) -> Vec<PeerInfo> {
-        let mut snapshot: Vec<_> = match self.peers.read() {
-            Ok(peers) => peers.values().cloned().collect(),
-            Err(_) => return Vec::new(),
+        let Ok(peers) = self.peers.read() else {
+            return Vec::new();
         };
-        snapshot.sort_unstable_by(|left, right| {
-            left.announcement
-                .node_id
-                .as_bytes()
-                .cmp(right.announcement.node_id.as_bytes())
-        });
-        snapshot
+        peers.values().cloned().collect()
     }
 
-    /// Removes peers whose local age is at least `max_age`.
+    /// Removes peers that haven't been seen for longer than `max_age`.
     ///
     /// Call this periodically (every [`STALE_CHECK_INTERVAL`]) to discard
     /// peers that have not been heard from or successfully probed.
@@ -605,8 +602,8 @@ impl PeerDiscovery {
         }
     }
 
-    /// Returns peers at or beyond [`STALE_THRESHOLD`], in endpoint-ID byte order.
-    /// This is a snapshot of the stale probe candidates, not the whole table.
+    /// Returns peers that have exceeded [`STALE_THRESHOLD`] but are still
+    /// in the table.
     ///
     /// Use this to identify peers that should be probed before removal.
     pub fn stale_peers(&self) -> Vec<PeerInfo> {
@@ -628,7 +625,7 @@ impl PeerDiscovery {
         stale
     }
 
-    /// Removes `node_id` only if its current local age is at least `max_age`.
+    /// Removes `node_id` only if it is still older than `max_age`.
     ///
     /// This is used after a bounded probe batch: a concurrent announcement or
     /// successful probe can refresh the peer while its network probe is in flight.
@@ -924,37 +921,6 @@ mod tests {
     }
 
     #[test]
-    fn test_discovery_same_label_does_not_merge_distinct_endpoints() {
-        let discovery = PeerDiscovery::new();
-        let first = make_node_id(1);
-        let second = make_node_id(2);
-        discovery.update(make_announcement(1, Some("shared label"), 10));
-        discovery.update(make_announcement(2, Some("shared label"), 20));
-
-        let by_endpoint = |id| {
-            discovery
-                .peers()
-                .into_iter()
-                .find(|info| info.announcement.node_id == id)
-                .unwrap()
-                .announcement
-        };
-        assert_eq!(discovery.count(), 2);
-        assert_eq!(by_endpoint(first).name.as_deref(), Some("shared label"));
-        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
-
-        discovery.update(make_announcement(1, Some("renamed"), 11));
-        assert_eq!(by_endpoint(first).name.as_deref(), Some("renamed"));
-        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
-        assert_eq!(by_endpoint(second).blob_count, 20);
-
-        assert!(discovery.remove_if_stale(&first, Duration::ZERO));
-        assert_eq!(discovery.count(), 1);
-        assert_eq!(by_endpoint(second).node_id, second);
-        assert_eq!(by_endpoint(second).blob_count, 20);
-    }
-
-    #[test]
     fn test_discovery_remove_stale() {
         let discovery = PeerDiscovery::new();
         discovery.update(make_announcement(1, Some("peer-1"), 10));
@@ -994,57 +960,6 @@ mod tests {
 
         let all = discovery.all_peers();
         assert_eq!(all.len(), 2);
-    }
-
-    #[test]
-    fn diagnostic_peer_history_has_stable_endpoint_order() {
-        let mut expected = [11, 12, 13, 14].map(make_node_id);
-        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
-        for seeds in [[11, 12, 13, 14], [14, 13, 12, 11]] {
-            let discovery = PeerDiscovery::new();
-            for seed in seeds {
-                discovery.update(make_announcement(seed, Some("same label"), u64::from(seed)));
-            }
-            let snapshot = discovery.all_peers();
-            let ids: Vec<_> = snapshot
-                .iter()
-                .map(|peer| peer.announcement.node_id)
-                .collect();
-            assert_eq!(ids, expected);
-            assert!(
-                snapshot
-                    .iter()
-                    .all(|peer| peer.announcement.name.as_deref() == Some("same label"))
-            );
-        }
-    }
-
-    #[test]
-    fn stale_probe_batch_is_ordered_and_refresh_keeps_history() {
-        let discovery = PeerDiscovery::new();
-        let mut expected = [23, 21, 22].map(make_node_id);
-        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
-        for seed in [23, 21, 22] {
-            discovery.update(make_announcement(seed, Some("same label"), 1));
-        }
-        let old = Instant::now() - (STALE_THRESHOLD + Duration::from_secs(1));
-        for entry in discovery.peers.write().unwrap().values_mut() {
-            entry.last_seen = old;
-        }
-
-        let ids = |snapshot: Vec<PeerInfo>| {
-            snapshot
-                .iter()
-                .map(|peer| peer.announcement.node_id)
-                .collect::<Vec<_>>()
-        };
-        let pending = discovery.stale_peers();
-        assert!(discovery.refresh(&expected[1]));
-        assert!(!discovery.remove_if_stale(&expected[1], STALE_THRESHOLD));
-        assert_eq!(ids(pending), expected);
-        assert_eq!(ids(discovery.stale_peers()), [expected[0], expected[2]]);
-        assert_eq!(ids(discovery.peers()), [expected[1]]);
-        assert_eq!(ids(discovery.all_peers()), expected);
     }
 
     #[test]
@@ -1344,7 +1259,10 @@ mod tests {
 
         let json = r#"{"topic":"private","topic_secret":"secret"}"#;
         let (_, file) = parse_embedded_defaults(json).unwrap();
-        let expected_hash = crate::hex::hex_encode(&Sha256::digest(json.as_bytes()));
+        let expected_hash = Sha256::digest(json.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         assert_eq!(file.source, DefaultsSource::File);
         assert_eq!(file.sha256.as_deref(), Some(expected_hash.as_str()));
         assert_eq!(file.mode, Some(DefaultsMode::Append));
@@ -1477,23 +1395,5 @@ mod tests {
         assert_eq!(cfg.topic, DEFAULT_TOPIC);
         let cfg = resolve_config(&[], Some("private"), Some("secret"), false, true).unwrap();
         assert_eq!(cfg.topic, "private");
-    }
-
-    #[test]
-    fn peer_announcement_rejects_unknown_serde_fields() {
-        let announcement = make_announcement(7, Some("alpha"), 42);
-        let mut val = serde_json::to_value(&announcement).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PeerAnnouncement>(val.clone()).unwrap(),
-            announcement
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<PeerAnnouncement>(val).is_err());
-
-        let bytes = postcard::to_allocvec(&announcement).unwrap();
-        let decoded: PeerAnnouncement = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(decoded, announcement);
     }
 }

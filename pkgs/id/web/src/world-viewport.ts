@@ -31,36 +31,8 @@ export type ZoomInput =
 export class GraphZoomModel {
   #snapshot: ZoomSnapshot = { gesture: { kind: "idle" }, transform: { offsetX: 0, offsetY: 0, scale: 1 } };
   #contacts = new Map<number, { x: number; y: number }>();
-  #baseline: {
-    pointerIds: [number, number];
-    centroid: { x: number; y: number };
-    distance: number;
-    transform: ViewportTransform;
-  } | null = null;
+  #baseline: { pointerIds: [number, number]; centroid: { x: number; y: number }; distance: number; transform: ViewportTransform } | null = null;
   #cancelledUntilEmpty = false;
-
-  /** Return a defensive copy of the current local zoom snapshot. */
-  snapshot(): ZoomSnapshot {
-    return this.#current();
-  }
-
-  /** Pan the local viewport transform by finite screen-space deltas. */
-  panBy(deltaX: number, deltaY: number): ZoomSnapshot {
-    if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
-      return this.#current();
-    }
-    const current = this.#snapshot.transform;
-    this.#baseline = null;
-    this.#snapshot = {
-      ...this.#snapshot,
-      transform: {
-        ...current,
-        offsetX: current.offsetX + deltaX,
-        offsetY: current.offsetY + deltaY,
-      },
-    };
-    return this.#current();
-  }
 
   /** Change local zoom around one point in the graph viewport. */
   zoomBy(factor: number, anchor: { x: number; y: number }): ZoomSnapshot {
@@ -135,10 +107,7 @@ export class GraphZoomModel {
         if (gesture.kind === "pinch" && gesture.pointerIds.includes(input.id)) {
           this.#baseline = null;
           const [pointerId] = this.#contacts.keys();
-          this.#snapshot = {
-            ...this.#snapshot,
-            gesture: pointerId === undefined ? { kind: "idle" } : { kind: "single", pointerId },
-          };
+          this.#snapshot = { ...this.#snapshot, gesture: pointerId === undefined ? { kind: "idle" } : { kind: "single", pointerId } };
         } else if (gesture.kind === "single" && gesture.pointerId === input.id) {
           this.#snapshot = { ...this.#snapshot, gesture: { kind: "idle" } };
         }
@@ -169,18 +138,12 @@ export class GraphZoomModel {
     const centroid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
     const distance = Math.hypot(first.x - second.x, first.y - second.y);
     if (this.#baseline === null) {
-      if (distance > 0)
-        this.#baseline = { pointerIds: gesture.pointerIds, centroid, distance, transform: this.#snapshot.transform };
+      if (distance > 0) this.#baseline = { pointerIds: gesture.pointerIds, centroid, distance, transform: this.#snapshot.transform };
       return;
     }
     const baseline = this.#baseline;
-    if (
-      baseline.pointerIds[0] !== gesture.pointerIds[0] ||
-      baseline.pointerIds[1] !== gesture.pointerIds[1] ||
-      baseline.distance <= 0
-    )
-      return;
-    const requestedScale = (baseline.transform.scale * distance) / baseline.distance;
+    if (baseline.pointerIds[0] !== gesture.pointerIds[0] || baseline.pointerIds[1] !== gesture.pointerIds[1] || baseline.distance <= 0) return;
+    const requestedScale = baseline.transform.scale * distance / baseline.distance;
     const scale = Math.max(MIN_GRAPH_SCALE, Math.min(MAX_GRAPH_SCALE, requestedScale));
     const ratio = scale / baseline.transform.scale;
     this.#snapshot = {
@@ -195,10 +158,9 @@ export class GraphZoomModel {
 
   #current(): ZoomSnapshot {
     const gesture = this.#snapshot.gesture;
-    const copiedGesture =
-      gesture.kind === "pinch"
-        ? { kind: "pinch" as const, pointerIds: [...gesture.pointerIds] as [number, number] }
-        : { ...gesture };
+    const copiedGesture = gesture.kind === "pinch"
+      ? { kind: "pinch" as const, pointerIds: [...gesture.pointerIds] as [number, number] }
+      : { ...gesture };
     return { gesture: copiedGesture, transform: { ...this.#snapshot.transform } };
   }
 }
@@ -219,15 +181,9 @@ export class GraphZoomModel {
  * resize validation (1..=500 by 1..=200).
  */
 export function viewportCellsForPane(metrics: PaneMetrics): ViewportCells {
-  const fontSize = Number.isFinite(metrics.fontSize) && metrics.fontSize > 0 ? metrics.fontSize : 16;
-  const clientWidth = Number.isFinite(metrics.clientWidth) ? metrics.clientWidth : 0;
-  const clientHeight = Number.isFinite(metrics.clientHeight) ? metrics.clientHeight : 0;
-  const paddingLeft = Number.isFinite(metrics.paddingLeft) ? metrics.paddingLeft : 0;
-  const paddingRight = Number.isFinite(metrics.paddingRight) ? metrics.paddingRight : 0;
-  const paddingTop = Number.isFinite(metrics.paddingTop) ? metrics.paddingTop : 0;
-  const paddingBottom = Number.isFinite(metrics.paddingBottom) ? metrics.paddingBottom : 0;
-  const contentWidth = clientWidth - paddingLeft - paddingRight;
-  const contentHeight = clientHeight - paddingTop - paddingBottom;
+  const fontSize = metrics.fontSize > 0 ? metrics.fontSize : 16;
+  const contentWidth = metrics.clientWidth - metrics.paddingLeft - metrics.paddingRight;
+  const contentHeight = metrics.clientHeight - metrics.paddingTop - metrics.paddingBottom;
   const width = Math.max(1, Math.min(500, Math.floor(contentWidth / (fontSize * 0.6))));
   const height = Math.max(1, Math.min(200, Math.floor(contentHeight / fontSize)));
   return { width, height };

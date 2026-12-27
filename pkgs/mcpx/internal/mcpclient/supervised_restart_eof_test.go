@@ -78,19 +78,9 @@ func TestAttachedRestartExitReportsStderrAfterEOF(t *testing.T) {
 	}
 	_ = tr1.Close()
 
-	// Close detaches asynchronously. Retry the live supervisor's refusal
-	// until the prior attach has been released, as in the phase-3 restart test.
-	restartDeadline := time.Now().Add(10 * time.Second)
-	var tr2 *SupervisedTransport
-	for {
-		tr2, err = RestartSupervised(opts)
-		if err == nil {
-			break
-		}
-		if !strings.Contains(err.Error(), "already attached") || time.Now().After(restartDeadline) {
-			t.Fatalf("restart: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	tr2, err := RestartSupervised(opts)
+	if err != nil {
+		t.Fatalf("restart: %v", err)
 	}
 	defer func() { _ = tr2.Close() }()
 	if tr2.exited {

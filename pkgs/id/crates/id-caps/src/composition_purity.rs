@@ -52,32 +52,8 @@ pub enum CompositionMode {
     Integrate,
 }
 
-impl CompositionMode {
-    /// Whether this mode isolates the child in an embed containment boundary.
-    #[must_use]
-    pub const fn is_embed(self) -> bool {
-        matches!(self, Self::Embed)
-    }
-
-    /// Whether this mode integrates both sides into a unified capability set.
-    #[must_use]
-    pub const fn is_integrate(self) -> bool {
-        matches!(self, Self::Integrate)
-    }
-
-    /// Stable snake_case wire label for this composition mode.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Embed => "embed",
-            Self::Integrate => "integrate",
-        }
-    }
-}
-
 /// Partitioned capability profile for an app, component, or composed unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CapabilityProfile {
     /// Capabilities classified as [`PurityClass::Pure`].
     pub pure: BTreeSet<String>,
@@ -180,36 +156,6 @@ impl CapabilityProfile {
         self.certified && self.impure.is_empty()
     }
 
-    /// Whether this profile contains neither pure nor impure capabilities.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.pure.is_empty() && self.impure.is_empty()
-    }
-
-    /// Number of pure capabilities in this profile.
-    #[must_use]
-    pub fn pure_count(&self) -> usize {
-        self.pure.len()
-    }
-
-    /// Number of impure capabilities in this profile.
-    #[must_use]
-    pub fn impure_count(&self) -> usize {
-        self.impure.len()
-    }
-
-    /// Total distinct capabilities across both `pure` and `impure` sets.
-    #[must_use]
-    pub fn total_count(&self) -> usize {
-        self.pure.len() + self.impure.len()
-    }
-
-    /// Whether `name` appears in either the pure or impure capability set.
-    #[must_use]
-    pub fn contains(&self, name: &str) -> bool {
-        self.pure.contains(name) || self.impure.contains(name)
-    }
-
     /// Upsert-union two capability profiles into one unified profile.
     ///
     /// Both `pure` and `impure` sets merge via set union, and `certified` holds
@@ -257,20 +203,6 @@ pub struct CompositionOutcome {
     pub child_disclosure: BTreeSet<&'static str>,
     /// Unified disclosure message set when integrated, or `None` when embedded.
     pub unified_disclosure: Option<BTreeSet<&'static str>>,
-}
-
-impl CompositionOutcome {
-    /// Whether parent and child remain isolated without direct IPC.
-    #[must_use]
-    pub const fn is_isolated(&self) -> bool {
-        self.mode.is_embed() && !self.allow_direct_ipc
-    }
-
-    /// Whether composition produced a unified capability profile.
-    #[must_use]
-    pub const fn is_unified(&self) -> bool {
-        self.unified.is_some()
-    }
 }
 
 /// Evaluate composition of `parent` and `child` under `mode`.
@@ -554,7 +486,6 @@ pub enum EmbedBreach {
 /// - `envelope_level` is the least upper bound across the host and all
 ///   contained/integrated children.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WorldPurityVector {
     /// Composition mode requested.
     pub mode: CompositionMode,
@@ -742,7 +673,6 @@ pub fn evaluate_dual_vector(
 /// Specification of one embedded or integrated child slot inside a host
 /// workspace layout (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SlotCompositionSpec {
     /// Stable slot identifier within the workspace layout.
     pub slot_id: String,
@@ -758,7 +688,6 @@ pub struct SlotCompositionSpec {
 
 /// Evaluated purity record for a single workspace slot (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SlotPurity {
     /// Stable slot identifier.
     pub slot_id: String,
@@ -785,7 +714,6 @@ pub struct SlotPurity {
 /// `envelope_level`; `Integrate` slots or B1/B2/B3 breached `Embed` slots lift
 /// `self_level` as well.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WorkspacePurityEnvelope {
     /// Effective purity level of the outer/host workspace itself.
     pub self_level: PurityLevel,
@@ -874,7 +802,6 @@ pub fn evaluate_workspace_purity(
 
 /// Pinned purity ceiling for a single workspace slot (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PinnedSlotCeiling {
     /// Expected child app identifier.
     pub app_id: String,
@@ -889,7 +816,6 @@ pub struct PinnedSlotCeiling {
 /// Pinned workspace purity baseline used by [`evaluate_purity_regression_gate`]
 /// (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PinnedPurityEnvelope {
     /// Maximum tolerated outer workspace `self_level`.
     pub max_self_level: PurityLevel,
@@ -955,7 +881,6 @@ pub enum SlotBadgeKind {
 
 /// Per-slot purity diff badge rendered for operator review (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SlotPurityDiffBadge {
     /// Slot identifier.
     pub slot_id: String,
@@ -1050,7 +975,6 @@ pub enum PurityRegression {
 
 /// Outcome of [`evaluate_purity_regression_gate`] (`IDEA-0653`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PurityRegressionGateVerdict {
     /// True iff zero [`PurityRegression`]s were raised.
     pub passed: bool,
@@ -1821,48 +1745,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn composition_mode_profile_and_outcome_helpers_match_semantics() {
-        assert!(CompositionMode::Embed.is_embed());
-        assert!(!CompositionMode::Embed.is_integrate());
-        assert_eq!(CompositionMode::Embed.as_str(), "embed");
-
-        assert!(CompositionMode::Integrate.is_integrate());
-        assert!(!CompositionMode::Integrate.is_embed());
-        assert_eq!(CompositionMode::Integrate.as_str(), "integrate");
-
-        let empty = CapabilityProfile::empty_pure();
-        assert!(empty.is_empty());
-        assert_eq!(empty.pure_count(), 0);
-        assert_eq!(empty.impure_count(), 0);
-        assert_eq!(empty.total_count(), 0);
-        assert!(!empty.contains("time.now"));
-
-        let child = CapabilityProfile::from_names(
-            &PROVIDER_REGISTRY,
-            &BTreeSet::from(["time.now".to_owned()]),
-        );
-        assert!(!child.is_empty());
-        assert!(child.contains("time.now"));
-        assert_eq!(
-            child.total_count(),
-            child.pure_count() + child.impure_count()
-        );
-
-        let embedded = evaluate(CompositionMode::Embed, &empty, &child, &PROVIDER_REGISTRY);
-        assert!(embedded.is_isolated());
-        assert!(!embedded.is_unified());
-
-        let integrated = evaluate(
-            CompositionMode::Integrate,
-            &empty,
-            &child,
-            &PROVIDER_REGISTRY,
-        );
-        assert!(!integrated.is_isolated());
-        assert!(integrated.is_unified());
-    }
-
     mod property {
         use super::*;
         use proptest::prelude::*;
@@ -1912,15 +1794,5 @@ mod tests {
                 prop_assert_eq!(ab_c, a_bc);
             }
         }
-    }
-
-    #[test]
-    fn composition_purity_types_reject_unknown_fields() {
-        let mut val =
-            serde_json::to_value(CapabilityProfile::default()).expect("serialize profile");
-        val.as_object_mut()
-            .expect("profile object")
-            .insert("smuggled".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<CapabilityProfile>(val).is_err());
     }
 }

@@ -9,12 +9,9 @@ than being held between ticks, when a session-facing agent may claim it.
 
 ## What this slice does
 
-- `GET /health` (alias `GET /`) — unauthenticated: Worker version
-  (`VERSION` var, falling back to `CF_VERSION_METADATA.id` from the
-  `[version_metadata]` binding or `"unknown"`) + live reachability of
-  the `fleet-conductor` D1 store through the direct binding.
-- `GET /version` — unauthenticated: `{ ok, service, version }` (same
-  `VERSION` / `CF_VERSION_METADATA.id` resolution).
+- `GET /health` — unauthenticated: Worker version + live reachability
+  of the `fleet-conductor` D1 store through the direct binding.
+- `GET /version` — unauthenticated: `{ ok, service, version }`.
 - `GET /driver` — authenticated (route `driver:read`, fleet-hosted
   tenancy-style caller auth, fail-closed): the `conductor_driver`
   single-driver lease row as stored, plus the current holder computed
@@ -63,11 +60,7 @@ never two at once.
 
 `client/conductor.ts` (bun): `driver`, `cycles [--limit n]`,
 `claim <driver> [--cadence-minutes n]`, `release <driver>`,
-`record-cycle <cycle.json>`, and `identity`. The local `identity` command
-requires the current `OPENCODE_SESSION_ID` and prints a session-scoped
-worker/lane pair plus the same explicit `session_id` for conductor queue
-claims; it never falls back to a possibly inherited `FLEET_SESSION_ID`.
-Hosted-first; the token comes from
+`record-cycle <cycle.json>`. Hosted-first; the token comes from
 `FLEET_CONDUCTOR_TOKEN` or `~/.config/fleet/conductor-door-token`
 (0600; the plaintext lives in Bitwarden Secrets by the name
 `fleet.conductor-hosted-token`, only its SHA-256 is configured on
@@ -104,12 +97,3 @@ standing down under another driver's live lease.
 The fallback drill with the literal laptop programme (it adopts
 claim-through-the-door when its scheduler is restored, #15123
 family), and any cadence change the real cycle record argues for.
-
-## Schedule & CI registry alignment
-
-Cross-reference with [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (**Surface 4** and **Surface 7**, #16851, #17839, #15793):
-
-- **Worker cron trigger ([`wrangler.toml`](wrangler.toml) `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in [`src/index.ts`](src/index.ts) (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
-- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding ([`pm-stack/console/edge/wrangler.jsonc`](../../../pm-stack/console/edge/wrangler.jsonc)).
-- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** [`.github/workflows/fleet-hosted-worker-tests.yml`](../../../.github/workflows/fleet-hosted-worker-tests.yml) runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
-- **Automatic deploy (not scheduled):** [`.github/workflows/fleet-conductor-hosted-deploy.yml`](../../../.github/workflows/fleet-conductor-hosted-deploy.yml) triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to [`.github/workflows/cf-worker-versions-release.yml`](../../../.github/workflows/cf-worker-versions-release.yml).

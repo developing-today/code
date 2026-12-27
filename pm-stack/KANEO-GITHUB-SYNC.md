@@ -111,10 +111,8 @@ prints the before/after, and exits 1 (healed, but loud).
 
 - Runs at deploy time: `deploy.sh` invokes it after the health check
   and fails the deploy if it reports drift or error.
-- Runs hourly on the laptop: `pm-kaneo-sync-guard.timer` (`OnCalendar=hourly`,
-  `Persistent=true`) / `pm-kaneo-sync-guard.service` (`TimeoutStartSec=5min`;
-  unit files in `pm-stack/systemd/`, cataloged in the
-  [fleet schedule registry](../doc/fleet-schedule-registry.md)).
+- Runs hourly on the laptop: `pm-kaneo-sync-guard.timer` /
+  `pm-kaneo-sync-guard.service` (unit files in `pm-stack/systemd/`).
 - Verified 2026-11-14: clean run conforms on all 4 integrations; an
   induced `onPRMerge="done"` drift on the nix integration was detected
   and healed in one run.

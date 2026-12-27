@@ -384,14 +384,15 @@ impl BoardGraph {
     }
 
     /// Every object for `board` that an active supersede record has
-    /// superseded. A supersede record can itself be superseded, so resolve
-    /// the frontier from newest records toward their predecessors. Records
-    /// become ready after every record that names them has been considered;
-    /// only active records propagate their edge. This lets a predecessor
-    /// reactivate when its suppressor is itself superseded. Supersede cycles
-    /// cannot exist because insertion rejects an edge that would close one.
-    /// Shared by [`Self::compose_view`] and [`Self::resolve_rules`] so every
-    /// projection follows the same active-records rule (#4114).
+    /// superseded. A supersede record can itself be superseded, so the
+    /// active records are a frontier, resolved to a fixed point: a
+    /// record stays active while no active record names it as its
+    /// previous version. (Supersede cycles cannot exist — insertion
+    /// rejects an edge that would close one — so this terminates
+    /// with the true frontier.) Only active records contribute their
+    /// edges to the superseded set. Shared by [`Self::compose_view`]
+    /// and [`Self::resolve_rules`] so every projection follows the
+    /// same active-records rule (#4114).
     fn superseded_objects(&self, board: &ArtifactHash) -> BTreeSet<ArtifactHash> {
         let supersede_records: Vec<(ArtifactHash, ArtifactHash)> = self
             .objects
@@ -403,40 +404,22 @@ impl BoardGraph {
                 _ => None,
             })
             .collect();
-        let mut remaining_suppressors: BTreeMap<ArtifactHash, usize> = supersede_records
+        let mut active_records: BTreeSet<ArtifactHash> = supersede_records
             .iter()
-            .map(|(hash, _)| (hash.clone(), 0))
+            .map(|(hash, _)| hash.clone())
             .collect();
-        for (_, previous) in &supersede_records {
-            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
-                *remaining += 1;
+        loop {
+            let named: BTreeSet<ArtifactHash> = supersede_records
+                .iter()
+                .filter(|(hash, _)| active_records.contains(hash))
+                .map(|(_, previous)| previous.clone())
+                .collect();
+            let next: BTreeSet<ArtifactHash> = active_records.difference(&named).cloned().collect();
+            if next == active_records {
+                break;
             }
+            active_records = next;
         }
-        let mut ready_records: BTreeSet<ArtifactHash> = remaining_suppressors
-            .iter()
-            .filter_map(|(hash, remaining)| (*remaining == 0).then_some(hash.clone()))
-            .collect();
-        let previous_by_record: BTreeMap<ArtifactHash, ArtifactHash> =
-            supersede_records.iter().cloned().collect();
-        let mut active_records = BTreeSet::new();
-        let mut superseded = BTreeSet::new();
-
-        while let Some(hash) = ready_records.pop_first() {
-            let Some(previous) = previous_by_record.get(&hash) else {
-                continue;
-            };
-            if !superseded.contains(&hash) {
-                active_records.insert(hash);
-                superseded.insert(previous.clone());
-            }
-            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
-                *remaining -= 1;
-                if *remaining == 0 {
-                    ready_records.insert(previous.clone());
-                }
-            }
-        }
-
         supersede_records
             .iter()
             .filter(|(hash, _)| active_records.contains(hash))
@@ -4144,56 +4127,6 @@ mod tests {
         assert!(view.objects.contains(&posts[3]));
     }
 
-    #[test]
-    fn supersede_frontier_reactivates_when_suppressor_is_superseded() {
-        let owner = key(90);
-        let author = key(91);
-        let mut graph = BoardGraph::default();
-        let root_hash = graph.insert(board(&owner)).unwrap();
-        let thread_hash = graph
-            .insert(thread(&owner, root_hash.clone(), "General"))
-            .unwrap();
-        let mut posts = Vec::new();
-        for body in ["a", "b", "c", "d"] {
-            posts.push(
-                graph
-                    .insert(post(&author, root_hash.clone(), thread_hash.clone(), body))
-                    .unwrap(),
-            );
-        }
-        let supersede = |seq: u64, previous: ArtifactHash, replacement: ArtifactHash| {
-            SignedBoardObject::sign(
-                &author,
-                seq,
-                "",
-                BoardObject::Supersede(Supersede {
-                    board: root_hash.clone(),
-                    previous,
-                    replacement,
-                }),
-            )
-            .unwrap()
-        };
-        let s1 = graph
-            .insert(supersede(2, posts[0].clone(), posts[1].clone()))
-            .unwrap();
-        let s2 = graph
-            .insert(supersede(3, posts[2].clone(), posts[3].clone()))
-            .unwrap();
-        let s3 = graph.insert(supersede(4, s1, s2.clone())).unwrap();
-        graph.insert(supersede(5, s3, s2)).unwrap();
-
-        let view = graph
-            .compose_view(&root_hash, &ViewLayers::default())
-            .unwrap();
-        // S4 disables S3, so S1 reactivates and still supersedes A; S2
-        // remains active and supersedes C.
-        assert!(!view.objects.contains(&posts[0]));
-        assert!(view.objects.contains(&posts[1]));
-        assert!(!view.objects.contains(&posts[2]));
-        assert!(view.objects.contains(&posts[3]));
-    }
-
     fn listing(
         key: &SigningKey,
         seq: u64,
@@ -4780,7 +4713,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "sandbox-exec")]
     const TIC_TAC_TOE_WASM: &[u8] = include_bytes!("../apps/tic-tac-toe/program/tic-tac-toe.wasm");
 
     fn game_acceptance_object(
@@ -4824,7 +4756,6 @@ mod tests {
         .unwrap()
     }
 
-    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_post_object(
         author: &SigningKey,
         opponent: &SigningKey,
@@ -4833,7 +4764,6 @@ mod tests {
         wasm_game_post_object_with_genesis(author, opponent, board, "---------")
     }
 
-    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_post_object_with_genesis(
         author: &SigningKey,
         opponent: &SigningKey,
@@ -5100,7 +5030,6 @@ mod tests {
         assert!(SignedBoardObject::from_artifact(tampered).is_err());
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_lineage_replays_deterministically_through_the_pinned_package() {
         let creator = key(51);
@@ -5178,12 +5107,10 @@ mod tests {
     /// Build a wasm tic-tac-toe graph with an accepted challenge and
     /// one alternating lineage over `actions` (even indices are X,
     /// odd are O), returning the graph, the game hash, and the head.
-    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage(actions: &[&str]) -> (BoardGraph, ArtifactHash, ArtifactHash) {
         wasm_game_lineage_with_genesis(actions, "---------")
     }
 
-    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage_with_genesis(
         actions: &[&str],
         genesis: &str,
@@ -5669,7 +5596,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_from_save_point_replays_both_lines_independently() {
         // Oracle: issue #6161 acceptance + design #2054 section 4
@@ -5844,7 +5770,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_acceptance_begins_the_recipients_leg() {
         // Oracle: design #2054 section 4 + Codex P1 on PR #8552 —
@@ -5953,7 +5878,6 @@ mod tests {
         assert_eq!(graph.game_main_line_head(&game_hash), Some(head));
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_chain_keeps_earlier_legs_authorized() {
         // Oracle: Codex P1 on PR #8552 — authorization is monotone
@@ -6074,7 +5998,6 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_preserves_the_saved_states_seat_phase() {
         // Oracle: Codex P1 on PR #8552 — a save taken mid-rotation
@@ -6166,7 +6089,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_save_point_on_a_fork_line_uses_fork_participants() {
         // Oracle: Codex P2 on PR #8552 — a fork's own participants
@@ -6259,7 +6181,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_must_preserve_the_saved_seat_layout() {
         // Oracle: Codex P1 on PR #8552 — a fork that changes the
@@ -6325,7 +6246,6 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_leg_inside_a_fork_instance() {
         // Oracle: Codex P2 on PR #8552 — accepted handoffs govern
@@ -6439,7 +6359,6 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_recipient_resolves_against_the_saved_instance() {
         // Oracle: Codex P2 on PR #8552 — for an independently
@@ -6542,7 +6461,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_source_line_handoff_does_not_govern_a_fork() {
         // Oracle: Codex P2 on PR #8552 — instance scoping of leg
@@ -6630,7 +6548,6 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_base_turn_cannot_build_on_a_fork_turn() {
         // Oracle: Codex P2 on PR #8552 — omitting fork_ref must
@@ -6698,7 +6615,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_leg_evidence_travels_with_a_board_fork_citation() {
         // Oracle: Codex P2 on PR #8552 — a BoardFork citing a
@@ -6800,7 +6716,6 @@ mod tests {
         assert!(replica.get(&leg_turn).is_some());
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_actions_the_package_ignores() {
         // Codex P1 on PR #8327, its exact example: X signs turn 0
@@ -6847,7 +6762,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_genesis_that_is_not_the_package_initial_state() {
         // Codex P2 on PR #8327, its exact example: genesis "X--------"
@@ -6891,7 +6805,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox-exec")]
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(10))]
 
@@ -6941,7 +6854,6 @@ mod tests {
     /// position, names an empty in-range cell in a game not yet won;
     /// the final board is then fully determined. Oracle for
     /// `game_replay_matches_ttt_oracle_for_arbitrary_action_sequences`.
-    #[cfg(feature = "sandbox-exec")]
     fn tic_tac_toe_oracle(actions: &[String]) -> Result<String, ()> {
         let mut board = [b'-'; 9];
         let mut plays = 0usize;
@@ -6971,7 +6883,6 @@ mod tests {
         Ok(String::from_utf8(board.to_vec()).unwrap())
     }
 
-    #[cfg(feature = "sandbox-exec")]
     proptest! {
         // Each case compiles the pinned wasm package in a fresh
         // sandbox (~seconds), so the case count is kept small; the

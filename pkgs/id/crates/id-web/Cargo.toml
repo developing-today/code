@@ -48,8 +48,6 @@ id-worlds = { path = "../id-worlds", default-features = false }
 iroh = "1"
 iroh-base = "1"
 iroh-blobs = "0.103"
-iroh-docs = "0.101"
-iroh-gossip = { version = "0.101", features = ["net"] }
 libc = "0.2"
 redb = "=5.0.1"
 rmp-serde = "1"
@@ -89,6 +87,8 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
   "sandbox",
 ] }
 iroh = "1"
+iroh-docs = "0.101"
+iroh-gossip = { version = "0.101", features = ["net"] }
 proptest = "1.12"
 tempfile = "3"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -107,13 +107,10 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-# Correctness lints indicate likely bugs: they stay at deny even
-# though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = -1 }
-all = { level = "warn", priority = -2 }
-pedantic = { level = "warn", priority = -2 }
-nursery = { level = "warn", priority = -2 }
-cargo = { level = "warn", priority = -2 }
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

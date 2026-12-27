@@ -63,21 +63,3 @@ python3 -m unittest discover -s pm-stack/chatgpt-usage-export -p 'test_*.py'
 `install-laptop.sh` installs the user units and enables the weekly timer.
 It does not request or download an export; the account export remains a
 manual input.
-
-## Schedule Registry
-
-`chatgpt-usage-export.timer` (`OnCalendar=Mon *-*-* 08:00:00`,
-`RandomizedDelaySec=10m`, `Persistent=true`, triggering
-`chatgpt-usage-export.service`; installed via `install-laptop.sh`) is tracked
-in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
-under **Surface 2b**. Update the registry whenever the unit cadence,
-randomization window, or deployment state changes.
-
-Under **Surface 4** (GitHub Actions schedules in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)),
-`pm-stack/chatgpt-usage-export/test_chatgpt_usage_export.py` currently runs
-locally via `python3 -m unittest discover -s pm-stack/chatgpt-usage-export -p 'test_*.py'`
-and is not yet wired into
-[`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
-(`17 7 * * *` UTC + `workflow_dispatch`). Update this section when the suite
-is added to nightly CI.

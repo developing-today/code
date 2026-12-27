@@ -552,7 +552,7 @@ fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
     let after = Readable(BTreeSet::new());
 
     let mut resumed = knows(None);
-    resumed.cursor = first.next_cursor;
+    resumed.cursor = first.next_cursor.clone();
     // Revoking graph 7 changes the caller's visible frontier, so the
     // pre-revocation cursor now fails closed as expired.
     assert_eq!(
@@ -561,7 +561,7 @@ fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
     );
 
     let mut resumed_named = knows(Some(graph(7)));
-    resumed_named.cursor = first_named.next_cursor;
+    resumed_named.cursor = first_named.next_cursor.clone();
     assert_eq!(
         run(&resumed_named, &snapshot, &after, &Profile::INITIAL),
         Err(QueryError::UnauthorizedGraph)

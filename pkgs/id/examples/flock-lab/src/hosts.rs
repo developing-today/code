@@ -1,9 +1,4 @@
 //! Only storage and traversal differ. No host owns an authoritative graph.
-//!
-//! ABI boundary: native Rust ECS backend host module (`Backend`: `Bevy`, `Hecs`,
-//! `Packed`, `Parallel`) comparing storage/traversal in-process; invokes no Wasm
-//! guest exports from `../../roc-world/ABI.md` (`plaza_*`, v1),
-//! `../../roc-web-wasm/ABI.md` (`web_*`, v1), or `../../roc-stdio/platform.roc`.
 #[cfg(feature = "cpu")]
 #[path = "hosts/matched.rs"]
 pub mod matched;
@@ -37,10 +32,6 @@ impl Backend {
 #[derive(Component, Clone, Copy)]
 struct Id(usize);
 
-// The variant size difference is the point of the harness: it compares a
-// boxed Bevy world, a hecs world, and the packed SoA layout side by side, so
-// boxing the packed variant to satisfy the lint would distort the comparison.
-#[allow(clippy::large_enum_variant)]
 enum Storage {
     Bevy(Box<World>),
     Hecs(hecs::World),
@@ -97,10 +88,8 @@ impl Host {
 
     /// Fill a prepared world in stable ID order before it becomes visible.
     #[cfg(feature = "live")]
-    pub(super) fn load(&mut self, state: &State) -> Result<(), (usize, usize)> {
-        if state.len() != self.count {
-            return Err((self.count, state.len()));
-        }
+    pub(super) fn load(&mut self, state: &State) {
+        assert_eq!(state.len(), self.count);
         match &mut self.store {
             Storage::Bevy(w) => {
                 for (id, mut p, mut v) in
@@ -120,7 +109,6 @@ impl Host {
                 }
             }
         }
-        Ok(())
     }
 
     pub fn snapshot(&mut self) -> State {

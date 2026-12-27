@@ -82,10 +82,7 @@ permutation-invariance checks. Run:
 python3 -I -m unittest discover -s scripts -p test_fleet_completion_usage.py -v
 ```
 
-The same focused suite (alongside `scripts/test_fleet_binding_history.py`) is
-registered in `.github/workflows/scripts-test.yml` (`17 7 * * *` daily 07:17 UTC
-plus `workflow_dispatch`, 5–15 min per-job timeouts; see
-[doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)).
+The same focused suite is registered in nightly/manual `scripts-test.yml`.
 
 ## Binding-history collector (Part 3 capture slice)
 

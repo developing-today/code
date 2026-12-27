@@ -11,12 +11,12 @@ use id_core::intranet::{Assertion, ConsentModel, Escrow, EscrowError, EscrowPoli
 
 fn sample_assertion(subject: &str) -> Assertion {
     Assertion {
-        subject: subject.to_owned(),
-        claim_kind: "residency_attested".to_owned(),
+        subject: subject.to_string(),
+        claim_kind: "residency_attested".to_string(),
         assurance: AssuranceLevel::OrgAttested,
-        issuer: "org-idp".to_owned(),
-        recipient: "app-srv".to_owned(),
-        opaque_ref: "escrow-ref-001".to_owned(),
+        issuer: "org-idp".to_string(),
+        recipient: "app-srv".to_string(),
+        opaque_ref: "escrow-ref-001".to_string(),
     }
 }
 
@@ -33,13 +33,13 @@ fn escrow_enforces_consent_models_and_revocation() {
         escrow.proxy_assertion(&no_consent, 1, &assertion, true, 10),
         Err(EscrowError::NoConsentConfigured)
     );
-    assert_eq!(escrow.audit(), []);
+    assert!(escrow.audit().is_empty());
 
     let per_use = EscrowPolicy {
         consent: Some(ConsentModel::PerUse),
         privacy: vec![PrivacyRule {
-            claim_kind: "residency_attested".to_owned(),
-            reader: "auditor".to_owned(),
+            claim_kind: "residency_attested".to_string(),
+            reader: "auditor".to_string(),
         }],
     };
     assert!(per_use.value_disclosure_authorized("residency_attested", "auditor"));

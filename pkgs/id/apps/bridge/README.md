@@ -2,49 +2,8 @@
 
 Bridge uses a deterministic 52-card deal for four seats. The seed and hand number determine the same shuffled deck on every platform. Before dummy is exposed, a seat sees its own hand and only counts for the others; public records contain no unplayed card faces. Played cards and the public deck commitment are recorded.
 
-Commands: `as n|e|s|w|spectator`, `bid <1C..7NT|pass|double|X|redouble|XX>`, `play <card>`, `hint`, `cpu`, `next`, `new <seed>`, `help`, and `quit`. The view ends with a button row (`[bid pass] [hint] [cpu] [next] [help]`) whose labels are those command words.
+Commands: `as n|e|s|w|spectator`, `bid <1C..7NT|pass|double|redouble>`, `play <card>`, `new <seed>`, `help`, and `quit`.
 
 The acceptance test uses a permutation oracle: all 52 cards occur exactly once, each hand contains 13, and neighboring seat projections do not reveal one another's hand. The auction rotates from the dealer (north on the first hand), rejects out-of-turn and non-increasing bids, enforces opposing-partnership doubles and same-partnership redoubles, and closes after three passes following a contract or four opening passes. Auction calls are public in the view/record and survive snapshot restore.
 
-After a contract closes, the opening leader is left of declarer (the first bidder in the final strain from declarer's partnership). Legal card plays enforce turn order and follow-suit when possible; declarer plays dummy's cards after the opening lead. Dummy's hand stays hidden until that lead, then is visible to every viewer. Trick winners follow trump/no-trump rules and lead the next trick; records publish played cards and per-seat trick counts, and snapshots replay legal plays. After all 52 cards have been played, the public view and record reveal the shuffled deck and report whether it matches the deal-time SHA-256 commitment.
-
-Duplicate scoring is implemented with cumulative NS/EW totals that only grow. Vulnerability rotates by hand number (hand 1 none, 2 NS, 3 EW, 4 both, then repeats). A made contract scores its trick score (minor 20, major 30, no-trump 40 then 30 per level trick; doubled ×2, redoubled ×4), a game bonus (300, or 500 vulnerable) when the trick score reaches 100 and 50 otherwise, slam bonuses (small 500/750, grand 1000/1500), the doubled/redoubled insult (50/100), and overtricks at the undoubled, doubled, or redoubled rate for the vulnerability. A defeated contract pays the defenders the duplicate undertrick penalties (undoubled 50/100 per trick; doubled 100 then 200s non-vulnerable, 200 then 300s vulnerable; redoubled double the doubled penalty). The completion message reports the contract, declarer, made/down margin, the points each side gained, and the running totals; the view also shows the contract goal (tricks needed, tricks taken by each side, how many declarer's side still needs and how many the defenders need to set), the cumulative score, and the vulnerability. Records carry `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`.
-
-`next` deals the following hand after a completed or passed-out hand, keeping the seed, viewer, CPU mode, and cumulative scores; it is an error while a hand is still in progress. `cpu` toggles solo mode: the human is south, CPU seats always pass in the auction (so a solo contract is declared by south with north as dummy), and in play a CPU seat follows suit if able, ducks under partner's winning card, otherwise plays its cheapest winning card or its lowest legal card, leading its lowest non-trump card. CPU seats act inside `update` until it is south's turn or the hand ends. `hint` reads only the viewer's own hand: in the auction it reports high-card points and the longest suit with a rough opening suggestion (pass under 12, 1NT for a balanced 15–17, otherwise one of the longest suit), and in play it suggests a card for the hand the viewer controls using the CPU choice logic. Snapshots (`BRIDGE2`) carry the hand number, CPU mode, and cumulative scores alongside the seed and call logs; restore replays the calls with CPU off so recorded CPU actions do not act twice, then applies the saved CPU mode and scores. Legacy saves without those fields restore as hand 1 with CPU off and the replayed scores.
-
-## Platforms & Contract
-
-- **Version & genres (`app.toml`):** `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
-- **Program entrypoint (`app.toml`):** `[program]` `kind = "roc-world"`, `source = "program/"`
-- **Supported platforms (`app.toml`):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web interface:** `mode = "adapter"`, `route = "/bridge"`, `wasm_bundle = "web/bridge-web.wasm"`
-- **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_m| "{}"` and 24 inline `expect` tests)
-- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
-- **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
-- **Snapshot & restore (`core/App.roc`):** `snapshot` emits JSON with `v` (`"BRIDGE2"`), `seed`, `hand_no`, `viewer`, `cpu`, `score_ns`, `score_ew`, `auction_calls`, `play_calls`, and optional `notice` (for allowlisted viewer/help/quit/CPU/hint/error notices). `restore` accepts `"BRIDGE2"`, `"BRIDGE1"`, or a legacy numeric seed (up to 12 digits), validates `seed < 1000000007` and `1 <= hand_no <= 10000`, and falls back to `init(0)` on invalid input or replay failure.
-
-## Hosts and Checks
-
-Run these commands in the pinned ID build environment on a Fleet runner from this app's directory:
-
-```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-```
-
-- `roc test core/main.roc` runs the `24` inline `expect` tests in `core/App.roc`.
-- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/bridge.wasm` (`--target=wasm32 --wasm-memory=8454144`).
-- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/bridge-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
-- `stdio/build.sh` builds `stdio/bridge-stdio` (`--target=x64musl`).
-
-## Scheduled CI coverage
-
-Nightly CI runs `roc test` on [`program/main.roc`](program/main.roc) inside the
-[`id roc game`](../../../../.github/workflows/id-roc-game.yml) workflow's
-`board-games` job (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`,
-`timeout-minutes: 60`; tracked in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-Local Wasm builds use [`program/build.sh`](program/build.sh).
+After a contract closes, the opening leader is left of declarer (the first bidder in the final strain from declarer's partnership). Legal card plays enforce turn order and follow-suit when possible; declarer plays dummy's cards after the opening lead. Dummy's hand stays hidden until that lead, then is visible to every viewer. Trick winners follow trump/no-trump rules and lead the next trick; records publish played cards and per-seat trick counts, and snapshots replay legal plays. Scoring and the post-hand reveal journal remain future slices.

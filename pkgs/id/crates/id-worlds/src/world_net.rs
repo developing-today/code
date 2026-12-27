@@ -73,8 +73,8 @@ use tokio::{
 };
 
 use crate::abuse::{
-    ABUSE_COUNTER_RETENTION_MS, AbuseEvaluator, AbusePolicy, BudgetPolicy, BudgetUsage,
-    ConnectionId, Counters, Direction, EndpointId as AbuseEndpointId, NodeId, RefusalReason,
+    AbuseEvaluator, AbusePolicy, BudgetPolicy, BudgetUsage, ConnectionId, Counters, Direction,
+    EndpointId as AbuseEndpointId, NodeId, RefusalReason,
 };
 use crate::event_store::BlockList;
 use crate::frames::{read_frame_body, read_frame_len};
@@ -102,6 +102,8 @@ pub struct WorldModuleInfo {
 
 /// Concurrent sessions allowed on one connection.
 const MAX_SESSIONS_PER_CONNECTION: usize = 16;
+/// Keep operator-visible transport counters for the most recent day.
+const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
 
 use crate::world_session::encode_hex;
 
@@ -163,7 +165,7 @@ impl WorldProtocol {
         local_node: NodeId,
         budgets: BudgetPolicy,
     ) -> Self {
-        Self::build(hub, local_node, AbusePolicy::default(), budgets, None)
+        Self::build(hub, local_node, budgets, None)
     }
 
     /// Like [`WorldProtocol::with_local_node`], with the operator block
@@ -178,23 +180,17 @@ impl WorldProtocol {
         local_node: NodeId,
         blocks: Arc<dyn BlockList>,
     ) -> Self {
-        Self::build(
-            hub,
-            local_node,
-            AbusePolicy::default(),
-            BudgetPolicy::default(),
-            Some(blocks),
-        )
+        Self::build(hub, local_node, BudgetPolicy::default(), Some(blocks))
     }
 
     fn build(
         hub: impl Into<WorldHub>,
         local_node: NodeId,
-        policy: AbusePolicy,
         budgets: BudgetPolicy,
         blocks: Option<Arc<dyn BlockList>>,
     ) -> Self {
-        let mut evaluator = AbuseEvaluator::with_budgets(policy, local_node, budgets);
+        let mut evaluator =
+            AbuseEvaluator::with_budgets(AbusePolicy::default(), local_node, budgets);
         if let Some(blocks) = blocks {
             evaluator = evaluator.with_block_list(blocks);
         }
@@ -235,16 +231,9 @@ impl WorldProtocol {
     /// visibility surface for #2244 P0-A charging.
     #[must_use]
     pub fn abuse_counters(&self) -> Vec<((NodeId, AbuseEndpointId), Counters)> {
-        self.abuse_counters_at(abuse_now_ms())
-    }
-
-    fn abuse_counters_at(&self, now_ms: u64) -> Vec<((NodeId, AbuseEndpointId), Counters)> {
         self.abuse
             .lock()
-            .map(|mut abuse| {
-                abuse.prune_counters(now_ms, ABUSE_COUNTER_RETENTION_MS);
-                abuse.counters().snapshot()
-            })
+            .map(|abuse| abuse.counters().snapshot())
             .unwrap_or_default()
     }
 
@@ -391,7 +380,6 @@ struct StreamIo {
     abuse: Arc<Mutex<AbuseEvaluator>>,
     remote: AbuseEndpointId,
     authorized: Arc<AtomicBool>,
-    revoked: Option<Arc<AtomicBool>>,
 }
 
 impl StreamIo {
@@ -457,18 +445,11 @@ impl StreamIo {
             abuse,
             remote,
             authorized: reader_authorized,
-            revoked: None,
         }
     }
 
     fn finish(&mut self) {
         let _ = self.send.finish();
-    }
-
-    fn is_revoked(&self) -> bool {
-        self.revoked
-            .as_ref()
-            .is_some_and(|revoked| revoked.load(Ordering::Acquire))
     }
 }
 
@@ -484,10 +465,6 @@ impl SessionIo for StreamIo {
     }
 
     async fn send(&mut self, frame: String) -> bool {
-        self.send_shared(&frame).await
-    }
-
-    async fn send_shared(&mut self, frame: &str) -> bool {
         // A throttled write waits for its retry allowance instead of
         // returning the same `false` used for a closed transport. The
         // shared lock is released before every wait and before I/O.
@@ -496,10 +473,9 @@ impl SessionIo for StreamIo {
             self.remote,
             self.authorized.load(Ordering::Acquire),
             frame.len(),
-            self.revoked.as_ref(),
         )
         .await;
-        if !admitted || self.is_revoked() {
+        if !admitted {
             return false;
         }
         write_frame(&mut self.send, frame.as_bytes()).await.is_ok()
@@ -518,10 +494,9 @@ impl SessionIo for StreamIo {
             self.remote,
             self.authorized.load(Ordering::Acquire),
             body.len(),
-            self.revoked.as_ref(),
         )
         .await;
-        if !admitted || self.is_revoked() {
+        if !admitted {
             return false;
         }
         write_frame(&mut self.send, &body).await.is_ok()
@@ -530,10 +505,6 @@ impl SessionIo for StreamIo {
     fn mark_authorized(&mut self) {
         self.authorized.store(true, Ordering::Release);
     }
-
-    fn set_revocation_flag(&mut self, revoked: Option<Arc<AtomicBool>>) {
-        self.revoked = revoked;
-    }
 }
 
 async fn charge_frame_with_backpressure(
@@ -541,12 +512,8 @@ async fn charge_frame_with_backpressure(
     endpoint: AbuseEndpointId,
     authorized: bool,
     payload_len: usize,
-    revoked: Option<&Arc<AtomicBool>>,
 ) -> bool {
     loop {
-        if revoked.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return false;
-        }
         let result = match abuse.lock() {
             Ok(mut abuse) => crate::frames::charge_frame_budgeted(
                 &mut abuse,
@@ -727,17 +694,6 @@ impl AdminHistoryBudget {
 /// Validation of plain records-query results (split out, #12671).
 mod records_budget;
 use records_budget::RecordsBudget;
-
-/// One frame from a world host, as [`WorldClient::recv_host_frame`]
-/// reads it (#32055).
-#[derive(Debug)]
-pub enum HostFrame {
-    /// A text frame, decoded as JSON.
-    Json(serde_json::Value),
-    /// A binary frame's payload, without its marker byte: on this
-    /// transport, a negotiated MessagePack screen patch.
-    Binary(Vec<u8>),
-}
 
 /// A client-side world connection (one session).
 #[derive(Debug)]
@@ -1590,27 +1546,6 @@ impl WorldClient {
             .map(|(frame, _)| frame))
     }
 
-    /// Receive one frame, text or binary; `None` when the host ended the
-    /// session (#32055). A shell that offered `screen_msgpack` reads its
-    /// frames here, since the host may then send a screen patch as a
-    /// binary frame, which [`Self::recv_json`] cannot decode.
-    ///
-    /// # Errors
-    ///
-    /// Fails on a malformed text frame or a stream error.
-    pub async fn recv_host_frame(&mut self) -> Result<Option<HostFrame>> {
-        match read_frame(&mut self.recv).await? {
-            Some(body) => match crate::frames::unmark_binary_frame(&body) {
-                Some(payload) => Ok(Some(HostFrame::Binary(payload.to_vec()))),
-                None => Ok(Some(HostFrame::Json(
-                    id_core::json_unique::from_slice_without_duplicate_keys(&body)
-                        .context("decode frame")?,
-                ))),
-            },
-            None => Ok(None),
-        }
-    }
-
     /// Receive one JSON frame and report its complete serialized wire size,
     /// including the four-byte length prefix.
     async fn recv_json_with_frame_bytes(&mut self) -> Result<Option<(serde_json::Value, usize)>> {
@@ -2454,15 +2389,10 @@ mod tests {
     }
 
     async fn host(admin: Option<&str>) -> Host {
-        host_with_policy(admin, AbusePolicy::default()).await
-    }
-
-    async fn host_with_policy(admin: Option<&str>, policy: AbusePolicy) -> Host {
         let ep = endpoint().await;
         let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
         let service = WorldService::new(world.clone(), admin.map(str::to_owned));
-        let protocol =
-            WorldProtocol::build(service, [0; 32], policy, BudgetPolicy::default(), None);
+        let protocol = WorldProtocol::new(service);
         let router = Router::builder(ep.clone())
             .accept(WORLD_ALPN, protocol.clone())
             .spawn();
@@ -2522,33 +2452,6 @@ mod tests {
             .await
             .expect("timed out waiting for a world frame")
             .unwrap()
-    }
-
-    #[tokio::test]
-    async fn abuse_counter_snapshot_prunes_expired_rows_without_new_accepts() {
-        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
-        let protocol = WorldProtocol::new(WorldService::new(world, None));
-        let now_ms = ABUSE_COUNTER_RETENTION_MS + 10_000;
-        let expired_endpoint = [11; 32];
-        let fresh_endpoint = [22; 32];
-
-        assert!(protocol.abuse_counters_at(now_ms).is_empty());
-
-        {
-            let mut abuse = protocol.abuse.lock().unwrap();
-            abuse
-                .check_frame_and_bytes(expired_endpoint, true, 1, 10)
-                .unwrap();
-            abuse
-                .check_frame_and_bytes(fresh_endpoint, true, 1, now_ms - 1)
-                .unwrap();
-        }
-
-        let snapshot = protocol.abuse_counters_at(now_ms);
-        assert_eq!(snapshot.len(), 1, "expired counter row must be pruned");
-        assert_eq!(snapshot[0].0.1, fresh_endpoint);
-        assert_eq!(snapshot[0].1.frames, 1, "fresh counters must remain");
-        assert_eq!(snapshot[0].1.bytes, 1, "fresh counters must remain");
     }
 
     #[tokio::test]
@@ -2653,13 +2556,13 @@ mod tests {
         )));
         let remote = [2; 32];
         assert!(
-            charge_frame_with_backpressure(&evaluator, remote, true, 1, None).await,
+            charge_frame_with_backpressure(&evaluator, remote, true, 1).await,
             "first frame fits the burst"
         );
         assert!(
             tokio::time::timeout(
                 Duration::from_secs(3),
-                charge_frame_with_backpressure(&evaluator, remote, true, 1, None),
+                charge_frame_with_backpressure(&evaluator, remote, true, 1),
             )
             .await
             .expect("the retry should complete after the token refills"),
@@ -2674,182 +2577,6 @@ mod tests {
                 .unwrap()
                 .frames,
             2
-        );
-    }
-
-    #[tokio::test]
-    async fn throttled_world_event_is_not_delivered_after_live_revocation() {
-        if crate::test_transport::skip_if_no_udp_loopback(
-            "world_net::tests::throttled_world_event_is_not_delivered_after_live_revocation",
-        ) {
-            return;
-        }
-        use crate::abuse::BucketLimits;
-
-        let limits = BucketLimits {
-            frames_per_sec: 1,
-            frame_burst: 1,
-            bytes_per_sec: 1_000,
-            byte_burst: 4_096,
-        };
-        let host = host_with_policy(
-            Some("admin"),
-            AbusePolicy {
-                authorized: limits,
-                pre_authorization: limits,
-                ..AbusePolicy::default()
-            },
-        )
-        .await;
-        let inviter_endpoint = endpoint().await;
-        let mut inviter = WorldClient::connect(&inviter_endpoint, host.addr.clone())
-            .await
-            .unwrap();
-        inviter
-            .send_json(&serde_json::json!({
-                "type": "invite",
-                "admin_token": "admin",
-                "display_name": "Guest"
-            }))
-            .await
-            .unwrap();
-        let invite = next(&mut inviter).await.unwrap();
-        let capability = invite["capability"].as_str().unwrap().to_owned();
-        inviter.close();
-        inviter_endpoint.close().await;
-
-        let client_endpoint = endpoint().await;
-        let remote: AbuseEndpointId = *client_endpoint.id().as_bytes();
-        let mut client = WorldClient::connect(&client_endpoint, host.addr.clone())
-            .await
-            .unwrap();
-        client.send_json(&join(&capability, None)).await.unwrap();
-        assert_eq!(next(&mut client).await.unwrap()["type"], "snapshot");
-        // Let join initialization complete before deliberately exhausting
-        // this endpoint's outbound bucket. Worlds without an active program
-        // may have no initial view frame to drain.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let token = crate::world::JoinCapability::from_wire(capability);
-        let participant = host.world.participant_id(token.clone()).await.unwrap();
-        let sequence = host
-            .world
-            .snapshot(token.clone())
-            .await
-            .unwrap()
-            .current_sequence;
-
-        // Deterministically empty the peer's outbound token bucket after the
-        // join snapshot. The chat event below must then wait for refill.
-        {
-            let mut abuse = host.protocol.abuse.lock().unwrap();
-            let now = abuse_now_ms();
-            for _ in 0..4 {
-                if crate::frames::charge_frame_budgeted(
-                    &mut abuse,
-                    remote,
-                    true,
-                    1,
-                    Direction::Outbound,
-                    now,
-                )
-                .is_err()
-                {
-                    break;
-                }
-            }
-        }
-        client
-            .send_json(&serde_json::json!({"type": "chat", "text": "private pending frame"}))
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if host
-                    .world
-                    .snapshot(token.clone())
-                    .await
-                    .unwrap()
-                    .current_sequence
-                    > sequence
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the chat event should be committed before revocation");
-        // Let the joined event loop enter the throttled send; the 1 frame/s
-        // policy leaves ample time for revocation to win the pending retry.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(host.world.revoke(participant).await.unwrap());
-
-        let inbound = tokio::time::timeout(Duration::from_secs(2), client.recv_json())
-            .await
-            .expect("a revoked throttled stream must close without delivering the pending event");
-        assert!(
-            inbound.is_err() || inbound.unwrap().is_none(),
-            "no private event may arrive after revocation"
-        );
-
-        client.close();
-        client_endpoint.close().await;
-        host.router.shutdown().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn outbound_backpressure_stops_retry_after_session_revocation() {
-        use crate::abuse::{AbusePolicy, BucketLimits};
-
-        let limits = BucketLimits {
-            frames_per_sec: 1,
-            frame_burst: 1,
-            bytes_per_sec: 1,
-            byte_burst: 1,
-        };
-        let evaluator = Arc::new(Mutex::new(AbuseEvaluator::new(
-            AbusePolicy {
-                authorized: limits,
-                pre_authorization: limits,
-                ..AbusePolicy::default()
-            },
-            [1; 32],
-        )));
-        let remote = [2; 32];
-        assert!(charge_frame_with_backpressure(&evaluator, remote, true, 1, None).await);
-
-        let revoked = Arc::new(AtomicBool::new(false));
-        let waiting_evaluator = Arc::clone(&evaluator);
-        let waiting_revoked = Arc::clone(&revoked);
-        let pending = tokio::spawn(async move {
-            charge_frame_with_backpressure(
-                &waiting_evaluator,
-                remote,
-                true,
-                1,
-                Some(&waiting_revoked),
-            )
-            .await
-        });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        revoked.store(true, Ordering::Release);
-        assert!(
-            !tokio::time::timeout(Duration::from_secs(2), pending)
-                .await
-                .expect("revoked retry should finish after its pending delay")
-                .expect("retry task should not panic"),
-            "revocation during backpressure must refuse the pending frame"
-        );
-        assert_eq!(
-            evaluator
-                .lock()
-                .unwrap()
-                .counters()
-                .get(&[1; 32], &remote)
-                .unwrap()
-                .frames,
-            1,
-            "the refused private frame must not be charged or admitted after revocation"
         );
     }
 

@@ -62,7 +62,7 @@ Living document · Status: shipped (2026-10-25) · Register entry X13 · Trackin
 ## Links (register entry, related issues/PRs named in the register entry)
 
 - Register entry: X13, in the design register (REGISTER.md).
-- Job: `late-night-shift-priorities` (rule at step 6 of its body; scheduled `daily@17:12:00` in Surface 1 of [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)).
+- Job: late-night-shift-priorities (rule at step 6 of its body).
 - Also recorded in: `~/memory/topics/memory-full-text-2026-10-29.md`
 - Tracking epic: developing-today/code#8805.
 - Tracking in the register: NEVER-ISSUED (no GitHub issue).

@@ -212,8 +212,9 @@ impl fmt::Display for PurityLevel {
     }
 }
 
-/// Minimum purity level for production and client providers. The platform
-/// conformance kit audits the catalog, including unscoped HTTP and WebSocket I/O.
+/// Exhaustive compile-time 6-level purity map for all 58 registered production
+/// and client providers (14 `L1Pure`, 10 `L3JournalPure`, 24 `L4GraphContained`,
+/// 1 `L5FetchImpure`, 9 `UnscopedImpure`).
 ///
 /// Any unknown name, wildcard (`"*"`), dynamic marker (`"<unknown>"`), or the
 /// test-only `RegistryProbe` fails closed as [`PurityLevel::UnscopedImpure`].
@@ -226,43 +227,16 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
             PurityLevel::L1Pure
         }
 
-        // L3JournalPure (30): world-local journaled host events, read-only
-        // world/device/form metadata, and deterministic fantasy-console/retro
-        // display/input/program/step/timer primitives.
-        b"time.now"
-        | b"time.tick"
-        | b"random.u64"
-        | b"players"
-        | b"players.list"
-        | b"world.info"
-        | b"device.info"
-        | b"form.present"
-        | b"form.result"
-        | b"form.cancel"
-        | b"display.framebuffer"
-        | b"display.text-stream"
-        | b"display.tile-text"
-        | b"input.gamepad"
-        | b"input.keypad"
-        | b"input.pointer"
-        | b"input.keyboard"
-        | b"input.controller"
-        | b"input.keyboard-text"
-        | b"program.cartridge"
-        | b"program.bundle"
-        | b"program.gba"
-        | b"program.rom"
-        | b"program.story"
-        | b"program.world"
-        | b"step.frame"
-        | b"step.instruction"
-        | b"step.turn"
-        | b"timer.delay"
-        | b"timer.sound" => PurityLevel::L3JournalPure,
+        // L3JournalPure (10): world-local journaled host events and read-only
+        // world/device/form metadata.
+        b"time.now" | b"time.tick" | b"random.u64" | b"players" | b"players.list"
+        | b"world.info" | b"device.info" | b"form.present" | b"form.result" | b"form.cancel" => {
+            PurityLevel::L3JournalPure
+        }
 
-        // L4GraphContained (28): mutable world/graph/workspace state, Tier 1-3
+        // L4GraphContained (24): mutable world/graph/workspace state, Tier 1-3
         // layout introspection, sandbox filesystem, clipboard, notifications,
-        // stream posts, schedules, cross-app bridges, and cartridge/console storage.
+        // stream posts, schedules, and cross-app bridges.
         b"chat.history"
         | b"chat.say"
         | b"records.read"
@@ -286,17 +260,13 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"ipc.call"
         | b"ipc.subscribe"
         | b"layout.integrate"
-        | b"portal.send"
-        | b"storage.disk"
-        | b"storage.memory-card"
-        | b"storage.snapshot"
-        | b"storage.sram" => PurityLevel::L4GraphContained,
+        | b"portal.send" => PurityLevel::L4GraphContained,
 
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
 
-        // Unscoped providers and the fail-closed fallback for RegistryProbe,
-        // "*", "<unknown>", and any unregistered provider.
+        // UnscopedImpure (9 known unscoped providers + fail-closed fallback for
+        // RegistryProbe, "*", "<unknown>", and any unregistered provider).
         _ => PurityLevel::UnscopedImpure,
     }
 }
@@ -321,8 +291,7 @@ const fn classify_known_provider(name: &str) -> PurityClass {
 
         // Ambient reads: presence, chat history, records, kv/blob reads,
         // world/device info, sensors, Tier 1-3 layout introspection,
-        // clipboard read, client file read, sandbox read, and fantasy-console
-        // inputs/cartridge/timers.
+        // clipboard read, client file read, and sandbox read.
         b"players"
         | b"players.list"
         | b"chat.history"
@@ -340,68 +309,20 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"layout.inspect.pages"
         | b"layout.inspect.background"
         | b"clipboard.read"
-        | b"fs.sandbox.read"
-        | b"input.gamepad"
-        | b"input.keypad"
-        | b"input.pointer"
-        | b"input.keyboard"
-        | b"input.controller"
-        | b"input.keyboard-text"
-        | b"program.cartridge"
-        | b"program.bundle"
-        | b"program.gba"
-        | b"program.rom"
-        | b"program.story"
-        | b"program.world"
-        | b"step.frame"
-        | b"step.instruction"
-        | b"step.turn"
-        | b"timer.delay"
-        | b"timer.sound" => PurityClass::Impure(ImpurityKind::AmbientRead),
+        | b"fs.sandbox.read" => PurityClass::Impure(ImpurityKind::AmbientRead),
 
         // State writes: chat, kv/blob mutation, scheduling, global stream,
-        // clipboard write, sandbox write, and cartridge/console save storage.
-        b"chat.say"
-        | b"kv.set"
-        | b"kv.delete"
-        | b"blob.put"
-        | b"blob.delete"
-        | b"schedule.at"
-        | b"schedule.cancel"
-        | b"stream.post"
-        | b"clipboard.write"
-        | b"fs.sandbox.write"
-        | b"storage.disk"
-        | b"storage.memory-card"
-        | b"storage.snapshot"
-        | b"storage.sram" => PurityClass::Impure(ImpurityKind::StateWrite),
+        // clipboard write, and sandbox write.
+        b"chat.say" | b"kv.set" | b"kv.delete" | b"blob.put" | b"blob.delete" | b"schedule.at"
+        | b"schedule.cancel" | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" => {
+            PurityClass::Impure(ImpurityKind::StateWrite)
+        }
 
         // External I/O: network, notifications, forms, speech synthesis,
-        // sandboxed Python execution, and fantasy-console display/audio/netplay.
-        // A plain audio presentation surface is also external I/O, with no guest
-        // call endpoint.
-        b"http.fetch"
-        | b"notify"
-        | b"form.present"
-        | b"form.result"
-        | b"form.cancel"
-        | b"speech.synthesize"
-        | b"client.notify"
-        | b"net.connect"
-        | b"net.send"
-        | b"net.close"
-        | b"http.request"
-        | b"ws.connect"
-        | b"ws.send"
-        | b"ws.close"
-        | b"exec.python"
-        | b"AudioOut"
-        | b"display.framebuffer"
-        | b"display.text-stream"
-        | b"display.tile-text"
-        | b"audio.tone"
-        | b"audio.beep"
-        | b"netplay.rollback" => PurityClass::Impure(ImpurityKind::ExternalIo),
+        // and sandboxed Python execution.
+        b"http.fetch" | b"notify" | b"form.present" | b"form.result" | b"form.cancel"
+        | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"http.request"
+        | b"ws.connect" | b"exec.python" => PurityClass::Impure(ImpurityKind::ExternalIo),
 
         // Direct cross-app or cross-world bridge capabilities.
         b"ipc.call" | b"ipc.subscribe" | b"layout.integrate" | b"portal.send" => {

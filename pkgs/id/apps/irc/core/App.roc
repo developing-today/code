@@ -2,9 +2,8 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
-import lib.RocText
 
-## Multi-channel Chat.
+## Multi-channel IRC / ID Chat.
 ##
 ## Features:
 ## - Multi-channel rooms with topics, presence rosters, and unread counters.
@@ -70,7 +69,7 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| {
     channels: [
-        { name: "#lobby", topic: "Welcome to Chat", unread: 0, members: ["guest"] },
+        { name: "#lobby", topic: "Welcome to ID IRC", unread: 0, members: ["guest"] },
         { name: "#general", topic: "General discussion", unread: 0, members: [] },
     ],
     active_channel: "#lobby",
@@ -80,7 +79,7 @@ init = |_seed| {
     last_participant: 0,
     last_payload: "",
     outcome: "init",
-    stdio_reply: "READY Chat channel=#lobby nick=guest",
+    stdio_reply: "READY irc channel=#lobby nick=guest",
 }
 
 stdio_init : U64 -> Model
@@ -110,8 +109,8 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, ev| match RocJson.decode(ev) {
     Err(_) => model
     Ok(doc) =>
-        if RocJson.get_string_or(doc, "cap", "") == "players" and RocJson.get_string_or(doc, "event", "") == "joined" {
-            pname = RocJson.get_string_or(RocJson.get_or_null(doc, "participant"), "name", "")
+        if str_field(doc, "cap") == "players" and str_field(doc, "event") == "joined" {
+            pname = str_field(field(doc, "participant"), "name")
             if pname == "" {
                 model
             } else {
@@ -124,14 +123,14 @@ handle_host_event = |model, ev| match RocJson.decode(ev) {
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    chan_raw = RocJson.get_string_or(doc, "channel", "")
+    chan_raw = str_field(doc, "channel")
     chan = if chan_raw == "" { model.active_channel } else { chan_raw }
-    author_raw = RocJson.get_string_or(doc, "author", "")
+    author_raw = str_field(doc, "author")
     author = if author_raw == "" { model.nick } else { author_raw }
-    text = RocJson.get_string_or(doc, "text", "")
-    link = RocJson.get_or_null(doc, "link")
-    verb = RocJson.get_string_or(link, "verb", "")
-    target = RocJson.get_string_or(link, "target", "")
+    text = str_field(doc, "text")
+    link = field(doc, "link")
+    verb = str_field(link, "verb")
+    target = str_field(link, "target")
     if verb == "supersede" {
         { ..model, outcome: "refused-supersede" }
     } else if text != "" {
@@ -168,7 +167,7 @@ apply_line_cmd = |model, raw_line| {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "join" => {
-            target = first_word_of(RocText.split_first_word(cmd.raw).rest)
+            target = first_word_of(tail_after_first_space(cmd.raw))
             if target == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_channel" }
             } else {
@@ -178,7 +177,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "say" => {
-            body = RocText.split_first_word(cmd.raw).rest
+            body = tail_after_first_space(cmd.raw)
             if body == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: empty_message" }
             } else {
@@ -187,8 +186,8 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "msg" => {
-            rest = RocText.split_first_word(cmd.raw).rest
-            sp = RocText.split_first_word(rest)
+            rest = tail_after_first_space(cmd.raw)
+            sp = split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage /msg <channel> <text>" }
             } else {
@@ -198,7 +197,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "nick" => {
-            next_nick = first_word_of(RocText.split_first_word(cmd.raw).rest)
+            next_nick = first_word_of(tail_after_first_space(cmd.raw))
             if next_nick == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_nick" }
             } else {
@@ -206,7 +205,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "me" => {
-            act = RocText.split_first_word(cmd.raw).rest
+            act = tail_after_first_space(cmd.raw)
             if act == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: empty_action" }
             } else {
@@ -215,7 +214,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "topic" => {
-            t = RocText.split_first_word(cmd.raw).rest
+            t = tail_after_first_space(cmd.raw)
             chans = List.map(model.channels, |c| if c.name == model.active_channel { { ..c, topic: t } } else { c })
             { ..model, channels: chans, outcome: "topic", stdio_reply: "TOPIC ${model.active_channel} ${t}" }
         }
@@ -231,8 +230,8 @@ apply_line_cmd = |model, raw_line| {
             { ..model, outcome: "history", stdio_reply: "HIST count=${U64.to_str(List.len(chan_msgs))}" }
         }
         "reply" => {
-            rest = RocText.split_first_word(cmd.raw).rest
-            sp = RocText.split_first_word(rest)
+            rest = tail_after_first_space(cmd.raw)
+            sp = split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage /reply <target_id> <text>" }
             } else if !known_message(model, sp.first) {
@@ -363,16 +362,16 @@ layout = |model, width, _height| {
     ])
 
     body = match bp {
-        SM => Ui.section("Chat", [chat_panel, sidebar_node])
+        SM => Ui.section("IRC Compact", [chat_panel, sidebar_node])
         _ => Ui.split("h", [25, 75], [sidebar_node, chat_panel])
     }
     status = Ui.status_bar_text(
-        "Chat",
+        "irc",
         "nick=${model.nick} channel=${model.active_channel} msgs=${U64.to_str(List.len(model.messages))} panes=${U64.to_str(List.len(slots))} bp=${bp_str}",
     )
     doc = Ui.doc(
-        "Chat",
-        Ui.document([Ui.page("Chat", [body, status])]),
+        "IRC Chat",
+        Ui.document([Ui.page("IRC Chat", [body, status])]),
         [Ui.action("send", "send_chat", "Send"), Ui.action("list", "list_channels", "Channels")],
     )
     Ui.render_json(doc)
@@ -412,39 +411,51 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if RocJson.get_string_or(doc, "v", "") != "IRC1" {
+        if str_field(doc, "v") != "IRC1" {
             init(0)
         } else {
-            chans = List.map(RocJson.get_array_or(doc, "channels", []), |item| {
-                name: RocJson.get_string_or(item, "name", ""),
-                topic: RocJson.get_string_or(item, "topic", ""),
-                unread: RocJson.get_number_u64_or(item, "unread", 0),
-                members: List.map(RocJson.get_array_or(item, "members", []), as_str_or_empty),
+            chans = List.map(arr_field(doc, "channels"), |item| {
+                name: str_field(item, "name"),
+                topic: str_field(item, "topic"),
+                unread: u64_field(item, "unread"),
+                members: List.map(arr_field(item, "members"), as_str_or_empty),
             })
-            msgs = List.map(RocJson.get_array_or(doc, "messages", []), |item| {
-                id: RocJson.get_string_or(item, "id", ""),
-                channel: RocJson.get_string_or(item, "channel", ""),
-                author: RocJson.get_string_or(item, "author", ""),
-                text: RocJson.get_string_or(item, "text", ""),
-                kind: RocJson.get_string_or(item, "kind", ""),
-                link_verb: RocJson.get_string_or(item, "link_verb", ""),
-                link_target: RocJson.get_string_or(item, "link_target", ""),
+            msgs = List.map(arr_field(doc, "messages"), |item| {
+                id: str_field(item, "id"),
+                channel: str_field(item, "channel"),
+                author: str_field(item, "author"),
+                text: str_field(item, "text"),
+                kind: str_field(item, "kind"),
+                link_verb: str_field(item, "link_verb"),
+                link_target: str_field(item, "link_target"),
             })
             {
                 channels: if List.is_empty(chans) { init(0).channels } else { chans },
-                active_channel: RocJson.get_string_or(doc, "active", ""),
-                nick: RocJson.get_string_or(doc, "nick", ""),
+                active_channel: str_field(doc, "active"),
+                nick: str_field(doc, "nick"),
                 messages: msgs,
-                events: RocJson.get_number_u64_or(doc, "events", 0),
-                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: RocJson.get_string_or(doc, "pl", ""),
-                outcome: RocJson.get_string_or(doc, "outcome", ""),
-                stdio_reply: "READY Chat",
+                events: u64_field(doc, "events"),
+                last_participant: u64_field(doc, "lp"),
+                last_payload: str_field(doc, "pl"),
+                outcome: str_field(doc, "outcome"),
+                stdio_reply: "READY irc",
             }
         }
 }
 
 # --- Shared helpers --------------------------------------------------------
+
+field : RocJson, Str -> RocJson
+field = |val, key| match RocJson.get(val, key) {
+    Ok(found) => found
+    Err(_) => RocJson.Null
+}
+
+str_field : RocJson, Str -> Str
+str_field = |val, key| match RocJson.as_string(field(val, key)) {
+    Ok(s) => s
+    Err(_) => ""
+}
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
@@ -452,12 +463,70 @@ as_str_or_empty = |val| match RocJson.as_string(val) {
     Err(_) => ""
 }
 
+u64_field : RocJson, Str -> U64
+u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+    Ok(s) => match U64.from_str(s) {
+        Ok(n) => n
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
+
+arr_field : RocJson, Str -> List(RocJson)
+arr_field = |val, key| match RocJson.as_array(field(val, key)) {
+    Ok(xs) => xs
+    Err(_) => []
+}
+
+tail_after_first_space : Str -> Str
+tail_after_first_space = |s| {
+    bytes = Str.to_utf8(s)
+    len = List.len(bytes)
+    i0 = skip_spaces(bytes, 0, len)
+    i1 = skip_non_spaces(bytes, i0, len)
+    i2 = skip_spaces(bytes, i1, len)
+    if i2 >= len {
+        ""
+    } else {
+        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
+    }
+}
+
 first_word_of : Str -> Str
-first_word_of = |s| RocText.split_first_word(s).first
+first_word_of = |s| split_first_word(s).first
+
+split_first_word : Str -> { first : Str, rest : Str }
+split_first_word = |s| {
+    bytes = Str.to_utf8(s)
+    len = List.len(bytes)
+    i0 = skip_spaces(bytes, 0, len)
+    i1 = skip_non_spaces(bytes, i0, len)
+    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    i2 = skip_spaces(bytes, i1, len)
+    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    { first: first, rest: rest }
+}
+
+skip_spaces : List(U8), U64, U64 -> U64
+skip_spaces = |bytes, idx, len|
+    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+
+skip_non_spaces : List(U8), U64, U64 -> U64
+skip_non_spaces = |bytes, idx, len|
+    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
     if n == 0 { fallback } else if n > 65535 { 65535.U32 } else { n.to_u32_wrap() }
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
 
 # --- Expect tests ----------------------------------------------------------
 

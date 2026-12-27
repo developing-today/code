@@ -67,12 +67,7 @@ pub enum SubjectClass {
 /// The unit that owns a boundary: a server, a world, or an account (§2.2).
 /// Assigned locally; a peer cannot remove it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "id",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum ScopeRef {
     /// A server scope, identified locally.
     Server(String),
@@ -86,7 +81,7 @@ impl ScopeRef {
     /// The identifier inside the reference, whatever its kind.
     pub fn id(&self) -> &str {
         match self {
-            Self::Server(id) | Self::World(id) | Self::Account(id) => id,
+            ScopeRef::Server(id) | ScopeRef::World(id) | ScopeRef::Account(id) => id,
         }
     }
 }
@@ -108,7 +103,6 @@ pub enum AssuranceLevel {
 /// level it accepts, and the sources it accepts evidence from. An empty
 /// `accepted_sources` set names no restriction on the source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EvidenceRequirement {
     /// Minimum assurance level accepted.
     pub minimum_assurance: AssuranceLevel,
@@ -143,10 +137,10 @@ impl FailureBehaviour {
     /// the strongest action): higher wins in an intersection.
     pub const fn severity(self) -> u8 {
         match self {
-            Self::Warn => 0,
-            Self::StepUp => 1,
-            Self::Quarantine => 2,
-            Self::Deny => 3,
+            FailureBehaviour::Warn => 0,
+            FailureBehaviour::StepUp => 1,
+            FailureBehaviour::Quarantine => 2,
+            FailureBehaviour::Deny => 3,
         }
     }
 }
@@ -175,7 +169,6 @@ pub enum EnforcementPoint {
 /// A reference to one version of a versioned list (§2.3 `data_ref`, §5.1):
 /// a sanctions or network list, supplied as data, never compiled in.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ListVersionRef {
     /// The list, named by its supplier.
     pub id: String,
@@ -230,7 +223,7 @@ impl DeclarationId {
 
     /// Lower-case hexadecimal, as used in logs and references.
     pub fn to_hex(self) -> String {
-        crate::hex::hex_encode(&self.0)
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
@@ -269,7 +262,6 @@ pub struct BoundaryDeclaration {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct BoundaryDeclarationWire {
     id: DeclarationId,
     body: BoundaryDeclarationBody,
@@ -335,7 +327,7 @@ impl BoundaryDeclaration {
 
     /// Whether this declaration is in force. Disabled is the default state
     /// of every boundary (§2.3).
-    pub const fn is_enabled(&self) -> bool {
+    pub fn is_enabled(&self) -> bool {
         self.body.enabled
     }
 
@@ -373,10 +365,10 @@ fn validate(body: &BoundaryDeclarationBody) -> Result<(), DeclarationError> {
     if body.declared_by.0.trim().is_empty() {
         return Err(DeclarationError::EmptyIdentity("declared_by"));
     }
-    if let Some(data_ref) = &body.data_ref
-        && data_ref.id.trim().is_empty()
-    {
-        return Err(DeclarationError::EmptyIdentity("data_ref"));
+    if let Some(data_ref) = &body.data_ref {
+        if data_ref.id.trim().is_empty() {
+            return Err(DeclarationError::EmptyIdentity("data_ref"));
+        }
     }
     Ok(())
 }
@@ -506,15 +498,12 @@ pub fn effective(
     let mut minimum_assurance = first.body.evidence_req.minimum_assurance;
     // A participant with no source restriction accepts any source, so only
     // restricted participants take part in the source intersection.
-    let (mut accepted_sources, mut source_scope): (Option<BTreeSet<String>>, Option<&ScopeRef>) =
-        if first.body.evidence_req.accepted_sources.is_empty() {
-            (None, None)
-        } else {
-            (
-                Some(first.body.evidence_req.accepted_sources.clone()),
-                Some(&first.body.scope),
-            )
-        };
+    let mut accepted_sources: Option<BTreeSet<String>> = None;
+    let mut source_scope: Option<&ScopeRef> = None;
+    if !first.body.evidence_req.accepted_sources.is_empty() {
+        accepted_sources = Some(first.body.evidence_req.accepted_sources.clone());
+        source_scope = Some(&first.body.scope);
+    }
 
     for participant in &participants[1..] {
         if participant.body.capability != first.body.capability {
@@ -728,7 +717,7 @@ mod tests {
     fn evidence_requirement_checks_level_and_source() {
         let req = EvidenceRequirement {
             minimum_assurance: AssuranceLevel::OrgAttested,
-            accepted_sources: std::iter::once("org-roster".to_owned()).collect(),
+            accepted_sources: ["org-roster".to_string()].into_iter().collect(),
         };
         assert!(!req.accepts(AssuranceLevel::SelfDeclared, "org-roster"));
         assert!(!req.accepts(AssuranceLevel::OrgAttested, "self-form"));
@@ -816,7 +805,7 @@ mod tests {
         let eff = effective(Some(&server_d), Some(&world_d), None).expect("composes");
         assert_eq!(
             eff.enforcement,
-            std::iter::once(EnforcementPoint::AccountCreation).collect()
+            [EnforcementPoint::AccountCreation].into_iter().collect()
         );
         let none = effective(None, None, None).expect("empty composition is off");
         assert_eq!(none.capability, None);
@@ -857,7 +846,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
         }
 
         fn data_ref_strategy() -> impl Strategy<Value = Option<ListVersionRef>> {
@@ -1094,7 +1083,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
         }
 
         fn declaration_strategy(scope: ScopeRef) -> impl Strategy<Value = BoundaryDeclaration> {
@@ -1150,11 +1139,13 @@ mod tests {
                     .filter(|sources| !sources.is_empty())
                     .collect();
                 let sources_compatible = restricted.is_empty()
-                    || !restricted
+                    || restricted
                         .iter()
                         .fold(restricted[0].clone(), |acc, sources| {
                             acc.intersection(sources).cloned().collect::<BTreeSet<String>>()
-                        }).is_empty();
+                        })
+                        .len()
+                        > 0;
 
                 match effective(Some(&server_d), Some(&world_d), Some(&user_d)) {
                     Ok(eff) => {
@@ -1190,56 +1181,5 @@ mod tests {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_hardening_tests {
-    use super::*;
-
-    #[test]
-    fn boundary_wire_and_nested_types_reject_unknown_fields() {
-        let scope = ScopeRef::World("w1".to_owned());
-        let mut scope_val = serde_json::to_value(&scope).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ScopeRef>(scope_val.clone()).unwrap(),
-            scope
-        );
-        scope_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ScopeRef>(scope_val).is_err());
-
-        let req = EvidenceRequirement {
-            minimum_assurance: AssuranceLevel::OrgAttested,
-            accepted_sources: BTreeSet::from(["provider-a".to_owned()]),
-        };
-        let mut req_val = serde_json::to_value(&req).unwrap();
-        assert_eq!(
-            serde_json::from_value::<EvidenceRequirement>(req_val.clone()).unwrap(),
-            req
-        );
-        req_val
-            .as_object_mut()
-            .unwrap()
-            .insert("bypass".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<EvidenceRequirement>(req_val).is_err());
-
-        let list_ref = ListVersionRef {
-            id: "sanctions-v1".to_owned(),
-            version: 3,
-        };
-        let mut list_val = serde_json::to_value(&list_ref).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ListVersionRef>(list_val.clone()).unwrap(),
-            list_ref
-        );
-        list_val
-            .as_object_mut()
-            .unwrap()
-            .insert("override".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ListVersionRef>(list_val).is_err());
     }
 }

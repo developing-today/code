@@ -1,7 +1,7 @@
-//! Live two-holder proof of concept for #2261: drive the swarm [`Scheduler`] with real
+//! Live two-holder PoC for #2261: drive the swarm [`Scheduler`] with real
 //! iroh-blobs range fetches over in-process endpoints.
 //!
-//! Review-gated experimental proof of concept only (the #2261 Adapt decision): the
+//! Review-gated experimental PoC only (the #2261 Adapt decision): the
 //! default `get` path is untouched. These tests prove the scheduler →
 //! transport-outcome mapping against live servers on loopback:
 //! - `two_holders_split_ranges_live`: the fetcher starts with an empty
@@ -37,8 +37,8 @@ use iroh_blobs::{
 const GROUPS: u64 = 8;
 
 fn blob_bytes() -> Vec<u8> {
-    let n = usize::try_from(GROUPS * CHUNK_GROUP_BYTES).unwrap();
-    (0..n).map(|i| u8::try_from(i % 251).unwrap()).collect()
+    let n = (GROUPS * CHUNK_GROUP_BYTES) as usize;
+    (0..n).map(|i| (i % 251) as u8).collect()
 }
 
 struct Node {
@@ -96,7 +96,6 @@ fn chunks_for(range: ByteRange) -> ChunkRanges {
 /// chunk ranges, map the transport outcome. Mirrors the heuristic
 /// documented in [`id_core::swarm_fetch`]: decode/verification failure
 /// is a bad group from this holder, anything else is unavailability.
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 async fn live_fetch(
     endpoint: &Endpoint,
     store: &Store,
@@ -138,7 +137,7 @@ async fn read_all(store: &Store, hash: Hash) -> Vec<u8> {
 fn holder_names(provenance: &[String]) -> std::collections::BTreeSet<String> {
     provenance
         .iter()
-        .filter_map(|line| line.rsplit(" <- holder ").next().map(str::to_owned))
+        .filter_map(|line| line.rsplit(" <- holder ").next().map(str::to_string))
         .collect()
 }
 
@@ -156,8 +155,8 @@ async fn two_holders_split_ranges_live() {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("a".to_owned(), HeldRanges::Complete),
-            ("b".to_owned(), HeldRanges::Complete),
+            ("a".to_string(), HeldRanges::Complete),
+            ("b".to_string(), HeldRanges::Complete),
         ],
     );
     let (stats, provenance) = drive_with_accounting(&mut sched, blob_size, |h, r| {
@@ -213,9 +212,9 @@ async fn downloaded_partial_holder_can_re_serve_its_ranges_live() {
     let mut scheduler = Scheduler::new(
         blob_size,
         vec![
-            ("source".to_owned(), HeldRanges::Complete),
+            ("source".to_string(), HeldRanges::Complete),
             (
-                "middle".to_owned(),
+                "middle".to_string(),
                 HeldRanges::Ranges(vec![(partial.start, partial.end)]),
             ),
         ],
@@ -256,8 +255,8 @@ async fn holder_leaving_mid_fetch_live() {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("a".to_owned(), HeldRanges::Complete),
-            ("b".to_owned(), HeldRanges::Complete),
+            ("a".to_string(), HeldRanges::Complete),
+            ("b".to_string(), HeldRanges::Complete),
         ],
     );
 
@@ -266,7 +265,7 @@ async fn holder_leaving_mid_fetch_live() {
     // genuinely served bytes before it dies and remaining work is left
     // for the driver. Every fetch here is a real `execute_get`.
     let first = sched.assignments();
-    assert_ne!(first, [] as [id_core::swarm::Assignment; 0]);
+    assert!(!first.is_empty());
     let mut b_served_first = false;
     for a in &first {
         for (i, r) in a.ranges.iter().enumerate() {
@@ -289,7 +288,7 @@ async fn holder_leaving_mid_fetch_live() {
             if a.holder == 1 {
                 b_served_first = true;
             }
-            sched.apply(&id_core::swarm::SchedEvent::Verified {
+            sched.apply(id_core::swarm::SchedEvent::Verified {
                 holder: a.holder,
                 range: *r,
             });
