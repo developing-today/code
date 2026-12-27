@@ -467,4 +467,117 @@ mod tests {
             "the least-attained key is granted before the earlier heavy waiter"
         );
     }
+
+    #[test]
+    fn an_account_at_its_bound_queues_while_another_account_is_admitted() {
+        // Oracle (#1067 per-account quotas): the per-account bound
+        // isolates accounts — acct-a holding its one permit queues
+        // acct-a's next call, but acct-b's call is admitted against
+        // the still-free global pool instead of queueing behind it.
+        let budget = Arc::new(GuestBurnBudget::new_with_account_bound(4, 1));
+        let held_a = budget.acquire_charged("world-a1", "acct-a", 100);
+
+        let (a2_tx, a2_rx) = std::sync::mpsc::channel();
+        let budget_a2 = Arc::clone(&budget);
+        let a2 = thread::spawn(move || {
+            let permit = budget_a2.acquire_charged("world-a2", "acct-a", 100);
+            a2_tx.send(()).unwrap();
+            permit.settle(100);
+        });
+        wait_until(|| budget.waiting() == 1);
+
+        let (b_tx, b_rx) = std::sync::mpsc::channel();
+        let budget_b = Arc::clone(&budget);
+        let b = thread::spawn(move || {
+            let permit = budget_b.acquire_charged("world-b", "acct-b", 100);
+            b_tx.send(()).unwrap();
+            permit.settle(100);
+        });
+        b_rx.recv_timeout(Duration::from_secs(10))
+            .expect("acct-b admitted while acct-a was at its bound");
+        b.join().unwrap();
+        assert!(
+            a2_rx.try_recv().is_err(),
+            "acct-a's second call still waits for its own account bound"
+        );
+        let snapshot = budget.snapshot();
+        assert_eq!(snapshot.accounts["acct-a"].in_flight, 1);
+        assert_eq!(snapshot.accounts["acct-a"].waits, 1);
+        assert_eq!(snapshot.accounts["acct-b"].admitted, 1);
+
+        held_a.settle(100);
+        a2_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("acct-a's queued call admitted once its account freed a permit");
+        a2.join().unwrap();
+        let snapshot = budget.snapshot();
+        assert_eq!(snapshot.accounts["acct-a"].admitted, 2);
+        assert_eq!(snapshot.in_flight, 0);
+    }
+
+    #[test]
+    fn grant_order_prefers_the_least_attained_account_over_an_earlier_heavy_account() {
+        // Oracle (#1067): fairness is per account — a waiter from
+        // an account that has burned heavily queues behind a waiter
+        // from a fresh account, even though it arrived first and
+        // its own key is new.
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        budget
+            .acquire_charged("world-heavy-1", "acct-heavy", 20_000_000)
+            .settle(20_000_000);
+        let held = budget.acquire_charged("world-holder", "acct-holder", 20_000_000);
+
+        let grants = Arc::new(Mutex::new(Vec::new()));
+        let spawn_waiter = |key: &'static str, account: &'static str| {
+            let budget = Arc::clone(&budget);
+            let grants = Arc::clone(&grants);
+            thread::spawn(move || {
+                let permit = budget.acquire_charged(key, account, 20_000_000);
+                grants.lock().unwrap().push(account);
+                permit.settle(20_000_000);
+            })
+        };
+        let heavy = spawn_waiter("world-heavy-2", "acct-heavy");
+        wait_until(|| budget.waiting() == 1);
+        let light = spawn_waiter("world-light", "acct-light");
+        wait_until(|| budget.waiting() == 2);
+
+        held.settle(20_000_000);
+        heavy.join().unwrap();
+        light.join().unwrap();
+        assert_eq!(
+            *grants.lock().unwrap(),
+            ["acct-light", "acct-heavy"],
+            "the least-attained account is granted before the earlier heavy account"
+        );
+    }
+
+    #[test]
+    fn account_charges_settle_by_actual_fuel_and_an_unsettled_permit_charges_its_allowance() {
+        let budget = Arc::new(GuestBurnBudget::new(4));
+        budget.acquire_charged("world-1", "acct-a", 10_000).settle(120);
+        budget.acquire_charged("world-2", "acct-a", 10_000).settle(80);
+        // Dropped without settling: the allowance is the charge.
+        drop(budget.acquire_charged("world-3", "acct-a", 500));
+
+        let snapshot = budget.snapshot();
+        let account = &snapshot.accounts["acct-a"];
+        assert_eq!(account.admitted, 3);
+        assert_eq!(account.settled_fuel, 700);
+        assert_eq!(snapshot.in_flight, 0);
+        assert_eq!(snapshot.max_concurrent_per_account, None);
+    }
+
+    #[test]
+    fn the_account_bound_clamps_to_at_least_one_and_clears() {
+        let budget = GuestBurnBudget::new_with_account_bound(2, 0);
+        assert_eq!(budget.account_bound(), Some(1));
+        assert_eq!(
+            budget.snapshot().max_concurrent_per_account,
+            Some(1),
+            "the snapshot reports the effective bound"
+        );
+        budget.set_account_bound(None);
+        assert_eq!(budget.account_bound(), None);
+    }
 }
