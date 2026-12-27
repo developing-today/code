@@ -1,6 +1,6 @@
 # Design: renaming the sensitivity ladder in code
 
-> **Stages 1–2 shipped.** Stage 1 accepts canonical names as ceiling input; stage 2 dual-reads explicitly rung-typed published labels. Stages 3–4 remain planned. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
+> **Stages 1–2 shipped; stage 4 output cutover implemented 2026-11-29.** Canonical names are accepted as ceiling input, explicitly rung-typed published labels are dual-read, and emitted JSON/CLI/MCP surfaces now use canonical ladder names. Stage 3 (stored-label migration) remains separate and planned; dual-read remains in place. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
 
 The sensitivity ladder's canonical names are `public < internal < private < sensitive`. The code still spells the rungs `shareable`, `personal`, `local-only` and `secret-bearing`, and those spellings are not only identifiers: they are stored labels in the corpus and staging databases, values in service and user configuration, CLI arguments, and fields on the wire. A one-step rename of the enum variants and their serde spellings would make every existing database, config and script unreadable. The rename therefore moves through four stages, each safe to ship on its own.
 

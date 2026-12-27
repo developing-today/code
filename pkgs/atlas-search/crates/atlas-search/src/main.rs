@@ -8,7 +8,7 @@
 //! (the Python defaults both verbs to `local-owner`), and
 //! get-chunk has no `--max-sensitivity` — its ceiling arrives
 //! via `--context` (the Python get-chunk takes
-//! `--max-sensitivity`, default `secret-bearing`).
+//! `--max-sensitivity`, default `sensitive`).
 //! Standalone is the default and is complete — embed the query
 //! in-process, talk to Turso or a local publish file directly.
 //! `--via-service` prefers a running service (the step-4 job
@@ -378,8 +378,8 @@ struct SearchArgs {
     /// YYYY-MM-DD, on sessions.created_at (inclusive)
     #[arg(long)]
     until: Option<String>,
-    /// ceiling in shareable<personal<local-only<secret-bearing, or the canonical public<internal<private<sensitive (default personal; the top rung must be spelled out)
-    #[arg(long, default_value = "personal")]
+    /// canonical sensitivity ceiling public<internal<private<sensitive (default internal; legacy spellings remain accepted)
+    #[arg(long, default_value = "internal")]
     max_sensitivity: String,
     /// disclosure context of the destination surface (#12404): fleet-internal (default; this CLI serves fleet surfaces), hosted-per-user, public-surface, or local-owner. The context ceiling intersects --max-sensitivity; neither widens the other, and excluded content is never served
     #[arg(long, default_value = "fleet-internal")]

@@ -141,8 +141,24 @@ impl ClassificationRecord {
         let mut value = self.extras.clone();
         value.insert("schema_version".into(), Json::from(self.schema_version));
         value.insert("embed_id".into(), Json::from(self.embed_id.clone()));
-        if !self.extras.contains_key("sensitivity") {
-            value.insert("sensitivity".into(), Json::from(self.sensitivity.name()));
+        match value
+            .get("sensitivity")
+            .and_then(Json::as_str)
+            .and_then(Sensitivity::from_published_name)
+        {
+            Some(sensitivity) => {
+                value.insert(
+                    "sensitivity".into(),
+                    Json::from(sensitivity.canonical_name()),
+                );
+            }
+            None if !value.contains_key("sensitivity") => {
+                value.insert(
+                    "sensitivity".into(),
+                    Json::from(self.sensitivity.canonical_name()),
+                );
+            }
+            None => {}
         }
         if let Some(disposition) = self.disposition {
             value.insert("disposition".into(), Json::from(disposition.name()));
@@ -383,7 +399,9 @@ mod tests {
             parsed.extras.get("future_field"),
             Some(&json!({"keep": [1, true]}))
         );
-        assert_eq!(parsed.to_json(), value);
+        let mut emitted = value;
+        emitted["sensitivity"] = Json::from("private");
+        assert_eq!(parsed.to_json(), emitted);
     }
 
     fn sensitivity_strategy() -> impl Strategy<Value = Sensitivity> {

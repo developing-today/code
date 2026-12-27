@@ -25,7 +25,7 @@ Commands:
 
 All output is one JSON object per line on stdout. Errors print `atlas-stage: &lt;msg&gt;` on stderr.
 
-A vocabulary warning: `--sensitivity` on this binary takes the staging **tier** vocabulary — `public|internal|secret` — which is _not_ the four-level sensitivity ladder (`shareable < personal < local-only < secret-bearing`) used by search. The two vocabularies meet at classification and promotion time, not in these flags.
+A vocabulary warning: `--sensitivity` on this binary takes the staging **tier** vocabulary — `public|internal|secret` — which is _not_ the four-level sensitivity ladder (`public < internal < private < sensitive`) used by search. The two vocabularies meet at classification and promotion time, not in these flags.
 
 ## `provision`
 

@@ -19,12 +19,15 @@ use std::sync::OnceLock;
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
-#[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
+    #[serde(rename = "public", alias = "shareable")]
     Shareable,
     #[default]
+    #[serde(rename = "internal", alias = "personal")]
     Personal,
+    #[serde(rename = "private", alias = "local-only")]
     LocalOnly,
+    #[serde(rename = "sensitive", alias = "secret-bearing")]
     SecretBearing,
 }
 
@@ -41,9 +44,8 @@ impl Sensitivity {
 
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
-    /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`] until the
-    /// output cutover is decided.
+    /// sensitive`). Emitted values use the canonical spelling; legacy
+    /// values remain accepted as aliases.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -63,7 +65,7 @@ impl Sensitivity {
         }
     }
 
-    /// The canonical ladder name for this rung (#13506).
+    /// The canonical ladder name for this rung (#13506). Also used for all wire output.
     pub fn canonical_name(self) -> &'static str {
         match self {
             Sensitivity::Shareable => "public",
@@ -932,7 +934,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&Sensitivity::LocalOnly).unwrap(),
-            "\"local-only\""
+            "\"private\""
         );
     }
 
@@ -953,15 +955,23 @@ mod tests {
             assert_eq!(old.ceiling, new.ceiling);
             assert_eq!(new.ceiling.name(), legacy);
             assert_eq!(new.ceiling.canonical_name(), canonical);
-            // The request still serializes the legacy spelling.
-            assert_eq!(serde_json::to_value(&new).unwrap()["ceiling"], legacy);
+            // The request emits only the canonical spelling.
+            assert_eq!(serde_json::to_value(&new).unwrap()["ceiling"], canonical);
         }
         let bad = serde_json::from_value::<SearchRequest>(
             serde_json::json!({"query": "q", "ceiling": "secret"}),
         );
         assert!(bad.is_err());
-        // Other sensitivity fields stay strict.
-        assert!(serde_json::from_str::<Sensitivity>("\"internal\"").is_err());
+        // Sensitivity fields accept legacy aliases and canonical names,
+        // while serializing only canonical names.
+        assert_eq!(
+            serde_json::from_str::<Sensitivity>("\"personal\"").unwrap(),
+            Sensitivity::Personal
+        );
+        assert_eq!(
+            serde_json::to_string(&Sensitivity::Personal).unwrap(),
+            "\"internal\""
+        );
     }
 
     #[test]

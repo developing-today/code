@@ -693,7 +693,7 @@ class Filters:
         self.clients = split_csv(getattr(args, "client", None))
         self.context = getattr(args, "context", "local-owner")
         caller_ceiling = ceiling_name(
-            getattr(args, "max_sensitivity", "secret-bearing")
+            getattr(args, "max_sensitivity", "sensitive")
         )
         if caller_ceiling not in SENS_ORDER:
             die(f"--max-sensitivity must be one of {SENS_ORDER}")
@@ -785,7 +785,7 @@ class Filters:
         )
 
     def describe(self):
-        d = {"max_sensitivity": self.max_sensitivity}
+        d = {"max_sensitivity": SENS_CANONICAL_INVERSE.get(self.max_sensitivity, self.max_sensitivity)}
         if self.kinds:
             d["kind"] = self.kinds
         if self.topics:
@@ -1216,7 +1216,7 @@ def result_entry(be, args, fused_entry, d, vec_dist):
         entry["vector_distance"] = round(vec_dist[cid], 6)
     ceiling = effective_sensitivity_ceiling(
         getattr(args, "context", "local-owner"),
-        getattr(args, "max_sensitivity", "secret-bearing"),
+        getattr(args, "max_sensitivity", "sensitive"),
     )
     if args.expand:
         entry["context"] = neighbor_map(be, d, args.expand, ceiling)
@@ -1233,7 +1233,9 @@ def session_obj(d):
         "kind": d["l_kind"],
         "topics": parse_json_list(d["l_topics"]),
         "projects": parse_json_list(d["l_projects"]),
-        "sensitivity": d["eff_sensitivity"],
+        "sensitivity": SENS_CANONICAL_INVERSE.get(
+            published_sensitivity_name(d["eff_sensitivity"]), d["eff_sensitivity"]
+        ),
     }
 
 
@@ -1289,13 +1291,13 @@ def grouped_output(be, args, filters, ranked, vec_dist, notes):
             if args.expand:
                 ceiling = effective_sensitivity_ceiling(
                     getattr(args, "context", "local-owner"),
-                    getattr(args, "max_sensitivity", "secret-bearing"),
+                    getattr(args, "max_sensitivity", "sensitive"),
                 )
                 ce["context"] = neighbor_map(be, d, args.expand, ceiling)
             if args.with_message:
                 ceiling = effective_sensitivity_ceiling(
                     getattr(args, "context", "local-owner"),
-                    getattr(args, "max_sensitivity", "secret-bearing"),
+                    getattr(args, "max_sensitivity", "sensitive"),
                 )
                 ce["message"] = message_obj(be, d, ceiling)
             chunks.append(ce)
@@ -1566,8 +1568,9 @@ def add_disclosure_args(p, max_sensitivity_default):
         "--max-sensitivity",
         type=ceiling_name,
         choices=SENS_ORDER,
+        metavar="{public,internal,private,sensitive}",
         default=max_sensitivity_default,
-        help=f"caller clearance ceiling in {'<'.join(SENS_ORDER)} (default {max_sensitivity_default})",
+        help=f"caller ceiling in public<internal<private<sensitive (default {max_sensitivity_default})",
     )
 
 
@@ -1628,7 +1631,7 @@ def main():
     ps.add_argument("--client")
     ps.add_argument("--since", help="YYYY-MM-DD, on sessions.created_at (inclusive)")
     ps.add_argument("--until", help="YYYY-MM-DD, on sessions.created_at (inclusive)")
-    add_disclosure_args(ps, "personal")
+    add_disclosure_args(ps, "internal")
     ps.add_argument(
         "--group-by-session",
         action="store_true",
@@ -1655,7 +1658,7 @@ def main():
     pg.add_argument("chunk_id", type=int)
     pg.add_argument("--neighbors", type=int, default=0)
     pg.add_argument("--text", action="store_true")
-    add_disclosure_args(pg, "secret-bearing")
+    add_disclosure_args(pg, "sensitive")
     add_backend_args(pg)
 
     args = ap.parse_args()

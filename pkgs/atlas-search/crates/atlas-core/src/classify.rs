@@ -109,9 +109,9 @@ pub const CURRENT_SCHEMA_JSON: &str = r#"{
   "version": 1,
   "sections": {
     "sensitivity_values": {
-      "values": ["shareable", "personal", "local-only", "secret-bearing"],
-      "order": "shareable < personal < local-only < secret-bearing",
-      "missing_or_invalid": "secret-bearing"
+      "values": ["public", "internal", "private", "sensitive"],
+      "order": "public < internal < private < sensitive",
+      "missing_or_invalid": "sensitive"
     },
     "dispositions": {
       "values": ["included", "excluded_personal_life"]
@@ -1149,7 +1149,7 @@ pub fn run_classification(db_path: &Path, commit: bool, config: &RunConfig) -> R
             embed_id,
             prior_state: prior,
             outcome: decision.outcome,
-            sensitivity: decision.sensitivity.name().to_string(),
+            sensitivity: decision.sensitivity.canonical_name().to_string(),
             disposition: decision.disposition.map(|d| match d {
                 ClassificationDisposition::Included => "included".to_string(),
                 ClassificationDisposition::ExcludedPersonalLife => {
@@ -1159,7 +1159,7 @@ pub fn run_classification(db_path: &Path, commit: bool, config: &RunConfig) -> R
             unresolved_reason: decision.unresolved_reason.map(str::to_string),
             evidence_refs,
             related_sessions,
-            related_classified_max: related_max.map(|s| s.name().to_string()),
+            related_classified_max: related_max.map(|s| s.canonical_name().to_string()),
             written,
         });
     }

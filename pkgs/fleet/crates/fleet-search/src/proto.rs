@@ -27,12 +27,15 @@ use std::collections::BTreeMap;
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
-#[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
+    #[serde(rename = "public", alias = "shareable")]
     Shareable,
     #[default]
+    #[serde(rename = "internal", alias = "personal")]
     Personal,
+    #[serde(rename = "private", alias = "local-only")]
     LocalOnly,
+    #[serde(rename = "sensitive", alias = "secret-bearing")]
     SecretBearing,
 }
 
@@ -44,6 +47,25 @@ impl Sensitivity {
             "local-only" => Some(Sensitivity::LocalOnly),
             "secret-bearing" => Some(Sensitivity::SecretBearing),
             _ => None,
+        }
+    }
+
+    pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
+        Self::from_name(name).or(match name {
+            "public" => Some(Sensitivity::Shareable),
+            "internal" => Some(Sensitivity::Personal),
+            "private" => Some(Sensitivity::LocalOnly),
+            "sensitive" => Some(Sensitivity::SecretBearing),
+            _ => None,
+        })
+    }
+
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Sensitivity::Shareable => "public",
+            Sensitivity::Personal => "internal",
+            Sensitivity::LocalOnly => "private",
+            Sensitivity::SecretBearing => "sensitive",
         }
     }
 
@@ -372,17 +394,24 @@ mod tests {
 
     #[test]
     fn sensitivity_names_match_atlas_proto() {
-        for (name, want) in [
-            ("shareable", Sensitivity::Shareable),
-            ("personal", Sensitivity::Personal),
-            ("local-only", Sensitivity::LocalOnly),
-            ("secret-bearing", Sensitivity::SecretBearing),
+        for (legacy, canonical, want) in [
+            ("shareable", "public", Sensitivity::Shareable),
+            ("personal", "internal", Sensitivity::Personal),
+            ("local-only", "private", Sensitivity::LocalOnly),
+            ("secret-bearing", "sensitive", Sensitivity::SecretBearing),
         ] {
-            assert_eq!(Sensitivity::from_name(name), Some(want));
-            assert_eq!(want.name(), name);
-            assert_eq!(serde_json::to_string(&want).unwrap(), format!("\"{name}\""));
+            assert_eq!(Sensitivity::from_name(legacy), Some(want));
+            assert_eq!(Sensitivity::from_ceiling_name(legacy), Some(want));
+            assert_eq!(Sensitivity::from_ceiling_name(canonical), Some(want));
+            assert_eq!(want.name(), legacy);
+            assert_eq!(want.canonical_name(), canonical);
+            assert_eq!(
+                serde_json::to_string(&want).unwrap(),
+                format!("\"{canonical}\"")
+            );
         }
-        assert_eq!(Sensitivity::from_name("bogus"), None);
+        assert_eq!(Sensitivity::from_name("internal"), None);
+        assert_eq!(Sensitivity::from_ceiling_name("bogus"), None);
     }
 
     #[test]

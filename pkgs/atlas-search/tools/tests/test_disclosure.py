@@ -40,6 +40,33 @@ class DisclosureClassificationTests(unittest.TestCase):
             "personal",
         )
 
+    def test_output_names_are_canonical_while_legacy_inputs_remain_accepted(self):
+        filters = atlas_search.Filters(
+            SimpleNamespace(
+                kind=None,
+                topic=None,
+                project=None,
+                client=None,
+                context="local-owner",
+                max_sensitivity="personal",
+            )
+        )
+        self.assertEqual(filters.describe()["max_sensitivity"], "internal")
+        self.assertEqual(atlas_search.ceiling_name("personal"), "personal")
+        self.assertEqual(atlas_search.ceiling_name("internal"), "personal")
+        session = atlas_search.session_obj(
+            {
+                "s_title": None,
+                "s_client": None,
+                "s_created_at": None,
+                "l_kind": None,
+                "l_topics": "[]",
+                "l_projects": "[]",
+                "eff_sensitivity": "secret-bearing",
+            }
+        )
+        self.assertEqual(session["sensitivity"], "sensitive")
+
     def test_unknown_context_and_classification_fail_closed(self):
         # Oracle: Rust DisclosureContext::for_outbound (unknown context ->
         # public-surface). For labels this CLI is deliberately stricter

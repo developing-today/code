@@ -66,7 +66,7 @@ Two kinds of token exist, and they are not interchangeable:
 
 Presentation is the same for both: the header `Authorization: Bearer &lt;token&gt;`. Token values are never printed or logged by any tool; this book names tokens only.
 
-Each client identity carries a _ceiling cap_ — the highest sensitivity ceiling that identity may ever search under. Sensitivity is a ladder, lowest to highest: `shareable` &lt; `personal` &lt; `local-only` &lt; `secret-bearing`. A search request names a requested ceiling; the service clamps it:
+Each client identity carries a _ceiling cap_ — the highest sensitivity ceiling that identity may ever search under. Sensitivity is a ladder, lowest to highest: `public` &lt; `internal` &lt; `private` &lt; `sensitive`. A search request names a requested ceiling; the service clamps it:
 
 ```
 effective_ceiling = min(requested_ceiling, calling identity's ceiling_cap)
@@ -78,12 +78,12 @@ The v1 client table written by `atlas-search init` is:
 
 | Identity          | Ceiling cap      | Intended caller                                   |
 | ----------------- | ---------------- | ------------------------------------------------- |
-| `drew-cli`        | `secret-bearing` | The user's own CLI on the laptop.                 |
-| `openchamber`     | `personal`       | OpenChamber sessions.                             |
-| `fork-server`     | `personal`       | Fork / OpenCode agents.                           |
-| `sandbox-scripts` | `personal`       | Sandbox scripts and Muse lanes, over the tailnet. |
+| `drew-cli`        | `sensitive` | The user's own CLI on the laptop.                 |
+| `openchamber`     | `internal`       | OpenChamber sessions.                             |
+| `fork-server`     | `internal`       | Fork / OpenCode agents.                           |
+| `sandbox-scripts` | `internal`       | Sandbox scripts and Muse lanes, over the tailnet. |
 
-One later identity exists beyond the `init` table: `cf-worker`, cap `personal`, whose token the Cloudflare Worker presents when it calls this service (see [The Worker HTTP API](worker-api.md)). Raising any cap is a local edit to `service.json` by the user; there is no API for it.
+One later identity exists beyond the `init` table: `cf-worker`, cap `internal`, whose token the Cloudflare Worker presents when it calls this service (see [The Worker HTTP API](worker-api.md)). Raising any cap is a local edit to `service.json` by the user; there is no API for it.
 
 A missing or invalid bearer token fails with an unauthorised error in the shared error envelope (see "Errors"), on every authenticated route, in the same shape.
 
@@ -96,7 +96,7 @@ Both search submissions — one-shot and job — take the same request body, the
   "query": "queue broker lease expiry",
   "mode": "hybrid",
   "filters": { "kind": [], "topic": [], "project": [], "client": [] },
-  "ceiling": "personal",
+  "ceiling": "internal",
   "k": 10,
   "pool": 100,
   "group_by_session": false,
@@ -115,7 +115,7 @@ Both search submissions — one-shot and job — take the same request body, the
 | `query`            | string                                  | — (required)                              | The query text.                                                                                                                                                                                                                                |
 | `mode`             | `hybrid` \| `fts` \| `vector`           | `hybrid`                                  | Which branches run.                                                                                                                                                                                                                            |
 | `filters`          | object                                  | empty                                     | Classification filters: `kind`, `topic`, `project`, `client` (string lists) and `since`, `until` (session dates, inclusive), plus a `dimensions` string-list map for manifest-defined dimensions.                                              |
-| `ceiling`          | ladder name                             | `personal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                            |
+| `ceiling`          | ladder name                             | `internal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                            |
 | `k`                | integer                                 | 10                                        | Final results wanted.                                                                                                                                                                                                                          |
 | `pool`             | integer                                 | 100                                       | Per-branch candidates; the service enforces the design maximum of 400.                                                                                                                                                                         |
 | `group_by_session` | boolean                                 | `false`                                   | Roll chunk hits up to sessions.                                                                                                                                                                                                                |
@@ -145,7 +145,7 @@ The one-shot submits the search, waits for the job to complete, and returns the 
   "job_id": "<job id>",
   "job_token": "<per-job capability token>",
   "status": "queued",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "queue_depth": 1,
   "queue_position": 0,
   "submitted_at_ms": 1763832000000,
@@ -184,7 +184,7 @@ Results are pulled, not pushed — _pull-until-satisfied_. The ranking is comput
 {
   "job_id": "<job id>",
   "status": "done",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "envelope": { "results": ["<this page's slice of the search envelope>"] },
   "results": ["<hit objects, in fused rank order>"],
   "next_cursor": "<opaque cursor>",
@@ -292,10 +292,10 @@ POST /v1/search/jobs
 Authorization: Bearer <client token>
 Content-Type: application/json
 
-{ "query": "onnx build failure", "ceiling": "secret-bearing", "k": 10 }
+{ "query": "onnx build failure", "ceiling": "sensitive", "k": 10 }
 ```
 
-A `drew-cli` caller (cap `secret-bearing`) gets 202 with `effective_ceiling: "secret-bearing"`; the same body from `sandbox-scripts` (cap `personal`) gets 202 with `effective_ceiling: "personal"` — the clamp, visible on the handle, is the only difference. Then:
+A `drew-cli` caller (cap `sensitive`) gets 202 with `effective_ceiling: "sensitive"`; the same body from `sandbox-scripts` (cap `internal`) gets 202 with `effective_ceiling: "internal"` — the clamp, visible on the handle, is the only difference. Then:
 
 ```http
 GET /v1/search/jobs/<job_id>

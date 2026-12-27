@@ -38,19 +38,19 @@ There are no global flags before the subcommand on these verbs; backend and mode
 Sensitivity is a caller ceiling, not a property you search _for_. The ladder is, in order:
 
 ```
-shareable < personal < local-only < secret-bearing
+public < internal < private < sensitive
 ```
 
-`--max-sensitivity` names the highest tier a result may have; the default is `personal`. The top tier, `secret-bearing`, is never granted implicitly — it must be spelled out.
+`--max-sensitivity` names the highest tier a result may have; the default is `internal`. The top tier, `sensitive`, is never granted implicitly — it must be spelled out. Output uses canonical names; legacy spellings remain accepted as input aliases.
 
 `--context` names the disclosure context of the destination surface (the surface the results will be shown on). Each context has its own ceiling:
 
 | Context           | Context ceiling  | Default for |
 | ----------------- | ---------------- | ----------- |
-| `fleet-internal`  | `local-only`     | `search`    |
-| `hosted-per-user` | `personal`       | —           |
-| `public-surface`  | `shareable`      | —           |
-| `local-owner`     | `secret-bearing` | `get-chunk` |
+| `fleet-internal`  | `private`    | `search`    |
+| `hosted-per-user` | `internal`   | —           |
+| `public-surface`  | `public`     | —           |
+| `local-owner`     | `sensitive`  | `get-chunk` |
 
 The effective ceiling is the **minimum** of the `--max-sensitivity` grant and the context ceiling; neither widens the other. Content marked `excluded_personal_life` is ineligible in every context. An unknown `--context` value is a usage error, exit 2:
 
@@ -77,7 +77,7 @@ All 44 flags of `search` are listed below, in three groups: the verb's own flags
 | `--client`             | CSV string                            | — (none)                   | Client filter.                                                                                                                                                                                                                                                                                                                           |
 | `--since`              | `YYYY-MM-DD`                          | — (none)                   | Lower bound on `sessions.created_at`, inclusive.                                                                                                                                                                                                                                                                                         |
 | `--until`              | `YYYY-MM-DD`                          | — (none)                   | Upper bound on `sessions.created_at`, inclusive.                                                                                                                                                                                                                                                                                         |
-| `--max-sensitivity`    | ladder name                           | `personal`                 | Sensitivity ceiling: `shareable<personal<local-only<secret-bearing`; `secret-bearing` must be spelled out.                                                                                                                                                                                                                               |
+| `--max-sensitivity`    | ladder name                           | `internal`                 | Sensitivity ceiling: `public<internal<private<sensitive`; `sensitive` must be spelled out.                                                                                                                                                                                                                               |
 | `--context`            | context name                          | `fleet-internal`           | Disclosure context of the destination surface; its ceiling intersects `--max-sensitivity`.                                                                                                                                                                                                                                               |
 | `--group-by-session`   | switch                                | off                        | Roll chunk hits up to sessions (score = best chunk, plus hit count).                                                                                                                                                                                                                                                                     |
 | `--expand`             | integer                               | `0`                        | Include N neighbouring chunks (same message) around each hit. Validated: 0..=100.                                                                                                                                                                                                                                                        |
@@ -125,7 +125,7 @@ All 44 flags of `search` are listed below, in three groups: the verb's own flags
 
 ## `get-chunk`: flag table
 
-`get-chunk` fetches one chunk with its provenance (the session, client and sensitivity it came from). It has **no vector flags** and **no `--max-sensitivity`** — the sensitivity ceiling arrives through `--context`, whose default here is `local-owner` (context ceiling `secret-bearing`), because this is the owner's explicit-id tool.
+`get-chunk` fetches one chunk with its provenance (the session, client and sensitivity it came from). It has **no vector flags** and **no `--max-sensitivity`** — the sensitivity ceiling arrives through `--context`, whose default here is `local-owner` (context ceiling `sensitive`), because this is the owner's explicit-id tool.
 
 | Flag            | Argument              | Default                  | Meaning                                                                                                                           |
 | --------------- | --------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -187,7 +187,7 @@ $ atlas-search search "release checklist" --mode fts --since 2026-11-01 --until 
 A search that asks for the top tier explicitly, in the owner's context:
 
 ```
-$ atlas-search search "toy secret-adjacent note" --max-sensitivity secret-bearing --context local-owner
+$ atlas-search search "toy secret-adjacent note" --max-sensitivity sensitive --context local-owner
 ```
 
 Fetch one chunk and its two neighbours on either side:

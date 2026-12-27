@@ -376,7 +376,7 @@ fn commit_classifies_the_remainder_and_preserves_classified_embeds_and_vectors()
     assert_eq!(entry(&manifest, "chunk:1").related_sessions, 5);
     let e13 = entry(&manifest, "chunk:13");
     assert_eq!(e13.related_sessions, 6);
-    assert_eq!(e13.related_classified_max.as_deref(), Some("local-only"));
+    assert_eq!(e13.related_classified_max.as_deref(), Some("private"));
     assert_eq!(entry(&manifest, "chunk:5").related_sessions, 0);
 }
 

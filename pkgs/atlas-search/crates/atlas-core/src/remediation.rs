@@ -48,7 +48,7 @@ pub struct InventoryReport {
     pub source: String,
     pub destination: String,
     /// The sensitivity label selected on the source (always
-    /// `secret-bearing` for #8479, but kept explicit so the tool cannot
+    /// `sensitive` in emitted JSON for #8479, but kept explicit so the tool cannot
     /// silently inventory a different class).
     pub sensitivity: String,
     /// Snapshot of the complete destination id/hash/vector set. It is kept
@@ -467,7 +467,7 @@ pub fn build_report(
         run_id,
         source: source_name.to_string(),
         destination: destination_name.to_string(),
-        sensitivity: sensitivity.name().to_string(),
+        sensitivity: sensitivity.canonical_name().to_string(),
         destination_fingerprint,
         counts,
         mappings,

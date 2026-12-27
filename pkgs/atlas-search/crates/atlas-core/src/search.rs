@@ -407,8 +407,8 @@ fn run_search_impl(
             "disclosure: context {} withheld {} candidate(s) (context ceiling {}, caller ceiling {})",
             opts.context.name(),
             withheld,
-            opts.context.ceiling().name(),
-            filters.max_sensitivity.name(),
+            opts.context.ceiling().canonical_name(),
+            filters.max_sensitivity.canonical_name(),
         ));
     }
     // Full-content payloads (the parent message, hydration)
@@ -797,9 +797,13 @@ fn session_obj(d: &ChunkDetail) -> Json {
     );
     s.insert(
         "sensitivity".into(),
-        d.eff_sensitivity
-            .as_ref()
-            .map_or(Json::Null, |v| Json::String(v.clone())),
+        d.eff_sensitivity.as_deref().map_or(Json::Null, |value| {
+            let canonical = match Sensitivity::from_published_name(value) {
+                Some(sensitivity) => sensitivity.canonical_name().to_string(),
+                None => value.to_string(),
+            };
+            Json::String(canonical)
+        }),
     );
     Json::Object(s)
 }
@@ -917,8 +921,8 @@ impl SpanRecord {
                 "disclosure: context {} withheld {} message span(s) (context ceiling {}, caller ceiling {})",
                 context.name(),
                 self.spans_withheld,
-                context.ceiling().name(),
-                grant.name(),
+                context.ceiling().canonical_name(),
+                grant.canonical_name(),
             ));
         }
         if self.payloads_withheld > 0 {
@@ -926,8 +930,8 @@ impl SpanRecord {
                 "disclosure: context {} withheld {} message payload(s) that could not be span-filtered (context ceiling {}, caller ceiling {})",
                 context.name(),
                 self.payloads_withheld,
-                context.ceiling().name(),
-                grant.name(),
+                context.ceiling().canonical_name(),
+                grant.canonical_name(),
             ));
         }
     }

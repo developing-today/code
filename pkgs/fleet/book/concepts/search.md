@@ -27,7 +27,7 @@ Client flags with their defaults:
 | `--mode MODE`                                                   | `hybrid`                      | `hybrid \| fts \| vector`.                                                                          |
 | `--kind CSV` / `--topic CSV` / `--project CSV` / `--client CSV` | —                             | Classification filters.                                                                             |
 | `--since YYYY-MM-DD` / `--until YYYY-MM-DD`                     | —                             | Sessions created on/after / on/before (inclusive).                                                  |
-| `--max-sensitivity LV`                                          | `personal`                    | `shareable \| personal \| local-only \| secret-bearing`. A _request_; the server clamps it (below). |
+| `--max-sensitivity LV`                                          | `internal`                    | `public \| internal \| private \| sensitive` (legacy spellings remain accepted). A _request_; the server clamps it (below). |
 | `--group-by-session`                                            | off                           | Roll chunk hits up to sessions.                                                                     |
 | `--expand N`                                                    | 0                             | Include N neighbouring chunks around each hit.                                                      |
 | `--with-message`                                                | off                           | Include the parent message text.                                                                    |

@@ -474,7 +474,7 @@ pub fn init_service_config(
         clients.push(serde_json::json!({
             "name": name,
             "token": new_client_token()?,
-            "ceiling_cap": cap.name(),
+            "ceiling_cap": cap.canonical_name(),
         }));
         summary.push((name.to_string(), cap));
     }

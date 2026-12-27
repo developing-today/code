@@ -40,7 +40,7 @@ published to Turso. The production search shape it records — decided
 2026-10-31 — is one-stage hybrid search: an FTS5 (BM25) branch and a vector
 (cosine) branch fused with reciprocal rank fusion at k = 10, with a pool of
 100 candidates per branch. Sensitivity is a caller ceiling, enforced before
-ranking, with default `personal`.
+ranking, with default `internal`.
 
 ## The two commands and their flags
 
@@ -63,7 +63,7 @@ in Rust.
 | `--since`            | `YYYY-MM-DD`                          | none                                                                                                                                         | Sessions created on or after the date (inclusive, on `sessions.created_at`)                                                                       |
 | `--until`            | `YYYY-MM-DD`                          | none                                                                                                                                         | Sessions created on or before the date (inclusive)                                                                                                |
 | `--context`          | string                                | `local-owner`                                                                                                                                | Disclosure context of the destination surface. Free-form and unvalidated in the Python; an unknown value fails closed inside the disclosure logic |
-| `--max-sensitivity`  | ladder name                           | `personal`                                                                                                                                   | Caller ceiling, in `shareable`, `personal`, `local-only`, `secret-bearing` order                                                                  |
+| `--max-sensitivity`  | ladder name                           | `internal`                                                                                                                                   | Caller ceiling, in `public`, `internal`, `private`, `sensitive` order                                                                  |
 | `--group-by-session` | switch                                | off                                                                                                                                          | Roll chunk hits up to sessions                                                                                                                    |
 | `--expand`           | integer                               | `0`                                                                                                                                          | Include that many neighbouring chunks around each hit                                                                                             |
 | `--with-message`     | switch                                | off                                                                                                                                          | Include the parent message text                                                                                                                   |
@@ -84,7 +84,7 @@ in Rust.
 | `--neighbors`                  | integer     | `0`              | Neighbouring chunks to include, either side in the same message                     |
 | `--text`                       | switch      | off              | Human-readable output instead of JSON                                               |
 | `--context`                    | string      | `local-owner`    | Disclosure context of the destination surface                                       |
-| `--max-sensitivity`            | ladder name | `secret-bearing` | Caller ceiling for this explicit-id lookup — note the default differs from `search` |
+| `--max-sensitivity`            | ladder name | `sensitive` | Caller ceiling for this explicit-id lookup — note the default differs from `search` |
 | `--backend`, `--db`, `--vecdb` | as `search` | as `search`      | The shared backend argument group                                                   |
 
 Worked example — the documented dormant fallback, which only this
@@ -146,11 +146,11 @@ named; neither side is silently corrected here.
    `local-owner`. The Rust header's surface-parity claim does not hold for
    this flag.
 2. **`get-chunk --max-sensitivity`.** The Python's `get-chunk` has the flag,
-   defaulting to `secret-bearing`. The Rust `get-chunk` has no
+   defaulting to `sensitive`. The Rust `get-chunk` has no
    `--max-sensitivity` flag at all — passing one is a usage error — and the
    equivalent ceiling arrives through `--context local-owner`, whose context
-   ceiling is `secret-bearing`. (For `search`, both implementations default
-   `--max-sensitivity` to `personal`.)
+   ceiling is `sensitive`. (For `search`, both implementations default
+   `--max-sensitivity` to `internal`.)
 3. **Reciprocal rank fusion k: 60 versus 10.** The shipped Rust fuses at
    k = 10, from the versioned query-parameter contract, and the Python
    production header likewise records k = 10 for the production shape. But

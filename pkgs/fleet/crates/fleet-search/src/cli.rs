@@ -41,8 +41,8 @@
 //!
 //! Ceilings are enforced **server-side**: the client sends the
 //! requested ceiling and the host's client identity (atlas's
-//! client.json chain — sandbox-scripts is `personal`, drew-cli is
-//! `secret-bearing`) caps it. The fleet verb adds no ceiling logic
+//! client.json chain — sandbox-scripts is `internal`, drew-cli is
+//! `sensitive`) caps it. The fleet verb adds no ceiling logic
 //! of its own.
 //!
 //! The service role is *not* this domain: it is `fleet serve search`
@@ -91,10 +91,9 @@ translates to the wire request or to routing):
   --client CSV          client filter
   --since YYYY-MM-DD    sessions created on/after (inclusive)
   --until YYYY-MM-DD    sessions created on/before (inclusive)
-  --max-sensitivity LV  shareable | personal | local-only | secret-bearing
-                        (default personal; the server clamps it to this
-                        client's ceiling — drew-cli secret-bearing,
-                        sandbox-scripts personal)
+  --max-sensitivity LV  public | internal | private | sensitive
+                        (default internal; legacy spellings remain accepted;
+                        clamped to drew-cli sensitive or sandbox-scripts internal)
   --group-by-session    roll chunk hits up to sessions
   --expand N            include N neighboring chunks around each hit
                         (0..=100, atlas-search's cap)
@@ -141,7 +140,7 @@ bearer token — ATLAS_SEARCH_TOKEN, else the JSON file at
 token string field, mode 0600). Identities are named in the
 service config and the
 server clamps --max-sensitivity to the identity's ceiling
-(drew-cli secret-bearing; sandbox-scripts personal). A seat
+(drew-cli sensitive; sandbox-scripts internal). A seat
 with no client.json cannot use the service route and falls
 back to standalone; see pkgs/fleet/docs/verbs.md, section
 `search` — Atlas, for how a seat is provisioned.
@@ -236,7 +235,7 @@ impl Default for SearchArgs {
             client_filter: None,
             since: None,
             until: None,
-            max_sensitivity: "personal".to_string(),
+            max_sensitivity: "internal".to_string(),
             group_by_session: false,
             expand: 0,
             with_message: false,
@@ -517,7 +516,8 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         // here: atlas-search declines the via-service attempt and
         // lets the standalone path produce its exact validation
         // fatal. The caller checks this case before submitting.
-        ceiling: Sensitivity::from_name(&parsed.max_sensitivity).unwrap_or(Sensitivity::Personal),
+        ceiling: Sensitivity::from_ceiling_name(&parsed.max_sensitivity)
+            .unwrap_or(Sensitivity::Personal),
         k,
         pool,
         group_by_session: parsed.group_by_session,
@@ -633,7 +633,7 @@ fn cmd_search(config: &Config, raw: &[String]) -> i32 {
                     return code;
                 }
             };
-            if Sensitivity::from_name(&parsed.max_sensitivity).is_none() {
+            if Sensitivity::from_ceiling_name(&parsed.max_sensitivity).is_none() {
                 // Let the standalone path produce atlas-search's
                 // exact validation fatal rather than clamping here.
                 return delegate(&standalone_search_argv(body));
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(p.k, 10);
         assert_eq!(p.pool, 100);
         assert_eq!(p.mode, "hybrid");
-        assert_eq!(p.max_sensitivity, "personal");
+        assert_eq!(p.max_sensitivity, "internal");
         let req = proto_request(&p).unwrap();
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
@@ -849,6 +849,13 @@ mod tests {
         assert!(req.group_by_session);
         assert_eq!(req.mode, proto::SearchMode::Fts);
         assert_eq!(req.k, 25);
+
+        let canonical = parse_search_args(&args(&["q", "--max-sensitivity", "sensitive"]))
+            .expect("canonical ceiling is accepted");
+        assert_eq!(
+            proto_request(&canonical).unwrap().ceiling,
+            Sensitivity::SecretBearing
+        );
     }
 
     #[test]
