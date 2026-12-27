@@ -153,6 +153,25 @@ fn address(node: &Endpoint) -> EndpointAddr {
     address
 }
 
+// Both entry points must refuse ambiguous routing before they dial.
+// No DNS, relay service or external network is needed for this oracle.
+#[tokio::test]
+async fn direct_and_operator_paths_cannot_fall_back_to_one_another() -> Result<()> {
+    let host = endpoint(11).await?;
+    let guest = endpoint(12).await?;
+    let pin = *host.id().as_bytes();
+    let route = target(Carrier::Iroh, pin);
+    assert!(operator_address(&guest, pin).is_err());
+    for url in [OPERATOR_RELAY, "https://unapproved.example.org"] {
+        let relayed = EndpointAddr::new(host.id()).with_relay_url(url.parse()?);
+        assert!(LiveCarrier::connect(&guest, relayed.clone(), &route, |_| true).await.is_err());
+        let mut mixed = address(&host);
+        mixed.addrs.extend(relayed.addrs);
+        assert!(LiveCarrier::connect(&guest, mixed, &route, |_| true).await.is_err());
+    }
+    Ok(())
+}
+
 async fn accept(node: &Endpoint, route: &Target, expected: [u8; 32]) -> Result<LiveCarrier> {
     let incoming = node.accept().await.context("listener stopped")?;
     LiveCarrier::accept(incoming.await?, route, *node.id().as_bytes(), expected, move |peer| {

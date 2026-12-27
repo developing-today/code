@@ -76,14 +76,8 @@ synthesize versions that are absent from the list.
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
 
-`tests/package.roc` currently exports `[Consumer, RangeConsumer]`
-(`tests/Consumer.roc` with 22 `expect` assertions and
-`tests/RangeConsumer.roc` with 92 `expect` assertions). Three additional
-on-disk test modules — `tests/SemverBoundary1533z.roc` (5 `expect`
-assertions), `tests/SemverRange0629z.roc` (6 `expect` assertions), and
-`tests/VersionRange1820z.roc` (26 `expect` assertions) — are not yet
-exported by `tests/package.roc` and are not executed by `roc test` until
-wired into the test package manifest.
+The [test manifest](tests/package.roc) runs `Consumer`, `RangeConsumer`,
+`SemverBoundary1533z`, `SemverRange0629z` and `VersionRange1820z`.
 
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.

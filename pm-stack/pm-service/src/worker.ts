@@ -61,7 +61,7 @@ import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
 import { createScheduledHandler, type CollectorDeps, type CollectorRunReport } from "./collector/collector.ts";
 import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
 import { BoardDO, boardDoName } from "./board-do.ts";
-import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
+import { completeBrowserLogin, safeReturnPath, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
 import { authenticateBrowserSession, logoutBrowserSession, type AuthenticateResult } from "./session.ts";
 import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
 import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
@@ -181,7 +181,9 @@ export async function handlePmServiceFetch(
   if ((path === "/login" || path === "/oauth/callback") && req.method === "GET") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     try {
-      return path === "/login" ? await startBrowserLogin(browserOAuth) : await completeBrowserLogin(req, browserOAuth);
+      return path === "/login"
+        ? await startBrowserLogin(browserOAuth, url.searchParams.get("next"))
+        : await completeBrowserLogin(req, browserOAuth);
     } catch {
       return json({ error: "browser authentication is unavailable" }, 503);
     }
@@ -264,7 +266,19 @@ export async function handlePmServiceFetch(
   } catch {
     return json({ error: "browser authentication is unavailable" }, 503);
   }
-  if (!auth.ok) return json({ error: "unauthenticated" }, 401);
+  if (!auth.ok) {
+    const returnPath = req.method === "GET" || req.method === "HEAD" ? safeReturnPath(path) : null;
+    if (returnPath) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `/login?next=${encodeURIComponent(returnPath)}`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+    return json({ error: "unauthenticated" }, 401);
+  }
   // Fail closed on the resolved principal (#12832): a session that
   // resolves to no binding, or to no live roles, reaches no PM handler.
   if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {

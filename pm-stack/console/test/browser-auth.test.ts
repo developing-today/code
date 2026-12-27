@@ -12,7 +12,8 @@ test("PM auth forwards only the canonical OAuth requests and preserves redirects
       method,
       headers: {
         origin,
-        cookie: "CF_Authorization=fixture; __Host-pm_oauth_state=check; __Host-pm_session=test; untrusted=value",
+        cookie:
+          "CF_Authorization=fixture; __Host-pm_oauth_state=check; __Host-pm_oauth_next=/settings/mcpx-clients; __Host-pm_session=test; untrusted=value",
         authorization: "Bearer fixture",
         "x-binding-id": "untrusted",
       },
@@ -31,7 +32,9 @@ test("PM auth forwards only the canonical OAuth requests and preserves redirects
     expect(calls[0].url).toBe(request.url);
     expect(calls[0].method).toBe(method);
     expect(calls[0].redirect).toBe("manual");
-    expect(calls[0].headers.get("cookie")).toBe("__Host-pm_oauth_state=check; __Host-pm_session=test");
+    expect(calls[0].headers.get("cookie")).toBe(
+      "__Host-pm_oauth_state=check; __Host-pm_oauth_next=/settings/mcpx-clients; __Host-pm_session=test",
+    );
     expect(calls[0].headers.has("authorization")).toBe(false);
     expect(calls[0].headers.has("x-binding-id")).toBe(false);
   }

@@ -1,5 +1,6 @@
 """Tests for roc_package_modules.py."""
 
+import re
 import sys
 import tempfile
 import unittest
@@ -78,6 +79,39 @@ class PackageModules(unittest.TestCase):
             }
         )
         self.assertEqual(guard.orphans(root), [])
+
+    def test_shared_consumer_manifests_list_their_witnesses(self):
+        # A top-level expect in an unlisted file can silently miss roc test.
+        for manifest in sorted(guard.ROOT.glob("packages/*/tests/package.roc")):
+            with self.subTest(package=manifest.parent.parent.name):
+                tests = manifest.parent
+                header = guard.HEADER.search(manifest.read_text(encoding="utf-8"))
+                self.assertIsNotNone(header)
+                listed = {name.strip() for name in header.group(1).split(",") if name.strip()}
+                witnesses = {
+                    path.stem for path in tests.glob("*.roc")
+                    if re.search(r"^expect\b", path.read_text(encoding="utf-8"), re.MULTILINE)
+                }
+                self.assertEqual(sorted(witnesses - listed), [])
+
+    def test_shared_consumers_run_in_roc_test(self):
+        runner = (guard.ROOT / "scripts/roc-test.sh").read_text(encoding="utf-8")
+        commands = runner.splitlines()
+        for package in (
+            "id-app-kit", "id-audio-mml", "id-calendar-recurrence", "id-codec",
+            "id-color", "id-directional-input", "id-economy", "id-encoding",
+            "id-foundation", "id-graph", "id-hash", "id-json", "id-layout",
+            "id-live", "id-pathfinding", "id-replay-overlay", "id-rng",
+            "id-runtime", "id-scene", "id-schedule", "id-semver", "id-sim-sdk",
+            "id-social", "id-spatial", "id-sync", "id-text-tools", "id-ui",
+            "id-utility-kit",
+        ):
+            with self.subTest(package=package):
+                tests = Path("packages") / package / "tests"
+                self.assertTrue((guard.ROOT / tests / "package.roc").is_file())
+                consumer = (guard.ROOT / tests / "Consumer.roc").read_text(encoding="utf-8")
+                self.assertRegex(consumer, r"(?m)^expect\b")
+                self.assertEqual(commands.count(f"roc test {tests.as_posix()}/package.roc"), 1)
 
     def test_the_repository_has_no_uncompiled_modules(self):
         self.assertEqual(guard.orphans(guard.ROOT), [])

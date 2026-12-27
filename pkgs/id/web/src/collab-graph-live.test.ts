@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { graphCursor } from "./collab-graph-frame";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The shared browser graph pack is implemented in plain JS.
 import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
 import { type Descriptor, type SavedDocument, savedPM } from "./collab-graph";
 import { type GraphLink, type GraphUpdate, type LiveHost, openGraphLive } from "./collab-graph-live";
+import { cursorPluginKey } from "./cursors";
 import { getSendableSteps, initEditor } from "./editor";
 import vectors from "./test-fixtures/collab-graph-v1.json";
 import corpus from "./test-fixtures/prosemirror-step-corpus.json";
@@ -13,9 +16,9 @@ const hex = (digit: string) => digit.repeat(64);
 const id = (digit: string) => "content/raw-blake3-256." + hex(digit);
 const opening = { session: "live", host: hex("1"), initialHead: hex("2"), initialVersion: 0 };
 
-async function fixture() {
+async function fixture(cursors = false) {
   const root = document.createElement("div");
-  const editor = initEditor(root, corpus.cases[0].base, 0, "rich");
+  const editor = initEditor(root, corpus.cases[0].base, 0, "rich", cursors ? vi.fn() : undefined, undefined, "graph");
   const bytes = savedPM(editor.view.state.doc.toJSON());
   const d: Descriptor = { schema: "id.collab.descriptor/v1", origin: opening.initialHead,
     owner: { kind: "namespace", id: id("3") }, mode: "rich",
@@ -80,6 +83,105 @@ async function fixture() {
 }
 
 describe("private #32507 replica handoff", () => {
+  // Fleet passes the actual output of gossip_only_cursor_remove_and_revocation.
+  // The in-memory link has no sockets. Measure the editor decoration itself.
+  const frames = process.env.ID_GRAPH_GOSSIP_FRAMES;
+  it.runIf(frames)("fades, hides and removes native gossip cursors without a WebSocket", async () => {
+    const wire = JSON.parse(readFileSync(frames!, "utf8")) as number[][];
+    const [position, removal] = wire.map(bytes => graphCursor(Uint8Array.from(bytes)));
+    if (position?.tag !== 4 || removal?.tag !== 6) throw Error("missing native gossip frames");
+    expect(position.id).toBe(removal.id);
+    expect(position.name).toBeUndefined();
+    expect(position.idle).toBeUndefined();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    try {
+      const { live, first, editor, sent, sign } = await fixture(true);
+      const listen = vi.fn();
+      first.presence = { listen, send: vi.fn() };
+      await live.connect();
+      const receive = listen.mock.calls[0][0];
+      const widget = () => editor.view.dom.querySelector<HTMLElement>(".collab-cursor");
+      const opacity = () => Number(widget()?.style.getPropertyValue("--base-opacity"));
+      const before = live.read();
+      receive(position);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(30_000);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.65);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(239_999);
+      expect(widget()).not.toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(widget()).toBeNull();
+      receive(position);
+      expect(opacity()).toBe(1);
+      receive(removal);
+      vi.advanceTimersByTime(4_999);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(2);
+      expect(widget()).toBeNull();
+      expect(cursorPluginKey.getState(editor.view.state)!.cursors.has(position.id)).toBe(false);
+      expect(live.read()).toEqual(before);
+      expect(sent).toEqual([]);
+      expect(sign).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a cursor that beats its edit inside the last text block", async () => {
+    const { live, first, editor, sent, sign } = await fixture(true);
+    const listen = vi.fn();
+    first.presence = { listen, send: vi.fn() };
+    await live.connect();
+    const { view } = editor;
+    const before = view.state.doc;
+    const size = before.content.size;
+    const receive = listen.mock.calls[0][0];
+    for (const head of [size, size + 1, 0x7fffffff]) {
+      receive({ tag: 4, id: 8, head, anchor: 0 });
+      const cursor = cursorPluginKey.getState(view.state)!.cursors.get(8)!;
+      expect(view.state.doc.resolve(cursor.head).parent.inlineContent).toBe(true);
+      expect(view.state.doc.resolve(cursor.anchor).parent.inlineContent).toBe(true);
+      expect(view.dom.querySelector(":scope > .collab-cursor")).toBeNull();
+    }
+    expect(view.state.doc.eq(before)).toBe(true);
+    expect(sent).toEqual([]);
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("keeps presence out of the document, clears on disconnect and ignores an expired lease", async () => {
+    const { live, editor, first, host, sign, sent } = await fixture(true);
+    const send = vi.fn(), listen = vi.fn();
+    first.presence = { listen, send };
+    live.sendCursor(1, 1);
+    expect(send).not.toHaveBeenCalled();
+    await live.connect();
+    const before = live.read();
+    const receive = listen.mock.calls[0][0];
+    const peers = () => cursorPluginKey.getState(editor.view.state)!.cursors;
+    receive({ tag: 4, id: 55, head: 1, anchor: 1, name: "Guest", idle: 35 });
+    expect(peers().get(55)?.name).toBe("Guest");
+    expect(peers().get(55)!.lastUpdate).toBeLessThanOrEqual(Date.now() - 35_000);
+    receive({ tag: 6, id: 55 });
+    expect(peers().get(55)?.pendingRemovalAt).toBeTruthy();
+    live.sendCursor(2, 1);
+    expect(send).toHaveBeenLastCalledWith(editor.clientID, 2, 1);
+    expect(live.read()).toEqual(before);
+    expect(getSendableSteps(editor.view)).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    host.current = () => false;
+    receive({ tag: 4, id: 88, head: 1, anchor: 1 });
+    expect(live.status).toBe("offline");
+    expect(peers().size).toBe(0);
+    host.current = () => true;
+    receive({ tag: 4, id: 55, head: 2, anchor: 2 });
+    expect(peers().size).toBe(0);
+  });
+
   for (const field of ["host", "doc", "session", "head"] as const) {
     it("refuses a stale directory " + field + " before accepting edits", async () => {
       const { live, first, verify } = await fixture();

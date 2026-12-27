@@ -34,10 +34,12 @@ expect {
     sample : List(U8)
     sample = [5, 5, 5, 9, 9, 5]
     match Rle.encode(sample, 16) {
-        Ok(runs) =>
-            runs == [{ value: 5, count: 3 }, { value: 9, count: 2 }, { value: 5, count: 1 }]
-                and Rle.decode(runs, 16) == Ok(sample)
-                and Rle.decoded_len(runs, 16) == Ok(6)
+        Ok(runs) => match (Rle.decode(runs, 16), Rle.decoded_len(runs, 16)) {
+            (Ok(bytes), Ok(6)) =>
+                List.map(runs, |r| (r.value, r.count)) == [(5, 3), (9, 2), (5, 1)]
+                    and bytes == sample
+            _ => Bool.False
+        }
         Err(_) => Bool.False
     }
 }
@@ -52,17 +54,22 @@ expect {
         Rle.slice_runs(runs, 3, 4, 16),
     ) {
         (Ok(summary), Ok(canon), Ok(window), Ok(sliced)) =>
-            summary == { expanded_bytes: 9, input_runs: 3, canonical_runs: 2 }
-                and canon == [{ value: 2, count: 5 }, { value: 7, count: 4 }]
+            summary.expanded_bytes == 9 and summary.input_runs == 3 and summary.canonical_runs == 2
+                and List.map(canon, |r| (r.value, r.count)) == [(2, 5), (7, 4)]
                 and window == [2, 2, 7, 7]
-                and sliced == [{ value: 2, count: 2 }, { value: 7, count: 2 }]
+                and List.map(sliced, |r| (r.value, r.count)) == [(2, 2), (7, 2)]
         _ => Bool.False
     }
 }
 
 # Rle: window bounds and full-stream suffix validation fail closed.
-expect Rle.decode_window([{ value: 2, count: 5 }], 6, 1, 16) == Err(Rle.WindowFailure.Outside)
-    and Rle.decode_window([{ value: 2, count: 5 }], 3, 3, 16) == Err(Rle.WindowFailure.Outside)
-    and Rle.decode_window([{ value: 2, count: 5 }], 5, 0, 16) == Ok([])
-    and Rle.slice_runs([{ value: 2, count: 5 }, { value: 7, count: 0 }], 0, 2, 16)
-        == Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun))
+expect match (
+    Rle.decode_window([{ value: 2, count: 5 }], 6, 1, 16),
+    Rle.decode_window([{ value: 2, count: 5 }], 3, 3, 16),
+    Rle.decode_window([{ value: 2, count: 5 }], 5, 0, 16),
+    Rle.slice_runs([{ value: 2, count: 5 }, { value: 7, count: 0 }], 0, 2, 16),
+) {
+    (Err(Rle.WindowFailure.Outside), Err(Rle.WindowFailure.Outside), Ok([]),
+        Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun))) => Bool.True
+    _ => Bool.False
+}
