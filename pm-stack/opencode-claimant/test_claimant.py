@@ -2424,3 +2424,106 @@ class TestCodeSourceFireLog(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["code_source"]["branch"], "main")
         self.assertEqual(entries[0]["code_source"]["state"], "ok")
+
+
+class TestHarvestVerifiedMergedSession(unittest.TestCase):
+    """#1187: harvest only a finished binding whose exact PR has a
+    fresh, live merged disposition; unmerged/unknown work stays open."""
+
+    def run_harvest(
+        self,
+        harvest_ready,
+        *,
+        merged=True,
+        disposition_exit=None,
+        pr_number=32100,
+        readback_pr_number=32100,
+    ):
+        if disposition_exit is None:
+            disposition_exit = 0 if merged else 1
+        calls = []
+        disposition = {
+            "checked_at": "2026-12-25T04:30:00Z",
+            "source": "github-readback",
+            "issue": {"number": 1187, "state": "open"},
+            "pulls": [
+                {
+                    "number": readback_pr_number,
+                    "state": "closed",
+                    "is_draft": False,
+                    "merged_at": "2026-12-25T04:20:00Z" if merged else None,
+                }
+            ],
+            "verdict": "merged_verified" if merged else "open_draft_with_followup",
+            "follow_up": None,
+        }
+
+        def fake_run(cmd, **kwargs):
+            argv = [str(part) for part in cmd]
+            calls.append(argv)
+            if "verify-disposition" in argv:
+                return Result(disposition_exit, json.dumps(disposition))
+            if "complete" in argv:
+                return Result(0, json.dumps({"id": 42, "status": "done"}))
+            raise AssertionError(f"unexpected queue command: {argv}")
+
+        record = {
+            "verdicts": {
+                "ses_finished": {
+                    "verdict": "done-unreported",
+                    "harvest_ready": harvest_ready,
+                    "binding": {
+                        "task_id": 42,
+                        "queue": "repo-health-code-pilot",
+                        "issue_number": 1187,
+                        "repo": "developing-today/code",
+                        "pr_number": pr_number,
+                        "worker_id": "opencode-claimant",
+                    },
+                }
+            }
+        }
+        with patch.object(claimant.subprocess, "run", fake_run):
+            result = claimant._harvest_done_unreported(record)
+        return result, calls
+
+    def test_live_merged_pr_completes_with_verified_disposition(self):
+        # Stored progress can be stale after a later human merge; the
+        # exact live PR readback is authoritative.
+        result, calls = self.run_harvest(False)
+        self.assertEqual(result["completed"], [42])
+        self.assertEqual(["verify-disposition", "complete"], [c[1] for c in calls])
+        complete = calls[1]
+        result_json = complete[complete.index("--result") + 1]
+        self.assertEqual(
+            json.loads(result_json)["disposition"]["verdict"], "merged_verified"
+        )
+        self.assertEqual(
+            complete[complete.index("--worker") + 1], "opencode-claimant"
+        )
+        self.assertEqual(
+            complete[complete.index("--execution") + 1],
+            '{"lane": "opencode", "session_id": "ses_finished"}',
+        )
+
+    def test_unmerged_or_unknown_pr_stays_open_without_queue_mutation(self):
+        for harvest_ready in (False, None):
+            with self.subTest(harvest_ready=harvest_ready):
+                result, calls = self.run_harvest(harvest_ready, merged=False)
+                self.assertEqual(result["completed"], [])
+                self.assertEqual(["verify-disposition"], [c[1] for c in calls])
+
+    def test_missing_exact_pr_identity_stays_open(self):
+        result, calls = self.run_harvest(True, pr_number=None)
+        self.assertEqual(result["completed"], [])
+        self.assertEqual(calls, [])
+
+    def test_another_merged_pr_cannot_complete_this_binding(self):
+        result, calls = self.run_harvest(True, readback_pr_number=32101)
+        self.assertEqual(result["completed"], [])
+        self.assertEqual(["verify-disposition"], [c[1] for c in calls])
+
+    def test_failed_live_readback_stays_open(self):
+        result, calls = self.run_harvest(True, disposition_exit=1)
+        self.assertEqual(result["completed"], [])
+        self.assertEqual(["verify-disposition"], [c[1] for c in calls])

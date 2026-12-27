@@ -737,5 +737,19 @@ class TestRoutingDecision(unittest.TestCase):
         self.assertIsNone(decision["escalation_reason_recorded"])
 
 
+class TestPromptHarvestMetadata(unittest.TestCase):
+    def test_prompt_requires_exact_pr_checkpoint_for_harvest(self):
+        prompt = launch_one.build_prompt(
+            claimed_row(),
+            ("issue", 4242),
+            "developing-today/code",
+            "/tmp/task-worktree",
+            "ses_1",
+            "repo-worker-code",
+        )
+        self.assertIn("checkpoint its `pr_number`", prompt)
+        self.assertIn("re-reads that exact PR", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

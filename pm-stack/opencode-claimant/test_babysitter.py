@@ -209,6 +209,53 @@ class TestVerdicts(unittest.TestCase):
             },
         )
 
+    def test_build_bindings_propagates_pr_and_worker_from_progress(self):
+        poll = type(
+            "Poll",
+            (),
+            {
+                "QUEUES": ["repo-health-code-pilot"],
+                "fetch_claimed_rows": staticmethod(
+                    lambda _queue: [
+                        {
+                            "id": 101,
+                            "worker_id": "opencode-claimant",
+                            "packet": {"repo": "developing-today/code"},
+                            "progress": {
+                                "session_id": "ses_a",
+                                "issue_number": 4242,
+                                "pr_number": 32100,
+                                "pr_merged": True,
+                            },
+                        }
+                    ]
+                ),
+            },
+        )
+        with patch.object(babysitter, "_load_poll_module", return_value=poll):
+            bindings = babysitter.build_bindings(poll)
+        self.assertEqual(bindings["ses_a"]["pr_number"], 32100)
+        self.assertEqual(bindings["ses_a"]["worker_id"], "opencode-claimant")
+        self.assertTrue(bindings["ses_a"]["pr_merged"])
+
+    def test_bound_verdict_carries_optional_harvest_identity(self):
+        s = session("ses_a", updated=NOW - 1 * MIN)
+        bound = binding(
+            repo="developing-today/code", pr_number=32100, worker_id="opencode-claimant"
+        )
+        record, _ = round_of([s], active_ids={"ses_a"}, bindings={"ses_a": bound})
+        self.assertEqual(
+            record["verdicts"]["ses_a"]["binding"],
+            {
+                "task_id": 101,
+                "queue": "repo-health-code-pilot",
+                "issue_number": 4242,
+                "repo": "developing-today/code",
+                "pr_number": 32100,
+                "worker_id": "opencode-claimant",
+            },
+        )
+
     def test_error_stopped_bound_session_is_retryable_with_binding(self):
         s = session("ses_a", idle=NOW, outcome="error")
         bound = binding(repo="developing-today/code")

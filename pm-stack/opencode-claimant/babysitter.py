@@ -125,9 +125,13 @@ def public_binding(binding):
     """The non-sensitive queue identity carried in round/action logs."""
     if not isinstance(binding, dict):
         return None
-    return {
+    public = {
         key: binding.get(key) for key in ("task_id", "queue", "issue_number", "repo")
     }
+    for key in ("pr_number", "worker_id"):
+        if binding.get(key) is not None:
+            public[key] = binding[key]
+    return public
 
 
 def _required_home() -> Path:
@@ -452,6 +456,8 @@ def build_bindings(poll):
                 continue
             ci_live = prog.get("ci_live")
             pr_merged = prog.get("pr_merged")
+            pr_number = prog.get("pr_number")
+            worker_id = row.get("worker_id") or prog.get("worker_id")
             # The packet rides the row (normalize_row lifts the
             # payload column to `packet`); its repo addresses the
             # escalation note in nudges.py. Absent stays None -
@@ -467,6 +473,8 @@ def build_bindings(poll):
                 "repo": repo if isinstance(repo, str) and repo else None,
                 "ci_live": ci_live if isinstance(ci_live, bool) else None,
                 "pr_merged": pr_merged if isinstance(pr_merged, bool) else None,
+                "pr_number": pr_number if isinstance(pr_number, int) and not isinstance(pr_number, bool) else None,
+                "worker_id": worker_id if isinstance(worker_id, str) and worker_id else None,
                 "blocked_reason": prog.get("blocked_reason") or None,
             }
     return bindings

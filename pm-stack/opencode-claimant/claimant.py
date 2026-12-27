@@ -729,6 +729,129 @@ def _fail_attempts_exhausted(task, session_id) -> bool:
     return result.returncode == 0
 
 
+def _harvest_done_unreported(babysitter_record):
+    """Complete only a finished binding whose exact PR is verified merged.
+
+    `harvest_ready` is only a hint from queue progress. The live
+    verify-disposition readback and the exact PR's merged_at are the
+    proof; every unreadable or mismatched case leaves the binding open.
+    """
+    result = {"completed": [], "skipped": []}
+    verdicts = (
+        babysitter_record.get("verdicts")
+        if isinstance(babysitter_record, dict)
+        else None
+    )
+    if not isinstance(verdicts, dict):
+        return result
+
+    for session_id, entry in verdicts.items():
+        if not isinstance(entry, dict) or entry.get("verdict") != "done-unreported":
+            continue
+        binding = entry.get("binding")
+        if not isinstance(binding, dict):
+            continue
+        task_id = binding.get("task_id")
+        issue_number = binding.get("issue_number")
+        pr_number = binding.get("pr_number")
+        repo = binding.get("repo")
+        worker_id = binding.get("worker_id") or CLAIMANT_WORKER
+        if (
+            not isinstance(task_id, int)
+            or isinstance(task_id, bool)
+            or not isinstance(issue_number, int)
+            or isinstance(issue_number, bool)
+            or not isinstance(pr_number, int)
+            or isinstance(pr_number, bool)
+            or not isinstance(repo, str)
+            or not repo
+            or not isinstance(session_id, str)
+            or not session_id
+        ):
+            result["skipped"].append(
+                {"session_id": session_id, "reason": "missing_harvest_identity"}
+            )
+            continue
+
+        try:
+            verified = subprocess.run(
+                [
+                    str(REPO_QUEUE_CMD),
+                    "verify-disposition",
+                    str(issue_number),
+                    "--repo",
+                    repo,
+                    "--pr",
+                    str(pr_number),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            disposition = json.loads(verified.stdout or "{}")
+        except Exception:
+            disposition = None
+            verified = None
+        pulls = disposition.get("pulls") if isinstance(disposition, dict) else None
+        if (
+            verified is None
+            or verified.returncode != 0
+            or not isinstance(disposition, dict)
+            or disposition.get("source") != "github-readback"
+            or disposition.get("verdict") != "merged_verified"
+            or (disposition.get("issue") or {}).get("number") != issue_number
+            or not isinstance(pulls, list)
+            or not any(
+                isinstance(pull, dict)
+                and pull.get("number") == pr_number
+                and isinstance(pull.get("merged_at"), str)
+                and pull.get("merged_at")
+                for pull in pulls
+            )
+        ):
+            result["skipped"].append(
+                {"session_id": session_id, "reason": "merge_not_verified"}
+            )
+            continue
+
+        completion = {
+            "summary": (
+                f"OpenChamber session {session_id} finished with "
+                f"merged PR #{pr_number}"
+            ),
+            "pr": pr_number,
+            "disposition": disposition,
+        }
+        execution = json.dumps({"lane": "opencode", "session_id": session_id})
+        try:
+            completed = subprocess.run(
+                [
+                    str(REPO_QUEUE_CMD),
+                    "complete",
+                    str(task_id),
+                    "--worker",
+                    str(worker_id),
+                    "--result",
+                    json.dumps(completion),
+                    "--execution",
+                    execution,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except Exception:
+            completed = None
+        if completed is not None and completed.returncode == 0:
+            result["completed"].append(task_id)
+        else:
+            result["skipped"].append(
+                {"session_id": session_id, "reason": "queue_complete_rejected"}
+            )
+    return result
+
+
 def _recover_error_stopped(session_id, task_id, _binding=None) -> bool:
     """Delete an error-stopped session, then atomically clear its
     queue binding so the next claimant fire retries the task.
@@ -2401,6 +2524,13 @@ def _fire(mode: str):
         print(f"Warning: babysitter round failed: {e}")
         babysitter_record = {"error": f"babysitter round failed: {e}"}
 
+    if mode == "live" and isinstance(babysitter_record, dict):
+        try:
+            babysitter_record["harvest"] = _harvest_done_unreported(babysitter_record)
+        except Exception as e:
+            print(f"Warning: harvest step failed: {e}")
+            babysitter_record["harvest"] = {"error": f"harvest step failed: {e}"}
+
     # Stall nudges (#1187): the actuation half of the babysitter
     # loop - consume this round's confirmed stalls (at most two
     # nudges per episode, then a stuck-holder escalation on the
@@ -2516,8 +2646,7 @@ def _fire(mode: str):
         hand_back_out=midloop_hand_back,
     )
 
-    # Step 5: Terminal states (handled by workers)
-    # Step 6: Log fire - candidates_seen is the real fire-start
+    # Step 5: Log fire - candidates_seen is the real fire-start
     # snapshot, never a hardcoded [] (#8038 item 3).
     print(f"Fire complete. Launched {len(launched)} sessions.")
 

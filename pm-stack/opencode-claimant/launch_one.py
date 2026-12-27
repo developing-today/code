@@ -485,6 +485,7 @@ QUEUE CLI
   `repo-queue heartbeat {row.get("id")} --worker {worker_id} --progress '{{"note":"..."}}'`
 - Record progress:
   `repo-queue checkpoint {row.get("id")} --worker {worker_id} --stage <stage> --progress '<json object>'`
+- When a PR is opened, checkpoint its `pr_number` (and `issue_number` if absent) in progress. The claimant re-reads that exact PR before harvesting a finished session; never claim a PR is merged from local state alone.
 - Finish with exactly ONE terminal verb, as {worker_id}, carrying the execution record:
   - `repo-queue complete {row.get("id")} --worker {worker_id} --result '<json object>' --execution '{{"lane":"opencode","session_id":"{sid}"}}'`
   - `repo-queue park {row.get("id")} --worker {worker_id} --reason '<text>' --delay-seconds <n> --execution '{{"lane":"opencode","session_id":"{sid}"}}'`
