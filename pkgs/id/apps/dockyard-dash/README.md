@@ -33,6 +33,7 @@ The `D1` save holds both pending commands and a bounded history of paired inputs
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/dockyard-dash-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing at the first level (tightening to `time.tick:480` and `time.tick:360` as the leader advances, and 60ms faster per level), and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`) (77 inline `expect` checks).
+- **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing at the first level (tightening to `time.tick:480` and `time.tick:360` as the leader advances, and 60ms faster per level down to a 240ms floor), and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`) (77 inline `expect` checks).
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
 Test and build each target from `pkgs/id` using `roc test apps/dockyard-dash/game/main.roc`, `bash apps/dockyard-dash/program/build.sh`, `bash apps/dockyard-dash/web/build.sh`, and `bash apps/dockyard-dash/stdio/build.sh`.
