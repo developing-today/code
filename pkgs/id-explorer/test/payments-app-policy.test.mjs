@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { makeSuperWorldCtx } from "./e2e-teamwork/helpers/doubles.mjs";
+import { CaseRouting } from "../src/payments/case-routing.mjs";
+import { CurrencyRegistry } from "../src/payments/currency-registry.mjs";
+import { unitSettings } from "../src/payments/registered-unit.mjs";
 import { AppBindings } from "../src/payments/app-bindings.mjs";
 import { boundApp, verifyAppTransaction } from "../src/payments/app-policy.mjs";
 import { paymentAuthority, paymentTokenHash } from "../src/payments/authority.mjs";
@@ -15,7 +18,7 @@ const denied = /Currency request denied/;
 const link = async (key, grant) => [{ grant, signature: await sign(key.key, "grant", grant) }];
 const request = (idempotency_key, amount = "3") => ({ unit, amount, idempotency_key, valid_until: Date.now() + 120_000 });
 
-async function fixture(t) {
+async function fixture(t, routed = false) {
   const at = Date.now();
   t.mock.method(Date, "now", () => at);
   const { ctx, db } = makeSuperWorldCtx();
@@ -60,6 +63,19 @@ async function fixture(t) {
       if (message.op === "submit") submissions.push(message.value);
       return actor.fetch(new Request(url, init));
     } }) } };
+  if (routed) {
+    const currencies = new CurrencyRegistry(ctx.storage, { namespace, operator: operator.id, platform: unit,
+      treasury: () => null });
+    const record = { namespace, unit, kind: "platform", issuer: operator.id, world: null, at,
+      label: "Credits", platform_functions: true, transferable: true, revocation: "operator",
+      accepts: [unit], provisional_policy: null, rate_type: "fixed" };
+    await currencies.register({ record, signature: await sign(operator.key, "currency-registration", record),
+      issuerSignature: null });
+    env.CURRENCY_REGISTRY = currencies;
+    env.LEDGER_UNITS[unit] = unitSettings(currencies, unit, { ...policy, world_owners: [publisher.id] });
+    env.CASE_ROUTING = new CaseRouting(ctx.storage, { registry: currencies, operator: operator.id,
+      administrator: (id, key) => id === world && key === publisher.id, ledger: () => actor });
+  }
   const actor = new CurrencyLedger(ctx, env);
   const ledger = cloudflareLedger(env, unit);
   const issue = { kind: "issuance", from: "issuance", to: user.id, amount: "30",
@@ -186,14 +202,17 @@ test("#32555 current publisher and required registry are checked even with an ol
 });
 
 test("#32555 app evidence and escalation recheck at commit, then remain verifiable after revocation", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, true);
   await f.api.charge(request("pay"));
   const { tx } = await f.last();
   const result = await f.ledger.verify(tx.tx_id);
   const record = { unit, tx_id: tx.tx_id, account: f.old.id, digest: result.digest,
     idempotency_key: "receipt", valid_until: Date.now() + 120_000 };
   const after = { record, signature: await sign(f.old.key, "after", record) };
-  const flag = { ...record, idempotency_key: "flag", target: "site" };
+  const direct = { ...record, idempotency_key: "direct", target: "site" };
+  await assert.rejects(f.ledger.escalate({ record: direct, signature: await sign(f.old.key, "escalate", direct) }),
+    /bad-request/);
+  const flag = { ...record, idempotency_key: "flag", target: "world" };
   const escalate = { record: flag, signature: await sign(f.old.key, "escalate", flag) };
   const schedule = f.actor.schedule.bind(f.actor);
   for (const [action, proof] of [["escalate", escalate], ["after", after]]) {
@@ -208,6 +227,9 @@ test("#32555 app evidence and escalation recheck at commit, then remain verifiab
     assert.equal(queue.items.length, 1);
     assert.deepEqual(queue.items[0].escalations, []);
   }
+  const raised = await f.ledger.escalate(escalate);
+  assert.equal(raised.record.detail.site, null);
+  assert.equal(raised.record.detail.world_id, commitment("world", "game"));
   const event = await f.ledger.after(after);
   assert.equal(event.record.detail.app_bindings[0].binding_id, f.registry.head(f.app).id);
   await f.commit("revoke");
