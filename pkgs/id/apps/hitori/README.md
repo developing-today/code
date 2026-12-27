@@ -15,7 +15,7 @@ from spent moves, cumulative hints and reset attempts.
 
 From `app.toml`:
 
-- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hitori"`
 - **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
@@ -113,7 +113,7 @@ play both endings to completion.
 
 Declared in `app.toml`:
 
-- **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/hitori"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hitori-web.wasm"`)
 - **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:663` declares `wants = |_model| "{}"`; 33 inline `expect` checks in `game/Game.roc`)
