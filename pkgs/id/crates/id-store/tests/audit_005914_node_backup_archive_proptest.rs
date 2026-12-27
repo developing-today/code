@@ -57,7 +57,7 @@ proptest! {
         prop_assert_eq!(verified.archive_blake3, summary.archive_blake3);
         prop_assert_eq!(verified.archive_bytes, summary.archive_bytes);
         prop_assert_eq!(verified.manifest.node_id, node_id);
-        prop_assert_eq!(verified.manifest.manifest_digest, summary.manifest_digest);
+        prop_assert_eq!(verified.manifest.manifest_digest, summary.manifest_digest.clone());
 
         let target_root = restore_parent.path().join("restored");
         let restored = restore_node_backup(
