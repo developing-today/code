@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-27): pure safe Rust unit test verifying
+//! `parse_json_without_duplicate_keys` rejects duplicate keys in nested objects and arrays;
+//! contains zero `unsafe` blocks, zero FFI exports, and zero Roc host ABI shims. Checked
+//! against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::json_unique::parse_json_without_duplicate_keys;
