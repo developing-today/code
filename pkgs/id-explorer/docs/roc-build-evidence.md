@@ -59,7 +59,7 @@ The supervisor requires
 root to create the chroot and drop privileges, plus libseccomp and
 `close_range`. It refuses to run with missing isolation support. The
 private directory holds root-owned, read-only inputs, the verified compiler
-and one pre-created output file. The child enters that root,
+and an empty private directory for the linker. The child enters that root,
 drops groups, UIDs, GIDs and capabilities, prevents privilege gain, closes
 inherited descriptors, pins one CPU and applies a syscall allowlist. The
 compiler runs with one job and caching disabled. Even in this mode the
@@ -75,7 +75,7 @@ The compiler receives no credentials or service handles.
 | timeMs | Parent measures monotonic elapsed time from fork through exit and kills overruns. |
 | work | CPU milliseconds for the entire thread group. Parent checks the process CPU clock and final user plus kernel CPU time. A hard CPU limit backs the watchdog. |
 | memoryBytes | Hard virtual address-space limit. The receipt reports peak resident bytes from the kernel. |
-| outputBytes | Hard file-size limit on the sole output inode. The receipt counts the final file size plus discarded stdout and stderr. Rewrites do not accumulate as additional disk bytes. |
+| outputBytes | Hard size limit per file. Only the regular file at /scratch/result.wasm is collected after exit. The receipt counts the final file size plus discarded stdout and stderr. Rewrites do not accumulate as additional disk bytes. |
 
 The compiler boundary accepts at most 120 seconds of wall time and CPU
 work, 64 GiB of address space and 8 MiB of output. Active service budgets

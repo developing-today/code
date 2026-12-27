@@ -100,7 +100,7 @@ export async function prepareRocBuild(source, service) {
   const recipe = {
     schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi, compiler,
     options: ["build", "--no-cache", "--jobs=1", "apps/" + app + "/web/main.roc", "--target=wasm32", "--wasm-memory=8454144",
-      "--output=result.wasm"],
+      "--output=/scratch/result.wasm"],
     isolation: { isolate, builder, network: false, hostAccess: false, budget },
   };
   const key = await sha256(utf8.encode(JSON.stringify(recipe)));
