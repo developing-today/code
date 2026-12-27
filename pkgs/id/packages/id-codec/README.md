@@ -141,3 +141,7 @@ a normalized run list. The counts do not imply a serialized wire size.
 - `FrameDelta`
   - Types: `Edit := { index : U64, byte : U8 }`, `Envelope := { size : U64, edits : List(Edit) }`, `Failure := [LengthMismatch, OverBudget, Malformed]`, `Storage := [Raw, Sparse]`, `Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }`, `WindowFailure := [InvalidDelta(Failure), Outside]`.
   - Functions: `between`, `apply`, `reverse_edits`, `encode`, `decode`, `apply_envelope`, `decode_and_apply`, `measure_between`, `encoded_len`, `is_noop`, `changed_count`, `invert`, `compose`, `encode_between`, `apply_window`, `decode_and_apply_window`, `envelope_is_noop` (true when an envelope has no replacements), `envelope_wire_len` (`5 + 3 * len(edits)`), `prefers_sparse` (true when sparse delta encoding is strictly smaller than raw), `bytes_saved` (bytes saved relative to raw storage, `0` when raw is smaller or equal).
+
+## Unexported modules on disk
+
+`package.roc` currently exports only `Rle`, `Varint`, and `FrameDelta`. `ByteHeader.roc` and `Checksum.roc` exist in the package directory but are not yet exported in `package.roc`, and `tests/ByteHeaderRle0629z.roc`, `tests/CodecEdge1925z.roc`, and `tests/FrameDeltaVarint0808z.roc` are not yet wired into `tests/package.roc`.

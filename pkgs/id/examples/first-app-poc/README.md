@@ -69,3 +69,13 @@ claims converge, then checks:
 - **Restart durability**: after dropping and reopening `store_a` via
   `EventStore::open`, `store_a.event_body(&c_record_event.id)` returns `C`'s
   CBOR body byte-exact and `decode_record_body` recovers `C`'s `Record`.
+
+## Host ABI & Platform Contract
+
+- Runs directly as a Rust `EventStore` integration test (`pkgs/id/tests/first_app_poc.rs`)
+  rather than a guest module; invokes no `plaza_*` Wasm exports or native stdio
+  callbacks.
+- Distinct from the guest host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1),
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
+  [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl` stdio).

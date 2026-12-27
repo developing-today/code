@@ -22,3 +22,23 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "roof-pitch-calc"`, `name = "Roof Pitch & Rafter Length Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/roof-pitch-calc"`, `wasm_bundle = "web/roof-pitch-calc-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:34` (`wants = |_model| "{}"`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/roof-pitch-calc/core/main.roc` (32 inline `expect` checks in `core/App.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/roof-pitch-calc/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/roof-pitch-calc/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/roof-pitch-calc/stdio/build.sh`
+
+## Host ABI & Platform Contracts
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program` (`Panel.keep_status` over `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`) to `program/roof-pitch-calc.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` to `web/roof-pitch-calc-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:26`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/roof-pitch-calc-stdio`.
+- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

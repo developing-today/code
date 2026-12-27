@@ -8,7 +8,7 @@ A Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RP
 
 ## Multi-Host BBS Fit
 
-Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/dragon-inn-door"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `wants` returns `{"v":1,"subscribe":[],"requests":[]}`) supporting:
+Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `name = "Dragon Inn Door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/dragon-inn-door"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `game/Game.roc` returns `wants = |_m| "{}"`) supporting:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
@@ -96,17 +96,45 @@ Emits a single valid JSON object including:
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 54 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+From the repository root (`game/Game.roc` defines 54 inline `expect` tests; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are checked in):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
 ## Deterministic Coverage
 
 The inline `expect` tests cover the full loop deterministically: town navigation, forest combat, banking conservation, quests, inn chores, master duel level-up, dragon win to completion, deadline loss to completion, harder `next` rematch, verbatim button labels, extra-word/case handling, hint/undo caps and non-refundable debt, saga-preserving `reset`, legacy alias-tape restore, and forged-marker clamping. No worked solution or seed walkthrough is published here; use the in-game `hint` (capped, -25 score) for the next objective.
+
+## Manifest & Platforms
+
+Declared in `app.toml`:
+
+- **Identity:** `id = "dragon-inn-door"`, `name = "Dragon Inn Door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/dragon-inn-door"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`)
+- **Purity & wants:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:2284` declares `wants = |_m| "{}"`; 54 inline `expect` checks in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`)
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

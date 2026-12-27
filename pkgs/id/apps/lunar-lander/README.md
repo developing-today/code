@@ -34,3 +34,13 @@ bash stdio/build.sh
 `app.toml` (`id = "lunar-lander"`, `name = "Lunar Lander"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"` at route `/lunar-lander`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/lunar-lander-web.wasm"`. `game/Game.roc` subscribes to `time.tick:100` while `model.outcome == "flying"` and includes 20 inline `expect` tests.
 
 Buttons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset]. Text input stays available (tick/step/next/reset); ~ pops out the terminal.
+
+## Host ABI & Platform Contracts
+
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:**
+  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "lunar-lander")` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `game/Game.roc` (lines 411–412) emits `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `model.outcome == "flying"`, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
+- **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`.

@@ -15,14 +15,15 @@
 
 Per mGBA author Vicki Pfau (`endrift`), mGBA supports two on-disk savestate representations controlled by the screenshot-extra-data toggle ([mGBA Forums — `endrift` Savestate Format Spec](https://forums.mgba.io/showthread.php?tid=5624)):
 
-| Mode | Container Layout | Compression & Endianness | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| PNG Savestate (default) | Standard PNG framebuffer thumbnail + ancillary `gbAs` chunk (main fixed-size state) + zero or more `gbAx` chunks (extra data: metadata, `.sav` SRAM, etc.) | `zlib` default compression per custom chunk; all state integers strictly **little-endian** (even on big-endian Wii) | Self-describing, human-browsable thumbnail, compact; PNG re-encoders strip ancillary chunks |
-| Raw Uncompressed Savestate | Fixed-size raw core state bytes followed by an `extdata` table of `(type, size, offset)` entries | Uncompressed, little-endian | Directly inspectable in hex editors; larger on disk, no visual preview |
+| Mode                       | Container Layout                                                                                                                                           | Compression & Endianness                                                                                            | Trade-Off                                                                                   |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------ |
+| PNG Savestate (default)    | Standard PNG framebuffer thumbnail + ancillary `gbAs` chunk (main fixed-size state) + zero or more `gbAx` chunks (extra data: metadata, `.sav` SRAM, etc.) | `zlib` default compression per custom chunk; all state integers strictly **little-endian** (even on big-endian Wii) | Self-describing, human-browsable thumbnail, compact; PNG re-encoders strip ancillary chunks |
+| Raw Uncompressed Savestate | Fixed-size raw core state bytes followed by an `extdata` table of `(type, size, offset)` entries                                                           | Uncompressed, little-endian                                                                                         | Directly inspectable in hex editors; larger on disk, no visual preview                      |
 
 ### `gbAx` Extensible Chunk Framing
 
 Inside PNG savestates, each extra-data record occupies its own `gbAx` ancillary PNG chunk containing:
+
 1. **4-byte `tag`** (identifying the extdata type, e.g., SRAM, RTC, metadata, cheats)
 2. **4-byte `uncompressed_length`** (allowing bounded pre-allocation before inflation)
 3. **`zlib`-compressed payload**
@@ -32,6 +33,7 @@ Because the chunk names begin with a lowercase letter (`g`), PNG decoders treat 
 ### ROC Arcade Adaptation (`rocS` + `rocX`)
 
 ROC Arcade cartridges can mirror this exact invariant using lowercase ancillary PNG chunks:
+
 - **`rocS`**: `zstd`- or `zlib`-compressed canonical little-endian game-state snapshot + schema version + 32-byte BLAKE3 cartridge hash (preventing cross-cartridge or stale-version loads).
 - **`rocX`**: Tagged extra-data chunks (`4B tag + 4B uncompressed_len + compressed payload`) for deterministic input replay logs, RNG seeds, and achievement/leaderboard proofs.
 - **ROM/Asset Immutability Assertion (The _Golden Sun_ Lesson)**: mGBA `0.10.5` fixed a subtle bug where reloading a savestate corrupted a small region of read-only ROM memory ([Companion `r2`](./mgba-0105-to-011-2025-2026-gba-gb-accuracy-savestate-in-png-lua-scripting-gdb-stub-and-bus-factor-lessons-2026.md)). ROC Arcade CI must hash read-only cartridge asset/code segments before and after every `save -> mutate -> load` cycle and fail on any single-bit drift.

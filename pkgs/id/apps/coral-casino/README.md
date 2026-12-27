@@ -41,19 +41,21 @@ a shared lead, D within four chips, F otherwise) when the match ends.
 The Roc guest is deterministic. Play with trusted friends on a shared
 device, since a saved seed lets anyone reconstruct the cards.
 
-## Platforms and build
+## Manifest & Platforms
 
-Declared in `app.toml` (`id = "coral-casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/coral-casino"`):
+Declared in `app.toml`:
 
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`).
-- **Build & test:** From `pkgs/id/apps/coral-casino/` inside `nix develop ./pkgs/id` (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`):
+- **Identity:** `id = "coral-casino"`, `name = "Coral Casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coral-casino"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
+- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
 
 ```sh
-roc test game/main.roc  # 43 inline expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/coral-casino/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/stdio/build.sh
 ```
 
 Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
