@@ -13,7 +13,7 @@
 //!   the resulting run — the handoff is the handle plus the
 //!   portable `OWNER/REPO#RUN_ID` + attempt form. `once` is the
 //!   one-shot sugar over the same path: it finds a live session
-//!   for the host repo in the local store or starts one (same
+//!   with matching scope in the local store or starts one (same
 //!   defaults, same claim, same handoff), runs one command, and
 //!   exits with its code. `run` sends one command and streams its
 //!   IO back; `attach` / `watch` stream a session after handoff;
@@ -54,27 +54,32 @@ Usage: fleet actions <command> [args...]
 Live short-lived exec sessions inside GitHub Actions runners
 (#13774). Commands:
 
-  exec start --repo OWNER/REPO --timeout S [--max-lifespan S]
+  exec start [--repo OWNER/REPO] --timeout S [--max-lifespan S]
              [--ref R] [--target-repo OWNER/REPO] [--hide-logs]
              [--detach] [--broker-url URL]
              Open a session, dispatch fleet-exec.yml, print the
              handoff (handle + OWNER/REPO#RUN_ID + attempt), then
              attach unless --detach. --timeout is the lease and is
              REQUIRED — there is no default. --repo is the workflow
-             host repo (default dezren39/fleet, where fleet-exec.yml
-             lives); its OIDC identity is what the broker binds.
+             host repo. For developing-today/code the stock workflow
+             uses developing-today/fleet. Other targets and custom
+             workflow names or refs default to dezren39/fleet.
+             Explicit --repo always wins. No cross-host retries.
   exec run <ref> [--timeout S] -- <command...>
              Run one command on the session's runner; streams its
              output and exits with the command's exit code. <ref>
              is a handle or the portable OWNER/REPO#RUN_ID form.
+             For run and once, pass one Bash script after -- or
+             pass a program and its arguments as separate words.
+             Fleet quotes each word in the latter form.
   exec once [--repo OWNER/REPO] [--target-repo OWNER/REPO]
              [--lease S] [--max-lifespan S] [--timeout S]
              [--broker-url URL] [--context TEXT] [--hide-logs]
              [--close] -- <command...>
              One-shot sugar over start+run: find a live session
-             for --repo in the local store or start one (same
-             claim, same handoff), run one command, exit with its
-             code. Defaults: --repo dezren39/fleet, --lease 1800,
+             with matching host, workflow, target, refs, context,
+             broker and log visibility or start one as above.
+             Run one command and exit with its code. --lease 1800,
              --max-lifespan 1800, --timeout 600. The session stays
              open for the next once unless --close.
   exec attach <ref>
@@ -386,6 +391,46 @@ fn parse_flags(args: &[String], value_flags: &[&str], switches: &[&str]) -> Resu
 }
 
 impl Flags {
+    // A seat may have a GitHub App installation only on the target owner.
+    // Use its known workflow for code instead of dispatching to an unrelated
+    // account. Never turn a failed dispatch into a second cross-owner write.
+    fn host_repo(&self) -> &str {
+        self.get("repo").unwrap_or_else(|| {
+            if self
+                .get("target-repo")
+                .is_some_and(|r| r.eq_ignore_ascii_case("developing-today/code"))
+                && self.get("workflow").unwrap_or(DEFAULT_WORKFLOW) == DEFAULT_WORKFLOW
+                && self.get("ref").is_none()
+            {
+                "developing-today/fleet"
+            } else {
+                DEFAULT_HOST_REPO
+            }
+        })
+    }
+
+    fn broker_url(&self) -> String {
+        self.get("broker-url")
+            .map(str::to_string)
+            .or_else(|| std::env::var("FLEET_ACTIONS_EXEC_BROKER_URL").ok())
+            .unwrap_or_else(|| DEFAULT_BROKER_URL.to_string())
+    }
+
+    // Keep legacy session records usable by explicit handle. Lack of
+    // scope evidence is never sufficient for implicit reuse by 'once'.
+    fn reuse_scope(&self, broker_url: &str) -> Value {
+        json!({
+            "host": self.host_repo(),
+            "workflow": self.get("workflow").unwrap_or(DEFAULT_WORKFLOW),
+            "workflow_ref": self.get("ref"),
+            "target": self.get("target-repo"),
+            "target_ref": self.get("target-ref"),
+            "broker": broker_url,
+            "context_hash": self.get("context").map(|text| sha256_hex(text.as_bytes())),
+            "hide_logs": self.has("hide-logs"),
+        })
+    }
+
     fn get(&self, name: &str) -> Option<&str> {
         self.map.get(name).map(|s| s.as_str())
     }
@@ -447,6 +492,12 @@ fn fail_out(code: i32, msg: &str) -> i32 {
 }
 
 fn exec_start(config: &Config, args: &[String]) -> i32 {
+    start_session(config, args, |_| {})
+}
+
+// Hand the exact bound handle to 'once'. The store can change concurrently
+// and a failed store write must never redirect the command to another row.
+fn start_session(config: &Config, args: &[String], bound: impl FnOnce(&str)) -> i32 {
     let flags = match parse_flags(
         args,
         &[
@@ -480,16 +531,12 @@ fn exec_start(config: &Config, args: &[String]) -> i32 {
         Ok(v) => v.unwrap_or(1800),
         Err(e) => return fail_out(EXIT_USAGE, &e),
     };
-    let host_repo = flags.get("repo").unwrap_or(DEFAULT_HOST_REPO).to_string();
+    let host_repo = flags.host_repo().to_string();
     let workflow = flags
         .get("workflow")
         .unwrap_or(DEFAULT_WORKFLOW)
         .to_string();
-    let broker_url = flags
-        .get("broker-url")
-        .map(str::to_string)
-        .or_else(|| std::env::var("FLEET_ACTIONS_EXEC_BROKER_URL").ok())
-        .unwrap_or_else(|| DEFAULT_BROKER_URL.to_string());
+    let broker_url = flags.broker_url();
     let seat = seat_name();
 
     // 1. Open the session row at the coordinator.
@@ -614,6 +661,7 @@ fn exec_start(config: &Config, args: &[String]) -> i32 {
     let record = json!({
         "handle": handle,
         "host_repo": host_repo,
+        "reuse_scope": flags.reuse_scope(&broker_url),
         "workflow": workflow,
         "run_id": run_id,
         "run_attempt": run_attempt,
@@ -625,6 +673,7 @@ fn exec_start(config: &Config, args: &[String]) -> i32 {
         "hide_logs": flags.has("hide-logs"),
     });
     store_put(record);
+    bound(&handle);
 
     println!("session {handle} open on {host_repo}");
     println!("handoff: {handle} · {host_repo}#{run_id} attempt {run_attempt}");
@@ -666,8 +715,31 @@ fn list_sessions() -> Vec<(String, Value)> {
     out
 }
 
-/// The one-shot sugar (#13774): find a live session for the host
-/// repo in the local store or start one with `exec start --detach`
+/// The broker carries one string and the agent runs it with Bash -c.
+/// A sole argument is a script. For argv, quote even the program name
+/// so an assignment or a shell keyword cannot change the command.
+fn exec_command_text(words: &[String]) -> Option<String> {
+    if words.first()?.trim().is_empty() {
+        return None;
+    }
+    if let [script] = words {
+        return Some(script.clone());
+    }
+    Some(
+        words
+            .iter()
+            .map(|word| crate::shell_quote(word))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn compatible(record: &Value, scope: &Value) -> bool {
+    record.get("host_repo") == scope.get("host") && record.get("reuse_scope") == Some(scope)
+}
+
+/// The one-shot sugar (#13774): find a live session with the same
+/// launch scope in the local store or start one with `exec start --detach`
 /// (same lease discipline, same #13765 claim, same handoff), then
 /// run one command through it and exit with its code. The session
 /// stays open for the next `once` unless `--close`.
@@ -691,24 +763,24 @@ fn exec_once(config: &Config, args: &[String]) -> i32 {
         Ok(f) => f,
         Err(e) => return fail_out(EXIT_USAGE, &e),
     };
-    let command_text = flags.positional.join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional) else {
         return fail_out(
             EXIT_USAGE,
             "usage: fleet actions exec once [options] -- <command...>",
         );
-    }
-    let host_repo = flags.get("repo").unwrap_or(DEFAULT_HOST_REPO);
+    };
+    let host_repo = flags.host_repo();
+    let scope = flags.reuse_scope(&flags.broker_url());
     let cmd_timeout_s = match flags.seconds("timeout") {
         Ok(v) => v.unwrap_or(600),
         Err(e) => return fail_out(EXIT_USAGE, &e),
     };
 
-    // Find: the most recent stored session for this host repo whose
+    // Find: the most recent compatible session whose
     // row is still live at the broker.
     let mut handle: Option<String> = None;
     for (stored_handle, rec) in list_sessions() {
-        if rec.get("host_repo").and_then(|v| v.as_str()) != Some(host_repo) {
+        if !compatible(&rec, &scope) {
             continue;
         }
         match fleet_queue::client::actions_exec::ae_stream(&stored_handle, 0, None)
@@ -742,8 +814,7 @@ fn exec_once(config: &Config, args: &[String]) -> i32 {
                 Ok(v) => v.unwrap_or(1800),
                 Err(e) => return fail_out(EXIT_USAGE, &e),
             };
-            let before: std::collections::HashSet<String> =
-                list_sessions().into_iter().map(|(h, _)| h).collect();
+            let mut started = None;
             let mut start_args: Vec<String> = vec![
                 "--repo".to_string(),
                 host_repo.to_string(),
@@ -768,16 +839,12 @@ fn exec_once(config: &Config, args: &[String]) -> i32 {
             if flags.has("hide-logs") {
                 start_args.push("--hide-logs".to_string());
             }
-            let code = exec_start(config, &start_args);
+            let code = start_session(config, &start_args, |h| started = Some(h.to_owned()));
             if code != EXIT_OK {
                 return code;
             }
-            let new_handle = list_sessions()
-                .into_iter()
-                .map(|(h, _)| h)
-                .find(|h| !before.contains(h));
-            let Some(new_handle) = new_handle else {
-                return fail_out(EXIT_ERROR, "start succeeded but recorded no session");
+            let Some(new_handle) = started else {
+                return fail_out(EXIT_ERROR, "start succeeded without a bound handle");
             };
             println!("once: started new session {new_handle} on {host_repo}");
             new_handle
@@ -896,10 +963,9 @@ fn exec_command(_config: &Config, args: &[String]) -> i32 {
             "usage: fleet actions exec run <ref> [--timeout S] -- <command...>",
         );
     };
-    let command_text = flags.positional[1..].join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional[1..]) else {
         return fail_out(EXIT_USAGE, "exec run needs a command (after --)");
-    }
+    };
     let timeout_s = match flags.seconds("timeout") {
         Ok(v) => v.unwrap_or(600),
         Err(e) => return fail_out(EXIT_USAGE, &e),
@@ -1779,6 +1845,157 @@ fn r2_put(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Oracle: run the exact broker text with the agent's Bash -c
+    // invocation. Clear the environment and use only synthetic data.
+    fn runner_stdout(words: &[String]) -> Vec<u8> {
+        let text = exec_command_text(words).unwrap();
+        let output = Command::new("bash")
+            .args(["-c", &text])
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
+    #[test]
+    fn exec_keeps_one_script_and_rejects_a_missing_command() {
+        let script = "  value=one; printf '%s' \"$value\" | tr a-z A-Z\n";
+        let words = [script.to_string()];
+        assert_eq!(exec_command_text(&words).as_deref(), Some(script));
+        assert_eq!(runner_stdout(&words), b"ONE");
+        assert!(exec_command_text(&[]).is_none());
+        assert!(exec_command_text(&["  ".into()]).is_none());
+        assert!(exec_command_text(&["".into(), "printf".into()]).is_none());
+    }
+
+    #[test]
+    fn exec_quotes_the_program_and_simple_arguments() {
+        let words = ["printf", "%s %s", "hello", "world"].map(String::from);
+        assert_eq!(runner_stdout(&words), b"hello world");
+        let assignment = ["x=one", "printf", "two"].map(String::from);
+        assert_eq!(
+            exec_command_text(&assignment).unwrap(),
+            "'x=one' 'printf' 'two'"
+        );
+    }
+
+    #[test]
+    fn exec_preserves_literal_argv_through_bash() {
+        // The explicit script prints each positional argument with a NUL
+        // terminator. A lost boundary or an extra expansion changes bytes.
+        let data = [
+            "a b",
+            "",
+            "'single' and \"double\"",
+            "back\\slash",
+            "two\nlines",
+            "--timeout",
+            "--",
+            "*",
+            "$(printf expanded)",
+            "x; printf unexpected",
+            "♥",
+        ];
+        let args = [
+            "--timeout",
+            "20",
+            "--",
+            "bash",
+            "-c",
+            r#"printf '%s\0' "$@""#,
+            "probe",
+        ]
+        .into_iter()
+        .chain(data)
+        .map(String::from)
+        .collect::<Vec<_>>();
+        let flags = parse_flags(&args, &["timeout"], &[]).unwrap();
+        assert_eq!(flags.seconds("timeout").unwrap(), Some(20));
+        let expected = data.join("\0") + "\0";
+        assert_eq!(runner_stdout(&flags.positional), expected.as_bytes());
+    }
+
+    fn launch_options(args: &[&str]) -> Flags {
+        let args = args.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        parse_flags(
+            &args,
+            &[
+                "repo",
+                "workflow",
+                "ref",
+                "target-repo",
+                "target-ref",
+                "context",
+                "timeout",
+            ],
+            &["hide-logs", "detach"],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn default_dispatch_is_scoped_to_the_known_code_workflow() {
+        let repo = |args: &[&str]| launch_options(args).host_repo().to_owned();
+        let code = ["--target-repo", "developing-today/code"];
+        assert_eq!(repo(&code), "developing-today/fleet");
+        assert_eq!(
+            repo(&["--target-repo", "Developing-Today/Code"]),
+            "developing-today/fleet"
+        );
+        assert_eq!(repo(&[]), DEFAULT_HOST_REPO);
+        assert_eq!(repo(&["--target-repo", "other/code"]), DEFAULT_HOST_REPO);
+        for (flag, value, expected) in [
+            ("--repo", "pinned/fleet", "pinned/fleet"),
+            ("--workflow", "custom.yml", DEFAULT_HOST_REPO),
+            ("--ref", "pinned", DEFAULT_HOST_REPO),
+            ("--target-ref", "topic", "developing-today/fleet"),
+        ] {
+            assert_eq!(repo(&[code[0], code[1], flag, value]), expected);
+        }
+    }
+
+    #[test]
+    fn once_never_reuses_a_different_target_or_visibility() {
+        let base = [
+            "--repo",
+            "developing-today/fleet",
+            "--target-repo",
+            "developing-today/code",
+        ];
+        let scope = launch_options(&base).reuse_scope("broker");
+        let record = json!({"host_repo": base[1], "reuse_scope": scope});
+        let matches = |extra: &[&str]| {
+            let f = launch_options(&[base.as_slice(), extra].concat());
+            compatible(&record, &f.reuse_scope("broker"))
+        };
+        assert!(matches(&["--detach", "--timeout", "60"]));
+        assert!(matches(&["--workflow", DEFAULT_WORKFLOW]));
+        assert!(!matches(&["--hide-logs"]));
+        for flag in [
+            "--repo",
+            "--target-repo",
+            "--ref",
+            "--target-ref",
+            "--workflow",
+            "--context",
+        ] {
+            assert!(
+                !matches(&[flag, "different"]),
+                "unexpected reuse for {flag}"
+            );
+        }
+        assert!(!compatible(
+            &record,
+            &launch_options(&base).reuse_scope("other")
+        ));
+        assert!(!compatible(&json!({"host_repo": base[1]}), &scope));
+        let implicit = launch_options(&base[2..]).reuse_scope("broker");
+        assert!(compatible(&record, &implicit));
+        let ctx = launch_options(&["--context", "task-private"]).reuse_scope("broker");
+        assert!(!ctx.to_string().contains("task-private"));
+    }
 
     #[test]
     fn prepend_path_puts_the_helper_dir_first() {

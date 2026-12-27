@@ -80,7 +80,13 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   tip, merge commits and each payment revision. Skip a single-parent
   intermediate revision only after its exact GitHub commit response proves
   all changed paths, including prior names, unrelated (#32976). Keep any
-  revision with missing, incomplete or ambiguous evidence.
+  revision with missing, incomplete or ambiguous evidence. Limit metadata
+  lookups to 256 calls or 90 seconds. The remaining revisions stay selected.
+  For #32972, group the selected SHAs in order, up to eight per job and
+  four concurrent jobs. Each revision has a separate checkout, test process,
+  timing gates, named step and report artifact. A failed step stays red while
+  its siblings finish. Reject an inconsistent or oversized push inventory
+  instead of truncating the list at the 2,048-commit event boundary.
   Simulation has read-only access. Only a clean main
   job can propose failure corpus PRs. No PR events, tag runs, cancellation,
   auto-retries or automatic budget increases.

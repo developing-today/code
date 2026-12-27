@@ -23,7 +23,7 @@ function requireRelease(ok) {
   if (!ok) throw unavailable();
 }
 
-function query({ namespace, name, version = null, pin = null }) {
+export function releaseQuery({ namespace, name, version = null, pin = null }) {
   requireRelease(graph(namespace) && typeof name === "string" &&
     splitName(namespace + "/" + name)?.path === name &&
     (version === null || versionRank(version) !== null) &&
@@ -39,7 +39,7 @@ function query({ namespace, name, version = null, pin = null }) {
 export function releaseNames(delegates, { home, ceiling, eligible }) {
   const { sql, atomic } = delegates.authority;
   function resolve(input) {
-    const { namespace, name, version, pin } = query(input);
+    const { namespace, name, version, pin } = releaseQuery(input);
     return atomic(() => {
       requireRelease(eligible(namespace, name) === true &&
         sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home === home);
@@ -62,7 +62,7 @@ export function releaseNames(delegates, { home, ceiling, eligible }) {
 }
 
 async function authorizedName(input, host) {
-  const request = query(input);
+  const request = releaseQuery(input);
   const { home } = host;
   const { id, signed, receipt, chain } = structuredClone(await host.resolve(request));
   const event = signed.event, stamp = receipt.event;
@@ -303,7 +303,7 @@ async function open(input, host, trusted) {
   }
   const release = Object.freeze({
     ...identity, route, namespace: slot.namespace, name: slot.name, version: event.version,
-    binding: slot.binding, manifest: slot.target, artifact, source,
+    binding: slot.binding, manifest: slot.target, artifact, source, compiledBytes: result.bytes.byteLength,
     sourceLabel: source ? "source" : "source not available", demos: Object.freeze(demos),
     signal, expires, current, disconnect,
     async readSource() {

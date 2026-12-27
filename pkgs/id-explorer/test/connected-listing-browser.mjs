@@ -1,0 +1,187 @@
+// Fleet only. A real Node authority owns the catalog, session, approvals,
+// source and signing keys. The Playwright link carries private port messages
+// for one page only. Never install this fixture on a public Worker.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { fixture } from "./connected-listing-fixture.mjs";
+import { sha } from "./release-fixture.mjs";
+
+const root = process.env.ID_OWNED_PLAYER;
+assert.ok(root, "stage the owned Checklist build first");
+const bytes = new Uint8Array(await readFile(join(root, "apps/checklist-web.wasm")));
+const catalog = JSON.parse(await readFile(join(root, "catalog.json"), "utf8"));
+assert.equal(catalog.find(row => row.id === "checklist")?.wasmSha256, sha(bytes));
+const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
+const actions = [{ op: "input", participant: 1, text: "add one Milk" },
+  { op: "touch", participant: 1, text: "check one" }];
+const bundle = async options => Buffer.from((await build({
+  ...options, bundle: true, write: false, format: "esm", platform: "browser",
+})).outputFiles[0].contents);
+const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
+const host = await bundle({ stdin: { resolveDir: process.cwd(), contents: [
+  'export { showConnectedRelease } from "./player/isolation/release-client.mjs";',
+  'export { createRunMeter } from "./player/run-metering.mjs";',
+  'export { demoMeterScope } from "./player/isolation/release-demo.mjs";',
+].join("\n") } });
+
+const clean = [], browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+try {
+  const f = await fixture({ after: close => clean.push(close) }, "reviewed", true, { bytes, source, actions });
+  const { service, client } = f.pair();
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  page.setDefaultTimeout(15_000);
+  const errors = [], requests = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    requests.push(url.href);
+    if (url.origin !== "https://connected.test") return route.abort();
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+      body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>',
+      headers: { "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'" },
+    });
+    if (!["/host.mjs", "/worker.mjs"].includes(url.pathname)) return route.abort();
+    return route.fulfill({ contentType: "text/javascript", body: url.pathname === "/host.mjs" ? host : worker });
+  });
+  await page.goto("https://connected.test/");
+  const chunks = [];
+  const encodePacket = packet => JSON.stringify(packet, (_, value) => value instanceof Uint8Array
+      ? { octets: Buffer.from(value).toString("base64") } : value instanceof Map ? { entriesOfMap: [...value] } : value);
+  client.on("message", packet => {
+    const encoded = encodePacket(packet);
+    assert.doesNotMatch(encoded, /archive-only|__Host-launchpad|sessionHash|privateKey/);
+    chunks.push(Buffer.byteLength(encoded));
+    page.evaluate(text => window.deliver(text), encoded).catch(err => errors.push(String(err)));
+  });
+  await page.exposeBinding("sendPacket", ({ frame }, packet) => {
+    assert.equal(frame, page.mainFrame());
+    client.postMessage(packet);
+  });
+  const pub = [...new Uint8Array(await crypto.subtle.exportKey("raw", f.runtime.authority))];
+  const { home, reader, budget } = f.runtime;
+  await page.evaluate(async ({ home, reader, budget, pub, query }) => {
+    const { showConnectedRelease, createRunMeter, demoMeterScope } = await import("./host.mjs");
+    const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
+    const channel = new MessageChannel();
+    let meter;
+    channel.port2.onmessage = event => window.sendPacket(event.data);
+    window.decodePacket = text => JSON.parse(text, (_, value) =>
+        value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
+          value?.entriesOfMap ? new Map(value.entriesOfMap) : value);
+    window.deliver = text => {
+      const packet = window.decodePacket(text);
+      if (packet.seq === 1) {
+        const tags = demoMeterScope(packet.value.admission.record);
+        meter = createRunMeter({ ...tags, source: budget.source, cache: "warm" });
+      }
+      channel.port2.postMessage(packet);
+    };
+    window.report = () => meter.report();
+    const runtime = { reader, home, authority, pins: new Map(), budget, interactive: {
+      observe: (...args) => {
+        meter.observe(...args);
+        // Neither the first view nor later updates depend on delivery.
+        throw Error("meter transport unavailable");
+      },
+    } };
+    await showConnectedRelease(document.querySelector("main"), channel.port1, query, runtime);
+  }, { home, reader, budget, pub, query: f.query });
+
+  const listing = page.locator("main");
+  await listing.getByText("Expected download", { exact: true }).waitFor();
+  assert.ok((await listing.innerText()).includes(bytes.length.toLocaleString("en-US") +
+    " bytes for the app before compression. Excludes boot packs, additional assets, source, demos and metadata."));
+  const player = page.getByRole("region", { name: "Isolated app" });
+  const button = name => player.getByRole("button", { name, exact: true });
+  const command = player.getByRole("textbox", { name: "App command" });
+  const output = player.locator("pre");
+  const ready = () => player.getByText("Ready", { exact: true }).waitFor();
+  assert.match(await listing.innerText(), /Reviewed Wasm prebuilt/);
+  assert.equal(await command.isDisabled(), true);
+  await button("Start app").evaluate(el => el.click());
+  assert.equal((await page.evaluate(() => window.report())).n, 0);
+  await button("Start app").tap();
+  await ready();
+  assert.equal(await command.isEnabled(), true);
+  await command.fill("add one Milk");
+  await command.press("Enter");
+  await ready();
+  const unchecked = await output.textContent();
+  assert.match(unchecked, /Milk/);
+  await command.fill("check one");
+  await button("Send touch").tap();
+  await ready();
+  assert.notEqual(await output.textContent(), unchecked);
+  await command.fill("add two <b>private</b>");
+  await button("Send command").tap();
+  await ready();
+  assert.equal(await output.locator("b,script,img").count(), 0);
+  assert.match(await output.textContent(), /<b>private<\/b>/);
+  await button("Restart app").tap();
+  await ready();
+  assert.doesNotMatch(await output.textContent(), /Milk|private/);
+  await page.getByRole("button", { name: "Verify demo 1" }).tap();
+  await listing.getByText("Verified demo", { exact: true }).waitFor({ timeout: 45_000 });
+  await page.getByRole("link", { name: "View Roc source" }).tap();
+  const code = page.locator("pre[aria-label='Roc source text']");
+  await code.waitFor({ state: "visible" });
+  assert.equal(await code.textContent(), new TextDecoder().decode(source));
+  const report = await page.evaluate(() => window.report());
+  assert.deepEqual(report.outcomes, { complete: 5 });
+  assert.equal(report.metrics.firstInteractiveMs.n, 2);
+  assert.ok(report.metrics.firstInteractiveMs.p50 > 0);
+  assert.equal(report.metrics.fuel.n, 5);
+  assert.equal(report.tags.buildSha256, sha(bytes));
+  assert.doesNotMatch(JSON.stringify(report), /Milk|private|sessionHash|https:/);
+  await page.evaluate(() => { window.prior = [...document.querySelectorAll("main pre")]; });
+  f.hide();
+  await listing.locator("section").first().waitFor({ state: "detached" });
+  assert.equal(await listing.textContent(), "");
+  assert.ok(await page.evaluate(() => window.prior.every(el => el.textContent === "")));
+  assert.equal(service.signal.aborted, true);
+  // A fresh, unprivileged session with insufficient fuel reports a refusal,
+  // keeps input disabled and disconnects immediately when the host closes it.
+  f.hide(false);
+  const second = f.pair();
+  await page.exposeBinding("sendLimited", ({ frame }, packet) => {
+    assert.equal(frame, page.mainFrame());
+    second.client.postMessage(packet);
+  });
+  second.client.on("message", packet => {
+    page.evaluate(text => window.limited(text), encodePacket(packet)).catch(err => errors.push(String(err)));
+  });
+  await page.evaluate(async ({ home, reader, budget, pub, query }) => {
+    const { showConnectedRelease } = await import("./host.mjs");
+    const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
+    const channel = new MessageChannel();
+    channel.port2.onmessage = event => window.sendLimited(event.data);
+    window.limited = text => channel.port2.postMessage(window.decodePacket(text));
+    window.limits = [];
+    await showConnectedRelease(document.querySelector("main"), channel.port1, query, {
+      reader, home, authority, pins: new Map(), budget: { ...budget, fuel: 1 },
+      interactive: { observe: receipt => window.limits.push(receipt.outcome) },
+    });
+  }, { home, reader, budget, pub, query: f.query });
+  await button("Start app").tap();
+  await player.getByText("The host stopped this run.", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.limits), ["fuel"]);
+  assert.equal(await command.isDisabled(), true);
+  assert.equal(await output.textContent(), "");
+  await button("End session").tap();
+  await player.waitFor({ state: "detached" });
+  assert.equal(await listing.textContent(), "");
+  if (!second.service.signal.aborted)
+    await new Promise(resolve => second.service.signal.addEventListener("abort", resolve, { once: true }));
+  assert.equal(second.service.signal.aborted, true);
+  assert.ok(requests.every(url => url.startsWith("https://connected.test/")));
+  assert.deepEqual(errors, []);
+  console.log("PASS connected Checklist", JSON.stringify({ build: sha(bytes), moduleBytes: bytes.length,
+    firstInteractiveMs: report.metrics.firstInteractiveMs, runs: report.n,
+    handshakeFixtureBytes: chunks[0], revoked: true }));
+} finally {
+  for (const close of clean.reverse()) close();
+  await browser.close();
+}

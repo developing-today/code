@@ -70,3 +70,10 @@ time remains missing. A separate control variant exercises exact ranks,
 truncation and loss counters. The proof also checks mobile overflow,
 keyboard refresh, hidden private inputs, scope mismatches and withdrawal.
 Without `ID_OWNED_PLAYER` it exercises the import-free ABI fixture instead.
+
+The same browser check links a cold launch to the private server's
+verified graph batch. A single sampled trace connects the browser,
+app host, server and graph to three worker receipts. The browser checks
+a new [SQLite meter](run-meter-store.md) handle's aggregate report.
+The test keeps transfer layers separate. Graph protocol bytes include
+framing. The browser receives only the verified module payload.

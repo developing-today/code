@@ -1,7 +1,8 @@
 // #32507. The private host authenticates the replica and the signed directory
 // hint separately. No document field or directory address chooses a carrier.
 import { openGraphEditor, type Batch, type GraphHost, type SavedDocument, type Snapshot } from "./collab-graph";
-import { index, requireGraph } from "./collab-graph-frame";
+import { cursorPluginKey, removeCursor, setConnectionState, updateCursor } from "./cursors";
+import { type GraphCursor, index, requireGraph } from "./collab-graph-frame";
 import type { EditorInstance } from "./editor";
 
 type Opening = Parameters<typeof openGraphEditor>[2];
@@ -22,6 +23,10 @@ export interface GraphLink {
   page(): Promise<GraphPage | null>;
   next(sequence: number): Promise<GraphUpdate | null>;
   send(signed: Signed): Promise<void>;
+  presence?: {
+    listen(receive: (cursor: GraphCursor) => void): void;
+    send(client: number, head: number, anchor: number): void;
+  };
   close(): void;
 }
 
@@ -43,7 +48,15 @@ export interface LiveHost extends Omit<GraphHost, "prepare" | "verify"> {
 
 const MiB = 1 << 20;
 const sequence = (through: Through) => through ? through.sequence + 1 : 0;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Native JSON object order can differ from the browser's. Arrays (including
+// parent lists) remain ordered and any missing or extra field still fails.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+      Array.isArray(a) !== Array.isArray(b)) return false;
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(k => Object.hasOwn(b, k) && same(Reflect.get(a, k), Reflect.get(b, k)));
+}
 type Lease = {
   controller: AbortController;
   link?: GraphLink;
@@ -78,7 +91,8 @@ function during<T>(lease: Lease, pending: Promise<T>): Promise<T> {
 // One PM instance survives transport loss, including its unconfirmed edits.
 // connect() is explicit. No automatic redial of a stale hint or host failover.
 export async function openGraphLive(editor: EditorInstance, saved: SavedDocument,
-  opening: Opening, host: LiveHost, transport: GraphTransport, container: HTMLElement) {
+  opening: Opening, host: LiveHost, transport: GraphTransport, container: HTMLElement,
+  onChange: () => void = () => {}) {
   const initial = structuredClone(opening);
   const author = host.author, build = host.build;
   let snapshot = structuredClone(saved.snapshot);
@@ -95,6 +109,8 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     lease = undefined;
     l.controller.abort();
     l.link?.close();
+    if (l.ready && l.link?.presence && !editor.view.isDestroyed) setConnectionState(editor.view, "disconnected");
+    onChange();
   }
   function live(l = lease) {
     requireGraph(l && lease === l && !closed && host.enabled && host.author === author &&
@@ -167,6 +183,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     try {
       await graph.observe(batch, signed.frame);
       l.sent = undefined;
+      onChange();
     } finally {
       proof = undefined;
     }
@@ -199,6 +216,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     const l: Lease = { controller: new AbortController(), ready: false };
     lease = l;
     try {
+      onChange();
       await serialize(async () => {
         requireGraph(lease === l, "disconnected");
         const resume = { snapshot, through: graph.read().through };
@@ -241,6 +259,8 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         }
         requireGraph(next >= start.end, "missing catch-up batches");
         l.ready = true;
+        attachCursors(l);
+        onChange();
         await flush(l);
         void pump(l, next);
       });
@@ -248,6 +268,31 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
       detach(l);
       throw error;
     }
+  }
+  function sendCursor(head: number, anchor: number) {
+    const l = lease;
+    if (!l?.ready || !l.link?.presence) return;
+    try { live(l).presence?.send(editor.clientID, head, anchor); }
+    catch { detach(l); }
+  }
+  function attachCursors(l: Lease) {
+    const { view } = editor;
+    const channel = live(l).presence;
+    if (!channel || !cursorPluginKey.getState(view.state)) return;
+    channel.listen(cursor => {
+      if (l !== lease || !l.ready || view.isDestroyed) return;
+      try { live(l); } catch { detach(l); return; }
+      const cursors = cursorPluginKey.getState(view.state)?.cursors;
+      if (!cursors) return;
+      if (cursor.tag === 6) {
+        if (cursors.has(cursor.id)) removeCursor(view, cursor.id);
+        return;
+      }
+      if (!cursors.has(cursor.id) && cursors.size >= 256) return;
+      updateCursor(view, cursor.id, cursor.head, cursor.anchor, cursor.name, cursor.idle);
+    });
+    setConnectionState(view, "connected");
+    sendCursor(view.state.selection.head, view.state.selection.anchor);
   }
   function send() {
     const l = lease;
@@ -259,7 +304,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   requireGraph(container.contains(editor.view.dom), "wrong editor container");
   container.addEventListener("editor:change", send);
   return {
-    connect,
+    connect, sendCursor,
     disconnect: () => detach(lease),
     close() {
       closed = true;

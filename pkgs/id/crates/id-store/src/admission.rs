@@ -321,10 +321,10 @@ pub struct QueuedOperation {
 }
 
 /// The sink prepare hooks request follow-up operations through.
-/// Requests accumulate for the duration of one run and are handed
-/// to the caller in the [`PipelineOutcome`]; the pipeline never
-/// executes a follow-up inline, so hook execution cannot recurse
-/// into admission.
+/// The pipeline records each completed hook's requests in the
+/// operation ledger and hands them to the caller only after the
+/// parent commits; it never executes a follow-up inline, so hook
+/// execution cannot recurse into admission.
 #[derive(Debug, Default)]
 pub struct FollowUpSink {
     queued: Mutex<Vec<QueuedOperation>>,
@@ -489,9 +489,9 @@ pub enum OpState {
 }
 
 /// One operation's ledger record: the envelope binding, the
-/// admission receipt, the annotations so far, and how far the
-/// prepare phase progressed (so a resumed operation continues
-/// the trace instead of restarting it).
+/// admission receipt, annotations and follow-ups requested so
+/// far, and how far prepare progressed (so a resumed operation
+/// continues the trace instead of restarting it).
 #[derive(Debug, Clone)]
 pub struct LedgerEntry {
     /// The envelope this operation ID is bound to.
@@ -500,6 +500,9 @@ pub struct LedgerEntry {
     pub receipt: AdmissionReceipt,
     /// Annotations accumulated by completed prepare hooks.
     pub annotations: Vec<Annotation>,
+    /// Follow-up operations requested by completed prepare hooks.
+    /// These are returned to the caller only after the parent commits.
+    pub follow_ups: Vec<QueuedOperation>,
     /// Index of the next prepare hook to run.
     pub prepare_cursor: usize,
     /// Follow-up operations requested by completed prepare hooks.
@@ -1191,6 +1194,7 @@ impl AdmissionPipeline {
                         envelope_id: receipt.envelope_id().clone(),
                         receipt: receipt.clone(),
                         annotations: Vec::new(),
+                        follow_ups: Vec::new(),
                         prepare_cursor: 0,
                         follow_ups: Vec::new(),
                         state: OpState::Admitted,
@@ -1201,6 +1205,7 @@ impl AdmissionPipeline {
                 envelope_id: receipt.envelope_id().clone(),
                 receipt: receipt.clone(),
                 annotations: Vec::new(),
+                follow_ups: Vec::new(),
                 prepare_cursor: 0,
                 follow_ups: Vec::new(),
                 state: OpState::Admitted,
@@ -1238,6 +1243,7 @@ impl AdmissionPipeline {
                     });
                 }
             }
+            entry.follow_ups.extend(follow_ups.drain());
             entry.prepare_cursor += 1;
             entry.follow_ups = follow_ups.snapshot();
             self.ledger.record(operation_id.clone(), entry.clone());
@@ -1300,7 +1306,7 @@ impl AdmissionPipeline {
             receipt,
             annotations: entry.annotations,
             pending_outbox,
-            follow_ups: follow_ups.drain(),
+            follow_ups: entry.follow_ups,
             policy_epoch,
         })
     }
@@ -3104,6 +3110,69 @@ mod tests {
             *prepare_runs.lock().unwrap(),
             1,
             "a resumed operation continues the prepare trace at its cursor"
+        );
+    }
+
+    #[test]
+    fn follow_up_survives_repeated_commit_failures_until_parent_commits() {
+        let mut rig = rig();
+        let prepare_runs = Arc::new(Mutex::new(0_u32));
+        let runs_in_hook = prepare_runs.clone();
+        let child = envelope(vec![42; 8]);
+        let child_in_hook = child.clone();
+        rig.pipeline
+            .register_prepare(prepare_hook("spawner", 0, move |input| {
+                *runs_in_hook.lock().unwrap() += 1;
+                input
+                    .follow_ups
+                    .request(op("op-child-resumable"), child_in_hook.clone());
+                PrepareDecision::Proceed
+            }));
+
+        let parent = envelope(vec![13; 8]);
+        let attempts = Arc::new(Mutex::new(0_u32));
+        for _ in 0..2 {
+            let attempts_in_commit = attempts.clone();
+            let err = rig
+                .pipeline
+                .run(op("op-parent-resumable"), &parent, &context(), move |_| {
+                    *attempts_in_commit.lock().unwrap() += 1;
+                    Err("store unavailable".to_string())
+                })
+                .unwrap_err();
+            assert_eq!(err.class(), "commit_failed");
+        }
+
+        let outcome = rig
+            .pipeline
+            .run(
+                op("op-parent-resumable"),
+                &parent,
+                &context(),
+                |_: &CommitInput<'_>| {
+                    *attempts.lock().unwrap() += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let PipelineOutcome::Committed { follow_ups, .. } = outcome else {
+            panic!("the successful retry commits the parent");
+        };
+
+        assert_eq!(
+            *prepare_runs.lock().unwrap(),
+            1,
+            "retry skips completed hooks"
+        );
+        assert_eq!(follow_ups.len(), 1, "the request is returned exactly once");
+        assert_eq!(follow_ups[0].operation_id, op("op-child-resumable"));
+        assert_eq!(
+            follow_ups[0].envelope, child,
+            "return the original child envelope"
+        );
+        assert!(
+            rig.ledger.entry(&op("op-child-resumable")).is_none(),
+            "a follow-up is returned to the caller and never executed inline"
         );
     }
 

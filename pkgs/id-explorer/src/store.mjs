@@ -1258,11 +1258,7 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
   if (!authorizationHeader) return null;
   const match = authorizationHeader.match(/^Bearer (idp_[a-f0-9]{64})$/);
   if (!match) throw Object.assign(new Error("Invalid publisher token."), { status: 401 });
-  let catalog = catalogs.get(storage);
-  if (!catalog) {
-    catalog = new Catalog(storage.sql, seeds);
-    catalogs.set(storage, catalog);
-  }
+  const catalog = storeCatalog(storage);
   const tokenHash = await digest(new TextEncoder().encode(match[1]));
   const verified = catalog.verifyToken(tokenHash);
   if (!verified) throw Object.assign(new Error("Invalid or revoked publisher token."), { status: 401 });
@@ -1272,6 +1268,18 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+
+// The connected host sees the same committed publication revisions as
+// downloads and moderation. Never retain a request or actor in this cache.
+export function storeCatalog(storage) {
+  let catalog = catalogs.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    catalogs.set(storage, catalog);
+  }
+  return catalog;
+}
+
 const replayRefreshes = new WeakSet();
 const REPLAY_COUNTS_TTL = 5 * 60_000;
 
@@ -1280,11 +1288,7 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    let catalog = catalogs.get(storage);
-    if (!catalog) {
-      catalog = new Catalog(storage.sql, seeds);
-      catalogs.set(storage, catalog);
-    }
+    const catalog = storeCatalog(storage);
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
       return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});

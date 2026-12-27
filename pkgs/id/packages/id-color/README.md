@@ -53,6 +53,10 @@ substitute for checking focus, legibility, and other interface states.
 - **Luminance & WCAG checks**: `luminance_scaled(color)` (relative luminance × `10^14`), `is_light(color)`, `is_dark(color)`, `best_text_color(background)`, `evaluate(foreground, background)`, `contrast_score(foreground, background)`, `meets_aa(foreground, background, large_text)`, `meets_aaa(foreground, background, large_text)`, `meets_target(foreground, background, target)`, `meets_all(foreground, backgrounds, target)` (true when `foreground` satisfies `target` against every background), `highest_target(foreground, background)` (strongest satisfied tier in `[None, AaLarge, AaNormal, AaaNormal]`), `report_meets_target(report, target)`.
 - **Palette selection (up to 64 candidates)**: `first_meeting`, `first_meeting_all` (1–16 backgrounds), `all_meeting` (returns all passing candidates in caller preference order, or `Err(TooManyCandidates)` over 64), `count_meeting` (count of passing candidates as `Try(U64, PaletteFailure)`), `highest_contrast` (ranked by `contrast_score`), `best_contrast` (ranked by `ratio_hundredths`), and `best_meeting` (highest-contrast candidate passing `target`).
 
-### Unexported modules on disk
+### Palette scales
 
-`package.roc` currently exports only `Contrast`. `PaletteScale.roc` exists in the package directory but is not yet exported in `package.roc`, and `tests/ColorBoundary1629z.roc`, `tests/ContrastSurface0526z.roc`, and `tests/PaletteScale0808z.roc` are not yet wired into `tests/package.roc`.
+`PaletteScale` interpolates integer sRGB channels and supports clamped
+colors, tints, shades and bounded ramps. The consumer package includes
+`PaletteScale0808z`, `ColorBoundary1629z` and `ContrastSurface0526z`.
+The contrast report rounds to hundredths. Ranking with `contrast_score`
+multiplies the ratio by 100,000 and truncates the result.

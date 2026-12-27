@@ -59,7 +59,9 @@ gate rejects new work instead of wrapping tickets.
 
 Use the states returned by the API. Persisting or restoring arbitrary records
 requires application validation. Run `roc test tests/package.roc` from this
-directory for the public consumer and short-trace invariants.
+directory for the public consumer and short-trace invariants. The suite
+includes `RuntimeResilience2009z` for backoff, circuit breakers and concurrency
+limits.
 
 ## Exported functions and nominal types
 

@@ -2,7 +2,7 @@
 // SQLite catalog operations and signing run on the trusted side of the
 // Playwright bridge. No HTTP route or guest capability is installed.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { forkSelection } from "../src/fork-selection.mjs";
@@ -102,6 +102,23 @@ async function fixture(storage) {
     return { ...result, trace: { ...result.trace, policy: trust.policy(reader) } };
   };
 
+  let documents;
+  if (process.env.ID_GRAPH_DOCUMENT_FORK === "1") {
+    const { documentFork } = await import("../../id/web/dist/graph-fork-fixture.mjs");
+    const input = process.env.ID_GRAPH_DOCUMENT_INPUT;
+    documents = documentFork(alice, input ? JSON.parse(await readFile(input, "utf8")) : undefined);
+    documents.authority = { home, actor: alice, ...roots.get(alice),
+      signer: keys.get(alice).publicKey, classification: "private" };
+    trust.documentMerge = documents.documentMerge;
+    const { base, left, right } = documents;
+    originals.set(base.id, { ...base, proof: id(21) });
+    known.add(base.id);
+    for (const child of [left, right]) {
+      await commit(alice, "fork", { target: child.id, base: base.id, parents: [base.id],
+        classification: "private", nominated: false }, child);
+    }
+  }
+
   const selection = () => forkSelection(authority, forks, trust, alice, query);
   const journal = selection();
   async function host(operation, value) {
@@ -122,7 +139,7 @@ async function fixture(storage) {
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
 }
 
 const storage = catalogDb();
@@ -279,6 +296,41 @@ try {
   await wait("Preview unavailable for this format or size.");
   assert.equal(await open(id(99)), false);
   await wait("Revision unavailable for this reader.");
+  if (f.documents) {
+    const { base, left, right } = f.documents;
+    await open(base.id);
+    assert.equal(await button("Create update").count(), 0);
+    await click("Review merge");
+    await heading("Document steps").waitFor();
+    await heading("1 unresolved conflict").waitFor();
+    assert.equal(await page.getByText("replace · base range [3, 8)", { exact: true }).count(), 2);
+    await wait("brown");
+    const choice = page.getByLabel("Resolve conflict 1");
+    assert.deepEqual(await choice.locator("option").allTextContents(), ["Choose a resolution", "Keep left", "Keep right"]);
+    assert.equal(await button("Publish merge").count(), 0);
+    await choice.selectOption("left");
+    await click("Preview resolved merge");
+    await heading("Resolved preview").waitFor();
+    assert.equal(await page.getByRole("checkbox").isDisabled(), true);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await button("Publish merge").tap();
+    await wait("Document · private · Personal edit");
+    const record = f.commits.at(-1);
+    assert.equal(record.evidence.document, base.document);
+    assert.deepEqual(record.signed.event.data.parents, [left.id, right.id]);
+    assert.equal(record.signed.event.data.resolutions[0].choice, "left");
+    const saved = await f.forks.view(record.signed.event.data.target, alice);
+    assert.deepEqual(saved.parents, [left.id, right.id]);
+    const pm = JSON.parse(new TextDecoder().decode(saved.object.bytes));
+    assert.equal(pm.content[0].content[0].text, "a blue cat!");
+    if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
+      await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
+        JSON.stringify({ record, authority: f.documents.authority }), { flag: "wx", mode: 0o600 });
+    }
+    f.documents.revoke();
+    await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
+    console.log("PASS signed private document fork, explicit step choice and independent edit");
+  }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
   assert.deepEqual(errors, []);

@@ -115,6 +115,24 @@ impl GraphDocument {
         Ok(())
     }
 
+    /// Seal a stopped session at its frozen operation cursor. Recovery may
+    /// add earlier participants from independent admission evidence but may
+    /// never silently omit an editor seen by this host. The trusted callback
+    /// reauthorizes the pinned host and complete historical roster, including
+    /// disconnected observers, under the store's write lock.
+    pub fn record_session_close(
+        &self, signer: &ed25519_dalek::SigningKey, close: id_store::collab_graph::SessionClose<'_>,
+        authorize: impl FnOnce(&id_store::collab_graph::Session, &str, &[[u8; 32]]) -> bool,
+    ) -> Result<id_store::collab_graph::ClosedSession> {
+        ensure!(id_core::hex::hex_encode(signer.verifying_key().as_bytes()) == self.session.host,
+            "wrong session host");
+        let joined = self.closed_participants()?;
+        ensure!(joined.iter().all(|member| close.participants.contains(member)), "incomplete admission history");
+        let through = self.state.lock().map_err(|_| anyhow::anyhow!("reopen document"))?.through.clone();
+        ensure!(close.expected_through == through.as_ref(), "wrong final operation");
+        self.log.close_session(&self.session, signer, close, authorize)
+    }
+
     fn historical(&self, batch: &Batch) -> bool {
         permitted_author(self.owner, batch)
             && self.host.authorize(&self.descriptor, Access::Replay(&self.session, batch))

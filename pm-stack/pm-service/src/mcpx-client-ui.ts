@@ -88,6 +88,10 @@ async function request(path, method = "GET", data, base = api) {
   const res = await fetch(base + path, { method, cache: "no-store", credentials: "same-origin",
     ...(data === undefined ? {} : { headers: {"content-type":"application/json","x-pm-mcpx-admin":"1"}, body: JSON.stringify(data) }),
   });
+  if (res.status === 401) {
+    location.assign("/login?next=/settings/mcpx-clients");
+    throw new Error("Session expired. Redirecting to sign in...");
+  }
   if (!res.ok) throw new Error(res.status === 409 ? "This client changed. Refresh and try again." : res.status === 403 ? "Owner access is required." : "Request failed (" + res.status + ").");
   return res.json();
 }
