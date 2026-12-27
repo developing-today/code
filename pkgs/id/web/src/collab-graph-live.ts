@@ -57,6 +57,24 @@ function size(bytes: Uint8Array) {
   return bytes.length;
 }
 
+// Never let an unresponsive carrier or proof provider retain the editor
+// serialization lock after host loss. Late responses cannot authorize a write.
+function during<T>(lease: Lease, pending: Promise<T>): Promise<T> {
+  const { signal } = lease.controller;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(Error("Graph document disconnected"));
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    pending.then(value => {
+      signal.removeEventListener("abort", stop);
+      resolve(value);
+    }, error => {
+      signal.removeEventListener("abort", stop);
+      reject(error);
+    });
+  });
+}
+
 // One PM instance survives transport loss, including its unconfirmed edits.
 // connect() is explicit. No automatic redial of a stale hint or host failover.
 export async function openGraphLive(editor: EditorInstance, saved: SavedDocument,
@@ -64,7 +82,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   const initial = structuredClone(opening);
   const author = host.author, build = host.build;
   let snapshot = structuredClone(saved.snapshot);
-  let lease: Lease | undefined, proof: GraphUpdate | undefined;
+  let lease: Lease | undefined, proof: { lease: Lease; packet: GraphUpdate } | undefined;
   let closed = false;
   let tail = Promise.resolve();
   function serialize<T>(fn: () => Promise<T>) {
@@ -85,17 +103,24 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     return l.link;
   }
   const graph = await openGraphEditor(editor, saved, initial, {
-    get enabled() { return !closed && host.enabled; },
+    get enabled() {
+      return !closed && host.enabled && (!proof || (proof.lease === lease &&
+        !proof.lease.controller.signal.aborted && host.current(proof.lease.target!) === true));
+    },
     get author() { return host.author; },
     get build() { return host.build; },
     digest: bytes => host.digest(bytes),
     descriptor: file => host.descriptor(file),
     create: input => host.create(input),
-    verifySnapshot: (value, bytes) => host.verifySnapshot(value, bytes),
-    async checkpoint(input) {
+    verifySnapshot(value, bytes) {
       const l = lease;
+      const verified = host.verifySnapshot(value, bytes);
+      return l ? during(l, verified) : verified;
+    },
+    async checkpoint(input) {
+      const l = lease!;
       live(l);
-      const result = await host.checkpoint(input);
+      const result = await during(l, host.checkpoint(input));
       live(l);
       return result;
     },
@@ -103,7 +128,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
       const l = lease!;
       live(l);
       const frame = input.frame.slice();
-      const header = new Uint8Array(await host.sign(input, l.controller.signal));
+      const header = new Uint8Array(await during(l, host.sign(input, l.controller.signal)));
       live(l);
       size(header);
       const operation = host.digest(header).split(".")[1];
@@ -113,7 +138,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         const active = lease!;
         const link = live(active);
         if (active.sent !== operation) {
-          await link.send({ header: header.slice(), frame: frame.slice() });
+          await during(active, link.send({ header: header.slice(), frame: frame.slice() }));
           live(active);
           active.sent = operation;
         }
@@ -123,9 +148,10 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     async verify(batch, frame) {
       const l = lease!;
       live(l);
-      requireGraph(proof && proof.batch.operation === batch.operation, "missing signed evidence");
-      const ok = await host.verifySigned({ batch, signed: { header: proof.signed.header.slice(), frame } },
-        l.controller.signal);
+      requireGraph(proof && proof.lease === l && proof.packet.batch.operation === batch.operation, "missing signed evidence");
+      const ok = await during(l, host.verifySigned({
+        batch, signed: { header: proof.packet.signed.header.slice(), frame },
+      }, l.controller.signal));
       live(l);
       return ok === true;
     },
@@ -137,7 +163,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     size(signed.header);
     size(signed.frame);
     requireGraph(host.digest(signed.header) === "content/raw-blake3-256." + batch.operation, "operation");
-    proof = packet;
+    proof = { lease: l, packet };
     try {
       await graph.observe(batch, signed.frame);
       l.sent = undefined;
@@ -153,7 +179,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   async function pump(l: Lease, next: number) {
     try {
       for (;;) {
-        const update = await live(l).next(next);
+        const update = await during(l, live(l).next(next));
         if (!update) break;
         await serialize(async () => {
           await accept(l, update);
@@ -176,7 +202,11 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
       await serialize(async () => {
         requireGraph(lease === l, "disconnected");
         const resume = { snapshot, through: graph.read().through };
-        const link = await transport.join(structuredClone(initial), structuredClone(resume), l.controller.signal);
+        const joining = transport.join(structuredClone(initial), structuredClone(resume), l.controller.signal);
+        const link = await during(l, joining.then(channel => {
+          if (lease !== l) { channel.close(); throw Error("Graph document disconnected"); }
+          return channel;
+        }));
         if (lease !== l) { link.close(); throw Error("Graph document disconnected"); }
         const target = Object.freeze(structuredClone(link.target));
         const start = structuredClone(link.start);
@@ -184,15 +214,15 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         l.target = target;
         link.signal.addEventListener("abort", () => detach(l), { once: true });
         const first = sequence(resume.through);
-        requireGraph(index(first) && target.doc === graph.doc && target.host === initial.host &&
+        requireGraph(!link.signal.aborted && index(first) && target.doc === graph.doc && target.host === initial.host &&
           target.session === initial.session && /^[0-9a-f]{64}$/.test(target.head) &&
           same(start.snapshot, resume.snapshot) && same(start.through, resume.through) &&
           start.start === first && index(start.end) && start.end >= first &&
           (first !== start.end || target.head === (resume.through?.operation ?? initial.initialHead)) &&
-          await host.verifyJoin(target, structuredClone(start), l.controller.signal) === true, "stale directory");
+          await during(l, host.verifyJoin(target, structuredClone(start), l.controller.signal)) === true, "stale directory");
         let next = first, pages = 0;
         for (;;) {
-          const page = await live(l).page();
+          const page = await during(l, live(l).page());
           live(l);
           if (page === null) break;
           requireGraph(++pages <= 1024 && page.start === next && index(page.end) && Array.isArray(page.batches) &&

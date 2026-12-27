@@ -126,6 +126,21 @@ describe("private #32507 replica handoff", () => {
     expect(editor.view.state.doc.textContent).toBe("hello");
   });
 
+  it("recovers the serialized editor after host loss during an unanswered page", async () => {
+    const { live, first, link, transport } = await fixture();
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    first.page = () => new Promise<null>(() => { entered(); });
+    transport.join.mockResolvedValueOnce(first).mockResolvedValueOnce(link());
+    const lost = expect(live.connect()).rejects.toThrow(/disconnected/);
+    await started;
+    first.close();
+    await lost;
+    expect(live.read().through).toBeNull();
+    await live.connect();
+    expect(live.read().version).toBe(2);
+  });
+
   it("retransmits an unanswered proposal exactly once per connection with the original signature", async () => {
     const { editor, live, link, first, transport, sign, sent } = await fixture();
     const second = link();
