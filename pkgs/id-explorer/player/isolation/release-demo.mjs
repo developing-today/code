@@ -46,6 +46,19 @@ function binding(record) {
     evidence: route === "service-roc" ? { build, source, compiler } : approval, libraries, priv };
 }
 
+// Derive the meter's fixed tags from the trusted release manifest. The
+// settings digest, if used, belongs to the host. Renewing an admission
+// preserves the variant while moving a pin or changing a grant splits it.
+export function demoMeterScope(record, settingsHash) {
+  requireDemo(typeof record === "string" && record.length <= 65536, "demo-scope");
+  const pin = binding(record);
+  const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  requireDemo(typeof pin.app === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(pin.app) &&
+    hash(pin.buildSha256) && (settingsHash === undefined || hash(settingsHash)), "demo-scope");
+  return { appId: pin.app, buildSha256: pin.buildSha256,
+    variantHash: digest(encode([pin, settingsHash ?? null])).slice(-64) };
+}
+
 async function exercise(release, host, demo, expected) {
   const { record, signature, bytes } = release;
   requireDemo(typeof record === "string" && record.length <= 65536 &&
@@ -58,21 +71,31 @@ async function exercise(release, host, demo, expected) {
   // Force offline effects and app-self authority even for grants held by
   // the viewer. Each pass rechecks admission and runs on a fresh worker.
   const policy = { ...host, grants: new Set(), publicGraph: undefined, acceptRelease: undefined };
-  async function pass(actions) {
-    const result = await runIsolated({ ...fixed, actions }, policy);
+  let scope;
+  async function pass(demoPass, actions) {
+    // Let the same best-effort receipt hook record refusals too. Neither
+    // the meter nor its configuration participates in the demo identity.
+    const result = await runIsolated({ ...fixed, actions }, {
+      ...policy,
+      observe(receipt) {
+        if (!policy.observe) return;
+        scope ??= demoMeterScope(record, policy.settingsHash);
+        return policy.observe(receipt, { ...scope, demoPass });
+      },
+    });
     requireDemo(result.ok, result.reason);
     requireDemo(!result.events.length && result.metering.bandwidthBytes === 0, "demo-effects");
     return result;
   }
   const steps = [{ op: "view" }, ...demo.actions, { op: "view" }, { op: "records" }, { op: "snapshot" }];
-  const run = await pass(steps);
+  const run = await pass("run", steps);
   const output = digest(encode(run.results));
   requireDemo(!expected || expected.output === output, "demo-mismatch");
   const save = run.results.at(-1);
   requireDemo(typeof save === "string" && save.length > 0, "demo-save");
-  const reload = await pass([{ op: "restore", text: save }, { op: "snapshot" }]);
+  const reload = await pass("reload", [{ op: "restore", text: save }, { op: "snapshot" }]);
   requireDemo(reload.results[0] === save, "demo-reload");
-  const replay = await pass(steps);
+  const replay = await pass("replay", steps);
   requireDemo(digest(encode(replay.results)) === output, "demo-mismatch");
   const object = asset(encode({ schema: label, release: pin, ...demo, output }));
   // Expose only the host's own measurements and labels to the listing.

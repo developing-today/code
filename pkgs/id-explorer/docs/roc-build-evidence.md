@@ -144,3 +144,46 @@ The summary contains host-generated counts and checks for the listing.
 A touch command is a replay input, not evidence of a real device tap.
 The separate Chromium test exercises the actual Checklist control.
 Listing publication, live demos and boot bundle membership remain gated.
+
+## Measuring isolated runs
+
+Use one [run meter](../player/run-metering.mjs) per trusted principal,
+release, variant, observed cache state and budget source. For an authored
+demo, derive its tags with `demoMeterScope(record, settingsHash)` from the
+host's trusted admission record and optional 64-digit lowercase hex digest
+of the host settings. The variant binds the release evidence, pins, declared
+permissions and settings. A renewed expiry leaves it unchanged. Meter scope
+does not authorize a launch.
+
+```js
+const scope = demoMeterScope(release.record, settingsHash);
+const meter = createRunMeter({ ...scope, source: host.budget.source, cache: "unknown" });
+const measured = { ...host, settingsHash, observe: meter.observe };
+await verifyDemo(release, measured, pinnedId, bytes);
+const report = meter.report();
+```
+
+The report covers the meter's retained time window. Its `demo.run`,
+`demo.reload` and `demo.replay` sections use the same counters, refusals,
+observation counts and percentile rules as the full report. If comparing
+scripts within a release, keep a separate meter for each script. Script
+inputs, object IDs, dependency paths and settings stay out of receipts.
+
+Each worker measures the following completed stages with its own monotonic
+clock. A refusal can leave later stages unobserved.
+
+| Observation | Interval |
+| --- | --- |
+| `verificationMs` | Worker execution entry through artifact hash check, graph setup and Wasm validation and instrumentation |
+| `instantiateMs` | Wasm compilation and instantiation through the ABI version check |
+| `initMs` | Guest initialization through the first accepted wants document |
+| `firstViewMs` | Worker execution entry through the first returned guest view, if requested |
+| `actionsMs` | Entire nonempty action sequence including any effect waits |
+
+`firstViewMs` overlaps the earlier stages. The parent measures the wider
+`elapsedMs` interval independently. Explicit host startup observations
+take precedence for matching startup fields. Use host observations for
+actual network transfers, cache state, first interaction and rendered
+frames. These stay missing in the offline worker-only probe. The Fleet
+Checklist smoke prints the measured stage distributions for both capture
+and verification.
