@@ -803,7 +803,8 @@ impl Resolver {
     /// broker there. On the sandbox the probe selects TCP, no
     /// direct source is inserted, and the broker leg is the
     /// historical broker-protocol shape. Behind the broker leg come
-    /// the `bws` fallback and the client-side op source: where a
+    /// the `bws` fallback, the opt-in Connect read source, and the
+    /// client-side op CLI fallback: where a
     /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
@@ -865,10 +866,11 @@ impl Resolver {
     ///   with a vault, the `bws` leg matches only that project. The
     ///   broker legs are unfiltered on `get` (D7: one full name is
     ///   already exact); the project filter applies to `list`.
-    /// * `OnePassword` is `op` only, in the selection's vault, or in
-    ///   `$FLEET_OP_VAULT` when the selection names no vault. With no
-    ///   usable vault the chain is empty and every resolve fails as a
-    ///   chain error rather than falling back to another store.
+    /// * `OnePassword` is the opt-in Connect source followed by the
+    ///   `op` CLI fallback, in the selection's vault, the configured
+    ///   vault, or `$FLEET_OP_VAULT`. With no usable vault the chain is
+    ///   empty and every resolve fails as a chain error rather than
+    ///   falling back to another store.
     pub fn chain_for(config: &fleet_config::Config, selection: &StoreSelection) -> Resolver {
         Self::chain_for_with_bypass(config, selection, CacheBypass::None)
     }

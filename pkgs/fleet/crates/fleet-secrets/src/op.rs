@@ -105,7 +105,7 @@ impl CommandRunner for OpTokenRunner {
     }
 }
 
-/// Source 3, opt-in: the 1Password CLI. One read per name:
+/// External 1Password CLI fallback. One read per name:
 /// `op read --no-newline op://<vault>/<name>/<field>`, so the item
 /// title in the vault is the fleet secret name. It joins the default
 /// chain where a vault is named, or — on a 1Password-provisioned
