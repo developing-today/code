@@ -13,7 +13,10 @@ The former live Turso `fleet-queue` database was deleted on 2026-12-24.
 
 The three laptop backup timers are retired. The historical wrappers, unit
 templates and logical migration utilities remain for provenance and recovery
-reference. Re-running `systemd/install-units.sh` stages the historical units
+reference. The former Turso migration and delta tools (`bin/export_to_d1.py`,
+`bin/delta_to_d1.py`) and the former D1-mirror verifier
+(`bin/verify_backup_d1.py`) do not participate in current Drive backups.
+Re-running `systemd/install-units.sh` stages the historical units
 without enabling them and explicitly disables all three timers. It does not
 delete archives, change credentials, or stop an already-running backup service.
 Do not start the legacy services as part of a normal backup or test.
