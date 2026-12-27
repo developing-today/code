@@ -59,7 +59,7 @@ proptest! {
         let id_after = relayed
             .message_id()
             .map_err(|err| TestCaseError::fail(err.to_string()))?;
-        prop_assert_eq!(id_after, id_before);
+        prop_assert_eq!(id_after, id_before.clone());
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
         prop_assert!(chain_contains_relay(&relayed.hops, &hop.relay));
