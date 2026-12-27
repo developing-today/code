@@ -1,12 +1,14 @@
 // #32557. The decision service is trusted private infrastructure. Each
 // unit still serializes its own balance updates. A decided exchange is
 // unavailable to readers until BOTH ledgers report the same outcome.
-import { isExchangeOrder } from "./currency-desk.mjs";
+import { isExchangeOrder as marketOrder } from "./currency-desk.mjs";
+import { isOwnerExchange } from "./owner-exchange.mjs";
 import { registeredPolicy } from "./registered-unit.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { publicKey, requireLedger } from "./stage.mjs";
 
 const executions = new WeakSet();
+const isExchangeOrder = (order, opts) => marketOrder(order, opts) || isOwnerExchange(order, opts);
 const check = condition => requireLedger(condition, "exchange-unavailable");
 const holdId = (id, side) => "fx-" + side + "-" + id.split(".").at(-1);
 const direct = id => ({ mode: "direct", signer: id, principal: id });
@@ -31,7 +33,8 @@ export function exchangeAccess(ledger, intent, ticket) {
   const reserved = /^fx-(give|take)-/;
   check(!reserved.test(intent.submission_id) && !reserved.test(intent.idempotency_key));
   for (const op of intent.ops)
-    check(!reserved.test(op?.hold_id) && !String(op?.conditions ?? "").startsWith("id.fx/v1/"));
+    check(op?.kind !== "conversion" && op?.exchange_id === undefined && op?.minted === undefined &&
+      !reserved.test(op?.hold_id) && !String(op?.conditions ?? "").startsWith("id.fx/v1/"));
 }
 
 async function propose(ledger, sign, caller, ops, nonce, valid_until, guard) {
@@ -70,6 +73,7 @@ export class ExchangeSettlement {
     check(validSide(side) && isExchangeOrder(order) && order.current());
     await this.#decisions.begin(order);
     const { id, record } = order;
+    const owner = isOwnerExchange(order), converting = owner && side === "take";
     const { unit, amount, funding } = record[side];
     const from = side === "give" ? record.issuer : record.buyer;
     const to = side === "give" ? record.buyer : record.issuer;
@@ -86,22 +90,39 @@ export class ExchangeSettlement {
       const lock = ledger.load("exchange:pending");
       check(!lock || this.#decisions.complete(lock.order));
       const policy = registeredPolicy(ledger.env, unit, true);
-      check(policy.currency_id && !policy.provisional_policy && policy.transferable === true &&
-        !ledger.hold(hold_id) && from !== to);
+      check(policy.currency_id && !ledger.hold(hold_id) && from !== to);
+      const available = () => {
+        if (!current()) return false;
+        if (!converting) return !policy.provisional_policy && policy.transferable === true;
+        // The complete record chain authorized only the named amount at
+        // this exact head. A concurrent sale invalidates this reservation.
+        const { trace } = order, tip = ledger.tip();
+        const service = ledger.env.PROVISIONAL_UNITS?.[unit];
+        return isOwnerExchange(order, { funded: true }) && service?.policy?.id === record.policy_id &&
+          policy.provisional_policy === record.policy_id && service.trace === trace &&
+          trace.unit === unit && trace.authority === policy.authority && trace.operator === policy.operator &&
+          trace.count === tip.count && trace.tip === tip.tip && !ledger.env.APP_BINDINGS?.byKey(from);
+      };
+      check(available());
       const actor = direct(from), ops = [];
       if (funding === "issuance") {
-        // The issuer separately signs funding its own real treasury. On
-        // cancellation the escrow returns the issued amount to that wallet.
-        check(side === "give" && unit === record.desk && policy.issuer === from && from !== policy.operator);
+        // Only an independently authorized purchase exchange may use
+        // the platform mint. A canceled mint returns to issuance.
+        check(side === "give" && unit === record.desk && policy.issuer === from &&
+          (owner ? from === policy.operator : from !== policy.operator));
         ops.push({ kind: "issuance", from: "issuance", to: from, amount, actor });
       }
+      const backing = funding === "issuance" ? { minted: true } : {};
+      const conversion = converting ? { purchase_id: record.purchase_id, issuance: record.issuance,
+        exchange_id: id } : {};
       ops.push({ kind: "hold", from, to, amount, actor, hold_id, custodian: "escrow",
-        conditions: "id.fx/v1/" + id, expires: record.valid_until, on_expiry: "refund" });
+        ...backing, ...conversion, conditions: "id.fx/v1/" + id, expires: record.valid_until, on_expiry: "refund" });
       const tx = await propose(ledger, this.#sign, from, ops, hold_id, record.valid_until, {
-        current,
+        current: available, converting,
         commit: tx_id => {
           ledger.save("exchange:pending", { order: id, authority: this.#authority });
-          ledger.save(slot, { prepared: tx_id, order: id, side, unit, from, to, amount, hold_id });
+          ledger.save(slot, { prepared: tx_id, order: id, side, unit, from, to, amount, hold_id,
+            ...backing, ...conversion, ...(converting && { target_unit: record.give.unit }) });
         },
       });
       return certify(tx.tx_id);
@@ -135,13 +156,17 @@ export class ExchangeSettlement {
         (action === "refund" || decision.at < hold.expires));
       const policy = registeredPolicy(ledger.env, unit, true);
       const actor = { ...direct(policy.operator), capability_id: policy.operator_capability };
-      const op = { kind: action, hold_id, from, to: action === "release" ? to : from, amount,
-        actor, rationale: "joint-exchange" };
+      const converting = saved.exchange_id === id;
+      const op = converting && action === "release" ?
+        { kind: "conversion", hold_id, from, to: "revoked", amount, actor, rationale: "owner-exchange",
+          purchase_id: saved.purchase_id, issuance: saved.issuance, exchange_id: id, target_unit: saved.target_unit } :
+        { kind: action, hold_id, from, to: action === "release" ? to : saved.minted ? "issuance" : from, amount,
+          actor, rationale: "joint-exchange" };
       // Authorize only this full closing leg at the time of the irrevocable
       // decision. A delayed release cannot turn into a unilateral refund.
       const tx = await propose(ledger, this.#sign, policy.operator, [op],
         hold_id + "-" + action, Number.MAX_SAFE_INTEGER, {
-          at: decision.at,
+          at: decision.at, converting,
           current: () => this.#decisions.decision(id)?.signature === proof.signature &&
             ledger.load("exchange:pending")?.order === id,
           commit: tx_id => ledger.save(slot, { ...saved, action, completed: tx_id, decision: proof }),

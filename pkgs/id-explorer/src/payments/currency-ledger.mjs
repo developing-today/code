@@ -207,7 +207,7 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      permitted = provisionalAdmission(this, admission.policy, intent);
+      permitted = provisionalAdmission(this, admission.policy, intent, ticket);
       staged = this.stagePayments(intent.ops, ticket?.at ?? at, admission.policy.fees, transactionId);
     } catch (error) {
       // A coordinator decision is already final. A transient freeze or

@@ -1,10 +1,12 @@
 // #32557. Only the decision read from the coordinator's immutable journal
 // authorizes participants. A proposed signature is private until the same
 // transaction that selects the one terminal outcome has committed.
-import { isExchangeOrder } from "./currency-desk.mjs";
+import { isExchangeOrder as marketOrder } from "./currency-desk.mjs";
+import { isOwnerExchange } from "./owner-exchange.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
+const isExchangeOrder = (order, opts) => marketOrder(order, opts) || isOwnerExchange(order, opts);
 const graph = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
 const clock = value => Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 const check = ok => requireLedger(ok, "bad-exchange-decision");
