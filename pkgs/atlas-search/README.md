@@ -25,18 +25,25 @@ package's front door.
 - `crates/atlas-embed` — the embedding library (Snowflake
   arctic-embed-m-v2.0, native ONNX, parity-certified against the
   Python reference).
-- `crates/atlas-core` — the engine: corpus stores, staging and
-  promotion, classification, retrieval, evaluation, feedback.
+- `crates/atlas-core` — the engine (corpus stores, staging and
+  promotion, classification, retrieval, evaluation, feedback) and
+  maintenance/evaluation binaries under `src/bin/`: `atlas-classify`,
+  `atlas-eval`, `atlas-sweep`, `atlas-github-comments`,
+  `atlas-github-objects`, `atlas-chats`, `atlas-graph-embed`,
+  `atlas-cold-roundtrip-verify`, `atlas-latency-bench`, and
+  `atlas-series-diff`.
 - `crates/atlas-proto` — the wire contract shared by the CLI, the
   service and the Worker (including `query-parameters-v1.json`, the
   defaults contract).
-- `crates/atlas-search` — the binaries: `atlas-search` (search,
-  get-chunk, serve, init, fetch-model, traces, feedback), `atlas-stage`,
-  `atlas-classify`, `atlas-eval`, `atlas-sweep`,
-  `atlas-github-comments`.
+- `crates/atlas-search` — the primary binaries: `atlas-search` (search,
+  get-chunk, serve, init, fetch-model, traces, feedback) and
+  `atlas-stage`.
 - `worker/` — the Cloudflare Worker: the hosted REST API and the
-  Atlas MCP server, with a per-query Durable Object cache and a D1
-  hot-cache tier.
+  Atlas MCP server, with Durable Objects for per-query caching
+  (`QueryCache`, `v1`) and corpus watermark coordination
+  (`WatermarkCoordinator`, `v2`, `#18630`), a D1 hot-cache tier
+  (`HOT_CACHE` / `atlas-hot-cache`, default off via `HOT_CACHE_ENABLED`),
+  and `CF_VERSION_METADATA` version reporting (`#18610`).
 - `atlas_search.py` — the Python reference implementation the Rust
   was certified against; kept for parity. This in-repo copy (1,639
   lines at 2026-11-23) is not the same file version as the

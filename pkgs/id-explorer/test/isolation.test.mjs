@@ -4,7 +4,13 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { digest } from "../graph/pack.mjs";
+import { storeChunkedObject } from "../graph/chunks.mjs";
+import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
+import { MAX_ANSWER } from "../player/graph-read.mjs";
+import { READ_WINDOW } from "../player/graph-stream.mjs";
+import { createRunMeter } from "../player/run-metering.mjs";
 import { instrument } from "../player/isolation/instrument.mjs";
+import { captureDemo, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -185,6 +191,184 @@ test("oracle: explicit graph.get, verified offline replay, no access via can-ask
   assert.equal(await live.exitCode, 1, "watchdog terminated pending I/O");
 });
 
+async function rangeFixture() {
+  const content = new Uint8Array(384 << 10).fill(83);
+  // Distinct payloads on either side of the CDC boundary.
+  content.fill(105, 256 << 10);
+  const nodes = new Map(), chunks = new Map(), sizes = [];
+  const store = {
+    putNode(id, file, data) { nodes.set(id, data); },
+    getNode: id => nodes.get(id),
+    putChunk(hash, data) { sizes.push(data.length); chunks.set(hash, data); },
+    getChunk: hash => chunks.get(hash),
+    getFragment: (hash, offset, n) => chunks.get(hash).slice(offset, offset + n),
+  };
+  const maxObjectBytes = content.length;
+  const { id: ref, file } = await storeChunkedObject([content], store, { maxBytes: maxObjectBytes });
+  assert.ok(sizes.length > 1 && sizes[0] > MAX_ANSWER);
+  const source = createPullSource({ authorize: id => id === ref, lookup: () => ({ store, file }), maxObjectBytes });
+  const scope = { op: "graph.get", ref }, grants = new Set([ref]);
+  const range = { ref, start: 0, end: content.length };
+  const budget = { source: "worker-read", timeMs: 15000, inputBytes: 1 << 20, effects: 32 };
+  const publicGraph = { policy: "viewer-v1", pull: source,
+    resolve: ({ app, publisher, object }) => app === "fixture" && publisher === "probe" && object === ref
+      ? { visibility: "public", file } : null };
+  const input = async (args = [range], rounds = 1, scopes = [scope]) => {
+    const requests = args.map((item, i) => ({ id: "read" + i, cap: "graph.get", args: item }));
+    const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ requests }), reuseInput: true });
+    return { ...await fixture(bytes, { priv: { ...priv, askedFor: scopes } }),
+      actions: [...Array.from({ length: rounds }, () => ({ op: "effects" })), { op: "records" }] };
+  };
+  const policy = (graph = {}, limits = {}, extra = {}) => host({}, {
+    grants, budget: { ...budget, ...limits }, publicGraph: { ...publicGraph, ...graph }, ...extra,
+  });
+  return { content, sizes, file, source, ref, range, input, policy, scope, budget, publicGraph };
+}
+
+test("oracle: a Roc Worker consumes exact verified frames, including after interruption and offline", async t => {
+  const { content, sizes, file, source, ref, range, input, policy, budget } = await rangeFixture();
+  const expected = [];
+  let offset = 0;
+  for (const size of sizes) {
+    const end = offset + size;
+    while (offset < end) {
+      const bytes = content.slice(offset, Math.min(end, offset + MAX_ANSWER));
+      expected.push({ cap: "result", id: "read0", ok: true, value: {
+        object: ref, ref: file.hash, offset, size: bytes.length, done: offset + bytes.length === content.length,
+        encoding: "base64", data: Buffer.from(bytes).toString("base64"),
+      } });
+      offset += bytes.length;
+    }
+  }
+  const request = await input([range], expected.length);
+  // Independent oracle: run the guest directly on events built from the
+  // original bytes. Its accumulator includes every byte of every event.
+  const plain = await WebWasmApp.instantiate(request.bytes, request.seed);
+  for (const event of expected) plain.sendHostEvent(event);
+  const oracle = plain.recordsRaw();
+  const meter = createRunMeter({ appId: "fixture", buildSha256: sha(request.bytes),
+    variantHash: hash, cache: "cold", source: budget.source });
+  let lost = 0, calls = 0;
+  const web = webPull("https://id.test/internal/read", async (url, options) => {
+    calls++;
+    const q = new URL(url).searchParams;
+    if (!lost && q.get("kind") === "chunk" && Number(q.get("offset")) > 0) {
+      lost = Number(q.get("count"));
+      throw Error("interrupted");
+    }
+    return pullResponse(new Request(url, options), source);
+  });
+  const online = await runIsolated(request, policy({ pull: web }, {}, { observe: meter.observe }));
+  assert.equal(online.ok, true, online.reason);
+  assert.deepEqual(online.results, [oracle]);
+  assert.deepEqual(new Uint8Array(Buffer.concat(online.events.map(e => e.bytes))), content);
+  assert.deepEqual(online.events.map(e => e.offset), expected.map(e => e.value.offset));
+  assert.ok(online.events.every(e => e.binding.object === ref && e.binding.content === file.hash));
+  const m = online.metering;
+  assert.ok(lost > 0);
+  assert.equal(m.retries, 1);
+  assert.equal(m.pulls, calls);
+  assert.equal(m.effects, expected.length);
+  assert.equal(m.verifiedChunks, sizes.length);
+  assert.equal(m.bandwidthBytes, m.dataBytes + m.metadataBytes + lost);
+  assert.equal(meter.read().receipts[0].verifiedChunks, sizes.length);
+  assert.equal(JSON.stringify(meter.read()).includes(ref), false);
+  const native = await runIsolated(request, policy());
+  assert.deepEqual(native.results, online.results);
+  assert.deepEqual(native.events, online.events);
+  const playback = { ...request, replay: online.events };
+  const retained = { pull: undefined, replayRef: online.journalRef };
+  const offline = await runIsolated(playback, policy(retained));
+  assert.deepEqual(offline.results, [oracle]);
+  assert.deepEqual(offline.events, online.events);
+  assert.equal(offline.metering.pulls, 0);
+  assert.equal(offline.metering.bandwidthBytes, 0);
+  await refused("replay", playback, policy());
+  await refused("replay", playback, policy({ ...retained, policy: "different-viewer" }));
+  await refused("capability", playback, policy({ ...retained, resolve: () => ({ visibility: "private", file }) }));
+  const corrupt = structuredClone(online.events);
+  corrupt[1].bytes[0] ^= 1;
+  await refused("replay", { ...request, replay: corrupt }, policy(retained));
+  corrupt[1].ref = digest(corrupt[1].bytes);
+  const forged = await refused("replay", { ...request, replay: corrupt }, policy(retained));
+  assert.equal(forged.metering.inputBytes, 0);
+  t.diagnostic(JSON.stringify({ payload: content.length, frames: expected.length, ...m }));
+});
+
+test("oracle: a short range never releases a bad fragment or reads outside the grant", async () => {
+  const { ref, sizes, source, input, policy, file, range } = await rangeFixture();
+  const request = await input([{ ref, start: 2, end: 9 }]);
+  const result = await runIsolated(request, policy());
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.events[0].bytes.length, 7);
+  assert.equal(result.metering.dataBytes, sizes[0]);
+  assert.equal(result.metering.verifiedChunks, 1);
+  const bad = await refused("bad_content", request, policy({ async pull(q, signal) {
+    const frame = await source(q, signal);
+    if (q.kind === "chunk" && q.offset > 0) frame.bytes[0] ^= 1;
+    return frame;
+  } }));
+  assert.equal(bad.metering.inputBytes, 0);
+  assert.equal(bad.metering.verifiedChunks, 0);
+  let active = true;
+  const revoked = await refused("capability", request, policy({
+    resolve: () => ({ visibility: active ? "public" : "secret", file }),
+    async pull(q, signal) {
+      const frame = await source(q, signal);
+      if (q.kind === "chunk" && q.offset + q.count === frame.length) active = false;
+      return frame;
+    },
+  }));
+  assert.equal(revoked.metering.inputBytes, 0);
+  await refused("capability", request, host({}, { grants: new Set([ref]) }));
+  await refused("capability", request, policy({}, {}, { grants: new Set() }));
+  await refused("capability", await input([range], 1, []), policy());
+  await refused("capability", await input([{ ...range, endpoint: "https://other.invalid" }]), policy());
+  await refused("bad_range", request, policy({}, { maxObjectBytes: file.size - 1 }));
+  await refused("maxOpen", await input([range, range]), policy({}, { maxOpen: 1 }));
+  await refused("inFlightBytes", request, policy({}, { inFlightBytes: READ_WINDOW - 1 }));
+  await refused("bandwidthBytes", request, policy({}, { bandwidthBytes: sizes[0] - 1 }));
+  await refused("effects", await input([range], 2), policy({}, { effects: 1 }));
+  await refused("outputBytes", await input(), policy({}, { outputBytes: MAX_ANSWER - 1 }));
+  await refused("inputBytes", await input(), policy({}, { inputBytes: MAX_ANSWER }));
+});
+
+test("oracle: scalar and streamed requests share transfer limits and replay in guest order", async () => {
+  const { ref, input, budget, publicGraph, scope } = await rangeFixture();
+  const blob = encode("scalar first"), scalar = digest(blob);
+  const request = await input([{ ref: scalar }, { ref, start: 3, end: 19 }], 1,
+    [{ op: "graph.get", ref: scalar }, scope]);
+  const mixed = (limits = {}, offline = {}) => host({ blob }, {
+    grants: new Set([ref, scalar]), budget: { ...budget, ...limits },
+    publicGraph: { ...publicGraph, ...offline,
+      resolve: context => context.object === scalar ? { visibility: "public" } : publicGraph.resolve(context) },
+  });
+  const online = await runIsolated(request, mixed());
+  assert.equal(online.ok, true, online.reason);
+  const { dataBytes, metadataBytes, bandwidthBytes } = online.metering;
+  assert.equal(bandwidthBytes, blob.length + dataBytes + metadataBytes);
+  assert.deepEqual(online.events[0], { id: "read0", ref: scalar, bytes: blob });
+  assert.equal(online.events[1].binding.object, ref);
+  await refused("bandwidthBytes", request, mixed({ bandwidthBytes: bandwidthBytes - 1 }));
+  const offline = await runIsolated({ ...request, replay: online.events },
+    mixed({ bandwidthBytes: 0 }, { pull: undefined, replayRef: online.journalRef }));
+  assert.deepEqual(offline.results, online.results);
+  assert.equal(offline.metering.bandwidthBytes, 0);
+});
+
+test("oracle: an aborted Worker withdraws the host's outstanding pull", async () => {
+  const { input, policy } = await rangeFixture();
+  const release = new AbortController();
+  let aborted = false;
+  const blocked = policy({ pull: (_, signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => { aborted = true; reject(Error("cancelled")); }, { once: true });
+    release.abort();
+  }) }, {}, { releaseSignal: release.signal });
+  const result = await refused("revoked", await input(), blocked);
+  assert.equal(aborted, true);
+  assert.equal(result.metering.partial, true);
+});
+
 test("oracle: malformed wants and subscriptions are refused before execution continues", async () => {
   for (const wants of ["{", "null", "[]", "1", "true", '"empty"', '{"subscribe":{}}', '{"requests":null}']) {
     await refused("wants", await fixture(buildSyntheticRocWasmBytes({}, { wants })));
@@ -210,4 +394,58 @@ test("oracle: only a subscribed host tick can advance time and replay receives i
   await refused("capability", { ...input, actions: [{ ...tick, interval: 1 }] });
   await refused("input", { ...input, actions: [tick, { ...tick, now: tick.now - 1 }] });
   await refused("effects", { ...input, actions }, host({}, { budget: { effects: 0 } }));
+});
+
+test("oracle: a retained demo needs a pinned graph ID, the exact release and fresh admission on every pass", async () => {
+  const plan = { seed: "13", actions: [{ op: "input", participant: 1, text: "<span>go</span>" },
+    { op: "touch", participant: 2, text: "left" }] };
+  const offline = buildSyntheticRocWasmBytes({}, { wants: "{}" });
+  await assert.rejects(captureDemo(await fixture(), host(), plan), /capability/);
+  for (const route of ["service-roc", "reviewed", "first-party"]) {
+    const approval = { route, approval: hash };
+    const input = await fixture(offline, approval);
+    const demo = await captureDemo(input, host(), plan);
+    assert.equal(digest(demo.object.bytes), demo.object.file.hash);
+    assert.equal(demo.summary.touchCommands, 1);
+    assert.equal(JSON.stringify(demo.summary).includes("<span>"), false);
+    const { id, bytes } = demo.object;
+    const renewed = await fixture(offline, { ...approval, expires: Date.now() + 45_000 });
+    const verified = await verifyDemo(renewed, host(), id, bytes);
+    assert.deepEqual(verified.summary, demo.summary);
+    assert.ok(verified.summary.started && verified.summary.restored && verified.summary.replayed);
+    assert.equal(verified.metering.length, 3);
+    for (const receipt of verified.metering) {
+      assert.equal(receipt.bandwidthBytes, 0);
+      assert.ok(receipt.fuel > 0 && receipt.outcome === "complete");
+    }
+    const corrupt = bytes.slice();
+    corrupt[corrupt.length - 1] ^= 1;
+    await assert.rejects(verifyDemo(input, host(), id, corrupt), /demo-identity/);
+    for (const changed of [{ publisher: "other" }, { app: "elsewhere" },
+      { libraries: [{ id: "priv", sha256: hash }] },
+      route === "service-roc" ? { build: sha("moved") } : { approval: sha("moved") }]) {
+      const moved = await fixture(offline, { ...approval, ...changed });
+      await assert.rejects(verifyDemo(moved, host(), id, bytes), /demo-release/);
+    }
+    await assert.rejects(verifyDemo({ ...input, signature: new Uint8Array(64) }, host(), id, bytes), /admission/);
+    await assert.rejects(verifyDemo({ ...input, bytes: Uint8Array.of(0) }, host(), id, bytes), /artifact/);
+    let calls = 0;
+    await assert.rejects(verifyDemo(input, host({}, { status: () => ++calls < 3 ? "active" : "hidden" }),
+      id, bytes), /revoked/);
+    assert.equal(calls, 3);
+  }
+});
+
+test("oracle: authored offline demos cannot inject restores, network effects or an unbounded seed", async () => {
+  const input = await fixture();
+  const actions = [{ op: "input", participant: 1, text: "left" }];
+  for (const seed of [-1, "00", "18446744073709551616", "1.2"]) {
+    assert.throws(() => captureDemo(input, host(), { seed, actions }), /demo-input/);
+  }
+  for (const op of ["effects", "restore", "tick", "snapshot", "view"]) {
+    assert.throws(() => captureDemo(input, host(), { seed: "1", actions: [{ ...actions[0], op }] }), /demo-input/);
+  }
+  assert.throws(() => captureDemo(input, host(), { seed: "1", actions: [] }), /demo-input/);
+  await assert.rejects(verifyDemo(input, host(), "bad", new Uint8Array(262145)), /demo-size/);
+  await assert.rejects(captureDemo(input, host({}, { budget: { fuel: 1 } }), { seed: "1", actions }), /fuel/);
 });

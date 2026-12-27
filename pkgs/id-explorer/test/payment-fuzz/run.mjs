@@ -5,21 +5,19 @@ import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 
 import { classes, generate } from "./generate.mjs";
+import { integratedClasses, generateIntegrated, simulateIntegrated } from "./integrated.mjs";
+import { simulateLedger } from "./ledger-adapter.mjs";
+import { identity, readCorpus } from "./promote.mjs";
 import { simulate } from "./simulate.mjs";
 
+export { identity, readCorpus };
 export const budgets = JSON.parse(readFileSync(new URL("budgets.json", import.meta.url), "utf8"));
-
-export function readCorpus(text = readFileSync(new URL("corpus.jsonl", import.meta.url), "utf8")) {
-  return text.trim().split("\n").map((line, index) => {
-    const row = JSON.parse(line);
-    const failure = ["unresolved", "fixed"].includes(row.status) && row.observed != null &&
-      Array.isArray(row.fixes) && row.fixes.every(n => Number.isSafeInteger(n) && n > 0) &&
-      (row.status === "unresolved" || row.fixes.length > 0);
-    if (row.version !== 1 || !classes.includes(row.kind) || !row.expected || !row.input?.events?.length ||
-        !(failure || row.status === "fixture")) throw Error("invalid payment corpus row " + (index + 1));
-    return row;
-  });
-}
+const adapters = {
+  model: { classes, generate, execute: simulate },
+  ledger: { classes, generate, execute: simulateLedger },
+  integrated: { classes: integratedClasses, generate: generateIntegrated, execute: simulateIntegrated },
+};
+export const backends = Object.freeze(Object.keys(adapters));
 
 export function distribution(values) {
   if (!values.length) throw Error("missing samples");
@@ -29,40 +27,64 @@ export function distribution(values) {
     p90: rank(90), p95: rank(95), p99: rank(99), worst: sorted.at(-1) };
 }
 
-// Keep the original failure forever. Only exact matches of an unresolved
-// case, expected result and observed result can be suppressed.
-function identity({ version, backend, kind, input, expected, observed }) {
-  return JSON.stringify([version, backend, kind, input, expected, observed]);
+// The original shared fixtures predate backend IDs. Saved observations
+// always belong to exactly one implementation, including after a fix.
+function applicable(corpus, backend) {
+  return corpus.filter(row => {
+    const target = row.backend;
+    if (target === undefined && row.status === "fixture" && classes.includes(row.kind))
+      return backend !== "integrated";
+    if (!backends.includes(target) || !adapters[target].classes.includes(row.kind))
+      throw Error("invalid payment corpus backend");
+    return target === backend;
+  });
+}
+
+const errors = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "LedgerError"]);
+function observedException(error) {
+  // Never send an exception message, stack or worker path to a corpus PR.
+  return { threw: errors.has(error?.name) ? error.name : "Error" };
 }
 
 export function run({
-  execute = simulate, backend = "model", corpus = readCorpus(), seed = 32587, count = 4096,
+  execute, backend = "model", corpus, seed = 32587, count = 4096,
   limits = budgets, now = () => performance.now(),
 } = {}) {
+  if (!backends.includes(backend)) throw Error("unknown payment fuzzer backend");
+  const adapter = adapters[backend];
+  execute ??= adapter.execute;
+  if (typeof execute !== "function") throw Error("missing payment executor");
   if (!Number.isSafeInteger(count) || count <= 0) throw Error("count must be a positive integer");
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("seed must be uint32");
-  for (const budget of [limits.generatedMsPer4096, limits.corpusMs, ...classes.map(k => limits.p99Us[k])]) {
+  for (const budget of [limits.generatedMsPer4096, limits.corpusMs, ...adapter.classes.map(k => limits.p99Us?.[k])]) {
     if (!Number.isFinite(budget) || budget <= 0) throw Error("missing or invalid timing budget");
   }
 
-  const known = new Set(corpus.filter(row => row.status === "unresolved").map(identity));
-  const candidates = [], samples = new Map(), violations = [];
+  const startCpu = process.cpuUsage();
+  const start = now();
+  const saved = applicable(corpus ?? readCorpus(), backend);
+  const known = new Set(saved.filter(row => row.status === "unresolved").map(identity));
+  const candidates = [], samples = new Map(), violations = [], occurrences = [];
   let failures = 0, example;
   function check(row) {
+    if (!adapter.classes.includes(row.kind)) throw Error("unbudgeted payment class");
     const input = structuredClone(row.input);
     const start = now();
     let actual;
     try {
       actual = execute(input);
     } catch (error) {
-      actual = { threw: String(error) };
+      actual = observedException(error);
     }
     const elapsed = (now() - start) * 1000;
+    if (!Number.isFinite(elapsed) || elapsed < 0) throw Error("invalid measurement");
     if (!samples.has(row.kind)) samples.set(row.kind, []);
     samples.get(row.kind).push(elapsed);
     if (isDeepStrictEqual(actual, row.expected)) return;
     failures++;
-    const failure = { ...row, backend, status: "unresolved", observed: actual ?? { missing: true }, fixes: [] };
+    // A fixed case that regresses needs its own commit and PR history.
+    const failure = { version: row.version, backend, kind: row.kind, seed: row.seed, input: row.input,
+      expected: row.expected, status: "unresolved", observed: actual ?? { missing: true }, fixes: [] };
     example ??= failure;
     const key = identity(failure);
     if (!known.has(key)) {
@@ -71,39 +93,92 @@ export function run({
     }
   }
 
-  const startCpu = process.cpuUsage();
-  const start = now();
-  for (const row of corpus) check(row);
+  for (const row of saved) check(row);
   const afterCorpus = now();
-  for (let i = 0; i < count; ++i) check(generate((seed + i) >>> 0));
+  const corpusCpuUs = process.cpuUsage(startCpu);
+  const corpusFailures = failures;
+  for (let i = 0; i < count; ++i) check(adapter.generate((seed + i) >>> 0));
   const generatedMs = now() - afterCorpus, corpusMs = afterCorpus - start;
-  const cpu = process.cpuUsage(startCpu);
+  const cpuUs = process.cpuUsage(startCpu);
+  const generatedCpuUs = { user: cpuUs.user - corpusCpuUs.user, system: cpuUs.system - corpusCpuUs.system };
+  if (![generatedMs, corpusMs].every(ms => Number.isFinite(ms) && ms >= 0)) throw Error("invalid measurement");
+
   const generatedLimitMs = limits.generatedMsPer4096 * Math.max(1, count / 4096);
-  if (corpusMs > limits.corpusMs) violations.push("corpus");
-  if (generatedMs > generatedLimitMs) violations.push("generated");
-  const timings = {};
+  function over(metric, actual, limit, unit) {
+    if (actual <= limit) return false;
+    violations.push(metric);
+    occurrences.push({ metric, actual, limit, unit });
+    return true;
+  }
+  const budgetBreaches = {
+    corpus: over("corpus", corpusMs, limits.corpusMs, "ms"),
+    generated: over("generated", generatedMs, generatedLimitMs, "ms"),
+    classes: [],
+  };
+  const timingsUs = {};
   for (const [kind, values] of samples) {
-    timings[kind] = distribution(values);
-    if (timings[kind].p99 > limits.p99Us[kind]) violations.push(kind);
+    timingsUs[kind] = distribution(values);
+    if (over(kind, timingsUs[kind].p99, limits.p99Us[kind], "p99-us")) budgetBreaches.classes.push(kind);
   }
 
-  const total = corpus.length + count;
-  const systemic = total >= 20 && failures >= total * 0.9;
+  // A growing archive of passing cases must not mask a systemic failure
+  // in newly generated schedules (or the reverse).
+  const flood = (n, broken) => n >= 20 && broken >= n * 0.9;
+  const systemic = flood(saved.length + count, failures) || flood(saved.length, corpusFailures) ||
+    flood(count, failures - corpusFailures);
+  if (failures) occurrences.push({ metric: "correctness", actual: failures, limit: 0, unit: "cases" });
+  const assessmentRequired = occurrences.length > 0;
   const report = {
-    backend, seed, count, saved: corpus.length, failures, systemic, violations, timingsUs: timings,
-    corpusMs, generatedMs, generatedLimitMs, limits, worker: { cores: availableParallelism(), cpuUs: cpu },
-    assessmentRequired: Boolean(failures || violations.length),
+    version: 1, backend, seed, count, saved: saved.length, failures, corpusFailures, systemic,
+    candidateCount: systemic ? 0 : candidates.length,
+    violations, timingsUs, corpusMs, generatedMs, generatedLimitMs, limits, budgetBreaches,
+    // This is a signal for investigation, never an automatic diagnosis.
+    corpusGrowthSuspected: budgetBreaches.corpus && !budgetBreaches.generated && !budgetBreaches.classes.length,
+    worker: { cores: availableParallelism(), node: process.versions.node,
+      wallMs: corpusMs + generatedMs, cpuUs, corpusCpuUs, generatedCpuUs },
+    assessmentRequired, assessment: { status: assessmentRequired ? "pending" : "clear", occurrences },
   };
   return { report, example, candidates: systemic ? [] : candidates };
 }
 
-// Never modify Git state or post data. A trusted, separate PR workflow can
-// consume the synthetic JSON Lines file on main. Avoid untrusted PR inputs.
+const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+function runCommit(env) {
+  const dispatched = env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.GITHUB_REF === "refs/heads/main";
+  const pinned = dispatched ? env.PAYMENT_FUZZ_SIGNIFICANT_WIP : undefined;
+  const commit = env.PAYMENT_FUZZ_COMMIT ?? (pinned || env.GITHUB_SHA);
+  return sha(commit) ? commit : null;
+}
+
+function file(env, name, backend, extension) {
+  if (!backends.includes(backend)) throw Error("unknown payment fuzzer backend");
+  return join(env.RUNNER_TEMP, "payment-" + name + "-" + process.pid + "-" + backend + extension);
+}
+
+// Store measurements for green runs too. Include the occurrence coordinates
+// even for several commits tested within one push or separate CI attempts.
+export function saveReport(report, env = process.env) {
+  if (!env.RUNNER_TEMP) return;
+  const path = file(env, "report", report.backend, ".json");
+  const data = { ...report, commit: runCommit(env), runId: env.GITHUB_RUN_ID ?? null,
+    runAttempt: env.GITHUB_RUN_ATTEMPT ?? null };
+  writeFileSync(path, JSON.stringify(data) + "\n", { flag: "wx" });
+  return path;
+}
+
+// No checkout mutation, credentials or network. Only a trusted dispatch
+// on main may opt in a significant WIP by its exact immutable commit.
 export function saveCandidates(candidates, env = process.env) {
   if (!candidates.length || env.GITHUB_REPOSITORY !== "developing-today/code" ||
-      env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_EVENT_NAME !== "push" || !env.RUNNER_TEMP) return;
-  const path = join(env.RUNNER_TEMP, "payment-failures-" + process.pid + ".jsonl");
-  const lines = candidates.map(row => JSON.stringify({ ...row, commit: env.GITHUB_SHA }));
+      env.GITHUB_REF !== "refs/heads/main" || !env.RUNNER_TEMP) return;
+  const commit = runCommit(env);
+  const wip = env.PAYMENT_FUZZ_SIGNIFICANT_WIP;
+  const allowed = (env.GITHUB_EVENT_NAME === "push" && !wip) ||
+    (env.GITHUB_EVENT_NAME === "workflow_dispatch" && commit === (wip || env.GITHUB_SHA));
+  if (!allowed || !commit) return;
+  const backend = candidates[0].backend;
+  if (!candidates.every(row => row.backend === backend)) throw Error("mixed payment failure backends");
+  const path = file(env, "failures", backend, ".jsonl");
+  const lines = candidates.map(row => JSON.stringify({ ...row, commit }));
   writeFileSync(path, lines.join("\n") + "\n", { flag: "wx" });
   return path;
 }

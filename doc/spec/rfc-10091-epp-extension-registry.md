@@ -32,20 +32,21 @@ The registry operates under the **Specification Required** policy (RFC 8126):
 
 ### 3.1 Required Form Fields (Sections 2.2.1-2.2.2)
 
-| Field | Constraints / Allowed Values |
-| --- | --- |
-| `Name of Extension` | Case-insensitive ASCII string, non-overlapping with existing names (non-ASCII forms may go in `Notes`) |
-| `Document Status` | RFCs: `Standards Track`, `Informational`, `Experimental`, `Historic`, or `BCP`; non-RFCs: always `Other` |
-| `Reference` | Permanent, publicly available RFC number or URL |
-| `Registrant Name and Email Address` | `<name>, <address>` (IETF Stream RFCs: `IETF, <iesg@ietf.org>`) |
-| `TLDs` | Comma-separated dot-prefixed TLDs (IDNs in RFC 5890 A-label format), `Any`, or `N/A` |
-| `IPR Disclosure` | `None` or URL to BCP 79 / third-party IPR disclosure |
-| `Status` | `Active` (implemented/in use) or `Inactive` (unused or reference specification unavailable) |
-| `Notes` | `None` or optional notes; MUST document rationale whenever `Status` changes |
+| Field                               | Constraints / Allowed Values                                                                             |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `Name of Extension`                 | Case-insensitive ASCII string, non-overlapping with existing names (non-ASCII forms may go in `Notes`)   |
+| `Document Status`                   | RFCs: `Standards Track`, `Informational`, `Experimental`, `Historic`, or `BCP`; non-RFCs: always `Other` |
+| `Reference`                         | Permanent, publicly available RFC number or URL                                                          |
+| `Registrant Name and Email Address` | `<name>, <address>` (IETF Stream RFCs: `IETF, <iesg@ietf.org>`)                                          |
+| `TLDs`                              | Comma-separated dot-prefixed TLDs (IDNs in RFC 5890 A-label format), `Any`, or `N/A`                     |
+| `IPR Disclosure`                    | `None` or URL to BCP 79 / third-party IPR disclosure                                                     |
+| `Status`                            | `Active` (implemented/in use) or `Inactive` (unused or reference specification unavailable)              |
+| `Notes`                             | `None` or optional notes; MUST document rationale whenever `Status` changes                              |
 
 ### 3.2 Request Operations and Lifecycle (Sections 2.2.3-2.2.4)
 
 Submissions to `iana@iana.org` (or the IANA web form) carry one record per form with a subject prefix:
+
 - `INSERT`: Add a new registry entry.
 - `MODIFY`: Replace an existing entry (normally registrant-initiated; a Designated Expert may update contact info if the registrant is unresponsive).
 - `DEACTIVATE`: Mark an entry `Inactive` (entries may transition `Active` <-> `Inactive`; Designated Experts should mark entries `Inactive` if their reference specification becomes consistently unavailable).

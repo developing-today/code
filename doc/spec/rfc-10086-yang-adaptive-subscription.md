@@ -36,6 +36,7 @@ In standard YANG-Push, a periodic subscription uses a fixed `period` leaf, forci
 ### 3.2 Update Trigger Augmentation
 
 The module augments `yp:update-trigger` across five subscription contexts:
+
 - `/sn:subscriptions/sn:subscription/yp:update-trigger`
 - `/sn:establish-subscription/sn:input/yp:update-trigger`
 - `/sn:modify-subscription/sn:input/yp:update-trigger`
@@ -44,13 +45,13 @@ The module augments `yp:update-trigger` across five subscription contexts:
 
 Each augmentation adds `case adaptive-periodic` containing:
 
-| Node | Type | Mandatory | Semantics |
-| --- | --- | --- | --- |
-| `list periodic` | key `name` (`string`) | yes (min-elements 1) | Named adaptive period policy entries |
-| `eval-expression` | `yang:xpath1.0` | yes | XPath 1.0 condition selecting this period |
-| `eval-interval` | `yp:centiseconds` | no | Evaluation cadence for `eval-expression` |
-| `period` | `yp:centiseconds` | yes | Push update interval when condition holds |
-| `anchor-time` | `yang:date-and-time` | no | Optional alignment anchor for periodic pushes |
+| Node              | Type                  | Mandatory            | Semantics                                     |
+| ----------------- | --------------------- | -------------------- | --------------------------------------------- |
+| `list periodic`   | key `name` (`string`) | yes (min-elements 1) | Named adaptive period policy entries          |
+| `eval-expression` | `yang:xpath1.0`       | yes                  | XPath 1.0 condition selecting this period     |
+| `eval-interval`   | `yp:centiseconds`     | no                   | Evaluation cadence for `eval-expression`      |
+| `period`          | `yp:centiseconds`     | yes                  | Push update interval when condition holds     |
+| `anchor-time`     | `yang:date-and-time`  | no                   | Optional alignment anchor for periodic pushes |
 
 ### 3.3 XPath 1.0 Evaluation Rules
 
@@ -91,5 +92,6 @@ When the publisher switches the active push period, it sends `notification adapt
 ## 6. IANA Considerations
 
 IANA registered the following entries for RFC 10086:
+
 - **XML Registry (`ns`):** URI `urn:ietf:params:xml:ns:yang:ietf-adaptive-subscription`, Registrant Contact: IESG, XML: N/A.
 - **YANG Module Names Registry:** Name `ietf-adaptive-subscription`, Namespace `urn:ietf:params:xml:ns:yang:ietf-adaptive-subscription`, Prefix `adaps`, Maintained by IANA: `N`, Reference: RFC 10086.
