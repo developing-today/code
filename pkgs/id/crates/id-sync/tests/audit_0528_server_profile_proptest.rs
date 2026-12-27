@@ -83,9 +83,9 @@ proptest! {
                 let avail = fc.available_credit();
                 let res = fc.try_consume(amount);
                 if was_paused {
-                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })), "expected Paused error");
                 } else if amount > avail {
-                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected WindowExhausted error");
                 } else {
                     prop_assert!(res.is_ok());
                 }
