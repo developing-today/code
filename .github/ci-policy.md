@@ -76,8 +76,11 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   runs on branch pushes touching the payments directory, the specific
   wallet, consent, purchase, storage, release and ledger entry points,
   their payment tests, or the simulation workflow and scripts. The agreement
-  checker pins these paths individually (#32970). Once a push matches, test
-  every revision and the tip even when per-commit paths are missing.
+  checker pins these paths individually (#32970). Always test the qualifying
+  tip, merge commits and each payment revision. Skip a single-parent
+  intermediate revision only after its exact GitHub commit response proves
+  all changed paths, including prior names, unrelated (#32976). Keep any
+  revision with missing, incomplete or ambiguous evidence.
   Simulation has read-only access. Only a clean main
   job can propose failure corpus PRs. No PR events, tag runs, cancellation,
   auto-retries or automatic budget increases.
