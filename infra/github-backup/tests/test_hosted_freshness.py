@@ -408,7 +408,8 @@ class SourceFailureTests(unittest.TestCase):
         for leg in ("plain_mirror", "drive_bundles", "cloudflare_rehost"):
             self.assertEqual(leg_status(report, leg, REPOS[0]), hf.FAILED, leg)
         self.assertEqual(leg_status(report, "source"), hf.FAILED)
-        self.assertEqual(leg_status(report), hf.FRESH)
+        self.assertNotIn("d1_export", report["legs"])
+        self.assertNotIn("r2_bundles", report["legs"])
         self.assertEqual(report["verdict"], "attention")
 
 
