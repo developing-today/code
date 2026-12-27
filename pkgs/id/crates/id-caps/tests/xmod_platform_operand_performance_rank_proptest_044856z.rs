@@ -119,15 +119,15 @@ proptest! {
             let Err(err) = result else {
                 return Err(TestCaseError::fail("unbacked Fallback::Refuse unexpectedly succeeded"));
             };
-            prop_assert_eq!(err.platform, "desk");
+            prop_assert_eq!(err.platform.as_str(), "desk");
             prop_assert_eq!(err.missing.len(), 1);
             prop_assert_eq!(err.missing[0].component.as_str(), comp_name.as_str());
             if !has_component {
-                prop_assert_eq!(err.missing[0].why, Absence::MissingComponent);
+                prop_assert_eq!(&err.missing[0].why, &Absence::MissingComponent);
             } else {
                 prop_assert_eq!(
-                    err.missing[0].why,
-                    Absence::MissingCapabilities(vec![cap_name.to_owned()])
+                    &err.missing[0].why,
+                    &Absence::MissingCapabilities(vec![cap_name.to_owned()])
                 );
             }
             prop_assert!(err.to_string().contains(&comp_name));
