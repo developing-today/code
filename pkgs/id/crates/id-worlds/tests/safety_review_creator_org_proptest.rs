@@ -308,7 +308,7 @@ proptest! {
         prop_assert_eq!(view.totals.worlds, 3);
         prop_assert_eq!(view.totals.programs, u64::try_from(programs.len()).unwrap_or(0));
         prop_assert_eq!(view.totals.drafts + view.totals.published, view.totals.programs);
-        prop_assert_eq!(view.announcements, Section::Unavailable(ViewUnavailable::ScheduleNotLoaded));
+        prop_assert_eq!(&view.announcements, &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded));
 
         let grouped_total: usize = view.groups.iter().map(|g| g.programs.len()).sum();
         match grouping {
@@ -331,8 +331,8 @@ proptest! {
         let json_str = view.to_json().expect("serialize view");
         let mut json_val: serde_json::Value = serde_json::from_str(&json_str).expect("parse view json");
         prop_assert_eq!(check_schema_version(&json_val), Ok(ORG_VIEW_SCHEMA_VERSION));
-        prop_assert_eq!(json_val["announcements"]["value"], serde_json::Value::Null);
-        prop_assert_eq!(json_val["announcements"]["reason"], "schedule_not_loaded");
+        prop_assert_eq!(json_val["announcements"]["value"].clone(), serde_json::Value::Null);
+        prop_assert_eq!(json_val["announcements"]["reason"].clone(), "schedule_not_loaded");
 
         json_val["schema_version"] = serde_json::json!(bad_schema_version);
         prop_assert_eq!(check_schema_version(&json_val), Err(Some(bad_schema_version)));
