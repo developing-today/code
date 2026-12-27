@@ -67,6 +67,10 @@ export class NamespaceDelegates {
     // A group assertion can never confer authority over a reserved root.
     if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_canonical'").length)
       check(!sql("SELECT 1 FROM namespace_canonical WHERE id=?", namespace).length);
+    // Pinning a foreign root never makes its path a local group, even
+    // after expiry or withdrawal of the mirror.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_mirrors'").length)
+      check(!sql("SELECT 1 FROM namespace_mirrors WHERE namespace=? LIMIT 1", namespace).length);
     const group = this.trust.group?.(namespace);
     check(group && group.namespace === namespace && typeof group.owner === "string" &&
       group.owner.startsWith("group:") && graphId(group.owner.slice(6)) && graphId(group.era));
