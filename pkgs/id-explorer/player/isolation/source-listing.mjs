@@ -5,11 +5,16 @@ import { showDemoCheck } from "./listing-check.mjs";
 
 const mounted = new WeakMap();
 
-export async function showSourceListing(region, query, host) {
+export function requireListingRegion(region) {
   const doc = region.ownerDocument;
   if (!region.isConnected || doc !== globalThis.document || globalThis !== globalThis.top ||
       region === doc.body || region === doc.documentElement || !doc.body.contains(region))
     throw Error("trusted-host-required");
+  return doc;
+}
+
+export async function showSourceListing(region, query, host) {
+  const doc = requireListingRegion(region);
   mounted.get(region)?.();
   const own = () => mounted.get(region) === clear;
   const lifetime = new AbortController();

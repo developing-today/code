@@ -1,7 +1,7 @@
 // The port belongs to the trusted player, never to the guest. Its peer is
 // serveRelease. Local trust roots, budgets, wallet and observer do not cross.
 import { releaseQuery, resolveRelease } from "../../src/named-release.mjs";
-import { showSourceListing } from "./source-listing.mjs";
+import { requireListingRegion, showSourceListing } from "./source-listing.mjs";
 
 const unavailable = () => Error("release-unavailable");
 const pingMs = 1000, waitMs = 3000;
@@ -129,6 +129,10 @@ export function openConnectedRelease(port, input, runtime) {
   return use(port, input, runtime, resolveRelease);
 }
 
-export function showConnectedRelease(region, port, input, runtime) {
+export async function showConnectedRelease(region, port, input, runtime) {
+  // Do not fetch a private closure for a frame or detached listing.
+  // showSourceListing repeats this guard when the handshake finishes.
+  try { requireListingRegion(region); }
+  catch (error) { port.close(); throw error; }
   return use(port, input, runtime, (query, host) => showSourceListing(region, query, host));
 }

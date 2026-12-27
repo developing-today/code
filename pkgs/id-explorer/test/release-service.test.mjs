@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { once } from "node:events";
-import { openConnectedRelease } from "../player/isolation/release-client.mjs";
+import { openConnectedRelease, showConnectedRelease } from "../player/isolation/release-client.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { serveRelease } from "../src/release-service.mjs";
 import { isNamedRelease } from "../src/named-release.mjs";
@@ -248,4 +248,27 @@ test("a connected session preserves the local fuel limit even if its observer fa
   assert.equal(result.reason, "fuel");
   assert.equal(observed.outcome, "fuel");
   assert.equal(observed.source, f.runtime.budget.source);
+});
+
+test("a detached region is refused before requesting a listing or any private file", async t => {
+  const f = await fixture(t);
+  const { service, client } = f.pair();
+  await assert.rejects(showConnectedRelease({ isConnected: false }, client, f.query, f.runtime),
+    /trusted-host-required/);
+  await stopped(service.signal);
+  assert.deepEqual(f.readers, []);
+});
+
+test("cancelling the trusted host during a transfer leaves no live channel", async t => {
+  const f = await fixture(t);
+  const interrupted = new AbortController();
+  const original = f.archive.read;
+  f.archive.read = (reader, id) => {
+    if (id === f.wasm.id) interrupted.abort();
+    return original(reader, id);
+  };
+  const { service, client } = f.pair({ signal: interrupted.signal });
+  await assert.rejects(openConnectedRelease(client, f.query, f.runtime), refused);
+  await stopped(service.signal);
+  assert.equal(service.signal.reason, "disconnected");
 });
