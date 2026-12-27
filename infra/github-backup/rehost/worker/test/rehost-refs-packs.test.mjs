@@ -439,6 +439,187 @@ test("real fresh and stale Git clients recover through the self-contained genera
   assert.deepEqual(requestedPacks, [fullKey, fullKey]);
 });
 
+test("real Git smart-HTTP proofs: Gen-2 delta delivery, missing-delta full fallback, fork ref refusal, and atomic pointer retention", { timeout: 30_000 }, async (t) => {
+  // Oracle:
+  // 1. A Gen-2 client whose advertised have matches delta.base_oids receives
+  //    deltaKey (not full/base) and verifies Gen-1/Gen-2/Gen-3 via cat-file -e.
+  // 2. When deltaKey vanishes from R2, fetchSelectedPack() preserves parsed.wants
+  //    and falls back to the covering kind="full" pack (never an uncovered base).
+  // 3. Private/fork refs/pull/* refs never appear in `git ls-remote` and fetching
+  //    their OIDs fails with an in-band ERR pkt-line.
+  // 4. If a Gen-N+1 manifest/pack is missing or unpublished while refs.json still
+  //    points at Gen-N, real Git continues reading Gen-N cleanly.
+  const root = mkdtempSync(join(tmpdir(), "rehost-m2b-proofs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, "source");
+  mkdirSync(source);
+  const gitClient = promisify(execFile);
+  const runGitClient = async (...args) => {
+    const { stdout } = await gitClient("git", args, { encoding: "utf8", timeout: 15_000 });
+    return stdout.trim();
+  };
+  const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "rehost-test");
+  git("config", "user.email", "rehost-test@example.invalid");
+
+  writeFileSync(join(source, "log.txt"), "gen1\n");
+  git("add", "log.txt");
+  git("commit", "-m", "gen1");
+  const gen1 = git("rev-parse", "HEAD");
+
+  writeFileSync(join(source, "log.txt"), "gen1\ngen2\n");
+  git("commit", "-am", "gen2");
+  const gen2 = git("rev-parse", "HEAD");
+
+  // Clone client at Gen-2 so its advertised `have` matches delta.base_oids = [gen2].
+  const gen2Client = join(root, "gen2-client");
+  execFileSync("git", ["clone", `file://${source}`, gen2Client], { encoding: "utf8" });
+  const gen2MissingDeltaClient = join(root, "gen2-missing-delta-client");
+  execFileSync("git", ["clone", `file://${source}`, gen2MissingDeltaClient], { encoding: "utf8" });
+
+  writeFileSync(join(source, "log.txt"), "gen1\ngen2\ngen3\n");
+  git("commit", "-am", "gen3");
+  const gen3 = git("rev-parse", "HEAD");
+
+  // Private fork PR commit (must NEVER appear in ls-remote or be fetchable).
+  git("checkout", "-b", "secret-fork-pr", gen2);
+  writeFileSync(join(source, "secret.txt"), "private fork payload\n");
+  git("add", "secret.txt");
+  git("commit", "-m", "secret fork pr");
+  const privatePrOid = git("rev-parse", "HEAD");
+  git("checkout", "main");
+
+  const oldBasePack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--stdout"], {
+    input: `${gen1}\n`,
+  });
+  const fullPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--stdout"], {
+    input: `${gen3}\n`,
+  });
+  const deltaPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--stdout"], {
+    input: `${gen3}\n^${gen2}\n`,
+  });
+
+  const oldBaseKey = "generations/gen-20261227-01/base.pack";
+  const fullKey = "generations/gen-20261227-03/full.pack";
+  const deltaKey = "generations/gen-20261227-03/delta.pack";
+
+  const docGen3 = {
+    version: 2,
+    repo: REPO,
+    generation_id: "gen-20261227-03",
+    head_ref: "refs/heads/main",
+    head: gen3,
+    pack: oldBaseKey,
+    packs: [
+      { key: oldBaseKey, kind: "base", covers_oids: [gen1] },
+      { key: fullKey, kind: "full", covers_oids: [gen3] },
+      { key: deltaKey, kind: "delta", base_oids: [gen2], covers_oids: [gen3] },
+    ],
+    refs: [
+      { name: "refs/heads/main", oid: gen3, peeled: null },
+      { name: "refs/pull/42/head", oid: privatePrOid, peeled: null, fork: true, visibility: "private" },
+    ],
+  };
+
+  let activeDoc = docGen3;
+  let dropDelta = false;
+  const requestedPacks = [];
+  const r2 = {
+    async get(key) {
+      if (key === `${REPO}/refs.json`) return { async json() { return activeDoc; } };
+      const packKey = key.slice(`${REPO}/`.length);
+      if ([oldBaseKey, fullKey, deltaKey].includes(packKey)) {
+        requestedPacks.push(packKey);
+      }
+      if (packKey === deltaKey && dropDelta) return null;
+      const map = {
+        [oldBaseKey]: oldBasePack,
+        [fullKey]: fullPack,
+        [deltaKey]: deltaPack,
+      };
+      const bytes = map[packKey];
+      return bytes
+        ? { body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }) }
+        : null;
+    },
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const request = new Request(`http://127.0.0.1:${server.address().port}${req.url}`, {
+        method: req.method,
+        headers: req.headers,
+        ...(chunks.length ? { body: Buffer.concat(chunks), duplex: "half" } : {}),
+      });
+      const response = await worker.fetch(request, { REHOST: r2 });
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch (error) {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end(String(error));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const remote = `http://127.0.0.1:${server.address().port}/${REPO}`;
+
+  // 1. Gen-2 client matching delta.base_oids receives deltaKey and has Gen-1/2/3.
+  requestedPacks.length = 0;
+  await runGitClient("-C", gen2Client, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main");
+  assert.equal(await runGitClient("-C", gen2Client, "rev-parse", "refs/remotes/rehost/main"), gen3);
+  await runGitClient("-C", gen2Client, "cat-file", "-e", gen1);
+  await runGitClient("-C", gen2Client, "cat-file", "-e", gen2);
+  await runGitClient("-C", gen2Client, "cat-file", "-e", gen3);
+  assert.deepEqual(requestedPacks, [deltaKey]);
+
+  // 2. Missing-delta R2 object fallback serves covering fullKey (NOT uncovered oldBaseKey).
+  dropDelta = true;
+  requestedPacks.length = 0;
+  await runGitClient("-C", gen2MissingDeltaClient, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main");
+  assert.equal(await runGitClient("-C", gen2MissingDeltaClient, "rev-parse", "refs/remotes/rehost/main"), gen3);
+  await runGitClient("-C", gen2MissingDeltaClient, "cat-file", "-e", gen1);
+  await runGitClient("-C", gen2MissingDeltaClient, "cat-file", "-e", gen2);
+  await runGitClient("-C", gen2MissingDeltaClient, "cat-file", "-e", gen3);
+  assert.deepEqual(requestedPacks, [deltaKey, fullKey]);
+  dropDelta = false;
+
+  // 3. Private/fork refs/pull/* never appear in `git ls-remote` and are refused on fetch.
+  const lsRemote = await runGitClient("ls-remote", remote);
+  assert.equal(lsRemote.includes("refs/pull/42/head"), false);
+  assert.equal(lsRemote.includes(privatePrOid), false);
+  const deniedFetch = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([privatePrOid]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(deniedFetch.status, 200);
+  const deniedLines = parsePktLines(await deniedFetch.text());
+  assert.ok(deniedLines[0].startsWith(`ERR object not in this rehost: ${privatePrOid}`));
+
+  // 4. Atomic pointer retention: refs.json remains pinned to Gen-2 when Gen-3 fails to publish.
+  activeDoc = {
+    version: 2,
+    repo: REPO,
+    generation_id: "gen-20261227-02",
+    head_ref: "refs/heads/main",
+    head: gen2,
+    pack: fullKey,
+    packs: [{ key: fullKey, kind: "full", covers_oids: [gen2] }],
+    refs: [{ name: "refs/heads/main", oid: gen2, peeled: null }],
+  };
+  const retainedClient = join(root, "retained-client");
+  await runGitClient("clone", remote, retainedClient);
+  assert.equal(await runGitClient("-C", retainedClient, "rev-parse", "HEAD"), gen2);
+});
+
 test("selectPack refuses unsafe pack keys and never escapes repo prefix", async () => {
   // Oracle: R2 key confinement invariant — only safe relative paths under <owner>/<repo>/.
   const badKeys = [
