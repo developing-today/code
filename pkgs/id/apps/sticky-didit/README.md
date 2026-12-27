@@ -77,3 +77,12 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+`sticky-didit` targets three Roc platform bindings sharing `core/App.roc` (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`, `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["document.put", "notes"]`):
+
+- **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+- **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
+- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
+- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"`, subscribing to the `notes` host stream while declaring `permissions = ["document.put", "notes"]` and `purity = "impure"` in `app.toml`.
