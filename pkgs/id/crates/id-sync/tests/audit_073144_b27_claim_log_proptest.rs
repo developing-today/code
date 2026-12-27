@@ -235,7 +235,7 @@ proptest! {
         prop_assert_eq!(log.iter().count(), 2);
 
         // Evidence records are strictly reputation-neutral.
-        let evidence = log.evidence();
+        let evidence: Vec<_> = log.evidence().collect();
         prop_assert_eq!(evidence.len(), 2);
         for ev in &evidence {
             prop_assert!(!ev.alters_reputation_score());
