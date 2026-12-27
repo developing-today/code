@@ -1,10 +1,20 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
+import { escalate, escalations, queue } from "./receipt-queue.mjs";
+import { hasBacklog, publishRecordings } from "./publish-recordings.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
 const statements = [
+  "CREATE TABLE IF NOT EXISTS ledger_escalation (tx_id TEXT NOT NULL, account TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(tx_id,account,seq))",
+  "CREATE TABLE IF NOT EXISTS ledger_recordings (seq INTEGER PRIMARY KEY, tx_id TEXT UNIQUE NOT NULL, hash TEXT NOT NULL, target TEXT)",
+  "CREATE INDEX IF NOT EXISTS ledger_unpublished ON ledger_recordings(seq) WHERE target IS NULL",
+  `CREATE TRIGGER IF NOT EXISTS recording_target BEFORE UPDATE ON ledger_recordings
+    WHEN OLD.target IS NOT NULL OR NEW.seq!=OLD.seq OR NEW.tx_id!=OLD.tx_id OR NEW.hash!=OLD.hash
+    BEGIN SELECT RAISE(ABORT, 'immutable transfer recording'); END`,
+  `CREATE TRIGGER IF NOT EXISTS recording_keep BEFORE DELETE ON ledger_recordings
+    BEGIN SELECT RAISE(ABORT, 'immutable transfer recording'); END`,
   "CREATE TABLE IF NOT EXISTS ledger_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_log (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, event TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_tx (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
@@ -67,6 +77,9 @@ export class CurrencyLedger {
       });
     }
     requireLedger(this.load("unit") === unit, "unit-mismatch");
+    // An upgraded unit can have a checkpoint and no remaining alarm.
+    if (hasBacklog(this) && await this.storage.getAlarm() === null)
+      await this.storage.setAlarm(Date.now() + 1000);
     this.unit = unit;
   }
 
@@ -187,6 +200,12 @@ export class CurrencyLedger {
   }
 
   async checkpoint() {
+    const published = await this.publishTip();
+    await publishRecordings(this);
+    return published;
+  }
+
+  async publishTip() {
     const current = this.tip();
     if (!current.count) return null;
     let published = this.load("published");
@@ -215,7 +234,13 @@ export class CurrencyLedger {
     return this.serial(async () => {
       try {
         await this.open(this.load("unit"));
-        await this.checkpoint();
+        if (hasBacklog(this)) {
+          await publishRecordings(this);
+          // A short continuation alarm cannot publish another hourly
+          // checkpoint just because new settlements arrived during drain.
+          if (!hasBacklog(this) && this.tip().count > this.load("published").record.count)
+            await this.storage.setAlarm(Date.now() + checkpointInterval);
+        } else await this.checkpoint();
       } catch (error) {
         await this.storage.setAlarm(Date.now() + checkpointInterval);
         throw error;
@@ -234,6 +259,9 @@ export class CurrencyLedger {
         switch (op) {
           case "submit": return this.submit(value);
           case "account": return this.account(value);
+          case "queue": return queue(this, value);
+          case "escalate": return escalate(this, value);
+          case "escalations": return escalations(this, value);
           case "statement": return statement(this, value);
           case "verify": return verification(this, value);
           case "after":
