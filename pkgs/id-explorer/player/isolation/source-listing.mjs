@@ -1,6 +1,7 @@
 // Private, top-level host only. The host supplies a scoped name resolver,
 // catalog and live session. There is no guest route or arbitrary object read.
 import { resolveRelease } from "../../src/named-release.mjs";
+import { appendReleasePlayer } from "./release-player.mjs";
 import { showDemoCheck } from "./listing-check.mjs";
 
 const mounted = new WeakMap();
@@ -172,6 +173,8 @@ export async function showSourceListing(region, query, host) {
   });
   demos.append(...controls, report);
   listing.append(demos);
+  // Only a trusted host can opt into the private command player.
+  if (host.interactive) appendReleasePlayer(listing, release, host.interactive, current, signal);
   region.replaceChildren(listing);
   return clear;
 }
