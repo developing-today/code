@@ -147,6 +147,7 @@ export async function evaluateCapability({ chain, app, account, unit, kind, amou
 
 const extraFields = {
   issuance: [],
+  "purchase-issuance": ["purchase_id", "policy_id", "method"],
   transfer: ["fee", "proposal"],
   grant: ["fee", "path", "purpose"],
   charge: ["fee", "path", "purpose"],
@@ -213,6 +214,7 @@ export async function verifyParties(proposal, policy, now) {
       }
     }
     switch (op.kind) {
+      case "purchase-issuance":
       case "issuance":
         requireLedger(mode === "direct" && principal === policy.issuer && capability_id === undefined,
           "issuer-only");
