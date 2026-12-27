@@ -14,10 +14,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 mod author;
+mod close;
 mod chunks;
 mod wire;
 pub mod witness;
 pub use author::{Batch, DocumentConflict, Session, SignedBatch};
+pub use close::{ClosedSession, SessionClose, SessionRecord};
 
 const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("collab_records_v1");
