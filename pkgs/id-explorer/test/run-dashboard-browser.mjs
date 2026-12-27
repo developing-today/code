@@ -189,19 +189,19 @@ try {
   // separate workerd actor and read them back from brand-new handles.
   const tags = { ...proof.scope, source: "owned-dashboard", cache: "cold" };
   const call = await sqliteMeter({ after: close => { dispose = close; } }, tags);
-  const host = (action, args, roles) => call(action, args, { tags, roles,
+  const stored = (action, args, roles) => call(action, args, { tags, roles,
     options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000 }, at: Date.now() });
   const scopeHash = value => createHash("sha256").update(value).digest("hex");
   for (const { component, input } of [...server, ...proof.observations]) {
     const origin = { component, deployment: scopeHash("fleet-proof"), instance: scopeHash(component) };
-    assert.equal(await host("span", [origin, input], ["write", "span"]), true);
+    assert.equal(await stored("span", [origin, input], ["write", "span"]), true);
   }
   for (const pair of proof.receipts)
-    assert.equal(await host("observe", pair, ["write"]), true);
+    assert.equal(await stored("observe", pair, ["write"]), true);
   for (let i = 0; i < proof.frames.length; i += 256)
-    assert.equal(await host("frames", [proof.frames.slice(i, i + 256)], ["write"]), true);
-  const { spans } = await host("spans", [], ["receipts"]);
-  const { receipts } = await host("read", [], ["receipts"]);
+    assert.equal(await stored("frames", [proof.frames.slice(i, i + 256)], ["write"]), true);
+  const { spans } = await stored("spans", [], ["receipts"]);
+  const { receipts } = await stored("read", [], ["receipts"]);
   const byComponent = Object.fromEntries(spans.map(row => [row.component, row]));
   assert.deepEqual(Object.keys(byComponent).sort(), ["browser", "graph", "host", "server"]);
   assert.equal(byComponent.server.parentSpanId, root.spanId);
@@ -214,8 +214,8 @@ try {
   assert.ok([...receipts, ...spans].every(row => row.traceId === root.traceId));
   assert.equal(new Set([...receipts, ...spans].map(row => row.spanId)).size, 7);
   assert.doesNotMatch(JSON.stringify({ receipts, spans }), /<b>|private|app\.wasm/);
-  const persisted = await host("report", [600000], ["aggregate"]);
-  const stages = await host("stages", [600000, { query: "batch" }], ["aggregate"]);
+  const persisted = await stored("report", [600000], ["aggregate"]);
+  const stages = await stored("stages", [600000, { query: "batch" }], ["aggregate"]);
   assert.equal(stages.n, 1);
   assert.equal(stages.series[0].totals.requests, 1);
   assert.equal(persisted.metrics.frameMs.n, proof.frameCount);
