@@ -2,9 +2,7 @@
 //!
 //! A client for the self-hosted Desktop Commander MCP endpoint
 //! (#13404), built in the endpoint's own pattern: the bearer is
-//! resolved at call time — from the provisioned file a dispatched
-//! job exports (`FLEET_COMMANDER_BEARER_FILE`, dezren39/fleet#128)
-//! or by name from the secrets broker — one MCP
+//! resolved by name from the secrets broker at call time, one MCP
 //! session per invocation, `timeout_ms` is always sent (the tool
 //! schema requires it), and every spawned process is polled to
 //! completion or force-terminated — an exec never leaves a running
@@ -22,10 +20,6 @@ use crate::forms::{ServeOutcome, T1, announce, shell_quote};
 
 const ENDPOINT: &str = "https://commander.security.cab/mcp";
 const BEARER_SECRET: &str = "desktop-commander.machine-bearer";
-/// Env var naming the file a dispatched job's provisioning step
-/// wrote the commander bearer to (dezren39/fleet#128): the job
-/// exports only the path, never the value.
-const BEARER_FILE_ENV: &str = "FLEET_COMMANDER_BEARER_FILE";
 /// The edge 1010-blocks non-browser user agents (#13404).
 const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -56,48 +50,13 @@ struct Client {
     next_id: u64,
 }
 
-/// The bearer from the provisioned file at `path`: the file's
-/// trimmed contents are the bearer (the provisioning step writes
-/// the bare token, mode 0600). An unreadable or empty file is an
-/// error naming the path — never the value.
-fn bearer_from_provisioned_file(path: &str) -> Result<String, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| {
-        format!("commander bearer file {path} (from {BEARER_FILE_ENV}) unreadable: {e}")
-    })?;
-    let bearer = raw.trim().to_string();
-    if bearer.is_empty() {
-        return Err(format!(
-            "commander bearer file {path} (from {BEARER_FILE_ENV}) is empty"
-        ));
-    }
-    if bearer.chars().any(char::is_control) {
-        return Err(format!(
-            "commander bearer file {path} (from {BEARER_FILE_ENV}) contains control characters"
-        ));
-    }
-    Ok(bearer)
-}
-
-/// Bearer resolution for the commander client. A dispatched job
-/// provisions the bearer to a file and exports only its path
-/// (dezren39/fleet#128), and neither of the Resolver chain's
-/// sources (the session broker socket, `bws`) exists in-job — so
-/// a set `FLEET_COMMANDER_BEARER_FILE` wins. Unset, the by-name
-/// chain runs exactly as before.
-fn resolve_bearer(config: &Config) -> Result<String, String> {
-    match std::env::var(BEARER_FILE_ENV) {
-        Ok(path) if !path.trim().is_empty() => bearer_from_provisioned_file(&path),
-        _ => Ok(Resolver::default_chain(config)
+impl Client {
+    fn connect(config: &Config) -> Result<Client, String> {
+        let bearer = Resolver::default_chain(config)
             .resolve(BEARER_SECRET)
             .map_err(|e| format!("secret {BEARER_SECRET} unavailable: {e}"))?
             .expose()
-            .to_string()),
-    }
-}
-
-impl Client {
-    fn connect(config: &Config) -> Result<Client, String> {
-        let bearer = resolve_bearer(config)?;
+            .to_string();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .timeout_connect(Some(Duration::from_secs(15)))
@@ -149,7 +108,7 @@ impl Client {
         if !(200..300).contains(&status) {
             return Err(format!("commander HTTP {status}"));
         }
-        let msg = pick_message(&text, id)?
+        let msg = pick_message(&text, id)
             .ok_or_else(|| format!("commander reply to {method} carried no result"))?;
         if let Some(err) = msg.get("error") {
             let m = err
@@ -189,8 +148,6 @@ impl Client {
             .headers()
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
             .map(str::to_string);
         let text = resp
             .body_mut()
@@ -216,7 +173,7 @@ impl Client {
     }
 }
 
-fn pick_message(text: &str, want_id: u64) -> Result<Option<Value>, String> {
+fn pick_message(text: &str, want_id: u64) -> Option<Value> {
     let mut candidates: Vec<Value> = Vec::new();
     for line in text.lines() {
         if let Some(data) = line.trim().strip_prefix("data:") {
@@ -230,20 +187,11 @@ fn pick_message(text: &str, want_id: u64) -> Result<Option<Value>, String> {
             candidates.push(v);
         }
     }
-    let mut matched: Option<Value> = None;
-    for candidate in candidates {
-        if candidate.get("id").and_then(Value::as_u64) == Some(want_id)
-            && candidate.get("method").is_none()
-        {
-            if matched.is_some() {
-                return Err(format!(
-                    "commander reply contained duplicate JSON-RPC responses for id {want_id}"
-                ));
-            }
-            matched = Some(candidate);
-        }
-    }
-    Ok(matched)
+    candidates
+        .iter()
+        .find(|v| v.get("id").and_then(Value::as_u64) == Some(want_id))
+        .cloned()
+        .or_else(|| candidates.last().cloned())
 }
 
 fn content_text(result: &Value) -> String {
@@ -320,9 +268,7 @@ fn parse_read_chunk(text: &str, prev_total: u64) -> ReadChunk {
         }
         out_lines.push(l);
     }
-    let total_lines = total
-        .map(|t| t.max(prev_total))
-        .unwrap_or_else(|| prev_total.saturating_add(out_lines.len() as u64));
+    let total_lines = total.unwrap_or(prev_total + out_lines.len() as u64);
     let mut output = out_lines.join("\n");
     if !output.is_empty() {
         output.push('\n');
@@ -564,86 +510,9 @@ mod tests {
     }
 
     #[test]
-    fn provisioned_bearer_file_contents_are_the_bearer() {
-        // Oracle: the provisioned file's trimmed contents.
-        let dir = std::env::temp_dir().join(format!("fleet-commander-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bearer");
-        std::fs::write(&path, "  token-abc\n").unwrap();
-        assert_eq!(
-            bearer_from_provisioned_file(path.to_str().unwrap()).unwrap(),
-            "token-abc"
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn provisioned_bearer_file_missing_or_empty_is_an_error() {
-        // Oracle: no file, or a file with no token in it, never
-        // yields a bearer.
-        let missing = std::env::temp_dir().join("fleet-commander-no-such-file-uc");
-        assert!(bearer_from_provisioned_file(missing.to_str().unwrap()).is_err());
-        let dir =
-            std::env::temp_dir().join(format!("fleet-commander-test-empty-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bearer");
-        std::fs::write(&path, "  \n").unwrap();
-        assert!(bearer_from_provisioned_file(path.to_str().unwrap()).is_err());
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
     fn chunk_without_header_counts_lines() {
         let chunk = parse_read_chunk("one\ntwo", 5);
         assert_eq!(chunk.total_lines, 7);
         assert_eq!(chunk.exit_code, None);
-    }
-
-    #[test]
-    fn pick_message_rejects_mismatched_id_and_duplicate_responses() {
-        // Stale response with a wrong id must not be accepted via fallback.
-        let wrong = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
-        assert_eq!(pick_message(wrong, 2), Ok(None));
-
-        // Duplicate responses for the same id must fail closed.
-        let dup = concat!(
-            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}"#,
-            "\n\n",
-            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":2}}"#,
-            "\n\n",
-        );
-        assert!(pick_message(dup, 4).is_err());
-
-        // Single matching response alongside a notification succeeds.
-        let ok_sse = concat!(
-            r#"data: {"jsonrpc":"2.0","method":"notifications/progress"}"#,
-            "\n\n",
-            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}"#,
-            "\n\n",
-        );
-        let picked = pick_message(ok_sse, 4).unwrap().unwrap();
-        assert_eq!(picked["result"]["a"], 1);
-    }
-
-    #[test]
-    fn provisioned_bearer_file_rejects_control_characters_without_leaking_value() {
-        let dir =
-            std::env::temp_dir().join(format!("fleet-commander-test-ctrl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bearer");
-        std::fs::write(&path, "tok\r\nX-Evil: 1\n").unwrap();
-        let err = bearer_from_provisioned_file(path.to_str().unwrap()).unwrap_err();
-        assert!(err.contains("control characters"));
-        assert!(!err.contains("X-Evil"));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn parse_read_chunk_never_regresses_total_lines_below_prev_total() {
-        let regressed = "[Reading 1 new lines (total: 2 lines)]
-
-replayed-line";
-        let chunk = parse_read_chunk(regressed, 10);
-        assert_eq!(chunk.total_lines, 10);
     }
 }

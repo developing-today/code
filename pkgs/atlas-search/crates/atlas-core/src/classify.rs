@@ -391,7 +391,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
     //    is confirmed secret-bearing regardless of label claims.
     if !ctx.detector_hits.is_empty() {
         return finish(
-            Sensitivity::Sensitive,
+            Sensitivity::SecretBearing,
             None,
             DecisionOutcome::ConfirmedSecret,
             None,
@@ -405,7 +405,6 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
 
     // 2. A present-but-unreadable safety value (chunk or label)
     //    is contradictory evidence: fail closed, unresolved.
-    //    Published labels dual-read canonical spellings (#13506 stage 2).
     let chunk_legacy = ctx
         .chunk_legacy_sensitivity
         .as_deref()
@@ -414,11 +413,11 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
         .label_sensitivity
         .as_deref()
         .filter(|s| !s.trim().is_empty());
-    if chunk_legacy.is_some_and(|s| Sensitivity::from_published_name(s).is_none())
-        || label_sens.is_some_and(|s| Sensitivity::from_published_name(s).is_none())
+    if chunk_legacy.is_some_and(|s| Sensitivity::from_name(s).is_none())
+        || label_sens.is_some_and(|s| Sensitivity::from_name(s).is_none())
     {
         return finish(
-            Sensitivity::Sensitive,
+            Sensitivity::SecretBearing,
             None,
             DecisionOutcome::Unresolved,
             Some(REASON_CONTRADICTORY),
@@ -426,8 +425,8 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             Vec::new(),
         );
     }
-    let chunk_legacy = chunk_legacy.and_then(Sensitivity::from_published_name);
-    let label_sens = label_sens.and_then(Sensitivity::from_published_name);
+    let chunk_legacy = chunk_legacy.and_then(Sensitivity::from_name);
+    let label_sens = label_sens.and_then(Sensitivity::from_name);
 
     // 3. Positive personal-life evidence excludes the embed.
     //    Sensitivity stays at the locked default; the exclusion
@@ -442,7 +441,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             .any(|t| t == "personal-life" || t == "personal_life");
     if personal_life {
         return finish(
-            Sensitivity::Sensitive,
+            Sensitivity::SecretBearing,
             Some(ClassificationDisposition::ExcludedPersonalLife),
             DecisionOutcome::ExcludedPersonalLife,
             None,
@@ -465,7 +464,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             .is_some_and(|c| !c.eq_ignore_ascii_case("high"));
         if weak {
             return finish(
-                Sensitivity::Sensitive,
+                Sensitivity::SecretBearing,
                 None,
                 DecisionOutcome::Unresolved,
                 Some(REASON_WEAK_EVIDENCE),
@@ -487,7 +486,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
         // 5. No classification evidence at all: the locked
         //    default stands, with the reason on record.
         return finish(
-            Sensitivity::Sensitive,
+            Sensitivity::SecretBearing,
             None,
             DecisionOutcome::Unresolved,
             Some(REASON_NO_CONTEXT),
@@ -495,8 +494,8 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             Vec::new(),
         );
     };
-    if proposed == Sensitivity::Public {
-        proposed = Sensitivity::Internal;
+    if proposed == Sensitivity::Shareable {
+        proposed = Sensitivity::Personal;
         evidence.push("cap:shareable_requires_per_embed_review".to_string());
     }
     evidence.extend(ctx.associations.iter().cloned());
@@ -1533,7 +1532,7 @@ pub fn review_schema_change(
                         if new_values.contains(&cur_sens) {
                             proposals.push(base);
                         } else if let Some(target) = renames.get(&cur_sens) {
-                            match Sensitivity::from_published_name(target) {
+                            match Sensitivity::from_name(target) {
                                 Some(t) => proposals.push(RecordProposal {
                                     action: "change".to_string(),
                                     proposed_sensitivity: target.clone(),
@@ -1556,7 +1555,7 @@ pub fn review_schema_change(
                         } else {
                             proposals.push(RecordProposal {
                                 action: "change".to_string(),
-                                proposed_sensitivity: Sensitivity::Sensitive
+                                proposed_sensitivity: Sensitivity::SecretBearing
                                     .name()
                                     .to_string(),
                                 lowering: false,
@@ -1850,7 +1849,7 @@ pub fn apply_schema_review(
             let record = ClassificationRecord {
                 schema_version: review.new_version,
                 embed_id: proposal.embed_id.clone(),
-                sensitivity: Sensitivity::from_published_name(&proposal.proposed_sensitivity)
+                sensitivity: Sensitivity::from_name(&proposal.proposed_sensitivity)
                     .unwrap_or(current.sensitivity),
                 disposition: proposed_disposition,
                 provenance: crate::classification::ClassificationProvenance {

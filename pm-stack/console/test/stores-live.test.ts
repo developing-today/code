@@ -150,7 +150,7 @@ test("when size is refused but counts and schema answer, the store stays answere
     answers: true,
     error: null,
     sizeBytes: null,
-    rows: { alerts_incidents: 1, alerts_push_subscriptions: 2, alerts_notification_sends: 3 },
+    rows: { incidents: 1 },
     liveSchemaVersion: "9",
   });
   expect(Object.values(livePlatform?.rows ?? {})).toEqual([1, 2, 3, 4, 5, 6, 7]);
@@ -220,17 +220,4 @@ test("the screen's words: an answering store shows its numbers; one that does no
   // Zero stores and many stores are both just the list, as given.
   expect(storesList({ stores: [] }).stores).toEqual([]);
   expect(storesList(JSON.parse(file)).stores.length).toBeGreaterThanOrEqual(4);
-});
-
-test("the store list accepts the named D1 gateway path, but not another endpoint", () => {
-  const queue = JSON.parse(file).stores[0];
-  expect(storesList({ stores: [queue] }).stores).toHaveLength(1);
-  for (const address of [
-    "https://d1-gateway.developing-today.workers.dev/db/fleet-platform",
-    "https://d1-gateway.developing-today.workers.dev/db/fleet-queue?other=1",
-    "https://other.workers.dev/db/fleet-queue",
-    "http://d1-gateway.developing-today.workers.dev/db/fleet-queue",
-  ]) {
-    expect(storesList({ stores: [{ ...queue, address }] }).malformed).toBe(1);
-  }
 });

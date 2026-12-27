@@ -206,10 +206,7 @@ export function resetDurationObservationsFromSnapshots(
       const points = pointsForWindow(index, pool.serviceId, window);
       if (!points.length) continue;
       seen.add(key);
-      observations.set(
-        key,
-        points.map((point) => ({ ts: new Date(point.ts).toISOString(), resetsAt: point.resetsAt })),
-      );
+      observations.set(key, points.map((point) => ({ ts: new Date(point.ts).toISOString(), resetsAt: point.resetsAt })));
     }
   }
   return observations;
@@ -529,11 +526,7 @@ export function deriveResetDurationOutcomes(
     let previousTs: number | null = null;
     for (const current of rows) {
       if (!Number.isFinite(current.reset)) continue;
-      if (
-        previousReset !== null &&
-        previousTs !== null &&
-        Math.abs(current.reset - previousReset) > PROJECTION_PERIOD_TOLERANCE_MS
-      ) {
+      if (previousReset !== null && previousTs !== null && Math.abs(current.reset - previousReset) > PROJECTION_PERIOD_TOLERANCE_MS) {
         const realizedMs = Math.round((previousTs + current.ts) / 2);
         outcomes.push({ pool, window, realizedAt: new Date(realizedMs).toISOString() });
       }
@@ -585,7 +578,6 @@ export interface ForecastAccuracyLedger {
   };
   pools: PoolBaseline[];
   resetDuration?: { baselines: ResetDurationBaseline[]; facts: ScoredResetDuration[] };
-  downtime?: { baseline: DowntimeWindowBaseline; facts: ScoredDowntimeWindow[] };
 }
 
 function baselineFromScoring(window: string, pointsCount: number, scoring: WindowScoring): WindowBaseline {
@@ -698,26 +690,16 @@ export function scoreResetDurationPredictions(args: {
   asOfMs: number;
 }): { baselines: ResetDurationBaseline[]; facts: ScoredResetDuration[] } {
   const facts: ScoredResetDuration[] = [];
-  const groups = new Map<
-    string,
-    { predictionsScored: number; predictionsUnscored: number; covered: number; widths: number[] }
-  >();
+  const groups = new Map<string, { predictionsScored: number; predictionsUnscored: number; covered: number; widths: number[] }>();
   for (const prediction of args.predictions) {
     const basis = prediction.basis?.name ?? "unknown";
-    const key = JSON.stringify([
-      prediction.subject.pool,
-      prediction.subject.window,
-      basis,
-      prediction.methodology_version,
-    ]);
+    const key = JSON.stringify([prediction.subject.pool, prediction.subject.window, basis, prediction.methodology_version]);
     const group = groups.get(key) ?? { predictionsScored: 0, predictionsUnscored: 0, covered: 0, widths: [] };
     groups.set(key, group);
     const issuedAt = Date.parse(prediction.issued_at);
     if (
-      prediction.state !== "predicted" ||
-      prediction.prediction === null ||
-      !Number.isFinite(issuedAt) ||
-      issuedAt > args.asOfMs
+      prediction.state !== "predicted" || prediction.prediction === null ||
+      !Number.isFinite(issuedAt) || issuedAt > args.asOfMs
     ) {
       group.predictionsUnscored++;
       continue;
@@ -744,53 +726,29 @@ export function scoreResetDurationPredictions(args: {
     if (covered) group.covered++;
     group.widths.push(widthMs);
     facts.push({
-      id: prediction.id,
-      pool: prediction.subject.pool,
-      window: prediction.subject.window,
-      basis,
-      methodologyVersion: prediction.methodology_version,
-      issuedAt: prediction.issued_at,
-      earliest: prediction.prediction.earliest,
-      latest: prediction.prediction.latest,
-      realizedAt: outcome.item.realizedAt,
-      covered,
-      widthMs,
+      id: prediction.id, pool: prediction.subject.pool, window: prediction.subject.window,
+      basis, methodologyVersion: prediction.methodology_version, issuedAt: prediction.issued_at,
+      earliest: prediction.prediction.earliest, latest: prediction.prediction.latest,
+      realizedAt: outcome.item.realizedAt, covered, widthMs,
     });
   }
-  const baselines = [...groups.entries()]
-    .map(([key, group]) => {
-      const [pool, window, basis, methodologyVersion] = JSON.parse(key) as [string, string, string, string];
-      return {
-        pool,
-        window,
-        kind: "reset_duration" as const,
-        basis,
-        methodologyVersion,
-        predictionsScored: group.predictionsScored,
-        predictionsUnscored: group.predictionsUnscored,
-        covered: group.covered,
-        coverage: group.predictionsScored ? Math.round((group.covered / group.predictionsScored) * 1000) / 1000 : null,
-        meanWidthMs: group.widths.length
-          ? Math.round(group.widths.reduce((sum, width) => sum + width, 0) / group.widths.length)
-          : null,
-        targetBand: "~80%" as const,
-      };
-    })
-    .sort((a, b) => a.pool.localeCompare(b.pool) || a.window.localeCompare(b.window));
+  const baselines = [...groups.entries()].map(([key, group]) => {
+    const [pool, window, basis, methodologyVersion] = JSON.parse(key) as [string, string, string, string];
+    return {
+      pool, window, kind: "reset_duration" as const, basis, methodologyVersion,
+      predictionsScored: group.predictionsScored, predictionsUnscored: group.predictionsUnscored,
+      covered: group.covered,
+      coverage: group.predictionsScored ? Math.round((group.covered / group.predictionsScored) * 1000) / 1000 : null,
+      meanWidthMs: group.widths.length ? Math.round(group.widths.reduce((sum, width) => sum + width, 0) / group.widths.length) : null,
+      targetBand: "~80%" as const,
+    };
+  }).sort((a, b) => a.pool.localeCompare(b.pool) || a.window.localeCompare(b.window));
   return { baselines, facts };
 }
 
 export function buildForecastAccuracyLedger(
   records: readonly SnapshotRecord[],
-  opts: {
-    asOfMs?: number;
-    generatedAt?: string;
-    resetDurationPredictions?: readonly ResetDurationPredictionInput[];
-    resetDurationOutcomes?: readonly ResetDurationOutcomeInput[];
-    resetDurationObservations?: ReadonlyMap<string, readonly ResetDurationObservationInput[]>;
-    downtimePredictions?: readonly DowntimePredictionInput[];
-    downtimeRealized?: readonly DowntimeRealizedWindow[];
-  } = {},
+  opts: { asOfMs?: number; generatedAt?: string; resetDurationPredictions?: readonly ResetDurationPredictionInput[]; resetDurationOutcomes?: readonly ResetDurationOutcomeInput[]; resetDurationObservations?: ReadonlyMap<string, readonly ResetDurationObservationInput[]> } = {},
 ): { ledger: ForecastAccuracyLedger; facts: ScoredForecast[] } {
   const pct = records.filter((r) => typeof r.value === "number" && r.unit === "pct");
   const stamps = records.map((r) => Date.parse(r.ts)).filter(Number.isFinite);
@@ -824,26 +782,9 @@ export function buildForecastAccuracyLedger(
   facts.sort((a, b) => a.issuedAt.localeCompare(b.issuedAt) || a.pool.localeCompare(b.pool));
   const resetDuration = scoreResetDurationPredictions({
     predictions: opts.resetDurationPredictions ?? [],
-    outcomes:
-      opts.resetDurationOutcomes ??
-      deriveResetDurationOutcomes(opts.resetDurationObservations ?? resetDurationObservationsFromSnapshots(records)),
+    outcomes: opts.resetDurationOutcomes ?? deriveResetDurationOutcomes(opts.resetDurationObservations ?? resetDurationObservationsFromSnapshots(records)),
     asOfMs,
   });
-  // Downtime section (C4.6, #13262): present only when the caller
-  // supplies downtime_window predictions — the scorer is never fed
-  // implicitly, so a published ledger's coverage is always the run's
-  // own doing (the reset-duration discipline above). Realized windows
-  // default to the snapshot-store assembly below.
-  const downtime =
-    opts.downtimePredictions === undefined
-      ? undefined
-      : (() => {
-          const scoring = scoreDowntimeWindows({
-            predictions: opts.downtimePredictions,
-            realized: opts.downtimeRealized ?? downtimeRealizedFromSnapshots(records),
-          });
-          return { baseline: summarizeDowntimeScoring(scoring), facts: scoring.facts };
-        })();
   return {
     ledger: {
       version: 1,
@@ -858,7 +799,6 @@ export function buildForecastAccuracyLedger(
       },
       pools,
       resetDuration: { baselines: resetDuration.baselines, facts: resetDuration.facts },
-      ...(downtime ? { downtime } : {}),
     },
     facts,
   };
@@ -935,27 +875,9 @@ export function renderBacktestReport(ledger: ForecastAccuracyLedger): string {
   lines.push("| pool | window | basis | methodology | scored / unscored | coverage (target ~80%) | mean width |");
   lines.push("|---|---|---|---|---:|---:|---:|");
   for (const b of ledger.resetDuration?.baselines ?? []) {
-    lines.push(
-      `| ${b.pool} | ${b.window} | ${b.basis} | ${b.methodologyVersion} | ${b.predictionsScored} / ${b.predictionsUnscored} | ${b.coverage === null ? "—" : `${(b.coverage * 100).toFixed(1)}%`} | ${b.meanWidthMs === null ? "—" : `${(b.meanWidthMs / MIN).toFixed(1)}m`} |`,
-    );
+    lines.push(`| ${b.pool} | ${b.window} | ${b.basis} | ${b.methodologyVersion} | ${b.predictionsScored} / ${b.predictionsUnscored} | ${b.coverage === null ? "—" : `${(b.coverage * 100).toFixed(1)}%`} | ${b.meanWidthMs === null ? "—" : `${(b.meanWidthMs / MIN).toFixed(1)}m`} |`);
   }
-  if (!(ledger.resetDuration?.baselines.length ?? 0))
-    lines.push("No reset-duration prediction/outcome pairs supplied; unmeasured.");
-  lines.push("");
-  lines.push("## Downtime-window accuracy (C4.6 demonstration, #13262)");
-  lines.push("");
-  if (ledger.downtime) {
-    const b = ledger.downtime.baseline;
-    lines.push(
-      `- Predictions: scored ${b.predictionsScored}, honesty-unscored ${b.predictionsUnscored}; hits ${b.hits}, false windows ${b.falseWindows}, misses ${b.misses}; precision ${b.precision ?? "—"}, recall ${b.recall ?? "—"}.`,
-    );
-    lines.push(
-      `- Start error (predicted earliest − realized start): ${fmtErr(b.startErrorMin)}; end error (predicted latest − realized end): ${fmtErr(b.endErrorMin)}; mean overlap (intersection ÷ union) across hits: ${b.meanOverlapIoU ?? "—"}.`,
-    );
-    for (const reason of b.unscoreableReasons) lines.push(`- note: ${reason}`);
-  } else {
-    lines.push("No downtime-window predictions supplied; unmeasured.");
-  }
+  if (!(ledger.resetDuration?.baselines.length ?? 0)) lines.push("No reset-duration prediction/outcome pairs supplied; unmeasured.");
   lines.push("");
   lines.push("## What this data cannot support");
   lines.push("");
@@ -1291,66 +1213,6 @@ export function deriveRealizedDowntimeWindows(
     }
   }
   return overlaps.filter((o) => Number.isFinite(o.end) && o.end > o.start);
-}
-
-/**
- * Assemble realized complete-downtime windows from snapshot records
- * (C4.6, #13262): the caller-side assembly the downtime scorer's
- * header names. Per provider (FORECAST_POOLS grouped by canonical
- * provider id), each pool window's walled span is [first reading at
- * or over 100% in a reset period, that period's reset) — the S2
- * realized-wall definition — and the provider's down-set is the
- * union of its pools' spans (quota-downtime.ts §7: any binding
- * limit blocks the provider). deriveRealizedDowntimeWindows then
- * intersects the providers' down-sets. Providers with no percent
- * series in the store are not in the register at all — the same
- * coverage discipline as the rest of this ledger (a pool absent
- * from the store is unmeasured, never "never down"). A period
- * with no reported reset bounds no span: its end is unknowable,
- * so it contributes nothing.
- */
-export function downtimeRealizedFromSnapshots(records: readonly SnapshotRecord[]): DowntimeRealizedWindow[] {
-  const { index } = indexPercentRecords(records);
-  const poolsByProvider = new Map<string, ForecastPoolDef[]>();
-  for (const pool of FORECAST_POOLS) {
-    if (pool.providerId === null) continue;
-    const list = poolsByProvider.get(pool.providerId) ?? [];
-    list.push(pool);
-    poolsByProvider.set(pool.providerId, list);
-  }
-  const perProvider: { start: number; end: number }[][] = [];
-  for (const pools of poolsByProvider.values()) {
-    const spans: { start: number; end: number }[] = [];
-    const seen = new Set<string>();
-    let hasSeries = false;
-    for (const pool of pools) {
-      for (const window of FORECAST_WINDOWS) {
-        const points = pointsForWindow(index, pool.serviceId, window);
-        if (!points.length) continue;
-        hasSeries = true;
-        for (const period of segmentPeriods(points)) {
-          if (period.resetMs === null) continue;
-          const walled = period.points.find((p) => p.pct >= 100 && p.ts < (period.resetMs as number));
-          if (!walled) continue;
-          const key = `${walled.ts}|${period.resetMs}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          spans.push({ start: walled.ts, end: period.resetMs });
-        }
-      }
-    }
-    // Register membership is series presence, not wall presence: a
-    // provider with a percent series in the store but no walled span
-    // is measured and up, so it contributes an EMPTY down-set and no
-    // complete downtime can be realized. Only a provider with no
-    // series at all is absent from the register (unmeasured).
-    if (!hasSeries) continue;
-    perProvider.push(spans);
-  }
-  return deriveRealizedDowntimeWindows(perProvider).map((w) => ({
-    start: new Date(w.start).toISOString(),
-    end: new Date(w.end).toISOString(),
-  }));
 }
 
 /** The human downtime-accuracy report: the §3 numbers with the method stated. */

@@ -15,9 +15,7 @@ use id::world::{JournalEntry, WorldCore, WorldEvent, WorldEventKind, WorldJourna
 use id::world_store::{FileJournal, ModuleDir};
 
 fn binary() -> PathBuf {
-    std::env::var_os("CARGO_BIN_EXE_id")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+    PathBuf::from(env!("CARGO_BIN_EXE_id"))
 }
 
 fn run(args: &[&str]) -> std::process::Output {

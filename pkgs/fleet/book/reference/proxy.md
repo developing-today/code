@@ -189,12 +189,12 @@ fleet proxy put [--mode OCTAL] [--no-resume] <local-path | -> <laptop-path>
 fleet proxy put -r [--mode OCTAL] [--no-resume] <local-dir> <laptop-dir>
 ```
 
-| Flag                | Argument | Default                                           | Meaning                                                        |
-| ------------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------- |
-| `--mode`            | `OCTAL`  | `0644` for stdin; otherwise the local file's mode | File mode on the laptop.                                       |
-| `--no-resume`       | —        | off (resume on)                                   | Do not resume from an existing deterministic temp; start over. |
-| `-r`, `--recursive` | —        | off                                               | Recursive: upload a directory tree.                            |
-| `-` (as source)     | —        | —                                                 | Read stdin (spooled locally first).                            |
+| Flag            | Argument | Default                                           | Meaning                                                        |
+| --------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------- |
+| `--mode`        | `OCTAL`  | `0644` for stdin; otherwise the local file's mode | File mode on the laptop.                                       |
+| `--no-resume`   | —        | off (resume on)                                   | Do not resume from an existing deterministic temp; start over. |
+| `-r`            | —        | off                                               | Recursive: upload a directory tree.                            |
+| `-` (as source) | —        | —                                                 | Read stdin (spooled locally first).                            |
 
 ### Behaviour
 
@@ -228,7 +228,7 @@ fleet proxy copy [--mode OCTAL] [--no-resume] <source> <destination>
 
 ### Behaviour
 
-Copies one file between any two hosts. Each side is a local path or `NAME:PATH`, parsed the scp way: a colon whose prefix is non-empty and holds no `/` makes the side remote, so `./odd:name` stays local. `local`, `localhost` and this host's own fleet location mean the local host; every other name must be a known remote (today `laptop`). Local to remote is a put and remote to local is a get, with the same hash-verified chunked transfer and atomic rename. Remote to remote on the same host is delegated to that host's daemon (#14219): the bytes never pass through this host. The relay through this host is the fallback — for a daemon without the copy route, and for copies between different hosts: it downloads into a local spool, uploads from it, checks that both hashes match and always removes the spool. Local to local is refused (use `cp`). Directories and stdin/stdout stay with `put -r`, `get -` and `put -`.
+Copies one file between any two hosts. Each side is a local path or `NAME:PATH`, parsed the scp way: a colon whose prefix is non-empty and holds no `/` makes the side remote, so `./odd:name` stays local. `local`, `localhost` and this host's own fleet location mean the local host; every other name must be a known remote (today `laptop`). Local to remote is a put and remote to local is a get, with the same hash-verified chunked transfer and atomic rename. Remote to remote relays through this host: it downloads into a local spool, uploads from it, checks that both hashes match and always removes the spool. Local to local is refused (use `cp`). Directories and stdin/stdout stay with `put -r`, `get -` and `put -`.
 
 ### Exit codes
 
@@ -273,24 +273,3 @@ $ fleet proxy splice
 ```
 
 Starts the loopback splice listener on 127.0.0.1:21118 until stopped.
-
-## fleet-udp-forward
-
-Standalone CONNECT-UDP client shim shipped by `fleet-proxy` (`crates/fleet-proxy/src/bin/fleet-udp-forward.rs`, #6109): accepts plain local UDP datagrams, opens CONNECT-UDP sessions through the proxy, and relays replies back.
-
-```
-fleet-udp-forward [--proxy <addr>] [--bind <ip>] (--map <lport>=<host>:<rport>... | --target <host> --ports <set>)
-```
-
-| Flag       | Argument                 | Default          | Meaning                                                                                     |
-| ---------- | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--proxy`  | `<addr>`                 | `127.0.0.1:3132` | CONNECT-UDP proxy endpoint. Scalar; repeating is a usage error (exit `2`, #6139).           |
-| `--bind`   | `<ip>`                   | `127.0.0.1`      | Local IP address to bind UDP listeners on. Scalar; repeating is a usage error (exit `2`).   |
-| `--target` | `<host>`                 | —                | Target host for port-preserving forwarding with `--ports`. Scalar (at most once).           |
-| `--ports`  | `<set>`                  | —                | Port list/range forwarded 1-to-1 to `--target` (e.g. `47998-48010`). Scalar (at most once). |
-| `--map`    | `<lport>=<host>:<rport>` | —                | Explicit local-to-remote UDP port mapping; repeatable.                                      |
-
-### Exit codes
-
-- `0` — clean exit or `-h` / `--help`.
-- `2` — usage (missing/invalid flags, repeated scalar flag, or malformed mapping/port set).

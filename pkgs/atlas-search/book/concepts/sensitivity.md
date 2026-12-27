@@ -58,7 +58,7 @@ The mapping between the ladders is fixed:
 | `local-only`                   | `private`      | `internal`             |
 | `secret-bearing`               | `sensitive`    | `secret`               |
 
-Every ceiling input (the CLI's `--max-sensitivity`, a service request's `ceiling`, a client's `ceiling_cap`) accepts either the code spelling or the canonical name. Stored labels are still written — and emitted values still read — in the code spelling, but readers of explicitly rung-typed published labels (`chunks.sensitivity`, `session_labels.sensitivity`) accept either spelling since stage 2: the SQL filters bind the legacy and canonical spellings for every admitted rung, while staging-tier fields stay strict, so the unversioned tier word `internal` still means the physical internal tier and never the canonical `internal` ceiling rung; see [Design: renaming the sensitivity ladder in code](../design/sensitivity-ladder-rename.md).
+Every ceiling input (the CLI's `--max-sensitivity`, a service request's `ceiling`, a client's `ceiling_cap`) accepts either the code spelling or the canonical name. Stored labels and emitted values still use the code spelling; see [Design: renaming the sensitivity ladder in code](../design/sensitivity-ladder-rename.md).
 
 Note the deliberate pinch in the middle: two ceiling levels map to the
 internal tier. The ceiling ladder is finer-grained than physical placement,
@@ -96,8 +96,7 @@ identities in service today:
 
 | Client identity   | Who it is                                                   | Ceiling cap      |
 | ----------------- | ----------------------------------------------------------- | ---------------- |
-| `owner-cli`       | The user's own CLI on the laptop                            | `secret-bearing` |
-| `drew-cli`        | The legacy alias of `owner-cli`                             | `secret-bearing` |
+| `drew-cli`        | The user's own CLI on the laptop                            | `secret-bearing` |
 | `sandbox-scripts` | Muse lanes and scripts on the sandbox seat, via the tailnet | `personal`       |
 | `cf-worker`       | The Cloudflare Worker, calling the service                  | `personal`       |
 
@@ -130,21 +129,18 @@ sufficient to leak:
 
 Fail-closed defaults run through the model. Unknown, missing, or malformed
 sensitivity — in a classification record, a staged artifact, or a chunk's
-stored value — resolves to `Sensitive`, the most restrictive level.
+stored value — resolves to `SecretBearing`, the most restrictive level.
 When several classification records cover one chunk, the effective
 classification composes conservatively: the sensitivity is the maximum
 over the records, and an exclusion, once recorded by any of them, sticks.
 
-The Worker surface pins its upper bound and disclosure context in code:
-`hosted-per-user` and the `personal` ceiling cap are compile-time pins.
-REST `/v1/search` always sends `personal`, while `/mcp` defaults to
-`personal` unless the optional `AGENT_POLICY` secret (`src/mcp_policy.ts`)
-narrows an agent to `shareable` and/or restricts `corpora` (#8625, #16880),
-failing closed when malformed. No request field or header can raise a
-caller above its configured policy or `personal`, and the Worker verifies
-the service's reported `effective_ceiling` and `effective_corpora` before
-any result is allowed into its cache. That surface is covered in
-[The service and the Worker](service-and-worker.md).
+The Worker surface pins its side of this in code, not configuration: its
+ceiling (`personal`) and disclosure context (`hosted-per-user`) are
+compile-time constants with no request field, header, or environment
+variable able to change them, and it verifies the service's reported
+effective ceiling before any result is allowed into its cache — a result
+computed above `personal` can never be cached, let alone served. That
+surface is covered in [The service and the Worker](service-and-worker.md).
 
 ## The classification machinery
 
