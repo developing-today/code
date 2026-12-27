@@ -734,7 +734,12 @@ decode_message = |text|
         Ok("")
     } else {
         parts = Str.split_on(text, ",")
-        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) < 32 or amount_at([part], 0) > 126) {
+        if List.len(parts) > 4096 or List.any(parts, |part| {
+            byte = amount_at([part], 0)
+            # Event text can carry non-line-breaking C0 bytes (notably ESC)
+            # into notices. LF and CR stay out of the status envelope.
+            byte == Portions.invalid or byte == 10 or byte == 13 or byte > 126
+        }) {
             Err(Bad)
         } else {
             Ok(Str.from_utf8_lossy(List.map(parts, |part| amount_at([part], 0).to_u8_wrap())))
@@ -940,6 +945,12 @@ expect restore(snapshot(update(init(0), 1, "pulley 100 300 1500 500"))) == updat
 expect restore("") == init(0) and restore("belt 1") == init(0) and snapshot(init(0)) == ""
 expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
+expect {
+    unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
+    long_notice = { ..update(init(17), 1, "challenge"), message: full_help }
+    snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
+    and snapshot(restore(snapshot(long_notice))) == snapshot(long_notice)
+}
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
 ## round 1 is a 180 mm pulley driving 240 mm at 600 RPM, so the output is

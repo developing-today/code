@@ -39,8 +39,11 @@ Declared in `app.toml` (`id = "craps"`, `name = "Craps"`, `version = "0.1.0"`, `
 ```sh
 bash program/build.sh
 bash web/build.sh
+bash stdio/build.sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
+
+`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`.
 
 CI builds and tests it (39 inline `expect` tests in `game/Game.roc`) with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.

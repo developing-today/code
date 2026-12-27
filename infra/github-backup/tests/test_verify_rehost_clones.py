@@ -153,9 +153,7 @@ class VerifyRehostClonesTests(unittest.TestCase):
             patch.object(verify_rehost_clones.time, "sleep", lambda s: None),
         ):
             self.assertFalse(verify_rehost_clones._remove_tree("/nonexistent/x"))
-        self.assertEqual(
-            len(attempts), verify_rehost_clones.CLEANUP_ATTEMPTS
-        )
+        self.assertEqual(len(attempts), verify_rehost_clones.CLEANUP_ATTEMPTS)
 
     def test_verify_run_survives_cleanup_enotempty(self):
         # Oracle: run_all still returns 0 when the first tempdir removal hits
@@ -181,7 +179,9 @@ class VerifyRehostClonesTests(unittest.TestCase):
                     "collect_refs",
                     side_effect=collect,
                 ),
-                patch.object(verify_rehost_clones, "_run_git", side_effect=lambda a: None),
+                patch.object(
+                    verify_rehost_clones, "_run_git", side_effect=lambda a: None
+                ),
                 patch.object(verify_rehost_clones.shutil, "rmtree", flaky_rmtree),
                 patch.object(verify_rehost_clones.time, "sleep", lambda s: None),
             ):

@@ -7,6 +7,15 @@
 - **Dedupe evidence**: Checked GitHub issues (`QuotaCap OR Jini lease OR LeaseMap`, `id-caps OR certification OR attenuation`, `capability id`) and `pkgs/id/crates/id-caps/src/` (`agent_delegation.rs`, `task_delegation.rs`, `account_quota.rs`, `agent_quota_ledger.rs`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27, `main` at `c5d3918d04`):** Five entries triaged at `fda11789d8be` now have landed crate implementations in `pkgs/id/`:
+>
+> - **`IDEA-0067` (Packet C2-C, `#22119`):** `pkgs/id/crates/id-core/src/diagnostic_envelope.rs` (`DiagnosticEnvelope`, `DiagnosticCounts`, `EnvelopeError`, `from_record`, `to_json`, `aggregate`) and `pkgs/id/crates/id-core/tests/diagnostic_envelope_offline_replay.rs`.
+> - **`IDEA-0542` (`#21470`):** `pkgs/id/crates/id-core/src/jini_lease/mod.rs` and `pkgs/id/crates/id-caps/src/lease_policy/mod.rs` implement clock-skew-immune Jini-style leasing.
+> - **`IDEA-0544` (`#21477`):** `pkgs/id/crates/id-caps/src/factory_discreetness.rs` (`DiscreetnessProof`, `DiscreetnessRefusal`, `verify_factory_discreetness`, `SenseKeyProjection`, `SenseKeyRefusal`, `sense_key_projection`).
+> - **`IDEA-0545` (`#21479`):** `pkgs/id/crates/id-caps/src/membrane.rs` (`Membrane`, `HandleId`, `Boundary`, `MembraneError`, transitive `revoke` and `check`).
+> - **`IDEA-0639` (Packet C2-B, `#15577`):** `pkgs/id/crates/id-caps/src/quota_cap/{mod.rs, token.rs, drf.rs}` implement six-vector attenuatable Jini-leased `QuotaCapToken` and exact-rational `DrfScheduler`.
+> - **Still open:** `IDEA-0023` / `IDEA-0063` / `IDEA-0572` (`#21527`), `IDEA-0056` / `IDEA-0057` (Packet C2-A), `IDEA-0064` (watched OCapN/CapTP note), and `IDEA-0073` (Packet C2-D).
+
 ## 1. Entry Accounting Table (12 Entries)
 
 | Entry ID    | Tier | Disposition                            | Target Packet / Existing Issue / Reason                                                                                                                  |
@@ -65,17 +74,3 @@
 - **Acceptance sketch**:
   1. Specify inheritance, edit/admin separation, and guest scoping in `pkgs/id/book/design/knowledge-layer.md`.
   2. Add capability-check tests confirming a locator link alone never grants read or edit access.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0023` | 2 | **Deduped -> open `#21527`** | Decentralised capabilities (OCapN/keyhive direction) is concretely tracked in `#21527` (`IdCapChain v2` + `id-willow/v1` / Meadowcap + `delegation.rs`). |
-     | `IDEA-0056` | 3 | **Clustered -> Packet C2-A** | Attenuated capabilities (delegation only narrows, never widens) across world and agent delegation (`agent_delegation.rs`, `task_delegation.rs`). |
-     | `IDEA-0057` | 3 | **Clustered -> Packet C2-A** | Bounded offline delegation exposure interval communicated per capability and resource class. |
-     | `IDEA-0063` | 3 | **Deduped -> open `#21527`** | Capability-style friend and document authorization (keyhive/p2panda research) is subsumed by `#21527`. |
-     | `IDEA-0064` | 3 | **Flagged: watched candidate (defer)** | OCapN/CapTP bridge spike (`#6014`) is explicitly marked "without adoption" in the inventory; keep as a watched research note until `#21527` lands. |
-     | `IDEA-0067` | 3 | **Clustered -> Packet C2-C** | Diagnostic envelope with strict field allowlist (no resource names, payloads, or bearer grants). |
-     | `IDEA-0073` | 3 | **Clustered -> Packet C2-D** | Knowledge-layer sharing & permissions (read inheritance, separate edit/admin rights, locator links vs capabilities). |
-     | `IDEA-0542` | 2 | **Deduped -> open `#21470`** | Unified Jini-style distributed leasing (`id-lease`, `Lease.DURATION`, `LeaseMap`) is already filed as `#21470`. |
-     | `IDEA-0544` | 3 | **Deduped -> open `#21477`** | KeyKOS Factory discreetness verifier & transitive Sense-Key read-only attenuation is already filed as `#21477`. |
-     | `IDEA-0545` | 3 | **Deduped -> open `#21479`** | E-style Membrane transitive deep revocation across embedded sub-worlds and bridges is already filed as `#21479`. |
-     | `IDEA-0572` | 1 | **Deduped -> open `#21527`** | `IdCapChain v2` and `id-willow/v1` profile unifying p2panda, Willow 3D areas, Meadowcap, and `delegation.rs` is already filed as `#21527`. |
-     | `IDEA-0639` | 2 | **Clustered -> Packet C2-B** | Six-vector attenuatable and leasable `QuotaCap` capability tokens with DRF scheduling (depends on `#21470`). |

@@ -29,15 +29,15 @@ Both **Argo CD** and **Flux** are CNCF Graduated, Apache-2.0 GitOps engines, yet
 
 ## 2. Architecture, Defaults & Trade-Off Comparison
 
-| Dimension | Argo CD (`v3.6.7` / `v3.7.0-rc1`) | Flux (`v2.10`) |
-| --- | --- | --- |
-| **Operational Footprint** | Multi-component platform: API server, repo-server, application controller, Redis, Dex/SSO, Web UI | **4 small controllers** (`source`, `kustomize`, `helm`, `notification`); no built-in UI or API server |
-| **AuthZ & Tenancy** | Own RBAC model + `AppProject` boundaries + SSO UI | Pure **Kubernetes RBAC** + Git repository permissions |
-| **Default Reconciliation** | Manual sync; `automated`, `prune`, and `selfHeal` are **all opt-in** | Continuous drift correction **on by default** for `Kustomization`; `prune` is a required explicit field |
-| **Helm Execution Model** | Runs **`helm template`** and applies rendered YAML (no Helm release objects or Helm lifecycle hooks/rollbacks) | Executes **real Helm installs, upgrades, and rollbacks** via `helm-controller` |
-| **API Stability (Dec 2026)** | `argoproj.io/v1alpha1` (`Application`, `AppProject`, `ApplicationSet`) | **All default APIs at `v1` or `v2`** (since `v2.10`, Oct 2026) |
-| **Supply-Chain Provenance** | **SLSA Level 3** provenance + `cosign` signatures for images and CLI binaries | CNCF signed container releases; smaller attack surface without repo-server UI/extension surface |
-| **Primary Failure Modes** | Repo-server command-injection / chart-rendering blast radius; Helm `4.3.3` `$ref` schema breakages on upgrade | No built-in visual diff/rollback UI; community support is best-effort unless paired with vendor SLA (e.g. ControlPlane) |
+| Dimension                    | Argo CD (`v3.6.7` / `v3.7.0-rc1`)                                                                              | Flux (`v2.10`)                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Operational Footprint**    | Multi-component platform: API server, repo-server, application controller, Redis, Dex/SSO, Web UI              | **4 small controllers** (`source`, `kustomize`, `helm`, `notification`); no built-in UI or API server                   |
+| **AuthZ & Tenancy**          | Own RBAC model + `AppProject` boundaries + SSO UI                                                              | Pure **Kubernetes RBAC** + Git repository permissions                                                                   |
+| **Default Reconciliation**   | Manual sync; `automated`, `prune`, and `selfHeal` are **all opt-in**                                           | Continuous drift correction **on by default** for `Kustomization`; `prune` is a required explicit field                 |
+| **Helm Execution Model**     | Runs **`helm template`** and applies rendered YAML (no Helm release objects or Helm lifecycle hooks/rollbacks) | Executes **real Helm installs, upgrades, and rollbacks** via `helm-controller`                                          |
+| **API Stability (Dec 2026)** | `argoproj.io/v1alpha1` (`Application`, `AppProject`, `ApplicationSet`)                                         | **All default APIs at `v1` or `v2`** (since `v2.10`, Oct 2026)                                                          |
+| **Supply-Chain Provenance**  | **SLSA Level 3** provenance + `cosign` signatures for images and CLI binaries                                  | CNCF signed container releases; smaller attack surface without repo-server UI/extension surface                         |
+| **Primary Failure Modes**    | Repo-server command-injection / chart-rendering blast radius; Helm `4.3.3` `$ref` schema breakages on upgrade  | No built-in visual diff/rollback UI; community support is best-effort unless paired with vendor SLA (e.g. ControlPlane) |
 
 Sources: [Argo CD GitHub Releases](https://github.com/argoproj/argo-cd/releases), [Argo CD Release Cadence](https://argo-cd.readthedocs.io/en/latest/developer-guide/release-process-and-cadence/), [Argo CD vs Flux — MeteorOps (Dec 18, 2026)](https://meteorops.com/blog/argocd-vs-flux).
 

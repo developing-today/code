@@ -43,15 +43,20 @@ You win by finishing round 9 at or over the goal with no debt; you lose by runni
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/resistor-code-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:32` returns `wants = |_model| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:33` returns `wants = |_model| "{}"`)
 
 Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which is the canonical command that produced the result, so restoring it replays the decode exactly. While a challenge is running (or finished) the snapshot instead takes the additive form `challenge-state <seed> <round> <score> <lives> <streak> <mode> <hinted> <tier> <hints> <debt> [saved command]`, with the question re-derived from the seed and round on restore; snapshots from before challenge mode (a bare decode command, or empty) and the earlier 7-field challenge form restore exactly as before (tier 0, no debt), and aliases like `guess` are never stored. `challenge-state` is a snapshot format, not a typed command, and restore bounds every field to states real play can reach (score no more than earlier rounds could earn, a win only at round 9 at/over goal with no debt), so a forged snapshot cannot mint a win.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`core/App.roc` contains 160 `expect` checks):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 160 `expect` checks):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/resistor-code/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:33`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/resistor-code-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/resistor-code"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

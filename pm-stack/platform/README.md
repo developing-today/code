@@ -92,6 +92,7 @@ deploys it (and `runDeploys` when a run that succeeds is a deploy),
 `address` when it is in service and exposes a public HTTP surface
 (`null` when not deployed or internal RPC-only), and `next` in a
 sentence.
+
 ## Scheduled CI Consumers
 
 The worker inventory in `pm-stack/platform/workers.json` is consumed on
@@ -103,5 +104,11 @@ support `workflow_dispatch` and are catalogued in
   (`7,37 * * * *` UTC).
 - `.github/workflows/pm-console-nightly.yml` (`pm-console nightly`): daily at
   07:17 UTC (`17 7 * * *`).
+- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+  (`pm-stack tests`): daily at 07:17 UTC (`17 7 * * *`) plus
+  `workflow_dispatch`, running `bun test` in `pm-stack/platform` in both job
+  `pm-search` (step `Test the Platform Worker inventory`) and job `test`
+  (step `Test the list of Workers against the repository`), catalogued under
+  Surface 4 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
 - `.github/workflows/drift-census.yml` (`drift census`): daily at 08:17 UTC
   (`17 8 * * *`).

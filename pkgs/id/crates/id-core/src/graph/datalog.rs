@@ -218,6 +218,7 @@ fn bytes(term: &Term) -> Vec<u8> {
     term.to_bytes().unwrap_or_default()
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn checked_bytes(term: &Term) -> Result<Vec<u8>, DatalogError> {
     term.to_bytes()
         .map_err(|_| DatalogError::InvalidProgram("term exceeds maximum encoded byte length"))

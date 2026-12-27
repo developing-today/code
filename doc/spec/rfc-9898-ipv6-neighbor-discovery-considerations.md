@@ -21,7 +21,8 @@ RFC 9898 consolidates operational experience from more than 20 IPv6 Neighbor Dis
 4. **Issue 4 -- Router-to-host address resolution multicast:** Multicast Neighbor Solicitations from routers resolving host addresses.
 5. **Issue 5 -- Host-to-host address resolution multicast:** Multicast NS traffic between peers on shared L2 domains.
 6. **Issue 6 & Issue 7 -- Wireless DAD reliability failures:** Multicast packet loss and asymmetric rates on Wi-Fi / wireless media causing missed DAD collisions or false positives.
-- *Note for further study:* Randomized MAC address Neighbor Advertisement (NA) churn (RFC 9797).
+
+- _Note for further study:_ Randomized MAC address Neighbor Advertisement (NA) churn (RFC 9797).
 
 ### 2.2 Root Cause 2: Trusting All Nodes on Link (Issues 8-12)
 
@@ -39,12 +40,12 @@ RFC 9898 consolidates operational experience from more than 20 IPv6 Neighbor Dis
 
 ## 3. Four-Group Host-Isolation Mitigation Taxonomy (Sections 3-4)
 
-| Group | Isolation Model | Representative Deployments / RFCs | Issues Addressed & Key Trade-Offs |
-| :---: | :--- | :--- | :--- |
-| **1** | **L3 + L2 Isolation** | **MBBv6** (3GPP P2P bearer + unique `/64`, RFC 6459/7066/7278); **FBBv6** (TR-177 P2P or P2MP with OLT port isolation + DAD Proxy RFC 6957 + unique `/64` + unicast RA RFC 6085) | Solves **all 15 issues**. Trade-offs: L2 isolation cost (P2P vs Private VLAN RFC 5517), router interface scaling, router hair-pinning bottleneck, and breaks host-to-host link-local multicast (e.g., mDNS RFC 6762). |
-| **2** | **L3 Isolation** | **Unique Prefix Per Host (UPPH)** via SLAAC (RFC 8273) or DHCPv6-PD (RFC 9663) | Most practical broad deployment model. Eliminates GUA multicast, NCE scan amplification, and cross-host L3 spoofing; leaves only LLA DAD perf/wireless issues and residual L2 on-link security concerns. |
-| **3** | **Partial L2 Isolation** | **WiND** for LLNs (RFC 6775/8505/8928/8929, PIO `L=0` -- solves all issues in LLNs); SARP (RFC 7586, expired); ND in TRILL (RFC 8302); Proxy ND in EVPN (RFC 9161) | Reduces address-resolution multicast by intercepting or registering bindings at edge/fabric switches without full P2P links. |
-| **4** | **Non-Isolating Point Mitigations** | RFC 7772 (Issue 2); GRAND (RFC 9131, Issue 14); SAVI / RA-Guard (RFC 7039/6105/7113, Issues 8-12); RFC 6583 (partial Issue 13); RFC 9686 (Issue 15) | Targeted operational patches when topology cannot change. Also reviewed for completeness: Enhanced DAD (RFC 7527), VPWS ND Mediation (RFC 6575), SEND/CGA (RFC 3971/3972), ND Proxy (RFC 4389), and Optimistic DAD (RFC 4429). |
+| Group | Isolation Model                     | Representative Deployments / RFCs                                                                                                                                                | Issues Addressed & Key Trade-Offs                                                                                                                                                                                              |
+| :---: | :---------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1** | **L3 + L2 Isolation**               | **MBBv6** (3GPP P2P bearer + unique `/64`, RFC 6459/7066/7278); **FBBv6** (TR-177 P2P or P2MP with OLT port isolation + DAD Proxy RFC 6957 + unique `/64` + unicast RA RFC 6085) | Solves **all 15 issues**. Trade-offs: L2 isolation cost (P2P vs Private VLAN RFC 5517), router interface scaling, router hair-pinning bottleneck, and breaks host-to-host link-local multicast (e.g., mDNS RFC 6762).          |
+| **2** | **L3 Isolation**                    | **Unique Prefix Per Host (UPPH)** via SLAAC (RFC 8273) or DHCPv6-PD (RFC 9663)                                                                                                   | Most practical broad deployment model. Eliminates GUA multicast, NCE scan amplification, and cross-host L3 spoofing; leaves only LLA DAD perf/wireless issues and residual L2 on-link security concerns.                       |
+| **3** | **Partial L2 Isolation**            | **WiND** for LLNs (RFC 6775/8505/8928/8929, PIO `L=0` -- solves all issues in LLNs); SARP (RFC 7586, expired); ND in TRILL (RFC 8302); Proxy ND in EVPN (RFC 9161)               | Reduces address-resolution multicast by intercepting or registering bindings at edge/fabric switches without full P2P links.                                                                                                   |
+| **4** | **Non-Isolating Point Mitigations** | RFC 7772 (Issue 2); GRAND (RFC 9131, Issue 14); SAVI / RA-Guard (RFC 7039/6105/7113, Issues 8-12); RFC 6583 (partial Issue 13); RFC 9686 (Issue 15)                              | Targeted operational patches when topology cannot change. Also reviewed for completeness: Enhanced DAD (RFC 7527), VPWS ND Mediation (RFC 6575), SEND/CGA (RFC 3971/3972), ND Proxy (RFC 4389), and Optimistic DAD (RFC 4429). |
 
 ## 4. Security and IANA Considerations (Sections 5-6)
 

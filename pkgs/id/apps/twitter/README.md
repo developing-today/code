@@ -11,7 +11,7 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
-- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 9 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
+- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 10 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
 - **Adapter build outputs:** `program/twitter.wasm`, `web/twitter-web.wasm`, and `stdio/twitter-stdio`
 
 ## Capabilities & Implementation Notes

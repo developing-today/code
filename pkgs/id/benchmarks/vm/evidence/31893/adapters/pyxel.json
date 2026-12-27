@@ -1,0 +1,123 @@
+{
+  "schema": "id.vm-bench-suite/v1",
+  "schemaVersion": 1,
+  "generatedAtUtc": "2026-12-27T10:53:44Z",
+  "results": [
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-pyxel",
+        "systemId": "pyxel",
+        "profileId": "pyxel-subset-v1",
+        "fixtureDigest": "sha256:0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:86f4cd6bbff594f9556265af371a4ce6695a899e12ab9c939d0e5694e1b77004",
+        "actualFinalDigest": "sha256:86f4cd6bbff594f9556265af371a4ce6695a899e12ab9c939d0e5694e1b77004",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "pyxel-ast-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) CPU @ 2.30GHz",
+        "cpuCount": 4,
+        "memoryBytes": 16788353024,
+        "osKernel": "Linux 6.18.65 x64",
+        "runnerVersion": "node v22.23.5",
+        "gitRevision": "333cfc95c",
+        "startTimeUtc": "2026-12-27T10:53:44Z"
+      },
+      "timings": {
+        "coldLaunchMs": 10.264534,
+        "validateMs": 4.387831,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.274165,
+        "warmFrameP95Ms": 0.91946,
+        "warmFrameP99Ms": 5.754561,
+        "warmFrameMaxMs": 6.474511,
+        "guestMs": 0.206246,
+        "guestP95Ms": 0.2548,
+        "abiMs": 0.001399,
+        "renderMs": 0.24267,
+        "snapshotMs": 11.165466,
+        "restoreMs": 2.698008,
+        "inputToVisibleMs": 0.451231,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 23296,
+        "fuelUsed": 405,
+        "fuelLimit": 250000,
+        "artifactBytes": 620,
+        "firstPlayableMs": 16.019095,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "30hz",
+        "targetFrameMs": 33.3,
+        "maxGuestP95Ms": 20,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        1.492771,
+        1.044274,
+        0.252898
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    }
+  ],
+  "physicalPending": [
+    {
+      "targetId": "android-webview-midrange",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical midrange Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "android-webview-lowend",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical low-end Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "desktop-arm64",
+      "tier": "native",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical arm64 desktop runner not available in x86_64 devbox; awaiting arm64 runner evidence.",
+      "measured": null
+    }
+  ]
+}

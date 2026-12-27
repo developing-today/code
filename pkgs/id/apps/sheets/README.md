@@ -1,6 +1,6 @@
 # Sheets (Excel-but-Python)
 
-Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) targeting all 8 platforms declared in `app.toml`: `roc-world`, `roc-web-wasm` (`web/sheets-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`). In `app.toml`, `[platforms]` currently declares `purity = "impure"` and `permissions = ["exec.python"]` (reflecting the optional host Python helper `core/eval_py.py`, though `core/App.roc` currently emits `wants = |_model| "{}"`).
+Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) targeting all 8 platforms declared in `app.toml`: `roc-world`, `roc-web-wasm` (`web/sheets-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`). In `app.toml`, `[platforms]` currently declares `purity = "impure"` and `permissions = ["exec.python"]` (reflecting the optional host Python helper `core/eval_py.py`, though `core/App.roc:146` currently emits `wants = |_model| "{}"`).
 
 ## Features
 
@@ -46,7 +46,7 @@ Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}` (
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `version = "0.2.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/sheets"`)
+- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `name = "Sheets"`, `version = "0.2.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/sheets"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/sheets-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc:146` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `core/eval_py.py`, and `core/App.roc` (16 `expect` checks via `roc test pkgs/id/apps/sheets/core/main.roc`)

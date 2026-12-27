@@ -91,13 +91,15 @@ string `""` until won, then the picture's name), and `app_result` (`app_id`,
 
 ## Manifest and capabilities
 
-In `app.toml`, `nonogram-picross` (`version = "0.1.0"`, `[program] kind =
-"roc-world"`, `source = "program/"`) declares `[interfaces.web]` `mode =
-"adapter"`, `route = "/nonogram-picross"`, `supported = ["roc-world",
-"roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
-"roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`,
-`wasm_bundle = "web/nonogram-picross-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. `wants` returns `"{}"`.
+In `app.toml`, `id = "nonogram-picross"` (`name = "Nonogram Picross"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle",
+"logic"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares
+`[interfaces.web]` `mode = "adapter"`, `route = "/nonogram-picross"`,
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html",
+"roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface =
+"text"`, `line_mode = true`, `wasm_bundle = "web/nonogram-picross-web.wasm"`,
+`purity = "pure"`, and `permissions = []`. `game/Game.roc` defines
+`wants = |_model| "{}"` (line 924).
 
 ## Build and test
 
@@ -112,6 +114,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/nonogram-picross/stdio/build.s
 node pkgs/id/apps/nonogram-picross/test-web.mjs
 ```
 
-The build scripts emit `program/nonogram-picross.wasm`,
-`web/nonogram-picross-web.wasm`, and `stdio/nonogram-picross-stdio`. All
-game rules live in `game/Game.roc`; the three entrypoints only expose it.
+Build outputs, verification, and adapter entrypoints:
+
+- `program/build.sh` builds `program/nonogram-picross.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/nonogram-picross-web.wasm` with the same WASM pipeline and checks `wasm_size_budget nonogram-picross nonogram-picross-web.wasm`.
+- `stdio/build.sh` builds `stdio/nonogram-picross-stdio` (`--target=x64musl`).
+- `test-web.mjs` instantiates `web/nonogram-picross-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs`, solves deals from clues with an independent line solver via pointer clicks, and verifies snapshot round-trips, illegal-move rejection, and hidden-picture secrecy until won.
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
+- All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc` export `Game.program`, while `stdio/main.roc` exports `Game.stdio_program`.

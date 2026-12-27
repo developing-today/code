@@ -23,32 +23,37 @@ Each credit window maps **1-to-1** to a modem-local Flow Identifier (**FID**) de
 
 Both message types are REQUIRED for any extension built on RFC 9893. **Pacing rule:** Each peer (modem or router) is permitted **at most one outstanding Credit Control Message at a time** and MUST NOT send another until it receives a Credit Control Response Message.
 
-| Message Type | Code | Sender & Required Contents | Required Peer Response |
-| :--- | :---: | :--- | :--- |
-| **Credit Control** | `17` | **Modem:** >=1 Credit Window Grant (`32`)<br>**Router:** >=1 Credit Window Request (`34`), SHOULD include matching Credit Window Status (`33`) | Peer MUST reply with Credit Control Response (`18`) |
-| **Credit Control Response** | `18` | **Router:** >=1 Credit Window Status (`33`)<br>**Modem:** >=1 Credit Window Grant (`32`) covering every requested window (may grant `0` credits) | None (completes transaction) |
+| Message Type                | Code | Sender & Required Contents                                                                                                                       | Required Peer Response                              |
+| :-------------------------- | :--: | :----------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------- |
+| **Credit Control**          | `17` | **Modem:** >=1 Credit Window Grant (`32`)<br>**Router:** >=1 Credit Window Request (`34`), SHOULD include matching Credit Window Status (`33`)   | Peer MUST reply with Credit Control Response (`18`) |
+| **Credit Control Response** | `18` | **Router:** >=1 Credit Window Status (`33`)<br>**Modem:** >=1 Credit Window Grant (`32`) covering every requested window (may grant `0` credits) | None (completes transaction)                        |
 
 ## 4. Credit Window Data Items (Section 2.3)
 
 Any Data Item parsing error or length mismatch MUST terminate the DLEP session with a Status Data Item indicating `"Invalid Data"` (RFC 8175).
 
 ### 4.1 Credit Window Initialization (Type `30`, Length `16`)
+
 - **Fields:** `FID` (16-bit), `Reserved` (16-bit, zero), `Credit Value` (64-bit unsigned octets), `Scale` (8-bit: `0` = Bytes, `1` = KB = B/1024, `2` = MB = KB/1024, `3` = GB = MB/1024), `Credit Window Max Size` (24-bit unsigned in `Scale` units).
 - **Usage:** SHOULD appear in Session Initialization Response; MAY appear in Session Update to create or resize windows. Clamps resulting credit value to `Credit Window Max Size`. When shrinking `Credit Window Max Size` (e.g., on link rate drop), the modem SHOULD keep accepting in-flight packets fitting the old max until Session Update Response arrives and SHOULD NOT grant new credits until the window drains below the new max.
 
 ### 4.2 Credit Window Association (Type `31`, Length `2`)
+
 - **Fields:** `TID` (16-bit unsigned integer).
 - **Usage:** Exactly one Credit Window Association Data Item MUST appear in every Destination Up and Destination Update Message. TIDs in different credit windows MUST NOT overlap; unknown TIDs or overlapping TIDs MUST be treated as `"Invalid Data"` session errors.
 
 ### 4.3 Credit Window Grant (Type `32`, Length `12`)
+
 - **Fields:** `FID` (16-bit), `Reserved` (16-bit, zero), `Additional Credits` (64-bit unsigned octets; `0` means no additional credits).
 - **Usage:** Carried in Destination Up, Destination Announce Response, Destination Update, Credit Control (`17`), or Credit Control Response (`18`). Credit windows are managed independently of the message's destination. Unknown FIDs SHOULD be logged and discarded. Window additions saturate at `Credit Window Max Size`. Grants outside Credit Control Response MUST trigger Credit Window Status (`33`) back to the modem (in Destination Up Response or Credit Control).
 
 ### 4.4 Credit Window Status (Type `33`, Length `12`)
+
 - **Fields:** `FID` (16-bit), `Reserved` (16-bit, zero), `Current Credit Window Size` (64-bit unsigned octets).
 - **Usage:** Sent by routers in Destination Up Response or Credit Control Response (`18`) for state synchronization. If the modem detects drift beyond in-flight data frames, it SHOULD reset the window via Credit Window Initialization (`30`) in a Session Update Message (or adjust future Grants for small differences).
 
 ### 4.5 Credit Window Request (Type `34`, Variable Length `2 * N`, min `2`)
+
 - **Fields:** List of 16-bit `FID` values. Special value **`0xFFFF`** requests credits across **all FIDs** (making other listed FIDs redundant).
 - **Usage:** Sent by routers in Credit Control (`17`). Modems MUST reply with Credit Window Grant (`32`) items (combining multiple queues when possible) and SHOULD log and ignore unknown FIDs.
 

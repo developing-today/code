@@ -55,18 +55,10 @@ Every view is a projection for one viewer, picked with `as p1` to `as p3` or `as
 
 Commands are case-insensitive, take exactly the arguments shown, and anything else — empty input, unknown commands, trailing words, illegal moves — is refused with `ERROR:` and no state change. The Buttons row in every view lists the commands accepted right now, verbatim.
 
-## Manifest & Capabilities
-
-`app.toml` declares app ID `skat` (`name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
-
-`core/App.roc` emits the empty `wants` envelope `"{}"`.
-
-## Surfaces
-
 ## Manifest, wants, records, and snapshots
 Declared in `app.toml` and implemented in `core/App.roc`:
-- **Manifest:** `id = "skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
+- **Manifest:** `id = "skat"`, `name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` / `route = "/skat"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/skat-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **`wants`**: `wants = |_model| "{}"` at `core/App.roc:207` (no host subscriptions or capability requests).
 - **`records`**: emits JSON with `app_id` (`"skat"`), `viewer`, `hand`, `dealer`, `phase`, `turn`, `auction`, `game`, `trick`, `last_trick`, `tricks_taken`, `cards_held`, `scores`, `journal`, `steps`, `last_msg`, and `app_result` (`app_id`, `result_kind: "match"`, `players`, `outcome`: winning seat name, `"tie"`, or `"in_progress"`).
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "SKAT-1"` with `seed`, `hands`, `moves`, `viewer`, `solo` (optional; older snapshots without it restore as hotseat), `steps`, `last_msg`, and a trailing additive `check` field (older snapshots without it restore exactly as before). CPU moves are in `moves`, so restore replays with the CPU off and never double-plays them. `restore` validates `"SKAT-1"`, `1 <= seed < 1000000007`, `1 <= hands <= 36`, move count and per-move length limits, valid `viewer`, `solo` in {`solo`, `hotseat`}, bounded `steps`, a bounded control-free `last_msg`, a matching `check` when present, and full replay without `ERROR` (legacy move aliases compared in canonical form), falling back to `init(0)` on failure.
 ## Surfaces and build

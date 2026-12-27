@@ -23,12 +23,12 @@ While `subsecond` cuts inner-loop gameplay, physics, and UI tuning from multi-se
 
 `subsecond` operates as a coordinated runtime + CLI (`dx`) binary hotpatcher rather than a dynamic-library (`dylib`) plugin loader:
 
-| Layer | Component | Responsibility |
-| :--- | :--- | :--- |
-| **CLI Orchestrator** | `dx serve --hot-patch` (`dioxus-cli`) | Watches Rust sources, compiles incremental delta objects/shared patches, and streams jump-table updates to the running binary |
-| **Call-Site Trampolines** | `subsecond::call(...)` / Bevy ECS system wrappers | Indirection boundary that dispatches each system invocation through a mutable runtime function-pointer table |
-| **Live Patch Receiver** | `subsecond` runtime inside the running Bevy process | Loads patched machine code into executable memory and atomically swaps jump-table entries between frames |
-| **Asset Companion** | `BEVY_ASSET_ROOT="."` + Bevy asset hot-reloading | Reloads shaders, textures, and scene files independently of Rust code patches |
+| Layer                     | Component                                           | Responsibility                                                                                                                |
+| :------------------------ | :-------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| **CLI Orchestrator**      | `dx serve --hot-patch` (`dioxus-cli`)               | Watches Rust sources, compiles incremental delta objects/shared patches, and streams jump-table updates to the running binary |
+| **Call-Site Trampolines** | `subsecond::call(...)` / Bevy ECS system wrappers   | Indirection boundary that dispatches each system invocation through a mutable runtime function-pointer table                  |
+| **Live Patch Receiver**   | `subsecond` runtime inside the running Bevy process | Loads patched machine code into executable memory and atomically swaps jump-table entries between frames                      |
+| **Asset Companion**       | `BEVY_ASSET_ROOT="."` + Bevy asset hot-reloading    | Reloads shaders, textures, and scene files independently of Rust code patches                                                 |
 
 ## 3. History & Evolution
 
@@ -38,19 +38,19 @@ While `subsecond` cuts inner-loop gameplay, physics, and UI tuning from multi-se
 
 ## 4. Supported Edit Boundaries vs. Mandatory Full Restarts
 
-| Change Category | Hotpatchable with `subsecond`? | Behavior & Technical Constraint |
-| :--- | :--- | :--- |
-| **ECS system logic & control flow** | **Yes** | Function bodies inside `subsecond::call` / Bevy systems swap cleanly on the next frame |
-| **Numeric constants & gameplay tuning** | **Yes** | Speed, gravity, AI thresholds, and UI layout math update live without losing entity state |
-| **Adding/modifying local variables & expressions** | **Yes** | Unlike Dioxus RSX-only reload, `subsecond` patches compiled Rust assembly in place |
-| **Struct / Component / Resource layout changes** | **No (restart required)** | Altering field order, sizes, or alignment invalidates existing heap/ECS archetype memory |
-| **Static initializers (`static` / `LazyLock`)** | **No** | Changes to static initializers are not observed after startup ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/)) |
-| **New or renamed globals** | **Partial / caveat** | New globals work at runtime, but their destructors are never called; renaming a global is treated as introducing a brand-new global ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/)) |
-| **Edits across Cargo workspace member crates** | **No (current limitation)** | Dioxus 0.7 docs explicitly note that `subsecond` does not currently hotpatch across a multi-crate Cargo workspace ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/)) |
+| Change Category                                    | Hotpatchable with `subsecond`? | Behavior & Technical Constraint                                                                                                                                                                                    |
+| :------------------------------------------------- | :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ECS system logic & control flow**                | **Yes**                        | Function bodies inside `subsecond::call` / Bevy systems swap cleanly on the next frame                                                                                                                             |
+| **Numeric constants & gameplay tuning**            | **Yes**                        | Speed, gravity, AI thresholds, and UI layout math update live without losing entity state                                                                                                                          |
+| **Adding/modifying local variables & expressions** | **Yes**                        | Unlike Dioxus RSX-only reload, `subsecond` patches compiled Rust assembly in place                                                                                                                                 |
+| **Struct / Component / Resource layout changes**   | **No (restart required)**      | Altering field order, sizes, or alignment invalidates existing heap/ECS archetype memory                                                                                                                           |
+| **Static initializers (`static` / `LazyLock`)**    | **No**                         | Changes to static initializers are not observed after startup ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/))                                                                       |
+| **New or renamed globals**                         | **Partial / caveat**           | New globals work at runtime, but their destructors are never called; renaming a global is treated as introducing a brand-new global ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/)) |
+| **Edits across Cargo workspace member crates**     | **No (current limitation)**    | Dioxus 0.7 docs explicitly note that `subsecond` does not currently hotpatch across a multi-crate Cargo workspace ([Dioxus 0.7 Docs](https://dioxuslabs.com/learn/0.7/essentials/ui/hotreload/))                   |
 
 ## 5. Pairing with `wild` Linker & Benchmarks
 
-- **Linker synergy**: `subsecond` shrinks the *patch* link step, while pairing it with **`wild 0.10+`** (incremental ELF linker) or **`mold`** shrinks both the initial cold launch and fallback full rebuilds (triggered via `r` in the `dx` TUI) when component schemas change ([`mold` & Linker Matrix](../languages-apps-runtimes/mold-rust-rewrite-and-bolt-emit-relocs-linker-matrix-starter.md)).
+- **Linker synergy**: `subsecond` shrinks the _patch_ link step, while pairing it with **`wild 0.10+`** (incremental ELF linker) or **`mold`** shrinks both the initial cold launch and fallback full rebuilds (triggered via `r` in the `dx` TUI) when component schemas change ([`mold` & Linker Matrix](../languages-apps-runtimes/mold-rust-rewrite-and-bolt-emit-relocs-linker-matrix-starter.md)).
 - **Missing empirical baseline (explicit gap)**: No controlled benchmark yet compares `subsecond` + `wild` vs. `subsecond` + `lld` on `developing-today/code`'s Linux Nix dev shells; a reproducible timing harness on a single-crate Bevy arcade prototype should be measured before standardizing `dx` in `flake.nix`.
 
 ## 6. Trade-Offs & Failure Modes
@@ -58,7 +58,7 @@ While `subsecond` cuts inner-loop gameplay, physics, and UI tuning from multi-se
 - **Workspace-boundary cliff**: Because `developing-today/code` is a large multi-crate Rust workspace (`pkgs/id/crates/*`), `subsecond`'s single-crate limitation means edits to shared workspace crates (`id-core`, `id-caps`, `id-worlds`) will **not** hotpatch into a running Bevy binary without a full rebuild.
 - **Silent ABI / memory corruption risk**: If a developer modifies a component struct layout and `dx` fails to force a full rebuild, reading old archetype buffers with new field offsets causes undefined behavior or instant segfaults.
 - **Dev-only tooling footprint**: `subsecond` + `dx` adds a dev-only binary-patching toolchain that must never leak into release builds, Nix hermetic outputs, or deterministic CI tests.
-- **Non-deterministic state drift**: Repeatedly patching gameplay physics mid-session accumulates transient state that cannot be reproduced from frame 0—making `subsecond` great for *feel tuning* but unsuitable as a substitute for deterministic replay tests.
+- **Non-deterministic state drift**: Repeatedly patching gameplay physics mid-session accumulates transient state that cannot be reproduced from frame 0—making `subsecond` great for _feel tuning_ but unsuitable as a substitute for deterministic replay tests.
 
 ## 7. Cross-Platform, Wasm & Android Implications
 

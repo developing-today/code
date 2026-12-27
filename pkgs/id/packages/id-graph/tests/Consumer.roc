@@ -1,3 +1,9 @@
+# ABI.md drift audit (2026-12-26T19:04:58Z, base 5d780b97e6da): pure Roc package
+# consumer tests (`graph.Graph`, `graph.RunGraph`, `graph.Backup`); zero host
+# FFI exports or Roc platform bindings. No drift against
+# `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+# or `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+
 import graph.Graph
 import graph.RunGraph
 import graph.Backup

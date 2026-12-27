@@ -22,8 +22,8 @@ From `app.toml`:
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/diff-patch-view"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/diff-patch-view-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 65 inline `expect` tests)
-- **Adapter build outputs:** `program/diff-patch-view.wasm`, `web/diff-patch-view-web.wasm`, and `stdio/diff-patch-view-stdio`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:37`, covered by 65 inline `expect` tests)
+- **Adapter entrypoints & outputs:** `program/main.roc` and `web/main.roc` expose `App.program` (`program/diff-patch-view.wasm`, `web/diff-patch-view-web.wasm`), while `stdio/main.roc` exposes `App.stdio_program` (`stdio/diff-patch-view-stdio`)
 
 ## Persistence & Hosts
 
@@ -40,3 +40,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/diff-patch-view/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/diff-patch-view/stdio/build.sh
 node pkgs/id/apps/diff-patch-view/test-web.mjs
 ```
+
+- `program/build.sh` outputs `program/diff-patch-view.wasm` and `web/build.sh` outputs `web/diff-patch-view-web.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`); `web/build.sh` also checks `wasm_size_budget diff-patch-view diff-patch-view-web.wasm`.
+- `stdio/build.sh` outputs `stdio/diff-patch-view-stdio` (`--target=x64musl`).
+- All three `build.sh` scripts reject any CLI arguments (`exit 2`).
+- `test-web.mjs` loads `web/diff-patch-view-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` (`WebWasmApp`) and verifies the WASM app against a seeded unified-diff generator that independently counts files, hunks, and added/removed lines.

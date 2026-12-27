@@ -26,15 +26,15 @@ Distributing zero-dependency bootstrap, rescue, and diagnostic utilities across 
 
 ## Mechanics & Head-to-Head Comparison
 
-| Dimension | Cosmopolitan `v5.1.0` APE (`cosmocc`) | `zig cc` + Nix Static Per-Target Builds | Practical Impact for `Fleet` |
-| :-- | :-- | :-- | :-- |
-| Release artifacts | 1 single fat binary (6 OSes × 2 arches) | 4–6 native artifacts (`linux-{x64,arm64}`, `macos-arm64`, `win-x64`) | APE eliminates platform-picker UX; `zig cc` fits Nix/GitHub Release manifests cleanly |
-| Linux / NixOS execution | Needs `binfmt_misc` APE loader or `sh ./tool.com` on strict distros | Native ELF executes directly everywhere (containers, systemd, initrd) | Native ELF avoids NixOS `binfmt_misc` drift and hardened container `noexec`/`seccomp` quirks |
-| macOS Apple Silicon | First run compiles/installs local APE loader (`~/.ape` / `/tmp`) | Native Mach-O ARM64 executes immediately; standard codesign/notarize | Unsigned polyglot APE + local loader step creates friction under macOS Gatekeeper |
-| Host `.so`/`.dylib`/`.dll` | `cosmo_dlopen()` + `cosmo_dltramp()` (`v5.1` host-libc coop) | Native `dlopen()` / `dyld` / `LoadLibrary` with zero ABI trampoline | Host GPU/Vulkan/PKCS#11/TLS drivers remain far simpler with native dynamic linking |
-| Language & toolchain fit | C / C++ first-class (`GCC 16.2` + `LLVM 23`); Rust/Zig need custom targets | Native C, C++, Zig, and Rust (`cargo-zigbuild`) | `developing-today/code` is Rust/Roc/Zig-heavy; `zig cc` integrates directly |
-| Binary size & assets | Larger fat binary (both arches + APE stub), built-in `/zip/...` VFS | Smaller per-target binary (stripped musl/static); external or `include_bytes!` assets | APE `/zip/...` is great for bundled rescue scripts/SQLite DBs; per-target wins on download size per host |
-| Allocator & Windows locks | `cosmo_shard()` (`rseq` `malloc()`), Windows `fcntl()` locks & `vfork()` | Plug in `mimalloc`/`jemalloc` in Rust/Zig; native Win32 APIs | Both solve SQLite/allocator scaling; `mimalloc` is battle-tested in Rust servers |
+| Dimension                  | Cosmopolitan `v5.1.0` APE (`cosmocc`)                                      | `zig cc` + Nix Static Per-Target Builds                                               | Practical Impact for `Fleet`                                                                             |
+| :------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------- |
+| Release artifacts          | 1 single fat binary (6 OSes × 2 arches)                                    | 4–6 native artifacts (`linux-{x64,arm64}`, `macos-arm64`, `win-x64`)                  | APE eliminates platform-picker UX; `zig cc` fits Nix/GitHub Release manifests cleanly                    |
+| Linux / NixOS execution    | Needs `binfmt_misc` APE loader or `sh ./tool.com` on strict distros        | Native ELF executes directly everywhere (containers, systemd, initrd)                 | Native ELF avoids NixOS `binfmt_misc` drift and hardened container `noexec`/`seccomp` quirks             |
+| macOS Apple Silicon        | First run compiles/installs local APE loader (`~/.ape` / `/tmp`)           | Native Mach-O ARM64 executes immediately; standard codesign/notarize                  | Unsigned polyglot APE + local loader step creates friction under macOS Gatekeeper                        |
+| Host `.so`/`.dylib`/`.dll` | `cosmo_dlopen()` + `cosmo_dltramp()` (`v5.1` host-libc coop)               | Native `dlopen()` / `dyld` / `LoadLibrary` with zero ABI trampoline                   | Host GPU/Vulkan/PKCS#11/TLS drivers remain far simpler with native dynamic linking                       |
+| Language & toolchain fit   | C / C++ first-class (`GCC 16.2` + `LLVM 23`); Rust/Zig need custom targets | Native C, C++, Zig, and Rust (`cargo-zigbuild`)                                       | `developing-today/code` is Rust/Roc/Zig-heavy; `zig cc` integrates directly                              |
+| Binary size & assets       | Larger fat binary (both arches + APE stub), built-in `/zip/...` VFS        | Smaller per-target binary (stripped musl/static); external or `include_bytes!` assets | APE `/zip/...` is great for bundled rescue scripts/SQLite DBs; per-target wins on download size per host |
+| Allocator & Windows locks  | `cosmo_shard()` (`rseq` `malloc()`), Windows `fcntl()` locks & `vfork()`   | Plug in `mimalloc`/`jemalloc` in Rust/Zig; native Win32 APIs                          | Both solve SQLite/allocator scaling; `mimalloc` is battle-tested in Rust servers                         |
 
 ## Design Trade-Offs, Failure Modes & Operational Answers
 

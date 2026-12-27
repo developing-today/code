@@ -188,6 +188,24 @@ With neither flag, writes from other nodes are not accepted beyond this machine'
 
 Without a gallery directory, the gallery routes answer 404. Operating the gallery (approval, removal, reinstatement) is in [Gallery, match-audit and walk](../reference/cli-gallery-walk.md).
 
+## Standalone protocol listeners
+
+Serve can expose unpacked multi-platform Roc apps (`app.toml` folders) over standalone HTML, Gopher, Gemini and Telnet listeners alongside the primary Iroh and web surfaces (`crates/id-cli/src/cli/mod.rs` `ServeArgs`, `crates/id-cli/src/commands/serve/protocols.rs`):
+
+| Flag                               | Default              | Effect                                                                                                                                                                                                                                   |
+| ---------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--apps-dir <DIR>`                 | `./apps`             | Directory containing unpacked multi-platform Roc apps (`app.toml` folders). The environment variable `ID_APPS_DIR` sets the same value.                                                                                                  |
+| `--html-port <PORT>`               | unset                | Serve standalone zero-WASM semantic HTML apps (`roc-html` via `id-platform-html`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_HTML_PORT` sets the same value.                         |
+| `--gopher-port <PORT>`             | unset                | Serve standalone RFC 1436 Gopher apps (`roc-gopher` via `id-platform-gopher`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_GOPHER_PORT` sets the same value.                         |
+| `--gemini-port <PORT>`             | unset                | Serve standalone TLS 1.2/1.3 Gemini apps (`roc-gemini` via `id-platform-gemini`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_GEMINI_PORT` sets the same value.                      |
+| `--telnet-port <PORT>`             | unset                | Serve standalone RFC 854/1073/1091 Telnet apps (`roc-telnet` via `id-worlds::world_telnet`) on this port (`0` = OS-assigned ephemeral port). The environment variable `ID_TELNET_PORT` sets the same value.                              |
+| `--telnet-bind <IP>`               | `--bind`             | Bind address override for the standalone Telnet listener. Non-loopback binds are refused under `#13929 Q4` unless `--telnet-allow-encrypted-overlay` is set. The environment variable `ID_TELNET_BIND` sets the same value.              |
+| `--telnet-allow-encrypted-overlay` | off                  | Explicitly permit non-loopback plaintext Telnet binds and peers when running inside an encrypted overlay tunnel (`#13929 Q4` opt-in override). The environment variable `ID_TELNET_ALLOW_ENCRYPTED_OVERLAY` sets the same flag.          |
+| `--telnet-line-mode`               | off                  | Run the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes). The environment variable `ID_TELNET_LINE_MODE` sets the same flag.                                                                                  |
+| `--telnet-app <APP>`               | unset                | Initial `roc-telnet` app ID selected for newly connected Telnet sessions. The environment variable `ID_TELNET_APP` sets the same value.                                                                                                  |
+
+See [Serve and standalone protocol listeners](../reference/cli-serve.md) for the full CLI reference.
+
 ## Server config and ephemeral mode
 
 | Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                     |
@@ -199,13 +217,12 @@ An ephemeral node is the right shape for a throwaway test peer and the wrong sha
 
 ## Operator server-config and compile-cache environment
 
-Serve reads three environment variables outside the flag parser:
+Serve reads two compile-cache environment variables outside the flag parser (`ID_APPS_DIR` is bound directly to `--apps-dir` above):
 
 | Variable                           | Effect when set                                                                    |
 | ---------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID_WORLD_COMPILE_CACHE_DIR`       | Directory for the shared compiled-world cache. Unset or empty disables that cache. |
 | `ID_WORLD_COMPILE_CACHE_LRU_BYTES` | Size limit for that cache. An unparsable value falls back to the default of 2 GiB. |
-| `ID_APPS_DIR`                      | Apps root for host app discovery. Unset falls back to the built-in apps root.      |
 
 For `--world-mail-command`, serve sets `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` in the child process environment. Those are outputs of serve, not settings an operator provides.
 

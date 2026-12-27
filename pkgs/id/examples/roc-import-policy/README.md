@@ -58,3 +58,13 @@ can reach the gate naming no current catalog entry.
 - **Capability-certification policy** — `uncertified-empty-used-set`
   pins `uncertified_used_set`: an uncertified empty `discovered_used`
   set is not treated as certified empty and is refused.
+## Host ABI & Platform Contract
+
+- Enforces package-import capability admission upstream of guest instantiation
+  for the capability protocol documented in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) and complements the Roc-compile
+  negative fixtures in
+  [`../roc-cap-demo/roc-cap-demo-test.sh`](../roc-cap-demo/roc-cap-demo-test.sh).
+- Exercises the Rust `id-caps` manifest-parse, transitive-resolution, and
+  import-gate pipeline directly without invoking `plaza_*` Wasm exports or the
+  browser host contract in [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).
