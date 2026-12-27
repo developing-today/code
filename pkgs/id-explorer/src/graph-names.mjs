@@ -61,6 +61,7 @@ const scope = ` AND n.namespace=CASE WHEN ?1 GLOB 'content/*' THEN ?1
 const row = r => ({
   name: (r.raw ?? r.namespace) + "/" + r.path, version: r.version || null, target: r.target,
   created: r.created, seq: r.seq,
+  ...(r.rank === CHECKPOINT_RANK ? { ledgerCheckpoint: true } : {}),
   ...(r.claim_id ? { namespaceId: r.namespace, claimId: r.claim_id } : {}),
 });
 

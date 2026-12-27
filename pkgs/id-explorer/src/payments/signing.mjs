@@ -56,7 +56,14 @@ const live = (policy, key) => publicKey(key) && !policy.disabled_keys?.includes(
 
 // Payment scopes use the Meadowcap attenuation rule. Unsupported condition
 // fields are rejected, never treated as if they placed no restriction.
-async function walk(actor, chain, root, op, intent, policy, now, use) {
+const accessKinds = ["account", "statement", "hold-read", "submit", "after", "contest",
+  "queue", "escalate", "escalations"];
+export async function walkGrant(actor, chain, root, op, intent, policy, now, use) {
+  // The Worker explicitly passes null for caller access. It cannot turn a
+  // submit permission into debit authority or strip a user spending limit.
+  const access = use === null;
+  requireLedger(access ? accessKinds.includes(op.kind) && op.amount === undefined : use instanceof Map,
+    "bad-grant-scope");
   requireLedger(Array.isArray(chain) && chain.length > 0 && chain.length <= 8 &&
     commitment("chain", chain) === actor.chain_hash && chain.at(-1)?.grant?.id === actor.capability_id,
   "bad-chain");
@@ -70,6 +77,8 @@ async function walk(actor, chain, root, op, intent, policy, now, use) {
       live(policy, g.issuer) && live(policy, g.delegate) &&
       !policy.revoked_grants?.includes(g.id) && g.unit === intent.unit &&
       Array.isArray(g.kinds) && g.kinds.includes(op.kind) &&
+      (!access || (g.kinds.every(kind => accessKinds.includes(kind)) &&
+        !Object.hasOwn(g, "per_tx") && !Object.hasOwn(g, "total"))) &&
       Array.isArray(g.path) && g.path.every(identifier) &&
       Array.isArray(op.path) && op.path.every(identifier) &&
       g.path.every((part, i) => part === op.path[i]) &&
@@ -81,13 +90,15 @@ async function walk(actor, chain, root, op, intent, policy, now, use) {
         (g.depth ?? 0) < (parent.depth ?? 0) && g.valid_until <= parent.valid_until &&
         g.kinds.every(kind => parent.kinds.includes(kind)) &&
         parent.path.every((part, i) => part === g.path[i]) &&
-        amountOf(g.per_tx) <= amountOf(parent.per_tx) && amountOf(g.total) <= amountOf(parent.total),
+        (access || (amountOf(g.per_tx) <= amountOf(parent.per_tx) && amountOf(g.total) <= amountOf(parent.total))),
       "grant-widened");
     } else requireLedger(g.parent === null, "untrusted-root");
-    const id = commitment("grant", g);
-    const total = (use.get(id)?.amount ?? 0n) + amountOf(op.amount);
-    requireLedger(total <= amountOf(g.per_tx), "transaction-cap");
-    use.set(id, { amount: total, cap: amountOf(g.total) });
+    if (!access) {
+      const id = commitment("grant", g);
+      const total = (use.get(id)?.amount ?? 0n) + amountOf(op.amount);
+      requireLedger(total <= amountOf(g.per_tx), "transaction-cap");
+      use.set(id, { amount: total, cap: amountOf(g.total) });
+    }
     parent = g;
   }
   requireLedger(parent.delegate === actor.signer, "wrong-delegate");
@@ -101,6 +112,8 @@ const extraFields = {
   hold: ["hold_id", "custodian", "conditions", "expires", "on_expiry", "path"],
   refund: ["hold_id", "rationale"],
   release: ["hold_id", "rationale"],
+  freeze: ["rationale"],
+  revocation: ["rationale", "freeze_id"],
   reversal: ["reversal_of", "rationale"],
 };
 
@@ -122,11 +135,16 @@ export async function verifyParties(proposal, policy, now) {
   const grants = new Map(chains.map(chain => [commitment("chain", chain), chain]));
   for (const op of intent.ops) {
     requireLedger(OP_KINDS.includes(op?.kind) && Object.hasOwn(extraFields, op.kind), "unsupported-kind");
-    fields(op, ["kind", "actor", "from", "to", "amount", ...extraFields[op.kind]]);
+    fields(op, ["kind", "actor", "from", ...(op.kind === "freeze" ? [] : ["to", "amount"]),
+      ...extraFields[op.kind]]);
     const actor = op.actor;
-    fields(actor, ["mode", "signer", "principal", "capability_id", "chain_hash"]);
+    const instrument = ["freeze", "reversal", "revocation"].includes(op.kind);
+    fields(actor, ["mode", "signer", "principal", "capability_id", "chain_hash",
+      ...(instrument ? ["admin_id"] : [])]);
     const { mode, signer, principal, capability_id, chain_hash } = actor;
     requireLedger(live(policy, signer) && live(policy, principal) && signed.has(signer), "missing-signature");
+    if (instrument) requireLedger(mode === "direct" && intent.caller === policy.operator &&
+      identifier(actor.admin_id) && actor.admin_id === (policy.admin_id ?? policy.operator), "operator-only");
     needed.add(signer);
     if (mode === "direct") {
       requireLedger(signer === principal && chain_hash === undefined && !Object.hasOwn(policy.apps ?? {}, signer),
@@ -140,13 +158,15 @@ export async function verifyParties(proposal, policy, now) {
         "unbound-app");
       const root = mode === "app-self" ? policy.apps?.[principal] : principal;
       requireLedger(live(policy, root), "untrusted-root");
-      await walk(actor, grants.get(chain_hash), root, op, intent, policy, now, use);
+      await walkGrant(actor, grants.get(chain_hash), root, op, intent, policy, now, use);
     }
     switch (op.kind) {
       case "issuance":
         requireLedger(mode === "direct" && principal === policy.issuer && capability_id === undefined,
           "issuer-only");
         break;
+      case "freeze":
+      case "revocation":
       case "reversal":
       case "refund":
       case "release":
@@ -154,7 +174,8 @@ export async function verifyParties(proposal, policy, now) {
         // No end user may release or redirect a hold by signing alone.
         requireLedger(mode === "direct" && principal === policy.operator && identifier(capability_id) &&
           capability_id === policy.operator_capability && !policy.revoked_grants?.includes(capability_id) &&
-          identifier(op.rationale), "operator-only");
+          (identifier(op.rationale) || (op.kind === "revocation" && op.rationale === undefined)), "operator-only");
+        if (op.kind === "revocation") requireLedger(policy.revocation === "operator", "revocation-disabled");
         break;
       case "transfer":
         requireLedger(mode === "direct" && capability_id === undefined && signed.has(op.to), "transfer-consent");

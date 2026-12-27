@@ -5,21 +5,53 @@ import { classes, generate } from "./payment-fuzz/generate.mjs";
 import { budgets, distribution, readCorpus, run, saveCandidates } from "./payment-fuzz/run.mjs";
 import { simulate } from "./payment-fuzz/simulate.mjs";
 
-test("payments oracle: saved regressions and generated post-states match the simulator within budgets", async t => {
-  const backend = process.env.PAYMENT_FUZZ_BACKEND ?? "model";
+const selected = process.env.PAYMENT_FUZZ_BACKEND;
+const backends = selected === undefined ? ["model", "ledger"] : [selected];
+for (const backend of backends) {
   assert.ok(["model", "ledger"].includes(backend), "unknown payment fuzzer backend");
-  const execute = backend === "ledger" ? (await import("./payment-fuzz/ledger-adapter.mjs")).simulateLedger : simulate;
-  const { report, example, candidates } = run({
-    execute, backend,
-    seed: Number(process.env.PAYMENT_FUZZ_SEED ?? 32587),
-    count: Number(process.env.PAYMENT_FUZZ_COUNT ?? 4096),
+  test("payments oracle: saved and generated cases within budgets on " + backend, async t => {
+    const execute = backend === "ledger" ? (await import("./payment-fuzz/ledger-adapter.mjs")).simulateLedger : simulate;
+    const { report, example, candidates } = run({
+      execute, backend,
+      seed: Number(process.env.PAYMENT_FUZZ_SEED ?? 32587),
+      count: Number(process.env.PAYMENT_FUZZ_COUNT ?? 4096),
+    });
+    t.diagnostic(JSON.stringify(report));
+    if (example) t.diagnostic(JSON.stringify(example));
+    const path = saveCandidates(candidates);
+    if (path) t.diagnostic("New payment cases in " + path);
+    assert.deepEqual({ failures: report.failures, violations: report.violations }, { failures: 0, violations: [] });
   });
-  t.diagnostic(JSON.stringify(report));
-  if (example) t.diagnostic(JSON.stringify(example));
-  const path = saveCandidates(candidates);
-  if (path) t.diagnostic("New payment cases in " + path);
-  assert.deepEqual({ failures: report.failures, violations: report.violations }, { failures: 0, violations: [] });
-});
+
+  test("payments oracle: failed atomic orders roll back freezes and obligations on " + backend, async () => {
+    const execute = backend === "ledger" ? (await import("./payment-fuzz/ledger-adapter.mjs")).simulateLedger : simulate;
+    const undo = { kind: "reversal", from: "y", to: "x", unit: "base", amount: "3", reversal_of: "sale" };
+    const input = {
+      balances: { "base:x": "3", "base:y": "0", "base:revoked": "0" },
+      orders: {
+        sale: { executors: ["x"], stages: [{ record: "sale", legs: [
+          { kind: "transfer", unit: "base", from: "x", to: "y", amount: "3" },
+        ] }] },
+        abort: { mode: "all-atomic", executors: ["operator"], stages: [
+          { record: "block", legs: [{ kind: "freeze", unit: "base", from: "y" }] },
+          { legs: [undo] },
+          { legs: [{ kind: "revocation", unit: "base", from: "x", to: "revoked", amount: "1" }] },
+        ] },
+        compensate: { executors: ["operator"], stages: [{ legs: [undo] }] },
+      },
+      events: ["sale", "abort", "compensate"].map((id, at) =>
+        ({ id, order: id, by: at === 0 ? "x" : "operator", at, rank: 0, intent: true })),
+    };
+    const before = structuredClone(input);
+    const outcome = execute(input);
+    assert.deepEqual(input, before);
+    assert.deepEqual(outcome.balances, input.balances);
+    assert.deepEqual(outcome.journal, [["sale", "settled"], ["abort", "leg@2"], ["compensate", "settled"]]);
+    assert.deepEqual(outcome.reversed, { "base:sale": "compensate" });
+    assert.equal(outcome.frozen, undefined);
+    assert.equal(outcome.obligations, undefined);
+  });
+}
 
 test("oracle: seed replay is stable, counter inputs are immutable and balances conserve by currency", () => {
   function totals(balances) {

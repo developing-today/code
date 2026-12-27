@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the fleet-queue-backup user units on this machine.
+# Stage historical units without enabling any retired backup timer.
 # __FQ_DIR__ in the unit templates is replaced with this directory's
 # path inside the code checkout, so units always run the repo's
 # scripts.
@@ -37,11 +37,10 @@ for u in fleet-queue-backup-export.service fleet-queue-backup-export.timer \
   sed "s#__FQ_DIR__#$FQ_DIR#g" "$FQ_DIR/systemd/$u" >"$UNIT_DIR/$u"
 done
 systemctl --user daemon-reload
-systemctl --user enable --now fleet-queue-backup-export.timer
-systemctl --user enable --now fleet-queue-backup-d1-home.timer
-# The CF-3 D1 -> D1 units are installed but deliberately NOT enabled
-# here: they take over the daily 02:15 schedule only when CF-2's
-# cutover is verified, in the same step that disables the Turso leg's
-# timer (docs/RUNBOOK.md, "CF-3 activation"). Enabling both export
-# timers at once would race two writers on the backup copy.
+# The hosted Drive archive replaced all laptop queue backup schedules.
+# Stop only timers, never an already-running backup service or its data.
+systemctl --user disable --now \
+  fleet-queue-backup-export.timer \
+  fleet-queue-backup-export-d1.timer \
+  fleet-queue-backup-d1-home.timer
 systemctl --user list-timers 'fleet-queue-backup-*' --no-pager
