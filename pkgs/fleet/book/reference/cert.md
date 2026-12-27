@@ -127,14 +127,14 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
   above. `new-set` creates a root set plus the Base and Internal Web issuer
   sets in one run (`--name`, `--domain`, `--base`, `--algorithms`,
   `--custody`, `--escrow-recipient`, `--publish`). `new-intermediate
---set <name-or-dir>` adds an issuer set (default name `Base`; `--purpose`,
+  --set <name-or-dir>` adds an issuer set (default name `Base`; `--purpose`,
   `--custody`, `--publish`). `new-leaf --issuer <name-or-dir> --name <leaf>`
   issues a leaf (`--profile`, default `server`; repeat `--dns` for names;
   `--publish`). `renew-any --bundle <dir>` renews whatever kind of bundle the
   directory holds and refuses trust bundles; `--rotate` rotates instead.
   `publish-now --bundle <dir>` runs `publish apply --to both` and then
   `verify --live`, exiting 1 when live verification fails. `completions
-<bash|zsh|fish>` prints the shell completion script.
+  <bash|zsh|fish>` prints the shell completion script.
 
 Validity uses RFC 3339 instants and Gregorian calendar arithmetic. The crate
 clamps issuer/leaf validity to the signer's validity window and records the
@@ -142,12 +142,3 @@ clamp as a manifest warning. Bundle manifests index artifacts with SHA-256;
 tampering is rejected on load. See the [`fleet-cert` crate record](../library/crates.md#fleet-cert)
 for supported algorithms, bundle layout, deferred verbs and crate-level test
 evidence.
-
-## Drive escrow environment variables
-
-Age-encrypted escrow files (`<set>--<owner>--<stem>.pk8.age`; raw private keys never upload to Drive) land flat in the `pki-escrow` folder under the fleet Drive root (`upload_escrow_to_drive` in `fleet-cert/src/cli_sugar.rs`).
-
-| Variable                         | Default                                | Meaning                                                                                                                                                 |
-| -------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FLEET_CERT_ESCROW_DRIVE_FOLDER` | unset (resolve or create `pki-escrow`) | Pin the exact Google Drive destination folder ID for age-escrow uploads, skipping name resolution and folder creation.                                  |
-| `FLEET_CERT_ESCROW_DRIVE_ROOT`   | `1oeFOcWAizNBsEo6ZDfrJKYwb7DRi57R0`    | Override the parent Google Drive root folder ID under which `pki-escrow` is resolved. Empty or whitespace-only values fall back to the default root ID. |

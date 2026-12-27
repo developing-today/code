@@ -122,7 +122,7 @@ pub(super) fn fields(view: &Value) -> Vec<(&str, &str)> {
 // Portable graph field values are booleans, safe integers and strings.
 // A projected property with multiple asserted values may also be an array.
 fn compare(a: &Value, b: &Value) -> Ordering {
-    const fn rank(x: &Value) -> u8 {
+    fn rank(x: &Value) -> u8 {
         match x {
             Value::Bool(_) => 0,
             Value::Number(_) => 1,
@@ -159,11 +159,6 @@ fn scalar(mut values: Vec<Value>) -> Value {
     }
 }
 
-// The Avg arm divides in f64 by design: every input value is already
-// bounded to the exactly representable range (< 2^53) by the checks in
-// the loop below, and an average's result is an f64 whether or not the
-// intermediate sum is. No more precise conversion exists to make.
-#[allow(clippy::cast_precision_loss)] // bounded inputs, f64 average - see #30152
 fn aggregate(agg: Aggregate, values: Vec<Value>) -> Result<Value> {
     match agg {
         Aggregate::Count => Ok(Value::from(values.len())),
@@ -332,7 +327,7 @@ mod tests {
         );
         view["skip"] = json!(1);
         assert_eq!(run(&view, &rows, 1)?[0]["t"], "B");
-        assert_eq!(run(&view, &[], 1)?, [] as [serde_json::Value; 0]);
+        assert!(run(&view, &[], 1)?.is_empty());
         Ok(())
     }
 
@@ -382,13 +377,7 @@ mod tests {
             assert!(run(&invalid, &[], 1).is_err());
         }
         assert!(aggregate(Aggregate::Sum, vec![json!("x")]).is_err());
-        assert!(
-            aggregate(
-                Aggregate::Sum,
-                vec![json!(9_007_199_254_740_991_i64), json!(1)]
-            )
-            .is_err()
-        );
+        assert!(aggregate(Aggregate::Sum, vec![json!(9007199254740991i64), json!(1)]).is_err());
         Ok(())
     }
 }

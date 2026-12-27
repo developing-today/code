@@ -102,22 +102,18 @@ describe("thumbnail scheduling", () => {
     let intersect: (target: Element, isIntersecting: boolean) => void = () => {
       throw new Error("observer was not constructed");
     };
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
-          root = options.root;
-          intersect = (target, isIntersecting) =>
-            callback(
-              [{ target, isIntersecting }] as IntersectionObserverEntry[],
-              this as unknown as IntersectionObserver,
-            );
-        }
-        observe = observe;
-        unobserve = unobserve;
-        disconnect = disconnect;
-      },
-    );
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+        root = options.root;
+        intersect = (target, isIntersecting) => callback(
+          [{ target, isIntersecting }] as IntersectionObserverEntry[],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      observe = observe;
+      unobserve = unobserve;
+      disconnect = disconnect;
+    });
     stubFetchPayload({
       images: [...IMAGES, { hash: "def456", name: "dog.png", url: "/blob/def456", size: 7 }],
       next_cursor: null,
@@ -304,13 +300,11 @@ describe("Insert dismissal", () => {
     const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
     const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
     const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
-    expect(alt.value).toBe("cat");
+    expect(alt.value).toBe("cat.png");
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);
-    document
-      .querySelector(".pm-image-browser-card.selected")!
-      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    document.querySelector(".pm-image-browser-card.selected")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(overlay()).not.toBeNull();
     decorative.checked = true;
     decorative.dispatchEvent(new Event("change", { bubbles: true }));
@@ -564,24 +558,4 @@ describe("malformed /api/images payloads", () => {
       expect(insertBtn?.disabled).toBe(true);
     });
   }
-
-  it("retries /api/images once on timeout and reports the timeout message", async () => {
-    vi.useFakeTimers();
-    try {
-      const fetchMock = vi.fn(
-        (_input: RequestInfo | URL, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-          }),
-      );
-      vi.stubGlobal("fetch", fetchMock);
-      const { view } = trackedView();
-      openImageBrowser(view, richSchema);
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain("timed out");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });

@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { extractSaasServices } from "../src/saas-extract.ts";
-import type { SnapshotRecord } from "../src/model.ts";
 import { SnapshotStore } from "../src/snapshots.ts";
 import { readPendingSnapshotBatches, stageCollectorSnapshotBatch } from "../src/snapshot-delivery.ts";
 import { liveSource } from "../src/sources/live.ts";
@@ -43,7 +42,7 @@ function liveConfig(dir: string, feedFile: string, snapshotsDir: string) {
   });
 }
 
-function feedWith(nowIso: string, record: SnapshotRecord): string {
+function feedWith(nowIso: string, record: Record<string, unknown>): string {
   return JSON.stringify({
     version: 1,
     generatedAt: nowIso,
@@ -54,7 +53,7 @@ function feedWith(nowIso: string, record: SnapshotRecord): string {
   });
 }
 
-function snapshotRecord(nowIso: string): SnapshotRecord {
+function snapshotRecord(nowIso: string) {
   return {
     ts: nowIso,
     serviceId: "turso",

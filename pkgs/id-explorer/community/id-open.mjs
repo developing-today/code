@@ -1,4 +1,3 @@
-import {accountSuffix} from "../player/club/identity.mjs";
 import {parseIdLink, formatIdLink, resolveIdLink} from "./id-links.mjs";
 import {personID, shortID} from "../player/club/identity.mjs";
 
@@ -22,7 +21,7 @@ function directory(listings,actor,link,contacts) {
   const id=link.target;
   if (personID(id) && !known.has(id)) known.set(id,"Profile");
   for(const [target,name] of known) if (personID(target)) out.push({
-    kind:"user",id:target,names:[name],namespace:"id",title:name+accountSuffix(target),href:profile(target),
+    kind:"user",id:target,names:[name],namespace:"id",title:name+" · "+shortID(target),href:profile(target),
   });
   if (/^[a-f0-9]{32}$/.test(id)) out.push({
     kind:"page",id,namespace:"id",title:"Open page · access checked on arrival",href:"/try/pages/?id="+id,
@@ -50,7 +49,7 @@ export function installIDLinks({listings,actor,people,chooseListing}) {
   input.autocapitalize="off";
   input.required=true;
   form.append(input,submit);
-  const help=node("p","Try id:checkers or id:user/Name?app=checkers&view=profile. You choose what to open.");
+  const help=node("p","Try id:checkers, id:user/Name, a full page ID or a BLAKE3 collection. You choose what to open.");
   const pref=node("select"), label=node("label","When a name matches ");
   pref.add(new Option("Prefer the exact app","app"));
   pref.add(new Option("Show all matches","ask"));
@@ -77,9 +76,7 @@ export function installIDLinks({listings,actor,people,chooseListing}) {
     try { link=parseIdLink(value); }
     catch (error) { status.textContent=error.message; return; }
     const candidates=directory(listings(),actor(),link,contacts);
-    const apps=link.app ? candidates.filter(c=>c.kind==="app" && c.id===link.app) : [];
-    const profileApps=new Set(apps.length===1 ? [link.app] : []);
-    const result=resolveIdLink(value,candidates,{prefer:pref.value,profileApps});
+    const result=resolveIdLink(value,candidates,{prefer:pref.value});
     const rows=result.matches;
     if (result.reason) { status.textContent=result.reason; return; }
     look.hidden=!people || actor().guest || (link.kind!=="" && link.kind!=="user") || contacts.length>0;
@@ -87,15 +84,11 @@ export function installIDLinks({listings,actor,people,chooseListing}) {
       : rows.length===1 ? "Confirm the destination" : rows.length+" matches · choose a destination")
       +(more ? " Only the first 500 nicknames were checked." : "");
     for (const row of rows.slice(0,30)) {
-      const context=link.app ? " · "+apps[0].title+" profile" : "";
-      const box=node("div"), action=node(row.item?"button":"a",row.title+context);
-      const address=formatIdLink({kind:row.kind,target:row.id,
-        ...(link.ns ? {ns:link.ns} : {}),
-        ...(link.rev ? {rev:link.rev} : {}),
-        ...(link.app ? {app:link.app,view:link.view} : {})});
+      const box=node("div"), action=node(row.item?"button":"a",row.title);
+      const address=formatIdLink({kind:row.kind,target:row.id});
       const code=node("code",address);
       if (row.item) action.onclick=()=>{ dialog.close(); chooseListing(row.item); };
-      else action.href=row.href+(link.app ? "&app="+encodeURIComponent(link.app) : "");
+      else action.href=row.href;
       const copy=node("button","Copy");
       copy.setAttribute("aria-label","Copy "+address);
       copy.onclick=async()=>{

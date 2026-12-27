@@ -233,30 +233,6 @@ hard-deleted while the account lives.
   silently undoes an unlink — while the account stays reachable
   via the other doors.
 
-### Account, passkey, merge, and step-up HTTP routes (`src/lib.rs`)
-
-Beyond OIDC/SAML door login, the router exposes self-service account
-management and passkey/factor endpoints:
-
-- **Account & door links** (`src/account.rs`, `src/doors.rs`): `GET /account`,
-  `GET /account/links`, `POST /account/doors/{name}/start`,
-  `POST /account/doors/{name}/unlink`, `GET /account/pending`,
-  `POST /account/pending/approve`, and `POST /account/pending/reject`.
-- **Passkeys** (`src/account.rs`): `GET /account/passkeys`,
-  `POST /account/passkeys/register/begin`,
-  `POST /account/passkeys/register/finish`, `POST /account/passkeys/attach`,
-  `POST /account/passkeys/detach`, `POST /account/passkeys/rename`,
-  `POST /account/passkeys/rebind`, `POST /account/passkeys/revoke`,
-  `POST /account/passkeys/login/begin`, and
-  `POST /account/passkeys/login/finish`.
-- **Account merge & profile** (`src/merge.rs`): `GET /account/merge`,
-  `POST /account/merge/offer`, `POST /account/merge/claim`,
-  `POST /account/merge/confirm`, `POST /account/merge/cancel`,
-  `GET /account/profile`, and `POST /account/profile/repoint`.
-- **Step-up factors** (`src/factors.rs`): `GET /account/factors`,
-  `POST /account/factors/set`, `POST /account/factors/clear`,
-  `POST /factor/passkey/begin`, and `POST /factor/passkey/finish`.
-
 ## Key rollover (Slice 5)
 
 The signer is a _set_ of keys, one per published certificate.
@@ -300,24 +276,3 @@ ID-token verification against the JWKS key, and userinfo — and
 prints a one-line JSON verdict with the in-process loop latency
 (`RP_MODE=deny` runs the non-allowlisted attempt instead). It is the
 harness behind step 3's proof record on #13409.
-
-## Scheduled CI verification
-
-- **Nightly Rust test suite**: `.github/workflows/idp-provider-tests.yml`
-  (`idp-provider-tests`) runs the hermetic `pkgs/idp-provider` Rust test suite
-  daily at `07:29 UTC` (`cron: "29 7 * * *"`) and via `workflow_dispatch`
-  (`#18082`).
-- **Nightly C FFI sanitizers**: `.github/workflows/sanitizers-nightly.yml`
-  (`sanitizers-nightly`) runs AddressSanitizer (`address`) and ThreadSanitizer
-  (`thread`) over `pkgs/idp-provider` (OpenSSL and xmlsec C FFI boundary,
-  `timeout-minutes: 120`) daily at `08:41 UTC` (`cron: "41 8 * * *"`) and via
-  `workflow_dispatch` (`#25156`).
-- Both workflows are main-tier scheduled/dispatch only with no `push` or
-  `pull_request` triggers per `.github/ci-policy.md`.
-- **Weekly Cargo fresh-resolution audit**:
-  `.github/workflows/cargo-fresh-resolution.yml` (`cargo fresh-resolution drift`)
-  verifies `pkgs/idp-provider/Cargo.toml` against its committed lockfile and
-  fresh SemVer resolution every Monday at `05:23 UTC` (`cron: "23 5 * * 1"`)
-  and via `workflow_dispatch` (`#24809`).
-- See `doc/fleet-schedule-registry.md` (Surface 4) for the fleet-wide
-  scheduled workflow inventory.

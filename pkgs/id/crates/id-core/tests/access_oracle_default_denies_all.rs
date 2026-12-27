@@ -1,4 +1,4 @@
-//! `AccessPolicy` oracle: default policy fails closed.
+//! AccessPolicy oracle: default policy fails closed.
 //!
 //! Refs #10192
 
@@ -11,5 +11,5 @@ fn default_policy_is_closed_and_denies_arbitrary_peer() {
     let peer = SecretKey::from_bytes(&[1_u8; 32]).public();
     assert!(!policy.is_open());
     assert!(!policy.can_write(&peer));
-    assert_eq!(policy.writers(), [] as [iroh_base::PublicKey; 0]);
+    assert!(policy.writers().is_empty());
 }

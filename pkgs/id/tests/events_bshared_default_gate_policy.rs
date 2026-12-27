@@ -1,10 +1,4 @@
 //! GatePolicy::default wildcard admission oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
-//!
-//! ABI boundary note: pure Rust integration test for `EventsAdmission`
-//! wildcard `GatePolicy::default` batch admission (`admit_batch_shared`).
-//! Exports no FFI symbols or Roc host shims; host ABI contracts live in
-//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
-//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -16,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -131,8 +126,5 @@ fn default_wildcard_gate_policy_admits_valid_carrier() {
     let items = [BatchAdmissionItem::new(op("op-def-pol"), &env, &c)];
     let mut outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    assert!(matches!(
-        res.unwrap(),
-        EventsAdmissionOutcome::Committed { .. }
-    ));
+    assert!(matches!(res.unwrap(), EventsAdmissionOutcome::Committed { .. }));
 }

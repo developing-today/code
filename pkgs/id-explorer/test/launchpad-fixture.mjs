@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 export const origin = "https://id.test";
 
-export async function worker(t, google, rooms) {
+export async function worker(t, google) {
   const { outputFiles } = await build({
     entryPoints: ["src/public.ts"], format: "esm", bundle: true,
     write: false, external: ["cloudflare:*", "node:*"],
@@ -28,7 +28,6 @@ export async function worker(t, google, rooms) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       ...(google ? {bindings:{GOOGLE_CLIENT_ID:google.clientId},outboundService:google.fetch} : {}),
-      ...(rooms ? {bindings:{ROOM_DIRECTORY_ORIGINS:rooms.origin},outboundService:rooms.fetch} : {}),
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
       serviceBindings: { STARTER: req => new Response(pages.get(new URL(req.url).pathname) ?? '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
         {headers:{"content-type":"text/html"}}) },
@@ -47,12 +46,12 @@ export async function ok(pending) {
   return response;
 }
 
-export async function signIn(mf, signingPair) {
+export async function signIn(mf) {
   const auth = command => ok(mf.dispatchFetch(origin + "/try/store/auth", {
     method: "POST", body: JSON.stringify(command), headers: { origin, "content-type": "application/json" },
   }));
   const { ticket, options } = await (await auth({ op: "key" })).json();
-  const keys = signingPair ?? await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const id = Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString("hex");
   const signature = Buffer.from(await crypto.subtle.sign(
     "Ed25519", keys.privateKey, Buffer.from(options.challenge),

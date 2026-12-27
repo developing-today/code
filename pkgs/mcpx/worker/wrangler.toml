@@ -21,15 +21,6 @@
 #                          cloudflare.access.mcpx-link-client-secret)
 #   MACHINE_BEARER        Bearer for the owner's machine MCP clients
 #                         (fleet secrets: mcpx.machine-bearer)
-#   FLEET_HOSTED_BASE     Origin URL of the hosted Fleet MCP Worker
-#                         (optional until GitHub var/secret is staged;
-#                          see #32235, #32388)
-#   FLEET_HOSTED_SERVICE_TOKEN
-#                         Service bearer for fleet-hosted /v1/mcp/*
-#                         (optional until GitHub secret is staged;
-#                          see #32235, #32388)
-#   ID_NAV_BASE           Optional origin URL of the off-AMD id.nav executor
-#   ID_NAV_SERVICE_TOKEN  Optional service bearer for id.nav /v1/nav
 name = "mcpx"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"

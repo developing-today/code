@@ -2,9 +2,7 @@
 
 Open [Flight Simulator](https://id-launchpad.developing-today.workers.dev/try/flight/) or the [offline HTML edition](https://id-launchpad.developing-today.workers.dev/try/flight.download). Both run the same simulation. Drag a center to change the flight path. Drag the flag to relaunch the selected flock. Choose **Positions** for exact coordinates. **Route** visits centers in order, **Split** distributes birds across them, and **Orbit** follows the selected radius. Flock behavior adjusts attraction, cohesion, alignment, separation and the initial spread.
 
-Each scene supports up to 32 flocks, 32 centers per flock and one million birds overall. Those are input and memory limits. Throughput depends on the device. The engine advances all birds even when the Canvas fallback samples the drawing. A worker advances large flocks without blocking the controls, including a single paused step. Step is disabled until the in-flight frame is committed or discarded; editing, resuming playback or opening the save dialog discards a pending frame.
-
-Birds in every flock share a single 2D airspace. If the next position would overlap a body, the bird slides around its neighbor or brakes. Wings can cross. **Separation** adjusts the flock's preferred spacing, while the body constraint stays active even at zero. Dense starts spread out to make room. Body size scales with the scene population. In very large flights, several bodies can share one display pixel. Contacts are resolved at tick boundaries, so a very fast bird can pass through another between samples.
+Each scene supports up to 32 flocks, 32 centers per flock and one million birds overall. Those are input and memory limits. Throughput depends on the device. The engine advances all birds even when the Canvas fallback samples the drawing. A worker advances large flocks without blocking the controls.
 
 Use **Save** for a named local snapshot and **Flights** to load it. Recovery snapshots are automatic. Browser file export and import use the .idsky format with positions, velocities, settings, phase and checksum. The Android in-app player supports local saves. Browser and app storage are separate.
 
@@ -155,25 +153,3 @@ Set `FLOCK_CAPTURE` to the absolute path of a real recording to exercise it
 alongside the synthetic fixtures. The Chromium scenario checks the rendered
 pixels, a 100,000-bird input, playback, seeking, selection and narrow layout.
 It writes desktop and phone screenshots to the runner's temporary directory.
-
-## `.idsky` save layout and live browser bounds
-
-Verified against `simulator/saves.mjs` and `flock.mjs`:
-
-- **`.idsky` binary format (`simulator/saves.mjs`)**: 16-byte header
-  consisting of the 8-byte ASCII signature `IDSKY001`, a little-endian
-  `u32` CRC32 of bytes `[12..]` at offset 8, and a little-endian `u32`
-  4-byte-padded UTF-8 JSON metadata length at offset 12 (capped at
-  `128 * 1024` bytes / 128 KiB). Space-padded JSON (`flocks`, `selected`,
-  `rate` in `{0.25, 0.5, 1, 2}`, `trails`, `guides`, `tick`) precedes
-  little-endian `f32` `(x, y, vx, vy)` tuples (16 bytes per bird,
-  `|vx|, |vy| <= 1000`), with total file size capped at
-  `MAX_BYTES = 16 + 128 * 1024 + MAX_BIRDS * 16`.
-- **Live browser engine (`flock.mjs`)**: `Flock(count, seed = 7n)`
-  enforces integer bird counts in `1..=50000` (`CELL = 256`, initial
-  velocities in `-20..=20`, speed clamped to `40`). `parseRow(line, tick)`
-  requires `line.length <= 96`, exact `FLOCK1 <stamp> <cohesion>
-<alignment> <separation> <windX> <windY>` syntax with
-  `stamp === (tick >>> 0)`, steering weights `<= 16`, and
-  `|windX|, |windY| <= 8`. `observation(stamp)` formats
-  `observe:<stamp>:<birds>:<occupied>:<peak>:<pairs>:<vx>:<vy>`.

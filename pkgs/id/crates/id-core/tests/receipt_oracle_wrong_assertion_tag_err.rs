@@ -2,11 +2,10 @@
 //!
 //! Refs #10192
 
-#![expect(clippy::expect_used)]
-
 use ed25519_dalek::SigningKey;
 use id_core::existence_receipt::{
-    AckContext, AckError, RECEIPT_DOMAIN, Responder, SignedAck, TAG_ACCEPTED, TAG_RETAINED_UNTIL,
+    AckContext, AckError, RECEIPT_DOMAIN, Responder, SignedAck, TAG_ACCEPTED,
+    TAG_RETAINED_UNTIL,
 };
 
 #[test]

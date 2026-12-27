@@ -1,8 +1,6 @@
-//! Durable write oracle: post-rename parent sync failure reports `AfterRename`.
+//! Durable write oracle: post-rename parent sync failure reports AfterRename.
 //!
 //! Refs #10192
-
-#![expect(clippy::expect_used)]
 
 use std::io;
 

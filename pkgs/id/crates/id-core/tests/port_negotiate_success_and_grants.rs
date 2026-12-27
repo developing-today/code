@@ -60,6 +60,6 @@ fn negotiate_with_empty_requirements_succeeds_with_empty_grants() {
     };
 
     let profile = negotiate(&desc, &req).unwrap();
-    assert_eq!(profile.granted, [] as [id_core::port::CapabilityId; 0]);
+    assert!(profile.granted.is_empty());
     assert!(!profile.grants(CapabilityId::ORDERED_STREAM));
 }

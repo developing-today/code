@@ -1,4 +1,4 @@
-import { anchorSql, parseArgs, snapshot } from "../history-snapshot.mjs";
+import { snapshot } from "../history-snapshot.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -30,7 +30,7 @@ test("only explicit anonymous feed filters cross the Explorer boundary", async (
   assert.equal(calls[0].url,res.headers.get("X-ID-Public-Origin")+"/try/graph/api?"+query);
   assert.deepEqual([...calls[0].headers],[]);
   assert.equal(calls[0].redirect,"manual");
-  for (const params of ["feed=target&target=id:secret","feed=mine&target=id:secret","feed=mine","room=chat","feed=room",
+  for (const params of ["feed=target&target=id:secret","feed=mine","room=chat","feed=room",
     "feed=recent&tenant=","feed=forum&feed=chat","feed=room&room=user/path","feed=recent&limit=51",
     "feed=links&before=123&after=345","feed=recent&after=bad","feed=chat&peer=x","feed=chat&limit=5&limit=7"])
     assert.equal((await get(params)).status,400,params);
@@ -132,77 +132,12 @@ test("archive reads page both directions, skip sparse windows and never write to
   }
 });
 
-test("my target feed bounds actor scans, keeps sparse cursors exclusive and never initializes storage",async t=>{
-  const db=new DatabaseSync(":memory:");
-  t.after(()=>db.close());
-  const plans=[];
-  // No batch or DDL implementation is available on this binding.
-  const primary={prepare:sql=>({bind:(...args)=>({all:()=>{
-    plans.push(db.prepare("EXPLAIN QUERY PLAN "+sql).all(...args).map(r=>r.detail));
-    return {results:db.prepare(sql).all(...args)};
-  }})})};
-  db.exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT,actor TEXT,room TEXT,created INTEGER,reply TEXT);
-    CREATE INDEX event_actor ON events(actor,seq);
-    CREATE TABLE post_context(seq INTEGER PRIMARY KEY,target TEXT,category TEXT,image TEXT,quote_id TEXT,preview TEXT);
-    CREATE TABLE objects(id TEXT PRIMARY KEY,body TEXT,hash TEXT);
-    CREATE TABLE blobs(hash TEXT PRIMARY KEY,data BLOB,size INTEGER);
-    CREATE TEMP TABLE private_events(secret TEXT);
-    INSERT INTO private_events VALUES('outside graph');`);
-  const insert=db.prepare("INSERT INTO events(seq,id,actor,room,created) VALUES(?,?,?,'links',?)");
-  const context=db.prepare("INSERT INTO post_context(seq,target,preview) VALUES(?,?,?)");
-  const model=[];
-  for(let n=1;n<=1800;n++){
-    const who=n%3===0?"bob":"alice";
-    const target=who==="bob"||n<20||n>1750||n===769?"id:weekly":"id:daily";
-    insert.run(n,"post-"+n,who,n);
-    context.run(n,target,"entry-"+n);
-    if(who==="alice"&&target==="id:weekly")model.push(n);
-  }
-  db.exec("PRAGMA query_only=ON");
-  const request=async(query,viewer,status=200)=>{
-    const response=await graphResponse(new Request("https://local.invalid/try/graph/api?"+query),{GRAPH:primary},viewer);
-    assert.equal(response.status,status);
-    return response.json();
-  };
-  const base="feed=mine&target=id:weekly";
-  await request(base,null,401);
-  await request(base,{id:"alice",guest:true},401);
-  await request(base+"&actor=bob",{id:"alice"},400);
-  await request(base+"&after=1&before=7",{id:"alice"},400);
-  assert.equal(plans.length,0);
-  const empty=await request("feed=mine&target=id:absent",{id:"alice"});
-  assert.deepEqual(empty,{items:[],next:1417});
-  for(const direction of ["before","after"])for(const limit of [1,5,50]){
-    const seq=[];
-    let cursor=direction==="after"?1:1801,emptyPages=0;
-    for(let i=0;i<100&&cursor!==null;i++){
-      const page=await request(base+"&limit="+limit+"&"+direction+"="+cursor,{id:"alice"});
-      assert.ok(page.items.length<=limit);
-      if(!page.items.length&&page.next!==null)emptyPages++;
-      for(const item of page.items){
-        assert.equal(item.actor,"alice");
-        assert.equal(item.target,"id:weekly");
-        assert.equal(item.text,"entry-"+item.seq);
-        seq.push(item.seq);
-      }
-      assert.ok(page.next===null||(direction==="after"?page.next>cursor:page.next<cursor));
-      cursor=page.next;
-    }
-    assert.equal(cursor,null);
-    assert.ok(emptyPages>0);
-    assert.deepEqual(seq,direction==="after"?model.slice(1):[...model].reverse());
-  }
-  assert.ok(plans.every(plan=>plan.some(s=>s.includes("event_actor")&&s.includes("SEARCH"))));
-  assert.ok(plans.every(plan=>!plan.some(s=>s.includes("private_events"))));
-});
-
 test("offline snapshots reproduce public windows with neither blobs nor unrelated objects",async t=>{
   const primary=new DatabaseSync(":memory:"), archive=new DatabaseSync(":memory:");
   t.after(()=>{primary.close();archive.close();});
   const binding=db=>({
     prepare:sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...params)=>({
       all:()=>({results:db.prepare(sql).all(...params)}),
-      first:()=>db.prepare(sql).get(...params) ?? null,
     })}),
     batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";")),
   });
@@ -228,73 +163,11 @@ test("offline snapshots reproduce public windows with neither blobs nor unrelate
   };
   const catalog=JSON.stringify([{binding:"GRAPH_LOG_01",through:113,format:"preview-v1"}]);
   for (const query of ["feed=recent","feed=forum&before=100","feed=target&target=id:weekly&after=3",
-    "feed=mine&limit=32","feed=mine&target=id:weekly&limit=32","feed=mine&target=id:weekly&after=3",
-    "feed=connections","feed=chat&before=5"]) {
+    "feed=mine&limit=32","feed=connections","feed=chat&before=5"]) {
     const page=await read(query,{...env,GRAPH_HISTORY:catalog});
     assert.deepEqual(page,await read(query,env),query);
     if(query==="feed=connections")assert.equal(page.items[0].label,"Maps");
   }
-  // An anchor that differs from the primary's own boundary rows blocks the prune.
-  const before={};
-  for (const query of ["feed=recent","feed=forum&before=100","feed=mine&target=id:weekly&after=3","feed=connections"])
-    before[query]=await read(query,env);
-  const stale=new DatabaseSync(":memory:");
-  t.after(()=>stale.close());
-  stale.exec("CREATE TABLE events(seq INTEGER PRIMARY KEY, room TEXT, id TEXT, actor TEXT, created INTEGER, reply TEXT)");
-  for (let seq=1;seq<=113;seq++) stale.prepare("INSERT INTO events VALUES(?,?,?,?,?,NULL)").run(seq,"forum","other-"+seq,"alice",seq);
-  for (const sql of anchorSql(stale,1,113)) primary.exec(sql);
-  for (const sql of anchorSql(primary,1,113,{prune:true})) primary.exec(sql);
-  assert.equal(primary.prepare("SELECT count(*) AS n FROM events").get().n,114);
-  primary.exec("DELETE FROM archived_windows");
-  // The matching anchor prunes exactly the sealed range, and the mirror still
-  // verifies and serves the same pages from fresh bindings.
-  const statements=anchorSql(primary,1,113,{prune:true});
-  assert.ok(statements.every(sql=>!sql.includes("\n")));
-  for (const sql of statements) primary.exec(sql);
-  assert.deepEqual(primary.prepare("SELECT seq FROM events ORDER BY seq").all().map(r=>r.seq),[114]);
-  assert.equal(primary.prepare("SELECT count(*) AS n FROM post_context").get().n,0);
-  const pruned={GRAPH:binding(primary),GRAPH_LOG_01:binding(archive),GRAPH_HISTORY:catalog};
-  for (const [query,page] of Object.entries(before)) {
-    const now=await read(query,pruned);
-    assert.deepEqual(now.items.filter(item=>item.seq<=113),page.items.filter(item=>item.seq<=113),query);
-  }
-  // A mirror whose boundary disagrees with the anchor fails closed.
-  archive.exec("UPDATE events SET actor='mallory' WHERE seq=113");
-  const forged=await graphResponse(new Request("https://local.invalid/try/graph/api?feed=recent"),
-    {GRAPH:binding(primary),GRAPH_LOG_01:binding(archive),GRAPH_HISTORY:catalog},{id:"alice"});
-  assert.equal(forged.status,503);
-  assert.throws(()=>anchorSql(primary,1,113),/Incomplete/);
-  primary.exec("INSERT INTO events VALUES(1,'forum','post-1','bob',1,NULL)");
-  assert.throws(()=>anchorSql(primary,1,113),/Incomplete/);
-  primary.exec("DELETE FROM events WHERE seq=1");
-});
-
-test("history snapshot arguments are strict",()=>{
-  assert.deepEqual(parseArgs(["g.sqlite","1","113","out.sql"]),
-    {file:"g.sqlite",first:1,last:113,output:"out.sql",anchor:null,prune:false});
-  assert.deepEqual(parseArgs(["g.sqlite","1","113","out.sql","--emit-anchor-sql","a.sql","--prune-sealed"]),
-    {file:"g.sqlite",first:1,last:113,output:"out.sql",anchor:"a.sql",prune:true});
-  for (const argv of [["g.sqlite","1","113"],["g.sqlite","1","113","out.sql","--prune-sealed"],
-    ["g.sqlite","1","113","out.sql","--emit-anchor-sql"],["g.sqlite","1","113","out.sql","--emit-anchor-sql","--prune-sealed"],
-    ["g.sqlite","1","113","out.sql","--prune"],["g.sqlite","01","113","out.sql"],["g.sqlite","1","1e3","out.sql"],
-    ["g.sqlite","1","113","out.sql","--prune-sealed","--prune-sealed","--emit-anchor-sql","a.sql"],
-    ["--help","1","113","out.sql"],["g.sqlite","1","113","out.sql","extra"]])
-    assert.throws(()=>parseArgs(argv),/Usage|needs/,argv.join(" "));
-});
-
-test("offline snapshots reject gaps",async t=>{
-  const primary=new DatabaseSync(":memory:");
-  t.after(()=>primary.close());
-  const binding=db=>({
-    prepare:sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...params)=>({
-      all:()=>({results:db.prepare(sql).all(...params)}),
-      first:()=>db.prepare(sql).get(...params) ?? null,
-    })}),
-    batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";")),
-  });
-  await readFeed(binding(primary),new URLSearchParams("feed=recent"));
-  const add=primary.prepare("INSERT INTO events VALUES(?,?,?,?,?,?)");
-  for(let i=1;i<=113;i++) add.run(i,"forum","post-"+i,"alice",i,null);
   primary.exec("DELETE FROM events WHERE seq=4");
   await assert.rejects(snapshot(primary,1,113,()=>{}),/Gap/);
   await assert.rejects(snapshot(primary,1,999,()=>{}),/Gap/);

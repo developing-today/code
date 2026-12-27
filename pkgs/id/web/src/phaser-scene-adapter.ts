@@ -68,12 +68,9 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
       for (const { button, handleClick } of activation.buttons) {
         button.removeEventListener("click", handleClick);
       }
+      scene.input.off("pointerdown", activation.handlePointer);
     } finally {
-      try {
-        scene.input.off("pointerdown", activation.handlePointer);
-      } finally {
-        activation.unsubscribe?.();
-      }
+      activation.unsubscribe?.();
     }
   };
   const handleStart = (): void => {
@@ -84,14 +81,7 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
       handlePointer: (...args: unknown[]) => {
         if (current !== activation) return;
         const pointer = args[0] as PhaserPointerLike | undefined;
-        if (
-          !pointer ||
-          !Number.isFinite(pointer.x) ||
-          !Number.isFinite(pointer.y) ||
-          !Number.isFinite(pointer.button)
-        ) {
-          return;
-        }
+        if (!pointer) return;
         const intent = pointerToIntent(pointer);
         if (current === activation) session.sendIntent(intent);
       },
@@ -131,15 +121,9 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
     try {
       handleShutdown();
     } finally {
-      try {
-        scene.events.off("start", handleStart);
-      } finally {
-        try {
-          scene.events.off("shutdown", handleShutdown);
-        } finally {
-          scene.events.off("destroy", handleDestroy);
-        }
-      }
+      scene.events.off("start", handleStart);
+      scene.events.off("shutdown", handleShutdown);
+      scene.events.off("destroy", handleDestroy);
     }
   };
 

@@ -89,7 +89,6 @@ async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
         }],
         allowlist: vec![format!("devtoday-local:{LOGIN_ID}")],
         clients: vec![Client {
-            binding_ids: Default::default(),
             client_id: "test-client".into(),
             name: "test client".into(),
             redirect_uris: vec!["https://client.example/callback".into()],
@@ -324,7 +323,6 @@ fn fixture() -> Fixture {
         }],
         allowlist: vec![format!("devtoday-local:{LOGIN_ID}")],
         clients: vec![Client {
-            binding_ids: Default::default(),
             client_id: "test-client".into(),
             name: "test client".into(),
             redirect_uris: vec!["https://client.example/callback".into()],

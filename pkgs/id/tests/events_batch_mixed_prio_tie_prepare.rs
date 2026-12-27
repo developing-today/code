@@ -1,8 +1,4 @@
 //! Mixed priority and lexical tie-break PrepareHook oracle for `EventsAdmission::admit_batch` (P-WR-02, issue #10192).
-//!
-//! ABI drift audit (`2026-12-26T03:19:32Z`): Rust-only integration test oracle with no C FFI
-//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -12,16 +8,13 @@ use std::sync::{Arc, Mutex};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
-};
+use id::admission::{AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::EventStore;
+use id::event_store::{EventStore};
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
@@ -153,12 +146,6 @@ fn prepare_hooks_break_priority_ties_lexically_by_hook_id() {
     let items = [BatchAdmissionItem::new(op("op-tie-prep"), &env, &c)];
     let mut outcomes = admission.admit_batch(&mut store, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    assert!(matches!(
-        res.unwrap(),
-        EventsAdmissionOutcome::Committed { .. }
-    ));
-    assert_eq!(
-        *order.lock().unwrap(),
-        vec!["low", "tie-a", "tie-b", "high"]
-    );
+    assert!(matches!(res.unwrap(), EventsAdmissionOutcome::Committed { .. }));
+    assert_eq!(*order.lock().unwrap(), vec!["low", "tie-a", "tie-b", "high"]);
 }

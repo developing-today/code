@@ -20,8 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Nightly and manual dispatch runs share a per-ref concurrency group.
-  group: atlas-search-${{ github.ref }}
+  # Push-to-main runs are keyed by run_id so every merged tree gets its
+  # own completed run (the scripts-test/nix-ci contract); pull-request
+  # runs share a per-ref group so a new push supersedes the stale one.
+  group: atlas-search-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -485,9 +485,7 @@ export async function mountGarden(host) {
   header.append(back,title);
   host.replaceChildren(header);
   // Never silently reroute an explicit peer or private destination.
-  const inCabinet=document.body.dataset.cabinet==="play" && url.searchParams.get("cabinet")==="1";
-  if([...url.searchParams.keys()].some(key=>!(inCabinet && key==="cabinet") &&
-      !["app","plot","trail","run","zone"].includes(key))) {
+  if([...url.searchParams.keys()].some(key=>!["app","plot","trail","run","zone"].includes(key))) {
     host.append(item("p","","This garden lives on the public Launchpad. Open it without a peer destination to join."));
     document.body.dataset.state="unavailable";
     return;
@@ -654,7 +652,7 @@ export async function mountGarden(host) {
   fraction.id="garden-trail-count";
   const hint=item("p");
   hint.setAttribute("aria-live","polite");
-  caption.append(heading," ",fraction,hint);
+  caption.append(heading,fraction,hint);
   const actions=item("div","bc-actions");
   const start=button("garden-start","Start here",()=>selectTrail(nextTrail(-1)));
   const meet=button("garden-meet","Daily meetup",()=>openPlot(meetupPlot(snapshot.day,zone),0));
@@ -710,9 +708,7 @@ export async function mountGarden(host) {
     return dest;
   }
   function setDestination() {
-    const current=destination(zone);
-    if (inCabinet) current.searchParams.set("cabinet","1");
-    history.replaceState(null,"",current);
+    history.replaceState(null,"",destination(zone));
     manual.hidden=true;
     link.textContent="Copy link";
     link.setAttribute("aria-label",run?"Copy link to this nectar run":trail===null?"Copy link to this plot":"Copy link to this bee trail");
@@ -1200,7 +1196,7 @@ export async function mountGarden(host) {
     if(!e.isPrimary || e.button!==0) return;
     board.focus({preventScroll:true});
     pointer=e.pointerId;
-    try { board.setPointerCapture?.(pointer); } catch {}
+    board.setPointerCapture(pointer);
     drag(e,true);
   };
   board.onpointermove=e=>drag(e,false);

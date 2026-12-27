@@ -89,11 +89,10 @@ use id_store::talk_page::{
 use p2panda_core::Hash;
 
 mod errors;
-pub mod graph;
 mod notes;
 pub use errors::{PublishCheckpointError, SessionEntryError, StepsRejected};
 pub use notes::{
-    ChangelogSummaryMaterial, NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, NoteCheckpointSnapshot,
+    NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, ChangelogSummaryMaterial, NoteCheckpointSnapshot,
     NoteSnapshotError, note_session_key,
 };
 use notes::{
@@ -932,16 +931,15 @@ impl CollabState {
         changelogs.sort_by_key(|record| *record.note.as_bytes());
         let mut summary_materials: Vec<_> = summary_materials_by_key
             .into_iter()
-            .map(
-                |((record_version, commitment), material)| ChangelogSummaryMaterial {
-                    record_version,
-                    commitment,
-                    material,
-                },
-            )
+            .map(|((record_version, commitment), material)| ChangelogSummaryMaterial {
+                record_version,
+                commitment,
+                material,
+            })
             .collect();
         summary_materials.sort_by(|left, right| {
-            (left.record_version, &left.commitment).cmp(&(right.record_version, &right.commitment))
+            (left.record_version, &left.commitment)
+                .cmp(&(right.record_version, &right.commitment))
         });
         let grants = {
             let grants = self.note_grants.lock().await;
@@ -4737,10 +4735,7 @@ mod tests {
         );
 
         let restored = CollabState::new();
-        restored
-            .restore_note_snapshot(snapshot.clone())
-            .await
-            .unwrap();
+        restored.restore_note_snapshot(snapshot.clone()).await.unwrap();
         let restored_entries = restored.note_changelog(note).await;
         assert_eq!(
             restored_entries[0].signed().summary(),
@@ -5486,7 +5481,10 @@ mod tests {
             .expect("A's updated note was checkpointed");
         assert_eq!(record.heads.len(), 1);
         assert_eq!(
-            record.revision(record.heads[0]).unwrap().content,
+            record
+                .revision(record.heads[0])
+                .unwrap()
+                .content,
             expected_content
         );
 

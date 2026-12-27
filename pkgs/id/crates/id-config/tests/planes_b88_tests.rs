@@ -21,14 +21,8 @@ fn class_allows_enforces_trust_class_ceilings() {
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::SyncAccept));
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::QueryOut));
     assert!(class_allows(PeerClass::SendOnly, PeerOperation::SyncSend));
-    assert!(!class_allows(
-        PeerClass::SendOnly,
-        PeerOperation::SyncAccept
-    ));
-    assert!(class_allows(
-        PeerClass::AcceptSignedFrom,
-        PeerOperation::SyncAccept
-    ));
+    assert!(!class_allows(PeerClass::SendOnly, PeerOperation::SyncAccept));
+    assert!(class_allows(PeerClass::AcceptSignedFrom, PeerOperation::SyncAccept));
     assert!(class_allows(PeerClass::FullyTrusted, PeerOperation::Relay));
 }
 
@@ -50,12 +44,7 @@ fn authorize_distinguishes_unknown_not_configured_and_relay_denials() {
     let peers = vec![peer];
 
     assert_eq!(
-        authorize(
-            &peers,
-            "missing-peer",
-            PeerOperation::QueryOut,
-            1_700_000_000
-        ),
+        authorize(&peers, "missing-peer", PeerOperation::QueryOut, 1_700_000_000),
         Err(Denial::UnknownPeer)
     );
     assert_eq!(
@@ -97,13 +86,7 @@ fn carrier_selects_enabled_link_kind_and_respects_disabled_links() {
     }
     .resolved();
 
-    assert_eq!(
-        carrier(&enabled, PeerOperation::QueryOut),
-        Some(LinkKind::Query)
-    );
-    assert_eq!(
-        carrier(&enabled, PeerOperation::SyncAccept),
-        Some(LinkKind::Sync)
-    );
+    assert_eq!(carrier(&enabled, PeerOperation::QueryOut), Some(LinkKind::Query));
+    assert_eq!(carrier(&enabled, PeerOperation::SyncAccept), Some(LinkKind::Sync));
     assert_eq!(LinkKind::ALL.len(), 4);
 }

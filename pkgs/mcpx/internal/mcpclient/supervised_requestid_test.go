@@ -135,7 +135,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		runDone <- RunSupervisor(SupervisorOptions{
 			SocketPath: sock,
 			Command:    "sh",
-			Args:       []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; while IFS= read -r line; do printf '%s\n' "$line"; done`},
+			Args:       []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`},
 		})
 	}()
 	defer func() {
@@ -160,7 +160,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		}
 	}()
 
-	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "sh", Args: []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; while IFS= read -r line; do printf '%s\n' "$line"; done`}}
+	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "sh", Args: []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`}}
 	attach := func() *SupervisedTransport {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)

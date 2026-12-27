@@ -1,12 +1,24 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
-    midway: "../../../packages/id-midway-kit/package.roc",
 }
 
 import game.Game
-import midway.Inspect
 
-Model : { state : Game.State, inspect : U64 }
+Model : { state : Game.State, inspect : Bool }
 
-program = Inspect.stdio_full(Game.program, "morris-mill")
+program = { init, update, view }
+
+init : U64 -> Model
+init = |seed| { state: (Game.program.init)(seed), inspect: Bool.False }
+
+update : Model, Str -> Model
+update = |m, line|
+    if line == "records" {
+        { ..m, inspect: Bool.True }
+    } else {
+        { state: (Game.program.update)(m.state, 1, line), inspect: Bool.False }
+    }
+
+view : Model -> Str
+view = |m| if m.inspect { (Game.program.records)(m.state) } else { (Game.program.view)(m.state) }

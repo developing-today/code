@@ -82,11 +82,6 @@ import {
   type AuthoritativeEventsEnvironment,
 } from "./collector/events-source.ts";
 
-import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
-import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
-import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
-import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
-
 export { BoardDO };
 
 /**
@@ -108,15 +103,13 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
   PM_TENANT_EU_D1?: D1DatabaseLike;
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
-  /** Internal service binding to mcpx McpxBootstrapEntrypoint. */
-  MCPX?: McpxBootstrapBinding;
   /** Optional runtime composition for an explicitly configured scheduled collector. */
   HOSTED_COLLECTOR?: CollectorDeps;
   /** Select an authoritative registry through central tenancy and atomic D1. */
@@ -158,33 +151,19 @@ export async function handlePmServiceFetch(
     const ageSeconds = deployedAt === null ? null : Math.floor((nowMs - deployedAtMs) / 1_000);
     return json({ ok: true, service: "pm-service", version: env.VERSION ?? "unknown", deployedAt, ageSeconds });
   }
-  if (path === "/login" && req.method === "GET" && url.searchParams.has("error")) {
-    // End a denied callback without starting an automatic redirect loop.
-    return new Response(
-      '<!doctype html><title>PM sign-in</title><p>Sign-in failed. Check your account link and access with the administrator.</p><a href="/login">Try again</a>',
-      {
-        status: 403,
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        },
-      },
-    );
-  }
   let browserOAuth: BrowserOAuthDeps | null;
   try {
     browserOAuth = env.BROWSER_OAUTH ?? (await createBrowserOAuthComposition(env, oauthOptions));
   } catch {
     return json({ error: "browser login is not configured" }, 503);
   }
-  if ((path === "/login" || path === "/oauth/callback") && req.method === "GET") {
+  if (path === "/login" && req.method === "GET") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
-    try {
-      return path === "/login" ? await startBrowserLogin(browserOAuth) : await completeBrowserLogin(req, browserOAuth);
-    } catch {
-      return json({ error: "browser authentication is unavailable" }, 503);
-    }
+    return startBrowserLogin(browserOAuth);
+  }
+  if (path === "/oauth/callback" && req.method === "GET") {
+    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
+    return completeBrowserLogin(req, browserOAuth);
   }
   if (path === "/logout" && req.method === "POST") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
@@ -289,27 +268,6 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
-  if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path) || path === MCPX_BOOTSTRAP_MINT_PATH) {
-    const registry = configuredMcpxRegistry(env);
-    if (!registry) {
-      return withSessionCookie(
-        new Response('{"error":"not_found"}', {
-          status: 404,
-          headers: {
-            "content-type": "application/json",
-            "cache-control": "no-store",
-          },
-        }),
-      );
-    }
-    return withSessionCookie(
-      path === MCPX_CLIENT_PAGE
-        ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
-        : path === MCPX_BOOTSTRAP_MINT_PATH
-          ? await handleMcpxBootstrapMint(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX)
-          : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
-    );
-  }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);
   if (!env.TENANCY_DB) {
@@ -317,15 +275,11 @@ export async function handlePmServiceFetch(
   }
   let tenantRoute: TenantStoreRoute;
   try {
-    tenantRoute = await routeTenantStore(
-      principal.bindingId,
-      createD1TenantJurisdictionResolver(env.TENANCY_DB, browserOAuth.tenantPin),
-      {
-        us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
-        eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
-        fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
-      },
-    );
+    tenantRoute = await routeTenantStore(principal.bindingId, createD1TenantJurisdictionResolver(env.TENANCY_DB), {
+      us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
+      eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
+      fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
+    });
   } catch {
     return withSessionCookie(json({ error: "pm-service tenant routing is unavailable" }, 503));
   }

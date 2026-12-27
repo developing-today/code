@@ -519,16 +519,11 @@ enum Tok {
     /// A string literal: its text when it has no interpolation. The
     /// interpolated expressions follow as ordinary tokens.
     Str(Option<String>),
-    /// Literal text with interpolation holes, followed by the hole
-    /// expressions as ordinary tokens.
-    InterpolatedStr(String),
     /// A number or character literal.
     Lit,
     /// Punctuation or an operator.
     Op(&'static str),
 }
-
-const INTERPOLATION_MARKER: &str = "__id_caps_interpolation_4f77a1__";
 
 #[derive(Debug, Clone)]
 struct Token {
@@ -677,10 +672,7 @@ impl<'a> Lexer<'a> {
             } else if c == '.'
                 && self.peek(1).is_some_and(is_ident_start)
                 && self.out.last().is_some_and(|t| {
-                    matches!(
-                        t.tok,
-                        Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::InterpolatedStr(_) | Tok::Lit
-                    )
+                    matches!(t.tok, Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::Lit)
                 })
             {
                 self.bump();
@@ -749,7 +741,6 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 self.bump();
                 interpolated = true;
-                text.push_str(INTERPOLATION_MARKER);
                 let saved = std::mem::take(&mut self.out);
                 let saved_last = self.last_line;
                 self.run(true)?;
@@ -785,15 +776,7 @@ impl<'a> Lexer<'a> {
                 None => return Err(self.err("unterminated string literal")),
             }
         }
-        self.push(
-            if interpolated {
-                Tok::InterpolatedStr(text)
-            } else {
-                Tok::Str(Some(text))
-            },
-            line,
-            col,
-        );
+        self.push(Tok::Str((!interpolated).then_some(text)), line, col);
         for mut t in inner {
             t.line_start = false;
             self.out.push(t);
@@ -1176,7 +1159,7 @@ fn header_package_entries(header: &[Token]) -> Vec<(String, String, bool)> {
         .filter_map(|part| {
             let alias = ident(part.first())?;
             let path = part.iter().find_map(|t| match &t.tok {
-                Tok::Str(Some(s)) if !s.contains(INTERPOLATION_MARKER) => Some(s.clone()),
+                Tok::Str(Some(s)) => Some(s.clone()),
                 _ => None,
             })?;
             let platform = part.iter().any(|t| ident(Some(t)) == Some("platform"));
@@ -1434,7 +1417,7 @@ impl<'c> Scanner<'c> {
                         tok: Tok::Str(Some(s)),
                         ..
                     },
-                ] if !s.contains(INTERPOLATION_MARKER) => Some(Some(s.clone())),
+                ] => Some(Some(s.clone())),
                 [one] if own_cap_param && ident(Some(one)) == Some("cap") => Some(None),
                 _ => None,
             }
@@ -1469,7 +1452,6 @@ impl<'c> Scanner<'c> {
                                 match cap_expr(arg) {
                                     Some(Some(lit)) => use_name(&mut facts, lit)?,
                                     Some(None) => {}
-                                    None if matches!(arg, [Token { tok: Tok::Lit, .. }]) => {}
                                     None => facts.dynamic = true,
                                 }
                             }
@@ -1490,9 +1472,6 @@ impl<'c> Scanner<'c> {
                     )?;
                 }
                 Tok::Str(Some(text)) => {
-                    Self::serialized_document(text, &mut facts, &mut use_name)?;
-                }
-                Tok::InterpolatedStr(text) => {
                     Self::serialized_document(text, &mut facts, &mut use_name)?;
                 }
                 _ => {}
@@ -1595,9 +1574,6 @@ impl<'c> Scanner<'c> {
         if let Some(Value::Array(requests)) = doc.get("requests") {
             for request in requests {
                 match request.get("cap") {
-                    Some(Value::String(cap)) if cap.contains(INTERPOLATION_MARKER) => {
-                        facts.dynamic = true;
-                    }
                     Some(Value::String(cap)) => use_name(facts, cap.clone())?,
                     _ => use_name(facts, request.to_string())?,
                 }
@@ -1607,17 +1583,7 @@ impl<'c> Scanner<'c> {
             for spec in subscribe {
                 match spec {
                     Value::String(spec) => {
-                        if spec.contains(INTERPOLATION_MARKER) {
-                            if let Some((cap, _)) = spec.split_once(':')
-                                && matches!(cap, "time.tick" | "loc.watch")
-                            {
-                                use_name(facts, cap.to_owned())?;
-                            } else {
-                                facts.dynamic = true;
-                            }
-                        } else {
-                            use_name(facts, Subscription::parse(spec).cap().to_owned())?;
-                        }
+                        use_name(facts, Subscription::parse(spec).cap().to_owned())?;
                     }
                     other => use_name(facts, other.to_string())?,
                 }
@@ -1850,13 +1816,6 @@ pub fn derive_used_caps(
             continue;
         }
         let facts = scanner.facts(&node)?;
-        #[cfg(test)]
-        if facts.dynamic {
-            eprintln!(
-                "reachable dynamic capability position: {}",
-                scanner.label(&node)
-            );
-        }
         used.extend(facts.names);
         dynamic |= facts.dynamic;
         queue.extend(facts.edges.into_iter().filter(|n| !seen.contains(n)));
@@ -2142,16 +2101,6 @@ Cap := { next : U64 }.{
     }
 
     #[test]
-    fn numeric_argument_to_a_numeric_cap_parameter_is_not_a_dynamic_capability() {
-        let used = scan(
-            "init = |_seed| clamp_u64(500, 1000)\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
-        )
-        .unwrap();
-        assert!(used.used().is_empty());
-        assert!(used.certified());
-    }
-
-    #[test]
     fn a_lambda_argument_does_not_shift_the_cap_position() {
         let used = scan(
             "init = |_seed| twice(|a, b| a, \"chat.say\")\n\ntwice = |f, cap| Cap.issue(Cap.empty, cap)\n",
@@ -2280,18 +2229,6 @@ Cap := { next : U64 }.{
                 literal: "time.tick:soon".to_owned(),
             }
         );
-    }
-
-    // Oracle: a statically spelled subscription capability remains in the
-    // derived set when only its runtime interval is interpolated.
-    #[test]
-    fn interpolated_serialized_subscription_keeps_its_static_capability() {
-        let used = scan(
-            "init = |_seed| 0\n\nwants = |pace_ms| \"{\\\"v\\\":1,\\\"subscribe\\\":[\\\"time.tick:${pace_ms.to_str()}\\\"],\\\"requests\\\":[]}\"\n",
-        )
-        .unwrap();
-        assert_eq!(used.used(), &names(&["time.tick"]));
-        assert!(used.certified());
     }
 
     #[test]

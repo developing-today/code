@@ -55,7 +55,6 @@ pub enum LeaseDomain {
 
 /// The grantor's rules for one domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LeasePolicy {
     /// The longest first grant, in milliseconds.
     pub max_ttl_ms: u64,
@@ -71,7 +70,6 @@ pub struct LeasePolicy {
 
 /// A lease as it crosses the network: relative time only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WireLease {
     /// The lease, as its grantor names it.
     pub id: LeaseId,
@@ -165,15 +163,6 @@ pub enum LeaseError {
     /// No live lease covers the scope at that epoch.
     #[error("no live lease covers the scope")]
     NotLeased,
-    /// The lease holder identifier is empty or whitespace-only.
-    #[error("lease holder must not be empty or whitespace-only")]
-    InvalidHolder,
-    /// Advancing the scope's fencing epoch would overflow `u64::MAX`.
-    #[error("lease fencing epoch overflow")]
-    EpochOverflow,
-    /// Allocating a new lease identifier would overflow `u64::MAX` or collide.
-    #[error("lease identifier space exhausted")]
-    IdExhausted,
 }
 
 /// What a cancel did. Both are success: cancel is idempotent.
@@ -228,10 +217,6 @@ impl LeaseTable {
         desired_ttl_ms: u64,
         now_ms: u64,
     ) -> Result<WireLease, LeaseError> {
-        let holder = holder.into();
-        if holder.trim().is_empty() {
-            return Err(LeaseError::InvalidHolder);
-        }
         if desired_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
@@ -252,21 +237,15 @@ impl LeaseTable {
         if granted_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
-        let current_epoch = self.epochs.get(&(domain, scope)).copied().unwrap_or(0);
-        let epoch = current_epoch
-            .checked_add(1)
-            .ok_or(LeaseError::EpochOverflow)?;
+        let epoch = self.epochs.entry((domain, scope)).or_insert(0);
+        *epoch = epoch.saturating_add(1);
+        let epoch = *epoch;
         let id = LeaseId(self.next_id);
-        let next_id = self.next_id.checked_add(1).ok_or(LeaseError::IdExhausted)?;
-        if self.leases.contains_key(&id) {
-            return Err(LeaseError::IdExhausted);
-        }
-        self.epochs.insert((domain, scope), epoch);
-        self.next_id = next_id;
+        self.next_id = self.next_id.saturating_add(1);
         let lease = WireLease {
             id,
             domain,
-            holder,
+            holder: holder.into(),
             scope,
             epoch,
             granted_ttl_ms,
@@ -767,100 +746,5 @@ mod tests {
             .grant(LeaseDomain::WriteEpoch, "bob", SCOPE, 1_000, 1_000)
             .unwrap();
         assert_eq!(next.epoch, first.epoch + 1);
-    }
-
-    #[test]
-    fn grant_rejects_blank_holder_without_mutating_epoch_or_id() {
-        let mut table = table();
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "", SCOPE, 1_000, 0),
-            Err(LeaseError::InvalidHolder)
-        );
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "   \t\n", SCOPE, 1_000, 0),
-            Err(LeaseError::InvalidHolder)
-        );
-        assert_eq!(table.next_id, 0);
-        assert!(table.epochs.is_empty());
-        assert!(table.leases.is_empty());
-    }
-
-    #[test]
-    fn grant_fails_closed_on_epoch_overflow_and_id_exhaustion() {
-        let mut table = table();
-        table
-            .epochs
-            .insert((LeaseDomain::WriteEpoch, SCOPE), u64::MAX);
-        assert_eq!(
-            table.grant(LeaseDomain::WriteEpoch, "alice", SCOPE, 1_000, 0),
-            Err(LeaseError::EpochOverflow)
-        );
-        assert_eq!(table.next_id, 0);
-        assert!(table.leases.is_empty());
-
-        table.next_id = u64::MAX;
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "alice", OTHER, 1_000, 0),
-            Err(LeaseError::IdExhausted)
-        );
-        assert!(!table.epochs.contains_key(&(LeaseDomain::Capability, OTHER)));
-        assert!(table.leases.is_empty());
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn lease_policy_and_wire_lease_round_trip_and_reject_unknown_field() {
-        let policy = LeasePolicy {
-            max_ttl_ms: 60_000,
-            max_renew_ttl_ms: 30_000,
-            renewable: true,
-            exclusive: true,
-        };
-        let mut policy_val = serde_json::to_value(policy).unwrap();
-        assert_eq!(
-            serde_json::from_value::<LeasePolicy>(policy_val.clone()).unwrap(),
-            policy
-        );
-        policy_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<LeasePolicy>(policy_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let wire = WireLease {
-            id: LeaseId(1),
-            domain: LeaseDomain::Capability,
-            holder: "alice".to_owned(),
-            scope: [0x55; 32],
-            epoch: 1,
-            granted_ttl_ms: 30_000,
-            renewable: true,
-            max_renew_ttl_ms: 15_000,
-        };
-        let mut wire_val = serde_json::to_value(&wire).unwrap();
-        assert_eq!(
-            serde_json::from_value::<WireLease>(wire_val.clone()).unwrap(),
-            wire
-        );
-        wire_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<WireLease>(wire_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
     }
 }

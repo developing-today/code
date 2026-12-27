@@ -25,10 +25,7 @@ fn laptop_locator_enforces_absolute_path_and_clean_hostname() {
     );
     assert!(matches!(
         LaptopLocator::new("host/slash", "/a").unwrap_err(),
-        LocationError::InvalidField {
-            field: "hostname",
-            ..
-        }
+        LocationError::InvalidField { field: "hostname", .. }
     ));
     assert!(matches!(
         LaptopLocator::new("host", "/bad\x00path").unwrap_err(),

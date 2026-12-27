@@ -11,7 +11,7 @@ use id_core::waiting::{
     WaitingPool,
 };
 
-const fn author(id: u8) -> AuthorKey {
+fn author(id: u8) -> AuthorKey {
     [id; 32]
 }
 

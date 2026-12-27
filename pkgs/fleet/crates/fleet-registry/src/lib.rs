@@ -108,10 +108,6 @@ pub enum Capability {
     /// `fleet remote …` — named connections to other fleet instances
     /// (design #10393 D3, slice S2). Full only.
     Remote,
-    /// `fleet deploy …` — deployable-unit ownership registry checks and
-    /// deterministic affected-unit planning (`deploy-units/v1`, `fu-hash/1`).
-    /// Full only.
-    Deploy,
 }
 
 impl Capability {
@@ -146,7 +142,6 @@ impl Capability {
             Capability::Tools => "tools",
             Capability::McpServe => "mcp-serve",
             Capability::Remote => "remote",
-            Capability::Deploy => "deploy",
         }
     }
 
@@ -180,7 +175,6 @@ impl Capability {
         Capability::Tools,
         Capability::McpServe,
         Capability::Remote,
-        Capability::Deploy,
     ];
 }
 
@@ -507,14 +501,6 @@ pub const DOMAINS: &[Domain] = &[
             "grant",
             "blob",
         ],
-    },
-    Domain {
-        name: "deploy",
-        summary: "Deployable-unit ownership registry checks and deterministic affected-unit planning (deploy-units/v1, deploy-plan/v1, fu-hash/1).",
-        capabilities: &[Capability::Deploy],
-        primary: Capability::Deploy,
-        aliases: &[],
-        subcommands: &["plan", "registry"],
     },
     Domain {
         name: "id",
