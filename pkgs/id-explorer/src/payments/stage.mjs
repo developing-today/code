@@ -77,7 +77,8 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
     }
     const amount = amountOf(op.amount);
     if (kind === "revocation") {
-      requireLedger(publicKey(from) && to === "revoked", "bad-revocation");
+      requireLedger((publicKey(from) || (from === "fees" && transactionId(op.purchase_id) &&
+        transactionId(op.issuance))) && to === "revoked", "bad-revocation");
       const { frozen_by } = account(from);
       requireLedger(op.freeze_id === frozen_by, "bad-freeze-link");
       if (frozen_by !== undefined) {
