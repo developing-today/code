@@ -22,6 +22,8 @@ use crate::note_checkpoints::{GroupRoles, NoteCheckpoints};
 use crate::notes::{AppliedNote, CREATE_KIND, NoteAccess, NoteOp, REVISE_KIND};
 
 pub mod divergence;
+pub mod merge;
+use merge::MergeReceipt;
 
 fn hash(id: &str) -> Result<Hash> {
     ensure!(key(id), "invalid note operation ID");
@@ -34,8 +36,18 @@ fn scoped() -> NoteAccess {
 
 // A signed note.create cannot contain its own ID. Bind every other descriptor
 // field at creation. A revision additionally names that origin in its NoteOp.
-fn binding(d: &Descriptor, nonce: Option<[u8; 32]>, through: Option<&Through>) -> Result<Vec<u8>> {
+fn binding(
+    d: &Descriptor, nonce: Option<[u8; 32]>, through: Option<&Through>,
+    parents: &[String], merge: Option<&MergeReceipt>,
+) -> Result<Vec<u8>> {
     ensure!(d.owner.kind == "namespace", "expected a private namespace collection");
+    if let Some(receipt) = merge {
+        ensure!(nonce.is_none() && through.is_none(), "invalid merge frontier");
+        receipt.check(parents)?;
+        return Ok(serde_json::to_vec(&(
+            "id.collab.note.merge/v1", d, scoped(), receipt,
+        ))?);
+    }
     Ok(serde_json::to_vec(&(
         "id.collab.note/v1", &d.schema, &d.owner, &d.mode, &d.editor, &d.classification,
         nonce, through, scoped(),
@@ -66,6 +78,8 @@ pub struct NoteWitness {
     #[serde(with = "serde_bytes")]
     header: Vec<u8>,
     nonce: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge: Option<MergeReceipt>,
 }
 
 impl NoteWitness {
@@ -74,7 +88,7 @@ impl NoteWitness {
     pub fn create(
         signer: &SigningKey, template: &Descriptor, pm: &Value, nonce: [u8; 32],
     ) -> Result<(Descriptor, Self)> {
-        let witness = Self::sign(signer, template, &[], None, pm, Some(nonce))?;
+        let witness = Self::sign(signer, template, &[], None, pm, Some(nonce), None)?;
         let mut d = template.clone();
         d.origin = witness.head();
         d.id()?;
@@ -88,19 +102,19 @@ impl NoteWitness {
     ) -> Result<Self> {
         d.id()?;
         ensure!(!parents.is_empty(), "missing revision parents");
-        Self::sign(signer, d, &parents, through.as_ref(), pm, None)
+        Self::sign(signer, d, &parents, through.as_ref(), pm, None, None)
     }
 
     fn sign(
         signer: &SigningKey, d: &Descriptor, parents: &[String], through: Option<&Through>,
-        pm: &Value, nonce: Option<[u8; 32]>,
+        pm: &Value, nonce: Option<[u8; 32]>, merge: Option<MergeReceipt>,
     ) -> Result<Self> {
         let content = DocumentRef::for_bytes("application/json", &snapshot_bytes(pm)?)?;
-        let body = binding(d, nonce, through)?;
+        let body = binding(d, nonce, through, parents, merge.as_ref())?;
         // These are independent graph operations, outside the node range-sync
         // author log. The note DAG records causality in both parents and after.
         let event = chain::sign(signer, 0, None, Some(&body), extension(d, parents, content)?)?;
-        Ok(Self { header: event.bytes, nonce })
+        Ok(Self { header: event.bytes, nonce, merge })
     }
 
     /// Operation ID including the signature.
@@ -132,7 +146,7 @@ impl NoteWitness {
     ) -> Result<AppliedNote> {
         let event = chain::decode(&self.header)?;
         let header = event.header;
-        let body = binding(d, self.nonce, through)?;
+        let body = binding(d, self.nonce, through, parents, self.merge.as_ref())?;
         let create = parents.is_empty();
         ensure!(
             *header.verifying_key.as_bytes() == owner && header.seq_num == 0
@@ -226,6 +240,7 @@ impl DocumentLog {
         witness: &NoteWitness, owner: [u8; 32],
         verify: impl FnOnce(&Descriptor, &Snapshot, &[u8]) -> Result<()>,
     ) -> Result<Snapshot> {
+        ensure!(witness.merge.is_none(), "use verified merge admission");
         witness.validate(d, pm, parents, through.as_ref(), owner)?;
         self.save(
             &d.id()?, &witness.head(), parents, through, pm, parents.is_empty().then_some(d),
@@ -243,6 +258,7 @@ impl DocumentLog {
         &self, doc: &str, witness: &NoteWitness, owner: [u8; 32],
         verify: impl FnOnce(&Descriptor, &Snapshot, &[u8]) -> Result<()>,
     ) -> Result<()> {
+        ensure!(witness.merge.is_none(), "use verified merge admission");
         let tx = self.db.begin_write()?;
         let mut rows = tx.open_table(RECORDS)?;
         let d = descriptor(&rows, doc, "private")?;

@@ -87,3 +87,50 @@ export function graphDocumentMerge(resolve: Resolve) {
     return { proof, conflicts, output, changes };
   };
 }
+
+// @ts-expect-error Shared catalog verification is plain JavaScript.
+import { verifyFork } from "../../../id-explorer/src/graph-forks.mjs";
+
+type CatalogRecord = {
+  id: string;
+  signed: { event: {
+    actor: string; namespace: string; era: string; operation: string;
+    data: { classification: string; base: string; parents: string[]; target: string; proof: string; resolutions: Choice[] };
+  } };
+  receipt: { event: { key: string } };
+  evidence: { document: string };
+};
+type CatalogAuthority = {
+  home: string; actor: string; namespace: string; era: string; signer: string;
+  classification: string; objects: [string, string, string];
+};
+
+// The host resolves authority independently of the signed record and
+// supplies the current verified native branch projection under the writer.
+// Check the receipt and rerun every transform before returning any PM.
+export async function replayDocumentMerge(path: GraphDivergence, catalog: string,
+  record: CatalogRecord, authority: CatalogAuthority) {
+  const source = structuredClone(path);
+  const signed = structuredClone(record);
+  const auth = structuredClone(authority);
+  requireGraph(signed.id === catalog && await verifyFork(signed, auth.home), "catalog signature");
+  const { actor, namespace, era, operation, data } = signed.signed.event;
+  requireGraph(operation === "merge" && actor === auth.actor && namespace === auth.namespace &&
+    era === auth.era && auth.signer === signed.receipt.event.key && data.classification === auth.classification &&
+    signed.evidence.document === source.doc && data.base === auth.objects[0] &&
+    data.parents[0] === auth.objects[1] && data.parents[1] === auth.objects[2], "catalog authority");
+  const engine = graphDocumentMerge(() => ({ path: source, objects: auth.objects }));
+  const revision = (index: number, tip: GraphDivergence["base"]) =>
+    ({ id: auth.objects[index], bytes: savedPM(tip.pm), document: source.doc });
+  const { output, proof, conflicts } = engine({
+    base: revision(0, source.base), left: revision(1, source.left), right: revision(2, source.right),
+    resolutions: data.resolutions,
+  }, actor);
+  requireGraph(!conflicts.length && output && output.id === data.target && proof === data.proof,
+    "catalog proof");
+  return {
+    receipt: { base: source.base.head, objects: auth.objects, resolutions: data.resolutions,
+      proof, target: output.id, catalog },
+    pm: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(output.bytes)),
+  };
+}
