@@ -210,7 +210,7 @@ proptest! {
         // With no held observations in Dynamic mode, all configured peers are unobserved and due.
         let dyn_topo = state.topology(now);
         prop_assert!(dyn_topo.links.is_empty());
-        prop_assert_eq!(dyn_topo.unobserved, configured_peers);
+        prop_assert_eq!(dyn_topo.unobserved, configured_peers.clone());
         prop_assert_eq!(state.validation_due(now), configured_peers);
 
         // Switching to Static mode exposes static_links and validates nothing.
