@@ -62,6 +62,13 @@ function leg(op, visible, unit, legacy = false) {
       item.policy_id = op.policy_id;
     }
   }
+  if (kind === "hold" && (op.purchase_id !== undefined || op.issuance !== undefined)) {
+    check(publicKey(from) && op.hold_id !== undefined && graphId(op.purchase_id) &&
+      graphId(op.issuance) && graphId(op.exchange_id));
+    item.purchase_id = op.purchase_id;
+    item.issuance = op.issuance;
+    item.exchange_id = op.exchange_id;
+  }
   if (kind === "conversion") {
     check(publicKey(from) && graphId(op.exchange_id) && identifier(op.target_unit) && op.target_unit !== unit);
     item.exchange_id = op.exchange_id;
@@ -104,20 +111,28 @@ function postings(lines) {
   return result;
 }
 
-// A public purchase cannot promise one amount and issue another. Each
-// purchase, conversion and clawback contributes two available postings.
-// An app key may resolve to its original public treasury account.
+// A public purchase cannot promise one amount and issue another. Escrow
+// exchanges reserve from the holder and settle from held escrow. Historical
+// direct conversions and clawbacks still debit an available balance.
 function checkPurchasePostings(legs, lines) {
-  for (const kind of ["purchase-issuance", "conversion", "revocation"]) {
+  for (const kind of ["purchase-issuance", "conversion", "revocation", "hold"]) {
     const selected = legs.filter(item => item.kind === kind);
     if (!selected.some(item => item.purchase_id)) continue;
     const movements = lines.filter(line => line.kind === kind);
     check(movements.length === 2 * selected.length);
     for (const [index, item] of selected.entries()) {
       const debit = movements[2 * index], credit = movements[2 * index + 1];
-      check(debit.balance === "available" && credit.balance === "available" &&
-        debit.amount === "-" + item.amount && credit.amount === item.amount &&
-        credit.account === item.to && (publicKey(item.from) ? publicKey(debit.account) : debit.account === item.from));
+      if (kind === "hold" && !item.purchase_id) continue;
+      check(debit.amount === "-" + item.amount && credit.amount === item.amount);
+      if (kind === "conversion" && item.hold_id !== undefined) {
+        check(legs.length === 1 && debit.account === "escrow" && debit.balance === "held" &&
+          credit.balance === "available" && credit.account === "revoked");
+      } else {
+        check(debit.balance === "available" &&
+          (publicKey(item.from) ? publicKey(debit.account) : debit.account === item.from));
+        if (kind === "hold") check(credit.balance === "held" && credit.account === "escrow");
+        else check(credit.balance === "available" && credit.account === item.to);
+      }
     }
   }
 }

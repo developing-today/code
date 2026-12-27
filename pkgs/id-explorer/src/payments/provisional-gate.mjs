@@ -1,6 +1,7 @@
 // Registry and purchase-service authority stay outside the balance sheet.
 // Only the trusted host supplies these synchronous, read-only projections.
 // They are re-read inside the ledger's final SQLite transaction.
+import { reversalPlan } from "./provisional-reversal.mjs";
 import { acceptProvisional, isProvisionalPolicy } from "./provisional-policy.mjs";
 import { publicKey, requireLedger } from "./stage.mjs";
 
@@ -41,12 +42,33 @@ export function checkProvisionalCall(env, unit, policy, op, intent) {
   confirm(service.commerce, op, intent);
 }
 
-export function provisionalAdmission(ledger, policy, intent) {
+export function provisionalAdmission(ledger, policy, intent, ticket, market) {
   const { env, unit } = ledger;
+  let plan, trustedIndex;
   const validate = () => {
     const service = provisionalService(env, unit, policy);
     if (!service) {
-      check(!intent.ops.some(op => op.kind === "purchase-issuance"));
+      check(!intent.ops.some(op => op.kind === "purchase-issuance" ||
+        op.purchase_id !== undefined || op.issuance !== undefined));
+      return;
+    }
+    if (market) {
+      check(intent.ops.length === 1 && intent.ops[0].kind === "marketplace-order" && market.current());
+      acceptProvisional(service.policy, { kind: "purchase", to: market.record.seller, purpose: market.record.purpose });
+      return;
+    }
+    // Only an authenticated internal exchange ticket can enter here.
+    // The live host has already matched both parties and the exact
+    // purchase at prepare, or an irrevocable signed decision on delivery.
+    if (ticket?.converting) {
+      check(intent.ops.length === 1 && ["hold", "refund", "conversion"].includes(intent.ops[0].kind));
+      return;
+    }
+    if (intent.ops.some(op => op.kind === "revocation")) {
+      const result = reversalPlan(ledger, policy, intent, service);
+      check(!trustedIndex || trustedIndex === service.trace);
+      trustedIndex = service.trace;
+      plan = result;
       return;
     }
     for (const op of intent.ops) {
@@ -66,7 +88,7 @@ export function provisionalAdmission(ledger, policy, intent) {
     }
   };
   validate();
-  return () => {
+  return { plan, current() {
     try { validate(); return true; } catch { return false; }
-  };
+  } };
 }
