@@ -572,7 +572,8 @@ export function isSessionLive(row: Pick<SyncCoordRow, "state" | "updated_ms">, n
 export function sessionTtlRemainingMs(row: Pick<SyncCoordRow, "state" | "updated_ms">, nowMs: number): number {
   const ts = requireTimestamp(nowMs);
   if (row.state !== "active") return 0;
-  const remaining = LIVE_SESSION_TTL_MS - (ts - row.updated_ms);
+  // If a clock steps backwards, never advertise more than one full lease.
+  const remaining = LIVE_SESSION_TTL_MS - Math.max(0, ts - row.updated_ms);
   return remaining > 0 ? remaining : 0;
 }
 
