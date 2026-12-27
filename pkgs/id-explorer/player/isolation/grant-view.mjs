@@ -1,11 +1,14 @@
 // Private host surface. Give it the authenticated wallet's launch policy
 // and a session lifetime. Neither the view nor the policy enters the worker.
+import { showRideConditions } from "./condition-view.mjs";
+
 const mounted = new WeakMap();
 
-export function showLaunchGrants(region, policy, signal) {
+export function showLaunchGrants(region, policy, signal, settings, grantSignal = signal) {
   const doc = region.ownerDocument;
   if (!doc.defaultView || doc.defaultView !== doc.defaultView.top || region === doc.body || !doc.body?.contains(region) ||
-      !region.isConnected || !(signal instanceof AbortSignal)) throw Error("trusted-host-required");
+      !region.isConnected || !(signal instanceof AbortSignal) || !(grantSignal instanceof AbortSignal) ||
+      (settings && typeof policy.owns !== "function")) throw Error("trusted-host-required");
   mounted.get(region)?.();
 
   function add(parent, tag, text) {
@@ -37,7 +40,7 @@ export function showLaunchGrants(region, policy, signal) {
   const status = add(panel, "p");
   status.setAttribute("role", "status");
   const rows = add(panel, "div");
-  let timer, unsubscribe, operation = 0;
+  let timer, unsubscribe, rules, editor, operation = 0;
   const active = () => mounted.get(region) === close && !signal.aborted &&
     region.isConnected && panel.parentNode === region;
 
@@ -45,9 +48,24 @@ export function showLaunchGrants(region, policy, signal) {
     clearTimeout(timer);
     unsubscribe?.();
     signal.removeEventListener("abort", close);
+    grantSignal.removeEventListener("abort", retire);
+    editor?.close();
+    rules?.remove();
     doc.removeEventListener("visibilitychange", refresh);
     if (mounted.get(region) === close) mounted.delete(region);
     panel.remove();
+  }
+
+  // A saved policy retires its connected session. Keep the wallet editor
+  // available, but never display the old session as current authority.
+  function retire() {
+    if (!active()) return;
+    ++operation;
+    clearTimeout(timer);
+    unsubscribe?.();
+    reload.hidden = true;
+    rows.replaceChildren();
+    status.textContent = "Reopen this wallet to review app permissions.";
   }
 
   function draw(grant) {
@@ -57,7 +75,7 @@ export function showLaunchGrants(region, policy, signal) {
     const scopes = add(article, "ul");
     for (const key of grant.selected) scope(scopes, key);
     add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
-      "Additional access requires a separate decision.");
+      "Additional requests follow your permission rules.");
 
     const facts = add(article, "dl");
     add(facts, "dt", "Access expires");
@@ -96,6 +114,7 @@ export function showLaunchGrants(region, policy, signal) {
 
   function refresh() {
     if (!active()) return close();
+    if (grantSignal.aborted) return retire();
     clearTimeout(timer);
     rows.replaceChildren();
     const grants = policy.list();
@@ -117,6 +136,11 @@ export function showLaunchGrants(region, policy, signal) {
     mounted.set(region, close);
     region.replaceChildren(panel);
     signal.addEventListener("abort", close, { once: true });
+    grantSignal.addEventListener("abort", retire, { once: true });
+    if (settings) {
+      rules = add(region, "div");
+      editor = showRideConditions(rules, settings, signal, policy.owns);
+    }
     doc.addEventListener("visibilitychange", refresh);
     unsubscribe = policy.subscribe(refresh);
     refresh();
