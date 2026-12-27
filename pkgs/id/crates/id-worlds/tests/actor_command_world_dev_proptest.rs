@@ -60,10 +60,14 @@ mod world_dev_props {
         fn declared_platform_path_ignores_non_platform_headers(
             ident in "[a-z][a-z0-9_]{1,16}",
         ) {
-            let plain = format!("app [{ident}] {{ pf: "{ident}" }}");
+            let plain = format!("app [{ident}] {{ pf: \"{ident}\" }}");
             let _ = declared_platform_path(&plain);
             prop_assert!(declared_platform_path("").is_none());
-            prop_assert!(declared_platform_path(&format!("// comment {ident}")).is_none());
+            prop_assert!(
+                declared_platform_path(&format!("// comment {}", ident)).is_none(),
+                "comment header must not declare a platform for identifier {}",
+                ident,
+            );
         }
     }
 }
