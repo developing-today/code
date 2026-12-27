@@ -38,7 +38,7 @@ proptest! {
     #[test]
     fn origin_query_verify_enforces_id_signature_hop_bound_and_expiry(
         origin_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         scope in prop::collection::vec(any::<u8>(), 1..=24),
         issued_at in 0u64..10_000,
@@ -94,7 +94,7 @@ proptest! {
         r1_seed in any::<[u8; 32]>(),
         r2_seed in any::<[u8; 32]>(),
         resp_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         issued_at in 0u64..10_000,
         ttl in 20u64..5_000,
@@ -180,7 +180,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         relay_seed in any::<[u8; 32]>(),
         resp_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         policy_digest in any::<[u8; 32]>(),
         result_bytes in prop::collection::vec(any::<u8>(), 0..=32),
