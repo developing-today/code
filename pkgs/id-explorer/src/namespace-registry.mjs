@@ -149,12 +149,14 @@ export class NamespaceAuthority {
       "classification", "claimClass", "sequence", "previous", "issued", "expires", "active"];
     const value = JSON.parse(JSON.stringify(current));
     const graphId = id => typeof id === "string" && stableId.test(id);
-    if (!value || Object.keys(value).join("|") !== fields.join("|") ||
+    const principal = id => validPersonID(id) ||
+      (typeof id === "string" && id.startsWith("group:") && graphId(id.slice(6)));
+    if (!value || Object.keys(value).length !== fields.length || !fields.every((key, i) => Object.keys(value)[i] === key) ||
         value.schema !== "id.namespace.home/v1" || typeof value.active !== "boolean" ||
         ![value.registry, value.namespace, value.proof, value.era].every(graphId) ||
-        !validPersonID(value.owner) || value.classification !== "public" ||
+        !principal(value.owner) || value.classification !== "public" ||
         !Number.isSafeInteger(value.sequence) || value.sequence < 1 ||
-        !(value.sequence === 1 ? value.previous === null : graphId(value.previous)) ||
+        !(value.sequence === 1 ? value.previous === null && value.active : graphId(value.previous)) ||
         !Number.isSafeInteger(value.issued) || !Number.isSafeInteger(value.expires) ||
         value.expires - value.issued > 30 * 86400000) throw new Error("Invalid registry state");
     const { home, key } = await this.#signer();
