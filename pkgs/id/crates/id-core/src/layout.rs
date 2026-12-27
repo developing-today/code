@@ -871,6 +871,12 @@ fn solve_inner(
     }
 }
 
+// The vertical and horizontal passes through this function use a
+// symmetric h_/v_ naming convention throughout (v_side_sum /
+// h_side_sum, center_v_w / center_h_w, v_weights / h_weights); the
+// similarity is the point — each pair is the same computation on the
+// other axis.
+#[allow(clippy::similar_names)]
 fn solve_side_panel(
     sides: &[SideSpec],
     center: &LayoutNode,
