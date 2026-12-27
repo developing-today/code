@@ -1329,6 +1329,26 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         const page = storage.transactionSync(() => catalog.page(actor, query, nowFn()));
         return Response.json({ ...page, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, {headers});
       }
+      if (options.privatePages === true) {
+        const params = reqUrl.searchParams;
+        const keys = ["q", "category", "genre", "cursor", "mode", "publisher", "id", "alias", "name", "namespace"];
+        check(keys.every(key => params.getAll(key).length <= 1) &&
+          (params.get("cursor")?.length ?? 0) <= 8192, "Invalid catalog window.");
+        const query = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key, params.get(key)]));
+        const snapshot = storage.transactionSync(() => catalog.storeWindow(actor, query, nowFn()));
+        if (params.get("discovery") === "1") {
+          check(snapshot.window.mode === "catalog", "Discovery requires the visible catalog.");
+          const host = params.get("host") ?? undefined;
+          const landing = !query.cursor && !query.genre && !query.category && !query.q;
+          const discovery = discoverCatalog({
+            listings: snapshot.listings, host, includeFixtures: landing, includeWorldOnly: landing,
+          });
+          return Response.json({
+            ...discovery, window: snapshot.window, appCountScope: "Discovery records returned on this page",
+          }, { headers });
+        }
+        return Response.json({ ...snapshot, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, { headers });
+      }
       if (reqUrl.searchParams.get("discovery") === "1") {
         const host = reqUrl.searchParams.get("host");
         const snapshot = catalog.read(actor);
