@@ -67,12 +67,8 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
     state.rates.clear();
   }, { once: true });
 
-  // Bind trusted publisher and app identities before composing host.escalation.
-  // The host's original private writer remains responsible for fresh grants
-  // and ordinary denials. It cannot supply decisions for restoration.
-  return function bind({ publisher, app, appKey, prompt, retain }) {
-    check(!signal.aborted && token(publisher) && token(app) && hex(appKey) &&
-      typeof prompt === "function" && typeof retain === "function");
+  function release(publisher, app) {
+    check(!signal.aborted && token(publisher) && token(app));
     const identity = JSON.stringify([actor, publisher, app]);
     const pair = key => JSON.stringify([identity, key]);
     const ours = event => event.actor === actor && event.publisher === publisher && event.app === app;
@@ -97,6 +93,15 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
       state.denials.set(name, "never");
       return true;
     }
+    return { suppressed, failed, ours, pair };
+  }
+
+  // Bind trusted publisher and app identities before composing host.escalation.
+  // The host's original private writer remains responsible for fresh grants
+  // and ordinary denials. It cannot supply decisions for restoration.
+  function bind({ publisher, app, appKey, prompt, retain }) {
+    check(hex(appKey) && typeof prompt === "function" && typeof retain === "function");
+    const { suppressed, failed, ours, pair } = release(publisher, app);
 
     async function present(model, run) {
       const live = AbortSignal.any([signal, run]);
@@ -139,7 +144,24 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
       } catch { return failed(live); }
     }
     return Object.freeze({ state, appKey, prompt: present, retain: record });
-  };
+  }
+
+  // A future build can move an exact ask from mid-run into the launch set.
+  // A verified admission supplies the identity and scopes, never the guest.
+  async function launchBlocks({ publisher, app, priv }, run) {
+    const live = AbortSignal.any([signal, run]);
+    const { suppressed, failed } = release(publisher, app);
+    const blocked = new Set();
+    try {
+      for (const scope of priv.askedFor) {
+        const key = scopeKey(scope);
+        if (await suppressed(key, live)) blocked.add(key);
+      }
+      live.throwIfAborted();
+      return blocked;
+    } catch { return failed(live); }
+  }
+  return Object.freeze(Object.assign(bind, { launchBlocks }));
 }
 
 // One append-only key per signed receipt. An indexed lookup takes just one

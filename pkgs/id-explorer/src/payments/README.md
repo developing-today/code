@@ -68,8 +68,8 @@ coordination belongs to #32579. Delegation verifies signed payment scopes
 under the Meadowcap attenuation rule, including path prefixes, op classes,
 currency, depth, expiry and per-transaction and cumulative caps. Unknown
 conditions are rejected. The broader currency-library condition language
-belongs to #32554. Revocation has reserved operation and recording kinds
-and a sink account. Operator instruments and appeals belong to #32537.
+belongs to #32554. The [payments authority](authority.md) handles caller
+access, operator instruments, appeals and result signatures (#32537).
 
 ## Verification
 
