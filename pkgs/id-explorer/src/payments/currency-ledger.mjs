@@ -6,6 +6,7 @@ import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { prepareEntitlementRevocations } from "./entitlement-revocations.mjs";
+import { registeredPolicy } from "./registered-unit.mjs";
 import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
@@ -70,7 +71,7 @@ export class CurrencyLedger {
     if (this.unit === unit) return;
     const units = this.env.LEDGER_UNITS;
     if (!units || !Object.hasOwn(units, unit)) throw Error("Unregistered currency");
-    const policy = units[unit];
+    const policy = registeredPolicy(this.env, unit);
     if (!publicKey(policy?.issuer) || !publicKey(policy?.operator) || !publicKey(policy?.authority))
       throw Error("Missing currency policy");
     this.secret = await authorityKey(this.env.LEDGER_SIGNER, policy.authority);
@@ -78,10 +79,12 @@ export class CurrencyLedger {
     if (!this.load("unit")) {
       this.storage.transactionSync(() => {
         this.save("unit", unit);
+        if (policy.currency_id) this.save("currency_id", policy.currency_id);
         for (const id of ["issuance", "fees", "revoked", "escrow"]) this.save("account:" + id, emptyAccount(id));
       });
     }
     requireLedger(this.load("unit") === unit, "unit-mismatch");
+    requireLedger((this.load("currency_id") ?? undefined) === policy.currency_id, "currency-changed");
     // An upgraded unit can have a checkpoint and no remaining alarm.
     if (hasBacklog(this) && await this.storage.getAlarm() === null)
       await this.storage.setAlarm(Date.now() + 1000);
@@ -189,6 +192,7 @@ export class CurrencyLedger {
       requireLedger(!invalidated, invalidated || "app-binding-changed");
       admission = appPolicy(this.env, this.unit, { proposal }, at);
       requireLedger(admission.policy.authority === this.policy.authority, "authority-changed");
+      requireLedger(admission.policy.currency_id === this.policy.currency_id, "currency-changed");
       const usage = await verifyParties(proposal, admission.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
@@ -213,6 +217,8 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
+      ...(staged && admission.policy.currency_id && { currency_id: admission.policy.currency_id,
+        registry_head: admission.policy.registry_head }),
       ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
       ...(staged && admission.bindings.length && { app_bindings: admission.bindings }),
       ...(staged && { receipt: receiptPolicy(intent.ops, at, admission.policy) }),

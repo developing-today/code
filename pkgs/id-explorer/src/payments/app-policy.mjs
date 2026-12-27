@@ -1,6 +1,7 @@
 // Live admission is synchronous. The host supplies an authoritative local
 // AppBindings projection on the sequencer's storage lane. Never accept an
 // app, key version or suspension state asserted by the payment request.
+import { registeredPolicy } from "./registered-unit.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { LedgerError, publicKey, requireLedger } from "./stage.mjs";
 
@@ -51,7 +52,7 @@ function subjects({ account, app, proposal }) {
 
 function project(env, unit, request, at) {
   const registry = env.APP_BINDINGS;
-  const base = env.LEDGER_UNITS?.[unit];
+  const base = registeredPolicy(env, unit, !!request.proposal);
   requireBinding(base);
   if (registry === undefined) {
     // Compatibility for pre-registry units. A managed unit may never
