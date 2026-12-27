@@ -4,20 +4,78 @@ use leptos_router::ActionForm;
 
 #[server(ToggleDarkMode, "/api")]
 pub async fn toggle_dark_mode(cx: Scope, prefers_dark: bool) -> Result<bool, ServerFnError> {
-    use hyper::HeaderMap;
-    use hyper::header::{HeaderValue, SET_COOKIE};
+    use leptos_axum::ResponseOptions;
 
-    let mut headers = HeaderMap::new();
+    Ok(
+        toggle_dark_mode_with_response(use_context::<ResponseOptions>(cx).as_ref(), prefers_dark)
+            .await,
+    )
+}
 
-    headers.insert(
-        SET_COOKIE,
-        HeaderValue::from_str(&format!("darkmode={}", prefers_dark))
-            .expect("to create header value"),
-    );
+#[cfg(feature = "ssr")]
+fn dark_mode_cookie(prefers_dark: bool) -> hyper::header::HeaderValue {
+    hyper::header::HeaderValue::from_str(&format!("darkmode={prefers_dark}"))
+        .expect("dark-mode preference is a valid cookie value")
+}
 
-    std::thread::sleep(std::time::Duration::from_millis(5000));
+#[cfg(feature = "ssr")]
+async fn toggle_dark_mode_with_response(
+    response: Option<&leptos_axum::ResponseOptions>,
+    prefers_dark: bool,
+) -> bool {
+    use hyper::header::SET_COOKIE;
 
-    Ok(prefers_dark)
+    if let Some(response) = response {
+        response.append_header(SET_COOKIE, dark_mode_cookie(prefers_dark));
+    }
+    prefers_dark
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::{dark_mode_cookie, toggle_dark_mode_with_response};
+    use hyper::header::SET_COOKIE;
+    use std::sync::Arc;
+
+    struct NoopWake;
+
+    impl std::task::Wake for NoopWake {
+        fn wake(self: Arc<Self>) {}
+    }
+
+    #[test]
+    fn dark_mode_cookie_persists_the_value_read_by_ssr() {
+        let cookie = dark_mode_cookie(true);
+
+        assert_eq!(cookie.to_str().unwrap(), "darkmode=true");
+        let response = leptos_axum::ResponseOptions::default();
+        response.append_header(SET_COOKIE, cookie);
+        assert_eq!(
+            response.0.read().unwrap().headers[SET_COOKIE]
+                .to_str()
+                .unwrap(),
+            "darkmode=true"
+        );
+    }
+
+    #[test]
+    fn dark_mode_cookie_builder_completes_without_sleeping() {
+        let response = leptos_axum::ResponseOptions::default();
+        let mut action = Box::pin(toggle_dark_mode_with_response(Some(&response), false));
+        let waker = std::task::Waker::from(Arc::new(NoopWake));
+        let mut context = std::task::Context::from_waker(&waker);
+        let started = std::time::Instant::now();
+        let result = std::future::Future::poll(action.as_mut(), &mut context);
+
+        assert!(matches!(result, std::task::Poll::Ready(false)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(
+            response.0.read().unwrap().headers[SET_COOKIE]
+                .to_str()
+                .unwrap(),
+            "darkmode=false"
+        );
+    }
 }
 
 #[cfg(not(feature = "ssr"))]
