@@ -3,20 +3,23 @@ import color.Contrast
 ## Public package regression tests for `color.Contrast` helpers and multi-surface filtering.
 ContrastSurface0526z := {}.{}
 
+same_rgb : Contrast.Color, Contrast.Color -> Bool
+same_rgb = |a, b| a.r == b.r and a.g == b.g and a.b == b.b
+
 # Standard black/white constants, light/dark polarity, inversion, and best text color selection.
 expect Contrast.is_dark(Contrast.black)
     and !Contrast.is_light(Contrast.black)
     and Contrast.is_light(Contrast.white)
     and !Contrast.is_dark(Contrast.white)
-    and Contrast.invert(Contrast.black) == Contrast.white
-    and Contrast.invert(Contrast.white) == Contrast.black
-    and Contrast.best_text_color(Contrast.black) == Contrast.white
-    and Contrast.best_text_color(Contrast.white) == Contrast.black
+    and same_rgb(Contrast.invert(Contrast.black), Contrast.white)
+    and same_rgb(Contrast.invert(Contrast.white), Contrast.black)
+    and same_rgb(Contrast.best_text_color(Contrast.black), Contrast.white)
+    and same_rgb(Contrast.best_text_color(Contrast.white), Contrast.black)
 
 # Invert involution and uppercase hex formatting / validity checks.
 expect {
     accent = Contrast.rgb(18, 52, 171)
-    Contrast.invert(Contrast.invert(accent)) == accent
+    same_rgb(Contrast.invert(Contrast.invert(accent)), accent)
         and Contrast.to_hex(accent) == "#1234ab"
         and Contrast.to_hex_upper(accent) == "#1234AB"
         and Contrast.is_valid_hex("#1234ab")
@@ -48,7 +51,7 @@ expect {
             meets_both and fails_dark
                 and List.len(matched) == count
                 and count >= 2
-                and best == Contrast.black
+                and same_rgb(best, Contrast.black)
         _ => Bool.False
     }
 }
