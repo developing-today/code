@@ -100,8 +100,14 @@ test("oracle: builder signature binds scoped evidence, limits, toolchain and exa
   const accepted = await attest();
   const stranger = await pair();
   await assert.rejects(admitRocBuild(source, service, await attest(wasm, stranger.privateKey)), /builder-proof/);
-  await assert.rejects(admitRocBuild(source, service, { ...accepted, bytes: buildSyntheticRocWasmBytes() }),
-    /build-mismatch/);
+  // A larger replacement exceeds the signed output counter before digest
+  // comparison. A same-length substitution must still fail the commitment.
+  const larger = buildSyntheticRocWasmBytes();
+  assert.ok(larger.length > wasm.length);
+  await assert.rejects(admitRocBuild(source, service, { ...accepted, bytes: larger }), /build-output/);
+  const changed = buildSyntheticRocWasmBytes({}, { wants: "[]" });
+  assert.equal(changed.length, wasm.length);
+  await assert.rejects(admitRocBuild(source, service, { ...accepted, bytes: changed }), /build-mismatch/);
   for (const key of Object.keys(service.budget)) {
     const over = await attest(wasm, undefined, { [key]: service.budget[key] + 1 });
     await assert.rejects(admitRocBuild(source, service, over), /build-budget/);
