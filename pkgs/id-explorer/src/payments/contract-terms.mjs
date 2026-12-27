@@ -133,13 +133,48 @@ function deadline(terms, at) {
   return terms.expires === null ? end : Math.min(terms.expires, end);
 }
 
-function command(s, { action, actor, nonce, at, valid_until = deadline(s.terms, at) }, flight = null) {
+function manifest(join, id) {
+  check(Array.isArray(join) && join.length >= 2 && join.length <= 64, "contract-join");
+  for (const pin of join) {
+    fields(pin, ["contract", "epoch", "index"]);
+    check(graph(pin.contract) && positive(pin.epoch) && natural(pin.index), "contract-join");
+  }
+  const keys = join.map(pin => pin.contract);
+  check(keys.includes(id) && unique(keys).length === keys.length, "contract-join");
+}
+
+function pinned(s, pin, at) {
+  return live(s) && finite(s.terms.expires, at) && s.id === pin.contract &&
+    s.index === pin.index && s.epoch === pin.epoch;
+}
+
+function sameJoin(a, b) {
+  return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+    a.every(({ contract, epoch, index }, i) =>
+      contract === b[i]?.contract && epoch === b[i]?.epoch && index === b[i]?.index));
+}
+
+function command(s, { action, actor, nonce, at, join, valid_until = deadline(s.terms, at) }, flight = null) {
   check(available(s, action, flight) && identifier(nonce) && natural(at) && finite(valid_until, at));
   const limit = deadline(s.terms, at);
   check(limit === null || (valid_until !== null && valid_until <= limit));
   const prior = action === "resume" || action === "continue" ? commitment("contract-receipt", results(s)) :
     action === "stop" && flight ? commitment("contract-stop", flight) : null;
-  return snapshot({ contract: s.id, epoch: s.epoch, index: s.index, action, actor, prior, nonce, at, valid_until });
+  const body = { contract: s.id, epoch: s.epoch, index: s.index, action, actor, prior, nonce, at, valid_until };
+  if (join !== undefined) {
+    check(["execute", "continue", "resume"].includes(action), "contract-join");
+    manifest(join, s.id);
+    check(pinned(s, join.find(pin => pin.contract === s.id), at), "stale-contract-join");
+    body.join = join;
+  }
+  return snapshot(body);
+}
+
+function executionSlot(s, action, rows) {
+  const attempt = s.counters.attempts + (s.running ? 0 : 1);
+  const id = commitment("contract-execution", { contract: s.id, epoch: s.epoch, index: s.index,
+    attempt, action, submissions: rows.map(row => row.id) });
+  return { id, attempt };
 }
 
 function start(record, signature, id) {
@@ -172,6 +207,20 @@ function denied(s, action, rows, at) {
   return [s.terms.denials, ...rows.map(r => r.deny)].some(rules =>
     (action === "resume" && contractDenied(rules, { ...context, action: "resume" })) ||
     (components.length > 1 && contractDenied(rules, { ...context, action: "combine" })));
+}
+
+// Only the pinned atomic positions participate in this submission. Never
+// take component metadata from a submitter or inspect unrelated stages.
+function joinedDenial(group, at) {
+  const actors = group.flatMap(({ rows }) => rows.map(r => r.signed.record.actor));
+  const executors = unique(actors.map(actor => actor.principal));
+  const signers = unique(actors.map(actor => actor.signer));
+  return group.some(({ state, rows }) => {
+    const components = group.filter(part => part.state.id !== state.id).flatMap(part => part.legs);
+    const context = { action: "combine", at, components, executors, signers,
+      resumes: state.resumes, halt: state.halt, receipts: state.receipts.map(r => r.signer) };
+    return [state.terms.denials, ...rows.map(row => row.deny)].some(rules => contractDenied(rules, context));
+  });
 }
 
 export class ContractBook {
@@ -235,10 +284,16 @@ export class ContractBook {
     if (!live(s) && s.status !== "draft") return;
     const expired = !finite(s.terms.expires, at);
     const dropped = [];
+    const targets = new Map([[s.id, s]]);
+    const current = pin => {
+      if (!targets.has(pin.contract)) targets.set(pin.contract, this.#load(pin.contract));
+      return pinned(targets.get(pin.contract), pin, at);
+    };
     s.held = s.held.filter(row => {
       const { action, prior } = row.signed.record;
       const pending = action === "stop" && prior ? this.#flight(s) : null;
       if (!expired && rowLive(row, at, this.#trust.active) &&
+        (!row.signed.record.join || row.signed.record.join.every(current)) &&
         (action !== "stop" || !prior || (pending && prior === commitment("contract-stop", pending)))) return true;
       dropped.push(row.id);
       return false;
@@ -358,15 +413,26 @@ export class ContractBook {
 
   command(id, options) {
     const args = snapshot(options);
-    fields(args, ["action", "actor", "nonce"], ["valid_until"]);
+    fields(args, ["action", "actor", "nonce"], ["valid_until", "join"]);
     const s = this.head(id);
-    return command(s, { ...args, at: this.#now() }, this.#flight(s));
+    const body = { ...args, at: this.#now() };
+    if (args.join !== undefined) {
+      check(Array.isArray(args.join) && args.join.length >= 2 && args.join.length <= 64 &&
+        args.join.every(graph) && args.join.includes(id) && unique(args.join).length === args.join.length,
+      "contract-join");
+      body.join = args.join.map(contract => {
+        const state = contract === id ? s : this.head(contract);
+        check(live(state), "stale-contract-join");
+        return { contract, epoch: state.epoch, index: state.index };
+      });
+    }
+    return command(s, body, this.#flight(s));
   }
 
   async #verify(s, signed) {
     fields(signed, ["record", "signature"], ["chain", "receipt"]);
     const { record, signature, receipt, chain } = signed;
-    fields(record, ["contract", "epoch", "index", "action", "actor", "prior", "nonce", "at", "valid_until"]);
+    fields(record, ["contract", "epoch", "index", "action", "actor", "prior", "nonce", "at", "valid_until"], ["join"]);
     const at = this.#now();
     check(record.contract === s.id && record.at <= at && finite(record.valid_until, at) &&
       commitment("contract-order", command(s, record, this.#flight(s))) === commitment("contract-order", record), "contract-order");
@@ -390,38 +456,61 @@ export class ContractBook {
     });
   }
 
+  #hold(s, row, at) {
+    check(rowLive(row, at, this.#trust.active), "inactive-executor");
+    const { action, join, actor } = row.signed.record;
+    const held = s.held.filter(r => r.signed.record.action === action);
+    check(held.every(r => sameJoin(r.signed.record.join, join)), "contract-join");
+    if (held.some(r => principal(r.signed) === actor.principal)) return;
+    check(!held.some(r => r.signed.record.actor.signer === actor.signer), "duplicate-executor");
+    check(!this.#sql("SELECT id FROM payment_contract_submissions WHERE id=?", row.id).length, "void-submission");
+    this.#sql("INSERT INTO payment_contract_submissions VALUES(?)", row.id);
+    s.held.push(row);
+    this.#append(s, "held", { id: row.id, signed: row.signed }, at);
+  }
+
   async submit(input) {
     const signed = snapshot(Array.isArray(input) ? input : [input]);
     const id = signed[0]?.record?.contract;
     const initial = this.head(id);
+    const join = signed[0].record.join;
     let ready;
     try {
       check(signed.length <= 64);
       const action = signed[0].record.action;
-      check(signed.every(item => item.record?.action === action));
-      const rows = await Promise.all(signed.map(item => this.#verify(initial, item)));
-      ready = this.#storage.transactionSync(() => {
-        const s = this.#load(id), at = this.#now();
-        this.#sweep(s, at);
-        check(s.epoch === initial.epoch && available(s, action, this.#flight(s)), "stale-contract-order");
-        for (const row of rows) {
-          check(rowLive(row, at, this.#trust.active), "inactive-executor");
-          const previous = s.held.find(r => r.signed.record.action === action &&
-            principal(r.signed) === principal(row.signed));
-          if (previous) continue;
-          check(!s.held.some(r => r.signed.record.action === action &&
-            r.signed.record.actor.signer === row.signed.record.actor.signer), "duplicate-executor");
-          check(!this.#sql("SELECT id FROM payment_contract_submissions WHERE id=?", row.id).length,
-            "void-submission");
-          this.#sql("INSERT INTO payment_contract_submissions VALUES(?)", row.id);
-          s.held.push(row);
-          this.#append(s, "held", { id: row.id, signed: row.signed }, at);
+      const states = new Map([[id, initial]]);
+      if (join !== undefined) {
+        manifest(join, id);
+        for (const pin of join) {
+          const state = states.get(pin.contract) ?? this.head(pin.contract);
+          check(pinned(state, pin, this.#now()), "stale-contract-join");
+          states.set(pin.contract, state);
         }
+      }
+      check(signed.every(item => states.has(item.record?.contract) && sameJoin(join, item.record.join) &&
+        (join || action === item.record.action)), "contract-join");
+      const rows = await Promise.all(signed.map(item => this.#verify(states.get(item.record.contract), item)));
+      ready = this.#storage.transactionSync(() => {
+        const at = this.#now(), current = new Map();
+        for (const [key, prior] of states) {
+          const state = this.#load(key);
+          this.#sweep(state, at);
+          check(live(state) && state.epoch === prior.epoch && state.index === prior.index,
+            join ? "stale-contract-join" : "stale-contract-order");
+          if (join) check(state.held.every(({ signed: { record } }) =>
+            ["cancel", "stop"].includes(record.action) || sameJoin(record.join, join)), "contract-join");
+          current.set(key, state);
+        }
+        for (const row of rows) {
+          const state = current.get(row.signed.record.contract);
+          check(available(state, row.signed.record.action, this.#flight(state)), "stale-contract-order");
+          this.#hold(state, row, at);
+        }
+        if (join) return true;
+        const s = current.get(id);
         const held = s.held.filter(row => row.signed.record.action === action);
         if (!required(s, action, proofs(held).map(principal))) return false;
-        if (action === "cancel" || action === "stop") {
-          return this.#control(s, action, held, at);
-        }
+        if (action === "cancel" || action === "stop") return this.#control(s, action, held, at);
         if (denied(s, action, held, at)) {
           this.#discard(s, held, at, "contract-denied", {});
           return "denied";
@@ -466,8 +555,13 @@ export class ContractBook {
         const command = s.running ? "continue" : s.halt ? "resume" : "execute";
         const held = s.held.filter(row => row.signed.record.action === command);
         const automatic = s.running && !held.length && s.terms.scope === "per-unit";
-        const order = this.#order(snapshot(s), command, automatic ? s.execution : held, automatic);
-        check(order.id === pending.order && order.attempt === pending.attempt);
+        // Stopping authenticates an existing in-flight slot. Never mint a
+        // standalone execution capability from a joined component's rows.
+        const shares = automatic ? s.execution : held;
+        const slot = executionSlot(s, command, shares);
+        check(slot.id === pending.order && slot.attempt === pending.attempt &&
+          required(s, command, proofs(shares).map(principal)) &&
+          shares.every(row => rowLive(row, at, this.#trust.active)) && !denied(s, command, shares, at));
         inputs = [pending];
         if (!s.running) {
           s.counters.attempts++;
@@ -488,12 +582,57 @@ export class ContractBook {
     this.#append(s, action === "cancel" ? "cancelled" : "stopped", detail, at);
   }
 
+  async #joined(id, join) {
+    const group = join.map(pin => {
+      const state = this.head(pin.contract);
+      check(pinned(state, pin, this.#now()), "stale-contract-join");
+      const action = state.running ? "continue" : state.halt ? "resume" : "execute";
+      const rows = state.held.filter(r => r.signed.record.action === action);
+      check(rows.every(row => sameJoin(row.signed.record.join, join)), "contract-join");
+      const step = stagePlan(state.terms.template, { platformRate: () => true })[state.index];
+      const legs = step.stages.flatMap(stage => stage.ops.map(op =>
+        ({ ...op, unit: op.unit ?? state.terms.unit, contract: state.id })));
+      return { state, action, rows, legs };
+    });
+    if (!group.every(({ state, rows, action }) => required(state, action, proofs(rows).map(principal))))
+      return this.head(id);
+
+    const at = this.#now();
+    if (joinedDenial(group, at) || group.some(({ state, rows, action }) => denied(state, action, rows, at))) {
+      this.#storage.transactionSync(() => {
+        for (const part of group)
+          this.#discard(this.#load(part.state.id), part.rows, at, "contract-denied", { join });
+      });
+      check(false, "contract-denied");
+    }
+
+    // Every position is admitted together. The trusted join driver commits
+    // all events in one transactionSync. During that transaction accept an
+    // earlier member only at the exact head returned by this dispatch.
+    const applied = new Map();
+    const gate = {
+      applied,
+      current: now => group.every(({ state, rows }) => {
+        const head = this.#load(state.id);
+        return head.head === (applied.get(state.id) ?? state.head) && finite(state.terms.expires, now) &&
+          rows.every(row => rowLive(row, now, this.#trust.active));
+      }) && !joinedDenial(group, now) &&
+        !group.some(({ state, rows, action }) => denied(state, action, rows, now)),
+    };
+    const orders = group.map(({ state, action, rows }) => this.#order(state, action, rows, false, gate));
+    check(typeof this.#trust.join === "function", "contract-join-driver");
+    await this.#trust.join(Object.freeze(orders));
+    return this.head(id);
+  }
+
   // A process can die between accumulating a quorum and dispatching it.
   // This readmits only the persisted, still-authorized signed epoch.
   async retry(id) {
     const s = this.head(id);
     const action = s.running ? "continue" : s.halt ? "resume" : "execute";
     const rows = s.held.filter(r => r.signed.record.action === action);
+    const join = rows[0]?.signed.record.join;
+    if (join) return this.#joined(id, join);
     const order = this.#order(s, action, rows, false);
     check(typeof this.#trust.execute === "function", "contract-driver");
     await this.#trust.execute(order);
@@ -506,13 +645,12 @@ export class ContractBook {
     return this.#order(s, "continue", s.execution, true);
   }
 
-  #order(s, action, rows, automatic) {
+  #order(s, action, rows, automatic, gate = null) {
+    check(rows.every(r => Boolean(r.signed.record.join) === Boolean(gate)), "contract-join");
     const submissions = proofs(rows);
     const { terms, epoch, index } = s;
     const actors = submissions.map(row => row.record.actor);
-    const attempt = s.counters.attempts + (s.running ? 0 : 1);
-    const data = { contract: s.id, epoch, index, attempt, action, submissions: rows.map(row => row.id) };
-    const id = commitment("contract-execution", data);
+    const { id, attempt } = executionSlot(s, action, rows);
     const proof = { record: terms, signature: s.signature, approvals: s.approvals, submissions,
       prior: rows[0]?.prior ?? null };
     const active = (state, at) => {
@@ -527,13 +665,18 @@ export class ContractBook {
       attempt, index, epoch, outputs: action === "execute" ? Object.freeze([]) : s.outputs };
     Object.defineProperties(order, {
       current: { value: () => {
-        try { return active(this.#load(s.id), this.#now()); } catch { return false; }
+        try {
+          const at = this.#now();
+          return active(this.#load(s.id), at) && (!gate || gate.current(at));
+        } catch { return false; }
       } },
       commit: { value: input => {
         const event = snapshot(input);
         const state = this.#load(s.id), at = this.#now();
-        check(active(state, at), "stale-contract-order");
-        return this.#apply(state, order, rows, event, at);
+        check(active(state, at) && (!gate || gate.current(at)), "stale-contract-order");
+        const result = this.#apply(state, order, rows, event, at);
+        gate?.applied.set(s.id, result.head);
+        return result;
       } },
       reject: { value: (reason, inputs = {}) => {
         const state = this.#load(s.id);
@@ -578,7 +721,7 @@ export class ContractBook {
     s.status = !s.running && exhausted(s) ? "exhausted" : "partially-executed";
     s.epoch++;
     s.held = [];
-    s.execution = s.running && s.terms.scope === "per-unit" ? rows : [];
+    s.execution = s.running && s.terms.scope === "per-unit" && !rows[0].signed.record.join ? rows : [];
     s.receipts = [];
     this.#append(s, outcome, detail, at);
     return snapshot(s);
