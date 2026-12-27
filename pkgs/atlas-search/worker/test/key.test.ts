@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { keyMaterial, normalizeQuery, queryKey } from "../src/key";
-import { CEILING, CONTEXT, MODEL_REV, VEC_TABLE } from "../src/space";
+import { CEILING, CONTEXT, MODEL_REV, VEC_TABLE, VECTOR_BACKEND } from "../src/space";
 
 describe("normalizeQuery", () => {
   it("trims and collapses whitespace runs", () => {
@@ -21,8 +21,8 @@ describe("queryKey", () => {
     // field by field — a drift in key.ts's field order, names, or
     // pinned constants fails this test.
     const canonical =
-      `{"v":4,"q":"alpha beta","ceiling":"${CEILING}","context":"${CONTEXT}","corpora":[],` +
-      `"model_rev":"${MODEL_REV}","vec_table":"${VEC_TABLE}","k":10}`;
+      `{"v":7,"q":"alpha beta","ceiling":"${CEILING}","context":"${CONTEXT}","corpora":[],` +
+      `"model_rev":"${MODEL_REV}","vec_table":"${VEC_TABLE}","k":10,"vector_backend":"${VECTOR_BACKEND}"}`;
     expect(keyMaterial({ q: "alpha beta", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] })).toBe(canonical);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
     const expected = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
