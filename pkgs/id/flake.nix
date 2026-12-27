@@ -893,6 +893,17 @@
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
+                  # The private fork review tests consume the same signed catalog
+                  # implementation as Explorer. Stage its exact import closure
+                  # beside the ID source, keeping unrelated service files out.
+                  mkdir -p ../id-explorer/src
+                  cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
+                  cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
+                  cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
+                  cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
+                  cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
+                  cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
