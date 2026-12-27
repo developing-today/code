@@ -51,6 +51,11 @@ async function fixture(t) {
           if (!user) return new Response(null, { status: 401 });
           const { op, key } = await request.json();
           try {
+            if (op === "publish-primary") {
+              const primary = await this.accounts.namespaces.primary(user.id);
+              return Response.json([3, 3, 4].map(i => this.claims.recordActivity(primary.genesis.id,
+                digest(new Uint8Array([i])))));
+            }
             const result = op === "claim" ? await this.claims.claim(user.id, key) :
               await this.claims.resolve(key, op === "internal" ? "internal" : "public");
             const { genesis, proof, claim } = result;
@@ -123,11 +128,12 @@ test("Unicode first-come claims across authenticated workerd sessions and a SQLi
   assert.deepEqual(await send(a, "Interne", "internal"), internal);
   const original = await send(b, "PayPal");
   assert.deepEqual(await send(b, original.id, "publish"), [true, false, true]);
+  assert.deepEqual(await send(a, null, "publish-primary"), [true, false, true]);
   await restart();
   assert.deepEqual(await send(a, "e\u0301COLE", "read"), winner);
   assert.deepEqual(await send(b, winner.id, "read"), winner);
   assert.deepEqual(await send(b, original.id, "read"), original);
-  for (const alias of ["pаypal", "pay\u200bpal", "paypa1"]) {
+  for (const alias of [a.actor.replace("u-", "u-\u200b"), "pаypal", "pay\u200bpal", "paypa1"]) {
     assert.deepEqual(await send(b, alias), { refused: "verification" });
   }
   const verified = await send(a, "paypa1");
@@ -136,6 +142,6 @@ test("Unicode first-come claims across authenticated workerd sessions and a SQLi
   assert.equal(verified.claim.event.skeleton, original.claim.event.skeleton);
   assert.notEqual(verified.id, original.id);
   assert.deepEqual(await send(a, "paypa1"), verified);
-  t.diagnostic(JSON.stringify({ signedIn: 2, normalizedWinners: 1, establishedRefusals: 3,
+  t.diagnostic(JSON.stringify({ signedIn: 2, normalizedWinners: 1, establishedRefusals: 4,
     verifiedExceptions: 1, restarts: 1 }));
 });

@@ -1,5 +1,6 @@
 // Internal account-catalog authority. Neither policy evidence, activity
 // sources nor read ceilings are accepted from a claimant.
+import { primaryActivity } from "./namespace-primary-activity.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace, claimDecision } from "./namespace-policy.mjs";
 import { digest } from "../graph/pack.mjs";
@@ -17,6 +18,7 @@ export class NamedClaims {
     check(typeof normalize === "function" && typeof evidence === "function");
     this.authority = authority;
     this.normalize = normalize;
+    this.primaryActivity = primaryActivity(authority, normalize);
     this.evidence = evidence;
     const { sql } = authority;
     sql(`CREATE TABLE IF NOT EXISTS named_namespace_claims(
@@ -39,6 +41,7 @@ export class NamedClaims {
   // namespace pass the activity threshold twice.
   recordActivity(id, source) {
     check(graphId(id) && graphId(source));
+    if (this.primaryActivity.record(id, source)) return true;
     return this.authority.sql(`INSERT OR IGNORE INTO named_namespace_activity
       SELECT id,? FROM named_namespace_claims WHERE id=? RETURNING namespace`, source, id).length === 1;
   }
@@ -91,7 +94,9 @@ export class NamedClaims {
     check(this.#home() === home);
     const stamp = this.evidence(actor, name.normalized, name.skeleton);
     const now = Date.now();
-    const established = (age, activity) => sql(`SELECT 1 FROM named_namespace_claims n
+    const established = (age, activity) =>
+      this.primaryActivity.established(name.skeleton, now - age, activity) ||
+      sql(`SELECT 1 FROM named_namespace_claims n
       WHERE n.skeleton=? AND n.normalized<>? AND n.created<=? AND
       (SELECT count(*) FROM named_namespace_activity a WHERE a.namespace=n.id)>=? LIMIT 1`,
     name.skeleton, name.normalized, now - age, activity).length === 1;
