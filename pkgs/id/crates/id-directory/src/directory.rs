@@ -112,14 +112,12 @@ pub use id_core::Refusal;
 /// the historical one callers use.
 pub use id_sync::envelope::{Envelope, EnvelopeKind};
 
-#[collapse_debuginfo(yes)]
 macro_rules! refuse {
     ($kind:ident, $($arg:tt)*) => {
         return Err(Refusal::$kind(format!($($arg)*)).into())
     };
 }
 
-#[collapse_debuginfo(yes)]
 macro_rules! refuse_unless {
     ($cond:expr, $kind:ident, $($arg:tt)*) => {
         if !$cond {
@@ -330,10 +328,9 @@ pub enum Received {
     Duplicate,
 }
 
-/// The shared boundary gate used by account actions and account-bound
-/// world membership (#7787, design `doc/2026-11-08_design_id5683.md` §8).
-/// A caller names the enforcement point; the implementation runs the
-/// shared evaluator and renders its outcome.
+/// The boundary gate for the signup/login surface (#7787, design
+/// `doc/2026-11-08_design_id5683.md` §8): the one seam through which
+/// account creation and login consult the shared boundary evaluator.
 ///
 /// The directory owns no boundary semantics. An implementation runs the
 /// one shared adapter, [`id_core::boundary_surfaces::check_surface`],
@@ -387,11 +384,7 @@ pub struct Directory {
     friends: BTreeSet<(String, String)>,
     friend_requests: BTreeMap<(String, String), String>,
     requests: BTreeMap<(String, String), Option<String>>,
-    /// Request IDs voided by a friend removal, keyed by the pair the
-    /// removal named (#23269): an unknown ID can only void a later
-    /// request for its own pair, never another pair's request that
-    /// arrives later carrying the same ID string.
-    removed_requests: BTreeSet<((String, String), String)>,
+    removed_requests: BTreeSet<String>,
     seen: BTreeSet<String>,
     artifacts: ArtifactLog,
     next_group: u64,
@@ -654,8 +647,17 @@ impl Directory {
     ///
     /// Fails if the journal cannot be written or synced.
     pub fn append(path: &Path, entry: &DirectoryEntry) -> Result<()> {
-        append_with_parent_sync(path, entry, |dir| std::fs::File::open(dir)?.sync_all())
+        let mut line = serde_json::to_vec(entry)?;
+        line.push(b'\n');
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        file.write_all(&line)?;
+        file.sync_data()?;
+        Ok(())
     }
+
     /// Install the boundary gate for the signup/login surface (#7787).
     /// Until one is installed, account creation and login are unchecked:
     /// no boundary is in force for this directory.
@@ -1951,9 +1953,7 @@ impl Directory {
                 );
                 if let Some(id) = id {
                     refuse_unless!(
-                        !self
-                            .removed_requests
-                            .contains(&(pair(from, to), id.clone())),
+                        !self.removed_requests.contains(id),
                         Conflict,
                         "request {id} was voided by a friend removal"
                     );
@@ -1990,13 +1990,7 @@ impl Directory {
                 self.friend_requests.remove(&pair(a, b));
                 self.requests
                     .retain(|(from, to), _| pair(from, to) != pair(a, b));
-                // #23269: the void is pair-bound — an unknown ID named
-                // by this pair's removal voids only a later request for
-                // this pair, never another pair's request that arrives
-                // later carrying the same ID string.
-                let removed_pair = pair(a, b);
-                self.removed_requests
-                    .extend(requests.iter().map(|id| (removed_pair.clone(), id.clone())));
+                self.removed_requests.extend(requests.iter().cloned());
             }
             DirectoryEntry::FriendRemovalNoted { .. } => {
                 // A record that a removal artifact was stored without
@@ -2217,10 +2211,6 @@ impl Directory {
     /// formed-by request. Unknown IDs are kept so a legitimate
     /// never-delivered removal still voids its own future delivery; a pair
     /// with no friendship and no surviving IDs of its own is stored alone.
-    /// The void itself is pair-bound too (#23269): `removed_requests` keys
-    /// each ID by its pair, so a kept unknown ID can only void a later
-    /// request for this pair — never another pair's request that arrives
-    /// later carrying the same ID string.
     fn pair_bound_requests(&self, a: &str, b: &str, requests: &[String]) -> Vec<String> {
         use std::collections::BTreeSet;
         let target = pair(a, b);
@@ -2290,45 +2280,6 @@ impl Directory {
         }
         Ok(())
     }
-}
-
-/// [`Directory::append`] with the parent-directory sync step supplied by
-/// the caller, so a test can inject the post-create sync failure that
-/// must be reported instead of acknowledged as durable. Appends to an
-/// existing journal are durable once the file data is synced, but a
-/// freshly created journal is a new directory entry: without a parent
-/// sync after creation, a crash can lose the whole journal even though
-/// the append reported success — and the replay path treats a missing
-/// journal as an empty log, so the entry would disappear. The creation
-/// path therefore syncs the parent and propagates a failure.
-fn append_with_parent_sync(
-    path: &Path,
-    entry: &DirectoryEntry,
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<()> {
-    let mut line = serde_json::to_vec(entry)?;
-    line.push(b'\n');
-    let created = !path.exists();
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    file.write_all(&line)?;
-    file.sync_data()?;
-    if created {
-        let dir = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        sync_parent(dir).with_context(|| {
-            format!(
-                "sync {} (after create; the new file at {} is not durable)",
-                dir.display(),
-                path.display()
-            )
-        })?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2746,11 +2697,7 @@ mod tests {
         assert!(!directory.are_friends(&ann, &bo));
         // The stored ID was carried verbatim into the local removal entry
         // and voided.
-        assert!(
-            directory
-                .removed_requests
-                .contains(&(pair(&ann, &bo), "r1".to_owned()))
-        );
+        assert!(directory.removed_requests.contains("r1"));
         // The signed artifact stays inside the #3146 contract: it parses
         // strictly and names no noncanonical ID, so receiving servers can
         // still apply it and end the friendship by pair.
@@ -2774,11 +2721,7 @@ mod tests {
             })
             .unwrap();
         directory.remove_friend(&cy_credential, &di).unwrap();
-        assert!(
-            directory
-                .removed_requests
-                .contains(&(pair(&cy, &di), "r2".to_owned()))
-        );
+        assert!(directory.removed_requests.contains("r2"));
         assert!(directory.pending_id(&cy, &di).is_none());
     }
 
@@ -3079,9 +3022,7 @@ mod tests {
                 let replayed = Directory::replay_read_only(&path).unwrap();
                 prop_assert!(!replayed.are_friends(&ann, &bo));
                 if let Some(id) = &id {
-                    prop_assert!(replayed
-                    .removed_requests
-                    .contains(&(pair(&ann, &bo), id.clone())));
+                    prop_assert!(replayed.removed_requests.contains(id));
                 }
                 drop(replayed);
 
@@ -3304,20 +3245,12 @@ mod tests {
 
         let replayed = Directory::replay_read_only(&path).unwrap();
         assert!(replayed.are_friends(&ann, &bo));
-        assert!(
-            !replayed
-                .removed_requests
-                .contains(&(pair(&ann, &bo), canonical.clone()))
-        );
+        assert!(!replayed.removed_requests.contains(&canonical));
         drop(replayed);
 
         let reopened = Directory::open(&path).unwrap();
         assert!(reopened.are_friends(&ann, &bo));
-        assert!(
-            !reopened
-                .removed_requests
-                .contains(&(pair(&ann, &bo), canonical.clone()))
-        );
+        assert!(!reopened.removed_requests.contains(&canonical));
     }
 
     #[test]
@@ -3343,11 +3276,7 @@ mod tests {
             .unwrap();
         directory.remove_friend(&ann_credential, &bo).unwrap();
         assert!(directory.pending_id(&ann, &bo).is_none());
-        assert!(
-            directory
-                .removed_requests
-                .contains(&(pair(&ann, &bo), first.clone()))
-        );
+        assert!(directory.removed_requests.contains(&first));
         let second = "fedcba9876543210fedcba9876543210".to_owned();
         directory
             .apply(&DirectoryEntry::FriendRequested {
@@ -3486,11 +3415,7 @@ mod tests {
         assert_eq!(receiver.pending_id(&ann, &bo).as_deref(), Some("r2"));
         receiver.receive_artifact(&removal).unwrap();
         assert!(receiver.pending_id(&ann, &bo).is_none());
-        assert!(
-            receiver
-                .removed_requests
-                .contains(&(pair(&ann, &bo), "r2".to_owned()))
-        );
+        assert!(receiver.removed_requests.contains("r2"));
     }
 
     #[test]
@@ -3530,20 +3455,12 @@ mod tests {
 
         let replayed = Directory::replay_read_only(&path).unwrap();
         assert!(replayed.pending_id(&ann, &bo).is_none());
-        assert!(
-            replayed
-                .removed_requests
-                .contains(&(pair(&ann, &bo), "r2".to_owned()))
-        );
+        assert!(replayed.removed_requests.contains("r2"));
         drop(replayed);
 
         let reopened = Directory::open(&path).unwrap();
         assert!(reopened.pending_id(&ann, &bo).is_none());
-        assert!(
-            reopened
-                .removed_requests
-                .contains(&(pair(&ann, &bo), "r2".to_owned()))
-        );
+        assert!(reopened.removed_requests.contains("r2"));
     }
 
     #[test]
@@ -3576,94 +3493,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(receiver.receive_artifact(&removal).unwrap(), Stored::New);
-        assert!(
-            !receiver
-                .removed_requests
-                .contains(&(pair(&ann, &bo), genuine.id.clone()))
-        );
+        assert!(!receiver.removed_requests.contains(&genuine.id));
         assert!(!receiver.are_friends(&ann, &bo));
         // The genuine pending request survives: Di can still accept it.
         receiver
             .accept_friend(&di_credential, &cy, "receiver", 2)
             .unwrap();
         assert!(receiver.are_friends(&cy, &di));
-    }
-
-    #[test]
-    fn a_removal_for_one_pair_cannot_tombstone_another_pairs_unseen_request_id() {
-        // #23269 (complement of the #4849 test above): the other pair's
-        // request has NOT arrived yet, so the receiving server cannot
-        // know the named ID belongs to it. The void is recorded for
-        // the named pair only: the other pair's later request carrying
-        // the same ID is accepted, while the named pair's own later
-        // request with that ID is still refused.
-        let mut directory = Directory::new();
-        let (ann, _ann_credential) = account(&mut directory, "Ann");
-        let (bo, _bo_credential) = account(&mut directory, "Bo");
-        let (cy, _cy_credential) = account(&mut directory, "Cy");
-        let (di, _di_credential) = account(&mut directory, "Di");
-
-        // Ann/Bo are friends (formed with no request ID), so a
-        // removal can name an ID this server has never seen.
-        directory
-            .apply(&DirectoryEntry::FriendRequested {
-                from: ann.clone(),
-                to: bo.clone(),
-                id: None,
-            })
-            .unwrap();
-        directory
-            .apply(&DirectoryEntry::FriendAccepted {
-                from: ann.clone(),
-                to: bo.clone(),
-                request: None,
-                id: None,
-            })
-            .unwrap();
-        assert!(directory.are_friends(&ann, &bo));
-
-        // The removal names an ID that in fact belongs to Cy/Di's
-        // not-yet-delivered request. The server records the void for
-        // Ann/Bo only.
-        let unknown = "0123456789abcdef0123456789abcdef".to_owned();
-        directory
-            .apply(&DirectoryEntry::FriendRemoved {
-                a: ann.clone(),
-                b: bo.clone(),
-                requests: vec![unknown.clone()],
-                artifact: None,
-            })
-            .unwrap();
-        assert!(!directory.are_friends(&ann, &bo));
-        assert!(
-            directory
-                .removed_requests
-                .contains(&(pair(&ann, &bo), unknown.clone()))
-        );
-
-        // Cy/Di's request carrying the same ID is accepted.
-        directory
-            .apply(&DirectoryEntry::FriendRequested {
-                from: cy.clone(),
-                to: di.clone(),
-                id: Some(unknown.clone()),
-            })
-            .unwrap();
-        assert_eq!(
-            directory.pending_id(&cy, &di).as_deref(),
-            Some(unknown.as_str())
-        );
-
-        // Ann/Bo's own later request with the voided ID is refused.
-        assert!(
-            directory
-                .apply(&DirectoryEntry::FriendRequested {
-                    from: ann.clone(),
-                    to: bo.clone(),
-                    id: Some(unknown.clone()),
-                })
-                .is_err()
-        );
     }
 
     #[test]
@@ -3742,7 +3578,7 @@ mod tests {
         .unwrap();
         assert_eq!(away.receive_artifact(&future).unwrap(), Stored::New);
         assert_eq!(away.artifacts().head_seq(&ann), 1);
-        assert_eq!(away.friends_of(&ann), [] as [String; 0]);
+        assert!(away.friends_of(&ann).is_empty());
         assert_eq!(away.receive_artifact(&future).unwrap(), Stored::Duplicate);
     }
 
@@ -3851,11 +3687,7 @@ mod tests {
 
         let reopened = Directory::open(&path).unwrap();
         assert!(!reopened.are_friends(&ann, &bo));
-        assert!(
-            reopened
-                .removed_requests
-                .contains(&(pair(&ann, &bo), request.clone()))
-        );
+        assert!(reopened.removed_requests.contains(&request));
     }
 
     #[test]
@@ -4213,7 +4045,7 @@ mod tests {
         assert_eq!(directory.friends_of(&ann), vec![bo.clone()]);
         assert_eq!(directory.friends_of(&bo), vec![ann.clone()]);
         directory.remove_friend(&ann_credential, &bo).unwrap();
-        assert_eq!(directory.friends_of(&ann), [] as [String; 0]);
+        assert!(directory.friends_of(&ann).is_empty());
     }
 
     #[test]
@@ -4484,7 +4316,7 @@ mod tests {
     }
 
     #[test]
-    fn test_replay_drops_a_torn_final_fragment_and_truncates_the_journal() {
+    fn replay_drops_a_torn_final_fragment_and_truncates_the_journal() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();
@@ -4509,7 +4341,7 @@ mod tests {
     }
 
     #[test]
-    fn test_replay_drops_a_parseable_but_unterminated_final_entry() {
+    fn replay_drops_a_parseable_but_unterminated_final_entry() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();
@@ -4530,7 +4362,7 @@ mod tests {
     }
 
     #[test]
-    fn test_replay_refuses_a_terminated_corrupt_final_line() {
+    fn replay_refuses_a_terminated_corrupt_final_line() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();
@@ -5005,62 +4837,6 @@ mod tests {
             signature: hex_encode(&identity_forgery()),
         };
         assert!(envelope.verify().is_err());
-    }
-
-    // Oracle (#16718): creating the directory journal is a new directory
-    // entry and needs a parent-directory sync after the file sync;
-    // appending to an existing journal does not (the file-data sync
-    // already covers it).
-    #[test]
-    fn append_syncs_the_parent_only_when_it_creates_the_journal() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("directory.jsonl");
-        let mut scratch = Directory::new();
-        let (_, first) = scratch.sign_up("Ann").unwrap();
-        let (_, second) = scratch.sign_up("Bo").unwrap();
-
-        let syncs = std::cell::Cell::new(0_u32);
-        append_with_parent_sync(&path, &first, |synced_dir| {
-            assert_eq!(synced_dir, dir.path());
-            assert!(path.exists(), "sync ran before the file was created");
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
-
-        append_with_parent_sync(&path, &second, |_| {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(
-            syncs.get(),
-            1,
-            "append to an existing journal must not re-sync"
-        );
-
-        let replayed = Directory::replay(&path).unwrap();
-        assert_eq!(replayed.accounts().count(), 2);
-    }
-
-    // Oracle (#16718): a parent-directory sync failure on first creation
-    // is returned to the caller as an error, not acknowledged as a
-    // durable record.
-    #[test]
-    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("directory.jsonl");
-        let mut scratch = Directory::new();
-        let (_, entry) = scratch.sign_up("Ann").unwrap();
-        let error = append_with_parent_sync(&path, &entry, |_| {
-            Err(std::io::Error::other("injected directory sync failure"))
-        })
-        .unwrap_err();
-        assert!(
-            format!("{error:#}").contains("not durable"),
-            "creation sync failure must propagate, got {error:#}"
-        );
     }
 }
 

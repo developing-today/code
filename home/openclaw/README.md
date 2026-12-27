@@ -152,19 +152,3 @@ downloads its packages on a cold cache before falling back to readability
 extraction — later runs take seconds. A full LLM summarize additionally
 needs a provider API key in the gateway's environment; `--extract` does
 not.
-
-## Scheduled jobs and CI coverage
-
-Fleet-owned scheduled jobs and nightly CI workflows covering OpenClaw are
-inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
-
-- **Surface 9 — OpenClaw gateway fleet trials:** `trial-2177-queue-health-digest`
-  (`interval@6h`) and `trial-2177-laptop-health-monitor` (`0 7 * * *`, gateway
-  timezone), both currently `disabled` (auto-disabled after 10 consecutive errors).
-- **Surface 4 — [`.github/workflows/acpx-wrapper-tests.yml`](../../.github/workflows/acpx-wrapper-tests.yml):**
-  runs `node --test home/openclaw/acpx/muse-agent-acp-wrapper.test.mjs` nightly at
-  `17 7 * * *` (`07:17 UTC`) and on `workflow_dispatch` (10 min timeout).
-- **Surface 4 — [`.github/workflows/nix-ci.yml`](../../.github/workflows/nix-ci.yml):**
-  runs the OpenClaw unit `Wants` guard, `home/openclaw/comment-loop/pilot-loop-prefilter.test.sh`,
-  and `nixos/home/openclaw-backup.test.sh` nightly at `17 8 * * *` (`08:17 UTC`)
-  and on `workflow_dispatch` (15–30 min timeout per job).

@@ -18,7 +18,7 @@ use id_core::graph::version::{SucceedsEdge, Version, VersionDag};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-const fn oid(n: u8) -> ObjectRef {
+fn oid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -51,7 +51,6 @@ fn comment(id: u8, target: Option<u8>) -> SocialObject {
         content_ref: oid(100 + id),
         schema_version: 1,
         succeeds_ref: None,
-        target_ref: None,
     }
 }
 

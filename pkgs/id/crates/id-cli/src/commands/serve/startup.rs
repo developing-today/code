@@ -5,14 +5,12 @@
 
 use super::*;
 
-use anyhow::Context as _;
-
 #[allow(unused_variables)] // web/port only used with web feature
 /// The loaded operator server config and the provisioning it ran
 /// (#5119 slice 1). Kept at startup scope so the later slices — the
 /// pull gate from `config.pull_policy()` and the freshness window in
 /// seitan admission — wire into live serving from this one load.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 #[derive(Debug)]
 pub struct StartedServerConfig {
     /// The parsed config.
@@ -33,7 +31,7 @@ pub struct StartedServerConfig {
 /// that parser's startup-failing contract — or when provisioning is
 /// refused (for example a group creator the create rule does not
 /// allow).
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub fn start_server_config(path: &Path) -> Result<StartedServerConfig> {
     let config = crate::server_config::ServerConfig::load(path)
         .map_err(|error| anyhow::anyhow!("server config {}: {error}", path.display()))?;
@@ -51,7 +49,7 @@ pub fn start_server_config(path: &Path) -> Result<StartedServerConfig> {
 /// The directory journal the server config provisioning persists
 /// its accounts in (#5119 slice 3): `directory.jsonl` beside the
 /// groups log, the same layout a world directory uses.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub(super) fn server_config_directory_path(groups_log: &Path) -> PathBuf {
     groups_log.with_file_name("directory.jsonl")
 }
@@ -69,7 +67,7 @@ pub(super) fn server_config_directory_path(groups_log: &Path) -> PathBuf {
 /// Fails on the same startup contract as [`start_server_config`],
 /// and when the persisted directory or groups log cannot be opened
 /// or written.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub fn start_server_config_persisted(
     path: &Path,
     groups_log: &Path,
@@ -115,7 +113,7 @@ pub fn start_server_config_persisted(
 /// Fails when the world directory cannot be created or opened, or
 /// when the directory refuses a configured user -- the same
 /// startup-failing contract as the provisioning it mirrors.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub fn seed_world_directory(
     config: &crate::server_config::ServerConfig,
     dir: &Path,
@@ -132,7 +130,7 @@ pub fn seed_world_directory(
 /// config's `[policy] pull_policy` when a config was loaded, else the code
 /// default ([`id_events::pull_policy::PullPolicy::Open`]), so a `serve` without
 /// `--server-config` behaves exactly as before.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub(super) fn serve_pull_policy(
     started: Option<&StartedServerConfig>,
 ) -> id_events::pull_policy::PullPolicy {
@@ -146,7 +144,7 @@ pub(super) fn serve_pull_policy(
 /// [`crate::server_config::ServerConfig::freshness`], when a config was
 /// loaded, else [`id_directory::seitan::DEFAULT_WINDOW`] — so a `serve` without
 /// `--server-config` behaves exactly as before.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub(super) fn serve_freshness_window(started: Option<&StartedServerConfig>) -> std::time::Duration {
     started.map_or(id_directory::seitan::DEFAULT_WINDOW, |started| {
         started.config.freshness().window()
@@ -159,7 +157,7 @@ pub(super) fn serve_freshness_window(started: Option<&StartedServerConfig>) -> s
 /// table was parsed and held at startup scope but never reached the
 /// protocol, so configured per-counterparty caps were inert in
 /// production.
-#[cfg(feature = "world-state")]
+#[cfg(feature = "world")]
 pub(super) fn world_protocol_for(
     hub: id_worlds::world_hub::WorldHub,
     local_node: [u8; 32],
@@ -189,30 +187,36 @@ pub(super) const MAX_HASHSEQ_BYTES: u64 = 1 << 20;
 /// A referenced blob that parses as a `HashSeq` contributes its children to the
 /// same world, but only when every child is present in the store — arbitrary
 /// content whose length is a multiple of 32 bytes would otherwise spray
-/// references onto hashes nobody stored.
-///
-/// # Errors
-///
-/// Fails when any source fails to read — the group log cannot be opened or
-/// does not fold, or the document references cannot be read. A failed build
-/// produces no fold at all, so a partial fold built from fallback values is
-/// never mistaken for a complete one: the caller decides what a failure
-/// means (startup falls back to an empty gate; the refresh loop keeps the
-/// previous fold, #13821).
+/// references onto hashes nobody stored. Any source that fails to read folds to
+/// empty for that source: the gate fails closed, and the next refresh retries.
 #[cfg(feature = "web")]
 pub(super) async fn build_blob_gate(
     events: &Arc<tokio::sync::Mutex<crate::local_events::LocalEvents>>,
     store: &iroh_blobs::api::Store,
     groups_log: &std::path::Path,
-) -> anyhow::Result<crate::blob_gate::FoldedWorlds> {
-    let log = GroupLog::open(groups_log).context("blob gate: cannot open group log")?;
-    let group_projection = crate::blob_gate::fold_group_events(log.events())
-        .context("blob gate: group log does not fold")?;
+) -> crate::blob_gate::FoldedWorlds {
+    let group_projection = match GroupLog::open(groups_log) {
+        Ok(log) => match crate::blob_gate::fold_group_events(log.events()) {
+            Ok(projection) => Some(projection),
+            Err(error) => {
+                warn!("blob gate: group log does not fold: {error}");
+                None
+            }
+        },
+        Err(error) => {
+            warn!("blob gate: cannot open group log: {error}");
+            None
+        }
+    };
     let references = {
         let events = events.lock().await;
-        events
-            .document_references()
-            .context("blob gate: cannot read document references")?
+        match events.document_references() {
+            Ok(references) => references,
+            Err(error) => {
+                warn!("blob gate: cannot read document references: {error}");
+                Vec::new()
+            }
+        }
     };
     // Expand HashSeq collections whose children are all in the store. The
     // expansion is bounded (#7181 review): only a group-referenced blob can
@@ -270,8 +274,10 @@ pub(super) async fn build_blob_gate(
     let index = crate::blob_gate::build_reference_index(named, |hash| {
         children.get(hash).cloned().unwrap_or_default()
     });
-    Ok(crate::blob_gate::FoldedWorlds::from_group_projection(
-        group_projection,
-        index,
-    ))
+    match group_projection {
+        Some(projection) => {
+            crate::blob_gate::FoldedWorlds::from_group_projection(projection, index)
+        }
+        None => crate::blob_gate::FoldedWorlds::new(crate::groups::worlds::Worlds::empty(), index),
+    }
 }

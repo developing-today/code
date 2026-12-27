@@ -3,11 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,12 +96,11 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	a := inlineDaemonApp(t)
 	before := inlineTempDirs(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancelledAt := make(chan time.Time, 1)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		cancelledAt <- time.Now()
 		cancel()
 	}()
+	start := time.Now()
 	c, err := a.inlineDaemon(ctx)
 	if c != nil {
 		t.Fatalf("inlineDaemon(cancelled while waiting) returned a client %v, want none", c)
@@ -109,8 +108,8 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("inlineDaemon(cancelled while waiting) = %v, want context.Canceled", err)
 	}
-	if elapsed := time.Since(<-cancelledAt); elapsed > 2*time.Second {
-		t.Fatalf("inlineDaemon took %v to return after cancellation, want a prompt return well under the 5s start timeout", elapsed)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("inlineDaemon took %v after cancellation, want a prompt return well under the 5s start timeout", elapsed)
 	}
 	for dir := range inlineTempDirs(t) {
 		if !before[dir] {
@@ -172,66 +171,92 @@ func TestInlineDaemonNeverAnswersStillTimesOut(t *testing.T) {
 	}
 }
 
-// Regression for #13595: the inline readiness timeout names how many
-// probes ran, and the poll interval decides that count at a fixed start
-// budget. A counting stand-in for inlineDaemonPing records every
-// attempt; with a 700ms poll the loop must not sleep past the 800ms
-// deadline either, so the whole wait stays near the budget instead of
-// running a full extra poll past it.
-func TestInlineDaemonPollIntervalChangesRetryCount(t *testing.T) {
-	run := func(poll string) (attempts int, elapsed time.Duration, err error) {
+// inlineProbeCount parses the readiness-probe count out of an
+// inlineDaemon timeout error, failing the test when the diagnostic does
+// not name one.
+func inlineProbeCount(t *testing.T, err error) int {
+	t.Helper()
+	if err == nil {
+		t.Fatal("inlineDaemon returned no error, want the did-not-answer timeout")
+	}
+	const prefix = "the in-process daemon did not answer after "
+	i := strings.Index(err.Error(), prefix)
+	if i < 0 {
+		t.Fatalf("inlineDaemon error %q does not name its readiness-probe count (want %q<N> readiness probes)", err, prefix)
+	}
+	var n int
+	if _, serr := fmt.Sscanf(err.Error()[i+len(prefix):], "%d", &n); serr != nil || n < 1 {
+		t.Fatalf("inlineDaemon error %q names no positive probe count: %v", err, serr)
+	}
+	return n
+}
+
+// The timeout diagnostic names how many readiness probes ran, so a slow
+// inline start can be told apart from a start that never probed at all.
+func TestInlineDaemonTimeoutNamesItsProbeCount(t *testing.T) {
+	neverAnswers(t)
+	a := inlineDaemonApp(t)
+	if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "800ms"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.inlineDaemon(context.Background())
+	if n := inlineProbeCount(t, err); n < 2 {
+		t.Fatalf("800ms at the default 20ms poll ran %d probes, want at least 2", n)
+	}
+}
+
+// At an equal start budget, the configured poll interval changes the
+// actual retry count: a fast poll probes many times, while a poll
+// longer than the budget probes once and then waits out only what is
+// left. Both runs share the neverAnswers shape, so the difference is
+// the interval, not the daemon.
+func TestInlineDaemonRetryCountVariesWithPollInterval(t *testing.T) {
+	neverAnswers(t)
+	probes := func(poll string) int {
 		t.Helper()
-		orig := inlineDaemonPing
-		count := 0
-		var pollStart time.Time
-		inlineDaemonPing = func(*Client, context.Context) bool {
-			count++
-			if count == 1 {
-				pollStart = time.Now()
-			}
-			return false
-		}
-		t.Cleanup(func() { inlineDaemonPing = orig })
 		a := inlineDaemonApp(t)
-		if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "800ms"); err != nil {
+		if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "400ms"); err != nil {
 			t.Fatal(err)
 		}
 		if err := a.Settings().SetRuntime("daemon.inlineStartPoll", poll); err != nil {
 			t.Fatal(err)
 		}
-		c, err := a.inlineDaemon(context.Background())
-		if c != nil {
-			t.Fatalf("inlineDaemon(poll=%s) returned a client %v, want none", poll, c)
-		}
-		if pollStart.IsZero() {
-			t.Fatalf("inlineDaemon(poll=%s) never invoked inlineDaemonPing (err=%v)", poll, err)
-		}
-		return count, time.Since(pollStart), err
+		_, err := a.inlineDaemon(context.Background())
+		return inlineProbeCount(t, err)
 	}
+	fast := probes("2ms")
+	slow := probes("30s")
+	if fast <= slow {
+		t.Fatalf("fast poll ran %d probes, slow poll %d: varying the interval at an equal budget must change the retry count", fast, slow)
+	}
+	if slow != 2 {
+		t.Fatalf("a poll longer than the budget should probe once and once more at the deadline, got %d probes", slow)
+	}
+	if fast < 10 {
+		t.Fatalf("400ms at a 2ms poll ran only %d probes, want many", fast)
+	}
+}
 
-	shortAttempts, shortElapsed, shortErr := run("100ms")
-	if shortErr == nil || !strings.Contains(shortErr.Error(), "after "+strconv.Itoa(shortAttempts)+" readiness probes") {
-		t.Fatalf("inlineDaemon(poll=100ms) = %v, want the timeout naming its %d probes", shortErr, shortAttempts)
+// The last wait never sleeps past the deadline: with a poll interval far
+// longer than the start budget, inlineDaemon gives up at the budget,
+// not one poll interval later.
+func TestInlineDaemonLastWaitNeverSleepsPastTheDeadline(t *testing.T) {
+	neverAnswers(t)
+	a := inlineDaemonApp(t)
+	if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "200ms"); err != nil {
+		t.Fatal(err)
 	}
-	if shortAttempts < 5 {
-		t.Fatalf("inlineDaemon(poll=100ms) ran %d probes in 800ms, want at least 5", shortAttempts)
+	if err := a.Settings().SetRuntime("daemon.inlineStartPoll", "30s"); err != nil {
+		t.Fatal(err)
 	}
-	if shortElapsed > 2*time.Second {
-		t.Fatalf("inlineDaemon(poll=100ms) took %v, want near the 800ms budget", shortElapsed)
+	start := time.Now()
+	_, err := a.inlineDaemon(context.Background())
+	elapsed := time.Since(start)
+	if n := inlineProbeCount(t, err); n != 2 {
+		t.Fatalf("over-long poll ran %d probes, want exactly 2 (one at entry, one at the bounded deadline)", n)
 	}
-
-	longAttempts, longElapsed, longErr := run("700ms")
-	if longErr == nil || !strings.Contains(longErr.Error(), "after "+strconv.Itoa(longAttempts)+" readiness probes") {
-		t.Fatalf("inlineDaemon(poll=700ms) = %v, want the timeout naming its %d probes", longErr, longAttempts)
-	}
-	if longAttempts > 3 {
-		t.Fatalf("inlineDaemon(poll=700ms) ran %d probes in 800ms, want at most 3", longAttempts)
-	}
-	if longAttempts >= shortAttempts {
-		t.Fatalf("poll=700ms ran %d probes, want fewer than poll=100ms (%d)", longAttempts, shortAttempts)
-	}
-	if longElapsed > 1200*time.Millisecond {
-		t.Fatalf("inlineDaemon(poll=700ms) took %v, want the last wait bounded to the 800ms budget, not a full 700ms poll past it", longElapsed)
+	if elapsed > 5*time.Second {
+		t.Fatalf("inlineDaemon with a 200ms budget and a 30s poll took %v, want the wait bounded to the remaining budget", elapsed)
 	}
 }
 

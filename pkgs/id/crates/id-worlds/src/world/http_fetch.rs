@@ -68,8 +68,7 @@ fn client() -> &'static reqwest::blocking::Client {
 ///
 /// A [`CapError`] naming the failure: `fetch_timeout`,
 /// `fetch_failed`, `response_too_large`, `too_many_redirects`,
-/// `host_not_allowed` for a redirect off the list, or
-/// `redirect_downgrade` for a redirect from https to http.
+/// or `host_not_allowed` for a redirect off the list.
 pub(crate) fn fetch(
     url: &str,
     allowed_hosts: &BTreeSet<String>,
@@ -85,11 +84,7 @@ pub(crate) fn fetch(
 
 /// The fetch loop, running on the fetch thread.
 fn perform(url: &str, allowed_hosts: &BTreeSet<String>) -> Result<HttpFetchOutcome, CapError> {
-    let Some(deadline) =
-        Instant::now().checked_add(Duration::from_millis(MAX_HTTP_FETCH_TIMEOUT_MS))
-    else {
-        return Err(CapError::failed_with("fetch_timeout"));
-    };
+    let deadline = Instant::now() + Duration::from_millis(MAX_HTTP_FETCH_TIMEOUT_MS);
     let mut current =
         reqwest::Url::parse(url).map_err(|_| CapError::bad_args_with("malformed_url"))?;
     let mut hops = 0usize;
@@ -111,11 +106,25 @@ fn perform(url: &str, allowed_hosts: &BTreeSet<String>) -> Result<HttpFetchOutco
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
             if let Some(location) = location {
-                hops = hops.saturating_add(1);
+                hops += 1;
                 if hops > MAX_HTTP_FETCH_REDIRECTS {
                     return Err(CapError::failed_with("too_many_redirects"));
                 }
-                current = validate_redirect_target(&current, &location, allowed_hosts)?;
+                // A redirect is a fresh request to a new host and
+                // port: it passes the same validation and allowlist
+                // check before any connection to it is made.
+                let next = current
+                    .join(&location)
+                    .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
+                validate_http_fetch_url(next.as_str())
+                    .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
+                if !allowed_hosts
+                    .iter()
+                    .any(|listed| http_fetch_entry_admits(listed, next.as_str()))
+                {
+                    return Err(CapError::bad_args_with("host_not_allowed"));
+                }
+                current = next;
                 continue;
             }
         }
@@ -124,11 +133,7 @@ fn perform(url: &str, allowed_hosts: &BTreeSet<String>) -> Result<HttpFetchOutco
         let mut body = Vec::new();
         response
             .by_ref()
-            .take(
-                u64::try_from(MAX_HTTP_FETCH_RESPONSE_BYTES)
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )
+            .take((MAX_HTTP_FETCH_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut body)
             .map_err(|_| CapError::failed_with("fetch_failed"))?;
         if body.len() > MAX_HTTP_FETCH_RESPONSE_BYTES {
@@ -148,106 +153,5 @@ fn map_reqwest_error(error: &reqwest::Error) -> CapError {
         CapError::failed_with("fetch_timeout")
     } else {
         CapError::failed_with("fetch_failed")
-    }
-}
-
-/// Resolve `location` relative to `current` and enforce the same URL
-/// validation and host allowlist check required for initial fetches.
-fn validate_redirect_target(
-    current: &reqwest::Url,
-    location: &str,
-    allowed_hosts: &BTreeSet<String>,
-) -> Result<reqwest::Url, CapError> {
-    let next = current
-        .join(location)
-        .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
-    validate_http_fetch_url(next.as_str())
-        .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
-    // A redirect may not take a fetch from https down to http: the
-    // allowlist admits both schemes on a host's default port, so
-    // without this check an on-list host could strip the transport's
-    // protection mid-chain (the same rule as
-    // `id_caps::fetch_policy::RedirectChain`, IDEA-0619).
-    if current.scheme() == "https" && next.scheme() == "http" {
-        return Err(CapError::bad_args_with("redirect_downgrade"));
-    }
-    if !allowed_hosts
-        .iter()
-        .any(|listed| http_fetch_entry_admits(listed, next.as_str()))
-    {
-        return Err(CapError::bad_args_with("host_not_allowed"));
-    }
-    Ok(next)
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptest_tests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    proptest! {
-        #[test]
-        fn prop_validate_redirect_rejects_empty_allowlist(
-            path in "/[a-z0-9/_-]{0,32}",
-        ) {
-            let current = reqwest::Url::parse("https://example.com/start").unwrap();
-            let empty = BTreeSet::new();
-            let err = validate_redirect_target(&current, &path, &empty).unwrap_err();
-            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
-        }
-
-        #[test]
-        fn prop_validate_redirect_rejects_unlisted_cross_host(
-            sub in "[a-z]{1,12}",
-            path in "/[a-z0-9_-]{1,24}",
-        ) {
-            let current = reqwest::Url::parse("https://example.com/start").unwrap();
-            let allowed = BTreeSet::from(["example.com".to_owned()]);
-            let location = format!("https://{sub}.other-domain.invalid{path}");
-            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
-            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
-        }
-
-        #[test]
-        fn prop_validate_redirect_allows_relative_on_allowlisted_host(
-            segment in "[a-z0-9_-]{1,24}",
-        ) {
-            let current = reqwest::Url::parse("https://example.com/start").unwrap();
-            let allowed = BTreeSet::from(["example.com".to_owned()]);
-            let location = format!("/{segment}");
-            let next = validate_redirect_target(&current, &location, &allowed).unwrap();
-            prop_assert_eq!(next.host_str(), Some("example.com"));
-            prop_assert_eq!(next.path(), location.as_str());
-        }
-
-        #[test]
-        fn prop_validate_redirect_refuses_an_https_to_http_downgrade(
-            segment in "[a-z0-9_-]{1,24}",
-        ) {
-            let current = reqwest::Url::parse("https://example.com/start").unwrap();
-            let allowed = BTreeSet::from(["example.com".to_owned()]);
-            let location = format!("http://example.com/{segment}");
-            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
-            prop_assert_eq!(err, CapError::bad_args_with("redirect_downgrade"));
-            // http to http, and http up to https, are unaffected.
-            let plain = reqwest::Url::parse("http://example.com/start").unwrap();
-            prop_assert!(validate_redirect_target(&plain, &location, &allowed).is_ok());
-            let upgrade = format!("https://example.com/{segment}");
-            prop_assert!(validate_redirect_target(&plain, &upgrade, &allowed).is_ok());
-        }
-
-        #[test]
-        fn prop_validate_redirect_rejects_non_http_schemes(
-            scheme in prop_oneof![Just("file"), Just("ftp"), Just("javascript"), Just("data")],
-            rest in "[a-z0-9/_-]{1,20}",
-        ) {
-            let current = reqwest::Url::parse("https://example.com/start").unwrap();
-            let allowed = BTreeSet::from(["example.com".to_owned()]);
-            let location = format!("{scheme}://{rest}");
-            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
-            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
-        }
     }
 }

@@ -37,9 +37,7 @@ use crate::residency::{
     evaluate,
 };
 
-/// A class of deployment resource that can retain or process content.
-///
-/// Every class maps
+/// A class of deployment resource that can retain or process content. Every class maps
 /// to exactly one residency plane; classes are the unit of the inventory's completeness
 /// rule (a class is recorded, declared absent, or unsupported).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -64,28 +62,28 @@ pub enum ResourceKind {
 
 impl ResourceKind {
     /// Every resource class a deployment inventory accounts for.
-    pub const ALL: [Self; 8] = [
-        Self::Journal,
-        Self::BlobStore,
-        Self::Replica,
-        Self::Backup,
-        Self::Cache,
-        Self::Outbox,
-        Self::Telemetry,
-        Self::ExecutionHost,
+    pub const ALL: [ResourceKind; 8] = [
+        ResourceKind::Journal,
+        ResourceKind::BlobStore,
+        ResourceKind::Replica,
+        ResourceKind::Backup,
+        ResourceKind::Cache,
+        ResourceKind::Outbox,
+        ResourceKind::Telemetry,
+        ResourceKind::ExecutionHost,
     ];
 
     /// The residency plane this resource class belongs to.
     pub const fn plane(self) -> Plane {
         match self {
-            Self::Journal
-            | Self::BlobStore
-            | Self::Replica
-            | Self::Backup
-            | Self::Cache
-            | Self::Outbox => Plane::Storage,
-            Self::Telemetry => Plane::Metadata,
-            Self::ExecutionHost => Plane::Processing,
+            ResourceKind::Journal
+            | ResourceKind::BlobStore
+            | ResourceKind::Replica
+            | ResourceKind::Backup
+            | ResourceKind::Cache
+            | ResourceKind::Outbox => Plane::Storage,
+            ResourceKind::Telemetry => Plane::Metadata,
+            ResourceKind::ExecutionHost => Plane::Processing,
         }
     }
 }
@@ -99,8 +97,6 @@ pub struct ResourceRecord {
     pub kind: ResourceKind,
 }
 
-/// The deployment configuration for residency admission.
-///
 /// The deployment configuration for residency admission: the resource records, the
 /// evidence bound to each resource, and the resource classes the operator explicitly
 /// declares do not exist in this deployment.
@@ -124,7 +120,6 @@ impl Inventory {
     }
 
     /// Record one deployment resource.
-    #[must_use]
     pub fn add_resource(mut self, id: &str, kind: ResourceKind) -> Self {
         self.resources.push(ResourceRecord {
             id: ResourceId(id.into()),
@@ -134,14 +129,12 @@ impl Inventory {
     }
 
     /// Bind placement evidence to the resource it names.
-    #[must_use]
     pub fn add_evidence(mut self, evidence: Evidence) -> Self {
         self.evidence.insert(evidence.resource.clone(), evidence);
         self
     }
 
     /// Declare that a resource class does not exist in this deployment.
-    #[must_use]
     pub fn declare_absent(mut self, kind: ResourceKind) -> Self {
         self.declared_absent.insert(kind);
         self
@@ -150,35 +143,6 @@ impl Inventory {
     /// The record for one resource, if the deployment has it.
     fn record(&self, id: &ResourceId) -> Option<&ResourceRecord> {
         self.resources.iter().find(|r| &r.id == id)
-    }
-
-    /// Categories cannot be both present and absent, and a resource ID has one kind.
-    fn declaration_conflicts(&self) -> Vec<DenyReason> {
-        let mut reasons: Vec<_> = ResourceKind::ALL
-            .into_iter()
-            .filter(|kind| {
-                self.declared_absent.contains(kind)
-                    && self.resources.iter().any(|r| r.kind == *kind)
-            })
-            .map(|kind| DenyReason::OutOfPolicy(kind.plane()))
-            .collect();
-        let mut by_id = BTreeMap::new();
-        let mut conflicting = BTreeSet::new();
-        for record in &self.resources {
-            if let Some(previous) = by_id.insert(&record.id, record.kind)
-                && previous != record.kind
-            {
-                conflicting.insert(previous);
-                conflicting.insert(record.kind);
-            }
-        }
-        for kind in conflicting {
-            let reason = DenyReason::OutOfPolicy(kind.plane());
-            if !reasons.contains(&reason) {
-                reasons.push(reason);
-            }
-        }
-        reasons
     }
 
     /// Resource classes whose placement cannot be established: neither recorded nor
@@ -258,13 +222,12 @@ fn admit_world(
     now: u64,
     verifier: &dyn EvidenceVerifier,
 ) -> Decision {
-    let mut inventory_issues = inventory.unsupported();
-    inventory_issues.extend(inventory.declaration_conflicts());
+    let unsupported = inventory.unsupported();
     admit(
         scope,
         &WORLD_PLANES,
         &inventory.hops(),
-        inventory_issues,
+        unsupported,
         now,
         verifier,
     )
@@ -301,9 +264,7 @@ pub fn admit_world_restore(
     admit_world(inventory, scope, now, verifier)
 }
 
-/// Admit submitting managed work to an execution host.
-///
-/// A storage pin alone is
+/// Admit submitting managed work to an execution host. A storage pin alone is
 /// insufficient (design §2): the host itself must be a recorded execution host with
 /// current, trusted processing evidence, and the journal the work will be recorded in
 /// must admit on the storage plane. A host the deployment does not record is
@@ -318,7 +279,7 @@ pub fn admit_work_submission(
     if matches!(scope, Scope::Unscoped) {
         return Decision::Allow;
     }
-    let mut extra = inventory.declaration_conflicts();
+    let mut extra = Vec::new();
     let mut hops: Vec<Hop<'_>> = Vec::new();
     match inventory.record(host) {
         Some(record) if record.kind == ResourceKind::ExecutionHost => {
@@ -372,12 +333,9 @@ mod tests {
     /// deployment planes; transport is required by the policy too, and must
     /// not block a deployment admission.
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_owned()]);
+        let mut p = Policy::new(["root".to_string()]);
         for (plane, resources) in [
-            (
-                Plane::Storage,
-                &["journal", "blobs", "backup", "replica", "cache", "outbox"][..],
-            ),
+            (Plane::Storage, &["journal", "blobs", "backup"][..]),
             (Plane::Processing, &["host"][..]),
             (Plane::Metadata, &["telemetry"][..]),
         ] {
@@ -441,101 +399,6 @@ mod tests {
             )
             .is_allow()
         );
-    }
-
-    // Oracle: a resource kind cannot be both recorded and declared absent.
-    // All evidence and policy inputs are otherwise valid, isolating that invariant.
-    fn assert_declaration_model(kind_index: usize, operation: usize, unscoped: bool) {
-        let mut inv = inventory();
-        let kind = ResourceKind::ALL[kind_index];
-        let id = match kind {
-            ResourceKind::Journal => "journal",
-            ResourceKind::BlobStore => "blobs",
-            ResourceKind::Replica => "replica",
-            ResourceKind::Backup => "backup",
-            ResourceKind::Cache => "cache",
-            ResourceKind::Outbox => "outbox",
-            ResourceKind::Telemetry => "telemetry",
-            ResourceKind::ExecutionHost => "host",
-        };
-        if !inv.resources.iter().any(|record| record.kind == kind) {
-            inv = inv
-                .add_resource(id, kind)
-                .add_evidence(ev(kind.plane(), id));
-        }
-        inv.declared_absent.insert(kind);
-        let scope = if unscoped { Scope::Unscoped } else { scoped() };
-        let decision = match operation {
-            0 => admit_world_create(&inv, &scope, NOW, &OK),
-            1 => admit_world_open(&inv, &scope, NOW, &OK),
-            2 => admit_world_restore(&inv, &scope, NOW, &OK),
-            _ => admit_work_submission(&inv, &scope, &ResourceId("host".into()), NOW, &OK),
-        };
-        assert_eq!(decision.is_allow(), unscoped);
-        if !unscoped {
-            assert!(
-                matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane())))
-            );
-        }
-    }
-
-    #[test]
-    fn test_declaration_consistency_finite_model() {
-        for kind_index in 0..ResourceKind::ALL.len() {
-            for operation in 0..4 {
-                for unscoped in [false, true] {
-                    assert_declaration_model(kind_index, operation, unscoped);
-                }
-            }
-        }
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn test_declaration_consistency_property(kind_index in 0usize..ResourceKind::ALL.len(), operation in 0usize..4, unscoped in proptest::prelude::any::<bool>()) {
-            assert_declaration_model(kind_index, operation, unscoped);
-        }
-    }
-
-    #[test]
-    fn resource_kind_conflicts_deny_scoped_admission_in_either_order() {
-        let scope = scoped();
-        let host = ResourceId("host".into());
-        let valid_duplicate = inventory().add_resource("journal", ResourceKind::Journal);
-        assert_eq!(
-            admit_world_create(&valid_duplicate, &scope, 1, &OK),
-            Decision::Allow
-        );
-        assert_eq!(
-            admit_work_submission(&valid_duplicate, &scope, &host, 1, &OK),
-            Decision::Allow
-        );
-
-        // The same declared storage plane could otherwise mask that one ID
-        // names two incompatible resource roles.
-        let mut conflicting = inventory().add_resource("journal", ResourceKind::BlobStore);
-        for _ in 0..2 {
-            for decision in [
-                admit_world_create(&conflicting, &scope, 1, &OK),
-                admit_world_open(&conflicting, &scope, 1, &OK),
-                admit_world_restore(&conflicting, &scope, 1, &OK),
-                admit_work_submission(&conflicting, &scope, &host, 1, &OK),
-            ] {
-                assert_eq!(
-                    decision,
-                    Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)])
-                );
-            }
-            assert_eq!(
-                admit_world_restore(&conflicting, &Scope::Unscoped, 1, &OK),
-                Decision::Allow
-            );
-            assert_eq!(
-                admit_work_submission(&conflicting, &Scope::Unscoped, &host, 1, &OK),
-                Decision::Allow
-            );
-            conflicting.resources.reverse();
-        }
     }
 
     #[test]

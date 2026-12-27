@@ -16,14 +16,9 @@ export interface SchedulerAudit {
   job: SchedulerJobName;
   startedAt: string;
   finishedAt: string;
-  status: "ok" | "error" | "skipped";
+  status: "ok" | "error";
   error?: string;
-  reason?: string;
 }
-
-/** A job returns `{ skipped }` when a gate (for example the drill pause file)
- *  means the tick did no work; anything else is a normal ok. */
-export type JobResult = { skipped: string } | void;
 
 export interface PmCoreScheduler {
   start(): void;
@@ -33,7 +28,7 @@ export interface PmCoreScheduler {
 }
 
 type Timer = ReturnType<typeof setInterval>;
-type Job = () => Promise<JobResult> | JobResult;
+type Job = () => Promise<void> | void;
 
 export function createPmCoreScheduler(options: {
   runQuota: Job;
@@ -76,18 +71,8 @@ export function createPmCoreScheduler(options: {
     active.add(job);
     const startedAt = now().toISOString();
     try {
-      const result = await jobs[job]();
-      if (typeof result === "object" && result !== null && "skipped" in result) {
-        await writeAuditSafely({
-          job,
-          startedAt,
-          finishedAt: now().toISOString(),
-          status: "skipped",
-          reason: result.skipped,
-        });
-      } else {
-        await writeAuditSafely({ job, startedAt, finishedAt: now().toISOString(), status: "ok" });
-      }
+      await jobs[job]();
+      await writeAuditSafely({ job, startedAt, finishedAt: now().toISOString(), status: "ok" });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await writeAuditSafely({

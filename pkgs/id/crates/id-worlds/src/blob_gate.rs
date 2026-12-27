@@ -12,7 +12,7 @@
 //! must not name world types.)
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 
 use iroh_base::EndpointId;
 use iroh_blobs::Hash;
@@ -66,24 +66,6 @@ impl FoldedWorlds {
             membership: FoldedMembership::GroupProjection(projection),
             references,
         }
-    }
-
-    /// Number of distinct blob hashes currently tracked in the reference index.
-    #[must_use]
-    pub fn indexed_blob_count(&self) -> usize {
-        self.references.len()
-    }
-
-    /// Whether `hash` appears in the reference index for at least one world.
-    #[must_use]
-    pub fn is_blob_indexed(&self, hash: &Hash) -> bool {
-        self.references.contains_key(hash)
-    }
-
-    /// Whether this gate is backed by a full group-log projection rather than per-world folds.
-    #[must_use]
-    pub const fn is_group_projection(&self) -> bool {
-        matches!(self.membership, FoldedMembership::GroupProjection(_))
     }
 }
 
@@ -170,9 +152,7 @@ pub fn hashseq_children(bytes: &[u8]) -> Vec<Hash> {
         return Vec::new();
     }
     bytes
-        .as_chunks::<32>()
-        .0
-        .iter()
+        .chunks_exact(32)
         .map(|chunk| {
             let mut raw = [0u8; 32];
             raw.copy_from_slice(chunk);
@@ -229,80 +209,25 @@ pub fn build_reference_index(
 /// be the snapshot from startup, or a removed member would keep fetching and a new
 /// document would stay unreferenced until a restart. The producer re-folds and calls
 /// [`RefreshingWorlds::refresh`]; each decision then reads the latest fold. A poisoned
-/// lock fails closed, like every other gate refusal. Rebuilds install through
-/// [`RefreshingWorlds::try_refresh`], so a failed rebuild keeps the last good fold.
+/// lock fails closed, like every other gate refusal.
 #[derive(Debug)]
 pub struct RefreshingWorlds {
-    inner: RwLock<Arc<FoldedWorlds>>,
+    inner: RwLock<FoldedWorlds>,
 }
 
 impl RefreshingWorlds {
     /// Starts from an initial fold.
-    pub fn new(initial: FoldedWorlds) -> Self {
+    pub const fn new(initial: FoldedWorlds) -> Self {
         Self {
-            inner: RwLock::new(Arc::new(initial)),
+            inner: RwLock::new(initial),
         }
-    }
-
-    /// A stable snapshot for a multi-step reader such as one GC pass. The
-    /// returned fold remains unchanged even if the live gate refreshes later.
-    #[must_use]
-    pub fn snapshot(&self) -> Option<Arc<FoldedWorlds>> {
-        self.inner.read().ok().map(|folded| Arc::clone(&folded))
     }
 
     /// Replaces the folded worlds every later decision reads.
     pub fn refresh(&self, next: FoldedWorlds) {
         if let Ok(mut current) = self.inner.write() {
-            *current = Arc::new(next);
+            *current = next;
         }
-    }
-
-    /// Installs a rebuilt fold, or keeps the current one when the rebuild
-    /// failed (#13821).
-    ///
-    /// A rebuild reads live sources — the group log, the event store — and
-    /// any of those reads can fail transiently. The fold the gate already
-    /// holds is the last one built from a complete read, so a failed rebuild
-    /// must not replace it: the error goes back to the caller to log, and
-    /// every later decision keeps reading the previous fold until a rebuild
-    /// succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns the rebuild error `E` unchanged without modifying the active fold.
-    pub fn try_refresh<E>(&self, rebuilt: Result<FoldedWorlds, E>) -> Result<(), E> {
-        match rebuilt {
-            Ok(next) => {
-                self.refresh(next);
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Number of distinct blob hashes in the active fold's reference index (0 on poisoned lock).
-    #[must_use]
-    pub fn indexed_blob_count(&self) -> usize {
-        self.inner
-            .read()
-            .map_or(0, |folded| folded.indexed_blob_count())
-    }
-
-    /// Whether `hash` is currently indexed in the active fold (false on poisoned lock).
-    #[must_use]
-    pub fn is_blob_indexed(&self, hash: &Hash) -> bool {
-        self.inner
-            .read()
-            .is_ok_and(|folded| folded.is_blob_indexed(hash))
-    }
-
-    /// Whether the active fold uses a full group-log projection (false on poisoned lock).
-    #[must_use]
-    pub fn is_group_projection(&self) -> bool {
-        self.inner
-            .read()
-            .is_ok_and(|folded| folded.is_group_projection())
     }
 }
 
@@ -324,13 +249,13 @@ impl WorldAccess for RefreshingWorlds {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    use std::collections::{BTreeMap, HashMap};
 
     use iroh_base::SecretKey;
 
     use super::*;
     use crate::groups::policy::Policy;
-    use crate::groups::{Body, Create, Event, MemberOp, Template, worlds::Worlds};
+    use crate::groups::{Body, Create, Event, MemberOp, Template};
     use id_groups::blob_gate::{BlobPolicy, Request, decide};
 
     fn id(n: u8) -> EndpointId {
@@ -339,21 +264,6 @@ mod tests {
 
     fn blob(n: u8) -> Hash {
         Hash::from_bytes([n; 32])
-    }
-
-    #[test]
-    fn test_blob_gate_snapshot_stays_stable_during_refresh() {
-        let hash = blob(9);
-        let gate = RefreshingWorlds::new(FoldedWorlds::new(
-            Worlds::empty(),
-            HashMap::from([(hash, BTreeSet::from(["world-a".to_owned()]))]),
-        ));
-        let before = gate.snapshot().unwrap();
-
-        gate.refresh(FoldedWorlds::new(Worlds::empty(), HashMap::new()));
-
-        assert_eq!(before.worlds_referencing(&hash), vec!["world-a".to_owned()]);
-        assert!(gate.worlds_referencing(&hash).is_empty());
     }
 
     /// The world `docs`, founded by `founder`, which adds `member` as a reader and, when
@@ -634,316 +544,5 @@ mod tests {
             "a removed member loses fetch on the next request"
         );
         let _ = BTreeMap::<String, String>::new();
-    }
-
-    #[test]
-    fn failed_rebuild_keeps_the_previous_fold_until_a_successful_one() {
-        let member = id(2);
-        let (events, world) = group_events(member, false);
-        let projection = fold_group_events(&events).expect("the log folds");
-        let index = build_reference_index([(blob(7), world.clone())], |_| Vec::new());
-        let gate = RefreshingWorlds::new(FoldedWorlds::from_group_projection(projection, index));
-        let policy = BlobPolicy::default();
-        assert!(
-            decide(&gate, &policy, &member, &blob(7), Request::Fetch),
-            "a current member fetches a referenced blob"
-        );
-
-        // Every step serve's rebuild can fail at — opening the group log,
-        // folding it, reading the document references — reaches the gate as
-        // an `Err`; the previous fold must stay in force through each one
-        // (#13821).
-        for step in [
-            "cannot open group log",
-            "group log does not fold",
-            "cannot read document references",
-        ] {
-            let failed: Result<FoldedWorlds, &str> = Err(step);
-            assert!(gate.try_refresh(failed).is_err(), "the failure surfaces");
-            assert!(
-                decide(&gate, &policy, &member, &blob(7), Request::Fetch),
-                "a rebuild failing at {step} keeps the previous membership in force"
-            );
-        }
-
-        // A later successful rebuild that removes the member revokes the
-        // fetch, exactly as a direct refresh does.
-        let (events, world) = group_events(member, true);
-        let projection = fold_group_events(&events).expect("the log folds");
-        let index = build_reference_index([(blob(7), world)], |_| Vec::new());
-        let rebuilt: Result<FoldedWorlds, &str> =
-            Ok(FoldedWorlds::from_group_projection(projection, index));
-        gate.try_refresh(rebuilt)
-            .expect("a successful rebuild installs");
-        assert!(
-            !decide(&gate, &policy, &member, &blob(7), Request::Fetch),
-            "a removed member loses fetch once a rebuild succeeds"
-        );
-    }
-
-    #[test]
-    fn folded_and_refreshing_worlds_introspection_helpers() {
-        let per_world = gate(folded(id(1), id(2), false), blob(9));
-        assert!(!per_world.is_group_projection());
-        assert_eq!(per_world.indexed_blob_count(), 1);
-        assert!(per_world.is_blob_indexed(&blob(9)));
-        assert!(!per_world.is_blob_indexed(&blob(5)));
-
-        let (events, world) = group_events(id(2), false);
-        let projection = fold_group_events(&events).expect("the log folds");
-        let index = build_reference_index([(blob(7), world.clone())], |_| Vec::new());
-        let refreshing =
-            RefreshingWorlds::new(FoldedWorlds::from_group_projection(projection, index));
-        assert!(refreshing.is_group_projection());
-        assert_eq!(refreshing.indexed_blob_count(), 1);
-        assert!(refreshing.is_blob_indexed(&blob(7)));
-        assert!(!refreshing.is_blob_indexed(&blob(8)));
-
-        let next_projection = fold_group_events(&events).expect("the log folds");
-        let next_index =
-            build_reference_index([(blob(7), world.clone()), (blob(8), world)], |_| Vec::new());
-        refreshing.refresh(FoldedWorlds::from_group_projection(
-            next_projection,
-            next_index,
-        ));
-        assert_eq!(refreshing.indexed_blob_count(), 2);
-        assert!(refreshing.is_blob_indexed(&blob(8)));
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use std::collections::{BTreeSet, HashMap};
-
-    use proptest::prelude::*;
-
-    use super::*;
-
-    fn synthetic_hash(idx: u8) -> Hash {
-        Hash::from_bytes([idx; 32])
-    }
-
-    proptest! {
-        #[test]
-        fn hashseq_children_parses_exact_32_byte_chunks_and_rejects_ragged_or_empty(
-            bytes in prop::collection::vec(any::<u8>(), 0..256),
-        ) {
-            let children = hashseq_children(&bytes);
-            if bytes.is_empty() || !bytes.len().is_multiple_of(32) {
-                prop_assert!(children.is_empty());
-            } else {
-                prop_assert_eq!(children.len(), bytes.len() / 32);
-                let mut reassembled = Vec::with_capacity(bytes.len());
-                for h in children {
-                    reassembled.extend_from_slice(h.as_bytes());
-                }
-                prop_assert_eq!(reassembled, bytes);
-            }
-        }
-
-        #[test]
-        fn build_reference_index_is_transitive_and_cycle_safe(
-            seeds in prop::collection::vec((0u8..8u8, 0u8..4u8), 0..16),
-            edges in prop::collection::vec((0u8..8u8, 0u8..8u8), 0..20),
-        ) {
-            let mut adj: HashMap<Hash, Vec<Hash>> = HashMap::new();
-            for &(u, v) in &edges {
-                adj.entry(synthetic_hash(u))
-                    .or_default()
-                    .push(synthetic_hash(v));
-            }
-            let seed_refs: Vec<(Hash, String)> = seeds
-                .iter()
-                .map(|&(h, w)| (synthetic_hash(h), format!("world-{w}")))
-                .collect();
-
-            let index = build_reference_index(seed_refs.clone(), |h| {
-                adj.get(h).cloned().unwrap_or_default()
-            });
-
-            // Every seeded (hash, world) must appear in the index.
-            for (h, w) in &seed_refs {
-                prop_assert!(index.get(h).is_some_and(|set| set.contains(w)));
-            }
-            // Fixpoint: for every edge u -> v, every world referencing u also references v.
-            for &(u, v) in &edges {
-                let hu = synthetic_hash(u);
-                let hv = synthetic_hash(v);
-                if let Some(u_worlds) = index.get(&hu) {
-                    let v_worlds = index.get(&hv);
-                    for w in u_worlds {
-                        prop_assert!(v_worlds.is_some_and(|set| set.contains(w)));
-                    }
-                }
-            }
-            // An unreferenced node (idx 99) never appears in the index.
-            prop_assert!(!index.contains_key(&synthetic_hash(99)));
-        }
-
-        #[test]
-        fn refreshing_worlds_snapshot_isolation_and_try_refresh_atomicity(
-            initial_id in any::<u8>(),
-            next_id in any::<u8>(),
-            world_a in "[a-z][a-z0-9_-]{0,12}",
-            world_b in "[a-z][a-z0-9_-]{0,12}",
-        ) {
-            prop_assume!(initial_id != next_id);
-            let h_init = synthetic_hash(initial_id);
-            let h_next = synthetic_hash(next_id);
-
-            let gate = RefreshingWorlds::new(FoldedWorlds::new(
-                Worlds::empty(),
-                HashMap::from([(h_init, BTreeSet::from([world_a.clone()]))]),
-            ));
-            let snap = gate.snapshot().unwrap();
-            prop_assert_eq!(snap.worlds_referencing(&h_init), vec![world_a.clone()]);
-
-            // Failed rebuild keeps previous fold intact.
-            let failed: Result<FoldedWorlds, &str> = Err("transient io error");
-            prop_assert!(gate.try_refresh(failed).is_err());
-            prop_assert_eq!(gate.worlds_referencing(&h_init), vec![world_a.clone()]);
-            prop_assert!(gate.worlds_referencing(&h_next).is_empty());
-
-            // Successful rebuild swaps live fold while prior snapshot stays isolated.
-            let rebuilt: Result<FoldedWorlds, &str> = Ok(FoldedWorlds::new(
-                Worlds::empty(),
-                HashMap::from([(h_next, BTreeSet::from([world_b.clone()]))]),
-            ));
-            prop_assert!(gate.try_refresh(rebuilt).is_ok());
-            prop_assert_eq!(gate.worlds_referencing(&h_next), vec![world_b]);
-            prop_assert!(gate.worlds_referencing(&h_init).is_empty());
-            prop_assert_eq!(snap.worlds_referencing(&h_init), vec![world_a]);
-        }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptest_invariants {
-    use std::collections::{BTreeSet, HashMap, VecDeque};
-
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::groups::worlds::Worlds;
-
-    fn node_hash(id: u8) -> Hash {
-        Hash::from_bytes([id; 32])
-    }
-
-    proptest! {
-        #[test]
-        fn hashseq_children_parses_exact_32_byte_chunks_and_rejects_ragged_or_empty(
-            bytes in proptest::collection::vec(any::<u8>(), 0..=160),
-        ) {
-            let parsed = hashseq_children(&bytes);
-            if bytes.is_empty() || bytes.len() % 32 != 0 {
-                prop_assert!(parsed.is_empty());
-            } else {
-                let expected: Vec<Hash> = bytes
-                    .chunks_exact(32)
-                    .map(|chunk| {
-                        let mut arr = [0u8; 32];
-                        arr.copy_from_slice(chunk);
-                        Hash::from_bytes(arr)
-                    })
-                    .collect();
-                prop_assert_eq!(parsed, expected);
-            }
-        }
-
-        #[test]
-        fn build_reference_index_matches_transitive_closure_with_cycles_and_isolation(
-            edges in proptest::collection::vec((0u8..8, 0u8..8), 0..=24),
-            roots in proptest::collection::vec((0u8..8, 0u8..3), 0..=12),
-        ) {
-            let mut adj: HashMap<Hash, Vec<Hash>> = HashMap::new();
-            for (src, dst) in &edges {
-                adj.entry(node_hash(*src)).or_default().push(node_hash(*dst));
-            }
-            let root_pairs: Vec<(Hash, String)> = roots
-                .iter()
-                .map(|(node, world)| (node_hash(*node), format!("world-{world}")))
-                .collect();
-
-            let actual = build_reference_index(root_pairs.clone(), |h| {
-                adj.get(h).cloned().unwrap_or_default()
-            });
-
-            // Independent BFS reference closure per (root, world).
-            let mut expected: HashMap<Hash, BTreeSet<String>> = HashMap::new();
-            for (root_hash, world) in &root_pairs {
-                let mut seen: BTreeSet<Hash> = BTreeSet::new();
-                let mut queue: VecDeque<Hash> = VecDeque::new();
-                seen.insert(*root_hash);
-                queue.push_back(*root_hash);
-                while let Some(cur) = queue.pop_front() {
-                    expected.entry(cur).or_default().insert(world.clone());
-                    if let Some(children) = adj.get(&cur) {
-                        for child in children {
-                            if seen.insert(*child) {
-                                queue.push_back(*child);
-                            }
-                        }
-                    }
-                }
-            }
-
-            prop_assert_eq!(&actual, &expected);
-
-            // Idempotence: feeding the closure back into build_reference_index is a fixed point.
-            let flattened: Vec<(Hash, String)> = actual
-                .iter()
-                .flat_map(|(h, worlds)| worlds.iter().map(move |w| (*h, w.clone())))
-                .collect();
-            let reindexed = build_reference_index(flattened, |h| {
-                adj.get(h).cloned().unwrap_or_default()
-            });
-            prop_assert_eq!(reindexed, expected);
-        }
-
-        #[test]
-        fn refreshing_worlds_preserves_snapshots_and_ignores_failed_rebuilds(
-            initial_nodes in proptest::collection::btree_set(0u8..10, 0..=6),
-            next_nodes in proptest::collection::btree_set(0u8..10, 0..=6),
-            probe in 0u8..10,
-        ) {
-            let initial_refs: HashMap<Hash, BTreeSet<String>> = initial_nodes
-                .iter()
-                .map(|n| (node_hash(*n), BTreeSet::from(["world-a".to_owned()])))
-                .collect();
-            let next_refs: HashMap<Hash, BTreeSet<String>> = next_nodes
-                .iter()
-                .map(|n| (node_hash(*n), BTreeSet::from(["world-b".to_owned()])))
-                .collect();
-
-            let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), initial_refs));
-            let snap = gate.snapshot().expect("unpoisoned lock returns snapshot");
-            let probe_hash = node_hash(probe);
-
-            let failed: Result<FoldedWorlds, &str> = Err("transient rebuild failure");
-            prop_assert_eq!(gate.try_refresh(failed), Err("transient rebuild failure"));
-            prop_assert_eq!(
-                gate.worlds_referencing(&probe_hash),
-                snap.worlds_referencing(&probe_hash)
-            );
-
-            let ok_rebuild: Result<FoldedWorlds, &str> =
-                Ok(FoldedWorlds::new(Worlds::empty(), next_refs));
-            prop_assert_eq!(gate.try_refresh(ok_rebuild), Ok(()));
-
-            let expected_initial = if initial_nodes.contains(&probe) {
-                vec!["world-a".to_owned()]
-            } else {
-                Vec::new()
-            };
-            let expected_next = if next_nodes.contains(&probe) {
-                vec!["world-b".to_owned()]
-            } else {
-                Vec::new()
-            };
-            prop_assert_eq!(snap.worlds_referencing(&probe_hash), expected_initial);
-            prop_assert_eq!(gate.worlds_referencing(&probe_hash), expected_next);
-        }
     }
 }

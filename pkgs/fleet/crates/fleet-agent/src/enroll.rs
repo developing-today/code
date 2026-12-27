@@ -20,100 +20,12 @@ use serde_json::{Value, json};
 use crate::kinds::{self, Seat};
 use crate::{AgentError, EXIT_DOWN, EXIT_OK, Out, R, World, argv, check_name, parse, usage};
 
-/// The model stamp this seat's claims carry (#4919): the serving
-/// leaf the lane runs on — provider + model + the effort variant —
-/// recorded in the profile at enrolment so `fleet agent next` can
-/// stamp every queue claim without the caller repeating --model-*
-/// on each run. A lane that cannot name a leaf records the lane
-/// marker its claim surface already uses (provider/model
-/// `muse-lane`) plus its variant: the variant is the field the
-/// completion-telemetry derive reads as effort, and it was the one
-/// field no producer supplied (claim_variant NULL on all 3334
-/// post-#10704 completions measured 2026-11-24).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelStamp {
-    pub provider: String,
-    pub model: String,
-    pub variant: Option<String>,
-}
-
-/// Default IC-2 noninteractive bootstrap exchange endpoint.
-pub const DEFAULT_MCP_EXCHANGE_URL: &str = "https://mcpx.security.cab/oauth/bootstrap/exchange";
-/// Default IC-2 RFC 8707 resource URI.
-pub const DEFAULT_MCP_RESOURCE: &str = "https://mcpx.security.cab/mcp";
-/// Default env var / store reference name recorded for an MCP enrollment.
-pub const DEFAULT_MCP_TOKEN_STORE_REF: &str = "FLEET_MCP_ACCESS_TOKEN";
-
-/// Non-secret metadata recorded by a remote/MCP OAuth bootstrap enrollment
-/// (F29, IC-2). NEVER stores raw access, refresh, or bootstrap tokens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct McpEnrollmentMetadata {
-    pub agent_id: String,
-    pub seat: String,
-    pub resource: String,
-    pub scope: String,
-    pub repos: Vec<String>,
-    pub capabilities: Vec<String>,
-    pub expires_at: u64,
-    pub token_store_ref: String,
-}
-
-impl McpEnrollmentMetadata {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "agent_id": self.agent_id,
-            "seat": self.seat,
-            "resource": self.resource,
-            "scope": self.scope,
-            "repos": self.repos,
-            "capabilities": self.capabilities,
-            "expires_at": self.expires_at,
-            "token_store_ref": self.token_store_ref,
-        })
-    }
-
-    pub fn from_json(v: &Value) -> Option<Self> {
-        let str_field = |key: &str| {
-            v.get(key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-        let list_field = |key: &str| {
-            v.get(key)
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        };
-        Some(Self {
-            agent_id: str_field("agent_id")?,
-            seat: str_field("seat")?,
-            resource: str_field("resource")?,
-            scope: str_field("scope").unwrap_or_default(),
-            repos: list_field("repos"),
-            capabilities: list_field("capabilities"),
-            expires_at: v.get("expires_at").and_then(Value::as_u64).unwrap_or(0),
-            token_store_ref: str_field("token_store_ref")?,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub name: String,
     pub kind: String,
     pub groups: Vec<String>,
     pub enrolled_at: u64,
-    /// The lane's own model stamp, when enrolment recorded one
-    /// (#4919). Absent on a profile saved before the stamp existed
-    /// or by an enrolment that named no model.
-    pub model: Option<ModelStamp>,
     /// The route that reached GitHub at enrolment (`fleet` or
     /// `plain`), so later runs try the working one first.
     pub gh: Option<String>,
@@ -126,10 +38,6 @@ pub struct Profile {
     /// The agent's class/name notes identity (`muse/<name>`), when
     /// the bootstrap mint carried one.
     pub notes_identity: Option<String>,
-    /// Non-secret MCP OAuth bootstrap enrollment metadata (F29, IC-2).
-    /// Carries only token store reference names and scope metadata,
-    /// never raw access, refresh, or bootstrap tokens.
-    pub mcp_enrollment: Option<McpEnrollmentMetadata>,
 }
 
 /// `--profile`, else `$FLEET_AGENT_PROFILE`, else the XDG config path.
@@ -160,7 +68,6 @@ pub fn read_profile(world: &dyn World, flag: Option<String>) -> Option<Profile> 
             })
             .unwrap_or_default(),
         enrolled_at: v.get("enrolled_at").and_then(Value::as_u64).unwrap_or(0),
-        model: parse_profile_model(&v),
         gh: v.get("gh").and_then(Value::as_str).map(str::to_string),
         fleet_token_name: v
             .get("fleet_token_name")
@@ -174,60 +81,7 @@ pub fn read_profile(world: &dyn World, flag: Option<String>) -> Option<Profile> 
             .get("notes_identity")
             .and_then(Value::as_str)
             .map(str::to_string),
-        mcp_enrollment: v
-            .get("mcp_enrollment")
-            .and_then(McpEnrollmentMetadata::from_json),
     })
-}
-
-/// The profile's recorded model stamp (#4919), when the record
-/// carries one that parses: provider and model together (a record
-/// naming only one half stamps nothing, mirroring the queue
-/// claim's own rule), the variant optional. Fail-soft like the
-/// rest of the profile read — a malformed stamp is no stamp.
-fn parse_profile_model(v: &Value) -> Option<ModelStamp> {
-    let m = v.get("model")?;
-    let field = |key: &str| {
-        m.get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-    Some(ModelStamp {
-        provider: field("provider")?,
-        model: field("id")?,
-        variant: field("variant"),
-    })
-}
-
-/// The --model-* enrolment flags as a stamp (#4919): provider and
-/// model travel together and the variant needs both, mirroring the
-/// queue claim's parse — a half-stamp is a usage error, never a
-/// profile that stamps wrong. No flags at all is no stamp.
-fn model_stamp_from_flags(
-    provider: Option<String>,
-    model: Option<String>,
-    variant: Option<String>,
-) -> R<Option<ModelStamp>> {
-    let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    match (clean(provider), clean(model), clean(variant)) {
-        (None, None, None) => Ok(None),
-        (Some(p), Some(m), v) => Ok(Some(ModelStamp {
-            provider: p,
-            model: m,
-            variant: v,
-        })),
-        (None, None, Some(_)) => Err(usage(
-            "--model-variant requires --model-provider and --model-id",
-        )),
-        (Some(_), None, _) => Err(usage(
-            "--model-provider requires --model-id (the profile stamp names the serving leaf, provider and model together)",
-        )),
-        (None, Some(_), _) => Err(usage(
-            "--model-id requires --model-provider (the profile stamp names the serving leaf, provider and model together)",
-        )),
-    }
 }
 
 fn write_profile(path: &PathBuf, profile: &Profile) -> R<()> {
@@ -248,13 +102,6 @@ fn write_profile(path: &PathBuf, profile: &Profile) -> R<()> {
     if let Some(gh) = &profile.gh {
         record["gh"] = json!(gh);
     }
-    if let Some(stamp) = &profile.model {
-        let mut m = json!({"provider": stamp.provider, "id": stamp.model});
-        if let Some(variant) = &stamp.variant {
-            m["variant"] = json!(variant);
-        }
-        record["model"] = m;
-    }
     if let Some(name) = &profile.fleet_token_name {
         record["fleet_token_name"] = json!(name);
     }
@@ -264,31 +111,12 @@ fn write_profile(path: &PathBuf, profile: &Profile) -> R<()> {
     if let Some(identity) = &profile.notes_identity {
         record["notes_identity"] = json!(identity);
     }
-    if let Some(mcp) = &profile.mcp_enrollment {
-        record["mcp_enrollment"] = mcp.to_json();
-    }
     let text = serde_json::to_string_pretty(&record).unwrap_or_default();
     fs::write(path, format!("{text}\n")).map_err(down)
 }
 
 const BRIDGE_NEEDS: &str =
     "HTTPS to the message bridge, and the fleet token by name through fleet secrets";
-
-const QUEUE_NEEDS: &str = "the queue broker: its socket on the laptop, the laptop \
-    transport from elsewhere, or the hosted door when one is configured";
-
-/// The hosted-door route a `fleet queue health` answer names when
-/// the door served it (#17074 item 3): the health verb prints
-/// `route: hosted door (<base>)` off the envelope's `hosted_door`
-/// marker, and doctor reports that route on the queue leg.
-fn hosted_door_route(health_stdout: &str) -> Option<String> {
-    health_stdout.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("route: hosted door (")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .map(str::to_string)
-    })
-}
 
 /// One leg's answer from this seat.
 #[derive(Debug, Clone, PartialEq)]
@@ -376,22 +204,6 @@ pub fn probe(world: &dyn World, how: BridgeProbe) -> Vec<Leg> {
         let route = plain.ok().then_some("plain");
         (plain, route)
     };
-    // #17074 item 3: a queue leg the hosted door served reports
-    // that route by name — off-tailnet, the door IS the queue leg.
-    let queue_leg = if queue_out.ok() {
-        match hosted_door_route(&queue_out.stdout) {
-            Some(door) => Leg {
-                name: "queue",
-                ok: true,
-                detail: format!("answers via the hosted door ({door})"),
-                needs: QUEUE_NEEDS,
-                route: Some("hosted"),
-            },
-            None => leg("queue", &queue_out, "answers", QUEUE_NEEDS),
-        }
-    } else {
-        leg("queue", &queue_out, "answers", QUEUE_NEEDS)
-    };
     vec![
         match how {
             // The service answering is not this seat reading a
@@ -415,7 +227,12 @@ pub fn probe(world: &dyn World, how: BridgeProbe) -> Vec<Leg> {
                 leg("bridge", &bridge_out, "the mailbox answers", BRIDGE_NEEDS)
             }
         },
-        queue_leg,
+        leg(
+            "queue",
+            &queue_out,
+            "answers",
+            "the queue broker: its socket on the laptop, or the laptop transport from elsewhere",
+        ),
         Leg {
             route: github_route,
             ..leg(
@@ -502,8 +319,9 @@ fn run_exchange(world: &dyn World, name: &str, token: &str) -> R<Bootstrap> {
             out.why()
         )));
     }
-    let v: Value = serde_json::from_str(&out.stdout)
-        .map_err(|e| AgentError::Down(format!("the exchange answered unparseable output: {e}")))?;
+    let v: Value = serde_json::from_str(&out.stdout).map_err(|e| {
+        AgentError::Down(format!("the exchange answered unparseable output: {e}"))
+    })?;
     let fleet_token_name = v
         .get("fleet_token_name")
         .and_then(Value::as_str)
@@ -537,306 +355,6 @@ fn run_exchange(world: &dyn World, name: &str, token: &str) -> R<Bootstrap> {
             .unwrap_or(fleet_config::DEFAULT_BRIDGE_URL)
             .to_string(),
     })
-}
-
-fn looks_like_raw_token(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    lower.starts_with("bearer ")
-        || lower.starts_with("eyj")
-        || lower.starts_with("ghp_")
-        || lower.starts_with("ghs_")
-        || lower.starts_with("gho_")
-        || lower.starts_with("github_pat_")
-        || lower.starts_with("mcpx_")
-        || lower.starts_with("sk-")
-        || lower.contains("token=")
-}
-
-fn is_valid_port(port: &str) -> bool {
-    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
-}
-
-fn is_loopback_authority(authority: &str) -> bool {
-    if let Some(rest) = authority.strip_prefix('[') {
-        let Some((host, after)) = rest.split_once(']') else {
-            return false;
-        };
-        if host != "::1" {
-            return false;
-        }
-        return after.is_empty() || after.strip_prefix(':').is_some_and(is_valid_port);
-    }
-    let (host, port) = match authority.split_once(':') {
-        Some((h, p)) => (h, Some(p)),
-        None => (authority, None),
-    };
-    let host_ok = matches!(
-        host.to_ascii_lowercase().as_str(),
-        "127.0.0.1" | "localhost"
-    );
-    host_ok && port.is_none_or(is_valid_port)
-}
-
-/// Validate an MCP bootstrap exchange URL (IC-2).
-///
-/// Requires `https://` (or loopback `http://` for local tests) and
-/// rejects query strings, fragments, userinfo credentials, and any
-/// token-bearing URL parameters.
-pub fn validate_mcp_exchange_url(raw: &str) -> R<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(usage("--mcp-exchange-url must not be empty"));
-    }
-    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(usage(
-            "--mcp-exchange-url must not contain whitespace or control characters",
-        ));
-    }
-    if trimmed.contains('?') || trimmed.contains('#') {
-        return Err(usage(
-            "--mcp-exchange-url must not contain query parameters or fragments (send bootstrap_token in JSON body only)",
-        ));
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("bootstrap_token")
-        || lower.contains("access_token")
-        || lower.contains("refresh_token")
-        || lower.contains("token=")
-    {
-        return Err(usage("--mcp-exchange-url must not carry tokens in the URL"));
-    }
-    let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return Err(usage(
-            "--mcp-exchange-url must use https:// (or loopback http:// for local testing)",
-        ));
-    };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() {
-        return Err(usage("--mcp-exchange-url is missing a host"));
-    }
-    if authority.contains('@') {
-        return Err(usage(
-            "--mcp-exchange-url must not embed credentials in the URL",
-        ));
-    }
-    if !is_https && !is_loopback_authority(authority) {
-        return Err(usage(
-            "--mcp-exchange-url must use https:// for non-loopback hosts",
-        ));
-    }
-    Ok(trimmed.to_string())
-}
-
-/// Validate a token-store reference / env var name (never a raw token value).
-pub fn validate_token_store_ref(raw: &str) -> R<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 128 {
-        return Err(usage("--token-store-ref must be 1..=128 characters"));
-    }
-    let chars_ok = trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'));
-    if !chars_ok || looks_like_raw_token(trimmed) {
-        return Err(usage(
-            "--token-store-ref must be an env var or vault key name, never a raw token value",
-        ));
-    }
-    Ok(trimmed.to_string())
-}
-
-/// Build the IC-2 JSON body for `POST /oauth/bootstrap/exchange`.
-pub fn build_mcp_bootstrap_request(
-    bootstrap_token: &str,
-    client_id: Option<&str>,
-    resource: Option<&str>,
-) -> R<Value> {
-    let token = bootstrap_token.trim();
-    if token.is_empty() || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(usage(
-            "bootstrap token must be non-empty without whitespace or control characters",
-        ));
-    }
-    let mut body = json!({ "bootstrap_token": token });
-    if let Some(cid) = client_id.map(str::trim).filter(|s| !s.is_empty()) {
-        body["client_id"] = json!(cid);
-    }
-    if let Some(res) = resource.map(str::trim).filter(|s| !s.is_empty()) {
-        if res.contains('?') || res.contains('#') || res.contains('@') {
-            return Err(usage(
-                "--mcp-resource must not contain credentials, query parameters, or fragments",
-            ));
-        }
-        let (is_https, rest) = if let Some(r) = res.strip_prefix("https://") {
-            (true, r)
-        } else if let Some(r) = res.strip_prefix("http://") {
-            (false, r)
-        } else {
-            return Err(usage(
-                "--mcp-resource must be an https:// URI (or loopback http:// for local testing)",
-            ));
-        };
-        let authority = rest.split('/').next().unwrap_or("");
-        if authority.is_empty() || (!is_https && !is_loopback_authority(authority)) {
-            return Err(usage(
-                "--mcp-resource must be an https:// URI (or loopback http:// for local testing)",
-            ));
-        }
-        body["resource"] = json!(res);
-    }
-    Ok(body)
-}
-
-/// Replace any non-empty secret strings in `text` with `[REDACTED]`.
-pub fn redact_secrets(text: &str, secrets: &[&str]) -> String {
-    let mut out = text.to_string();
-    for secret in secrets {
-        if !secret.is_empty() {
-            out = out.replace(secret, "[REDACTED]");
-        }
-    }
-    out
-}
-
-/// Parse an IC-2 `/oauth/bootstrap/exchange` JSON response into non-secret
-/// [`McpEnrollmentMetadata`], immediately discarding any raw access/refresh
-/// tokens and failing closed if any secret leaks into metadata fields.
-pub fn parse_mcp_exchange_response(
-    body: &str,
-    fallback_seat: &str,
-    fallback_resource: &str,
-    token_store_ref: &str,
-    now_secs: u64,
-    bootstrap_token: &str,
-) -> R<McpEnrollmentMetadata> {
-    let v: Value = serde_json::from_str(body).map_err(|e| {
-        let redacted = redact_secrets(&e.to_string(), &[bootstrap_token]);
-        AgentError::Down(format!(
-            "the MCP bootstrap exchange answered unparseable output: {redacted}"
-        ))
-    })?;
-    let raw_access = v
-        .get("access_token")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let raw_refresh = v
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let secrets: [&str; 3] = [bootstrap_token, raw_access.as_str(), raw_refresh.as_str()];
-
-    let agent_id = v
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            AgentError::Down("the MCP bootstrap exchange answer named no agent_id".to_string())
-        })?
-        .to_string();
-    let seat = v
-        .get("seat")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_seat)
-        .to_string();
-    let resource = v
-        .get("resource")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_resource)
-        .to_string();
-    let scope = match v.get("scope").or_else(|| v.get("scopes")) {
-        Some(Value::String(s)) => s.trim().to_string(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => String::new(),
-    };
-    let str_list = |key: &str| {
-        v.get(key)
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    };
-    let expires_at = v
-        .get("expires_at")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            v.get("expires_in")
-                .and_then(Value::as_u64)
-                .map(|ttl| now_secs.saturating_add(ttl))
-        })
-        .unwrap_or(0);
-    let meta = McpEnrollmentMetadata {
-        agent_id,
-        seat,
-        resource,
-        scope,
-        repos: str_list("repos"),
-        capabilities: str_list("capabilities"),
-        expires_at,
-        token_store_ref: token_store_ref.to_string(),
-    };
-    let serialized = meta.to_json().to_string();
-    for secret in secrets {
-        if !secret.is_empty() && serialized.contains(secret) {
-            return Err(AgentError::Down(
-                "refusing to save MCP enrollment metadata containing a raw token".to_string(),
-            ));
-        }
-    }
-    Ok(meta)
-}
-
-fn run_mcp_exchange(
-    world: &dyn World,
-    exchange_url: &str,
-    bootstrap_token: &str,
-    client_id: Option<&str>,
-    resource: &str,
-    seat: &str,
-    token_store_ref: &str,
-) -> R<McpEnrollmentMetadata> {
-    let body = build_mcp_bootstrap_request(bootstrap_token, client_id, Some(resource))?;
-    let out = world.mcp_bootstrap_exchange(exchange_url, &body);
-    if !out.ok() {
-        let mut msg = out.why();
-        msg = redact_secrets(&msg, &[bootstrap_token]);
-        if let Ok(parsed) = serde_json::from_str::<Value>(&out.stdout) {
-            if let Some(a) = parsed.get("access_token").and_then(Value::as_str) {
-                msg = redact_secrets(&msg, &[a]);
-            }
-            if let Some(r) = parsed.get("refresh_token").and_then(Value::as_str) {
-                msg = redact_secrets(&msg, &[r]);
-            }
-        }
-        return Err(AgentError::Down(format!(
-            "the MCP bootstrap exchange failed, so nothing was stored and no profile was saved: {msg}"
-        )));
-    }
-    parse_mcp_exchange_response(
-        &out.stdout,
-        seat,
-        resource,
-        token_store_ref,
-        world.now(),
-        bootstrap_token,
-    )
 }
 
 /// The detector script for one notes identity: the canonical
@@ -977,21 +495,7 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
     let a = parse(
         args,
         &["--dry-run"],
-        &[
-            "--kind",
-            "--name",
-            "--groups",
-            "--profile",
-            "--bootstrap",
-            "--bootstrap-env",
-            "--mcp-exchange-url",
-            "--mcp-resource",
-            "--mcp-client-id",
-            "--token-store-ref",
-            "--model-provider",
-            "--model-id",
-            "--model-variant",
-        ],
+        &["--kind", "--name", "--groups", "--profile", "--bootstrap"],
     )?;
     a.no_positional("enroll")?;
     let kind_name = a.last("--kind").ok_or_else(|| {
@@ -1007,178 +511,22 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
         ))
     })?;
     let dry_run = a.has("--dry-run");
-    // #4919: the lane's model stamp, validated before anything is
-    // probed or written — a half-stamp fails the enrolment here,
-    // not later at claim time.
-    let flag_stamp = model_stamp_from_flags(
-        a.last("--model-provider"),
-        a.last("--model-id"),
-        a.last("--model-variant"),
-    )?;
-    let bootstrap_flag = a.last("--bootstrap");
-    let bootstrap_env_flag = a.last("--bootstrap-env");
-    let mcp_exchange_url_flag = a.last("--mcp-exchange-url");
-    let mcp_resource_flag = a.last("--mcp-resource");
-    let mcp_client_id_flag = a.last("--mcp-client-id");
-    let token_store_ref_flag = a.last("--token-store-ref");
-
-    if bootstrap_flag.is_some() && bootstrap_env_flag.is_some() {
-        return Err(usage(
-            "pass either --bootstrap or --bootstrap-env, not both",
-        ));
-    }
-    let has_mcp_opt = mcp_exchange_url_flag.is_some()
-        || mcp_resource_flag.is_some()
-        || mcp_client_id_flag.is_some()
-        || token_store_ref_flag.is_some();
-    if has_mcp_opt && bootstrap_flag.is_none() && bootstrap_env_flag.is_none() {
-        return Err(usage(
-            "MCP bootstrap options require --bootstrap or --bootstrap-env",
-        ));
-    }
-
-    let bootstrap = match (bootstrap_flag, bootstrap_env_flag) {
-        (Some(token), None) => {
-            if token.trim().is_empty() {
-                return Err(usage("--bootstrap needs the token the console minted"));
-            }
-            if dry_run {
-                return Err(usage(
-                    "enroll --bootstrap cannot be a dry run: the exchange burns the single-use token",
-                ));
-            }
-            Some(token)
+    let bootstrap = a.last("--bootstrap");
+    if let Some(token) = &bootstrap {
+        if token.trim().is_empty() {
+            return Err(usage("--bootstrap needs the token the console minted"));
         }
-        (None, Some(env_name)) => {
-            if dry_run {
-                return Err(usage(
-                    "enroll --bootstrap cannot be a dry run: the exchange burns the single-use token",
-                ));
-            }
-            let valid_env = env_name
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && env_name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !looks_like_raw_token(&env_name);
-            if !valid_env {
-                return Err(usage(
-                    "--bootstrap-env must be an environment variable name, never a raw token",
-                ));
-            }
-            let token = world.env(&env_name).ok_or_else(|| {
-                AgentError::Down(format!(
-                    "environment variable {env_name} is unset or empty; nothing was stored"
-                ))
-            })?;
-            Some(token)
+        if dry_run {
+            return Err(usage(
+                "enroll --bootstrap cannot be a dry run: the exchange burns the single-use token",
+            ));
         }
-        (None, None) => None,
-        (Some(_), Some(_)) => unreachable!("checked above"),
-    };
-
-    // Remote/MCP bootstrap enrollment (F29, IC-2): handles all non-Binary
-    // seats (dot, duet, http, claude, chatgpt) and any seat that explicitly
-    // specifies --mcp-exchange-url. Never writes raw tokens to disk, argv,
-    // or output JSON.
-    let use_mcp_bootstrap =
-        bootstrap.is_some() && (kind.seat != Seat::Binary || mcp_exchange_url_flag.is_some());
-    if use_mcp_bootstrap {
-        let token = bootstrap.as_deref().expect("checked Some");
-        let exchange_url = validate_mcp_exchange_url(
-            mcp_exchange_url_flag
-                .as_deref()
-                .unwrap_or(DEFAULT_MCP_EXCHANGE_URL),
-        )?;
-        let resource = mcp_resource_flag
-            .as_deref()
-            .unwrap_or(DEFAULT_MCP_RESOURCE)
-            .to_string();
-        let token_store_ref = validate_token_store_ref(
-            token_store_ref_flag
-                .as_deref()
-                .unwrap_or(DEFAULT_MCP_TOKEN_STORE_REF),
-        )?;
-        let seat_name = match (a.last("--name"), kind.seat) {
-            (Some(raw), _) => check_name("--name", &raw)?,
-            (None, Seat::Connector) => kind.address.unwrap_or(kind.name).to_string(),
-            (None, _) => {
-                return Err(usage("enroll needs --name <the agent's stable name>"));
-            }
-        };
-        let mut groups: Vec<String> = kind.groups.iter().map(|g| g.to_string()).collect();
-        if let Some(extra) = a.last("--groups") {
-            for g in extra.split(',').map(str::trim).filter(|g| !g.is_empty()) {
-                let g = check_name("--groups entry", g)?;
-                if !groups.contains(&g) {
-                    groups.push(g);
-                }
-            }
+        if kind.seat != Seat::Binary {
+            return Err(usage(format!(
+                "--bootstrap provisions a seat that runs the fleet binary; kind {} has no local seat to provision",
+                kind.name
+            )));
         }
-        let meta = run_mcp_exchange(
-            world,
-            &exchange_url,
-            token,
-            mcp_client_id_flag.as_deref(),
-            &resource,
-            &seat_name,
-            &token_store_ref,
-        )?;
-        let profile_file = profile_path(world, a.last("--profile"));
-        let model = flag_stamp
-            .or_else(|| read_profile(world, a.last("--profile")).and_then(|prior| prior.model));
-        let saved = if let Some(path) = &profile_file {
-            write_profile(
-                path,
-                &Profile {
-                    name: seat_name.clone(),
-                    kind: kind.name.to_string(),
-                    groups: groups.clone(),
-                    enrolled_at: world.now(),
-                    model: model.clone(),
-                    gh: None,
-                    fleet_token_name: None,
-                    notes_token_name: None,
-                    notes_identity: None,
-                    mcp_enrollment: Some(meta.clone()),
-                },
-            )?;
-            Some(path.display().to_string())
-        } else {
-            None
-        };
-        let meta_json = meta.to_json();
-        let mut bootstrap_json = meta_json.clone();
-        bootstrap_json["exchanged"] = json!(true);
-        bootstrap_json["mode"] = json!("mcp_oauth");
-        bootstrap_json["exchange_url"] = json!(exchange_url);
-        let address = match kind.seat {
-            Seat::Connector => format!("channel:{}", kind.address.unwrap_or(&seat_name)),
-            _ => format!("agent:{seat_name}"),
-        };
-        let mut out = json!({
-            "agent": seat_name,
-            "kind": kind.name,
-            "seat": kind.seat.id(),
-            "address": address,
-            "groups": groups,
-            "registered": true,
-            "dry_run": false,
-            "profile": saved,
-            "bootstrap": bootstrap_json,
-            "mcp_enrollment": meta_json,
-            "note": kind.note,
-        });
-        if let (Some(stamp), Some(_)) = (&model, &saved) {
-            let mut m = json!({"provider": stamp.provider, "id": stamp.model});
-            if let Some(variant) = &stamp.variant {
-                m["variant"] = json!(variant);
-            }
-            out["model"] = m;
-        }
-        return Ok((out, EXIT_OK));
     }
 
     // A connector has a fixed channel address and no mailbox to register.
@@ -1232,12 +580,6 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
         groups = boot.groups.clone();
     }
     let profile_file = profile_path(world, a.last("--profile"));
-    // The stamp the saved profile carries: this enrolment's flags
-    // win; absent them, a stamp a previous enrolment recorded is
-    // kept — re-enrolling to refresh legs must not silently drop
-    // the lane's effort producer.
-    let model = flag_stamp
-        .or_else(|| read_profile(world, a.last("--profile")).and_then(|prior| prior.model));
     if let (Some(boot), Some(path)) = (&boot, &profile_file) {
         write_profile(
             path,
@@ -1246,12 +588,10 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                 kind: kind.name.to_string(),
                 groups: groups.clone(),
                 enrolled_at: world.now(),
-                model: model.clone(),
                 gh: None,
                 fleet_token_name: Some(boot.fleet_token_name.clone()),
                 notes_token_name: boot.notes_token_name.clone(),
                 notes_identity: boot.notes_identity.clone(),
-                mcp_enrollment: None,
             },
         )?;
     }
@@ -1274,7 +614,6 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                     kind: kind.name.to_string(),
                     groups: groups.clone(),
                     enrolled_at: world.now(),
-                    model: model.clone(),
                     gh: legs
                         .iter()
                         .find(|l| l.name == "github")
@@ -1283,7 +622,6 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                     fleet_token_name: boot.as_ref().map(|b| b.fleet_token_name.clone()),
                     notes_token_name: boot.as_ref().and_then(|b| b.notes_token_name.clone()),
                     notes_identity: boot.as_ref().and_then(|b| b.notes_identity.clone()),
-                    mcp_enrollment: None,
                 },
             )?;
             Some(path.display().to_string())
@@ -1333,18 +671,6 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
     }
     if let Some(hook) = &wake_hook {
         out["wake_hook"] = hook.clone();
-    }
-    if let (Some(stamp), Some(_)) = (&model, &saved) {
-        // The stamp the saved profile now carries (#4919), echoed
-        // so the enrolling operator can verify the effort producer
-        // landed. Only when a profile was saved: an enrolment that
-        // wrote nothing (dry run, another seat's http agent) must
-        // not claim a stamp.
-        let mut m = json!({"provider": stamp.provider, "id": stamp.model});
-        if let Some(variant) = &stamp.variant {
-            m["variant"] = json!(variant);
-        }
-        out["model"] = m;
     }
     match kind.seat {
         Seat::Binary => {

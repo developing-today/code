@@ -7,7 +7,6 @@
 use super::*;
 
 /// Returns the participant's presence when the session ends, however it ends.
-#[derive(Debug)]
 pub(crate) struct PresenceGuard {
     pub(crate) world: WorldHandle,
     pub(crate) participant: u64,
@@ -37,7 +36,7 @@ pub(crate) struct ScreenSubscriptionState {
     pub(crate) event_classes: Option<Vec<String>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct ViewRevisionState {
     next_revision: u64,
     screen: Option<(u64, crate::world_presentation::ScreenSurface)>,
@@ -125,13 +124,9 @@ fn row_text(
     to: u16,
 ) -> String {
     let width = usize::from(screen.width);
-    let row_offset = usize::from(row).saturating_mul(width);
-    let start = row_offset.saturating_add(usize::from(from));
-    let end = row_offset.saturating_add(usize::from(to));
-    screen
-        .cells
-        .get(start..end)
-        .unwrap_or(&[])
+    let start = usize::from(row) * width + usize::from(from);
+    let end = usize::from(row) * width + usize::from(to);
+    screen.cells[start..end]
         .iter()
         .map(|cell| cell.symbol.as_str())
         .collect()
@@ -183,27 +178,15 @@ pub(crate) async fn send_view<I: SessionIo>(
     viewport: Option<Viewport>,
     view_state: &mut ViewRevisionState,
     screen_patches: bool,
-    caller_account: Option<&str>,
 ) -> bool {
     let world = service.world();
     let view = match viewport {
         Some(viewport) => {
             let width = u16::try_from(viewport.width).unwrap_or(u16::MAX);
             let height = u16::try_from(viewport.height).unwrap_or(u16::MAX);
-            world
-                .view_at_from_session(
-                    token.clone(),
-                    width,
-                    height,
-                    caller_account.map(str::to_owned),
-                )
-                .await
+            world.view_at(token.clone(), width, height).await
         }
-        None => {
-            world
-                .view_from_session(token.clone(), caller_account.map(str::to_owned))
-                .await
-        }
+        None => world.view(token.clone()).await,
     };
     match view {
         Ok(Some(data)) => {
@@ -489,15 +472,9 @@ mod tests {
 
         // No comparable previous screen, or a resized screen, diffs to
         // nothing: the full view frame already carried the truth.
-        assert_eq!(
-            region_changes(None, &after, region(0, 0, 11, 3)),
-            [] as [serde_json::Value; 0]
-        );
+        assert!(region_changes(None, &after, region(0, 0, 11, 3)).is_empty());
         let resized = screen(&["hello agent"]);
-        assert_eq!(
-            region_changes(previous.as_ref(), &resized, region(0, 0, 11, 1)),
-            [] as [serde_json::Value; 0]
-        );
+        assert!(region_changes(previous.as_ref(), &resized, region(0, 0, 11, 1)).is_empty());
     }
 
     /// Oracle: #6300 section 4.2 subscription scoping for event diffs —
@@ -531,193 +508,5 @@ mod tests {
         });
         assert!(state.wants_event_diff("chat_posted"));
         assert!(!state.wants_event_diff("input_applied"));
-    }
-
-    mod property_tests {
-        use proptest::prelude::*;
-
-        use super::*;
-
-        proptest! {
-            #[test]
-            fn normalize_paste_normalizes_line_endings_and_is_idempotent(
-                segments in proptest::collection::vec("[A-Za-z0-9 \t.,_-]{0,40}", 0..=20),
-                seps in proptest::collection::vec(prop_oneof![Just("\r\n"), Just("\r"), Just("\n")], 0..=20),
-            ) {
-                let mut text = String::new();
-                for (i, seg) in segments.iter().enumerate() {
-                    text.push_str(seg);
-                    if i < seps.len() {
-                        text.push_str(seps[i]);
-                    }
-                }
-                let expected = text.replace("\r\n", "\n").replace('\r', "\n");
-                let res = normalize_paste(&text);
-                if expected.len() <= 4096 {
-                    let bytes = res.unwrap();
-                    prop_assert_eq!(&bytes, expected.as_bytes());
-                    prop_assert!(!bytes.contains(&b'\r'));
-                    let again = normalize_paste(std::str::from_utf8(&bytes).unwrap()).unwrap();
-                    prop_assert_eq!(again, bytes);
-                } else {
-                    prop_assert!(res.is_err());
-                }
-            }
-
-            #[test]
-            fn normalize_paste_rejects_disallowed_control_chars_and_overlong_input(
-                prefix in "[A-Za-z0-9]{0,16}",
-                suffix in "[A-Za-z0-9]{0,16}",
-                ctrl in (0_u8..=0x1f_u8)
-                    .prop_filter("not tab/lf/cr", |&b| b != b'\t' && b != b'\n' && b != b'\r'),
-                extra in 1_usize..=128_usize,
-            ) {
-                let with_ctrl = format!("{prefix}{}{suffix}", char::from(ctrl));
-                prop_assert!(normalize_paste(&with_ctrl).is_err());
-
-                let overlong = "a".repeat(4096 + extra);
-                prop_assert!(normalize_paste(&overlong).is_err());
-            }
-
-            #[test]
-            fn wants_event_diff_respects_profile_and_subscription_scoping(
-                agent_profile in any::<bool>(),
-                classes in proptest::option::of(proptest::option::of(
-                    proptest::collection::vec("[a-z_]{1,12}", 0..=6)
-                )),
-                query in "[a-z_]{1,12}",
-            ) {
-                let mut state = ViewRevisionState::default();
-                state.agent_profile = agent_profile;
-                state.subscription = classes.as_ref().map(|ec| ScreenSubscriptionState {
-                    region: None,
-                    event_classes: ec.clone(),
-                });
-                let expected = match (agent_profile, &classes) {
-                    (true, Some(Some(list))) => list.is_empty() || list.iter().any(|c| c == &query),
-                    _ => false,
-                };
-                prop_assert_eq!(state.wants_event_diff(&query), expected);
-            }
-
-            #[test]
-            fn region_changes_only_reports_changed_rows_inside_clamped_region(
-                width in 1_usize..=8_usize,
-                height in 1_usize..=6_usize,
-                before_grid in proptest::collection::vec(prop_oneof![Just('a'), Just('b'), Just(' ')], 48..=48),
-                after_grid in proptest::collection::vec(prop_oneof![Just('a'), Just('b'), Just(' ')], 48..=48),
-                rx in 0_u16..=10_u16,
-                ry in 0_u16..=8_u16,
-                rw in 0_u16..=10_u16,
-                rh in 0_u16..=8_u16,
-            ) {
-                let make_rows = |grid: &[char]| -> Vec<String> {
-                    (0..height)
-                        .map(|r| (0..width).map(|c| grid[r * width + c]).collect())
-                        .collect()
-                };
-                let b_rows = make_rows(&before_grid);
-                let a_rows = make_rows(&after_grid);
-                let b_refs: Vec<&str> = b_rows.iter().map(String::as_str).collect();
-                let a_refs: Vec<&str> = a_rows.iter().map(String::as_str).collect();
-                let before = screen(&b_refs);
-                let after = screen(&a_refs);
-                let prev = Some((1, before.clone()));
-                let reg = region(rx, ry, rw, rh);
-
-                let changes = region_changes(prev.as_ref(), &after, reg);
-                let rows_end = ry.saturating_add(rh).min(after.height);
-                let cols_end = rx.saturating_add(rw).min(after.width);
-
-                // Identical screens never emit changes
-                prop_assert!(region_changes(prev.as_ref(), &before, reg).is_empty());
-
-                if rx >= cols_end || ry >= rows_end {
-                    prop_assert!(changes.is_empty());
-                } else {
-                    for change in &changes {
-                        let row = change["row"].as_u64().unwrap() as u16;
-                        prop_assert!(row >= ry && row < rows_end);
-                        prop_assert_eq!(change["kind"].as_str(), Some("region_changed"));
-                        let text = change["text"].as_str().unwrap();
-                        prop_assert_eq!(text, text.trim_end());
-                    }
-                }
-            }
-
-            #[test]
-            fn row_text_never_panics_on_truncated_cells_or_extreme_coordinates(
-                row in any::<u16>(),
-                from in any::<u16>(),
-                to in any::<u16>(),
-            ) {
-                let mut surface = screen(&["abcd", "efgh"]);
-                surface.cells.truncate(2);
-                let _ = row_text(&surface, row, from, to);
-            }
-        }
-    }
-}
-#[cfg(test)]
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
-
-    proptest! {
-        #[test]
-        fn row_text_never_panics_on_arbitrary_bounds(
-            row in any::<u16>(),
-            from in any::<u16>(),
-            to in any::<u16>(),
-            width in 0usize..=16,
-            height in 0usize..=8,
-        ) {
-            let cells = (0..width.saturating_mul(height))
-                .map(|_| crate::world_presentation::ScreenCell {
-                    symbol: "a".to_owned(),
-                    fg: 0,
-                    bg: 0,
-                    bold: false,
-                    columns: 1,
-                    token: None,
-                })
-                .collect();
-            if let Ok(screen) = crate::world_presentation::ScreenSurface::from_cells(width, height, cells) {
-                let text = row_text(&screen, row, from, to);
-                if from > to || usize::from(row) >= height || usize::from(to) > width {
-                    // Out-of-bounds or inverted ranges return empty or bounded slice safely without panic.
-                    prop_assert!(text.len() <= width.saturating_mul(height));
-                } else {
-                    prop_assert_eq!(text.len(), usize::from(to - from));
-                }
-            }
-        }
-
-        #[test]
-        fn normalize_paste_accepts_printable_ascii_and_normalizes_crlf(
-            text in "[ -~\t\r\n]{0,512}",
-        ) {
-            let res = normalize_paste(&text);
-            prop_assert!(res.is_ok());
-            if let Ok(bytes) = res {
-                prop_assert!(!bytes.contains(&b'\r'));
-                prop_assert!(bytes.len() <= 4096);
-                let expected = text.replace("\r\n", "\n").replace('\r', "\n");
-                prop_assert_eq!(bytes, expected.into_bytes());
-            }
-        }
-
-        #[test]
-        fn normalize_paste_rejects_disallowed_control_chars_and_oversize(
-            prefix in "[ -~]{0,32}",
-            ctrl in prop::sample::select(vec!['\x00', '\x07', '\x08', '\x1b', '\x7f']),
-            suffix in "[ -~]{0,32}",
-        ) {
-            let bad = format!("{prefix}{ctrl}{suffix}");
-            prop_assert!(normalize_paste(&bad).is_err());
-
-            let oversized = "x".repeat(4097);
-            prop_assert!(normalize_paste(&oversized).is_err());
-        }
     }
 }

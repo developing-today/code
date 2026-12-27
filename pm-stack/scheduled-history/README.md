@@ -57,13 +57,12 @@ collect.py list [--task <id>] [--since <ISO>] [--until <ISO>] [--json]
 
 ```
 python3 collect.py collect --dir ~/git/code [--dir <other project> ...]
-python3 test_collect.py
-python3 test_watchdog.py
+python3 test_collect.py   # 13 checks
 ```
 
 Deployment on the laptop: `scheduled-history.service` +
-`scheduled-history.timer` (user units, `OnCalendar=*:0/5`,
-`RandomizedDelaySec=20`, `Persistent=true`). Installing this collector changes NO existing
+`scheduled-history.timer` (user units, 5-minute tick, mirroring
+opencode-usage-export). Installing this collector changes NO existing
 Muse cron job, OpenChamber scheduled task, cadence, or lane count —
 it only reads scheduled-task records (#2174 acceptance constraint).
 
@@ -102,17 +101,3 @@ the burst; declare its window in `--windows` instead.
 python3 watchdog.py check [--store PATH] [--windows FILE] [--stale-multiplier N]
 python3 test_watchdog.py   # 13 checks
 ```
-
-## Schedule Registry
-
-`scheduled-history.timer` (`OnCalendar=*:0/5`, `RandomizedDelaySec=20`,
-`Persistent=true`, triggering `scheduled-history.service`) is tracked in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
-**Surface 2b**. Update the registry whenever the timer cadence, randomization
-window, or deployment state changes.
-
-Nightly CI exercises `pm-stack/scheduled-history/test_collect.py` (`#10423`)
-and `pm-stack/scheduled-history/test_watchdog.py` (`#17780`) via
-[`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
-(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, job `test`), catalogued
-under **Surface 4** in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

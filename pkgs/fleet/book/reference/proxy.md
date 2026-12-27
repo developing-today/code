@@ -4,7 +4,7 @@ The session proxy is the broker every sandbox seat talks through to reach the la
 
 The broker's services map (port → service) is built in: 4799 laptop-agent, 4800 secrets-broker, 4801 queue-broker, 21118 rustdesk. The session broker socket defaults to `~/.cache/laptop-agent/broker.sock` (`FLEET_BROKER_SOCKET` / `[proxy] broker_socket`).
 
-The domain's argv0 alias is `laptop-agent-broker`. Capabilities: `proxy-serve` (serve), `proxy-connect` (connect/init/get/put/copy/ssh — present in every build), `proxy-raw-splice` (splice).
+The domain's argv0 alias is `laptop-agent-broker`. Capabilities: `proxy-serve` (serve), `proxy-connect` (connect/init/get/put/ssh — present in every build), `proxy-raw-splice` (splice).
 
 See also [fleet serve](serve.md) and [Proxy, sessions and recovery](../concepts/proxy.md).
 
@@ -189,12 +189,12 @@ fleet proxy put [--mode OCTAL] [--no-resume] <local-path | -> <laptop-path>
 fleet proxy put -r [--mode OCTAL] [--no-resume] <local-dir> <laptop-dir>
 ```
 
-| Flag                | Argument | Default                                           | Meaning                                                        |
-| ------------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------- |
-| `--mode`            | `OCTAL`  | `0644` for stdin; otherwise the local file's mode | File mode on the laptop.                                       |
-| `--no-resume`       | —        | off (resume on)                                   | Do not resume from an existing deterministic temp; start over. |
-| `-r`, `--recursive` | —        | off                                               | Recursive: upload a directory tree.                            |
-| `-` (as source)     | —        | —                                                 | Read stdin (spooled locally first).                            |
+| Flag            | Argument | Default                                           | Meaning                                                        |
+| --------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------- |
+| `--mode`        | `OCTAL`  | `0644` for stdin; otherwise the local file's mode | File mode on the laptop.                                       |
+| `--no-resume`   | —        | off (resume on)                                   | Do not resume from an existing deterministic temp; start over. |
+| `-r`            | —        | off                                               | Recursive: upload a directory tree.                            |
+| `-` (as source) | —        | —                                                 | Read stdin (spooled locally first).                            |
 
 ### Behaviour
 
@@ -214,36 +214,6 @@ $ fleet proxy put ./result.tar /home/user/build/result.tar
 ```
 
 Uploads the file in 2 MiB chunks; the destination only appears once its hash verifies.
-
-## fleet proxy copy
-
-```
-fleet proxy copy [--mode OCTAL] [--no-resume] <source> <destination>
-```
-
-| Flag          | Argument | Default          | Meaning                                                        |
-| ------------- | -------- | ---------------- | -------------------------------------------------------------- |
-| `--mode`      | `OCTAL`  | as `put` / `get` | File mode at the destination.                                  |
-| `--no-resume` | —        | off (resume on)  | Do not resume from an existing deterministic temp; start over. |
-
-### Behaviour
-
-Copies one file between any two hosts. Each side is a local path or `NAME:PATH`, parsed the scp way: a colon whose prefix is non-empty and holds no `/` makes the side remote, so `./odd:name` stays local. `local`, `localhost` and this host's own fleet location mean the local host; every other name must be a known remote (today `laptop`). Local to remote is a put and remote to local is a get, with the same hash-verified chunked transfer and atomic rename. Remote to remote on the same host is delegated to that host's daemon (#14219): the bytes never pass through this host. The relay through this host is the fallback — for a daemon without the copy route, and for copies between different hosts: it downloads into a local spool, uploads from it, checks that both hashes match and always removes the spool. Local to local is refused (use `cp`). Directories and stdin/stdout stay with `put -r`, `get -` and `put -`.
-
-### Exit codes
-
-- `0` — ok, hash verified and rename committed.
-- `2` — usage (including an unknown remote name or a missing or directory source).
-- `3` — transport.
-- `69` — capability unavailable.
-
-### Example
-
-```console
-$ fleet proxy copy sandbox:/home/hatch/t.txt laptop:/home/user/t.txt
-```
-
-Run on the sandbox, `sandbox` is this host, so this is a put to the laptop.
 
 ## fleet proxy splice
 
@@ -273,24 +243,3 @@ $ fleet proxy splice
 ```
 
 Starts the loopback splice listener on 127.0.0.1:21118 until stopped.
-
-## fleet-udp-forward
-
-Standalone CONNECT-UDP client shim shipped by `fleet-proxy` (`crates/fleet-proxy/src/bin/fleet-udp-forward.rs`, #6109): accepts plain local UDP datagrams, opens CONNECT-UDP sessions through the proxy, and relays replies back.
-
-```
-fleet-udp-forward [--proxy <addr>] [--bind <ip>] (--map <lport>=<host>:<rport>... | --target <host> --ports <set>)
-```
-
-| Flag       | Argument                 | Default          | Meaning                                                                                     |
-| ---------- | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--proxy`  | `<addr>`                 | `127.0.0.1:3132` | CONNECT-UDP proxy endpoint. Scalar; repeating is a usage error (exit `2`, #6139).           |
-| `--bind`   | `<ip>`                   | `127.0.0.1`      | Local IP address to bind UDP listeners on. Scalar; repeating is a usage error (exit `2`).   |
-| `--target` | `<host>`                 | —                | Target host for port-preserving forwarding with `--ports`. Scalar (at most once).           |
-| `--ports`  | `<set>`                  | —                | Port list/range forwarded 1-to-1 to `--target` (e.g. `47998-48010`). Scalar (at most once). |
-| `--map`    | `<lport>=<host>:<rport>` | —                | Explicit local-to-remote UDP port mapping; repeatable.                                      |
-
-### Exit codes
-
-- `0` — clean exit or `-h` / `--help`.
-- `2` — usage (missing/invalid flags, repeated scalar flag, or malformed mapping/port set).

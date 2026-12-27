@@ -80,19 +80,19 @@ just release-lib    # Release build library only
 **For non-just users (direct cargo/nix):**
 
 ```bash
-# Library variant (no web, no ssh) - matches root default features (`sandbox-exec`, `world-state`)
-cargo build                                                  # Debug build
-cargo build --release                                        # Release build
-nix build .#id-lib                                           # Nix package (or: just build-nix-lib)
+# Library variant (no web) - works standalone
+cargo build --no-default-features     # Debug build
+cargo build --release --no-default-features  # Release build
+nix build .#id-lib                    # Nix package (or: just build-nix-lib)
 
-# Web variant (`web`, `sandbox-exec`, `ssh`, `world-state` per `composition/variants.toml`) - requires web assets built first
-cd web && bun install && bun run build && cd ..              # Build web assets
-cargo build --features web,sandbox-exec,ssh,world-state      # Debug build with embedded web UI
-cargo build --release --features web,sandbox-exec,ssh,world-state  # Release build with embedded web UI
-nix build                                                    # Nix package (or: just build-nix)
+# Web variant - requires web assets built first
+cd web && bun install && bun run build && cd ..  # Build web assets
+cargo build                             # Debug build with embedded web UI
+cargo build --release                   # Release build with embedded web UI
+nix build                               # Nix package (or: just build-nix)
 ```
 
-**Build variant tracking:** `scripts/build.sh` tracks the last built variant in `.build-variant` inside `CARGO_TARGET_DIR` (or `target/` when unset) to detect when a rebuild is needed due to a variant change.
+**Build variant tracking:** The build system tracks variants in `target/.build-variant` to detect when rebuild is needed due to variant change.
 
 ## Build, Test, and Lint Commands
 
@@ -123,11 +123,13 @@ Run `id --help` for command list, `id <command> --help` for options. See `crates
 ## Project Structure
 
 ```
-src/                           # Root facade crate (`id`): main.rs, lib.rs re-exports, fileops.rs, graph/, groups/
-crates/                        # 32 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-events,
-│                              #   id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
-│                              #   id-platform-{html,gopher,gemini}, id-client, id-config, id-grants,
-│                              #   id-native-shell, id-hw-shell, id-tui-shell, importers, bridges)
+src/
+├── main.rs, lib.rs, cli.rs    # Entry point, exports, Clap definitions
+├── protocol.rs, store.rs      # Network protocol, storage layer
+├── helpers.rs                 # Parsing/formatting utilities
+├── commands/                  # Command implementations (put, get, find, list, serve, etc.)
+├── repl/                      # REPL runner and input preprocessing
+└── web/                       # Web UI: routes, assets, templates, collab (feature-gated)
 tests/cli_integration.rs       # Integration tests
 ```
 
@@ -149,13 +151,12 @@ tests/cli_integration.rs       # Integration tests
 2. Add unit tests in `#[cfg(test)] mod tests`
 3. Add integration tests in `tests/cli_integration.rs` for CLI behavior
 4. Run `just check` before completing
-5. For a new Roc module in `packages/<pkg>/`, add it to that package's `package [...]` header in the same change, import it with at least one expect in `tests/Consumer.roc`, and list it in `packages/README.md`. Nothing compiles an unexported module, and `python3 scripts/roc_package_modules.py` fails on it. Write current Roc: `or`, `and` and `!` (not `||`, `&&` or `not`), `Bool.True`/`Bool.False`, and `List.fold` (not `List.walk`). Declare a record as a plain alias (`State : { ... }`) when its values are compared with `==`. Don't name a module after a builtin type such as `Range`. Import id-foundation's `Ascii`, `JsonString` and `Sat` instead of copying byte, JSON-string or saturating helpers (see "One module per concept" in `packages/README.md`)
 
 When tests fail: ensure failure relates to your change, make tests _correct_ not just passing, update tests if behavior changed intentionally.
 
 ## Documenting Design & Architecture Decisions
 
-For significant changes, **document first, then implement**. See [`doc/DOCUMENTATION_PROTOCOL.md`](../../doc/DOCUMENTATION_PROTOCOL.md) for the full protocol.
+For significant changes, **document first, then implement**. See [`docs/DOCUMENTATION_PROTOCOL.md`](docs/DOCUMENTATION_PROTOCOL.md) for the full protocol.
 
 **When to create docs** (load the protocol if any apply):
 

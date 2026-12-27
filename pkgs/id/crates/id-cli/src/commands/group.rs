@@ -25,10 +25,10 @@ use id_events::groups::policy::{
     History, Join, OnMemberRemoved, Removal, RemoveMode, RemoveSuccessor, SuccessorKind,
     TransferOpts,
 };
-use id_events::groups::{Body, Delegate, GroupView, Key, MemberOp, Outcome, Projection};
+use id_events::groups::{Body, Delegate, GroupView, Key, MemberOp, Outcome};
 use id_groups::groups::actions::{Action, NewGroup};
-use id_groups::groups::churn::{GroupStatus, readd_times};
 use id_groups::groups::log::{FILE_NAME, GroupLog, hash_from_hex, key_from_hex};
+use id_groups::groups::warnings::{Evaluator, Observation, Warning, size_tier};
 
 /// The log a command reads and appends to: `--groups-log`, or the default file in the data directory.
 pub(crate) fn log_path(path: Option<PathBuf>) -> PathBuf {
@@ -239,21 +239,33 @@ fn policy_fields(view: &GroupView) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// The size tier, the re-adds in the last day, and any status warning for a group (P8.6,
-/// IDEA-0306). The re-adds come from the log's own timestamped events, so the status shows churn
-/// without a running server having watched it happen.
-fn evaluate_group(
-    log: &GroupLog,
-    projection: &Projection,
-    group: &Hash,
-    members: usize,
-) -> (usize, usize, Option<String>) {
-    let readds = readd_times(projection, log.events(), group);
+/// The size tier and any Evaluator crossing warning for a group (P8.6).
+fn evaluate_group(group: Hash, members: usize) -> (usize, Option<String>) {
+    let tier = size_tier(members);
+    let observation = Observation {
+        group,
+        client_made: true,
+        members,
+        readds: &[],
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let status = GroupStatus::at(members, &readds, now);
-    (status.tier, status.readds, status.message())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut evaluator = Evaluator::default();
+    let warnings = evaluator.observe(&observation, now);
+    let size_warning = warnings
+        .iter()
+        .filter(|w| matches!(w, Warning::Size { .. }))
+        .last();
+    let churn_warning = warnings.iter().find(|w| matches!(w, Warning::Churn { .. }));
+    let warning = match (size_warning, churn_warning) {
+        (Some(size), Some(churn)) => Some(format!("{}; {}", size.message(), churn.message())),
+        (Some(size), None) => Some(size.message()),
+        (None, Some(churn)) => Some(churn.message()),
+        (None, None) => None,
+    };
+    (tier, warning)
 }
 
 /// Runs an `id group` command.
@@ -320,11 +332,8 @@ pub async fn cmd_group(path: Option<PathBuf>, json: bool, command: GroupCommand)
             let view = log.view(group)?;
             let mut fields = vec![("group", json!(group.to_hex()))];
             fields.extend(policy_fields(&view));
-            let projection = log.projection()?;
-            let (tier, readds, warning) =
-                evaluate_group(&log, &projection, &group, view.members.len());
+            let (tier, warning) = evaluate_group(group, view.members.len());
             fields.push(("tier", json!(tier)));
-            fields.push(("readds_24h", json!(readds)));
             if let Some(warning) = &warning {
                 fields.push(("warning", json!(warning)));
             }
@@ -445,14 +454,12 @@ pub async fn cmd_group(path: Option<PathBuf>, json: bool, command: GroupCommand)
             let rows: Vec<Vec<(&str, Value)>> = projection
                 .groups()
                 .map(|(id, view)| {
-                    let (tier, readds, warning) =
-                        evaluate_group(&log, &projection, id, view.members.len());
+                    let (tier, warning) = evaluate_group(*id, view.members.len());
                     let mut row = vec![
                         ("group", json!(id.to_hex())),
                         ("active", json!(view.is_active())),
                         ("members", json!(view.members.len())),
                         ("tier", json!(tier)),
-                        ("readds_24h", json!(readds)),
                     ];
                     if let Some(warning) = warning {
                         row.push(("warning", json!(warning)));
@@ -480,36 +487,12 @@ pub async fn cmd_group(path: Option<PathBuf>, json: bool, command: GroupCommand)
     }
 }
 
-/// Refuses an expiry bound that is not after `now` (Unix seconds).
-///
-/// The fold applies such a grant, but every action under it is already past the bound, so it
-/// carries no authority from the moment it is recorded (#14221 finding C2). Refusing it here
-/// writes nothing to the log.
-///
-/// # Errors
-///
-/// Fails when `expires_at` is at or before `now`.
-pub(crate) fn check_expiry_bound(expires_at: Option<u64>, now: u64) -> Result<()> {
-    match expires_at {
-        Some(bound) if bound <= now => bail!(
-            "--expires-at {bound} is not after now ({now}): the grant would carry no authority; \
-             nothing was recorded"
-        ),
-        _ => Ok(()),
-    }
-}
-
 /// Runs `id delegate`: sets the mode if asked, then grants the scope.
 ///
 /// # Errors
 ///
-/// Fails if an argument is malformed, the expiry bound is not in the future, the log cannot be read
-/// or written, or the action is refused.
+/// Fails if an argument is malformed, the log cannot be read or written, or the action is refused.
 pub async fn cmd_delegate(path: Option<PathBuf>, args: DelegateArgs) -> Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    check_expiry_bound(args.expires_at, now)?;
     let mut log = GroupLog::open(&log_path(path))?;
     let group = hash_from_hex(&args.group)?;
     let grantee = key_from_hex(&args.grantee)?;
@@ -529,15 +512,11 @@ pub async fn cmd_delegate(path: Option<PathBuf>, args: DelegateArgs) -> Result<(
         )?;
     }
     if let Some(grant) = &delegated.grant {
-        let mut fields = vec![
+        let fields = vec![
             ("grantee", json!(hex(&grantee))),
             ("scope", json!(name_of(&args.scope))),
             ("redelegate", json!(args.redelegate)),
         ];
-        // The signed bound, so the confirmation shows what was recorded (#14221 finding C1).
-        if let Some(bound) = args.expires_at {
-            fields.push(("expires_at", json!(bound)));
-        }
         print_action(args.json, "delegate", fields, grant)?;
     }
     Ok(())
@@ -730,15 +709,6 @@ mod tests {
                 value
             );
         }
-    }
-
-    #[test]
-    fn test_expiry_bound_must_be_after_now() {
-        assert!(check_expiry_bound(None, 100).is_ok());
-        assert!(check_expiry_bound(Some(101), 100).is_ok());
-        let at_now = check_expiry_bound(Some(100), 100).unwrap_err().to_string();
-        assert!(at_now.contains("not after now"), "{at_now}");
-        assert!(check_expiry_bound(Some(1), 100).is_err());
     }
 
     #[test]

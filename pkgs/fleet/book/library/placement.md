@@ -87,7 +87,7 @@ consumes each:
 | `public_targets_only`    | bool, optional    | Only `fleet-forks` (`true`). Eligibility does a live `GET /repos/{target}` and requires `"private": false`                                                                                                                                                                                                      |
 | `host_surface`           | string, optional  | Only `fleet-org-blacksmith` (`"fleet-org"`): records which github-actions surface hosts this Blacksmith variant. Documentation-level linkage; the Blacksmith adapter dispatches its own surface's repo/workflow directly                                                                                        |
 | `budget`                 | object, optional  | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`                                                                                                                                                                                                      |
-| `max_live`               | integer, optional | Only `codespace-overflow` (`3`). **Advisory**: printed in the capacity summary only, never enforced                                                                                                                                                                                                             |
+| `max_live`               | integer, optional | Only `codespace-overflow` (`3`). Printed in the capacity summary only; **never enforced**                                                                                                                                                                                                                       |
 
 ### The seven shipped surfaces
 
@@ -118,7 +118,7 @@ From the shipped `owners` object:
 Only `concurrent_jobs_cap` is read as the cap: an owner missing from
 `owners`, or a missing field, yields cap **0** — zero free slots, so the
 surface is unusable in Tier 1. `plan` and `private_minutes_monthly` are
-never read by the placement code; they are advisory registry documentation.
+never read by the placement code; they are registry documentation.
 For a macOS job the effective cap is
 `min(concurrent_jobs_cap, concurrent_macos_cap)` — 5 for every shipped
 owner — and the adapter deliberately counts _all_ of the owner's active
@@ -151,8 +151,7 @@ spending cap, not a workflow input, not persisted.
 
 By contrast, the codespace budget numbers (`core_hours_monthly: 180`,
 `max_live: 3`) appear only in a capacity _summary string_. Neither is
-measured or enforced anywhere (both are advisory); dispatch does not count
-live codespaces.
+measured or enforced anywhere; dispatch does not count live codespaces.
 
 ## Reading and extending the registry
 
@@ -188,8 +187,8 @@ The engine's vocabulary, as researched from the module:
 
 - **The job**: `{repo, command, ref, runner, platform, container,
 surface_pin, preferred_surface, previous_run_id, previous_run_repo,
-push_nix_cache, actions_cache, actions_cache_restore_keys, laptop_tiers,
-allow_paid_blacksmith, timeout_minutes}` — exactly the fields a session record stores
+push_nix_cache, actions_cache, actions_cache_restore_keys,
+allow_paid_blacksmith}` — exactly the fields a session record stores
   under `job` (below). `runner` is `auto | github | blacksmith`;
   `platform` is `linux | macos`. A job pinning `runner=blacksmith`
   makes every github-actions adapter ineligible, and vice versa for
@@ -267,19 +266,17 @@ A session record (dispatched case):
 ```json
 {
   "handle": "fp_…",
-  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "laptop_tiers": null, "allow_paid_blacksmith": 0.0, "timeout_minutes": null },
-  "placement_path": "coordinator",
+  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "allow_paid_blacksmith": 0.0 },
   "surface": "fleet-org",
   "surface_kind": "github-actions",
   "runner_repo": "developing-today/fleet",
   "portable_id": "developing-today/fleet#45146933211",
   "decision_reasoning": ["…"],
-  "owner_load_coverage": { "…": "…" },
   "run_id": 45146933211,
   "run_url": "https://github.com/developing-today/fleet/actions/runs/45146933211",
   "state": "queued|dispatched|running|succeeded|failed|cancelled",
   "submitted_by": "<USER>@<hostname>",
-  "actor": "user token (dispatch_as: user)",
+  "actor": "developing-today[bot] (GitHub App dispatch)",
   "created_at": "YYYY-MM-DDTHH:MM:SSZ",
   "updated_at": "YYYY-MM-DDTHH:MM:SSZ",
   "note": "…",
@@ -300,26 +297,9 @@ Field notes an embedder must know:
 - Initial state: the adapter's `terminal_state` if set (codespace
   dispatches are created already-terminal), else `queued` if a run was
   correlated, else `dispatched`.
-- `actor` names the chosen surface's auth route:
-  `developing-today[bot] (GitHub App dispatch)`, `user token
-(dispatch_as: user)`, `user gh CLI credentials (codespace)`, `laptop
-handoff (no remote dispatch)`, or `none (no surface dispatched)`. A
-  coordinator grant rewrites it for the granted surface.
-- `job.laptop_tiers` carries optional laptop credential tier names
-  (`t1`, `t2`, and/or `t3`, never credential values) provisioned inside
-  `fleet-command.yml` jobs.
-- `job.timeout_minutes` is the `--timeout-minutes` value (5–120) or null;
-  it is sent as the workflow's `timeout_minutes` input only to
-  `fleet-command.yml` surfaces, and null leaves the workflow default (60).
-- `placement_path` is `"coordinator"` when served by the central
-  placement coordinator (`COORD_BUDGET = 5s`,
-  `CLAIM_ESTIMATE_MINUTES = 10.0`), or `"singular-fallback"` (with
-  `coord_error` populated) when the coordinator is unreachable or
-  disabled via `FLEET_PLACE_COORD=off`. The broker session mirror uses
-  `REMOTE_BUDGET = 5s` and `SYNC_BATCH = 100` and is disabled via
-  `FLEET_PLACE_REMOTE=off`. GitHub App installation tokens invoke
-  `$FLEET_PAPERWORK` (defaulting to
-  `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py`).
+- `actor` is hardcoded to the App string even for `dispatch_as: "user"`
+  surfaces — a known inaccuracy in the record for the majority of
+  shipped surfaces. Do not build attribution on it.
 - `blacksmith_dispatches` entries are `{handle, month, minutes,
 run_id, note, reconciled}`: appended with `minutes: 0.0` at dispatch,
   then reconciled to the run's real duration (rounded to 2 dp) when the
@@ -343,9 +323,11 @@ the same one the binary uses — depend on `fleet-queue` with the
 `fleet_queue::client::run` with a dispatch-shaped argument vector, or
 through the placement entry points directly.
 
-This example shows the `client::run` route from
-[The queue client](queue-client.md); the verified `cmd_*` signatures
-appear below.
+This example is illustrative: the `client::run` route uses the verified
+entry point from [The queue client](queue-client.md); the exact
+signatures of the individual `cmd_*` placement functions were not
+verified in this pass, so they are not presented as checked signatures
+here.
 
 ```toml
 # Cargo.toml

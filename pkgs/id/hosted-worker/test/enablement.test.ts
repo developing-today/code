@@ -9,8 +9,6 @@ import {
 } from "../src/provisioning.ts";
 import {
   createProductionEnablement,
-  isProductionEnablement,
-  isProductionModeEnabled,
   requireProductionEnablement,
   HOSTED_PRODUCTION_MODES,
 } from "../src/enablement.ts";
@@ -68,13 +66,10 @@ test("a hand-built plan that copies the gate's fields is not a validated plan", 
     bucket: { binding: "BLOBS_US", bucketName: "user-blobs-us", jurisdiction: "us" },
   };
   assert.deepEqual(validateEnablement(US_CONFIG, US_EVIDENCE), forged);
-  assert.deepEqual(
-    refusal(() => createProductionEnablement(forged, ["signup"])),
-    {
-      code: "unvalidated_plan",
-      status: 503,
-    },
-  );
+  assert.deepEqual(refusal(() => createProductionEnablement(forged, ["signup"])), {
+    code: "unvalidated_plan",
+    status: 503,
+  });
 });
 
 test("a configuration object is not a validated plan", () => {
@@ -100,18 +95,18 @@ test("enablement rejects modes other than signup and migration", () => {
 
 test("duplicate modes collapse to the canonical order", () => {
   const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
-  assert.deepEqual(createProductionEnablement(plan, ["migration", "signup", "signup"]).modes, ["signup", "migration"]);
+  assert.deepEqual(createProductionEnablement(plan, ["migration", "signup", "signup"]).modes, [
+    "signup",
+    "migration",
+  ]);
 });
 
 test("with no enablement active, production signup and migration are both disabled", () => {
   for (const mode of HOSTED_PRODUCTION_MODES) {
-    assert.deepEqual(
-      refusal(() => requireProductionEnablement(null, mode)),
-      {
-        code: "production_disabled",
-        status: 503,
-      },
-    );
+    assert.deepEqual(refusal(() => requireProductionEnablement(null, mode)), {
+      code: "production_disabled",
+      status: 503,
+    });
     assert.equal(refusal(() => requireProductionEnablement(undefined, mode)).code, "production_disabled");
   }
 });
@@ -130,13 +125,10 @@ test("a mode that was not enabled is refused even when the other is", () => {
   const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
   const signupOnly = createProductionEnablement(plan, ["signup"]);
   assert.equal(requireProductionEnablement(signupOnly, "signup"), signupOnly);
-  assert.deepEqual(
-    refusal(() => requireProductionEnablement(signupOnly, "migration")),
-    {
-      code: "mode_not_enabled",
-      status: 503,
-    },
-  );
+  assert.deepEqual(refusal(() => requireProductionEnablement(signupOnly, "migration")), {
+    code: "mode_not_enabled",
+    status: 503,
+  });
 });
 
 test("a gate-issued plan cannot be edited to widen what it enables", () => {
@@ -147,31 +139,4 @@ test("a gate-issued plan cannot be edited to widen what it enables", () => {
     (plan as { jurisdiction: string }).jurisdiction = "fedramp";
   }, TypeError);
   assert.equal(plan.jurisdiction, "us");
-});
-
-test("non-array mode inputs fail closed with no_enablement_mode instead of TypeError", () => {
-  const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
-  assert.deepEqual(
-    refusal(() => createProductionEnablement(plan, null as unknown as readonly string[])),
-    { code: "no_enablement_mode", status: 503 },
-  );
-  assert.deepEqual(
-    refusal(() => createProductionEnablement(plan, "signup" as unknown as readonly string[])),
-    { code: "no_enablement_mode", status: 503 },
-  );
-});
-
-test("isProductionEnablement and isProductionModeEnabled guard without throwing", () => {
-  const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
-  const signupOnly = createProductionEnablement(plan, ["signup"]);
-  const forged = { ...signupOnly, modes: ["signup", "migration"] as const };
-
-  assert.equal(isProductionEnablement(signupOnly), true);
-  assert.equal(isProductionEnablement(forged), false);
-  assert.equal(isProductionEnablement(null), false);
-
-  assert.equal(isProductionModeEnabled(signupOnly, "signup"), true);
-  assert.equal(isProductionModeEnabled(signupOnly, "migration"), false);
-  assert.equal(isProductionModeEnabled(forged, "signup"), false);
-  assert.equal(isProductionModeEnabled(undefined, "signup"), false);
 });

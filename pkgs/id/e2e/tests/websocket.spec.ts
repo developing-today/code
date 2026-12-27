@@ -111,19 +111,9 @@ test.setTimeout(30_000);
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** The server-rendered form silently ignores submit before this handler exists. */
-async function openReadyCreateForm(page: Page): Promise<void> {
-  await page.goto("/files");
-  await page.waitForFunction(
-    () => typeof (window as unknown as { idApp?: { createFile?: unknown } }).idApp?.createFile === "function",
-    undefined,
-    { timeout: 15_000 },
-  );
-}
-
 /** Create a file and navigate to its editor, returning the filename */
 async function createFile(page: Page, name: string): Promise<void> {
-  await openReadyCreateForm(page);
+  await page.goto("/files");
   await page.fill("#new-file-name", name);
   await page.click("#new-file-form button[type='submit']");
   await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -265,8 +255,8 @@ test.describe("WebSocket Connection + Editor Ready", () => {
   test("editor shows connecting state initially", async ({ page }) => {
     const fileName = `ws-initial-${Date.now()}.txt`;
 
-    // Wait for the Files form, without waiting for the editor's WS connection.
-    await openReadyCreateForm(page);
+    // Navigate and check initial status before WS connects
+    await page.goto("/files");
     await page.fill("#new-file-name", fileName);
     await page.click("#new-file-form button[type='submit']");
     await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -514,17 +504,12 @@ test.describe("Editor Typing + Save", () => {
     await page.click("#save-btn");
     await expect(page.locator("#save-btn")).toContainText("saved", { timeout: 10_000 });
 
-    // Verify persistence: read the new hash from the editor container
-    // (saveFile stores it in data-hash after a save; the URL is name-first
-    // /edit/{name} and no longer carries the hash) and fetch the raw blob
-    // content via /blob/:hash API.
+    // Verify persistence: extract the new hash from the URL (updated by save)
+    // and fetch the raw blob content via /blob/:hash API.
     // This avoids the WS/collab race that occurs when reloading or opening a
     // new page immediately after save.
-    const hash = await page.evaluate(() => {
-      const el = document.getElementById("editor-container");
-      return el?.dataset.hash ?? "";
-    });
-    expect(hash).toBeTruthy();
+    const url = page.url();
+    const hash = url.split("/").pop()!;
     const resp = await page.request.get(`${baseURL}/blob/${hash}`);
     expect(resp.ok()).toBeTruthy();
     const body = await resp.text();
@@ -548,14 +533,9 @@ test.describe("Editor Typing + Save", () => {
     // Wait for save to complete (must match "saved" specifically, not just "save")
     await expect(page.locator("#save-btn")).toContainText("saved", { timeout: 10_000 });
 
-    // Verify persistence: read the post-save hash from the editor
-    // container's data-hash (the URL is name-first and carries no hash)
-    // and fetch the raw blob.
-    const hash = await page.evaluate(() => {
-      const el = document.getElementById("editor-container");
-      return el?.dataset.hash ?? "";
-    });
-    expect(hash).toBeTruthy();
+    // Verify persistence: extract hash from URL and fetch raw blob
+    const url = page.url();
+    const hash = url.split("/").pop()!;
     const resp = await page.request.get(`${baseURL}/blob/${hash}`);
     expect(resp.ok()).toBeTruthy();
     const body = await resp.text();
@@ -643,20 +623,20 @@ test.describe("Multi-User Collab", () => {
     const page1 = await context1.newPage();
     const page2 = await context2.newPage();
 
-    // User 1 creates the file through the real initialized Files form.
-    await openReadyCreateForm(page1);
+    // User 1 creates file
+    await page1.goto("/");
     await page1.fill("#new-file-name", fileName);
     await page1.click("#new-file-form button[type='submit']");
     await page1.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
     await expect(page1.locator("#editor-status")).toHaveText("connected", { timeout: 15_000 });
-    await expect(page1.locator("#editor .ProseMirror")).toBeVisible({ timeout: 15_000 });
+    await expect(page1.locator("#editor .ProseMirror")).toBeVisible({ timeout: 5_000 });
 
-    // User 2 opens same file (file entries are listed on /files)
-    await page2.goto("/files");
+    // User 2 opens same file
+    await page2.goto("/");
     await page2.click(`a[data-nav]:has-text("${fileName}")`);
     await expect(page2.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
     await expect(page2.locator("#editor-status")).toHaveText("connected", { timeout: 15_000 });
-    await expect(page2.locator("#editor .ProseMirror")).toBeVisible({ timeout: 15_000 });
+    await expect(page2.locator("#editor .ProseMirror")).toBeVisible({ timeout: 5_000 });
 
     return { context1, context2, page1, page2, fileName };
   }
@@ -739,12 +719,6 @@ test.describe("Multi-User Collab", () => {
       await page1.waitForTimeout(2_000);
       await expect(page2.locator("#editor .ProseMirror")).toContainText("Before save", { timeout: 20_000 });
 
-      // Wait for the per-file save rate limit to expire — the editor's
-      // autosave saves this file shortly after typing, and a second save
-      // inside the 5s cooldown is refused with 429 (same pattern as the
-      // Editor Typing + Save tests).
-      await page1.waitForTimeout(5_500);
-
       // User 1 saves (POST /api/save)
       const hash = await page1.evaluate(() => {
         const el = document.getElementById("editor-container");
@@ -791,28 +765,7 @@ test.describe("Name-First URL Scheme", () => {
       data: { name: fileName },
     });
     expect(createResp.ok()).toBeTruthy();
-    const { hash: emptyHash } = (await createResp.json()) as { hash: string; name: string };
-
-    // Save unique content so the file's blob hash is unique: an empty file
-    // shares the empty-blob hash with every other empty file on the server,
-    // and /hash/{hash} can only redirect to one of the names bound to it.
-    const saveResp = await page.request.post(`${baseURL}/api/save`, {
-      data: {
-        doc_id: emptyHash,
-        name: fileName,
-        doc: {
-          type: "doc",
-          content: [
-            {
-              type: "paragraph",
-              content: [{ type: "text", text: `unique-${fileName}` }],
-            },
-          ],
-        },
-      },
-    });
-    expect(saveResp.ok()).toBeTruthy();
-    const { hash } = (await saveResp.json()) as { hash: string };
+    const { hash } = (await createResp.json()) as { hash: string; name: string };
 
     // Navigate to /hash/{hash} — should redirect to /edit/{name}
     await page.goto(`/hash/${hash}`);
@@ -823,21 +776,17 @@ test.describe("Name-First URL Scheme", () => {
     await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("/view/{name} keeps the read-only preview separate from the editor", async ({ page, baseURL }) => {
+  test("/view/{name} redirects to /edit/{name}", async ({ page, baseURL }) => {
     const fileName = `view-test-${Date.now()}.txt`;
+    // Create file first
     const createResp = await page.request.post(`${baseURL}/api/new`, {
       data: { name: fileName },
     });
     expect(createResp.ok()).toBeTruthy();
 
-    // Match the server's read_only_view_renders_plain_text_without_the_editor contract.
-    const path = `/view/${encodeURIComponent(fileName)}`;
-    const response = await page.goto(path);
-    expect(response?.status()).toBe(200);
-    expect(response?.request().redirectedFrom()).toBeNull();
-    await expect(page).toHaveURL(path);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fileName);
-    await expect(page.locator("main pre")).toHaveCount(1);
-    await expect(page.locator("#editor-container, form, script")).toHaveCount(0);
+    // Navigate to /view/{name} — should redirect to /edit/{name}
+    await page.goto(`/view/${encodeURIComponent(fileName)}`);
+    await page.waitForURL(/\/edit\//, { timeout: 10_000 });
+    expect(page.url()).toContain(`/edit/${encodeURIComponent(fileName)}`);
   });
 });

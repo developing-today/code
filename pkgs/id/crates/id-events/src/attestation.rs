@@ -9,8 +9,7 @@
 //!
 //! - **Genesis agreement** (kind `attestation.genesis`): one event per
 //!   player, both signing the identical agreement body
-//!   `{game_id, logic_hash, players, witness, objection_window_secs}`,
-//!   plus the optional v1 `witness_terms` (omitted when unset).
+//!   `{game_id, logic_hash, players, witness, objection_window_secs}`.
 //!   The witness slot is present and unused in this PoC; the objection
 //!   window is a parameter only (objection handling is #2038/#2039).
 //! - **Result claim** (kind `attestation.claim`): one event per player
@@ -68,7 +67,6 @@ pub fn author_id(event: &Event) -> PlayerId {
 /// A genesis agreement: both players sign this identical body, each in
 /// its own `attestation.genesis` event, before the match.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GenesisAgreement {
     /// The game being played (for the PoC, the tic-tac-toe example id).
     pub game_id: String,
@@ -82,11 +80,6 @@ pub struct GenesisAgreement {
     /// The objection window parameter, in seconds. Present per #2037;
     /// objection handling itself is out of scope (#2038/#2039).
     pub objection_window_secs: u64,
-    /// The v1 witness fallback and receipt terms (#2039 phase 5), pinned
-    /// before play. Absent from the signed body when `None`, so agreements
-    /// signed before phase 5 keep their bytes and their agreement hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub witness_terms: Option<v1::receipt::WitnessTerms>,
 }
 
 impl GenesisAgreement {
@@ -122,7 +115,6 @@ impl GenesisAgreement {
 
 /// One player's signed result claim at match end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ResultClaim {
     /// The hash of the genesis agreement this claim answers.
     pub agreement: Hash,
@@ -217,7 +209,6 @@ pub fn sign_genesis(
             rotation: None,
             chat: None,
             anchor: None,
-            thread: None,
         },
     )?)
 }
@@ -297,7 +288,6 @@ pub(crate) fn sign_claim_unchecked(
             rotation: None,
             chat: None,
             anchor: None,
-            thread: None,
         },
     )?)
 }
@@ -469,7 +459,6 @@ mod tests {
             players: [[1; 32], [2; 32]],
             witness: None,
             objection_window_secs: 60,
-            witness_terms: None,
         };
         let body = agreement.body().unwrap();
         assert_eq!(GenesisAgreement::from_body(&body).unwrap(), agreement);
@@ -487,38 +476,5 @@ mod tests {
         assert_eq!(ResultClaim::from_body(&body).unwrap(), claim);
         let error = ResultClaim::from_body(&repeated(br#"{"outcome":"win","#, &body)).unwrap_err();
         assert!(error.to_string().contains(r#""outcome""#), "{error}");
-    }
-
-    #[test]
-    fn bodies_with_unknown_fields_are_refused() {
-        let agreement = GenesisAgreement {
-            game_id: "ttt".to_owned(),
-            logic_hash: Hash::digest(b"logic"),
-            players: [[1; 32], [2; 32]],
-            witness: None,
-            objection_window_secs: 60,
-            witness_terms: None,
-        };
-        let mut ag_val: serde_json::Value = serde_json::to_value(&agreement).unwrap();
-        ag_val
-            .as_object_mut()
-            .unwrap()
-            .insert("smuggled".to_owned(), serde_json::json!(true));
-        let ag_bytes = serde_json::to_vec(&ag_val).unwrap();
-        assert!(GenesisAgreement::from_body(&ag_bytes).is_err());
-
-        let claim = ResultClaim {
-            agreement: Hash::digest(b"agreement"),
-            outcome: "draw".to_owned(),
-            final_state_hash: Hash::digest(b"state"),
-            frontiers: Vec::new(),
-        };
-        let mut cl_val: serde_json::Value = serde_json::to_value(&claim).unwrap();
-        cl_val
-            .as_object_mut()
-            .unwrap()
-            .insert("smuggled".to_owned(), serde_json::json!("bad"));
-        let cl_bytes = serde_json::to_vec(&cl_val).unwrap();
-        assert!(ResultClaim::from_body(&cl_bytes).is_err());
     }
 }

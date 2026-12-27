@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "96004356981f057fca1bc1fa57c29a6160db3dde72600b259b715aa77a91bf24"
+export const OPERATION_FINGERPRINT = "da584569030ee496cfdaba3e7bb83a68741d79c2278e7e137e0db3e622e7d008"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -383,22 +383,6 @@ export const OPS: Record<string, OpSpec> = {
     },
     response: "json",
   },
-  generate: {
-    method: "POST",
-    path: "/v1/generate",
-    params: {
-      prompt: { in: "body", required: true },
-      system: { in: "body" },
-      model: { in: "body" },
-      maxTokens: { in: "body" },
-      stop: { in: "body" },
-      timeout: { in: "body" },
-      schema: { in: "body" },
-      session: { in: "body" },
-      context: { in: "body" },
-    },
-    response: "json",
-  },
   globals: {
     method: "GET",
     path: "/v1/globals.d.ts",
@@ -421,12 +405,9 @@ export const OPS: Record<string, OpSpec> = {
     path: "/v1/intent",
     params: {
       prompt: { in: "body", required: true },
-      scope: { in: "body" },
       autonomy: { in: "body" },
       placeholders: { in: "body" },
       session: { in: "body" },
-      provider: { in: "body" },
-      model: { in: "body" },
     },
     response: "json",
   },
@@ -778,25 +759,9 @@ export const OPS: Record<string, OpSpec> = {
     },
     response: "json",
   },
-  session_kill: {
-    method: "POST",
-    path: "/v1/session/kill",
-    params: {
-      session: { in: "body", required: true },
-    },
-    response: "json",
-  },
   session_release: {
     method: "POST",
     path: "/v1/session/release",
-    params: {
-      session: { in: "body", required: true },
-    },
-    response: "json",
-  },
-  session_resume: {
-    method: "POST",
-    path: "/v1/session/resume",
     params: {
       session: { in: "body", required: true },
     },
@@ -1301,13 +1266,6 @@ export class DaemonOps {
   }
 
   /**
-   * Ask the configured model for text from a script. `POST /v1/generate`.
-   */
-  generate(args: { prompt: string; system?: string; model?: string; maxTokens?: number; stop?: unknown[]; timeout?: string; schema?: Record<string, unknown>; session?: string; context?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
-    return this.invoke("generate", args, opts) as Promise<unknown>
-  }
-
-  /**
    * Ambient declarations for the installed globals. `GET /v1/globals.d.ts`.
    */
   globals(args: { ns?: string; profile?: string; skipDefault?: "0" | "1"; allProfiles?: "0" | "1" } = {}, opts: CallOptions = {}): Promise<Response> {
@@ -1324,7 +1282,7 @@ export class DaemonOps {
   /**
    * A request in words, a script back. `POST /v1/intent`.
    */
-  intent(args: { prompt: string; scope?: "recipes" | "ops"; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string; provider?: string; model?: string }, opts: CallOptions = {}): Promise<unknown> {
+  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("intent", args, opts) as Promise<unknown>
   }
 
@@ -1623,28 +1581,11 @@ export class DaemonOps {
   }
 
   /**
-   * End the instances a session created, even when busy. `POST /v1/session/kill`.
-   * Privileged: it changes the daemon rather than reading it.
-   * Destructive: it cannot be undone, and other callers are affected.
-   */
-  sessionKill(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
-    return this.invoke("session_kill", args, opts) as Promise<unknown>
-  }
-
-  /**
    * Free the instances a finished caller created. `POST /v1/session/release`.
    * Privileged: it changes the daemon rather than reading it.
    */
   sessionRelease(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("session_release", args, opts) as Promise<unknown>
-  }
-
-  /**
-   * Rejoin a session's still-warm instances. `POST /v1/session/resume`.
-   * Privileged: it changes the daemon rather than reading it.
-   */
-  sessionResume(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
-    return this.invoke("session_resume", args, opts) as Promise<unknown>
   }
 
   /**

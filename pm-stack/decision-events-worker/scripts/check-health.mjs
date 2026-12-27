@@ -1,6 +1,6 @@
 // Usage: node scripts/check-health.mjs --url HTTPS_URL --version FULL_SHA
 // Strictly accepts those two flags once each; rejects any other argument.
-import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function matchesHealth(payload, expectedVersion) {
@@ -54,13 +54,7 @@ async function waitForHealthyVersion(url, expectedVersion) {
   throw new Error(`health check did not report ${expectedVersion}; last answer: ${lastAnswer}`);
 }
 
-// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
-const invokedDirectly = (() => {
-  try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-  } catch { return false; }
-})();
-if (invokedDirectly) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { url, version } = parseArgs(process.argv.slice(2));
     await waitForHealthyVersion(url, version);

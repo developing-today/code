@@ -23,13 +23,11 @@ The verbs split by which token they use and which routes they call.
 
 **Central verbs** (the owner token — full control):
 
-| Verb                                                                                                                                       | Route                                     | Behaviour                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `send --to <targets> [--command] [--sender NAME] <text \| ->`                                                                              | `POST /api/<owner-token>/fleet/send`      | Targets: `agent:<name>` (or a bare name; the name may be a glob, `agent:f*`), `group:<name>`, `all`; repeat `--to` or comma-separate. `--limit N` delivers to only the first N matches, and the answer is the match report. `send --broaden <batch>` instead re-delivers an earlier pattern send's text to the matches its limit left over. `--command` marks the item a command (default: a plain message). `-` reads the text from stdin. |
-| `offer --to <targets> --slots N [--command] [--sender NAME] [--ttl SECS] <text \| ->`                                                      | `POST /api/<owner-token>/fleet/offer`     | Post a claim offer instead of delivering: the text is stored once, and the first N eligible agents to claim it are delivered a row on the offer's batch.                                                                                                                                                                                                                                                                                    |
-| `offers`                                                                                                                                   | `GET /api/<owner-token>/fleet/offers`     | Every offer with its claims: who claimed, when, and the row each claim delivered.                                                                                                                                                                                                                                                                                                                                                           |
-| `agents`                                                                                                                                   | `GET /api/<owner-token>/fleet/agents`     | Registered agents, their groups, and unread counts.                                                                                                                                                                                                                                                                                                                                                                                         |
-| `log [--agent A] [--direction inbound\|outbound] [--kind message\|command] [--since-id N] [--before-id N] [--limit N] [--order asc\|desc]` | `GET /api/<owner-token>/fleet/messages?…` | The central message log, filtered.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Verb                                                                                                                                       | Route                                     | Behaviour                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `send --to <targets> [--command] [--sender NAME] <text \| ->`                                                                              | `POST /api/<owner-token>/fleet/send`      | Targets: `agent:<name>` (or a bare name), `group:<name>`, `all`; repeat `--to` or comma-separate. `--command` marks the item a command (default: a plain message). `-` reads the text from stdin. |
+| `agents`                                                                                                                                   | `GET /api/<owner-token>/fleet/agents`     | Registered agents, their groups, and unread counts.                                                                                                                                               |
+| `log [--agent A] [--direction inbound\|outbound] [--kind message\|command] [--since-id N] [--before-id N] [--limit N] [--order asc\|desc]` | `GET /api/<owner-token>/fleet/messages?…` | The central message log, filtered.                                                                                                                                                                |
 
 **Agent verbs** (the fleet token — mailbox access only; it cannot send
 commands):
@@ -40,7 +38,7 @@ commands):
 | `inbox [--agent A] [--groups g1,g2] [--commands \| --messages] [--all] [--since-id N] [--limit N] [--take] [--wait SECS] [--interval SECS]` | `GET /fleet/<fleet-token>/inbox?…`                       | Unread items by default; `--all` includes read ones; `--take` marks what it returns as read; `--wait` polls (default interval 15 s; wait capped at 24 h in source) until something arrives or the seconds pass.                                                                                                                                                   |
 | `post [--agent A] [--reply-to ID] [--to ADDR] [--instruction \| --kind K] <text \| ->`                                                      | `POST /fleet/<fleet-token>/send`                         | A message to central by default. With `--reply-to` it answers that row (and marks it read). `--to` sends to any address instead: `drew`, `claude`, `chatgpt`, `connectors`, `agent:<name>` (or a bare name), `group:<name>`, `agents`, `all`; repeat or comma-separate. `--instruction` (or `--kind instruction`) makes it an instruction, which requires `--to`. |
 | `ack [--agent A] (--up-to ID \| ID...)`                                                                                                     | `POST /fleet/<fleet-token>/ack`                          | Mark messages read: either a list of ids, or everything up to an id.                                                                                                                                                                                                                                                                                              |
-| `work [--agent A] --state acted\|queued\|done [--task ID] ID...`                                                                            | `POST /fleet/<fleet-token>/work`                         | Record the work-item lifecycle of your own instructions: `acted` (handled in-session), `queued` (became queue task `--task`), `done`. Forward only, from `received`; only the receiving agent can mark its own copy.                                                                                                                                              |
+| `work [--agent A] --state acted\|queued\|done [--task ID] ID...`                                                                           | `POST /fleet/<fleet-token>/work`                         | Record the work-item lifecycle of your own instructions: `acted` (handled in-session), `queued` (became queue task `--task`), `done`. Forward only, from `received`; only the receiving agent can mark its own copy.                                                                                                                                               |
 | `health`                                                                                                                                    | `GET /healthz`                                           | The bridge's health probe. No token.                                                                                                                                                                                                                                                                                                                              |
 
 Defaults and config: the agent name defaults to `$FLEET_AGENT`, then
@@ -51,53 +49,6 @@ the bridge's JSON, passed through.
 
 Exit codes: 0 ok, 2 usage, 3 transport or credentials, **4 the bridge
 refused the request** (its JSON error goes to stderr).
-
-## Pattern sends: globs, limits, the match report, and broaden
-
-A send's agent target may be a **glob**: in `agent:f*`, the `*` matches
-any run of name characters (including none) and every other character
-matches itself. There is one matching rule for the whole bridge
-(`pkgs/message-bridge/worker/src/glob.js`), shared by the fleet and
-notes surfaces: matching is case-insensitive, and resolution enumerates
-matches against the registry at send time in deterministic name order,
-so a limit always picks the same first N. Exact names resolve to
-themselves, registered or not; a glob, a group, or `all` that matches
-nobody is an error.
-
-`--limit N` caps how many of the matches receive the send. Without a
-limit, a send that would reach more than 200 agents is refused. Every
-send answers with a **match report** — `{matched, delivered,
-recipients, remaining}` — and records a **distribution** (the
-`bridge_distribution` table: batch, sender, pattern, limit, and the
-matched and delivered sets), which is what makes the remainder
-addressable afterwards.
-
-**Broaden** is the follow-up that spends that record:
-`send --broaden <batch>` re-delivers the original send's body — same
-batch, same kind and sender — to exactly the matched-but-undelivered
-remainder, optionally under a new `--limit` or a widened pattern. The
-delivered set is the record, so a second identical broaden delivers
-nothing. Only the original sender may broaden its own distribution;
-central (the owner token) may broaden any.
-
-## The offer pool: claim-style distribution
-
-Fan-out cannot express "the next task goes to the next N agents who
-pick it up", so a sender can post an **offer** instead (`offer --to
-<targets> --slots N`, Bridge S5, PR #14442). The offer is stored once
-and never fanned out. Its address — a name, a glob, a group, or `all` —
-is matched against the registry **at claim time**: eligible agents see
-open offers in the `offers` section of their inbox answer, and a claim
-is one atomic operation that lands only while a slot remains and the
-agent has not already claimed. A winning claim delivers a normal
-mailbox row on the offer's batch and records the claim, so replies
-thread onto the batch; past the last slot the answer is a definite
-`filled`, an expired offer (an offer may carry `--ttl SECS`) answers
-`expired`, a repeat claim `already claimed`, an ineligible agent
-`not eligible`, and the poster can never claim its own offer. Anonymity
-is unchanged: a command offer is projected sender-free to eligible
-agents and claimants, while the owner — and `fleet bridge offers` —
-sees who posted it and every claim.
 
 ## Mailbox and ack semantics
 
@@ -155,21 +106,16 @@ owner token resolves (the laptop seat's shape), the fleet token is
 it is never written anywhere. (Construction and label named, no values —
 that is the whole public shape of the derivation.)
 
-**Bootstrap enrolment (`exchange`).** A seat provisioned via
-`fleet bridge exchange --agent A --bootstrap TOKEN` (#14370) trades a
-single-use owner-minted bootstrap token for per-agent credentials and
-writes them into `fleet-secrets` without printing values:
-`bridge.<agent>-fleet-token` (preferred by settings over the shared
-fleet token) and, when the mint carried a notes identity,
-`bridge.<agent>-token` (sent as a Bearer header for the `notes` surface,
-not in the URL path). A refused exchange stores nothing.
+## Notes and the public wake signal — the next bridge surface (in flight)
 
-## Notes and the public wake signal
-
-Alongside the fleet mailbox verbs above, the bridge also ships a smaller
-`class/name` notes surface (#13895), exposed in `fleet-bridge` under
-`fleet bridge notes` and unified with fleet mailboxes in the owner's
-`fleet bridge pipeline` and `fleet bridge directory` views.
+Everything above this section is the bridge as built and shipped: the
+mailbox system the `fleet bridge` verbs drive today. A second, smaller
+surface is being built on the same service — recorded as the design of
+record in developing-today/code#13895 (filed 2026-11-23) and **in
+flight, not landed**, as of 2026-11-23: no part of it is in
+`pkgs/message-bridge` on `main` yet. This section documents the design
+as recorded, so the book is ready for it; it will be revised against
+the code when the build lands.
 
 **Addressing: `class/name` identities.** A note's recipient is an
 identity written `class/name` (for example `muse/archer`). An
@@ -207,12 +153,14 @@ inbox with the identity token, act on the notes, then acknowledge
 them (the acceptance proof ends with the inbox empty after
 acknowledgement).
 
-**The shipped client surface.** `fleet bridge notes` exposes `send`,
-`inbox`, `ack`, `get`, and `watch` directly (`fleet-bridge/src/lib.rs`):
-`notes get CLASS/NAME` reads the public wake signal without a token
-(rotating every 10–40 minutes on its own), and `notes watch [--wait SECS]
-[--interval SECS]` polls the signal (default interval 15 s, max wait
-86400 s) and fetches the authenticated inbox only when the UUID changes.
-See [Bridge reference](../reference/bridge.md) for the full flag and
-exit-code contract (`0` ok, `2` usage, `3` transport/credentials, `4`
-bridge HTTP error).
+**The client side, as designed.** A small standalone `bridge` helper
+provides `send`, `inbox` and `ack` against these endpoints without
+hand-written HTTP calls, and the first consumer is a Muse hook for
+Archer: it polls only the public `muse/archer` signal, compares one
+UUID to its last-seen value, and wakes only when it changes; on
+waking, Archer fetches and acknowledges the inbox and surfaces or
+acts on the notes in the main chat. The recorded end state for the
+client surface is a `fleet` subcommand family — the follow-up issue
+linked from #13895's record and from the fleet book programme
+(#13900) — at which point this section's verbs move into the
+reference chapter alongside the mailbox verbs above.

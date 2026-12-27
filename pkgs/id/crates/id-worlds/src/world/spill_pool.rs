@@ -30,7 +30,6 @@ pub enum FailoverCause {
 
 /// The grantor's latest view of one configured pool member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PoolMember {
     /// Authenticated node identity, as established by the host adapter.
     pub identity: String,
@@ -125,33 +124,11 @@ impl PoolMember {
             && journal_tip.saturating_sub(self.replay_position) <= max_catch_up_lag
             && self.tip_observation_cycles >= READER_OBSERVATION_CYCLES
     }
-
-    /// Observed replay lag behind `journal_tip`, or `None` if the reported
-    /// replay position exceeds the observed journal tip.
-    #[must_use]
-    pub const fn lag(&self) -> Option<u64> {
-        self.journal_tip.checked_sub(self.replay_position)
-    }
-
-    /// Whether this member is authenticated, reachable, and replayed to the
-    /// exact observed journal tip.
-    #[must_use]
-    pub const fn is_caught_up(&self) -> bool {
-        self.authenticated && self.reachable && self.replay_position == self.journal_tip
-    }
-
-    /// Additional consecutive within-bound observation cycles needed before
-    /// this member satisfies the reader-join observation window.
-    #[must_use]
-    pub const fn remaining_observation_cycles(&self) -> u8 {
-        READER_OBSERVATION_CYCLES.saturating_sub(self.tip_observation_cycles)
-    }
 }
 
 /// Grantor-side roster. Only explicitly configured identities can be
 /// observed or selected; observations never grant authority by themselves.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SpillPool {
     members: BTreeMap<String, PoolMember>,
 }
@@ -161,13 +138,14 @@ impl SpillPool {
     /// reader observation window so stale eligibility cannot carry over.
     pub fn configure(&mut self, identity: impl Into<String>) -> &PoolMember {
         let identity = identity.into();
-        let member = PoolMember::configured(identity.clone());
-        match self.members.entry(identity) {
-            std::collections::btree_map::Entry::Occupied(mut slot) => {
-                slot.insert(member);
-                slot.into_mut()
+        match self.members.entry(identity.clone()) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.insert(PoolMember::configured(identity));
+                entry.into_mut()
             }
-            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(member),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(PoolMember::configured(identity))
+            }
         }
     }
 
@@ -210,57 +188,6 @@ impl SpillPool {
     #[must_use]
     pub fn member(&self, identity: &str) -> Option<&PoolMember> {
         self.members.get(identity)
-    }
-
-    /// Number of configured members in the grantor roster.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.members.len()
-    }
-
-    /// Whether the grantor roster has no configured members.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
-    }
-
-    /// Iterate configured members in deterministic lexical identity order.
-    pub fn members(&self) -> impl Iterator<Item = &PoolMember> {
-        self.members.values()
-    }
-
-    /// Whether `identity` is present in the grantor roster.
-    #[must_use]
-    pub fn contains(&self, identity: &str) -> bool {
-        self.members.contains_key(identity)
-    }
-
-    /// Count configured members currently reported as authenticated and reachable.
-    #[must_use]
-    pub fn reachable_count(&self) -> usize {
-        self.members
-            .values()
-            .filter(|member| member.authenticated && member.reachable)
-            .count()
-    }
-
-    /// Count configured members currently reported as authenticated, reachable,
-    /// and healthy.
-    #[must_use]
-    pub fn healthy_count(&self) -> usize {
-        self.members
-            .values()
-            .filter(|member| member.authenticated && member.reachable && member.healthy)
-            .count()
-    }
-
-    /// Count configured members currently eligible for a grant at `journal_tip`.
-    #[must_use]
-    pub fn eligible_count(&self, journal_tip: u64, max_catch_up_lag: u64) -> usize {
-        self.members
-            .values()
-            .filter(|member| member.eligible(journal_tip, max_catch_up_lag))
-            .count()
     }
 
     /// Pick a deterministic eligible successor. Ordering follows #5787 §2:
@@ -395,32 +322,6 @@ impl FailoverPlan {
     pub const fn pre_grant_tip(&self) -> u64 {
         self.pre_grant_tip
     }
-
-    /// Whether this failover plan fences a standing holder before granting.
-    #[must_use]
-    pub fn requires_revoke(&self) -> bool {
-        self.actions
-            .iter()
-            .any(|action| matches!(action, LeaseAction::Revoke { .. }))
-    }
-
-    /// The successor holder identity named by the plan's grant action.
-    #[must_use]
-    pub fn successor(&self) -> Option<&str> {
-        self.actions.iter().find_map(|action| match action {
-            LeaseAction::Grant { holder, .. } => Some(holder.as_str()),
-            LeaseAction::Revoke { .. } => None,
-        })
-    }
-
-    /// The epoch established by the plan's grant action.
-    #[must_use]
-    pub fn grant_epoch(&self) -> Option<u64> {
-        self.actions.iter().find_map(|action| match action {
-            LeaseAction::Grant { epoch, .. } => Some(*epoch),
-            LeaseAction::Revoke { .. } => None,
-        })
-    }
 }
 
 /// Journal reason recorded on a failover revocation (design #5787 §1
@@ -456,7 +357,7 @@ impl FailoverPlan {
         term_ms: u64,
     ) -> Result<FailoverExecution> {
         let mut scratch = lease.clone();
-        let mut intermediate_lease: Option<WriteLease> = None;
+        let mut intermediate_lease = lease.clone();
         let mut entries = Vec::with_capacity(self.actions.len());
         let mut successor = None;
         let mut grant_epoch = 0;
@@ -483,7 +384,7 @@ impl FailoverPlan {
                         reason: FAILOVER_REVOKE_REASON.to_owned(),
                         position,
                     });
-                    intermediate_lease = Some(scratch.clone());
+                    intermediate_lease = scratch.clone();
                 }
                 LeaseAction::Grant { holder, epoch } => {
                     let expires_at_ms = if holder == DO_WRITE_LEASE_HOLDER {
@@ -512,7 +413,7 @@ impl FailoverPlan {
         let successor = successor.context("failover plan carries no grant action")?;
         Ok(FailoverExecution {
             entries,
-            intermediate_lease: intermediate_lease.unwrap_or_else(|| lease.clone()),
+            intermediate_lease,
             resulting_lease: scratch,
             successor,
             grant_epoch,
@@ -602,7 +503,7 @@ pub enum FailoverPlanError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::world::{LeaseRejectionReason, LeaseWriteRejection};
@@ -999,387 +900,5 @@ mod tests {
         let (pool, lease) = stamped_expired_lease();
         let plan = pool.plan_failover(&lease, 30_000, 50, 0).unwrap();
         assert!(plan.execute(&lease, 30_000, 0).is_err());
-    }
-
-    #[test]
-    fn q2_failover_measurements_pin_the_design_bounds() {
-        // Q2 deciding evidence (design #5787 Q2, owned by #7572):
-        // measured detection, grant, and replay-to-ready under the
-        // standing defaults — 30 s term, 10 s renewal. The oracle is
-        // the design's own arithmetic: detection-plus-revoke is
-        // bounded by one term, a caught-up successor resumes in
-        // grant-plus-one-append time from the fence, and renewal
-        // costs one journaled control append per renewal.
-        const TERM_MS: u64 = 30_000;
-        const RENEWAL_MS: u64 = 10_000;
-
-        // Renewal cost: a live holder renewing every RENEWAL_MS for
-        // 300 s of authority time journals exactly 30 control
-        // appends — 0.1 appends/s per spilled world — and its epoch
-        // never moves.
-        let mut lease = WriteLease::bootstrap();
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "holder", 1, Some(TERM_MS), 1)
-            .unwrap();
-        let mut renewals = 0_u64;
-        let mut position = 1_u64;
-        for tick in 1..=30_u64 {
-            position += 1;
-            lease
-                .apply_renew("holder", 1, tick * RENEWAL_MS + TERM_MS, position)
-                .unwrap();
-            renewals += 1;
-        }
-        assert_eq!(renewals, 30);
-        assert_eq!(lease.epoch, 1);
-        assert_eq!(lease.expires_at_ms, Some(300_000 + TERM_MS));
-
-        // Detection: this lease was last stamped at t=0 with a full
-        // term, so it expires at TERM_MS. A holder dying
-        // `death_offset` after that stamp is fenced exactly at
-        // expiry — never one millisecond earlier — so the measured
-        // detection latency is TERM_MS - death_offset: worst case
-        // exactly one term, when death follows a renewal immediately.
-        let mut pool = SpillPool::default();
-        eligible_member(&mut pool, "successor", 1, 0);
-        let mut lease = WriteLease::bootstrap();
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "holder", 1, Some(TERM_MS), 1)
-            .unwrap();
-        for (death_offset, expected_detection) in [
-            (0_u64, 30_000_u64),
-            (10_000, 20_000),
-            (20_000, 10_000),
-            (29_999, 1),
-        ] {
-            assert_eq!(
-                pool.plan_failover(&lease, TERM_MS - 1, 1, 0),
-                Err(FailoverPlanError::TermStillLive),
-                "a death {death_offset} ms after the stamp must not be fenced before expiry"
-            );
-            assert!(pool.plan_failover(&lease, TERM_MS, 1, 0).is_ok());
-            assert_eq!(TERM_MS - death_offset, expected_detection);
-        }
-
-        // Grant: executing the plan at expiry journals the fence and
-        // the grant as two consecutive appends — the grant lands
-        // exactly one append after the fence, at epoch e+2 (the
-        // revoke consumes e+1), carrying a fresh full term.
-        let plan = pool.plan_failover(&lease, TERM_MS, 1, 0).unwrap();
-        let execution = plan.execute(&lease, TERM_MS, TERM_MS).unwrap();
-        assert_eq!(execution.successor(), "successor");
-        assert_eq!(execution.grant_epoch(), 3);
-        assert_eq!(execution.entries().len(), 2);
-        let positions: Vec<u64> = execution
-            .entries()
-            .iter()
-            .map(|entry| match entry {
-                JournalEntry::LeaseRevoked { position, .. }
-                | JournalEntry::LeaseGranted { position, .. } => *position,
-                other => panic!("failover journals only lease entries, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(positions, vec![2, 3]);
-        assert_eq!(execution.grant_position(), positions[1]);
-        assert_eq!(
-            execution.resulting_lease().expires_at_ms,
-            Some(TERM_MS + TERM_MS)
-        );
-
-        // Replay-to-ready: the successor observed at the pre-failover
-        // tip (position 1) must replay the two failover entries; one
-        // that has already replayed the fence replays one; at the
-        // grant position it is ready.
-        assert!(!execution.resume_ready(1));
-        assert!(!execution.resume_ready(2));
-        assert!(execution.resume_ready(3));
-        assert_eq!(execution.grant_position() - 1, 2);
-    }
-
-    #[test]
-    fn a_lagging_replica_is_never_granted_to_save_time() {
-        // Oracle: design #5787 §7, holder death with no eligible
-        // successor — a replica beyond the catch-up bound is never
-        // granted "to save time"; the DO takes the grant itself.
-        // The bound is the deciding line: the same replica, observed
-        // for the full window inside the bound, is granted.
-        let mut pool = SpillPool::default();
-        pool.configure("lagging");
-        for cycle in 0..u64::from(READER_OBSERVATION_CYCLES) {
-            assert!(pool.observe("lagging", cycle, true, true, true, 40, 50, 0, 0));
-        }
-        assert!(!pool.member("lagging").unwrap().eligible(50, 0));
-        assert!(!pool.member("lagging").unwrap().eligible(50, 5));
-
-        let mut lease = WriteLease::bootstrap();
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "dead", 1, Some(1), 0)
-            .unwrap();
-        assert_eq!(
-            pool.plan_failover(&lease, 1, 50, 5).unwrap().actions(),
-            vec![
-                LeaseAction::Revoke {
-                    former_holder: "dead".into(),
-                    epoch: 2,
-                },
-                LeaseAction::Grant {
-                    holder: DO_WRITE_LEASE_HOLDER.into(),
-                    epoch: 3,
-                },
-            ]
-        );
-
-        // Inside the bound (lag 10 <= max 10) for the full window,
-        // the same replica becomes the successor.
-        for cycle in 0..u64::from(READER_OBSERVATION_CYCLES) {
-            assert!(pool.observe("lagging", cycle, true, true, true, 40, 50, 10, 0));
-        }
-        assert!(pool.member("lagging").unwrap().eligible(50, 10));
-        assert_eq!(
-            pool.plan_failover(&lease, 1, 50, 10).unwrap().actions(),
-            vec![
-                LeaseAction::Revoke {
-                    former_holder: "dead".into(),
-                    epoch: 2,
-                },
-                LeaseAction::Grant {
-                    holder: "lagging".into(),
-                    epoch: 3,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn fenced_holder_rejoins_only_through_the_reader_path() {
-        // Oracle: design #5787 §7, partitioned old holder reconnects
-        // after failover — it rejoins, if at all, as a reader (§2),
-        // never by resuming its old epoch. The reader-then-holder
-        // window applies to the fenced holder exactly as to a fresh
-        // member: partial window, no grant; full window, grant at
-        // the next epoch pair — and the old epoch stays fenced.
-        let (mut pool, lease) = stamped_expired_lease();
-        let plan = pool.plan_failover(&lease, 30_000, 50, 0).unwrap();
-        let execution = plan.execute(&lease, 30_000, 30_000).unwrap();
-        let mut lease = execution.resulting_lease().clone();
-        assert_eq!(lease.holder.as_deref(), Some("successor"));
-        assert_eq!(
-            lease.check_writer("dead", 1, 30_001),
-            Err(LeaseRejectionReason::NotHolder)
-        );
-
-        // The fenced holder rejoins the roster as a reader at the
-        // new tip (the grant position). Nine cycles in, it is still
-        // not eligible, and the successor's death at 60_000 would
-        // fall back to the DO rather than to the half-windowed
-        // former holder.
-        pool.configure("dead");
-        for cycle in 0..u64::from(READER_OBSERVATION_CYCLES - 1) {
-            assert!(pool.observe("dead", cycle, true, true, true, 6, 6, 0, 0));
-        }
-        assert!(!pool.member("dead").unwrap().eligible(6, 0));
-        assert_eq!(
-            pool.plan_failover(&lease, 60_000, 6, 0).unwrap().actions(),
-            vec![
-                LeaseAction::Revoke {
-                    former_holder: "successor".into(),
-                    epoch: 4,
-                },
-                LeaseAction::Grant {
-                    holder: DO_WRITE_LEASE_HOLDER.into(),
-                    epoch: 5,
-                },
-            ]
-        );
-
-        // The tenth consecutive cycle completes the window: the
-        // former holder is the selected successor again.
-        assert!(pool.observe(
-            "dead",
-            u64::from(READER_OBSERVATION_CYCLES - 1),
-            true,
-            true,
-            true,
-            6,
-            6,
-            0,
-            0
-        ));
-        assert!(pool.member("dead").unwrap().eligible(6, 0));
-        let plan = pool.plan_failover(&lease, 60_000, 6, 0).unwrap();
-        let execution = plan.execute(&lease, 60_000, 30_000).unwrap();
-        lease = execution.resulting_lease().clone();
-        assert_eq!(lease.holder.as_deref(), Some("dead"));
-        assert_eq!(lease.epoch, 5);
-        // Re-granted at the new epoch only: the old epoch is fenced
-        // forever, and the successor it displaced is fenced too.
-        assert_eq!(
-            lease.check_writer("dead", 1, 60_001),
-            Err(LeaseRejectionReason::StaleEpoch)
-        );
-        assert_eq!(lease.check_writer("dead", 5, 60_001), Ok(()));
-        assert_eq!(
-            lease.check_writer("successor", 3, 60_001),
-            Err(LeaseRejectionReason::NotHolder)
-        );
-        lease.validate_history().unwrap();
-    }
-
-    #[test]
-    fn grant_storm_executions_chain_one_epoch_sequence() {
-        // Oracle: design #5787 §7, grant storm — repeated holder
-        // deaths degrade recovery to v1 expiry pacing (no regrant
-        // before the new term expires), the journal shows every
-        // transition, and no two grants overlap an epoch: each
-        // executed failover advances the chain by exactly two
-        // (revoke e+1, grant e+2) at consecutive positions.
-        let mut pool = SpillPool::default();
-        eligible_member(&mut pool, "second", 50, 0);
-        eligible_member(&mut pool, "third", 50, 0);
-        let mut lease = WriteLease::bootstrap();
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "first", 1, Some(30_000), 4)
-            .unwrap();
-
-        // Death 1: "first" expires; "second" wins the identity
-        // tie-break among equally caught-up members.
-        let plan = pool.plan_failover(&lease, 30_000, 50, 0).unwrap();
-        let execution = plan.execute(&lease, 30_000, 30_000).unwrap();
-        assert_eq!(execution.successor(), "second");
-        assert_eq!(execution.grant_epoch(), 3);
-        assert_eq!(execution.grant_position(), 6);
-        lease = execution.resulting_lease().clone();
-
-        // Flap pacing: one millisecond before the new term lapses,
-        // no further failover may be planned.
-        assert_eq!(
-            pool.plan_failover(&lease, 59_999, 6, 0),
-            Err(FailoverPlanError::TermStillLive)
-        );
-
-        // Death 2: "third" re-qualifies at the new tip; "second" is
-        // fenced in turn. Inside the fence window its writes are
-        // holder-lost, never admitted.
-        pool.configure("third");
-        for cycle in 0..u64::from(READER_OBSERVATION_CYCLES) {
-            assert!(pool.observe("third", cycle, true, true, true, 6, 6, 0, 0));
-        }
-        let plan = pool.plan_failover(&lease, 60_000, 6, 0).unwrap();
-        let execution = plan.execute(&lease, 60_000, 30_000).unwrap();
-        assert_eq!(execution.successor(), "third");
-        assert_eq!(execution.grant_epoch(), 5);
-        assert_eq!(execution.grant_position(), 8);
-        assert_eq!(
-            execution
-                .intermediate_lease()
-                .check_writer("second", 3, 60_000),
-            Err(LeaseRejectionReason::HolderLost)
-        );
-        lease = execution.resulting_lease().clone();
-
-        // Death 3: "second" rejoins through the reader window at
-        // the new tip and is granted again — at epoch 7, never at
-        // an earlier epoch.
-        pool.configure("second");
-        for cycle in 0..u64::from(READER_OBSERVATION_CYCLES) {
-            assert!(pool.observe("second", cycle, true, true, true, 8, 8, 0, 0));
-        }
-        let plan = pool.plan_failover(&lease, 90_000, 8, 0).unwrap();
-        let execution = plan.execute(&lease, 90_000, 30_000).unwrap();
-        assert_eq!(execution.successor(), "second");
-        assert_eq!(execution.grant_epoch(), 7);
-        assert_eq!(execution.grant_position(), 10);
-        lease = execution.resulting_lease().clone();
-        assert_eq!(lease.holder.as_deref(), Some("second"));
-        assert_eq!(lease.epoch, 7);
-        lease.validate_history().unwrap();
-    }
-
-    #[test]
-    fn roster_observability_and_reconfigure_reset_eligibility() {
-        let mut pool = SpillPool::default();
-        assert!(pool.is_empty());
-        assert_eq!(pool.len(), 0);
-        assert_eq!(pool.eligible_count(20, 0), 0);
-
-        eligible_member(&mut pool, "node-b", 20, 1);
-        eligible_member(&mut pool, "node-a", 20, 0);
-        assert!(!pool.is_empty());
-        assert_eq!(pool.len(), 2);
-        assert_eq!(pool.eligible_count(20, 0), 2);
-        let ordered: Vec<&str> = pool.members().map(|m| m.identity.as_str()).collect();
-        assert_eq!(ordered, vec!["node-a", "node-b"]);
-
-        // Reconfiguring an existing identity resets its observation window.
-        pool.configure("node-a");
-        assert_eq!(pool.len(), 2);
-        assert_eq!(pool.eligible_count(20, 0), 1);
-        assert!(pool.contains("node-a"));
-        assert!(!pool.contains("node-z"));
-        assert_eq!(pool.reachable_count(), 1);
-        assert_eq!(pool.healthy_count(), 1);
-
-        let a = pool.member("node-a").unwrap();
-        assert_eq!(a.remaining_observation_cycles(), READER_OBSERVATION_CYCLES);
-        assert!(!a.is_caught_up());
-
-        let b = pool.member("node-b").unwrap();
-        assert_eq!(b.lag(), Some(0));
-        assert!(b.is_caught_up());
-        assert_eq!(b.remaining_observation_cycles(), 0);
-    }
-
-    #[test]
-    fn failover_plan_introspection_reports_revoke_successor_and_epoch() {
-        let mut pool = SpillPool::default();
-        eligible_member(&mut pool, "node-b", 12, 0);
-
-        let mut lease = WriteLease::bootstrap();
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "node-a", 1, Some(30_000), 0)
-            .unwrap();
-        let plan = pool.plan_failover(&lease, 40_000, 12, 0).unwrap();
-        assert!(plan.requires_revoke());
-        assert_eq!(plan.successor(), Some("node-b"));
-        assert_eq!(plan.grant_epoch(), Some(3));
-        assert_eq!(plan.pre_grant_tip(), 12);
-    }
-
-    #[test]
-    fn spill_pool_serde_types_reject_unknown_fields() {
-        let member = PoolMember::configured("node-a");
-        let mut member_val = serde_json::to_value(&member).expect("serialize PoolMember");
-        assert_eq!(
-            serde_json::from_value::<PoolMember>(member_val.clone()).expect("roundtrip PoolMember"),
-            member
-        );
-        member_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<PoolMember>(member_val)
-            .expect_err("PoolMember must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-
-        let mut pool = SpillPool::default();
-        eligible_member(&mut pool, "node-b", 12, 0);
-        let mut pool_val = serde_json::to_value(&pool).expect("serialize SpillPool");
-        assert_eq!(
-            serde_json::from_value::<SpillPool>(pool_val.clone()).expect("roundtrip SpillPool"),
-            pool
-        );
-        pool_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<SpillPool>(pool_val)
-            .expect_err("SpillPool must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
     }
 }

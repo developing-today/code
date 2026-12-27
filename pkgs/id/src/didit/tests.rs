@@ -1,8 +1,3 @@
-//! ABI scope: host-side Rust unit/golden test module (`didit`); defines no
-//! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
-//! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
-//! and `pkgs/id/examples/roc-stdio/platform.roc`.
-//!
 //! Golden tests for the did-it model (design §4 and §8): every worked example
 //! round-trips through canonical CBOR, and the pure evaluator reproduces the
 //! documented verdicts — including a DST day, a wrapping active span, and a
@@ -143,7 +138,6 @@ fn signed_body_round_trip(kind: &str, body: &[u8]) {
             rotation: None,
             chat: None,
             anchor: None,
-            thread: None,
         },
     )
     .expect("sign body");
@@ -402,7 +396,7 @@ fn worked_example_non_metric_water_record() {
     let decoded = decode_record_body(&bytes).expect("decode");
     assert!(decoded.measure.is_none());
     assert!(decoded.shared.is_none());
-    assert_eq!(decoded.details, [] as [(Hash, RecordDetail); 0]);
+    assert!(decoded.details.is_empty());
     assert!(decoded.note.is_none());
 }
 
@@ -877,7 +871,7 @@ fn evaluator_keeps_only_the_head_of_a_supersede_chain() {
         chicago(2026, 6, 15, 20, 0),
     )
     .expect("normal chain evaluates");
-    assert_ne!(verdicts, [] as [Verdict; 0]);
+    assert!(!verdicts.is_empty());
     assert!(
         verdicts
             .iter()
@@ -897,7 +891,7 @@ fn ends_at_stops_evaluation() {
     ));
     ended.ends_at = Some(chicago(2026, 6, 15, 0, 0));
     let verdicts = evaluate(&[ended], &[], chicago(2026, 6, 15, 20, 0)).expect("evaluate");
-    assert_eq!(verdicts, [] as [Verdict; 0]);
+    assert!(verdicts.is_empty());
 }
 
 #[test]
