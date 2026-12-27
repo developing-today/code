@@ -114,3 +114,92 @@ boundary and refusal probes. After preparing the trusted wasm32 host,
 run `node test/roc-supervisor-smoke.mjs /absolute/path/to/.roc-wrapped`
 for an owned Checklist build, archive readback and isolated execution.
 These checks do not publish an app or provision production keys.
+
+## Authored demo verification
+
+The internal [release demo check](../player/isolation/release-demo.mjs)
+accepts an unsigned decimal 64-bit seed string and up to 1,024 authored
+input or touch commands. Each command names a participant and text input.
+The graph record is limited to 256 KiB. Use public demonstration inputs
+only. Saved state, guest output and network responses stay out of the record.
+
+At publication, call `captureDemo(release, host, { seed, actions })`. Retain
+its graph file and bytes under the release's visibility rules. The trusted
+release manifest must name the returned exact file ID. At verification,
+use that ID independently of the downloaded bytes in
+`verifyDemo(release, host, pinnedId, bytes)`. A demo never supplies its own
+trust root. A renewed admission can authorize the same exact evidence.
+Changing the publisher, app, ABI, Wasm, service build and its dependency
+closure, approval, pinned libraries or declared permissions requires a
+new check.
+
+Each verification runs three separately metered workers. The first starts
+the app and applies the commands. The second restores the resulting save
+and checks an exact round trip. The third repeats the commands and compares
+the digest of both views, records and snapshot. Every worker requires
+current admission and status. No guest effect or live answer is granted.
+Keep live-only demos outside this input-only profile.
+
+The summary contains host-generated counts and checks for the listing.
+A touch command is a replay input, not evidence of a real device tap.
+The separate Chromium test exercises the actual Checklist control.
+Listing publication, live demos and boot bundle membership remain gated.
+
+## Measuring isolated runs
+
+Use one [run meter](../player/run-metering.mjs) per trusted principal,
+release, variant, observed cache state and budget source. For an authored
+demo, derive its tags with `demoMeterScope(record, settingsHash)` from the
+host's trusted admission record and optional 64-digit lowercase hex digest
+of the host settings. The variant binds the release evidence, pins, declared
+permissions and settings. A renewed expiry leaves it unchanged. Meter scope
+does not authorize a launch.
+
+```js
+const scope = demoMeterScope(release.record, settingsHash);
+const meter = createRunMeter({ ...scope, source: host.budget.source, cache: "unknown" });
+const measured = { ...host, settingsHash, observe: meter.observe };
+await verifyDemo(release, measured, pinnedId, bytes);
+const report = meter.report();
+```
+
+The report covers the meter's retained time window. Its `demo.run`,
+`demo.reload` and `demo.replay` sections use the same counters, refusals,
+observation counts and percentile rules as the full report. If comparing
+scripts within a release, keep a separate meter for each script. Script
+inputs, object IDs, dependency paths and settings stay out of receipts.
+
+Each worker measures the following completed stages with its own monotonic
+clock. A refusal can leave later stages unobserved.
+
+| Observation | Interval |
+| --- | --- |
+| `verificationMs` | Worker execution entry through artifact hash check, graph setup and Wasm validation and instrumentation |
+| `instantiateMs` | Wasm compilation and instantiation through the ABI version check |
+| `initMs` | Guest initialization through the first accepted wants document |
+| `firstViewMs` | Worker execution entry through the first returned guest view, if requested |
+| `actionsMs` | Entire nonempty action sequence including any effect waits |
+
+`firstViewMs` overlaps the earlier stages. The parent measures the wider
+`elapsedMs` interval independently. Explicit host startup observations
+take precedence for matching startup fields. Use host observations for
+actual network transfers, cache state, first interaction and rendered
+frames. These stay missing in the offline worker-only probe. The Fleet
+Checklist smoke prints the measured stage distributions for both capture
+and verification.
+
+## Connected listing check
+
+For an internal listing, supply the trusted release manifest's exact demo
+file IDs as `demoIds` on the connected release host. Use a distinct
+connection per manifest. Disconnect the old connection if the release,
+viewer or manifest changes. Call `showDemoCheck` from the trusted host
+with a dedicated region, the connection, current admission and artifact,
+the selected ID and the demo bytes. The listing verifies the pinned ID
+and reruns the checks. It renders only the exact build hash, host labels
+and input counts. It discards stale results and clears evidence on
+withdrawal or expiry. Call the returned cleanup function when removing
+the listing. No public catalog or community execution route is enabled.
+
+Run `ID_OWNED_PLAYER=/path/to/player node test/listing-check-browser.mjs`
+from `pkgs/id-explorer` on Fleet with the owned catalog and Checklist.

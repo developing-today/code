@@ -26,7 +26,7 @@ function limits(policy) {
   return Object.freeze(budget);
 }
 
-async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
+export async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
   check(typeof record === "string" && record.length <= 65536 &&
     signature instanceof Uint8Array && signature.length === 64, "admission");
   const verified = await crypto.subtle.verify("Ed25519", authority, signature, encode(record));
@@ -129,14 +129,14 @@ function workerForRun() {
 
 // One port per run. Only trusted worker code can use it. Keep the viewer,
 // transport configuration and all policy callbacks outside the worker.
-function publicReads(host, admission, signal, replay) {
+function publicReads(host, admission, signal, replay, permissions) {
   const { policy, resolve, pull, replayRef } = host.publicGraph;
   check(token(policy) && typeof resolve === "function", "capability");
   const { app, publisher, buildSha256, expires, allowed } = admission;
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = async ({ data: { object, fragment } }) => {
     const active = () => !signal.aborted && Date.now() < expires && ref(object) &&
-      allowed.includes(object) && host.grants?.has(object);
+      ((allowed.includes(object) && host.grants?.has(object)) || permissions?.allows(object));
     try {
       check(active() && host.publicGraph.policy === policy, "capability");
       // A local policy lookup over the host's pinned inventory, including
@@ -172,7 +172,7 @@ function publicReads(host, admission, signal, replay) {
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
-  let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, counters = {};
+  let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -220,8 +220,15 @@ export async function runIsolated(input, host) {
           // Otherwise transfer ownership and avoid a second copy.
           if (host.acceptRelease) releaseBytes = payload.bytes;
           const transfer = releaseBytes ? [] : [payload.bytes.buffer];
+          // Replay never opens a live decision channel. One channel and
+          // one use table live only for the existing, timed worker run.
+          if (host.openPermissions && payload.replay === undefined) {
+            permissions = host.openPermissions(admission.allowed, controller.signal);
+            payload.permissionPort = permissions.port;
+            transfer.push(permissions.port);
+          }
           if (host.publicGraph) {
-            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined);
+            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined, permissions);
             payload.graph = { port: reads.port2, policy: reads.policy, replayRef: reads.replayRef };
             transfer.push(reads.port2);
           }
@@ -245,6 +252,7 @@ export async function runIsolated(input, host) {
   host.signal?.removeEventListener("abort", cancelled);
   reads?.port1.close();
   reads?.port2.close();
+  permissions?.close();
   worker?.terminate();
   const metering = {
     ...counters, elapsedMs: performance.now() - start, source: budget?.source,

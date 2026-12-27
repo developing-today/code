@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
+import { createRunMeter } from "../player/run-metering.mjs";
 import { compileAuthorized } from "../scripts/roc-builder.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
 
@@ -68,9 +70,7 @@ const built = await admitRocBuild(source, service, proof);
 const hit = await admitRocBuild(source, service);
 assert.equal(hit.build, built.build);
 assert.deepEqual(hit.bytes, proof.bytes);
-const result = await runIsolated({ ...hit, seed: 13n, actions: [
-  { op: "input", text: "add checked Milk", participant: 1 }, { op: "records" }, { op: "snapshot" },
-] }, {
+const harness = {
   authority: admission.publicKey, status: () => "active",
   budget: { source: "owned-compiled", timeMs: 15000 },
   createWorker() {
@@ -80,8 +80,33 @@ const result = await runIsolated({ ...hit, seed: 13n, actions: [
     thread.on("error", err => adapter.onerror(err));
     return adapter;
   },
-});
+};
+const result = await runIsolated({ ...hit, seed: 13n, actions: [
+  { op: "input", text: "add checked Milk", participant: 1 }, { op: "records" }, { op: "snapshot" },
+] }, harness);
 assert.ok(result.ok, result.reason);
 assert.ok(JSON.parse(result.results[0]).tasks.some(task => task.id === "checked" && task.text === "Milk"));
 assert.ok(result.results[1].length > 0);
 console.log("Verified archived build", built.build, built.artifact, result.metering);
+
+const meter = createRunMeter({ ...demoMeterScope(built.record), source: harness.budget.source, cache: "unknown" });
+const measured = { ...harness, observe: meter.observe };
+const demo = await captureDemo(built, measured, { seed: "13", actions: [
+  { op: "input", text: "add checked Milk", participant: 1 },
+  { op: "touch", text: "check checked", participant: 1 },
+] });
+const checked = await verifyDemo(hit, measured, demo.object.id, demo.object.bytes);
+assert.deepEqual(checked.summary, demo.summary);
+assert.equal(checked.summary.touchCommands, 1);
+assert.ok(checked.metering.every(sample => sample.bandwidthBytes === 0 && sample.outcome === "complete"));
+console.log("Verified exact release demo", checked.summary);
+const report = meter.report();
+assert.equal(report.n, 6);
+for (const pass of ["run", "reload", "replay"]) {
+  const { metrics } = report.demo[pass];
+  assert.equal(metrics.firstViewMs.n, pass === "reload" ? 0 : 2);
+  const stages = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
+  for (const key of stages) if (key !== "firstViewMs") assert.equal(metrics[key].n, 2);
+  console.log("Checklist worker stages", report.tags, pass,
+    Object.fromEntries(stages.map(key => [key, metrics[key]])));
+}
