@@ -630,7 +630,17 @@ without credentials · 4 bind/serve failure.
 
 ## `actions` — live exec sessions in Actions runners
 
-`fleet actions exec start --repo OWNER/REPO --timeout S
+For `start` and `once`, an explicit `--repo` pins the workflow host.
+The default workflow for `--target-repo developing-today/code` runs on
+`developing-today/fleet`. Other targets, a custom workflow name or an
+explicit workflow ref default to `dezren39/fleet`. A rejected dispatch
+ends the attempt on that host. There is no retry under another identity.
+
+Automatic reuse requires the same host, workflow, target checkout,
+workflow and target refs, broker, task context and log visibility.
+Use an explicit handle for a session recorded before scope tracking.
+
+`fleet actions exec start [--repo OWNER/REPO] --timeout S
 [--max-lifespan S] [--ref R] [--target-repo OWNER/REPO]
 [--hide-logs] [--detach] [--broker-url URL] [--context TEXT]`
 
