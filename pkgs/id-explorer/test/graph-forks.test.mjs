@@ -218,7 +218,10 @@ test("real typed ranking follows a changing winner while a readable personal for
   bindings[0].current = false;
   assert.equal((await forks.view(one.id, bob)).bindings[0].current, false);
   assert.equal((await forks.resolve(base, bob, pin)).target, one.id);
-  trust.rank = () => ({ winner: { target: personal.id, binding: id(99) },
-    trace: { target: personal.id, winner: id(99), weights: id(1), policy: trust.policy() } });
+  const badRank = weights => ({ winner: { target: personal.id, binding: id(99) },
+    trace: { target: personal.id, winner: id(99), weights, policy: trust.policy() } });
+  trust.rank = () => badRank(id(1));
+  await assert.rejects(forks.resolve(base, bob, { query }), { code: "stale" });
+  trust.rank = () => badRank(trust.weights().version);
   await assert.rejects(forks.resolve(base, bob, { query }), { code: "candidate" });
 });
