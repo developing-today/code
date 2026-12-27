@@ -64,32 +64,31 @@ Runs the real `gh` under the first rotation token that succeeds, failing over on
 ## fleet gh tiers
 
 ```
-fleet gh tiers [--all]
+fleet gh tiers
 ```
 
-| Flag    | Argument | Default | Meaning                                                                                    |
-| ------- | -------- | ------- | ------------------------------------------------------------------------------------------ |
-| `--all` | —        | off     | List every installation of each built-in and configured App, then probe each and personal. |
+| Flag | Argument | Default | Meaning         |
+| ---- | -------- | ------- | --------------- |
+| —    | —        | —       | Takes no flags. |
 
 ### Behaviour
 
-Without `--all`, probes each source in the configured token rotation and prints its core and GraphQL rate-limit headroom. With `--all`, enumerates every installation of each built-in and configured App, including owners omitted from the rotation lists, then probes those installations and the personal token. App installation lists are paginated; the per-installation probes can make `--all` take longer when an App has many installations. Both forms print labels and rate-limit numbers only; token values never leave the provider.
+Probes _every_ rotation source and prints its core and GraphQL rate-limit headroom — labels and numbers only; token values never leave the provider.
 
-Help: `fleet gh tiers --help` prints the verb's own usage and exits 0. `--all` is the only supported flag; any other argument is a usage error naming it.
+Help: `fleet gh tiers --help` prints the verb's own usage and exits 0; any other argument is a usage error naming it.
 
 ### Exit codes
 
 - `0` — every source answers.
-- `3` — any source is down, including an App installation-list failure in `--all` mode.
+- `3` — any source is down.
 
 ### Example
 
 ```console
 $ fleet gh tiers
-$ fleet gh tiers --all
 ```
 
-The first command prints headroom for the configured rotation. The second prints per-installation headroom for every built-in and configured App, followed by the personal token.
+Prints per-source core and GraphQL headroom for all three Apps' installations and the personal token.
 
 ## fleet gh cache-serve
 
@@ -168,9 +167,7 @@ fleet gh closures [<item>]
 
 ### Behaviour
 
-Reads back the closure log. The policy layer behind it: `issue|pr close|reopen` through the rotation must carry a `--reason` from the taxonomy — `implemented`, `superseded`, `cancelled`, `started-incorrectly` — enforced with the policy error "Please give a reason. This is required by policy." The reason is written into the close comment, and every successful close or reopen appends one `fleet-closure/v1` JSON-line record to `closure-records.jsonl` in the fleet state directory (backed up with it); `closures` prints the log, optionally filtered to one item. Each record carries a non-null `binding.run_id` (#19493): an inherited `FLEET_RUN_ID` is preserved, and a missing one is minted uniquely for that closure operation. A close whose only reason carrier is the composed comment itself (fleet's own generated arguments re-entering a fleet, #16150) is accepted: the reason, free text and successor are recovered from the comment's exact composed shape and re-validated as usual.
-
-Close/reopen calls require an explicit item number or URL. In particular, `fleet gh pr close` and `fleet gh pr reopen` do not infer the current branch's PR as native `gh` does: missing selectors are refused before invoking `gh`, so they cannot bypass reason enforcement or closure attribution. Use, for example, `fleet gh pr close 123 --reason cancelled`.
+Reads back the closure log. The policy layer behind it: `issue|pr close|reopen` through the rotation must carry a `--reason` from the taxonomy — `implemented`, `superseded`, `cancelled`, `started-incorrectly` — enforced with the policy error "Please give a reason. This is required by policy." The reason is written into the close comment, and every successful close or reopen appends one `fleet-closure/v1` JSON-line record to `closure-records.jsonl` in the fleet state directory (backed up with it); `closures` prints the log, optionally filtered to one item. A close whose only reason carrier is the composed comment itself (fleet's own generated arguments re-entering a fleet, #16150) is accepted: the reason, free text and successor are recovered from the comment's exact composed shape and re-validated as usual.
 
 Help: `fleet gh closures --help` prints the verb's own usage and exits 0.
 
@@ -237,13 +234,3 @@ Prints the issue's label names as a JSON list.
 ## fleet git-credential (root built-in)
 
 Not a `gh` subcommand: `fleet git-credential <get|store|erase>` is a root built-in (routed in `main.rs` beside `session`, built with the `gh` feature) that implements the git credential protocol over this domain's rotation, so plain git gets the same skip-and-try-next failover as `fleet gh` — a candidate that provably cannot see the target repo (the repos API answers 404 for it) is skipped, and a credential is never skipped on an inconclusive check. Seats configure it as git's credential helper for github.com in place of `gh auth git-credential`. Full contract: [Built-in commands](builtins.md#fleet-git-credential).
-
-## Audit and Cloudflare cache environment variables
-
-| Variable                       | Default                                | Meaning                                                                                                                                       |
-| ------------------------------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FLEET_GH_AUDIT`               | off                                    | Set to `1` (or set `FLEET_GH_TRACE=1`) to append JSONL audit records for non-read `fleet gh` calls (`#9177`).                                 |
-| `FLEET_GH_CALLER`              | `unknown`                              | Component or session attribution recorded in the `caller` field of each audit log entry.                                                      |
-| `FLEET_GH_AUDIT_FILE`          | `$HOME/.fleet/gh-audit.jsonl`          | Destination JSONL file for durable `fleet gh` write-audit entries.                                                                            |
-| `FLEET_GH_CACHE_CF_URL`        | `[gh] cache_cf_url`, else unset        | Per-process override for the Cloudflare tier-3 token endpoint base URL (`<url>/token`, `#16826`); unset everywhere skips the Cloudflare tier. |
-| `FLEET_GH_CACHE_CF_TOKEN_NAME` | `[gh] cache_cf_token_name`, else unset | Per-process override for the `fleet-secrets` name of the Cloudflare tier-3 bearer token (name only; resolved at call time).                   |

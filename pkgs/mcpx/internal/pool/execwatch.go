@@ -382,7 +382,8 @@ func (p *Pool) drain(in *Instance, d time.Duration) bool {
 	expired := false
 	done := false
 	var timer *time.Timer
-	timer = time.AfterFunc(d, func() {
+	var onTimer func()
+	onTimer = func() {
 		p.mu.Lock()
 		if done || in.holders == 0 {
 			p.mu.Unlock()
@@ -396,7 +397,8 @@ func (p *Pool) drain(in *Instance, d time.Duration) bool {
 		expired = true
 		p.cond.Broadcast()
 		p.mu.Unlock()
-	})
+	}
+	timer = time.AfterFunc(d, onTimer)
 	defer func() {
 		done = true
 		timer.Stop()

@@ -697,7 +697,6 @@ export async function runRustContractProbe(opts) {
   const env = buildToolchainEnv({
     RUSTUP_TOOLCHAIN: toolchain,
     CARGO_TARGET_DIR: sharedTargetDir,
-    CARGO_INCREMENTAL: '0',
   });
 
   const runDetachedWithTimeout = (cmd, args) => new Promise((resolve, reject) => {
@@ -923,7 +922,6 @@ export async function runCargoTest(opts) {
   const env = buildToolchainEnv({
     RUSTUP_TOOLCHAIN: toolchain,
     CARGO_TARGET_DIR: effectiveTargetDir,
-    CARGO_INCREMENTAL: '0',
   });
 
   const outcome = await new Promise((resolve) => {

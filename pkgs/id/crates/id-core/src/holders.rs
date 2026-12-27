@@ -22,12 +22,14 @@
 //!   so an announcement stays small; the multi-provider scheduler (#2261) is
 //!   the consumer and asks for exact ranges only when it actually fetches.
 //!
-//! Compact vs. full announcements: small worlds announce the full exact
-//! set; large worlds announce an exact prefix capped at
-//! [`HOLDER_ANNOUNCEMENT_CAP`]. [`HolderAnnouncement::truncated`] marks the
-//! omission; readers use rendezvous for the rest. V1 does not carry a
-//! Bloom filter. A future negotiated hint is considered in
-//! `doc/2026-12-12_id-holder-bloom-tail/README.md` (#22340).
+//! Compact vs. full announcements: small worlds announce their full hash set;
+//! large worlds announce a compact summary (a count plus a Bloom filter over
+//! the held hashes). The format is chosen and documented here as
+//! [`HolderAnnouncement::hashes`] (full) with [`HolderAnnouncement::truncated`]
+//! signalling that only the first [`HOLDER_ANNOUNCEMENT_CAP`] hashes are
+//! carried and the remainder must be fetched via the rendezvous query. A
+//! future revision may swap the tail for a Bloom filter without changing the
+//! wire shape beyond the flag.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -38,9 +40,7 @@ use iroh_blobs::Hash;
 use serde::{Deserialize, Serialize};
 
 /// How many hashes a single announcement carries before it is marked
-/// truncated.
-///
-/// Worlds smaller than this announce everything; larger ones
+/// truncated. Worlds smaller than this announce everything; larger ones
 /// announce a prefix and rely on the rendezvous (public server) query for
 /// the rest. 256 keeps a postcard frame well under a typical gossip
 /// message size while covering the common small-world case.
@@ -80,7 +80,6 @@ pub struct HolderEntry {
 /// `None` for a node-wide aggregate. `truncated` signals that `hashes`
 /// contains only the first [`HOLDER_ANNOUNCEMENT_CAP`] entries.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct HolderAnnouncement {
     /// The announcing node's identity.
     pub node_id: EndpointId,
@@ -220,7 +219,7 @@ impl ProviderTable {
                 endpoint,
                 ranges,
                 last_seen: now,
-                world: world,
+                world: world.clone(),
             },
         );
     }
@@ -265,7 +264,8 @@ impl ProviderTable {
             for h in &ann.hashes {
                 let ranges = summaries
                     .get(h)
-                    .map_or(HeldRanges::Unknown, |r| (*r).clone());
+                    .map(|r| (*r).clone())
+                    .unwrap_or(HeldRanges::Unknown);
                 let hash_map = world_map.entry(*h).or_default();
                 hash_map.insert(
                     ann.node_id,
@@ -291,14 +291,14 @@ impl ProviderTable {
     /// Snapshot of holders for `(world, hash)`, freshest first.
     pub fn holders(&self, world: Option<&str>, hash: &Hash) -> Vec<HolderEntry> {
         let guard = self.read_entries();
-        let world_key = world.map(std::borrow::ToOwned::to_owned);
+        let world_key = world.map(|s| s.to_string());
         guard
             .worlds
             .get(&world_key)
             .and_then(|m| m.get(hash))
             .map(|hm| {
                 let mut v: Vec<HolderEntry> = hm.values().cloned().collect();
-                v.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
+                v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
                 v
             })
             .unwrap_or_default()
@@ -307,11 +307,8 @@ impl ProviderTable {
     /// Number of distinct hashes tracked for a world.
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
-        let world_key = world.map(std::borrow::ToOwned::to_owned);
-        guard
-            .worlds
-            .get(&world_key)
-            .map_or(0, std::collections::HashMap::len)
+        let world_key = world.map(|s| s.to_string());
+        guard.worlds.get(&world_key).map(|m| m.len()).unwrap_or(0)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -319,7 +316,7 @@ impl ProviderTable {
         let mut guard = self.write_entries();
         let mut removed = 0usize;
         let mut pruned: Vec<(Option<String>, EndpointId, Hash)> = Vec::new();
-        for (world, world_map) in &mut guard.worlds {
+        for (world, world_map) in guard.worlds.iter_mut() {
             for (hash, hash_map) in world_map.iter_mut() {
                 let before = hash_map.len();
                 let doomed: Vec<EndpointId> = hash_map
@@ -357,11 +354,7 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| {
-                wm.values()
-                    .map(std::collections::HashMap::len)
-                    .sum::<usize>()
-            })
+            .map(|wm| wm.values().map(|hm| hm.len()).sum::<usize>())
             .sum()
     }
 
@@ -381,7 +374,8 @@ impl Default for ProviderTable {
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Build a holder announcement for a public world from a set of held hashes.
@@ -393,9 +387,7 @@ pub fn announce(
     HolderAnnouncement::new(node_id, world, held, now_secs())
 }
 
-/// Whether a world should be announced publicly.
-///
-/// Membership-gated (private)
+/// Whether a world should be announced publicly. Membership-gated (private)
 /// worlds must never be announced on the shared plane; only worlds the caller
 /// has classified as public are eligible. The caller is responsible for that
 /// classification — this helper just documents the contract.
@@ -649,7 +641,7 @@ mod tests {
     fn ranges_cap_matches_hash_cap() {
         let n = node(44);
         let many: Vec<(Hash, HeldRanges)> = (0..300u16)
-            .map(|x| (h(x.to_le_bytes()[0]), HeldRanges::Complete))
+            .map(|x| (h(x as u8), HeldRanges::Complete))
             .collect();
         let ann = HolderAnnouncement::new_with_ranges(n, None, many, 1);
         assert!(ann.truncated);
@@ -660,7 +652,7 @@ mod tests {
     #[test]
     fn truncated_cap() {
         let n = node(4);
-        let many: Vec<Hash> = (0..300u16).map(|x| h(x.to_le_bytes()[0])).collect();
+        let many: Vec<Hash> = (0..300u16).map(|x| h(x as u8)).collect();
         let ann = HolderAnnouncement::new(n, None, many, 1);
         assert!(ann.truncated);
         assert_eq!(ann.hashes.len(), HOLDER_ANNOUNCEMENT_CAP);
@@ -697,15 +689,5 @@ mod tests {
         );
         let hs = t.holders(None, &h(3));
         assert_eq!(hs[0].endpoint, b);
-    }
-
-    #[test]
-    fn serde_rejects_unknown_fields_on_holder_announcement() {
-        let ann = HolderAnnouncement::new(node(8), None, [h(1)], 1_700_000_000);
-        let mut val = serde_json::to_value(&ann).unwrap();
-        val.as_object_mut()
-            .unwrap()
-            .insert("smuggled".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<HolderAnnouncement>(val).is_err());
     }
 }

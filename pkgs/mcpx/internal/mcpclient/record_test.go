@@ -206,11 +206,7 @@ func TestRecordTransportOrdersSendBeforeSynchronousReply(t *testing.T) {
 	// every TraceSend(id) strictly before its causal TraceRecv(id).
 	const rounds = 50
 	inner := newSyncReplyTransport()
-	defer func() {
-		if err := inner.Close(); err != nil {
-			t.Errorf("close inner transport: %v", err)
-		}
-	}()
+	defer inner.Close()
 	rec := mcpclient.NewRecordTransport(inner)
 
 	ctx := context.Background()

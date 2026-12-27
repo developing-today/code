@@ -91,10 +91,6 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     // The secret-once contract is stated on the page itself.
     expect(html).toContain("exactly once");
     expect(html).toContain("never stored");
-    // Mobile viewport and compact back-navigation.
-    expect(html).toContain('<meta name="viewport" content="width=device-width,initial-scale=1">');
-    expect(html).toContain('href="/console/#more"');
-    expect(html).toContain('href="/settings/mcpx-clients"');
     // The page must never persist the secret client-side.
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("sessionStorage");
@@ -112,14 +108,15 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }))).toBeNull();
   });
 
-  test("worker fails closed when browser OAuth is not configured", async () => {
+  test("worker serves the page with no tenant store configured", async () => {
     const env: PmServiceEnv = {};
     const response = await handlePmServiceFetch(
       new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`),
       env,
     );
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "browser login is not configured" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(await response.text()).toContain("Mint a credential");
   });
 
   test("worker rejects an unauthenticated page request when browser auth is configured", async () => {

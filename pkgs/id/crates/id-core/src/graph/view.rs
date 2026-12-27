@@ -226,13 +226,11 @@ impl GraphView {
 
         let mut edges = Vec::new();
         for row in pages.iter().flat_map(|p| &p.rows) {
-            let [
-                Matched {
-                    record,
-                    index: at,
-                    source_record,
-                },
-            ] = row.matched.as_slice()
+            let [Matched {
+                record,
+                index: at,
+                source_record,
+            }] = row.matched.as_slice()
             else {
                 return Err(ViewError::RowShape);
             };
@@ -255,9 +253,9 @@ impl GraphView {
         }
 
         let completeness = match (stopped, pages.last()) {
-            (Some(QueryError::BudgetExceeded { scanned }), _) => {
-                Completeness::Stopped { scanned: *scanned }
-            }
+            (Some(QueryError::BudgetExceeded { scanned }), _) => Completeness::Stopped {
+                scanned: *scanned,
+            },
             (None, Some(last)) if last.complete => Completeness::Complete,
             _ => Completeness::Truncated,
         };
@@ -384,7 +382,11 @@ impl GraphView {
                 frame.1 += 1;
                 let e = &self.edges[edge];
                 let target = e.target.0;
-                let mut line = format!("{}-{}-> ", "  ".repeat(depth), term_label(&e.predicate));
+                let mut line = format!(
+                    "{}-{}-> ",
+                    "  ".repeat(depth),
+                    term_label(&e.predicate)
+                );
                 if e.back_reference {
                     let _ = write!(line, "cycle back to {}", self.label(e.target));
                 } else if shown[target] && !out[target].is_empty() {

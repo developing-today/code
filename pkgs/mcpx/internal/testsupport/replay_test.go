@@ -322,17 +322,12 @@ func TestReplayTruncatedTraceFailsTheCall(t *testing.T) {
 
 	rt := NewReplayTransport(trace)
 	c := dialReplayClient(t, rt)
-	// Give each successful setup call its own budget: under the full -race
-	// suite, slow discovery must not consume the first call's deadline.
-	setup, cancelSetup := context.WithTimeout(context.Background(), time.Minute)
-	if _, err := c.ListTools(setup); err != nil {
-		cancelSetup()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cancelSetup()
-	firstCall, cancelFirst := context.WithTimeout(context.Background(), time.Minute)
-	first, err := c.CallTool(firstCall, "echo", map[string]any{"message": "hello"})
-	cancelFirst()
+	first, err := c.CallTool(ctx, "echo", map[string]any{"message": "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}

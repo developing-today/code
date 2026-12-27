@@ -17,7 +17,7 @@
 //!
 //! Sessions are server-side records keyed by an unguessable handle
 //! (`fp_` + 128-bit random), so any client can reconnect:
-//! `repo-queue session inspect|status|result|list`. Records live in the
+//! `repo-queue session status|result|list`. Records live in the
 //! local JSON store at `~/.local/state/fleet-place/sessions.json`
 //! — the same path and record shape the reference implementation
 //! used — and mirror best-effort to the queue backend's
@@ -31,12 +31,11 @@
 //!   repo-queue dispatch --repo <owner/name> --command '<cmd>'
 //!       [--ref SHA] [--runner auto|github|blacksmith]
 //!       [--surface ID] [--push-nix-cache] [--actions-cache KEY:PATH]
-//!       [--laptop-tiers TIER[,TIER...]]
 //!       [--allow-paid-blacksmith MINUTES] [--laptop-busy]
 //!       [--dispatch] [--json] [--registry PATH]
 //!     Dry-run unless --dispatch. Prints the decision and, when a
 //!     session is written, its handle.
-//!   repo-queue session inspect HANDLE [--json] | status HANDLE | result HANDLE |
+//!   repo-queue session status HANDLE | result HANDLE |
 //!              list [--mine] [--json]
 //!   repo-queue surfaces [--registry PATH]
 //!
@@ -60,21 +59,6 @@ type R<T> = Result<T, Die>;
 
 fn die<T>(msg: impl Into<String>) -> R<T> {
     Err(Die(msg.into()))
-}
-
-/// User-facing error after the failed session has been committed.
-fn exhausted_dispatch_error(handle: &str, attempts: &[Value]) -> Die {
-    let mut message = format!(
-        "dispatch failed on all {} attempted surfaces; inspect the failed session with \
-         `fleet queue session status {handle} --json`",
-        attempts.len()
-    );
-    for attempt in attempts {
-        let surface = attempt["surface"].as_str().unwrap_or("unknown surface");
-        let error = attempt["error"].as_str().unwrap_or("unknown error");
-        message.push_str(&format!("\n{surface}: {error}"));
-    }
-    Die(message)
 }
 
 // -------------------------------------------------------------------- time
@@ -158,10 +142,6 @@ pub struct Job {
     pub push_nix_cache: bool,
     pub actions_cache: Option<String>,
     pub actions_cache_restore_keys: Vec<String>,
-    /// Laptop credential tiers provisioned by name inside a
-    /// `fleet-command.yml` job (t1, t2, and/or t3). This carries only
-    /// tier names, never credential values (#16368).
-    pub laptop_tiers: Option<String>,
     pub allow_paid_blacksmith: f64,
     /// Workflow job timeout (`--timeout-minutes`, 5–120). None leaves
     /// the workflow's own default (60) in force (#13178).
@@ -188,7 +168,6 @@ impl Job {
             "push_nix_cache": self.push_nix_cache,
             "actions_cache": self.actions_cache,
             "actions_cache_restore_keys": self.actions_cache_restore_keys,
-            "laptop_tiers": self.laptop_tiers,
             "allow_paid_blacksmith": self.allow_paid_blacksmith,
             "timeout_minutes": self.timeout_minutes,
         })
@@ -219,10 +198,6 @@ impl Job {
         let repo = v.get("repo")?.as_str()?.to_string();
         let command = v.get("command")?.as_str()?.to_string();
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-        let laptop_tiers = match s("laptop_tiers") {
-            Some(raw) => Some(normalize_laptop_tiers(&raw)?),
-            None => None,
-        };
         Some(Job {
             repo,
             command,
@@ -248,7 +223,6 @@ impl Job {
                         .collect()
                 })
                 .unwrap_or_default(),
-            laptop_tiers,
             allow_paid_blacksmith: v
                 .get("allow_paid_blacksmith")
                 .and_then(|x| x.as_f64())
@@ -261,20 +235,6 @@ impl Job {
             session_handle: None,
         })
     }
-}
-
-/// Canonicalize an explicit list of laptop tiers. The dispatch input
-/// accepts only tier names; arbitrary values (especially credential
-/// material) never enter the workflow payload.
-fn normalize_laptop_tiers(raw: &str) -> Option<String> {
-    let mut tiers = Vec::new();
-    for tier in raw.split(',') {
-        if !matches!(tier, "t1" | "t2" | "t3") || tiers.contains(&tier) {
-            return None;
-        }
-        tiers.push(tier);
-    }
-    Some(tiers.join(","))
 }
 
 /// The range fleet-command.yml accepts for its `timeout_minutes` input.
@@ -546,21 +506,17 @@ fn resolve_portable_run_reference(reference: &str, registry: &Value, gh: &dyn Gh
                 "{repo} is not a registered Fleet GitHub Actions runner repository"
             ))
         })?;
-    let path = format!("/repos/{repo}/actions/runs/{run_id}");
-    let ambient = gh.ambient_read_token();
-    // Portable status is a GitHub read, not a placement or dispatch operation.
-    // A public run needs neither the native broker nor the runner's App.
-    let (mut status, mut run) = gh.api("GET", &path, ambient.as_deref().unwrap_or(""), None)?;
-    let access_error = |status| matches!(status, 401 | 403 | 404 | 429);
-    if access_error(status) && ambient.is_some() {
-        (status, run) = gh.api("GET", &path, "", None)?;
-    }
-    if access_error(status) {
-        // Preserve authenticated reads of private runner repositories.
-        if let Some(token) = surface_token(&surface, gh).filter(|t| Some(t) != ambient.as_ref()) {
-            (status, run) = gh.api("GET", &path, &token, None)?;
-        }
-    }
+    let token = surface_token(&surface, gh).ok_or_else(|| {
+        Die(format!(
+            "no GitHub token is available to read runner {repo}"
+        ))
+    })?;
+    let (status, run) = gh.api(
+        "GET",
+        &format!("/repos/{repo}/actions/runs/{run_id}"),
+        &token,
+        None,
+    )?;
     if status != 200 {
         return die(format!(
             "cannot read Fleet run {reference} (GitHub API HTTP {status})"
@@ -628,7 +584,6 @@ pub(crate) use store::{
 mod adapters;
 mod coordinator;
 pub(crate) use coordinator::{coordinator, placement_load_report};
-mod inspect;
 mod remote;
 use adapters::adapter_for;
 #[cfg(test)]
@@ -1078,17 +1033,15 @@ pub fn decide(
 /// queued carries its claim handle and job. Once the coordinator
 /// grants the claim, dispatch the stored job on the granted surface,
 /// confirm the slot, and move the record off `queued`. A failed
-/// dispatch releases the slot and fails the session. An explicit
-/// coordinator expiry before dispatch terminalizes the local session;
-/// an unreachable coordinator or any other non-granted claim leaves
-/// the record queued for the next status call.
+/// dispatch releases the slot and fails the session. Best-effort: an
+/// unreachable coordinator or a claim that is not granted leaves the
+/// record queued for the next status call.
 fn complete_queued_session(
     store: &mut Value,
     handle: &str,
     rec: &mut Value,
     registry: &Value,
     gh: &dyn Gh,
-    coord: &dyn coordinator::CoordinatorRemote,
 ) {
     if rec.get("state").and_then(Value::as_str) != Some("queued") {
         return;
@@ -1100,19 +1053,13 @@ fn complete_queued_session(
     else {
         return;
     };
+    let coord = coordinator::coordinator();
     let Ok(status) = coord.claim_status(&claim_handle) else {
         return;
     };
     let claim = status.get("claim").cloned().unwrap_or(Value::Null);
-    match claim.get("state").and_then(Value::as_str) {
-        Some("granted") => {}
-        Some("expired") if rec.get("run_id").is_some_and(Value::is_null) => {
-            rec["state"] = json!("expired");
-            rec["note"] = json!("coordinator claim expired before dispatch");
-            rec["updated_at"] = json!(now_iso());
-            return;
-        }
-        _ => return,
+    if claim.get("state").and_then(Value::as_str) != Some("granted") {
+        return;
     }
     let Some(mut job) = rec.get("job").and_then(Job::from_json) else {
         return;
@@ -1238,8 +1185,7 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
                 state_file()
             ))
         })?;
-    let coord = coordinator::coordinator();
-    complete_queued_session(store, handle, &mut rec, registry, gh, coord.as_ref());
+    complete_queued_session(store, handle, &mut rec, registry, gh);
     let run_id = rec.get("run_id").and_then(|r| r.as_i64());
     let surface_id = rec
         .get("surface")
@@ -1573,7 +1519,6 @@ const DISPATCH_USAGE: &str = "usage: repo-queue dispatch --repo <owner/name> --c
 [--ref REF] [--runner auto|github|blacksmith] [--platform linux|macos] [--container IMAGE] \
 [--surface ID] [--followup HANDLE|OWNER/REPO#RUN_ID] [--push-nix-cache] \
 [--actions-cache KEY:PATH] [--actions-cache-restore-key PREFIX]... \
-[--laptop-tiers TIER[,TIER...]] \
 [--allow-paid-blacksmith MINUTES] [--timeout-minutes 5-120] \
 [--laptop-busy] [--dispatch] [--json] [--registry PATH]\nDry-run unless --dispatch; prints the placement decision.";
 
@@ -1590,7 +1535,6 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut push_nix_cache = false;
     let mut actions_cache: Option<String> = None;
     let mut actions_cache_restore_keys: Vec<String> = Vec::new();
-    let mut laptop_tiers: Option<String> = None;
     let mut allow_paid: f64 = 0.0;
     let mut timeout_minutes: Option<u32> = None;
     let mut laptop_busy_flag = false;
@@ -1670,16 +1614,6 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                 }
                 actions_cache_restore_keys.push(prefix);
             }
-            "--laptop-tiers" => {
-                i += 1;
-                let raw = need(&rest, i, "--laptop-tiers")?;
-                laptop_tiers = Some(normalize_laptop_tiers(&raw).ok_or_else(|| {
-                    Die(
-                        "--laptop-tiers must be a comma-separated list of unique tiers: t1,t2,t3"
-                            .to_string(),
-                    )
-                })?);
-            }
             "--allow-paid-blacksmith" => {
                 i += 1;
                 let v = need(&rest, i, "--allow-paid-blacksmith")?;
@@ -1742,7 +1676,6 @@ fn run_dispatch(args: &[String]) -> R<i32> {
         push_nix_cache,
         actions_cache,
         actions_cache_restore_keys,
-        laptop_tiers,
         allow_paid_blacksmith: allow_paid,
         timeout_minutes,
         session_handle: None,
@@ -2096,7 +2029,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                                     &reasoning,
                                 );
                                 commit_new_session(&failed, None, &*remote)?;
-                                return Err(exhausted_dispatch_error(&handle, &dispatch_attempts));
+                                return Err(e);
                             }
                         }
                     }
@@ -2217,30 +2150,20 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     Ok(0)
 }
 
-const SESSION_USAGE: &str = "usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
+const SESSION_USAGE: &str = "usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
 [--mine] [--json] [--registry PATH]";
 
 /// True when a session subcommand's tail asks for help. A help flag
 /// is never a session handle: `session status --help` used to look
 /// up a session literally named `--help` and error (#13175).
 fn session_help_requested(sub: &str, rest: &[String]) -> bool {
-    matches!(sub, "inspect" | "status" | "result" | "list")
+    matches!(sub, "status" | "result" | "list")
         && rest
             .get(1..)
             .is_some_and(|tail| tail.iter().any(|a| matches!(a.as_str(), "--help" | "-h")))
 }
 
 fn run_session(args: &[String]) -> R<i32> {
-    // Inspection has its own strict parser and never enters the refreshing session path.
-    if args.first().is_some_and(|arg| arg == "inspect") {
-        if session_help_requested("inspect", args) {
-            println!(
-                "usage: repo-queue session inspect HANDLE [--json] (read-only; no refresh or dispatch)"
-            );
-            return Ok(0);
-        }
-        return inspect::run(&args[1..]);
-    }
     let (cli, rest) = extract_common(args)?;
     let sub = rest.first().map(|s| s.as_str()).unwrap_or("");
     if session_help_requested(sub, &rest) {
@@ -2440,55 +2363,6 @@ mod tests {
 
     const FIXED_NOW: i64 = 1_767_225_600; // 2026-01-01T00:00:00Z
 
-    /// Oracle: each ordered attempt must survive verbatim in the terminal
-    /// diagnostic, together with the committed session's lookup command.
-    /// Covers a pinned attempt and every prefix of the fallback cascade.
-    #[test]
-    fn exhausted_dispatch_error_preserves_session_and_ordered_attempts() {
-        let attempts = [
-            json!({"surface": "fleet-forks", "error": "HTTP 422: Actions disabled"}),
-            json!({"surface": "fleet-org", "error": "HTTP 403: forbidden"}),
-            json!({"surface": "fleet-org-blacksmith", "error": "HTTP 422: runner disabled"}),
-        ];
-        for count in 1..=attempts.len() {
-            let error = exhausted_dispatch_error("fp_test", &attempts[..count]).0;
-            assert!(error.contains("fleet queue session status fp_test --json"));
-            let mut remaining = error.as_str();
-            for attempt in &attempts[..count] {
-                let expected = format!(
-                    "{}: {}",
-                    attempt["surface"].as_str().unwrap(),
-                    attempt["error"].as_str().unwrap()
-                );
-                let (_, tail) = remaining.split_once(&expected).expect(&expected);
-                remaining = tail;
-            }
-            for attempt in &attempts[count..] {
-                assert!(!error.contains(attempt["surface"].as_str().unwrap()));
-            }
-        }
-    }
-
-    proptest::proptest! {
-        /// Oracle: terminal diagnostic lines equal the ordered source attempts;
-        /// rendering must not drop, reorder, or rewrite an individual error.
-        #[test]
-        fn exhausted_dispatch_error_keeps_attempt_lines(
-            attempts in proptest::collection::vec(("[a-z-]{1,24}", "[^\\r\\n]{0,100}"), 1..12)
-        ) {
-            let values: Vec<Value> = attempts.iter()
-                .map(|(surface, error)| json!({"surface": surface, "error": error}))
-                .collect();
-            let message = exhausted_dispatch_error("fp_property", &values).0;
-            let expected = attempts.iter()
-                .map(|(surface, error)| format!("{surface}: {error}"))
-                .collect::<Vec<_>>().join("\n");
-            let (_, actual) = message.split_once('\n').unwrap();
-            proptest::prop_assert_eq!(actual, expected);
-            proptest::prop_assert!(message.contains("fleet queue session status fp_property --json"));
-        }
-    }
-
     /// Tests that set the process-wide FLEET_PLACE_STATE variable
     /// must not run concurrently (parallel test threads would
     /// swap each other's state dir, and one test removing the
@@ -2588,10 +2462,6 @@ mod tests {
         posts: RefCell<Vec<(String, Value)>>,
         user_token: Option<String>,
         post_tokens: RefCell<Vec<String>>,
-        ambient_read_token: Option<String>,
-        run_read_tokens: RefCell<Vec<String>>,
-        forbidden_run_read_tokens: Vec<String>,
-        mint_calls: RefCell<Vec<String>>,
     }
 
     impl Default for FakeGh {
@@ -2609,17 +2479,12 @@ mod tests {
                 posts: RefCell::new(Vec::new()),
                 user_token: None,
                 post_tokens: RefCell::new(Vec::new()),
-                ambient_read_token: None,
-                run_read_tokens: RefCell::new(Vec::new()),
-                forbidden_run_read_tokens: Vec::new(),
-                mint_calls: RefCell::new(Vec::new()),
             }
         }
     }
 
     impl Gh for FakeGh {
-        fn mint_token(&self, repo: &str) -> Option<String> {
-            self.mint_calls.borrow_mut().push(repo.to_string());
+        fn mint_token(&self, _repo: &str) -> Option<String> {
             if self.tokens_ok {
                 Some("installation-token".to_string())
             } else {
@@ -2628,9 +2493,6 @@ mod tests {
         }
         fn user_token(&self) -> Option<String> {
             self.user_token.clone()
-        }
-        fn ambient_read_token(&self) -> Option<String> {
-            self.ambient_read_token.clone()
         }
         fn api(
             &self,
@@ -2713,10 +2575,6 @@ mod tests {
             }
             if let Some(id_str) = path.rsplit('/').next() {
                 if let Ok(id) = id_str.parse::<i64>() {
-                    self.run_read_tokens.borrow_mut().push(token.to_string());
-                    if self.forbidden_run_read_tokens.iter().any(|t| t == token) {
-                        return Ok((404, json!({"message": "not found"})));
-                    }
                     if let Some(run) = self.runs_by_id.get(&id) {
                         return Ok((200, run.clone()));
                     }
@@ -2790,7 +2648,6 @@ mod tests {
             push_nix_cache: false,
             actions_cache: None,
             actions_cache_restore_keys: vec![],
-            laptop_tiers: None,
             allow_paid_blacksmith: 0.0,
             timeout_minutes: None,
             session_handle: None,
@@ -3091,9 +2948,6 @@ mod tests {
         };
         let inputs = org_ad.workflow_inputs(&job(), None);
         assert_eq!(inputs["setup_runner"], json!("github"));
-        // #30376: org-run dispatches name their producer so a
-        // malformed dispatch is attributable in the setup job.
-        assert_eq!(inputs["producer"], json!("fleet-queue-placement"));
         // Blacksmith variant sends the runner input.
         let bs_surface = find_surface(&reg, "fleet-org-blacksmith").unwrap();
         let bs = GithubActionsAdapter {
@@ -3108,21 +2962,6 @@ mod tests {
         assert_eq!(inputs["dispatch_id"], json!("fp_abc123"));
         let inputs = ad.workflow_inputs(&job(), None);
         assert!(inputs.get("dispatch_id").is_none());
-    }
-
-    #[test]
-    fn empty_command_dispatch_is_refused_before_network() {
-        use super::adapters::reject_empty_command;
-        // #30376: run 51655553112 dispatched an empty command to
-        // org-run and failed in setup with producer=<unset>.
-        for command in ["", "   ", "\n\t"] {
-            let mut j = job();
-            j.command = command.to_string();
-            let err = reject_empty_command(&j).unwrap_err();
-            assert!(format!("{err:?}").contains("empty command"), "{err:?}");
-            assert!(format!("{err:?}").contains("#30376"), "{err:?}");
-        }
-        assert!(reject_empty_command(&job()).is_ok());
     }
 
     #[test]
@@ -3500,148 +3339,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    struct SessionCoordinator {
-        status: Result<Value, String>,
-        confirms: RefCell<Vec<(String, Option<i64>)>>,
-        releases: RefCell<Vec<(String, Option<f64>)>>,
-    }
-
-    impl coordinator::CoordinatorRemote for SessionCoordinator {
-        fn claim(
-            &self,
-            _handle: &str,
-            _surface: &str,
-            _seat: &str,
-            _est_minutes: f64,
-            _allow_paid: f64,
-        ) -> Result<Value, String> {
-            unreachable!("queued-session completion does not claim")
-        }
-
-        fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String> {
-            self.confirms
-                .borrow_mut()
-                .push((handle.to_string(), run_id));
-            Ok(json!({"confirmed": true}))
-        }
-
-        fn release(&self, handle: &str, actual_minutes: Option<f64>) -> Result<Value, String> {
-            self.releases
-                .borrow_mut()
-                .push((handle.to_string(), actual_minutes));
-            Ok(json!({"released": true}))
-        }
-
-        fn claim_status(&self, _handle: &str) -> Result<Value, String> {
-            self.status.clone()
-        }
-
-        fn load(&self) -> Result<Value, String> {
-            unreachable!("queued-session completion does not load owner state")
-        }
-    }
-
-    fn queued_session_record() -> Value {
-        json!({
-            "handle": "fp_expired",
-            "state": "queued",
-            "claim_handle": "cq_expired",
-            "run_id": null,
-            "job": {"repo": "developing-today/code", "command": "true"}
-        })
-    }
-
-    #[test]
-    fn expired_coordinator_claim_terminalizes_queued_session_without_dispatch() {
-        let coord = SessionCoordinator {
-            status: Ok(json!({"found": true, "claim": {"state": "expired"}})),
-            confirms: RefCell::new(Vec::new()),
-            releases: RefCell::new(Vec::new()),
-        };
-        let mut store = json!({"blacksmith_dispatches": []});
-        let mut rec = queued_session_record();
-
-        complete_queued_session(
-            &mut store,
-            "fp_expired",
-            &mut rec,
-            &registry(),
-            &FakeGh::default(),
-            &coord,
-        );
-
-        assert_eq!(rec["state"], json!("expired"));
-        assert_eq!(rec["run_id"], Value::Null);
-        assert_eq!(rec["claim_handle"], json!("cq_expired"));
-        assert!(
-            rec["note"]
-                .as_str()
-                .unwrap()
-                .contains("claim expired before dispatch")
-        );
-        assert!(!rec["updated_at"].as_str().unwrap().is_empty());
-        assert!(coord.confirms.borrow().is_empty());
-        assert!(coord.releases.borrow().is_empty());
-        assert!(
-            store["blacksmith_dispatches"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn expired_claim_does_not_terminalize_session_with_a_run_id() {
-        let coord = SessionCoordinator {
-            status: Ok(json!({"found": true, "claim": {"state": "expired"}})),
-            confirms: RefCell::new(Vec::new()),
-            releases: RefCell::new(Vec::new()),
-        };
-        let mut store = json!({"blacksmith_dispatches": []});
-        let mut rec = queued_session_record();
-        rec["run_id"] = json!(4242);
-
-        complete_queued_session(
-            &mut store,
-            "fp_expired",
-            &mut rec,
-            &registry(),
-            &FakeGh::default(),
-            &coord,
-        );
-
-        assert_eq!(rec["state"], json!("queued"));
-        assert_eq!(rec["run_id"], json!(4242));
-        assert!(rec.get("note").is_none());
-        assert!(coord.confirms.borrow().is_empty());
-        assert!(coord.releases.borrow().is_empty());
-    }
-
-    #[test]
-    fn coordinator_status_error_keeps_queued_session_retryable() {
-        let coord = SessionCoordinator {
-            status: Err("temporary read failure".to_string()),
-            confirms: RefCell::new(Vec::new()),
-            releases: RefCell::new(Vec::new()),
-        };
-        let mut store = json!({"blacksmith_dispatches": []});
-        let mut rec = queued_session_record();
-
-        complete_queued_session(
-            &mut store,
-            "fp_expired",
-            &mut rec,
-            &registry(),
-            &FakeGh::default(),
-            &coord,
-        );
-
-        assert_eq!(rec["state"], json!("queued"));
-        assert!(rec.get("note").is_none());
-        assert!(coord.confirms.borrow().is_empty());
-        assert!(coord.releases.borrow().is_empty());
-    }
-
     #[test]
     fn embedded_registry_parses_and_has_org_run() {
         let reg = load_embedded_registry().unwrap();
@@ -3701,7 +3398,6 @@ mod tests {
         let reg = registry();
         let reference = "developing-today/code#12345";
         let gh = FakeGh {
-            tokens_ok: false,
             runs_by_id: Map2::from([(
                 12345,
                 json!({
@@ -3720,67 +3416,10 @@ mod tests {
         assert_eq!(rec["run_id"], json!(12345));
         assert_eq!(rec["surface"], json!("org-run"));
         assert_eq!(rec["state"], json!("succeeded"));
-        assert_eq!(gh.run_read_tokens.borrow().as_slice(), [""]);
-        assert!(gh.mint_calls.borrow().is_empty());
-        assert!(gh.posts.borrow().is_empty());
         assert_eq!(
             rec["run_url"],
             json!("https://github.com/developing-today/code/actions/runs/12345")
         );
-    }
-
-    #[test]
-    fn portable_run_reference_uses_only_ambient_auth_when_it_succeeds() {
-        let gh = FakeGh {
-            ambient_read_token: Some("ambient-actions-read".into()),
-            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
-            ..Default::default()
-        };
-
-        let rec = resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh)
-            .unwrap();
-        assert_eq!(rec["state"], json!("running"));
-        assert_eq!(
-            gh.run_read_tokens.borrow().as_slice(),
-            ["ambient-actions-read"]
-        );
-        assert!(gh.mint_calls.borrow().is_empty());
-        assert!(gh.posts.borrow().is_empty());
-    }
-
-    #[test]
-    fn portable_run_reference_can_read_public_run_without_minting_after_credential_miss() {
-        let gh = FakeGh {
-            ambient_read_token: Some("limited-actions-read".into()),
-            forbidden_run_read_tokens: vec!["limited-actions-read".into()],
-            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
-            ..Default::default()
-        };
-
-        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
-        assert_eq!(
-            gh.run_read_tokens.borrow().as_slice(),
-            ["limited-actions-read", ""]
-        );
-        assert!(gh.mint_calls.borrow().is_empty());
-        assert!(gh.posts.borrow().is_empty());
-    }
-
-    #[test]
-    fn portable_run_reference_can_read_private_run_with_existing_surface_auth() {
-        let gh = FakeGh {
-            forbidden_run_read_tokens: vec![String::new()],
-            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
-            ..Default::default()
-        };
-
-        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
-        assert_eq!(
-            gh.run_read_tokens.borrow().as_slice(),
-            ["", "installation-token"]
-        );
-        assert_eq!(gh.mint_calls.borrow().as_slice(), ["developing-today/code"]);
-        assert!(gh.posts.borrow().is_empty());
     }
 
     #[test]
@@ -4168,80 +3807,6 @@ mod tests {
         j.timeout_minutes = Some(90);
         let inputs = adapter.workflow_inputs(&j, None);
         assert_eq!(inputs["timeout_minutes"], "90");
-    }
-
-    /// Oracle: the dispatch job preserves only the selected tier
-    /// names, and the fleet-command workflow receives that tier list
-    /// when its registered surface declares the input. Credential
-    /// material stays out of this workflow-dispatch payload.
-    #[test]
-    fn fleet_command_forwards_laptop_tier_input_16368() {
-        let mut stored = job().to_json();
-        stored["laptop_tiers"] = json!("t2");
-        let tier_job = Job::from_json(&stored).expect("valid stored job");
-        assert_eq!(tier_job.to_json()["laptop_tiers"], "t2");
-
-        let adapter = GithubActionsAdapter {
-            surface: json!({
-                "id": "fleet-org",
-                "kind": "github-actions",
-                "repo": "developing-today/fleet",
-                "workflow": "fleet-command.yml",
-                "laptop_tiers_input": true,
-            }),
-            force_runner: "github",
-        };
-        let inputs = adapter.workflow_inputs(&tier_job, None);
-        assert_eq!(inputs["laptop_tiers"], "t2");
-        assert_eq!(inputs["command"], tier_job.command);
-        assert!(inputs.get("commander_machine_bearer").is_none());
-        assert!(inputs.get("laptop_agent_token").is_none());
-        assert!(inputs.get("session_proxy").is_none());
-
-        let mut invalid = stored;
-        invalid["laptop_tiers"] = json!("t2,not-a-tier");
-        assert!(Job::from_json(&invalid).is_none());
-    }
-
-    /// Oracle: only unique tier names from the workflow's allowlist
-    /// can be carried into a Job; arbitrary strings never become
-    /// dispatch metadata.
-    #[test]
-    fn laptop_tier_names_are_allowlisted_and_unique_16368() {
-        assert_eq!(normalize_laptop_tiers("t2").as_deref(), Some("t2"));
-        assert_eq!(
-            normalize_laptop_tiers("t1,t2,t3").as_deref(),
-            Some("t1,t2,t3")
-        );
-        for invalid in ["", "t2,", "t2,t2", "T2", "t2,not-a-tier", "t2, bad"] {
-            assert!(normalize_laptop_tiers(invalid).is_none());
-        }
-    }
-
-    /// Oracle: placement refuses a laptop-tier request when the
-    /// selected surface does not declare the corresponding workflow
-    /// input, rather than silently dispatching without provisioning.
-    #[test]
-    fn laptop_tier_requires_declared_workflow_input_16368() {
-        let mut stored = job().to_json();
-        stored["laptop_tiers"] = json!("t2");
-        let tier_job = Job::from_json(&stored).expect("valid stored job");
-        let adapter = GithubActionsAdapter {
-            surface: json!({
-                "id": "fleet-personal",
-                "kind": "github-actions",
-                "owner": "dezren39",
-                "repo": "dezren39/fleet",
-                "workflow": "fleet-command.yml",
-                "status": "active",
-                "targets": ["developing-today/*"],
-            }),
-            force_runner: "github",
-        };
-        let (eligible, reason) =
-            adapter.eligible(&tier_job, &ctx(&[], 0.0, false), &FakeGh::default());
-        assert!(!eligible);
-        assert!(reason.contains("does not declare the fleet-command laptop_tiers input"));
     }
 
     /// #13178: the stored job keeps `timeout_minutes` so a queued

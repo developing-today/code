@@ -12,10 +12,9 @@ Flags:
                            mount table so cross-book URLs are validated accurately.
   --json                   Emit machine-readable JSON report to stdout.
   --strict-no-baseline     Disable narrow pre-existing upstream allowlists.
-  --skip-repo-invariants   Skip pkgs/mcpx/README.md symlink, single
-                           doc/agents/priority-playbook.md, and atlas-search
-                           section drift checks (for isolated single-book
-                           test fixtures).
+  --skip-repo-invariants   Skip pkgs/mcpx/README.md symlink and single
+                           doc/agents/priority-playbook.md checks (for isolated
+                           single-book test fixtures).
 
 Exit codes:
   0  All checks passed (0 errors)
@@ -59,7 +58,6 @@ def _default_repo_root() -> Path:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="check_books.py",
-        allow_abbrev=False,
         description=(
             "Validate mdBook book.toml, SUMMARY.md, H1 alignment, relative & "
             "cross-book links, Markdown tables, Mermaid fences, and repo doc invariants."
@@ -67,9 +65,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--repo-root",
-        action="append",
-        default=None,
-        metavar="PATH",
+        type=Path,
+        default=_default_repo_root(),
         help="Repository root directory (default: auto-detected).",
     )
     parser.add_argument(
@@ -85,25 +82,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--json",
-        action="append_const",
-        const=True,
-        default=None,
+        action="store_true",
         dest="as_json",
         help="Emit machine-readable JSON report to stdout.",
     )
     parser.add_argument(
         "--strict-no-baseline",
-        action="append_const",
-        const=True,
-        default=None,
+        action="store_true",
         help="Disable narrow pre-existing upstream baseline allowlists.",
     )
     parser.add_argument(
         "--skip-repo-invariants",
-        action="append_const",
-        const=True,
-        default=None,
-        help="Skip repo-wide symlink, priority-playbook, and atlas-search invariants.",
+        action="store_true",
+        help="Skip repo-wide symlink and priority-playbook invariants.",
     )
     return parser
 
@@ -200,37 +191,7 @@ def run_validation(
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if any(arg in ("-h", "--help") for arg in argv) and len(argv) != 1:
-        parser.error("--help must be the only argument")
     args = parser.parse_args(argv)
-    for name in (
-        "repo_root",
-        "as_json",
-        "strict_no_baseline",
-        "skip_repo_invariants",
-    ):
-        values = getattr(args, name)
-        if values is not None and len(values) != 1:
-            parser.error(f"--{name.replace('_', '-')} must appear at most once")
-    if args.books is not None and len(set(args.books)) != len(args.books):
-        parser.error("--book slugs must not repeat")
-    args.as_json = bool(args.as_json)
-    args.strict_no_baseline = bool(args.strict_no_baseline)
-    args.skip_repo_invariants = bool(args.skip_repo_invariants)
-    if args.repo_root is None:
-        args.repo_root = _default_repo_root()
-    else:
-        root_text = args.repo_root[0]
-        if (
-            not root_text
-            or root_text != root_text.strip()
-            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in root_text)
-        ):
-            parser.error("--repo-root must be a non-empty unpadded path")
-        args.repo_root = Path(root_text)
-    if not args.repo_root.is_dir():
-        parser.error(f"--repo-root is not an existing directory: {args.repo_root}")
 
     report = run_validation(
         args.repo_root,

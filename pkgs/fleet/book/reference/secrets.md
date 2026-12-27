@@ -1,6 +1,6 @@
 # fleet secrets
 
-`fleet secrets` resolves secrets **by name**: the broker legs first — with the Cloudflare secrets door between them when it is configured (#17181) — then Bitwarden. The embedded Bitwarden SDK and 1Password Connect read legs are opt-in; their existing CLI paths remain fallbacks. Secret values are never printed anywhere except `get`'s stdout, never logged, and never written to a file by this domain. For the broker itself — its cache, refresh, and serving gate — see [Secrets and the secrets broker](../concepts/secrets.md) and the `secrets-broker` role in [fleet serve](serve.md).
+`fleet secrets` resolves secrets **by name**: the broker legs first — with the Cloudflare secrets door between them when it is configured (#17181) — then Bitwarden (`bws`) as fallback. Secret values are never printed anywhere except `get`'s stdout, never logged, and never written to a file by this domain. For the broker itself — its cache, refresh, and serving gate — see [Secrets and the secrets broker](../concepts/secrets.md) and the `secrets-broker` role in [fleet serve](serve.md).
 
 The platform rule is that secrets are resolved by name through the fleet-secrets chain only; no domain shells out to `bws` or reads a token file on its own.
 
@@ -11,37 +11,9 @@ Writes exist at two levels. At the library level, fleet-secrets' `BwsStore` stor
 `get` walks this chain in order:
 
 1. **Broker leg(s) first.** Where the secrets broker's own socket answers (the laptop), a direct source speaks `GET /secret/<name>` over that Unix socket directly. Elsewhere (the sandbox), a broker source makes a **framed exchange through the session broker** to port 4800: the request names the token _file_ (`[secrets] token_file`, default `~/tools/secrets-broker-token`); the session broker reads the file per request and sends its contents as `X-Agent-Token` — fleet only ever names the file; the value never transits fleet's own memory on this leg.
-2. **Cloudflare door leg (when configured)** — between the direct leg and the session-broker leg: an HTTPS `GET /v1/secrets/lookup?name=<name>` against the secrets door of the fleet-hosted Worker (#17180, wired in #17181), answered from its Cloudflare-side store and authenticated with the door-scoped service token read from the file `[secrets] cloudflare_door_token_file` names — a path resolved under `$HOME` like the broker token file, so home-relative with no `~` expansion (fleet-secrets reads that file itself; the value is held in memory only, for the one request). The base URL is `[secrets] cloudflare_door_url`, defaulting to the fleet-hosted Worker. The per-attempt ceiling on one door exchange (connect + write + read) is `[secrets] cloudflare_door_timeout_secs`, defaulting to 30s — the historical compiled-in 10s sat below measured seat-to-Cloudflare latency (14-25s+, 2026-12-02) and made the leg permanently ineffective (#19391); the `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable overrides the config value, and `0` is rejected at config load. A `found: false` answer is a fall-through, not a definitive absence (the store is a synced copy); a non-200 answer fails the leg as unavailable. The leg is absent unless its token file is configured, and it counts as a broker leg for the cache bypasses below. Its source name is `cloudflare-secrets-door`.
-3. **Embedded Bitwarden SDK read (when enabled)** — the SDK authenticates with the machine-account access token, lists identifiers for `[secrets] bws_organization_id` (or the selected project), and bulk-fetches/decrypts the matching secret in-process. `[secrets] bws_embedded_read` defaults to `false`; when enabled, each SDK attempt is bounded at **15 s**. SDK errors are reduced to fixed, value-free diagnostics and fall through to the CLI leg. This leg is compiled into Fleet's full and serve profiles but remains off at runtime by default.
-4. **`bws` CLI fallback** — `bws secret list` to find the id for the name, then `bws secret get` for that one name. (That list+get shape is now the client's alone: the broker's own refresh fills its cache with the single list call — see [Secrets and the secrets broker](../concepts/secrets.md).) Every one of these subprocess waits is bounded at **10 s** per invocation, and the `bws --version` probe at **5 s**, so a wedged child fails the leg instead of hanging it. The fallback carries its own credential: the `BWS_ACCESS_TOKEN` env var when non-empty, else the on-disk machine-account token file, handed to the `bws` child via its environment.
-5. **Embedded 1Password Connect read (when enabled)** — a direct, bounded read from the configured Connect server using its bearer-token file. It uses the selected vault and field and falls through when Connect cannot answer.
-6. **`op` CLI fallback** — the existing 1Password read path, where a vault is named or a service-account token discovers exactly one visible vault.
-
-### Embedded BWS SDK configuration
-
-The optional read leg is enabled only when both settings are present:
-
-```toml
-[secrets]
-bws_embedded_read = true
-bws_organization_id = "<organization-uuid>"
-```
-
-The official Bitwarden Rust SDK is currently a beta release. This integration is contained by an explicit runtime opt-in, read-only access, value-free fixed diagnostics, and fall-through to the existing `bws` CLI. The organization ID is public routing metadata; credentials continue to come from the existing `BWS_ACCESS_TOKEN` environment variable or machine-account token file. The SDK leg respects a Bitwarden `--vault` project selection. With the flag absent/false, the historical broker → CLI → 1Password chain is unchanged. See the [official SDK documentation](https://bitwarden.com/help/secrets-manager-sdk/).
-
-### Embedded 1Password Connect read
-
-The Connect REST read source is off by default and runs before the existing `op` CLI fallback when enabled:
-
-```toml
-[secrets]
-op_connect_read = true
-op_connect_url = "https://connect.example"
-op_connect_token_file = ".config/1password/connect-token"
-op_vault = "Fleet"
-```
-
-The token file path is resolved under `$HOME` when relative (use a home-relative path without `~`, or an absolute path); the token value does not belong in fleet.toml. Remote Connect URLs must use HTTPS; plain HTTP is accepted only for loopback. The source uses read endpoints only, caps each request at 10 seconds and each JSON response at 4 MiB, and disables redirects so the bearer token is not forwarded to another host. Transport and response errors are reduced to value-free diagnostics and fall through to the existing CLI source. A named vault is required for the embedded leg; `op_vault`, `FLEET_OP_VAULT`, or a per-call `--vault` selects it. The configured `op_field` / `FLEET_OP_FIELD` selects the field (default `credential`).
+2. **Cloudflare door leg (when configured)** — between the direct leg and the session-broker leg: an HTTPS `GET /v1/secrets/lookup?name=<name>` against the secrets door of the fleet-hosted Worker (#17180, wired in #17181), answered from its Cloudflare-side store and authenticated with the door-scoped service token read from the file `[secrets] cloudflare_door_token_file` names — a path resolved under `$HOME` like the broker token file, so home-relative with no `~` expansion (fleet-secrets reads that file itself; the value is held in memory only, for the one request). The base URL is `[secrets] cloudflare_door_url`, defaulting to the fleet-hosted Worker. A `found: false` answer is a fall-through, not a definitive absence (the store is a synced copy); a non-200 answer fails the leg as unavailable. The leg is absent unless its token file is configured, and it counts as a broker leg for the cache bypasses below. Its source name is `cloudflare-secrets-door`.
+3. **`bws` CLI fallback** — `bws secret list` to find the id for the name, then `bws secret get` for that one name. (That list+get shape is now the client's alone: the broker's own refresh fills its cache with the single list call — see [Secrets and the secrets broker](../concepts/secrets.md).) Every one of these subprocess waits is bounded at **10 s** per invocation, and the `bws --version` probe at **5 s**, so a wedged child fails the leg instead of hanging it. The fallback carries its own credential: the `BWS_ACCESS_TOKEN` env var when non-empty, else the on-disk machine-account token file, handed to the `bws` child via its environment.
+4. (Library-level, not in this domain's headline chain) a 1Password source for seats that keep secrets there — the same names resolve without a broker or a Bitwarden token.
 
 Retry semantics: a broker leg that cannot answer is retried before the chain moves on — the budget is sized to real restart windows (a full switch restarts broker + tunnel together; the broker is back in ~16 s) without making a genuinely dead broker a hang: the total budget is **120 s**, the first pause is **2 s** and doubles per attempt up to a **15 s** cap, with a per-attempt ceiling of **10 s** on a single exchange. A cold broker's 503 `secrets not loaded yet` fast-fails immediately instead of spending that budget, so the chain falls through to the fallback at once. The session broker's own dead-upstream frame — 502 `{"error": "broker: …"}`, emitted when no secrets broker is listening behind it at all — fast-fails the same way (#17223); an upstream-generated 502 passed through from a live broker carries no `broker:` prefix and stays retryable. Exactly one broker leg owns the retry budget; when a direct leg exists, the session-broker leg behind it gets no retries. A broker **404 is definitive** about the name and is not retried. If the session-broker socket file does not exist at all, the leg does not burn the retry budget. Resolved values live in a type whose `Debug` is redacted; chain errors count failed sources without ever carrying a value.
 
@@ -169,19 +141,6 @@ overriding `[secrets] bws_project_id` / `$FLEET_BWS_PROJECT_ID`) or
 op_vault` / `$FLEET_OP_VAULT`). The `$FLEET_SECRETS_STORE` and
 `$FLEET_SECRETS_VAULT` variables are the flag fallbacks. Both stores
 verify the write by reading the name back before reporting success.
-
-### Scope prefix and 1Password field
-
-- **Prefix scope (`$FLEET_SECRETS_PREFIX` / `[secrets] prefix`):**
-  `$FLEET_SECRETS_PREFIX` overrides `[secrets] prefix` in `fleet.toml`
-  (empty or blank values count as unset). When set, secret names are
-  mapped under `<prefix>.<name>` using `.` as the separator; dotted
-  prefixes such as `team.42` are valid, and trailing `.` is rejected.
-- **1Password item field (`$FLEET_OP_FIELD` / `[secrets] op_field`):**
-  `$FLEET_OP_FIELD` overrides `[secrets] op_field` in `fleet.toml` and
-  defaults to `credential` (`OpSource::DEFAULT_FIELD`). A value that is
-  not a single valid secret-reference path segment disables the
-  1Password source rather than reading an unintended field.
 
 ### Exit codes
 

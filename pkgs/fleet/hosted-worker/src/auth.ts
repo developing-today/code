@@ -33,7 +33,6 @@
 //     client-controlled).
 
 import type { ActionsExecStore } from "./actions-exec-store.ts";
-import type { AinventorySourcesStore } from "./ainventory-sources.ts";
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
@@ -45,17 +44,13 @@ import type {
   GitHubBodyEditor,
   GitHubCommentSurface,
   GitHubItemSource,
-  GitHubMcpSurface,
   GitHubProjectSurface,
   GitHubWriter,
 } from "./github.ts";
 import { looksLikeJwt, parseJwt, validateRpToken, type JwksFetcher } from "./jwt.ts";
 import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
-import type { McpAuditStore } from "./mcp-audit-store.ts";
-import type { KvTenancyAuthority } from "./membership.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
-import type { RehostClient } from "./rehost-client.ts";
 import type { SecretsStore } from "./secrets-door.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import type { MetadataStore, QueueRecordSource } from "./stamping.ts";
@@ -160,10 +155,6 @@ export interface AuthDeps {
    * Absent → the kv door fails closed with 503, like unconfigured
    * auth. */
   kvPrimary?: KvPrimary;
-  /** Dedicated authoritative membership and namespace-owner source
-   * (#19904). Absent → grant admission, membership mutations and group
-   * membership checks fail closed with 503. */
-  kvTenancyAuthority?: KvTenancyAuthority;
   /** Granted group databases (#13316, src/kv-door.ts), by database
    * name: the Turso DBs the group door forwards grant-checked
    * pipelines to. Absent (or a name absent) → the group door fails
@@ -196,14 +187,6 @@ export interface AuthDeps {
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */
   feedStore?: FeedStore;
-  /** Fixed read-only Artificial Analysis registry projection from fleet-config D1. */
-  ainventorySources?: AinventorySourcesStore;
-  /** Hosted MCP GitHub App surface (#32235: F23, F24, F25). */
-  githubMcp?: GitHubMcpSurface;
-  /** #32234 replica freshness reader client (F26). */
-  rehostClient?: RehostClient;
-  /** Durable D1 audit & idempotency store for typed fleet.* MCP tools (F27). */
-  mcpAuditStore?: McpAuditStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

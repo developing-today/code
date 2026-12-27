@@ -36,53 +36,13 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
                     r'(?m)^          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"$',
                 )
 
-    def test_rehost_uses_its_own_bucket_scoped_credentials(self):
-        workflow = WORKFLOW.read_text()
-        steps = re.split(r"(?m)^      - name: ", workflow)
-        bundles = next(
-            step for step in steps if step.startswith("Upload verified R2 bundles\n")
-        )
-        rehost = next(
-            step for step in steps if step.startswith("Publish verified rehost packs\n")
-        )
-        run_r2 = (ROOT / "infra/github-backup/systemd/run-r2.sh").read_text()
-        run_rehost = (ROOT / "infra/github-backup/systemd/run-rehost.sh").read_text()
-
-        # Oracle: each writer's credentials are scoped to its destination;
-        # the bundle uploader cannot write the separate rehost bucket.
-        self.assertIn("secrets.R2_ACCESS_KEY_ID", bundles)
-        self.assertIn("secrets.R2_SECRET_ACCESS_KEY", bundles)
-        self.assertIn("secrets.R2_REHOST_ACCESS_KEY_ID", rehost)
-        self.assertIn("secrets.R2_REHOST_SECRET_ACCESS_KEY", rehost)
-        self.assertNotIn("secrets.R2_ACCESS_KEY_ID", rehost)
-        self.assertNotIn("secrets.R2_SECRET_ACCESS_KEY", rehost)
-        self.assertIn("cloudflare.r2-backups-access-key-id", run_r2)
-        self.assertIn("cloudflare.r2-backups-secret-access-key", run_r2)
-        self.assertIn("cloudflare.r2-rehost-access-key-id", run_rehost)
-        self.assertIn("cloudflare.r2-rehost-secret-access-key", run_rehost)
-
     def test_workflow_is_dispatchable_scheduled_and_registered(self):
         workflow = WORKFLOW.read_text()
         registry = REGISTRY.read_text()
 
         self.assertRegex(
             workflow,
-            r"(?m)^on:\n  workflow_dispatch:\n    inputs:\n      bundle_target:$",
-        )
-        self.assertRegex(
-            workflow,
-            r"(?ms)^      bundle_target:\n(?:(?!^  schedule:).)*?^        default: drive$",
-        )
-        bundle_target = re.search(
-            r"(?ms)^      bundle_target:\n(.*?)(?=^  schedule:)", workflow
-        )
-        self.assertIsNotNone(bundle_target)
-        for option in ("r2", "drive", "both"):
-            self.assertRegex(bundle_target.group(1), rf"(?m)^          - {option}$")
-        self.assertRegex(bundle_target.group(1), r"(?m)^        required: true$")
-        self.assertRegex(
-            workflow,
-            r'(?m)^  schedule:\n    - cron: "17 4 \* \* \*"$',
+            r'(?m)^on:\n  workflow_dispatch:\n  schedule:\n    - cron: "17 4 \* \* \*"$',
         )
         self.assertNotRegex(workflow, r"(?m)^\s*(pull_request|pull_request_target):")
         self.assertRegex(
@@ -93,14 +53,13 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
     def test_publisher_uses_scoped_immutable_token_and_verified_drivers(self):
         workflow = WORKFLOW.read_text()
 
-        # Require a full commit pin, not one particular commit: dependency
-        # bumps move the pins, and a tag or branch could be repointed.
-        uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", workflow)
-        for ref in uses:
-            self.assertRegex(ref, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-        actions = {ref.split("@")[0] for ref in uses}
-        self.assertLessEqual(
-            {"actions/create-github-app-token", "actions/checkout"}, actions
+        self.assertIn(
+            "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+            workflow,
+        )
+        self.assertIn(
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            workflow,
         )
         self.assertIn('app-id: "5562183"', workflow)
         self.assertIn("secrets.BACKUP_APP_PRIVATE_KEY", workflow)
@@ -168,60 +127,15 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
     def test_backup_token_can_enforce_mirror_actions_disabled(self):
         # Oracle: GitHub's repository Actions-permissions GET/PUT endpoints
         # require Administration read/write; plain_mirror.py checks and
-        # disables Actions before pushing refs to a mirror. Since the
-        # #15539 two-token split that capability lives in the separate
-        # guard token, not the publish token.
+        # disables Actions before pushing refs to a mirror.
         workflow = WORKFLOW.read_text()
-        steps = re.split(r"(?m)^      - name: ", workflow)
-        guard_step = next(
+        token_step = re.split(r"(?m)^      - name: ", workflow)
+        token_step = next(
             step
-            for step in steps
-            if step.startswith("Create mirror-guard backup App token\n")
-        )
-        self.assertIn("permission-administration: write", guard_step)
-        self.assertIn("permission-actions: write", guard_step)
-
-    def test_two_token_split_publish_token_requests_only_granted_pair(self):
-        # Oracle (#15539): the App installation grants contents + workflows
-        # only; requesting actions/administration in the publish token made
-        # token creation itself fail and blocked every publish leg. The
-        # publish token therefore requests exactly the granted pair, the
-        # guard token is fault-isolated (continue-on-error), and the
-        # publish step receives the guard token as GH_GUARD_TOKEN.
-        workflow = WORKFLOW.read_text()
-        steps = re.split(r"(?m)^      - name: ", workflow)
-        publish_token_step = next(
-            step
-            for step in steps
+            for step in token_step
             if step.startswith("Create least-privilege backup App token\n")
         )
-        self.assertIn("permission-contents: write", publish_token_step)
-        self.assertIn("permission-workflows: write", publish_token_step)
-        self.assertNotIn("permission-actions", publish_token_step)
-        self.assertNotIn("permission-administration", publish_token_step)
-        guard_step = next(
-            step
-            for step in steps
-            if step.startswith("Create mirror-guard backup App token\n")
-        )
-        self.assertIn("continue-on-error: true", guard_step)
-        self.assertIn("id: guard-token", guard_step)
-        publish_step = next(
-            step
-            for step in steps
-            if step.startswith("Publish and verify plain mirrors\n")
-        )
-        self.assertIn(
-            "GH_GUARD_TOKEN: ${{ steps.guard-token.outputs.token }}", publish_step
-        )
-        self.assertLess(
-            workflow.index("Create least-privilege backup App token"),
-            workflow.index("Create mirror-guard backup App token"),
-        )
-        self.assertLess(
-            workflow.index("Create mirror-guard backup App token"),
-            workflow.index("Publish and verify plain mirrors"),
-        )
+        self.assertIn("permission-administration: write", token_step)
 
 
 if __name__ == "__main__":

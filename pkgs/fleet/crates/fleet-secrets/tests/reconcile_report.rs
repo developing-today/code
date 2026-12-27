@@ -19,9 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fleet_secrets::reconcile::contract::{
-    EventKind, EventMeta, EventOutcome, EventRecord, LogicalId,
-};
+use fleet_secrets::reconcile::contract::{EncryptedArtifactRef, EventKind, EventRecord, LogicalId};
 use fleet_secrets::reconcile::journal::SecrecyScan;
 use fleet_secrets::reconcile::report::{
     FakeSummaryStore, LayoutError, MirrorFailure, MirrorOutcome, StoreFailure, SummaryStore,
@@ -53,17 +51,9 @@ impl Ledger {
             run_id: run.to_string(),
             kind,
             item: item.map(LogicalId::new),
-            // An evidence reference whose ID is a secret canary:
-            // summaries must never carry it.
-            meta: EventMeta {
-                outcome: if kind == EventKind::PlanApproved {
-                    EventOutcome::Planned
-                } else {
-                    EventOutcome::Observed
-                },
-                evidence_refs: item.map(|_| vec![CANARY.to_string()]).unwrap_or_default(),
-                ..EventMeta::default()
-            },
+            // An encrypted payload reference whose artifact ID is a
+            // secret canary: summaries must never carry it.
+            artifact_ref: item.map(|_| EncryptedArtifactRef::new(CANARY, "ab".repeat(32))),
         });
     }
 
@@ -102,8 +92,11 @@ fn two_runs() -> Ledger {
 
 /// The independent oracle: count kinds per run and track unresolved
 /// write intents, skipping summary items by their name prefix.
-fn oracle(events: &[EventRecord]) -> BTreeMap<String, (BTreeMap<String, u64>, BTreeSet<String>)> {
-    let mut out: BTreeMap<String, (BTreeMap<String, u64>, BTreeSet<String>)> = BTreeMap::new();
+fn oracle(
+    events: &[EventRecord],
+) -> BTreeMap<String, (BTreeMap<&'static str, u64>, BTreeSet<String>)> {
+    let mut out: BTreeMap<String, (BTreeMap<&'static str, u64>, BTreeSet<String>)> =
+        BTreeMap::new();
     for e in events {
         let item = e.item.as_ref().map(|i| i.as_str().to_string());
         if item
@@ -113,10 +106,7 @@ fn oracle(events: &[EventRecord]) -> BTreeMap<String, (BTreeMap<String, u64>, BT
             continue;
         }
         let entry = out.entry(e.run_id.clone()).or_default();
-        *entry
-            .0
-            .entry(format!("{}:{}", e.kind.as_str(), e.meta.outcome.as_str()))
-            .or_insert(0) += 1;
+        *entry.0.entry(e.kind.as_str()).or_insert(0) += 1;
         match (e.kind, item) {
             (EventKind::WriteIntent, Some(i)) => {
                 entry.1.insert(i);
@@ -130,17 +120,8 @@ fn oracle(events: &[EventRecord]) -> BTreeMap<String, (BTreeMap<String, u64>, BT
     out
 }
 
-fn count(kinds: &BTreeMap<String, u64>, kind: EventKind) -> u64 {
-    // PlanApproved is the one kind distinguished by outcome.
-    let outcome = if kind == EventKind::PlanApproved {
-        EventOutcome::Planned
-    } else {
-        EventOutcome::Observed
-    };
-    kinds
-        .get(&format!("{}:{}", kind.as_str(), outcome.as_str()))
-        .copied()
-        .unwrap_or(0)
+fn count(kinds: &BTreeMap<&'static str, u64>, kind: EventKind) -> u64 {
+    kinds.get(kind.as_str()).copied().unwrap_or(0)
 }
 
 #[test]
@@ -381,10 +362,9 @@ fn summaries_and_reports_carry_no_secret_canary() {
     let scan = SecrecyScan::with_canaries([CANARY]);
     // The fixture really carries the canary in its artifact refs.
     assert!(ledger.events.iter().any(|e| {
-        e.meta
-            .evidence_refs
-            .iter()
-            .any(|r| scan.contains_secret(r.as_bytes()))
+        e.artifact_ref
+            .as_ref()
+            .is_some_and(|a| scan.contains_secret(a.artifact_id.as_bytes()))
     }));
 
     let runs = fold_runs(&ledger.events);

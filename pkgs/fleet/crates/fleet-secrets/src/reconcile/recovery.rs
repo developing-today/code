@@ -43,7 +43,7 @@ use crate::model::{
 };
 use crate::reconcile::apply::ItemReadPort;
 use crate::reconcile::contract::{
-    EncryptedArtifactRef, EventKind, EventMeta, EventRecord, JournalPort, PortError, ReadbackProof,
+    EncryptedArtifactRef, EventKind, EventRecord, JournalPort, PortError, ReadbackProof,
     RestorePort, ScopeWatermark, VerifiedItemBase,
 };
 use crate::reconcile::journal::{
@@ -661,7 +661,7 @@ pub fn begin_replay_run(
         run_id: run_id.to_string(),
         kind: EventKind::RunCreated,
         item: None,
-        meta: EventMeta::default(),
+        artifact_ref: None,
     };
     journal
         .append(&event)

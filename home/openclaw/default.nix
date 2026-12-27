@@ -3,7 +3,6 @@
   inputs,
   pkgs,
   system,
-  hostName ? null,
   ...
 }:
 # OpenClaw (https://github.com/openclaw/openclaw) on this laptop, packaged
@@ -25,20 +24,6 @@
 let
   homeDir = "/home/user";
   acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
-  mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ../common/mcpx-atlas-surfaces.json);
-  atlasSurfaceIsolationEnabled = import ../common/atlas-surface-isolation-enabled.nix {
-    inherit (mcpxAtlasSurfaceBindings) enabled;
-    inherit hostName;
-  };
-  mcpx = pkgs.callPackage ../../pkgs/mcpx/package.nix { doCheck = false; };
-  mcpxAtlasOpenClawConfig = pkgs.writeText "mcpx-atlas-openclaw-config.json" (
-    builtins.toJSON (
-      import ../common/mcpx-atlas-surface-settings.nix {
-        baseSettings = import ../common/mcpx-settings.nix;
-        binding = mcpxAtlasSurfaceBindings.openclaw;
-      }
-    )
-  );
   # Local service ports, repeated here because OpenClaw's config is
   # rendered as data, not shell env. (The provider-proxy ports that
   # once had to stay in sync with home/common/default.nix are all
@@ -49,6 +34,14 @@ let
   opencodeServerPort = 13420;
   # Fixed loopback port of the dedicated embedding server below (#1300).
   embeddingPort = 18791;
+  localProvider = port: models: {
+    baseUrl = "http://127.0.0.1:${toString port}/v1";
+    # The laptop proxies are loopback-only and do not check an API key;
+    # this is a placeholder label, not a credential.
+    apiKey = "local-proxy";
+    api = "openai-completions";
+    inherit models;
+  };
   model = id: name: { inherit id name; };
 
   # Telegram load fix (code#1029): nix-openclaw's stage-runtime creates
@@ -175,8 +168,7 @@ in
         "openclaw-embedding.service"
         "mcpx.service"
         "opencode.service"
-      ]
-      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      ];
       Wants = [
         "mcpx.service"
       ];
@@ -192,8 +184,7 @@ in
       # (#18289): dropping the Requires or the gate fails CI.
       Requires = [
         "openclaw-embedding.service"
-      ]
-      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
       # default 10s start-limit window, and systemd parked the unit as
@@ -218,10 +209,6 @@ in
       StartLimitIntervalSec = "600";
       StartLimitBurst = 30;
     };
-    Service.Environment = lib.mkIf atlasSurfaceIsolationEnabled [
-      "MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.openclaw.endpoint}"
-      "MCPX_PLUGIN_PINNED_ENDPOINT=1"
-    ];
     # Boot enablement (#9818): the nix-openclaw module renders this
     # unit with NO [Install] section, so nothing ever pulled it in:
     # `systemctl is-enabled` read "linked", the unit was absent from
@@ -390,7 +377,7 @@ in
             pluginTree = builtins.fetchTree {
               type = "path";
               path = ./plugins/summarize;
-              narHash = "sha256-0zRNFJeMpg/CfDEshM+mRsCcidrOgue74NL4CI1RaR4=";
+              narHash = "sha256-y4xkNIopeCdJ/C/PiIZeKlfALrmxUrBYg5CXUSqsMXU=";
             };
           in
           builtins.unsafeDiscardStringContext "path:${pluginTree.outPath}?narHash=${pluginTree.narHash}";
@@ -773,7 +760,8 @@ in
               embedding = {
                 # Direct OpenAI-compatible path against the fixed local
                 # llama-server above. The apiKey is a placeholder label,
-                # not a credential: the loopback server checks no key.
+                # not a credential: the loopback server checks no key
+                # (same posture as localProvider).
                 apiKey = "local-embedding";
                 baseUrl = "http://127.0.0.1:${toString embeddingPort}/v1";
                 model = "Qwen3-Embedding-0.6B-Q8_0";
@@ -818,18 +806,6 @@ in
             "-y"
             "@wonderwhy-er/desktop-commander"
           ];
-        };
-      }
-      // lib.optionalAttrs atlasSurfaceIsolationEnabled {
-        mcpx-atlas = {
-          command = "${mcpx}/bin/mcpx";
-          args = [ "serve" ];
-          env = {
-            MCPX_CONFIG = "${mcpxAtlasOpenClawConfig}";
-            MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.openclaw.endpoint;
-            MCPX_PLUGIN_PINNED_ENDPOINT = "1";
-            MCPX_SURFACE_BINDING = "openclaw";
-          };
         };
       };
 

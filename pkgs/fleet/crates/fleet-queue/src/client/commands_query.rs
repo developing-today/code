@@ -142,20 +142,13 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert dates with their miss breakdowns).
-/// `--from` and
+/// executed share, below-floor alert fire dates). `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it. `--summary`
-/// prints a single current-window line for the morning readout/log.
+/// file, which is how the daily producer publishes it.
 pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args(
-        "lane-share",
-        rest,
-        &["from", "through", "days", "out"],
-        &["summary"],
-    );
+    let args = parse_verb_args("lane-share", rest, &["from", "through", "days", "out"], &[]);
     reject_extra_pos("lane-share", &args, 0);
     let (from, through) = match (args.get("from"), args.get("through")) {
         (Some(from), Some(through)) => (from, through),
@@ -211,11 +204,7 @@ pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
             die(1, &format!("lane-share: write {out}: {e}"));
         }
     }
-    if args.has("summary") {
-        println!("{}", crate::lane_share::summary_line(&rows, &through));
-    } else {
-        print_json(&report);
-    }
+    print_json(&report);
     0
 }
 
@@ -243,43 +232,9 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    // Report the route this read actually used, including when the transport
-    // cannot return an envelope. Staleness has no replica or marker fallback;
-    // legs_store_down() would incorrectly name the latter as a served route.
-    let failure = match call_result("/staleness", &req) {
-        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
-            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
-            print_json(&resp);
-            return 0;
-        }
-        Ok(resp) => {
-            let code = resp
-                .get("exit")
-                .and_then(Value::as_i64)
-                .filter(|code| (1..=255).contains(code))
-                .unwrap_or(4) as i32;
-            let msg = resp
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("queue-broker /staleness returned no successful envelope")
-                .to_string();
-            (code, msg)
-        }
-        Err(failure) => failure,
-    };
-    let (code, msg) = failure;
-    let line = crate::work::degraded::ModeLine {
-        verb: "staleness",
-        mode: crate::work::degraded::Mode::DbDegraded,
-        route: "unavailable",
-    };
-    print_json(&json!({
-        "ok": false,
-        "exit": code,
-        "error": msg,
-        "mode_line": line.json_value(),
-    }));
-    code
+    let resp = unwrap_ok(call("/staleness", &req));
+    print_json(&resp);
+    0
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an
@@ -1631,38 +1586,6 @@ pub(super) fn rollup_served(rows: &[(i64, ModelKey, i64)]) -> Vec<(ModelKey, Ser
     map.into_iter().collect()
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CompletionAttribution {
-    pub(super) completed: usize,
-    pub(super) attributed: usize,
-    pub(super) unattributed: usize,
-}
-
-/// Count unique completed task ids with and without a usable model stamp.
-/// Completion events form the denominator; only model_stamp events with
-/// both provider and model form the attributed numerator.
-pub(super) fn completion_attribution(
-    events: &[RollupEvent],
-    completed: &std::collections::BTreeSet<i64>,
-) -> CompletionAttribution {
-    let stamped: std::collections::BTreeSet<i64> = events
-        .iter()
-        .filter(|re| {
-            re.ev.kind == "model_stamp" && re.ev.provider.is_some() && re.ev.model.is_some()
-        })
-        .map(|re| re.task_id)
-        .collect();
-    let attributed = completed
-        .iter()
-        .filter(|task_id| stamped.contains(task_id))
-        .count();
-    CompletionAttribution {
-        completed: completed.len(),
-        attributed,
-        unattributed: completed.len().saturating_sub(attributed),
-    }
-}
-
 /// Format a unix-seconds instant in the ISO-8601 UTC shape
 /// the events store writes (created_at compares
 /// lexicographically, so the since floor is a text compare).
@@ -1694,8 +1617,6 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// "which tasks did model Y touch" across the fleet, over the
 /// link #9046 records (model_stamp / session_bound events in
 /// the queue store, joined to route_attempt by binding window).
-/// The report also includes unique completed-task counts with and
-/// without a usable provider/model stamp.
 /// Two sections: stamped — per (provider, model, variant) the
 /// distinct tasks + sessions its stamps touch and how many of
 /// those tasks completed in the window; served — per dominant
@@ -1849,7 +1770,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
     }
     let stamped = rollup_models(&flat, &completed);
     let served = rollup_served(&served_rows);
-    let completion_summary = completion_attribution(&flat, &completed);
     let disp = |k: &ModelKey| {
         let variant = k
             .variant
@@ -1864,11 +1784,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         print_json(&json!({
             "since": since,
             "days": days,
-            "completion_attribution": {
-                "completed": completion_summary.completed,
-                "attributed": completion_summary.attributed,
-                "unattributed": completion_summary.unattributed,
-            },
             "stamped": stamped.iter().map(|(k, r)| {
                 let mut o = key_json(k);
                 o["tasks"] = json!(r.tasks.len());
@@ -1890,12 +1805,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         return 0;
     }
     println!("model rollup — last {days}d (since {since})");
-    println!(
-        "completion attribution: completed={} attributed={} unattributed={}",
-        completion_summary.completed,
-        completion_summary.attributed,
-        completion_summary.unattributed
-    );
     println!("stamped (claim/bind stamps):");
     if stamped.is_empty() {
         println!("  (none)");

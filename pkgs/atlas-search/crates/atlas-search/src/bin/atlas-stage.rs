@@ -43,11 +43,7 @@
 //!   `updated_at`. Re-scanning an unchanged tree stages zero;
 //!   an edited file re-stages exactly its chunks.
 //! * `atlas-stage items --db <path> [--unit <id>]` — list the
-//!   raw items staged in a unit's DB, with chunk counts. This is a
-//!   local operator view; reader-facing output goes through the
-//!   authenticated `GET /v1/staged/summary?unit_id=<id>` service route,
-//!   which applies the client's configured ceiling and disclosure
-//!   context before deriving summary text, count, and digest.
+//!   items staged in a unit's DB, with chunk counts.
 //! * `atlas-stage ingest-notes --db <path> --unit <id>
 //!   --dir <vault>` — scan a Zettelkasten/Emanote notes vault and
 //!   stage its markdown notes into the zettelkasten unit (#8626
@@ -228,7 +224,7 @@ enum Command {
         #[arg(long)]
         dir: PathBuf,
     },
-    /// List raw staged items locally (operator view; no reader profile is applied).
+    /// List the items staged in a unit's staging DB.
     Items {
         /// The staging database file to read.
         #[arg(long)]

@@ -16,12 +16,14 @@
 
 import { trimSilence, pcmSeconds } from "./vad";
 import { matchIntent, buildAnswer } from "./intent";
-import { createLedger, type LedgerEnv } from "./ledger";
+import { TursoClient } from "./ledger";
 import { parseControlFrame } from "./control";
 
-export interface Env extends LedgerEnv {
+export interface Env {
   AI: Ai;
   VOICE_SESSIONS: DurableObjectNamespace;
+  TURSO_URL: string;
+  TURSO_TOKEN: string;
   /** Deployed commit stamped as a var at build time (#15793); absent
    * in local dev, where /version answers "unknown". */
   VERSION?: string;
@@ -157,7 +159,7 @@ export class VoiceSession {
       audioSecondsRaw: secondsInRaw,
     });
 
-    const turso = createLedger(this.env);
+    const turso = new TursoClient(this.env.TURSO_URL, this.env.TURSO_TOKEN);
     const intent = matchIntent(transcript);
     const snapshot = intent === "queue_state" ? await turso.latestQueueSnapshot() : null;
     const answer = buildAnswer(intent, snapshot);

@@ -67,46 +67,6 @@ const (
 	maxLogLines = 1024
 )
 
-type guestFunctionSignature struct {
-	name    string
-	params  []api.ValueType
-	results []api.ValueType
-}
-
-var requiredGuestFunctionSignatures = []guestFunctionSignature{
-	{name: inputPtrFn, results: []api.ValueType{api.ValueTypeI32}},
-	{name: outputPtrFn, results: []api.ValueType{api.ValueTypeI32}},
-	{name: listFn, results: []api.ValueType{api.ValueTypeI32}},
-	{name: callFn, params: []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, results: []api.ValueType{api.ValueTypeI32}},
-}
-
-// GuestSignatureError reports a required guest export whose WebAssembly
-// signature does not match the mcpx guest ABI.
-type GuestSignatureError struct {
-	Function    string
-	Params      []api.ValueType
-	Results     []api.ValueType
-	WantParams  []api.ValueType
-	WantResults []api.ValueType
-}
-
-func (e *GuestSignatureError) Error() string {
-	return fmt.Sprintf("wasmtools: guest export %s has signature params=%v results=%v; want params=%v results=%v",
-		e.Function, e.Params, e.Results, e.WantParams, e.WantResults)
-}
-
-func sameValueTypes(got, want []api.ValueType) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // maxLogLineSize bounds one log line a guest may hand the host; it is
 // declared with the defaults (wasm.logLineSize), not here.
 var maxLogLineSize = int(defaults.WasmLogLineSize)
@@ -126,6 +86,8 @@ type Source struct {
 // grant set — WASI included — makes Load fail.
 func Load(ctx context.Context, src []byte, grants ...string) (*Source, error) {
 	s := &Source{}
+	// Closing the runtime when a call context is cancelled interrupts guest
+	// execution, including guests stuck in an infinite loop.
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
 	s.rt = rt
 
@@ -163,26 +125,13 @@ func Load(ctx context.Context, src []byte, grants ...string) (*Source, error) {
 		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("wasmtools: guest does not export memory")
 	}
-	for _, expected := range requiredGuestFunctionSignatures {
-		fn := mod.ExportedFunction(expected.name)
-		if fn == nil {
+	s.mod = mod
+	for _, fn := range []string{inputPtrFn, outputPtrFn, listFn, callFn} {
+		if mod.ExportedFunction(fn) == nil {
 			_ = rt.Close(ctx)
-			return nil, fmt.Errorf("wasmtools: guest does not export %s", expected.name)
-		}
-		definition := fn.Definition()
-		params, results := definition.ParamTypes(), definition.ResultTypes()
-		if !sameValueTypes(params, expected.params) || !sameValueTypes(results, expected.results) {
-			_ = rt.Close(ctx)
-			return nil, &GuestSignatureError{
-				Function:    expected.name,
-				Params:      append([]api.ValueType(nil), params...),
-				Results:     append([]api.ValueType(nil), results...),
-				WantParams:  append([]api.ValueType(nil), expected.params...),
-				WantResults: append([]api.ValueType(nil), expected.results...),
-			}
+			return nil, fmt.Errorf("wasmtools: guest does not export %s", fn)
 		}
 	}
-	s.mod = mod
 	return s, nil
 }
 

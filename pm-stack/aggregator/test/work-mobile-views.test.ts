@@ -42,7 +42,6 @@ const base = (work_id: string, rest: Partial<WorkProjectionInput> = {}): WorkVie
   projectWorkView({
     work: { authority_id: "fleet-authority", work_id },
     generated_at: GEN,
-    broker_observed_at: GEN,
     ...rest,
   } as WorkProjectionInput);
 

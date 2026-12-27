@@ -162,8 +162,8 @@ Tries four rungs **in order** and returns the first that yields work. A rung tha
 
 1. **Push** — a command addressed to this agent on the bridge (`bridge inbox --commands --take`). This rung outranks everything: a command a person (or central) pushed is work already chosen.
 2. **Queue** — a claim on the one fleet queue (`queue claim` with the agent's lane; the lane defaults from the agent name — known lane families are validated by the queue, and a lane registered to a shared queue worker is honoured). `next` claims with a **4-hour lease** (14400 s, overriding the queue's 45-minute default, which lapses mid-task) and the task's `then` lines name the lease deadline plus the `queue checkpoint` / `queue complete` commands with the claimed worker/lane. A broker refusal that is really a lane verdict (lane bound to another queue, registration did not land) is reported as rung `rejected`, distinct from `down`.
-3. **Shortlist** — the top of this host's local shortlist: entries are re-checked against GitHub before hand-out (an issue closed, assigned or owner-parked since listing — or one that is a standing hard-stop issue or an epic/tracker container — is dropped with a named why), then handed out in rank order. **Refill switch:** if the list is at or below low-water with nobody refilling, `next` does not hand out a stale remnant — it returns rung **`refill`** instead, a purpose-switch task (`purpose: "refill-shortlist"`, target 8) whose instructions and `then` lines are the `shortlist fill` / `shortlist add` commands. One run refills; the marker it leaves keeps the rest working.
-4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (true holds — `held`, `user/owned`, `do-not-auto-edit` — are kept out, as are the standing hard-stop issues (#20592: the enumerated epic containers and owner-held/blocked issues no rung may serve) and containers that index other work — `kind/tracker`, `meta/epic`, any `epic/*` label (#20600); `user/escalated` and `status/blocked` candidates are handed out with decide-and-proceed instructions, and `user/review` is intake, not a stop), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
+3. **Shortlist** — the top of this host's local shortlist: entries are re-checked against GitHub before hand-out (an issue closed, assigned or owner-parked since listing is dropped with a named why), then handed out in rank order. **Refill switch:** if the list is at or below low-water with nobody refilling, `next` does not hand out a stale remnant — it returns rung **`refill`** instead, a purpose-switch task (`purpose: "refill-shortlist"`, target 8) whose instructions and `then` lines are the `shortlist fill` / `shortlist add` commands. One run refills; the marker it leaves keeps the rest working.
+4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (true holds — `held`, `user/owned`, `do-not-auto-edit` — are kept out; `user/escalated` and `status/blocked` candidates are handed out with decide-and-proceed instructions, and `user/review` is intake, not a stop), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
 
 ### Exit codes
 
@@ -317,14 +317,3 @@ $ fleet agent shortlist fill
 ```
 
 Tops the local shortlist up to 8 entries from the priority candidates.
-
-## Environment variables
-
-In addition to `$FLEET_AGENT` (fallback for `--agent` in `doctor` and `next`), `fleet-agent` reads the following environment variables:
-
-| Variable                 | Effect                                                                                                                                              |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FLEET_AGENT_PROFILE`    | Overrides the agent profile file path when `--profile` is omitted (before falling back to the XDG config path; `crates/fleet-agent/src/enroll.rs`). |
-| `FLEET_SHORTLIST`        | Overrides the shortlist file path when `--shortlist` is omitted (before falling back to the XDG state path; `crates/fleet-agent/src/shortlist.rs`). |
-| `FLEET_AGENT_GH`         | Overrides the GitHub route tried first from this seat during `fleet agent next` (`crates/fleet-agent/src/next.rs`).                                 |
-| `FLEET_MCP_ACCESS_TOKEN` | Default token-store reference name (`DEFAULT_MCP_TOKEN_STORE_REF`) recorded for MCP enrollment (`crates/fleet-agent/src/enroll.rs`).                |

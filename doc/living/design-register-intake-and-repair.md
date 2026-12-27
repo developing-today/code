@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
-last-modified: 2026-12-27
-revision: 5
+last-modified: 2026-12-02
+revision: 3
 ---
 
 # Design register: new-design intake and repair items
@@ -106,63 +106,18 @@ unfilterable inputs as an incomplete run, never as a clean run or a false
 `mirror-gap`, and skips `mirror-gap` for issues that cannot be placed on
 Project #4.
 
-The weekly unit (slice 5) is `design-register-audit.timer`; it runs the
-one-shot `design-register-audit.service` on Sundays at 03:45 local, with up to
-10 minutes of randomized delay (`Persistent=true`, `TimeoutStartSec=20min`;
-cataloged in the [fleet schedule registry](../fleet-schedule-registry.md)). The
-NixOS unit reads the cached fleet feed and
-the Projector App environment, and writes dated reports outside the checkout:
-`~/.local/state/pm-aggregator/design-register-audits/`.
-
-To run it by hand with the same environment and paths:
+To run it by hand (slice 4), from a checkout of `main` with a GitHub token in
+`GITHUB_TOKEN`:
 
 ```
-systemctl --user start design-register-audit.service
-systemctl --user status design-register-audit.service
-journalctl --user -u design-register-audit.service -n 40 --no-pager
+cd pm-stack/aggregator
+bun scripts/design-register-audit.ts --feed <feed.json> --repo-root ../.. --out register-audit.md
 ```
 
 The collector reads the #8986 body, its native sub-issues and every issue
 labelled `epic/design-register`, plus the exception ledger and the linked
-docs from the checkout. It writes only the report; it posts nothing and
-changes no issue or board. `clean` and complete `findings` runs exit 0.
-`incomplete` writes an inspectable report, exits 1, and leaves the one-shot
-unit failed so the scheduler cannot report a clean run. Invalid or unknown
-arguments exit 2 before any input read or report write.
-
-For a direct CLI run, supply the same feed and main checkout plus a read-only
-`GITHUB_TOKEN`/`GH_TOKEN`, or the Projector App environment already used by
-the service:
-
-```
-cd pm-stack/aggregator
-bun scripts/design-register-audit.ts \
-  --feed ~/.local/state/pm-aggregator/fleet-feed.json \
-  --repo-root ../.. \
-  --out-dir ~/.local/state/pm-aggregator/design-register-audits
-```
-
-The output names include the UTC run date and audit state (`clean`,
-`findings`, or `incomplete`). Re-running the same state on the same day
-overwrites that report pair; a recovered run with a different state retains
-the previous incomplete report for comparison.
-
-### Recovering an incomplete run
-
-- **Missing or stale fleet feed:** check `pm-aggregator.service` and the
-  modification time of `~/.local/state/pm-aggregator/fleet-feed.json`; restore
-  the feed collector, then rerun the audit.
-- **Board unavailable or stale:** confirm the feed contains a fresh Project
-  #4 `designBoards` snapshot; the audit reports the gap and does not infer an
-  empty board.
-- **GitHub unavailable or token expired:** check the Projector App credentials
-  in the existing PM projector environment file through the secret-management
-  workflow, repair them by name, and rerun. Do not put token values in the
-  report or journal.
-- **Incomplete result:** keep the report, repair the named source, and run
-  `systemctl --user start design-register-audit.service` again. The same-day
-  report path for that status is reused, so retries do not create duplicate
-  reports.
+docs from the checkout. It writes only the report file; it posts nothing and
+changes no issue or board. Slice 5 schedules it weekly.
 
 ## 3. Dry-run, 2026-12-02
 
@@ -214,9 +169,3 @@ reads the board snapshot and reports a missing or stale snapshot as
   the slice 3 audit oracle.
 - r3 (2026-12-02): How to run the audit by hand with the slice 4 collector
   and report CLI.
-- r4 (2026-12-04): Registered the weekly PM-stack user timer, documented its
-  incomplete exit behavior and recovery path, and moved scheduled reports to
-  the aggregator state directory.
-- r5 (2026-12-27): Linked `design-register-audit.timer` to the fleet schedule
-  registry, recorded `Persistent=true` and `TimeoutStartSec=20min`, and synced
-  frontmatter revision metadata.

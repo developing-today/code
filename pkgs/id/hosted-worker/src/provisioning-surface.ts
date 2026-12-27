@@ -73,28 +73,14 @@ export type FetchFn = (
   init?: { method?: string; headers?: Record<string, string>; body?: string },
 ) => Promise<{ status: number; json(): Promise<unknown> }>;
 
-const SUPPORTED_JURISDICTION_SET: ReadonlySet<string> = new Set(SUPPORTED_JURISDICTIONS);
-const ACCOUNT_ID_FORBIDDEN_RE = /[\s/?#%]/;
-
 export function createCloudflareApiClient(options: {
   accountId: string;
   apiToken: string;
   fetchFn?: FetchFn;
 }): CloudflareApiClient {
-  const accountId = typeof options.accountId === "string" ? options.accountId.trim() : "";
-  const apiToken = typeof options.apiToken === "string" ? options.apiToken.trim() : "";
-  if (accountId === "" || ACCOUNT_ID_FORBIDDEN_RE.test(accountId)) {
-    throw new ProvisioningError(
-      "invalid_client_config",
-      "Cloudflare accountId must be a non-empty identifier without path or query characters",
-    );
-  }
-  if (apiToken === "") {
-    throw new ProvisioningError("invalid_client_config", "Cloudflare apiToken must be a non-empty string");
-  }
   const fetchFn: FetchFn = options.fetchFn ?? ((url, init) => fetch(url, init));
-  const base = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/r2/buckets`;
-  const auth = { authorization: `Bearer ${apiToken}` };
+  const base = `https://api.cloudflare.com/client/v4/accounts/${options.accountId}/r2/buckets`;
+  const auth = { authorization: `Bearer ${options.apiToken}` };
   return {
     async createR2Bucket(bucketName, jurisdiction) {
       const res = await fetchFn(base, {
@@ -114,14 +100,9 @@ export function createCloudflareApiClient(options: {
       const headers = jurisdiction ? { ...auth, "cf-r2-jurisdiction": jurisdiction } : { ...auth };
       const res = await fetchFn(`${base}/${encodeURIComponent(bucketName)}`, { method: "GET", headers });
       if (res.status !== 200) return { status: res.status, jurisdiction: null };
-      let body: { result?: { jurisdiction?: unknown } } | null = null;
-      try {
-        body = (await res.json()) as { result?: { jurisdiction?: unknown } } | null;
-      } catch {
-        return { status: 200, jurisdiction: null };
-      }
+      const body = (await res.json()) as { result?: { jurisdiction?: unknown } } | null;
       const reported = body?.result?.jurisdiction;
-      return { status: 200, jurisdiction: typeof reported === "string" && reported.length > 0 ? reported : null };
+      return { status: 200, jurisdiction: typeof reported === "string" ? reported : null };
     },
   };
 }
@@ -154,15 +135,10 @@ export async function readBucketEvidence(client: CloudflareApiClient, bucketName
   // that jurisdiction visible at all (#2285), so a 200 here is the
   // API attesting the bucket resides in the probed jurisdiction even
   // when the response omits the field.
-  const scopedResults = await Promise.all(
-    SUPPORTED_JURISDICTIONS.map(async (jurisdiction) => ({
-      jurisdiction,
-      res: await tryGet(client, bucketName, jurisdiction),
-    })),
-  );
-  for (const { jurisdiction, res } of scopedResults) {
-    if (res?.status === 200) {
-      return { bucketName, actualJurisdiction: res.jurisdiction ?? jurisdiction };
+  for (const jurisdiction of SUPPORTED_JURISDICTIONS) {
+    const scoped = await tryGet(client, bucketName, jurisdiction);
+    if (scoped?.status === 200) {
+      return { bucketName, actualJurisdiction: scoped.jurisdiction ?? jurisdiction };
     }
   }
   return { bucketName, actualJurisdiction: null };
@@ -214,7 +190,7 @@ export function captureCanaryEvidence(
 ): Partial<Record<Jurisdiction, JurisdictionEvidence>> {
   const captured: Partial<Record<Jurisdiction, JurisdictionEvidence>> = {};
   for (const result of results) {
-    if (!SUPPORTED_JURISDICTION_SET.has(result.jurisdiction)) continue;
+    if (!(SUPPORTED_JURISDICTIONS as readonly string[]).includes(result.jurisdiction)) continue;
     const jurisdiction = result.jurisdiction as Jurisdiction;
     captured[jurisdiction] = {
       durableObjects: result.durableObjects ?? "unverified",
@@ -231,7 +207,10 @@ export async function gatherAccountEvidence(
   client: CloudflareApiClient,
   input: { buckets: readonly string[]; canary: readonly CanaryJurisdictionResult[] },
 ): Promise<AccountEvidence> {
-  const buckets = await Promise.all(input.buckets.map((bucketName) => readBucketEvidence(client, bucketName)));
+  const buckets: BucketEvidence[] = [];
+  for (const bucketName of input.buckets) {
+    buckets.push(await readBucketEvidence(client, bucketName));
+  }
   return { jurisdictions: captureCanaryEvidence(input.canary), buckets };
 }
 
@@ -251,7 +230,7 @@ export async function provisionAndValidate(
   const buckets: BucketEvidence[] = [];
   if (config.bucket) {
     const configured = config.jurisdiction;
-    if (configured !== undefined && SUPPORTED_JURISDICTION_SET.has(configured)) {
+    if (configured !== undefined && (SUPPORTED_JURISDICTIONS as readonly string[]).includes(configured)) {
       buckets.push(await provisionBucket(client, config.bucket.bucketName, configured as Jurisdiction));
     } else {
       buckets.push(await readBucketEvidence(client, config.bucket.bucketName));

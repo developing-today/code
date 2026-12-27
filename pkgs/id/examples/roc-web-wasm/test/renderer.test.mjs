@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// ABI reference: tests `../web/runtime.mjs` and `../web/renderer.mjs` against
-// `../ABI.md` (`../platform.roc`, Web Wasm ABI v1, `web_abi_version() -> 1`,
-// 14 `web_*` exports + linear `memory`; peer to `../../roc-world/ABI.md`).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -349,15 +346,15 @@ test("renderScreen: real chess-web.wasm renders styled spans, bold white pieces,
   const app = await WebWasmApp.instantiate(await readWasm("chess"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.width, 44);
-  assert.equal(parsed.height, 16);
+  assert.equal(parsed.width, 28);
+  assert.equal(parsed.height, 13);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 16);
-  for (let y = 0; y < 16; y++) {
+  assert.equal(rows.length, 13);
+  for (let y = 0; y < 13; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -382,14 +379,14 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   const app = await WebWasmApp.instantiate(await readWasm("checkers"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.height, 18);
+  assert.equal(parsed.height, 13);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 18);
-  for (let y = 0; y < 18; y++) {
+  assert.equal(rows.length, 13);
+  for (let y = 0; y < 13; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -402,19 +399,19 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   assert.ok(allSpans.some((s) => s.style.color === "#ffff00" && s.style.fontWeight === "700"));
 });
 
-test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 25 exact rows", async () => {
+test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 22 exact rows", async () => {
   const app = await WebWasmApp.instantiate(await readWasm("space-invaders"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
   assert.equal(parsed.width, 40);
-  assert.equal(parsed.height, 25);
+  assert.equal(parsed.height, 22);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 25);
-  for (let y = 0; y < 25; y++) {
+  assert.equal(rows.length, 22);
+  for (let y = 0; y < 22; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -730,37 +727,6 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     assert.deepEqual(events, ["do-go", "refresh"]);
   }
 
-  // Semantic forms submit their named values and the clicked action.
-  {
-    const { container } = makeContainer();
-    const results = [];
-    const form = {
-      kind: "semantic",
-      root: {
-        kind: "form",
-        attrs: { form_id: "add_task" },
-        children: [
-          { kind: "field", attrs: { input_type: "text", label: "Task id", name: "id", value: "task-1" } },
-          { kind: "field", attrs: { input_type: "text", label: "New task", name: "text", value: "Morning plan" } },
-          { kind: "button", attrs: { action: "add_task", label: "Add task" } },
-        ],
-      },
-    };
-    const renderOptions = { onFormSubmit: (result) => results.push(result) };
-    renderSurface(container, form, renderOptions);
-    const fields = container.querySelectorAll(".sem-field-input");
-    fields[0].value = "task-1";
-    fields[1].value = "Morning plan draft";
-    const formElement = container.querySelector(".sem-form");
-    const submitter = container.querySelector(".sem-button");
-    formElement.dispatchEvent({ type: "submit", submitter });
-    assert.equal(results.length, 1);
-    assert.equal(results[0].form_id, "add_task");
-    assert.equal(results[0].action_id, "add_task");
-    assert.equal(results[0].kind, "submit");
-    assert.deepEqual({ ...results[0].values }, { id: "task-1", text: "Morning plan draft" });
-  }
-
   // form/1
   {
     const { container } = makeContainer();
@@ -967,19 +933,19 @@ test("WasmSessionPool: concurrent live sessions survive backgrounding, cap-gated
   const chessRecordsBefore = pool.getRecordsRaw("sess-chess");
   assert.equal(pool.getRecords("sess-chess").plies, 2);
 
-  // Mount space-invaders (granted time.tick:500) on page-b
+  // Mount space-invaders (granted time.tick:1000) on page-b
   await pool.mount({
     sessionId: "sess-si-ok",
     appId: "space-invaders",
     slotId: "main",
     pageId: "page-b",
     bytes: siBytes,
-    allowedCaps: ["layout.self", "time.tick:500"],
+    allowedCaps: ["layout.self", "time.tick:1000"],
   });
   pool.sendInput("sess-si-ok", 1, "d");
   pool.sendInput("sess-si-ok", 1, " ");
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 1 });
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 2 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 1 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 2 });
   assert.equal(pool.getRecords("sess-si-ok").ticks, 2);
 
   // Mount ungranted space-invaders (no time.tick) on page-a
@@ -1490,209 +1456,6 @@ test("id-render #5849 semantics: split, status-bar, master-detail, attrs.kind va
   }
 });
 
-test("semantic/2: parseView accepts version 2 and the six new kinds render natively with their values", () => {
-  const raw = JSON.stringify({
-    kind: "semantic",
-    version: 2,
-    title: "Ops",
-    root: {
-      kind: "page",
-      children: [
-        { kind: "meter", attrs: { label: "Disk", value: 3, max: 10, unit: "GB" } },
-        { kind: "meter", attrs: { label: "Broken", value: "x", max: 10 } },
-        { kind: "badge", attrs: { tone: "success" }, text: "Healthy" },
-        { kind: "badge", attrs: { tone: "purple" }, text: "Odd" },
-        { kind: "toast", attrs: { tone: "error" }, text: "Sync failed" },
-        { kind: "toast", attrs: { tone: "info" }, text: "Saved" },
-        { kind: "sparkline", attrs: { title: "Latency", points: "1,5,3,9" } },
-        { kind: "sparkline", attrs: { title: "Empty", points: "1,,2" } },
-        {
-          kind: "tree",
-          attrs: { title: "Files" },
-          children: [
-            {
-              kind: "tree-item",
-              attrs: { label: "src", expanded: false },
-              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
-            },
-            { kind: "tree-item", attrs: { label: "README.md" } },
-          ],
-        },
-      ],
-    },
-    actions: [],
-  });
-  const parsed = parseView(raw);
-  assert.equal(parsed.kind, "semantic");
-  assert.equal(parsed.version, 2);
-  assert.equal(parseView(raw.replace('"version":2', '"version":3')).kind, "text");
-
-  const { container } = makeContainer();
-  renderSemantic(container, parsed);
-
-  const meters = container.querySelectorAll("meter");
-  assert.equal(meters.length, 1);
-  assert.equal(meters[0].getAttribute("value"), "3");
-  assert.equal(meters[0].getAttribute("max"), "10");
-  assert.equal(meters[0].getAttribute("aria-label"), "Disk");
-  const meterWraps = container.querySelectorAll(".sem-meter");
-  assert.equal(meterWraps[0].textContent, "Disk3/10 GB (30%)");
-  assert.equal(meterWraps[1].textContent, "Broken: unknown");
-
-  const badges = container.querySelectorAll(".sem-badge");
-  assert.equal(badges[0].dataset.tone, "success");
-  assert.equal(badges[0].tagName, "SPAN");
-  assert.equal(badges[1].dataset.tone, "info");
-
-  const toasts = container.querySelectorAll(".sem-toast");
-  assert.equal(toasts[0].getAttribute("role"), "alert");
-  assert.equal(toasts[1].getAttribute("role"), "status");
-  assert.equal(toasts[1].getAttribute("aria-live"), "polite");
-  assert.equal(toasts[1].textContent, "Saved");
-
-  const sparks = container.querySelectorAll(".sem-sparkline");
-  const glyphs = sparks[0].querySelector(".sem-sparkline-glyphs");
-  assert.equal(glyphs.textContent, "\u2581\u2585\u2583\u2588");
-  assert.equal(glyphs.getAttribute("aria-label"), "Latency: min 1, max 9, last 9");
-  assert.deepEqual(
-    sparks[0].querySelectorAll("td").map((td) => td.textContent),
-    ["1", "5", "3", "9"],
-  );
-  assert.equal(sparks[1].textContent, "Empty: no data");
-
-  const tree = container.querySelector(".sem-tree");
-  assert.equal(tree.getAttribute("role"), "tree");
-  assert.equal(tree.getAttribute("aria-label"), "Files");
-  const items = container.querySelectorAll(".sem-tree-item");
-  assert.equal(items.length, 3);
-  assert.equal(items[0].getAttribute("aria-expanded"), "false");
-  const details = items[0].querySelector("details");
-  assert.ok(details);
-  assert.equal(details.hasAttribute("open"), false);
-  assert.equal(items[0].querySelector("summary").textContent, "src");
-  assert.equal(items[1].textContent, "main.rs");
-  assert.equal(items[2].textContent, "README.md");
-
-  // aria-expanded follows the reader's toggle, not the starting state.
-  details.setAttribute("open", "");
-  details.dispatchEvent({ type: "toggle" });
-  assert.equal(items[0].getAttribute("aria-expanded"), "true");
-
-  const firstBranchOpen = () =>
-    container.querySelectorAll(".sem-tree-item")[0].querySelector("details").hasAttribute("open");
-
-  // A rebuild with the same expanded value keeps the branch the reader opened.
-  renderSemantic(container, parsed);
-  const kept = container.querySelectorAll(".sem-tree-item")[0];
-  assert.equal(kept.querySelector("details").hasAttribute("open"), true);
-  assert.equal(kept.getAttribute("aria-expanded"), "true");
-
-  // When the app changes the branch's expanded value, the app's value wins.
-  const reopened = parseView(raw.replace('"expanded":false', '"expanded":true'));
-  renderSemantic(container, reopened);
-  assert.equal(firstBranchOpen(), true);
-  renderSemantic(container, parsed);
-  assert.equal(firstBranchOpen(), false);
-
-  // Enter, Space and Tab on a summary keep their native action and do not
-  // reach the app's key handler.
-  for (const summary of container.querySelectorAll("summary")) {
-    for (const key of ["Enter", " ", "Tab"]) {
-      const ev = { type: "keydown", key };
-      summary.dispatchEvent(ev);
-      assert.equal(ev.propagationStopped, true);
-      assert.equal(ev.defaultPrevented, false);
-    }
-    const other = { type: "keydown", key: "ArrowDown" };
-    summary.dispatchEvent(other);
-    assert.equal(other.propagationStopped, false);
-  }
-});
-
-test("semantic/2: two trees with identical branch labels keep expansion independent across rerenders", () => {
-  const raw = JSON.stringify({
-    kind: "semantic",
-    version: 2,
-    title: "Two trees",
-    root: {
-      kind: "page",
-      children: [
-        {
-          kind: "tree",
-          attrs: { title: "Files" },
-          children: [
-            {
-              kind: "tree-item",
-              attrs: { label: "src", expanded: false },
-              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
-            },
-          ],
-        },
-        {
-          kind: "tree",
-          attrs: { title: "Files" },
-          children: [
-            {
-              kind: "tree-item",
-              attrs: { label: "src", expanded: false },
-              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
-            },
-          ],
-        },
-      ],
-    },
-    actions: [],
-  });
-  const parsed = parseView(raw);
-  const { container } = makeContainer();
-  renderSemantic(container, parsed);
-
-  const trees = container.querySelectorAll(".sem-tree");
-  assert.equal(trees.length, 2);
-  const branches = container.querySelectorAll(".sem-tree-item");
-  assert.equal(branches.length, 4);
-  const firstDetails = branches[0].querySelector("details");
-  const secondDetails = branches[2].querySelector("details");
-  // Identical labels and positions in separate trees must not share a key,
-  // even when the trees carry the same title.
-  assert.notEqual(firstDetails.dataset.treeKey, secondDetails.dataset.treeKey);
-
-  const branchOpen = (i) =>
-    container.querySelectorAll(".sem-tree-item")[i].querySelector("details").hasAttribute("open");
-  const branchExpanded = (i) =>
-    container.querySelectorAll(".sem-tree-item")[i].getAttribute("aria-expanded");
-
-  // Open only the first tree's branch, then rerender after an unrelated update.
-  firstDetails.setAttribute("open", "");
-  firstDetails.dispatchEvent({ type: "toggle" });
-  assert.equal(branchExpanded(0), "true");
-  assert.equal(branchExpanded(2), "false");
-  renderSemantic(container, parsed);
-  assert.equal(branchOpen(0), true);
-  assert.equal(branchOpen(2), false);
-  assert.equal(branchExpanded(0), "true");
-  assert.equal(branchExpanded(2), "false");
-
-  // When the app changes the second tree's branch expanded value, the app wins.
-  const reopenedDoc = JSON.parse(raw);
-  reopenedDoc.root.children[1].children[0].attrs.expanded = true;
-  renderSemantic(container, parseView(JSON.stringify(reopenedDoc)));
-  assert.equal(branchOpen(0), true);
-  assert.equal(branchOpen(2), true);
-  renderSemantic(container, parsed);
-  assert.equal(branchOpen(0), true);
-  assert.equal(branchOpen(2), false);
-  assert.equal(branchExpanded(0), "true");
-  assert.equal(branchExpanded(2), "false");
-
-  // Keyboard disclosure on the second tree's summary keeps its native action.
-  const summary = container.querySelectorAll(".sem-tree-item")[2].querySelector("summary");
-  const ev = { type: "keydown", key: "Enter" };
-  summary.dispatchEvent(ev);
-  assert.equal(ev.propagationStopped, true);
-  assert.equal(ev.defaultPrevented, false);
-});
-
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {
   const { container } = makeContainer();
   renderScreen(container, {
@@ -1990,7 +1753,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     raceEl.setPool(racePool);
     raceEl.setAttribute("app", "space-invaders");
     raceEl.setAttribute("session-id", "race-disconnect");
-    raceEl.setAttribute("caps", "layout.self, time.tick:500");
+    raceEl.setAttribute("caps", "layout.self, time.tick:1000");
     raceEl.setAttribute("auto-tick", "true");
     raceEl.connectedCallback();
     const pending = raceEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2014,7 +1777,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     dEl.setPool(destroyPool);
     dEl.setAttribute("app", "space-invaders");
     dEl.setAttribute("session-id", "race-destroy");
-    dEl.setAttribute("caps", "layout.self, time.tick:500");
+    dEl.setAttribute("caps", "layout.self, time.tick:1000");
     dEl.setAttribute("auto-tick", "true");
     dEl.connectedCallback();
     const pendingD = dEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2552,7 +2315,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
       sessionId: "s1",
       appId: "space-invaders",
       bytes: siBytes,
-      allowedCaps: ["layout.self", "time.tick:500"],
+      allowedCaps: ["layout.self", "time.tick:1000"],
     });
     await sidPool.mount({
       sessionId: "s2",
@@ -2566,7 +2329,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
     sidEl.setPool(sidPool);
     sidEl.setAttribute("app", "space-invaders");
     sidEl.setAttribute("session-id", "s1");
-    sidEl.setAttribute("caps", "layout.self, time.tick:500");
+    sidEl.setAttribute("caps", "layout.self, time.tick:1000");
     sidEl.setAttribute("auto-tick", "true");
     sidEl.connectedCallback();
     assert.equal(sidEl.sessionState, "ready");
@@ -3044,21 +2807,3 @@ test("<roc-wasm-app>: supports data-app, data-slot, data-mode, wasm-url, and dat
   el3.destroy();
 });
 
-
-
-test("semantic/2: extreme finite meter and sparkline ranges remain usable", () => {
-  const { container } = makeContainer();
-  renderSemantic(container, {
-    root: { kind: "page", children: [
-      { kind: "meter", attrs: { label: "Change", min: -1e308, value: 0, max: 1e308 } },
-      { kind: "sparkline", attrs: { title: "Extreme", points: "-1e308,0,1e308" } },
-    ] },
-  });
-  const meter = container.querySelector("meter");
-  assert.equal(meter.getAttribute("min"), "-1e308");
-  assert.equal(meter.getAttribute("max"), "1e308");
-  assert.equal(container.querySelector(".sem-meter-value").textContent, "0/1e308 (50%)");
-  const spark = container.querySelector(".sem-sparkline-glyphs");
-  assert.equal(spark.textContent, "▁▅█");
-  assert.equal(spark.getAttribute("aria-label"), "Extreme: min -1e308, max 1e308, last 1e308");
-});

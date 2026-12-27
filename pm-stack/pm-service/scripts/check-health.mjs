@@ -4,7 +4,7 @@
 // version's /health must report the exact commit and a truthful age
 // before the deploy counts as landed. Shape follows the
 // decision-events Worker's check-health.mjs.
-import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function matchesHealth(payload, expectedVersion, nowMs = Date.now()) {
@@ -63,13 +63,7 @@ async function waitForHealthyVersion(url, expectedVersion) {
   throw new Error(`health check did not report ${expectedVersion}; last answer: ${lastAnswer}`);
 }
 
-// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
-const invokedDirectly = (() => {
-  try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-  } catch { return false; }
-})();
-if (invokedDirectly) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { url, version } = parseArgs(process.argv.slice(2));
     await waitForHealthyVersion(url, version);

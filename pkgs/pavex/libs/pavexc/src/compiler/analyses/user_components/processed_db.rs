@@ -60,7 +60,6 @@ impl UserComponentDb {
         diagnostics: &mut Vec<miette::Error>,
     ) -> Result<Self, ()> {
         /// Exit early if there is at least one error.
-        #[collapse_debuginfo(yes)]
         macro_rules! exit_on_errors {
             ($var:ident) => {
                 if !$var.is_empty() {

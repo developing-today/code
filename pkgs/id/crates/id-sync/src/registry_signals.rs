@@ -420,7 +420,6 @@ mod tests {
                 issued_at,
                 expires_at: NOW + 3_600,
                 seq,
-                facts_hash: None,
             },
         )
         .unwrap()

@@ -32,10 +32,9 @@ use fleet_secrets::reconcile::apply::{
     ItemProjection, UPDATE_OPERATION, UpdateInput,
 };
 use fleet_secrets::reconcile::contract::{
-    CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord, FieldValue,
-    GuardLevel, JournalPort, LogicalId, MappingVersion, NativeBinding, Plan, PlanApproval,
-    PlannedEffect, PolicyVersion, RestorePort, ScopeEpoch, ScopeId, VerifiedItemBase,
-    synthetic_plan_digest,
+    CheckpointPort, EncryptedArtifactRef, EventKind, EventRecord, FieldValue, GuardLevel,
+    JournalPort, LogicalId, MappingVersion, NativeBinding, Plan, PlanApproval, PlannedEffect,
+    PolicyVersion, RestorePort, ScopeEpoch, ScopeId, VerifiedItemBase,
 };
 use fleet_secrets::reconcile::executor::{
     BaseTemplate, Effect, Executor, ExecutorState, FakeOutbox, MemCheckpointStore, RunGate,
@@ -799,16 +798,12 @@ fn corrupt_torn_reordered_or_conflicting_journal_fails_closed() {
     let mut previous = GENESIS_DIGEST.to_string();
     let mut forged = Vec::new();
     for (sequence, kind) in [(1u64, EventKind::RunCreated), (2, EventKind::RunCompleted)] {
-        let mut meta = EventMeta::default();
-        if !kind.is_observational() {
-            meta.plan_digest = Some(synthetic_plan_digest("run-1"));
-        }
         let record = EventRecord {
             event_id: "evt-dup".to_string(),
             run_id: "run-1".to_string(),
             kind,
             item: None,
-            meta,
+            artifact_ref: None,
         };
         let digest = event_digest(JID, sequence, &previous, &record);
         let mut plaintext =

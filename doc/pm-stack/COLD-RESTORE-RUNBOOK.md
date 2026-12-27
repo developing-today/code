@@ -57,23 +57,6 @@ route; no backup archive contains plaintext secrets. A new computer first
 bootstraps its roots of trust (BWS token, Google Drive OAuth) per
 [`BOOTSTRAP-CREDENTIALS.md`](BOOTSTRAP-CREDENTIALS.md).
 
-## Rollback after a target promotion
-
-Before restoring a target snapshot into the source, keep both writer sets
-fenced. `pm-stack/scripts/kaneo-cutover.sh --mode rollback` replaces the
-source objects from that snapshot in one transaction and stops on restore
-errors. It checks the local
-source writer with `fence-check.sh` and requires an executable
-`--rollback-target-fence-check PATH` for the promoted target. That checker
-must accept `--target-host HOST`, exit 0 with a `FENCED:` result only when the
-target writer is disabled, and fail closed otherwise. The local checker considers
-only settled `inactive` or `failed` systemd units safe; active or transitioning
-states (including `deactivating`) are not proof of a fence. The driver checks
-both writer sets before the snapshot and again after export; it checks the
-promoted target first and the local source last, immediately before source
-replay. If either second check fails, it records a refusal and does not restore
-into the source; leave both writers stopped while resolving the fence.
-
 ## Drill / restore steps
 
 Times are UTC. One operator drives; a second person (or a later operator)
@@ -87,9 +70,7 @@ loss, not from when work got convenient.
    (`systemctl --user stop pm-kaneo.service pm-kaneo.timer`) — the
    manager runs `deploy.sh` (`compose up`) and revives stopped
    containers on its next run or timer elapse. Verify with
-   `pm-stack/scripts/fence-check.sh` (FENCED, exit 0; for the full inventory
-   of host timers and scheduled workflows, see
-   [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)). If unreachable,
+   `pm-stack/scripts/fence-check.sh` (FENCED, exit 0). If unreachable,
    state that — an unreachable host is fenced by definition, and it
    must be fenced (services disabled) before it is allowed to rejoin
    later.

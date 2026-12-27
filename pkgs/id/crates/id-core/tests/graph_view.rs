@@ -227,12 +227,7 @@ fn edge_set_equals_the_authorized_rows() {
     let rows: BTreeSet<_> = pages
         .iter()
         .flat_map(|p| &p.rows)
-        .map(|r| {
-            (
-                *r.matched[0].record.content_id().digest(),
-                r.matched[0].index,
-            )
-        })
+        .map(|r| (*r.matched[0].record.content_id().digest(), r.matched[0].index))
         .collect();
     let readable: BTreeSet<_> = fixture()
         .iter()
@@ -402,16 +397,10 @@ fn queries_that_do_not_name_edges_are_refused() {
 fn pages_from_different_snapshots_are_refused() {
     let one = Snapshot::new(fixture());
     let mut fewer = fixture();
-    fewer.remove(0);
+    fewer.pop();
     let other = Snapshot::new(fewer);
     let a = run(&edges_query(100), &one, &Only(READABLE), &Profile::INITIAL).unwrap();
-    let b = run(
-        &edges_query(100),
-        &other,
-        &Only(READABLE),
-        &Profile::INITIAL,
-    )
-    .unwrap();
+    let b = run(&edges_query(100), &other, &Only(READABLE), &Profile::INITIAL).unwrap();
     assert_eq!(
         GraphView::build(&edges_query(100), &[a.clone(), b], None).unwrap_err(),
         ViewError::MixedSnapshots

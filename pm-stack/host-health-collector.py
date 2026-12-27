@@ -171,22 +171,12 @@ def completed_outcome(props, record):
     return None, None
 
 
-# A wedged user D-Bus or a unit stuck mid-transition must not hang the
-# 5-minute snapshot (#21325): an unanswered `systemctl show` becomes an
-# unknown unit and the rest of the snapshot still lands.
-SHOW_TIMEOUT_SECONDS = 5
-
-
 def show_unit(unit):
-    try:
-        out = subprocess.run(
-            ["systemctl", "--user", "show", unit, "--property=" + ",".join(SHOW_PROPS)],
-            capture_output=True,
-            text=True,
-            timeout=SHOW_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        return {"state": "unknown", "detail": "systemctl show timed out"}
+    out = subprocess.run(
+        ["systemctl", "--user", "show", unit, "--property=" + ",".join(SHOW_PROPS)],
+        capture_output=True,
+        text=True,
+    )
     if out.returncode != 0:
         return {
             "state": "unknown",

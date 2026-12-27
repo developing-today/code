@@ -1,8 +1,7 @@
 # The queue: tasks, lanes and leases
 
-The queue is the fleet's shared work queue: one queue of _tasks_
-(units of repo work), served by the queue broker over Cloudflare D1 `fleet-queue`
-via `d1-gateway` (speaking the Hrana/libSQL `turso` backend protocol), with a
+The queue is the fleet's shared work queue: one queue of _tasks_ (units of
+repo work), served by the queue broker over a dedicated Turso store, with a
 GitHub-issue-comment fallback queue behind it. The client surface is
 `fleet queue` (argv0 alias `repo-queue`) with 45 verbs. The count is one per
 dispatch arm of `run()` in the client, which is also the command list
@@ -41,17 +40,16 @@ carries:
 | `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                        |
 | identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                            |
 
-Envelope rules: `priority` is an integer in **1..=999**, stored unchanged
-(lower is sooner); values outside that range are rejected at enqueue with a
-clear error. Payload size has a hard ceiling of 16,384 bytes (a warning above
-4,096); `not_before` must be a non-empty RFC 3339 timestamp no more than 366
-days in the future. Durations and limits throughout the queue are **rejected,
-never clamped**, identically at client and broker.
+Envelope rules: `priority` must be on the design scale
+**[10, 20, 30, 40, 50, 70, 90]** (lower is sooner); payload size has a hard
+ceiling of 16,384 bytes (a warning above 4,096); `not_before` must be a
+non-empty RFC 3339 timestamp no more than 366 days in the future. Durations
+and limits throughout the queue are **rejected, never clamped**, identically
+at client and broker.
 
-Label-band anchors at enqueue: a payload whose `labels` array contains
-`expedite` stores priority **15**, else `next-up` stores **25** (the #7030
-anchors). These label names are projections, not an exhaustive set of legal
-priority values; every integer in 1..=999 remains valid.
+Two stored-priority exceptions: at enqueue, a payload whose `labels` array
+contains `expedite` stores priority **15**, else `next-up` stores **25**.
+These stored values are deliberately not on the packet scale.
 
 **Dedupe.** Enqueue dedupes on `(queue, dedupe_key)` among _live_ rows, and
 separately on work identity (repo, issue, kind family): a live task already
@@ -72,12 +70,15 @@ present: the broker works across the one fleet queue.
 ## Priority: urgency, importance, and pressure
 
 A task's stored `priority` is its **intrinsic urgency** — how soon
-it must move. Every integer in 1..=999 is valid and stored unchanged;
-lower numbers are sooner and out-of-range values are rejected at enqueue.
-Category names and GitHub priority labels are human-facing projections, not
-a finite set of legal numeric values. The `expedite` and `next-up` labels
-retain their #7030 anchors 15 and 25. A NULL priority means explicitly
-untriaged and sorts last; no read path may substitute a default for it.
+it must move — under the versioned profile `fleet.queue` v1. The
+profile has nine steps (lower = sooner): 10 critical, 15 expedite,
+20 high, 25 next-up, 30, 40 normal (the default), 50, 70 low, 90.
+The named steps are the GitHub bands projected by name — `priority/critical`
+→ 10, `expedite` → 15, `priority/high` → 20, `next-up` → 25,
+`priority/normal` → 40, `priority/low` → 70 — and the two ratified
+bands (15, 25, #7030) are stored exactly, never snapped to the
+packet scale. A NULL priority means explicitly untriaged and sorts
+last; no read path may substitute a default for it.
 
 Priority is not one number, and the other two axes are not stored
 in the task row:
@@ -483,24 +484,19 @@ record from the broker's handoff sink that `claim --handoff` picks
 from: the sink routes a task, the handoff reference attests a
 transfer.
 
-## The queue store (D1 via `d1-gateway`, Hrana protocol)
+## The Turso store
 
-The broker's `turso` (`TursoBackend`) Hrana/libSQL client defaults to
-`https://d1-gateway.developing-today.workers.dev/db/fleet-queue` (#22556),
-backed by Cloudflare D1 `fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`).
 The broker creates its schema at backend start. The `tasks` table carries:
-`id`, `queue`, `manual_only`, `title`, `body`, `payload` (default `'{}'`),
-`metadata`, `dedupe_key`, `priority`, `status` (default `'queued'`),
-`not_before`, `worker_id`, `claimed_at`, `lease_until`, `lane_id`, `platform`,
-`attempts` (default 0), `max_attempts` (default 1000), the claim stamps
-(`claim_provider`, `claim_model`, `claim_variant`, `claim_session_id`),
-`resume_session_id`, `progress` and `result` (default `'{}'`), `last_error`,
-the park columns (`park_kind`, `wait_kind`, `ready_condition`),
-`required_budget_minutes`, `last_checked_at`, `check_outcome`, timestamps
-(`created_at`, `updated_at`, `completed_at`), the dep-block columns
-(`blocked_deps`, `dep_next_recheck_at`, `dep_blocked_until`, `dep_recheck_seconds`),
-and the resolution columns (`resolution`, `resolution_category`, `resolution_substatus`),
-plus `resolution_reason`, `resolution_ref`, `resolved_by`, and `resolved_at`. Its `(queue, dedupe_key)` index is
+`id`, `queue`, `title`, `body`, `payload` (default `'{}'`), `dedupe_key`,
+`priority`, `status` (default `'queued'`), `not_before`, `worker_id`,
+`claimed_at`, `lease_until`, `lane_id`, `platform`, `attempts` (default 0),
+`max_attempts` (default 1000), the claim stamps (`claim_provider`,
+`claim_model`, `claim_variant`, `claim_session_id`), `progress` and `result`
+(default `'{}'`), `last_error`, the park columns (`park_kind`, `wait_kind`,
+`ready_condition`, `required_budget_minutes`, `last_checked_at`,
+`check_outcome`), the dep-block columns (`blocked_deps`,
+`dep_next_recheck_at`, `dep_blocked_until`, `dep_recheck_seconds`),
+timestamps, and `completed_at`. Its `(queue, dedupe_key)` index is
 deliberately **not unique** — enqueue dedupe is a read-then-insert check.
 Alongside: `leases` (one row per task), `lanes` (seeded with the 156
 canonical lanes when empty), `workers`, `checkpoints`, `repo_task_lane_ledger`,

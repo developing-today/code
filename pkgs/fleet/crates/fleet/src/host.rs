@@ -419,9 +419,7 @@ mod tests {
 
         let got = candidates(&SYNTHETIC_HOST, "opencode-lanes");
         assert_eq!(
-            got.iter()
-                .map(|candidate| candidate.form)
-                .collect::<Vec<_>>(),
+            got.iter().map(|candidate| candidate.form).collect::<Vec<_>>(),
             ["I1", "I2"],
             "one iroh offer has fleet and raw invocation forms: {got:?}"
         );

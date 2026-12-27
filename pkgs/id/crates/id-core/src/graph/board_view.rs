@@ -24,7 +24,6 @@
 //! back-reference instead of recursing (design §2.4).
 
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
@@ -112,10 +111,10 @@ pub struct BoardThreadView {
 
 /// Project the board thread view without applying any tombstones.
 #[must_use]
-pub fn project_board<S: BuildHasher>(
+pub fn project_board(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
 ) -> BoardThreadView {
     project_board_with_tombstones(board, topics, comments_by_topic, &HashSet::new())
 }
@@ -130,11 +129,11 @@ pub fn project_board<S: BuildHasher>(
 /// hiding one object does not silently hide unrelated descendants. All
 /// promoted entries retain their original accept sequence.
 #[must_use]
-pub fn project_board_with_tombstones<S: BuildHasher, T: BuildHasher>(
+pub fn project_board_with_tombstones(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
-    tombstones: &HashSet<ObjectRef, T>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
+    tombstones: &HashSet<ObjectRef>,
 ) -> BoardThreadView {
     let mut topic_nodes: Vec<TopicNode> = topics
         .iter()
@@ -167,10 +166,10 @@ pub fn project_board_with_tombstones<S: BuildHasher, T: BuildHasher>(
 /// each comment under its `parent_ref` (the topic id is a root), sort
 /// siblings by accept seq. Unresolvable parents — absent, self,
 /// cross-topic, or cyclic — attach at the root flagged `orphaned`.
-fn assemble_topic<T: BuildHasher>(
+fn assemble_topic(
     topic_id: &ObjectRef,
     entries: &[AcceptedEntry],
-    tombstones: &HashSet<ObjectRef, T>,
+    tombstones: &HashSet<ObjectRef>,
 ) -> Vec<CommentNode> {
     let mut seq_of: HashMap<ObjectRef, u64> = HashMap::new();
     let mut obj_of: HashMap<ObjectRef, &SocialObject> = HashMap::new();
@@ -357,7 +356,7 @@ pub struct ListMark {
 }
 
 impl ListMark {
-    const fn frontier(self) -> InputFrontier {
+    fn frontier(self) -> InputFrontier {
         InputFrontier::list(self.head_seq, self.tombstone_revision)
     }
 }
@@ -398,11 +397,7 @@ impl std::fmt::Display for BoardTokenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingCommentsMark { topic } => {
-                write!(
-                    f,
-                    "board view: rendered topic {} has no comments-list mark",
-                    ref_hex(topic)
-                )
+                write!(f, "board view: rendered topic {} has no comments-list mark", ref_hex(topic))
             }
             Self::Token(e) => write!(f, "board view: token issuance failed: {e}"),
         }
@@ -423,7 +418,7 @@ fn ref_hex(r: &ObjectRef) -> String {
         ObjectRef::Content(id) => id.digest(),
         ObjectRef::Envelope(id) => id.content_id().digest(),
     };
-    crate::hex::hex_encode(digest)
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The view id of the whole board view: hash(board, projection,
@@ -483,18 +478,16 @@ fn comments_input(topic: &ObjectRef) -> InputId {
 
 /// The frontier the whole-view token speaks for: the topics mark
 /// plus every rendered topic's comments mark (design §2.2).
-fn view_frontier(
-    view: &BoardThreadView,
-    marks: &BoardListMarks,
-) -> Result<Frontier, BoardTokenError> {
+fn view_frontier(view: &BoardThreadView, marks: &BoardListMarks) -> Result<Frontier, BoardTokenError> {
     let mut frontier = Frontier::new();
     frontier.insert(InputId::new(TOPICS_INPUT), marks.topics.frontier());
     for topic in &view.topics {
-        let mark = marks.comments_by_topic.get(&topic.topic.object_id).ok_or(
-            BoardTokenError::MissingCommentsMark {
+        let mark = marks
+            .comments_by_topic
+            .get(&topic.topic.object_id)
+            .ok_or(BoardTokenError::MissingCommentsMark {
                 topic: topic.topic.object_id,
-            },
-        )?;
+            })?;
         frontier.insert(comments_input(&topic.topic.object_id), mark.frontier());
     }
     Ok(frontier)
@@ -514,25 +507,18 @@ fn view_frontier(
 /// Returns the token encoding error (unreachable for constructible
 /// values, propagated never panicked), or a malformed error when a
 /// rendered topic has no comments-list mark.
-pub fn project_board_with_tokens<S: BuildHasher, T: BuildHasher>(
+pub fn project_board_with_tokens(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
-    tombstones: &HashSet<ObjectRef, T>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
+    tombstones: &HashSet<ObjectRef>,
     marks: &BoardListMarks,
     policy_revision: u64,
     issued_at: u64,
     signing_key: &SigningKey,
 ) -> Result<BoardThreadView, BoardTokenError> {
     let mut view = project_board_with_tombstones(board, topics, comments_by_topic, tombstones);
-    attach_tokens(
-        &mut view,
-        board,
-        marks,
-        policy_revision,
-        issued_at,
-        signing_key,
-    )?;
+    attach_tokens(&mut view, board, marks, policy_revision, issued_at, signing_key)?;
     Ok(view)
 }
 
@@ -549,11 +535,12 @@ fn attach_tokens(
     signing_key: &SigningKey,
 ) -> Result<(), BoardTokenError> {
     for topic in &mut view.topics {
-        let mark = marks.comments_by_topic.get(&topic.topic.object_id).ok_or(
-            BoardTokenError::MissingCommentsMark {
+        let mark = marks
+            .comments_by_topic
+            .get(&topic.topic.object_id)
+            .ok_or(BoardTokenError::MissingCommentsMark {
                 topic: topic.topic.object_id,
-            },
-        )?;
+            })?;
         let mut frontier = Frontier::new();
         frontier.insert(comments_input(&topic.topic.object_id), mark.frontier());
         topic.token = Some(FreshnessToken::issue(
@@ -574,9 +561,7 @@ fn attach_tokens(
 }
 
 /// Fold one comment subtree: the node renders as its token alone
-/// (design §2.2).
-///
-/// The token is issued over the topic's current
+/// (design §2.2). The token is issued over the topic's current
 /// comments-list mark — the same frontier discipline as the topic
 /// token — under the comment subtree's own view id, so expanding the
 /// fold later is a §6.3 check against exactly what was folded.
@@ -612,8 +597,6 @@ pub fn fold_comment_subtree(
     })
 }
 
-/// The §6.3 freshness check for a board token.
-///
 /// The §6.3 freshness check for a board token (whole view, topic
 /// subtree, or folded comment subtree): rebuilds the current
 /// frontier from the caller's marks and runs #13094's
@@ -640,9 +623,7 @@ pub fn comments_frontier(topic: &ObjectRef, mark: ListMark) -> Frontier {
 }
 
 /// The current frontier of a whole board view, for checking the
-/// view token with [`check_board_token`].
-///
-/// Mirrors the issuance
+/// view token with [`check_board_token`]. Mirrors the issuance
 /// frontier; a rendered topic missing from `marks` is skipped here
 /// (the check then answers `Resync` on the input-set mismatch,
 /// which is the honest verdict for a changed view shape).
@@ -722,16 +703,10 @@ impl std::fmt::Display for BoardPageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::CursorMismatch => {
-                write!(
-                    f,
-                    "board view: page cursor is malformed or for another board"
-                )
+                write!(f, "board view: page cursor is malformed or for another board")
             }
             Self::CursorStale => {
-                write!(
-                    f,
-                    "board view: page cursor position no longer exists; resync"
-                )
+                write!(f, "board view: page cursor position no longer exists; resync")
             }
             Self::Token(e) => write!(f, "board view: page token issuance failed: {e}"),
         }
@@ -856,7 +831,7 @@ fn prune_depth(nodes: Vec<CommentNode>, depth: usize, max_depth: usize) -> Vec<C
 /// Deterministic per-node byte charge for the byte budget: a fixed
 /// frame plus the author string and one digest per reference the
 /// rendered node carries.
-const fn estimated_node_bytes(node: &CommentNode) -> usize {
+fn estimated_node_bytes(node: &CommentNode) -> usize {
     let mut bytes = 64 + node.comment.author.len() + 32 + 32;
     if node.comment.parent_ref.is_some() {
         bytes += 32;
@@ -898,8 +873,6 @@ fn rebuild_forest(selected: &[FlatNode]) -> Vec<CommentNode> {
     roots
 }
 
-/// Project one bounded page of the board view.
-///
 /// Project one bounded page of the board view (design §2.3 steps
 /// 2+6): the full filtered projection is depth-folded at the budget
 /// cap, flattened to the deterministic stream, and windowed from
@@ -910,11 +883,11 @@ fn rebuild_forest(selected: &[FlatNode]) -> Vec<CommentNode> {
 /// [`BoardPageError::CursorMismatch`] for a malformed or
 /// foreign-board cursor; [`BoardPageError::CursorStale`] when the
 /// cursor's position no longer exists in this projection.
-pub fn project_board_page<S: BuildHasher, T: BuildHasher>(
+pub fn project_board_page(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
-    tombstones: &HashSet<ObjectRef, T>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
+    tombstones: &HashSet<ObjectRef>,
     budgets: BoardPageBudgets,
     cursor: Option<&BoardPageCursor>,
 ) -> Result<BoardPage, BoardPageError> {
@@ -929,15 +902,14 @@ pub fn project_board_page<S: BuildHasher, T: BuildHasher>(
     }
     let _ = topic_forests;
 
-    let start = if let Some(cursor) = cursor {
+    let mut start = 0usize;
+    if let Some(cursor) = cursor {
         let (topic_seq, comment_seq) = cursor.position(board)?;
         let pos = stream.iter().position(|item| {
             full.topics[item.topic_idx].seq == topic_seq && item.node.seq == comment_seq
         });
-        pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?
-    } else {
-        0usize
-    };
+        start = pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?;
+    }
 
     let max_nodes = budgets.max_nodes.max(1);
     let mut end = start;
@@ -1027,11 +999,11 @@ pub fn project_board_page<S: BuildHasher, T: BuildHasher>(
 ///
 /// As [`project_board_page`], plus [`BoardTokenError`] when a
 /// rendered topic has no comments-list mark.
-pub fn project_board_page_with_tokens<S: BuildHasher, T: BuildHasher>(
+pub fn project_board_page_with_tokens(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
-    tombstones: &HashSet<ObjectRef, T>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
+    tombstones: &HashSet<ObjectRef>,
     budgets: BoardPageBudgets,
     cursor: Option<&BoardPageCursor>,
     marks: &BoardListMarks,
@@ -1039,14 +1011,7 @@ pub fn project_board_page_with_tokens<S: BuildHasher, T: BuildHasher>(
     issued_at: u64,
     signing_key: &SigningKey,
 ) -> Result<BoardPage, BoardPageError> {
-    let mut page = project_board_page(
-        board,
-        topics,
-        comments_by_topic,
-        tombstones,
-        budgets,
-        cursor,
-    )?;
+    let mut page = project_board_page(board, topics, comments_by_topic, tombstones, budgets, cursor)?;
     attach_tokens(
         &mut page.view,
         board,

@@ -264,20 +264,7 @@ pub fn filter_candidate(
                 FilterOutcome::Accept
             }
         }
-        // Code-repo candidates come from the GitHub objects leg (#18761):
-        // `terminal` marks a final object (a closed issue or PR, a
-        // default-branch commit, a file of a committed tree) and open ones
-        // are held; an object with no searchable text (a binary file, an
-        // empty commit message) answers no question.
-        SourceClass::CodeRepo => {
-            if !facts.terminal {
-                FilterOutcome::Hold(None)
-            } else if facts.has_substance {
-                FilterOutcome::Accept
-            } else {
-                FilterOutcome::Reject(ReasonCode::NoQuestion)
-            }
-        }
+        SourceClass::CodeRepo => FilterOutcome::Accept,
     }
 }
 

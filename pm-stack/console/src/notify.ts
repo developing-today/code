@@ -416,9 +416,7 @@ export function changes(
   return {
     messages: seen.primed ? messages : [],
     seen: next,
-    trouble: seen.primed
-      ? { candidates: [...candidates.values()], cleared: [...cleared] }
-      : { candidates: [], cleared: [] },
+    trouble: seen.primed ? { candidates: [...candidates.values()], cleared: [...cleared] } : { candidates: [], cleared: [] },
   };
 }
 
@@ -573,3 +571,4 @@ export function dashboardTroubleSink(opts: {
     },
   };
 }
+

@@ -153,5 +153,8 @@ test("reports an unconfirmed non-conflict claim as an upstream failure", async (
   );
 
   expect(result.status).toBe(502);
-  expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual(["GET /driver", "POST /driver/claim"]);
+  expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    "GET /driver",
+    "POST /driver/claim",
+  ]);
 });

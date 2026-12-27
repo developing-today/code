@@ -15,10 +15,7 @@ use samael::{
     attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},
     idp::response_builder::{ResponseAttribute, build_response_template},
-    schema::{
-        Assertion, AttributeStatement, AudienceRestriction, AuthnContext, AuthnContextClassRef,
-        Conditions,
-    },
+    schema::{Assertion, AttributeStatement, AudienceRestriction, Conditions},
     signature::{DigestAlgorithm, Signature},
     traits::ToXml,
 };
@@ -28,26 +25,6 @@ pub mod sso;
 const HTTP_POST: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
 const HTTP_REDIRECT: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
 const PERSISTENT_NAME_ID: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
-
-/// Authentication evidence supplied by the caller *after* verifying the login.
-/// A provider name alone proves neither a password nor MFA. Upstream logins
-/// without a verified, mapped assurance claim and unknown methods therefore
-/// remain unspecified; do not infer transport protection from password use.
-#[derive(Clone, Copy, Debug)]
-pub enum AuthenticationContext {
-    VerifiedLocalPassword,
-    Upstream,
-    Unknown,
-}
-
-impl AuthenticationContext {
-    fn class_ref(self) -> &'static str {
-        match self {
-            Self::VerifiedLocalPassword => "urn:oasis:names:tc:SAML:2.0:ac:classes:Password",
-            Self::Upstream | Self::Unknown => "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified",
-        }
-    }
-}
 
 /// One validated SAML signing key/certificate pair. Its `kid` is
 /// the certificate's SHA-256 thumbprint — the same identity the
@@ -186,7 +163,6 @@ impl MetadataSigner {
         acs_url: &str,
         request_id: &str,
         attributes: &[Attribute],
-        authentication: AuthenticationContext,
     ) -> Result<String, String> {
         let certificate = CertificateDer::from(self.active().certificate_der.clone());
         let empty_attributes: [ResponseAttribute<'_>; 0] = [];
@@ -203,20 +179,6 @@ impl MetadataSigner {
             .assertion
             .take()
             .ok_or("samael response builder omitted the assertion")?;
-        // Set the authenticated method before serializing/signing either XML
-        // element: samael's template otherwise always reports unspecified.
-        let statements = assertion
-            .authn_statements
-            .as_mut()
-            .filter(|statements| !statements.is_empty())
-            .ok_or("samael response builder omitted the authentication statement")?;
-        for statement in statements {
-            statement.authn_context = Some(AuthnContext {
-                value: Some(AuthnContextClassRef {
-                    value: Some(authentication.class_ref().to_string()),
-                }),
-            });
-        }
         let now = Utc::now();
         let expires = now + Duration::minutes(5);
         if let Some(subject) = assertion.subject.as_mut() {

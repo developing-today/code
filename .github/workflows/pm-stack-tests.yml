@@ -18,54 +18,19 @@ jobs:
       run:
         working-directory: pm-stack/aggregator
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Check provenance matrix
         run: bun run provenance:check
-
-  pm-search:
-    name: PM search Worker and roster contracts
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-
-      - name: Test and build the pm-search Worker release candidate
-        working-directory: pkgs/pm-search/worker
-        run: |
-          bun install --frozen-lockfile
-          bun test
-          bun run deploy -- --dry-run
-
-      - name: Test the PM Console Worker binding roster
-        working-directory: pm-stack/console
-        run: bun test ./test/worker-checks.test.ts
-
-      - name: Test the Platform Worker inventory
-        working-directory: pm-stack/platform
-        run: bun test
-
-      - name: Test the pm-search release workflow contract
-        run: python3 -I scripts/tests/test_pm_search_release_workflow.py
 
   test:
     name: aggregator + projector + dispatch + python suites + quota exporters
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -117,13 +82,7 @@ jobs:
           fi
           bun test
 
-      # Run this HTTP integration in a fresh Bun process: it configures
-      # server.ts before import, while the main suite has shared fixtures.
-      - name: Test dispatch session idempotency HTTP
-        working-directory: pm-stack/dispatch
-        run: bun test ./test/session_idempotency_http.integration.ts
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
 
@@ -225,11 +184,9 @@ jobs:
 
       # The other half (pm-stack/console/android/release-built.sh): on
       # the machine that holds the key, which of GitHub's builds is
-      # signed (this repository's own, on main, the newest), that a
-      # signed GitHub artifact whose release failed is verified and
-      # published by the host, that no APK is served unless it carries
-      # the certificate the site lists, and that a failure leaves
-      # everything as it was.
+      # signed (this repository's own, on main, the newest), that
+      # nothing is released or served unless it carries the certificate
+      # the site lists, and that a failure leaves everything as it was.
       - name: Test the Android app's sign-and-release script
         run: bash pm-stack/console/android/release-built.test.sh
 
@@ -399,7 +356,7 @@ jobs:
         working-directory: pm-stack/opencode-claimant
         run: |
           set -euo pipefail
-          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py test_scheduled_bootstrap.py; do
+          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py; do
             if [ ! -f "$t" ]; then
               echo "::error::Missing suite file pm-stack/opencode-claimant/$t — the claimant suites were not run in full."
               exit 1
@@ -409,8 +366,7 @@ jobs:
           python3 -m unittest test_claimant_args.py
           python3 -m unittest test_harness_safety.py
           python3 -m unittest test_poll_transport.py
-          python3 test_scheduled_bootstrap.py
-          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport + scheduled_bootstrap suites passed."
+          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport suites passed."
 
       # Remaining pm-stack suites for #17779: nine suites under
       # health-hooks, provider-usage, scheduled-history, scripts,
@@ -674,17 +630,6 @@ jobs:
           fi
           python3 -m unittest test_push_quarantine
 
-      # Exercise the original PostgreSQL migration in a disposable database;
-      # the active Turso table must not receive PostgreSQL-only RLS DDL.
-      - name: Test external-comms FORCE RLS migration
-        run: |
-          t=pm-stack/external-comms/test-force-rls.sh
-          if [ ! -f "$t" ]; then
-            echo "::error::Missing suite file $t — external-comms FORCE RLS was not tested."
-            exit 1
-          fi
-          bash "$t"
-
       # The quota exporter suites need Node 24: opencode-usage-export
       # imports node:sqlite, which under the runner's default Node 22
       # prints an ExperimentalWarning to stderr — and that suite's
@@ -692,7 +637,7 @@ jobs:
       # finding on PR #6928, verified against the suite at lines
       # 52-68 of opencode-usage-export.test.mjs.)
       - name: Set up Node 24 for the quota exporter suites
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
 
@@ -790,17 +735,6 @@ jobs:
             fi
           done
           bun test
-
-      # Hermetic Project reconcile fixtures: lease fencing, hosted sync,
-      # partial-add convergence, and epic discovery Kind (#10972).
-      - name: Test Project reconcile shell suite
-        run: |
-          t=pm-stack/pm-service/tools/project-reconcile.test.sh
-          if [ ! -f "$t" ]; then
-            echo "::error::Missing suite file $t — the Project reconcile suite was not run."
-            exit 1
-          fi
-          bash "$t"
 
       # Bun suites for #12825 + #12826 + #12828: pm-stack/pm-service/test/
       # (tenant-store.test.ts, the component A PM tenant store

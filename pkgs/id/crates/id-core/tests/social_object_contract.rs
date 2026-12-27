@@ -185,7 +185,6 @@ fn malformed_envelopes_fail_closed() {
 }
 
 #[test]
-#[allow(clippy::type_complexity)] // one-off edit-closure type in a test - see #30153
 fn malformed_wire_bytes_fail_closed() {
     let bytes = valid(SocialObjectKind::Topic).to_bytes().unwrap();
     let Value::Map(entries) = decode_canonical(&bytes).unwrap() else {

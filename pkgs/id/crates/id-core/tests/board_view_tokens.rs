@@ -23,7 +23,7 @@ use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-const fn oid(n: u8) -> ObjectRef {
+fn oid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -240,10 +240,7 @@ fn tombstone_revision_advance_flips_topic_token_to_delta() {
         &comments_frontier(&oid(2), mark(2, 1)),
         &comments_frontier(&oid(2), mark(0, 0)),
     );
-    assert!(
-        matches!(verdict, FreshnessVerdict::Delta { .. }),
-        "{verdict:?}"
-    );
+    assert!(matches!(verdict, FreshnessVerdict::Delta { .. }), "{verdict:?}");
 }
 
 #[test]
@@ -268,13 +265,7 @@ fn view_token_checks_nothing_new_and_delta_on_any_list() {
 
     let current = board_frontier(&rendered, &marks);
     assert_eq!(
-        check_board_token(
-            Some(token),
-            &view_id,
-            &server,
-            &current,
-            &board_frontier(&rendered, &marks)
-        ),
+        check_board_token(Some(token), &view_id, &server, &current, &board_frontier(&rendered, &marks)),
         FreshnessVerdict::NothingNew
     );
 
@@ -288,10 +279,7 @@ fn view_token_checks_nothing_new_and_delta_on_any_list() {
         &board_frontier(&rendered, &marks2),
         &board_frontier(&rendered, &marks),
     );
-    assert!(
-        matches!(verdict, FreshnessVerdict::Delta { .. }),
-        "{verdict:?}"
-    );
+    assert!(matches!(verdict, FreshnessVerdict::Delta { .. }), "{verdict:?}");
 }
 
 #[test]

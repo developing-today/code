@@ -14,11 +14,7 @@
 // uncertified, so the detector suppresses those classes until the
 // next ingestion tick, which runs at start.
 import type { CensusWindow } from "./cost-anomaly-census-producers.ts";
-import type {
-  ClosureCensusEntry,
-  RootSessionCensusEntry,
-  SourcePopulationCensusEntry,
-} from "./cost-anomaly-rollup-sources.ts";
+import type { RootSessionCensusEntry, SourcePopulationCensusEntry } from "./cost-anomaly-rollup-sources.ts";
 import type { SourceCoverageSpan } from "./spend-rollups.ts";
 
 /** Windows kept before the oldest are dropped. */
@@ -29,7 +25,6 @@ interface WindowCensus {
   whole: boolean;
   roots: RootSessionCensusEntry[];
   population: SourcePopulationCensusEntry[];
-  closures: ClosureCensusEntry[];
 }
 
 /** True when an ok span covers [windowStart, windowEnd) whole. */
@@ -61,20 +56,13 @@ export class CostAnomalyCensusStore {
     coverage: readonly SourceCoverageSpan[],
     roots: readonly RootSessionCensusEntry[],
     population: readonly SourcePopulationCensusEntry[],
-    closures: readonly ClosureCensusEntry[] = [],
   ): boolean {
     const key = windowKey(window);
     const whole = coversWindow(window, coverage);
     const held = this.windows.get(key);
     if (held?.whole && !whole) return false;
     this.windows.delete(key);
-    this.windows.set(key, {
-      window: { ...window },
-      whole,
-      roots: [...roots],
-      population: [...population],
-      closures: [...closures],
-    });
+    this.windows.set(key, { window: { ...window }, whole, roots: [...roots], population: [...population] });
     if (this.windows.size > this.maxWindows) {
       const oldest = [...this.windows.entries()].sort(
         (a, b) => Date.parse(a[1].window.windowStart) - Date.parse(b[1].window.windowStart),
@@ -90,10 +78,6 @@ export class CostAnomalyCensusStore {
 
   populationEntries(): SourcePopulationCensusEntry[] {
     return [...this.windows.values()].flatMap((w) => w.population);
-  }
-
-  closureEntries(): ClosureCensusEntry[] {
-    return [...this.windows.values()].flatMap((w) => w.closures);
   }
 
   get size(): number {

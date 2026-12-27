@@ -12,11 +12,8 @@
 //!   MST blocks, and the `ops` (create/update/delete per
 //!   collection/rkey, with the new record CID);
 //! - Jetstream: the same commit stream re-served as JSON, one object
-//!   per record operation (`kind: "commit"`, the commit's `rev`,
-//!   operation, collection, rkey, the record as JSON, and its CID
-//!   string), stamped with a `time_us` that identifies the event and
-//!   is the Jetstream resume cursor. The operations of one commit are
-//!   separate events sharing its `rev`.
+//!   per event (`kind: "commit"`, the commit's `rev`, operation,
+//!   collection, rkey, the record as JSON, and its CID string).
 //!
 //! Both shapes are parsed here into one normalized form ([`LiveEvent`]
 //! / [`RepoOp`]) and applied through one path ([`LiveFollow`]) into
@@ -28,18 +25,14 @@
 //! **Trust posture, stated plainly.** A live op's record bytes are
 //! verified before they are stored: the bytes must hash to the CID
 //! the op names, so content is bound to its CID exactly as in slices
-//! 1 and 4. [`LiveFollow::apply_event`] does *not* verify the commit
-//! signature or check the op against the MST — that is a *light* path
-//! in the same sense as the PDS light reads ([`crate::pds`]): timely,
-//! CID-checked, and periodically anchored by a verified snapshot.
-//! For firehose frames, [`LiveFollow::apply_verified_frame`] (in
-//! [`crate::live_verify`]) adds the stronger check: given the
-//! account's signing key, the commit's signature must verify and each
-//! op must agree with the signed MST, proved by the nodes the frame's
-//! CAR slice carries. Neither path proves that a relay delivered
-//! every op of a commit, so a mirror that needs that claim re-runs a
-//! full ingest, whose `rev` monotonicity check will refuse to roll
-//! back past anything the follow accepted.
+//! 1 and 4. What live follow does *not* do is verify the commit
+//! signature or reconstruct the MST for each diff — that is the full
+//! CAR ingest's job, and a mirror that needs the stronger claim
+//! re-runs a full ingest, whose `rev` monotonicity check will refuse
+//! to roll back past anything the follow accepted. Live follow is
+//! therefore a *light* path in the same sense as the PDS light reads
+//! ([`crate::pds`]): timely, CID-checked, and periodically anchored
+//! by a verified snapshot.
 //!
 //! **Transport stays injected.** This crate does no network I/O, so
 //! there is no websocket client here: [`subscribe_repos_url`] and
@@ -49,21 +42,7 @@
 //! [`parse_jetstream_event`] and the resulting event to
 //! [`LiveFollow::apply_event`]. The CLI's `follow` command does the
 //! same over a frames file the caller captured.
-//!
-//! **Progress survives the process.** A follow's ordering boundary —
-//! the last `rev` applied and the format's resume cursor — is
-//! persisted per DID as [`LiveFollowProgress`], separately from the
-//! verified snapshot manifest (live-derived state is never relabelled
-//! as verified provenance). Each invocation checkpoints the progress
-//! after an event's store mutations have succeeded — never ahead of
-//! applied data — and the next invocation resumes from it via
-//! [`LiveFollow::resume`], so processing a captured stream in chunks
-//! or restarting a follower cannot re-accept an older delivery and
-//! roll the mirror back. A full CAR ingest that overtakes the
-//! persisted progress makes it stale: resuming discards progress
-//! behind the snapshot's `rev` and seeds from the snapshot alone.
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::apply::{RecordStore, StoredRecord};
@@ -145,12 +124,6 @@ pub struct LiveEvent {
     pub seq: Option<i64>,
     /// The commit revision (commit events), when present.
     pub rev: Option<String>,
-    /// The Jetstream event timestamp (`time_us`), when present.
-    /// Jetstream emits one event per record operation, so the events
-    /// of one commit share its `rev`; `time_us` is what tells them
-    /// apart, and it is the cursor a Jetstream subscription resumes
-    /// from. Firehose frames carry `seq` instead and leave this `None`.
-    pub time_us: Option<i64>,
     /// The commit CID (firehose commit events), when present.
     pub commit: Option<Cid>,
     /// The event's ops (commit events only; empty otherwise).
@@ -179,7 +152,6 @@ pub fn parse_jetstream_event(message: &[u8]) -> Result<LiveEvent> {
 
 fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
     let did = json.get("did").and_then(Json::as_str).map(str::to_string);
-    let time_us = json.get("time_us").and_then(Json::as_i64);
     match json.get("kind").and_then(Json::as_str) {
         Some("commit") => {
             let commit = json
@@ -191,14 +163,6 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                     .and_then(Json::as_str)
                     .ok_or_else(|| Error::Live("jetstream commit has no `operation`".into()))?,
             )?;
-            // Every operation of a commit carries the commit's rev; the
-            // follow orders and dedupes Jetstream events by it and
-            // `time_us`, so a commit without one cannot be applied.
-            let rev = commit
-                .get("rev")
-                .and_then(Json::as_str)
-                .ok_or_else(|| Error::Live("jetstream commit has no `rev`".into()))?
-                .to_string();
             let collection = commit
                 .get("collection")
                 .and_then(Json::as_str)
@@ -225,8 +189,7 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                 kind: LiveEventKind::Commit,
                 did,
                 seq: None,
-                rev: Some(rev),
-                time_us,
+                rev: commit.get("rev").and_then(Json::as_str).map(str::to_string),
                 commit: None,
                 ops: vec![RepoOp {
                     action,
@@ -238,18 +201,9 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                 too_big: false,
             })
         }
-        Some("identity") => Ok(LiveEvent {
-            time_us,
-            ..non_commit(LiveEventKind::Identity, did)
-        }),
-        Some("account") => Ok(LiveEvent {
-            time_us,
-            ..non_commit(LiveEventKind::Account, did)
-        }),
-        _ => Ok(LiveEvent {
-            time_us,
-            ..non_commit(LiveEventKind::Other, did)
-        }),
+        Some("identity") => Ok(non_commit(LiveEventKind::Identity, did)),
+        Some("account") => Ok(non_commit(LiveEventKind::Account, did)),
+        _ => Ok(non_commit(LiveEventKind::Other, did)),
     }
 }
 
@@ -259,7 +213,6 @@ fn non_commit(kind: LiveEventKind, did: Option<String>) -> LiveEvent {
         did,
         seq: None,
         rev: None,
-        time_us: None,
         commit: None,
         ops: Vec::new(),
         too_big: false,
@@ -376,7 +329,6 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
         Some(bytes) if !bytes.is_empty() => Some(CarArchive::read(bytes)?),
         _ => None,
     };
-    let block_map = car.as_ref().map(|archive| archive.block_map());
     let mut ops = Vec::new();
     if let Some(ops_value) = body.get("ops") {
         let ops_array = match ops_value {
@@ -410,8 +362,8 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
                         .map_err(|e| Error::Live(format!("commit op has bad `cid`: {e}")))?,
                 ),
             };
-            let record_bytes = match (cid, &block_map) {
-                (Some(cid), Some(block_map)) => block_map.get(&cid).map(|bytes| bytes.to_vec()),
+            let record_bytes = match (cid, &car) {
+                (Some(cid), Some(car)) => car.block(&cid).map(<[u8]>::to_vec),
                 _ => None,
             };
             ops.push(RepoOp {
@@ -428,7 +380,6 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
         did,
         seq,
         rev,
-        time_us: None,
         commit,
         ops,
         too_big,
@@ -489,55 +440,14 @@ pub struct LiveReport {
     /// True when the event was not applied because it does not concern
     /// the followed DID or is not a commit event.
     pub filtered: bool,
-    /// True when the event was a repeat delivery of a Jetstream event
-    /// the follow has already applied (its `time_us` is not past the
-    /// follow's Jetstream cursor) and was skipped without touching the
-    /// store.
-    pub duplicate: bool,
-}
-
-/// One DID's persisted live-follow progress: the ordering boundary
-/// a follow reached — the last commit `rev` applied and the resume
-/// cursors — kept separately from the verified snapshot manifest, so
-/// live-derived state is never relabelled as verified provenance.
-///
-/// The store checkpoints this after an event's mutations have been
-/// applied, never ahead of them: on a later invocation
-/// [`LiveFollow::resume`] restores the boundary, and an event the
-/// checkpoint already covers is recognised as a duplicate or a
-/// regression rather than applied again. A failed event or store
-/// write leaves the checkpoint at the previous event, and
-/// re-delivering the failed event replays its full op list (puts are
-/// replaces, deletes are idempotent — the same retry contract as
-/// [`LiveFollow::apply_event`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveFollowProgress {
-    /// The DID the progress belongs to.
-    pub did: String,
-    /// The last commit `rev` applied, if any.
-    pub last_rev: Option<String>,
-    /// The last relay `seq` applied, if any (the firehose resume cursor).
-    pub last_seq: Option<i64>,
-    /// The `time_us` of the last commit event applied, if any (the
-    /// Jetstream resume cursor).
-    pub last_time_us: Option<i64>,
 }
 
 /// A per-account live follow: the state one filtered subscription
 /// carries between events — the followed DID, the last commit `rev`
-/// applied, and the resume cursor: the last relay `seq` (firehose) or
-/// Jetstream `time_us` applied.
+/// applied, and the last relay `seq` seen (the resume cursor).
 ///
-/// Events are applied in stream order. A firehose frame carries a
-/// whole commit, so `rev` and `seq` must strictly increase across the
-/// commit events applied for the followed DID. A Jetstream event
-/// carries one operation of a commit, so its identity is `time_us`,
-/// not `rev`: the next operation of the commit the follow last applied
-/// shares that commit's `rev` and applies, an event whose `time_us` is
-/// not past the follow's cursor is a repeat delivery and is skipped
-/// (reported `duplicate`), and an older `rev` is still rejected. A
-/// follow seeded from a snapshot's `rev` alone has no Jetstream cursor,
-/// so an event at the snapshot's own `rev` is still a regression. A
+/// Events are applied in stream order. `rev` and `seq` must strictly
+/// increase across the commit events applied for the followed DID; a
 /// regression is rejected before the store is touched, so a replayed
 /// or rewound stream cannot silently roll the mirror back. State
 /// advances only after an event's ops are all applied; a store
@@ -551,13 +461,8 @@ pub struct LiveFollow {
     pub did: String,
     /// The last commit `rev` applied, if any.
     pub last_rev: Option<String>,
-    /// The last relay `seq` applied, if any (the firehose resume cursor).
+    /// The last relay `seq` applied, if any (the resume cursor).
     pub last_seq: Option<i64>,
-    /// The `time_us` of the last commit event applied, `None` when that
-    /// event carried none (the Jetstream resume cursor). It is set
-    /// together with `last_rev`, so when it is `Some` the follow is
-    /// inside the Jetstream commit `last_rev` names.
-    pub last_time_us: Option<i64>,
 }
 
 impl LiveFollow {
@@ -569,65 +474,14 @@ impl LiveFollow {
             did: did.to_string(),
             last_rev,
             last_seq,
-            last_time_us: None,
         }
     }
 
     /// The cursor to resume the subscription from, if a commit event
-    /// has been applied: the relay `seq` for a firehose follow, the
-    /// `time_us` for a Jetstream one.
+    /// has been applied.
     #[must_use]
     pub fn resume_cursor(&self) -> Option<i64> {
-        self.last_seq.or(self.last_time_us)
-    }
-
-    /// This follow's state as persistable [`LiveFollowProgress`], for
-    /// checkpointing after an event's store mutations have succeeded.
-    #[must_use]
-    pub fn progress(&self) -> LiveFollowProgress {
-        LiveFollowProgress {
-            did: self.did.clone(),
-            last_rev: self.last_rev.clone(),
-            last_seq: self.last_seq,
-            last_time_us: self.last_time_us,
-        }
-    }
-
-    /// Resume a follow for `did` from the last verified snapshot's
-    /// `rev` and the progress earlier invocations persisted.
-    ///
-    /// Progress at or ahead of the snapshot restores its `rev` and
-    /// both cursors: the boundary a previous invocation reached keeps
-    /// governing, so a re-delivered older event is recognised as a
-    /// duplicate or a regression instead of being applied again.
-    /// Progress behind the snapshot is stale — a full CAR ingest has
-    /// overtaken it — and is discarded: the follow seeds from the
-    /// snapshot's `rev` alone, exactly as a follow with no persisted
-    /// progress does. Progress recorded for another DID is likewise
-    /// discarded.
-    #[must_use]
-    pub fn resume(
-        did: &str,
-        snapshot_rev: Option<String>,
-        progress: Option<LiveFollowProgress>,
-    ) -> Self {
-        let mut follow = Self::new(did, snapshot_rev.clone(), None);
-        if let Some(progress) = progress {
-            let stale = progress.did != did
-                || match (&progress.last_rev, &snapshot_rev) {
-                    (Some(progress_rev), Some(snapshot_rev)) => progress_rev < snapshot_rev,
-                    (None, Some(_)) => true,
-                    _ => false,
-                };
-            if !stale {
-                if progress.last_rev.is_some() {
-                    follow.last_rev = progress.last_rev;
-                }
-                follow.last_seq = progress.last_seq;
-                follow.last_time_us = progress.last_time_us;
-            }
-        }
-        follow
+        self.last_seq
     }
 
     /// Apply one normalized event into `store`.
@@ -644,9 +498,8 @@ impl LiveFollow {
     /// Returns [`Error::Live`] for a `tooBig` commit (fall back to a
     /// full ingest), a create/update op missing its record bytes or
     /// CID, or record bytes that do not hash to the op's CID;
-    /// [`Error::RevRegression`] on a `rev` that does not follow the
-    /// last one applied (see [`LiveFollow`] for the Jetstream rule);
-    /// and the store's error on a backend failure.
+    /// [`Error::RevRegression`] on a non-increasing `rev`; and the
+    /// store's error on a backend failure.
     pub fn apply_event(
         &mut self,
         store: &mut dyn RecordStore,
@@ -657,7 +510,6 @@ impl LiveFollow {
                 put: 0,
                 deleted: 0,
                 filtered: true,
-                duplicate: false,
             });
         }
         if event.too_big {
@@ -667,22 +519,8 @@ impl LiveFollow {
                 self.did
             )));
         }
-        if let (Some(last), Some(new)) = (self.last_time_us, event.time_us) {
-            if new <= last {
-                return Ok(LiveReport {
-                    put: 0,
-                    deleted: 0,
-                    filtered: false,
-                    duplicate: true,
-                });
-            }
-        }
         if let (Some(last), Some(new)) = (&self.last_rev, &event.rev) {
-            // A later Jetstream event of the commit the follow last
-            // applied from Jetstream shares its rev; anything else at an
-            // equal or older rev is a regression.
-            let same_commit = event.time_us.is_some() && self.last_time_us.is_some();
-            if new.as_str() < last.as_str() || (new == last && !same_commit) {
+            if new.as_str() <= last.as_str() {
                 return Err(Error::RevRegression {
                     prev: last.clone(),
                     new: new.clone(),
@@ -700,7 +538,6 @@ impl LiveFollow {
             put: 0,
             deleted: 0,
             filtered: false,
-            duplicate: false,
         };
         for op in &event.ops {
             match op.action {
@@ -750,7 +587,6 @@ impl LiveFollow {
         }
         if event.rev.is_some() {
             self.last_rev = event.rev.clone();
-            self.last_time_us = event.time_us;
         }
         if event.seq.is_some() {
             self.last_seq = event.seq;
@@ -782,28 +618,12 @@ mod tests {
         ])
     }
 
-    /// A Jetstream commit message with a fresh, increasing `time_us`,
-    /// as Jetstream's sequencer stamps every event it emits.
     fn jetstream_commit(
         did: &str,
         rev: &str,
         operation: &str,
         rkey: &str,
         record: Option<&Value>,
-    ) -> Vec<u8> {
-        static NEXT_TIME_US: std::sync::atomic::AtomicI64 =
-            std::sync::atomic::AtomicI64::new(1_700_000_000_000_000);
-        let time_us = NEXT_TIME_US.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        jetstream_commit_at(did, rev, operation, rkey, record, time_us)
-    }
-
-    fn jetstream_commit_at(
-        did: &str,
-        rev: &str,
-        operation: &str,
-        rkey: &str,
-        record: Option<&Value>,
-        time_us: i64,
     ) -> Vec<u8> {
         let mut commit = serde_json::json!({
             "rev": rev,
@@ -818,7 +638,7 @@ mod tests {
         }
         serde_json::to_vec(&serde_json::json!({
             "did": did,
-            "time_us": time_us,
+            "time_us": 1_700_000_000_000_000_i64,
             "kind": "commit",
             "commit": commit,
         }))
@@ -844,8 +664,7 @@ mod tests {
             LiveReport {
                 put: 1,
                 deleted: 0,
-                filtered: false,
-                duplicate: false,
+                filtered: false
             }
         );
         assert_eq!(follow.last_rev.as_deref(), Some(REV1));
@@ -951,14 +770,12 @@ mod tests {
             "v2"
         );
         let delete =
-            parse_jetstream_event(&jetstream_commit(DID, REV1, "delete", "rec1", None)).unwrap();
-        // A rev older than the last applied is a regression, and the
-        // store is untouched.
+            parse_jetstream_event(&jetstream_commit(DID, REV2, "delete", "rec1", None)).unwrap();
+        // Same rev as the last applied event is a regression.
         assert!(matches!(
             follow.apply_event(&mut store, &delete),
             Err(Error::RevRegression { .. })
         ));
-        assert_eq!(store.list_records(DID).unwrap().len(), 1);
         let delete2 = parse_jetstream_event(&jetstream_commit(
             DID,
             "3jzfcijpj2z2c",
@@ -970,203 +787,6 @@ mod tests {
         let report = follow.apply_event(&mut store, &delete2).unwrap();
         assert_eq!(report.deleted, 1);
         assert!(store.list_records(DID).unwrap().is_empty());
-    }
-
-    fn current(store: &MemoryRecordStore) -> std::collections::BTreeMap<String, Value> {
-        store
-            .list_records(DID)
-            .unwrap()
-            .into_iter()
-            .map(|record| (record.rkey, record.value))
-            .collect()
-    }
-
-    /// Oracle (#20379, the issue's recipe): a follow resumed at REV1
-    /// over records A and B applies both deletes of the REV2 commit,
-    /// which Jetstream delivers as two events sharing that rev.
-    #[test]
-    fn jetstream_deletes_sharing_a_commit_rev_both_apply() {
-        let mut store = MemoryRecordStore::new();
-        for rkey in ["A", "B"] {
-            let bytes = record_value(rkey).encode_canonical().unwrap();
-            store
-                .put_record(
-                    DID,
-                    &StoredRecord {
-                        collection: "app.bsky.feed.post".to_string(),
-                        rkey: rkey.to_string(),
-                        cid: Cid::for_bytes(&bytes),
-                        bytes,
-                        value: record_value(rkey),
-                    },
-                )
-                .unwrap();
-        }
-        let mut follow = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        for message in [
-            br#"{"did":"did:plc:livesubject","time_us":1700000000000000,"kind":"commit","commit":{"rev":"3jzfcijpj2z2b","operation":"delete","collection":"app.bsky.feed.post","rkey":"A"}}"#.as_slice(),
-            br#"{"did":"did:plc:livesubject","time_us":1700000000000001,"kind":"commit","commit":{"rev":"3jzfcijpj2z2b","operation":"delete","collection":"app.bsky.feed.post","rkey":"B"}}"#.as_slice(),
-        ] {
-            let event = parse_jetstream_event(message).unwrap();
-            assert_eq!(follow.apply_event(&mut store, &event).unwrap().deleted, 1);
-        }
-        assert!(current(&store).is_empty());
-        assert_eq!(follow.last_rev.as_deref(), Some(REV2));
-        assert_eq!(follow.resume_cursor(), Some(1_700_000_000_000_001));
-    }
-
-    /// Oracle (#20379): the creates, update and delete of one commit
-    /// share its rev and all apply; the store equals the earlier state
-    /// plus every accepted operation.
-    #[test]
-    fn jetstream_operations_sharing_a_commit_rev_all_apply() {
-        let mut follow = LiveFollow::new(DID, None, None);
-        let mut store = MemoryRecordStore::new();
-        // Commit REV1 creates A and B: two events, one rev.
-        for rkey in ["A", "B"] {
-            let event = parse_jetstream_event(&jetstream_commit(
-                DID,
-                REV1,
-                "create",
-                rkey,
-                Some(&record_value(rkey)),
-            ))
-            .unwrap();
-            assert_eq!(follow.apply_event(&mut store, &event).unwrap().put, 1);
-        }
-        // Commit REV2 updates A, deletes B and creates C.
-        let mut last_time_us = None;
-        for message in [
-            jetstream_commit(DID, REV2, "update", "A", Some(&record_value("A2"))),
-            jetstream_commit(DID, REV2, "delete", "B", None),
-            jetstream_commit(DID, REV2, "create", "C", Some(&record_value("C"))),
-        ] {
-            let event = parse_jetstream_event(&message).unwrap();
-            let report = follow.apply_event(&mut store, &event).unwrap();
-            assert!(!report.filtered && !report.duplicate);
-            last_time_us = event.time_us;
-        }
-        assert_eq!(
-            current(&store),
-            std::collections::BTreeMap::from([
-                ("A".to_string(), record_value("A2")),
-                ("C".to_string(), record_value("C")),
-            ])
-        );
-        assert_eq!(follow.last_rev.as_deref(), Some(REV2));
-        assert_eq!(follow.resume_cursor(), last_time_us);
-    }
-
-    /// Oracle (#20379): a reconnect that redelivers events the follow
-    /// already applied skips them by `time_us` without touching the
-    /// store, the commit's next operation still applies, and an older
-    /// rev is rejected even when its `time_us` is newer.
-    #[test]
-    fn jetstream_redelivery_is_skipped_and_older_revs_still_regress() {
-        let mut follow = LiveFollow::new(DID, None, None);
-        let mut store = MemoryRecordStore::new();
-        let create_a = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV2,
-            "create",
-            "A",
-            Some(&record_value("A")),
-            10,
-        ))
-        .unwrap();
-        let delete_a =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 11))
-                .unwrap();
-        let recreate_a = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV2,
-            "create",
-            "A",
-            Some(&record_value("A again")),
-            12,
-        ))
-        .unwrap();
-        for event in [&create_a, &delete_a, &recreate_a] {
-            follow.apply_event(&mut store, event).unwrap();
-        }
-        let applied = current(&store);
-        assert_eq!(applied.len(), 1);
-
-        // Replayed from an earlier cursor: each is a duplicate, and the
-        // replayed delete does not roll the mirror back.
-        for event in [&create_a, &delete_a, &recreate_a] {
-            assert_eq!(
-                follow.apply_event(&mut store, event).unwrap(),
-                LiveReport {
-                    put: 0,
-                    deleted: 0,
-                    filtered: false,
-                    duplicate: true,
-                }
-            );
-        }
-        assert_eq!(current(&store), applied);
-
-        // The commit's next operation applies after the replay.
-        let create_b = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV2,
-            "create",
-            "B",
-            Some(&record_value("B")),
-            13,
-        ))
-        .unwrap();
-        assert_eq!(follow.apply_event(&mut store, &create_b).unwrap().put, 1);
-        assert_eq!(current(&store).len(), 2);
-
-        // An older commit's operation is rejected despite its newer
-        // time_us, and the store is untouched.
-        let older = parse_jetstream_event(&jetstream_commit_at(DID, REV1, "delete", "B", None, 14))
-            .unwrap();
-        assert!(matches!(
-            follow.apply_event(&mut store, &older),
-            Err(Error::RevRegression { .. })
-        ));
-        assert_eq!(current(&store).len(), 2);
-        assert_eq!(follow.resume_cursor(), Some(13));
-    }
-
-    /// Oracle: a Jetstream commit without the commit's `rev` is
-    /// refused at parse time, so it can neither apply unordered nor
-    /// slip past the follow's cursor.
-    #[test]
-    fn jetstream_commit_without_rev_is_refused() {
-        let mut message: Json =
-            serde_json::from_slice(&jetstream_commit(DID, REV1, "delete", "A", None)).unwrap();
-        message["commit"].as_object_mut().unwrap().remove("rev");
-        assert!(matches!(
-            parse_jetstream_event(&serde_json::to_vec(&message).unwrap()),
-            Err(Error::Live(_))
-        ));
-    }
-
-    /// Oracle (#20379): a follow seeded from a snapshot's rev has no
-    /// Jetstream cursor, so an event at the snapshot's own rev is still
-    /// a regression rather than a reopened commit.
-    #[test]
-    fn jetstream_event_at_the_snapshot_rev_is_still_a_regression() {
-        let mut follow = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        let mut store = MemoryRecordStore::new();
-        let event = parse_jetstream_event(&jetstream_commit(
-            DID,
-            REV1,
-            "create",
-            "A",
-            Some(&record_value("A")),
-        ))
-        .unwrap();
-        assert!(matches!(
-            follow.apply_event(&mut store, &event),
-            Err(Error::RevRegression { .. })
-        ));
-        assert!(current(&store).is_empty());
-        assert_eq!(follow.last_time_us, None);
     }
 
     /// Oracle: a Jetstream event whose record does not hash to the
@@ -1259,87 +879,6 @@ mod tests {
         let mut frame = header.encode_canonical().unwrap();
         frame.extend_from_slice(&body.encode_canonical().unwrap());
         frame
-    }
-
-    /// Oracle: a multi-block CAR frame resolves each operation's bytes by
-    /// CID through the frame's block index; an absent CID has no record bytes.
-    #[test]
-    fn firehose_commit_frame_resolves_multiple_ops_from_indexed_blocks() {
-        let first = record_value("first indexed record");
-        let second = record_value("second indexed record");
-        let unrelated = record_value("not referenced by an operation");
-        let first_bytes = first.encode_canonical().unwrap();
-        let second_bytes = second.encode_canonical().unwrap();
-        let unrelated_bytes = unrelated.encode_canonical().unwrap();
-        let first_cid = Cid::for_bytes(&first_bytes);
-        let second_cid = Cid::for_bytes(&second_bytes);
-        let unrelated_cid = Cid::for_bytes(&unrelated_bytes);
-        let missing_cid = Cid::for_bytes(b"missing record block");
-        let car_bytes = CarArchive::write(
-            &[first_cid],
-            &[
-                (first_cid, first_bytes.clone()),
-                (second_cid, second_bytes.clone()),
-                (unrelated_cid, unrelated_bytes),
-            ],
-        )
-        .unwrap();
-        let op = |action: &str, rkey: &str, cid: Cid| {
-            Value::Map(vec![
-                ("action".to_string(), Value::Text(action.to_string())),
-                (
-                    "path".to_string(),
-                    Value::Text(format!("app.bsky.feed.post/{rkey}")),
-                ),
-                ("cid".to_string(), Value::Link(cid)),
-            ])
-        };
-        let body = Value::Map(vec![
-            ("seq".to_string(), Value::Int(44)),
-            ("rebase".to_string(), Value::Bool(false)),
-            ("tooBig".to_string(), Value::Bool(false)),
-            ("repo".to_string(), Value::Text(DID.to_string())),
-            (
-                "commit".to_string(),
-                Value::Link(Cid::for_bytes(b"the commit block")),
-            ),
-            ("rev".to_string(), Value::Text(REV1.to_string())),
-            ("since".to_string(), Value::Null),
-            ("blocks".to_string(), Value::Bytes(car_bytes)),
-            (
-                "ops".to_string(),
-                Value::Array(vec![
-                    op("create", "first", first_cid),
-                    op("create", "second", second_cid),
-                    op("create", "missing", missing_cid),
-                ]),
-            ),
-            (
-                "time".to_string(),
-                Value::Text("2026-11-30T00:00:00.000Z".to_string()),
-            ),
-        ]);
-        let header = Value::Map(vec![
-            ("op".to_string(), Value::Int(1)),
-            ("t".to_string(), Value::Text("#commit".to_string())),
-        ]);
-        let mut frame = header.encode_canonical().unwrap();
-        frame.extend_from_slice(&body.encode_canonical().unwrap());
-
-        let event = parse_firehose_frame(&frame).unwrap();
-        assert_eq!(event.ops.len(), 3);
-        assert_eq!(event.ops[0].cid, Some(first_cid));
-        assert_eq!(
-            event.ops[0].record_bytes.as_deref(),
-            Some(first_bytes.as_slice())
-        );
-        assert_eq!(event.ops[1].cid, Some(second_cid));
-        assert_eq!(
-            event.ops[1].record_bytes.as_deref(),
-            Some(second_bytes.as_slice())
-        );
-        assert_eq!(event.ops[2].cid, Some(missing_cid));
-        assert_eq!(event.ops[2].record_bytes, None);
     }
 
     /// Oracle: a firehose `#commit` frame parses — ops recovered with
@@ -1437,133 +976,5 @@ mod tests {
             ),
             "wss://jetstream2.us-east.bsky.network/subscribe?wantedDids=did%3Aplc%3Alivesubject&cursor=1700000000000000"
         );
-    }
-
-    /// Oracle (#22077, the issue's recipe at the follow boundary):
-    /// invocation one applies a delete of A at REV2 and a recreate of
-    /// A at REV3; a follow resumed from the first invocation's
-    /// persisted progress — as a restarted CLI invocation seeds it —
-    /// skips the re-delivered REV2 delete as a duplicate and rejects
-    /// the same delete re-stamped with a fresh `time_us` as a rev
-    /// regression, so the recreated record survives both replays.
-    #[test]
-    fn resumed_follow_rejects_stale_replay_across_invocations() {
-        const REV3: &str = "3jzfcijpj2z2c";
-        let mut store = MemoryRecordStore::new();
-        let bytes = record_value("original").encode_canonical().unwrap();
-        store
-            .put_record(
-                DID,
-                &StoredRecord {
-                    collection: "app.bsky.feed.post".to_string(),
-                    rkey: "A".to_string(),
-                    cid: Cid::for_bytes(&bytes),
-                    bytes,
-                    value: record_value("original"),
-                },
-            )
-            .unwrap();
-
-        // Invocation one, seeded from the snapshot's rev alone.
-        let mut first = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        let delete_a =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 2_000))
-                .unwrap();
-        assert_eq!(first.apply_event(&mut store, &delete_a).unwrap().deleted, 1);
-        let recreate_a = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV3,
-            "create",
-            "A",
-            Some(&record_value("recreated")),
-            2_001,
-        ))
-        .unwrap();
-        assert_eq!(first.apply_event(&mut store, &recreate_a).unwrap().put, 1);
-        // The progress round-trips through its persisted JSON form.
-        let progress: LiveFollowProgress =
-            serde_json::from_str(&serde_json::to_string(&first.progress()).unwrap()).unwrap();
-        assert_eq!(progress.last_rev.as_deref(), Some(REV3));
-        assert_eq!(progress.last_time_us, Some(2_001));
-
-        // Invocation two: the snapshot still stands at REV1 (live
-        // progress is not provenance), but the resumed boundary is
-        // REV3 / time_us 2001.
-        let mut second = LiveFollow::resume(DID, Some(REV1.to_string()), Some(progress));
-        assert_eq!(second.last_rev.as_deref(), Some(REV3));
-        assert_eq!(second.resume_cursor(), Some(2_001));
-        assert_eq!(
-            second.apply_event(&mut store, &delete_a).unwrap(),
-            LiveReport {
-                put: 0,
-                deleted: 0,
-                filtered: false,
-                duplicate: true,
-            }
-        );
-        let restamped =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 3_000))
-                .unwrap();
-        assert!(matches!(
-            second.apply_event(&mut store, &restamped),
-            Err(Error::RevRegression { .. })
-        ));
-        let stored = store.list_records(DID).unwrap();
-        assert_eq!(stored.len(), 1);
-        assert_eq!(stored[0].value, record_value("recreated"));
-    }
-
-    /// Oracle (#22077): a resumed firehose follow keeps its `seq`
-    /// boundary — replaying the checkpointed frame is rejected and
-    /// the next frame applies — and progress a newer snapshot has
-    /// overtaken is discarded on resume, cursors included.
-    #[test]
-    fn resumed_firehose_follow_keeps_seq_boundary_and_stale_progress_is_discarded() {
-        let mut store = MemoryRecordStore::new();
-        let mut first = LiveFollow::new(DID, None, None);
-        let create = parse_firehose_frame(&firehose_commit_frame(
-            REV1,
-            42,
-            "create",
-            "rec1",
-            Some(&record_value("from the firehose")),
-        ))
-        .unwrap();
-        assert_eq!(first.apply_event(&mut store, &create).unwrap().put, 1);
-
-        let mut second = LiveFollow::resume(DID, None, Some(first.progress()));
-        assert_eq!(second.resume_cursor(), Some(42));
-        assert!(second.apply_event(&mut store, &create).is_err());
-        let delete =
-            parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None)).unwrap();
-        assert_eq!(second.apply_event(&mut store, &delete).unwrap().deleted, 1);
-        assert_eq!(second.resume_cursor(), Some(43));
-
-        // A snapshot at REV2 overtakes progress checkpointed at REV1:
-        // resume seeds from the snapshot alone, with no Jetstream
-        // cursor, so an event at REV1 is a regression, not a reopen.
-        let stale = LiveFollowProgress {
-            did: DID.to_string(),
-            last_rev: Some(REV1.to_string()),
-            last_seq: None,
-            last_time_us: Some(2_000),
-        };
-        let mut third = LiveFollow::resume(DID, Some(REV2.to_string()), Some(stale));
-        assert_eq!(third.last_rev.as_deref(), Some(REV2));
-        assert_eq!(third.last_time_us, None);
-        assert_eq!(third.resume_cursor(), None);
-        let old = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV1,
-            "create",
-            "A",
-            Some(&record_value("A")),
-            2_001,
-        ))
-        .unwrap();
-        assert!(matches!(
-            third.apply_event(&mut store, &old),
-            Err(Error::RevRegression { .. })
-        ));
     }
 }

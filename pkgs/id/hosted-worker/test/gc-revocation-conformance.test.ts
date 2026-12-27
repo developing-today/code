@@ -67,10 +67,7 @@ function asR2Bucket(backend: TestObjectBackend): R2ListableBucket {
       await backend.put(key, value instanceof Uint8Array ? value : new Uint8Array(value));
     },
     delete: (key: string) => backend.delete(key),
-    list: async ({ prefix }) => ({
-      objects: (await backend.list(prefix)).map((key) => ({ key })),
-      truncated: false,
-    }),
+    list: (prefix: string) => backend.list(prefix),
   };
 }
 

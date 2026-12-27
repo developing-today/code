@@ -66,8 +66,7 @@
     "miniflare": "5.20261123.1-beta"
   },
   "overrides": {
-    "undici": "7.30.2",
-    "ws": "8.23.0"
+    "undici": "7.30.2"
   },
   "config": {
     "openApiVersion": "f8df9d23e7fdf81d353c7e8f7e6deb56bb675c35"

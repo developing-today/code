@@ -18,7 +18,6 @@
   "variant": "raw",
   "raw": false,
   "no_cache": false,
-  "realtime": false,
   "wait": false,
   "hydrate": 0,
   "raw_mode": "off"

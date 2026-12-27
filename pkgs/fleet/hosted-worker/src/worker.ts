@@ -15,20 +15,11 @@
 import type { AuthDeps } from "./auth.ts";
 import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
-import { Blake3Hasher } from "../../../hosted-primitives/src/blake3.ts";
-import { bytesToHex } from "../../../hosted-primitives/src/encoding.ts";
-import {
-  configFromEnv,
-  type GitHubAppConfig,
-  type GitHubCredentialPoolConfig,
-  type HostedConfig,
-  type HostedEnv,
-} from "./config.ts";
+import { configFromEnv, type HostedConfig, type HostedEnv } from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
-import { D1AinventorySourcesStore } from "./ainventory-sources.ts";
 import { openD1BackfillRunStore, openD1MetadataStore } from "./d1-metadata-stores.ts";
 import { openD1SessionRegistry } from "./d1-session-registry.ts";
 import { r2KvBlobBucket } from "./kv-blobs.ts";
@@ -39,19 +30,12 @@ import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
 import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
-import { openD1KvTenancyStore } from "./d1-kv-tenancy.ts";
-import type { D1DatabaseLike } from "./d1-queue-store.ts";
-import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
-import { runHostedFeedBuild } from "./feed-builder.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
-import { MembershipBackedTenancyDirectory } from "./tenancy.ts";
-import { MemoryMcpAuditStore, openD1McpAuditStore, type McpAuditStore } from "./mcp-audit-store.ts";
-import { HttpRehostClient } from "./rehost-client.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
 // interface in src/sessions.ts. With the QUEUE_D1 binding present,
@@ -119,24 +103,6 @@ const feedStore = new FixtureFeedStore();
 // isolate-lifetime semantics of the other seams.
 const actionsExecStore = new MemoryActionsExecStore();
 
-// MCP audit & idempotency store seam (#32235, F27): with QUEUE_D1
-// bound, buildDeps resolves D1McpAuditStore (fleet_mcp_audit table);
-// without it, this in-memory fallback stands in for local/dev use.
-const mcpAuditStore = new MemoryMcpAuditStore();
-
-// One D1 authority object per binding identity: buildDeps runs on every
-// fetch, while the D1 store caches its lazy schema check per instance.
-const kvTenancyStores = new WeakMap<D1DatabaseLike, KvTenancyAuthority>();
-
-function kvTenancyAuthorityFor(db: D1DatabaseLike): KvTenancyAuthority {
-  let store = kvTenancyStores.get(db);
-  if (!store) {
-    store = openD1KvTenancyStore(db);
-    kvTenancyStores.set(db, store);
-  }
-  return store;
-}
-
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
  *  local dev inject node:sqlite here — the Worker bundle itself
@@ -192,15 +158,7 @@ function bindingFetch(binding: {
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
 export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
-  const baseConfig = configFromEnv(env);
-  const kvTenancyAuthority = env.TENANCY_D1 ? kvTenancyAuthorityFor(env.TENANCY_D1) : undefined;
-  const config =
-    baseConfig.tenancy && kvTenancyAuthority
-      ? {
-          ...baseConfig,
-          tenancy: new MembershipBackedTenancyDirectory(baseConfig.tenancy, kvTenancyAuthority),
-        }
-      : baseConfig;
+  const config = configFromEnv(env);
   // Queue backend selection (#14866): a bound D1 database wins over
   // the Turso/libSQL backends \u2014 the binding's presence is the
   // operator's explicit Cloudflare-first choice. wrangler.toml binds
@@ -222,11 +180,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // configured, GitHub writes go through the App installation-token
   // rotation; without it, the fixture writer stands in (local/dev
   // semantics; production requires real App configuration).
-  const githubWriter = config.githubPool
-    ? githubWriterForPool(config.githubPool)
-    : config.github
-      ? githubWriterFor(config.github)
-      : new FixtureGitHubWriter();
+  const githubWriter = config.github ? new AppRotationGitHubWriter(config.github) : new FixtureGitHubWriter();
   // The query door's read path (#12587), the queue door's
   // fallback-claim surface (#12589), the ingestion door's
   // write-back (#12590) and the sync door's project surface
@@ -258,8 +212,6 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   const resolvedActionsExecStore: ActionsExecStore = env.QUEUE_D1
     ? openD1ActionsExecStore(env.QUEUE_D1)
     : actionsExecStore;
-  const resolvedMcpAuditStore: McpAuditStore = env.QUEUE_D1 ? openD1McpAuditStore(env.QUEUE_D1) : mcpAuditStore;
-  const rehostClient = new HttpRehostClient(config.rehostBaseUrl);
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -268,17 +220,6 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     metadataStore: resolvedMetadataStore,
     githubWriter,
     githubItems: githubWriter,
-    // #32398: the MCP GitHub surface is wired ONLY when real App
-    // configuration is present. Wiring the fixture here let a
-    // production deploy without GITHUB_APP_* secrets serve empty
-    // lists labeled source:"github_live" (plus synthetic rate-limit
-    // values) instead of failing closed; absent the config, the MCP
-    // repo tools now answer 503 github_not_configured and enrollment
-    // status reports the honest mirror/unavailable degradation. The
-    // other doors keep the fixture fallback (local/dev semantics).
-    ...(config.githubPool || config.github ? { githubMcp: githubWriter } : {}),
-    rehostClient,
-    mcpAuditStore: resolvedMcpAuditStore,
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,
@@ -287,14 +228,12 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
-    ...(kvTenancyAuthority ? { kvTenancyAuthority } : {}),
     ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
-    ...(env.FLEET_CONFIG_D1 ? { ainventorySources: new D1AinventorySourcesStore(env.FLEET_CONFIG_D1) } : {}),
     actionsExecStore: resolvedActionsExecStore,
     ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
     ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),
@@ -368,125 +307,16 @@ export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">)
   return primaries;
 }
 
-const GITHUB_WRITER_CACHE_MAX = 16;
-const githubWritersByFetch = new WeakMap<typeof globalThis.fetch, Map<string, AppRotationGitHubWriter>>();
-
-function githubWriterFingerprint(config: GitHubAppConfig): string {
-  const hasher = new Blake3Hasher();
-  hasher.update(new TextEncoder().encode(JSON.stringify([config.appId, config.installationIds])));
-  hasher.update(new Uint8Array([0]));
-  hasher.update(config.privateKeyPkcs8);
-  return bytesToHex(hasher.finalize());
-}
-
-function githubWriterPoolFingerprint(pool: GitHubCredentialPoolConfig): string {
-  const enc = new TextEncoder();
-  const hasher = new Blake3Hasher();
-  hasher.update(enc.encode("pool-v1:"));
-  hasher.update(enc.encode(JSON.stringify(pool.order)));
-  hasher.update(new Uint8Array([0]));
-  for (const app of pool.apps) {
-    hasher.update(enc.encode(JSON.stringify([app.slug, app.appId, app.installationIds])));
-    hasher.update(new Uint8Array([0]));
-    hasher.update(app.privateKeyPkcs8);
-    hasher.update(new Uint8Array([0]));
-  }
-  if (pool.personal) {
-    hasher.update(enc.encode(`personal:${pool.personal.actor}`));
-    hasher.update(new Uint8Array([0]));
-    hasher.update(enc.encode(pool.personal.token));
-    hasher.update(new Uint8Array([0]));
-  }
-  return bytesToHex(hasher.finalize());
-}
-
-function getOrCreateCachedWriter(key: string, create: () => AppRotationGitHubWriter): AppRotationGitHubWriter {
-  const fetchImpl = globalThis.fetch;
-  let byConfig = githubWritersByFetch.get(fetchImpl);
-  if (!byConfig) {
-    byConfig = new Map();
-    githubWritersByFetch.set(fetchImpl, byConfig);
-  }
-  const existing = byConfig.get(key);
-  if (existing) return existing;
-  if (byConfig.size >= GITHUB_WRITER_CACHE_MAX) {
-    const oldest = byConfig.keys().next().value;
-    if (oldest !== undefined) byConfig.delete(oldest);
-  }
-  const writer = create();
-  byConfig.set(key, writer);
-  return writer;
-}
-
-/** The isolate-scoped GitHub App rotation writer (#32235): reuses cached
- *  installation access tokens, cooldowns, WebCrypto key imports, and ETag
- *  caches across requests for the same App configuration and fetch identity.
- *  The outer WeakMap isolates tests that swap globalThis.fetch without leaking
- *  state across cases; the inner key is a BLAKE3 fingerprint so raw private
- *  key bytes are never stored as map keys or logged. */
-export function githubWriterFor(config: GitHubAppConfig): AppRotationGitHubWriter {
-  return getOrCreateCachedWriter(githubWriterFingerprint(config), () => new AppRotationGitHubWriter(config));
-}
-
-/** Isolate-scoped multi-credential GitHub pool writer (#32361): fingerprints
- *  all configured App legs and the optional personal-last leg with BLAKE3 so
- *  no key material or token value is ever stored as a map key or logged. */
-export function githubWriterForPool(pool: GitHubCredentialPoolConfig): AppRotationGitHubWriter {
-  return getOrCreateCachedWriter(githubWriterPoolFingerprint(pool), () => new AppRotationGitHubWriter(pool));
-}
-
-/** The cron trigger's controller and execution-context shapes,
- * narrowed locally like the binding surfaces in src/config.ts —
- * this package compiles without the Workers types package, and
- * the scheduled handler needs only these two members. */
-export interface ScheduledControllerLike {
-  readonly cron: string;
-  readonly scheduledTime: number;
-}
-
-export interface ExecutionContextLike {
-  waitUntil(promise: Promise<unknown>): void;
-}
-
 export default {
   async fetch(req: Request, env: HostedEnv): Promise<Response> {
     return dispatch(req, buildDeps(env));
   },
 
-  // The scheduled handler is the hosted feed builder (#20764):
-  // on the cron trigger (wrangler.toml, every 5 minutes) it
-  // regenerates the fleet feed's consumer projection from the
-  // decisions door's D1 store into the feed door's KV store
-  // (src/feed-builder.ts), so the feed's hosted-owned sections
-  // stay fresh with the laptop aggregator down. It runs only in
-  // the production binding shape (QUEUE_D1 + FEED_KV present);
-  // any other shape logs a skip — a local/dev isolate must never
-  // publish fixture state as the fleet feed. A failed build logs
-  // and leaves the stored projection untouched: readers label
-  // staleness from generatedAt, never a silent gap.
-  //
-  // This is not the retired ingestion sweep (C2-S4, #17079;
+  // No scheduled handler: the interval ingestion sweep that used
+  // to run here every 15 minutes is retired (C2-S4, #17079;
   // design D8 — inert: INGESTION_REPOS was never populated in
   // production and the sweep route was not adopted on a timer).
-  // That sweeper survives as the on-demand door,
-  // POST /v1/ingestion/sweep; it stays off the timer.
-  async scheduled(_controller: ScheduledControllerLike, env: HostedEnv, ctx: ExecutionContextLike): Promise<void> {
-    if (!env.QUEUE_D1 || !env.FEED_KV) {
-      console.log("feed-builder: skipped (production bindings QUEUE_D1 + FEED_KV not both present)");
-      return;
-    }
-    ctx.waitUntil(
-      runHostedFeedBuild(buildDeps(env))
-        .then((build) => {
-          console.log(
-            `feed-builder: published projection generated ${build.generatedAt} (${build.decisionResolutions} resolutions: ${build.doorResolutions} door + ${build.carriedResolutions} carried; ${build.answers} answers carried; ${build.doorSets} door sets)`,
-          );
-        })
-        .catch((err: unknown) => {
-          console.error(
-            `feed-builder: build failed (${err instanceof Error ? err.message : String(err)}); stored projection untouched`,
-          );
-        }),
-    );
-  },
+  // The sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep, and backfill covers whole-scope
+  // passes; wrangler.toml declares no cron trigger.
 };

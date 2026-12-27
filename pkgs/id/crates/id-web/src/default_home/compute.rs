@@ -278,8 +278,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
             Some(b) if b.is_ascii_alphabetic() || b == b'_' => {
                 let start = self.pos;
                 while self.pos < self.input.len()
-                    && (self.input[self.pos].is_ascii_alphanumeric()
-                        || self.input[self.pos] == b'_')
+                    && (self.input[self.pos].is_ascii_alphanumeric() || self.input[self.pos] == b'_')
                 {
                     self.pos += 1;
                 }
@@ -772,7 +771,8 @@ fn eval_notebook_cell(
     *exec_counter += 1;
     let diag_id = truncate_ident(&cell.id);
     let scan_cost = src.len() / 64;
-    let outputs = if *ops >= MAX_EVAL_OPS || (scan_cost > 0 && charge_ops(ops, scan_cost).is_err())
+    let outputs = if *ops >= MAX_EVAL_OPS
+        || (scan_cost > 0 && charge_ops(ops, scan_cost).is_err())
     {
         vec![json!({
             "output_type": "error",
@@ -799,7 +799,11 @@ fn eval_notebook_cell(
         let trimmed = src.trim();
         let (assign_var, expr_str) = trimmed.split_once('=').map_or((None, trimmed), |(l, r)| {
             let lhs = l.trim();
-            if !lhs.is_empty() && lhs.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            if !lhs.is_empty()
+                && lhs
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
                 (Some(lhs.to_owned()), r.trim())
             } else {
                 (None, trimmed)
@@ -972,6 +976,7 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
     .await;
     json_bytes_response(result, "notebook_run_failed", "notebook execution")
 }
+
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()

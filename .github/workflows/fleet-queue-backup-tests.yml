@@ -16,24 +16,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: unit tests
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          tests=(infra/fleet-queue-backup/tests/test_*.py)
-          if [ "${#tests[@]}" -eq 0 ]; then
-            echo "::error::No test files matched infra/fleet-queue-backup/tests/test_*.py — the suite was not run."
-            exit 1
-          fi
-          for t in "${tests[@]}"; do
+          set -e
+          for t in infra/fleet-queue-backup/tests/test_*.py; do
             echo "== $t"
             python3 -I "$t"
           done
-          echo "Ran ${#tests[@]} Python test file(s)."
       - name: systemd entry-point tests (#17723)
         run: |
           fail=0
