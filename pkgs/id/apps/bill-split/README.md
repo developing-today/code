@@ -74,3 +74,4 @@ With both Bill Split and Recipe Scaler web bundles built, run `node ../../exampl
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) wrapped with `Panel.keep_status` and `wants = |_model| "{}"` conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`purity = "pure"`, `permissions = []`).

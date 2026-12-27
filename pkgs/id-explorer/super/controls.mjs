@@ -14,6 +14,15 @@ export const defaults={
   gamepadJump:1,
   gamepadRun:5,
   chatButton:'bottom',
+  menuButton:'top',
+  settingsButton:'top',
+  padButton:'top',
+  profileButton:'top',
+  showRoom:true,
+  showKeys:true,
+  showJump:true,
+  showAction:true,
+  showRun:true,
 }
 const gamepadButtons=[
   [0,'A / Cross'],
@@ -25,7 +34,20 @@ const gamepadButtons=[
   [6,'LT / L2'],
   [7,'RT / R2'],
 ]
+const dock=[['top','Top'],['bottom','Bottom']]
+const optional=[...dock,['hidden','Hidden']]
+const visibility=[[true,'Show'],[false,'Hide']]
 const fields=[
+  ['chatButton','Chat',optional],
+  ['menuButton','Hotel menu',optional],
+  ['settingsButton','Settings',dock],
+  ['padButton','Pad shortcut',optional],
+  ['profileButton','Profile',optional],
+  ['showRoom','Room and status',visibility],
+  ['showKeys','Keyboard tips',visibility],
+  ['showJump','Jump button',visibility],
+  ['showAction','Action button',visibility],
+  ['showRun','Run button',visibility],
   ['tapWalk','Click or tap to walk',[[false,'Off'],[true,'On']]],
   ['dragWalk','Drag to walk',[[false,'Off'],[true,'On']]],
   ['cameraZoom','Camera',[[.8,'Wide'],[1,'Auto'],[1.25,'Close']]],
@@ -39,7 +61,6 @@ const fields=[
   ['gamepadAction','Gamepad Action',gamepadButtons],
   ['gamepadJump','Gamepad Jump',gamepadButtons],
   ['gamepadRun','Gamepad Run',gamepadButtons],
-  ['chatButton','Chat button',[['bottom','Bottom'],['top','Top']]],
 ]
 export function options(stored){
   const state={...defaults}
@@ -47,6 +68,23 @@ export function options(stored){
   if(state.showPad==='off'&&!state.tapWalk)state.showPad='auto'
   return state
 }
+// Move the existing elements so their listeners and account state survive.
+export function arrangeShortcuts(doc,prefs){
+  const get=id=>doc.getElementById(id)
+  const top=get('hud'),bottom=get('hud-bottom')
+  for(const [id,key] of [['profile','profileButton'],['talk','chatButton'],['settings','settingsButton'],['pad-toggle','padButton'],['menu','menuButton']]){
+    const el=get(id)
+    el.toggleAttribute('data-layout-hidden',prefs[key]==='hidden'&&id!=='settings')
+    const parent=prefs[key]==='bottom'?bottom:top
+    if(el.parentElement!==parent)parent.append(el)
+  }
+  top.querySelector('.sign').hidden=!prefs.showRoom
+  get('keys').hidden=!prefs.showKeys
+  for(const [id,key] of [['jump','showJump'],['act','showAction'],['run','showRun']]){
+    get(id).toggleAttribute('data-layout-hidden',!prefs[key])
+  }
+}
+
 export function settings(api,prefs,update){
   const root=api.panel('Settings')
   const form=document.createElement('div')
@@ -56,7 +94,9 @@ export function settings(api,prefs,update){
   editor.type='button'
   editor.textContent='Edit touch layout'
   editor.onclick=()=>api.layout.edit()
-  form.append(editor)
+  const guide=document.createElement('small')
+  guide.textContent='Drag a control or use the arrow keys. Adjust its size with the slider. Save separate layouts for portrait and landscape.'
+  form.append(editor,guide)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
@@ -65,9 +105,16 @@ export function settings(api,prefs,update){
   done.type='button'
   function sync(){
     for(const [key,select] of selects)select.value=String(prefs[key])
+    selects.get('showRun').disabled=prefs.runMode==='edge'
     info.textContent=prefs.tapWalk?'Tap a clear spot to walk there, or tap an object to approach and use it. Hold and drag to steer continuously.':'Use the pad, arrow keys, or drag to move. Tap an object within reach to use it.'
   }
   for(const [key,name,values] of fields){
+    const section={chatButton:'Shortcuts',showJump:'Touch buttons',tapWalk:'Movement and camera',gamepadDeadzone:'Gamepad'}[key]
+    if(section){
+      const heading=document.createElement('h3')
+      heading.textContent=section
+      form.append(heading)
+    }
     const label=document.createElement('label'),select=document.createElement('select')
     select.id='pref-'+key
     label.textContent=name
@@ -83,8 +130,8 @@ export function settings(api,prefs,update){
     if(key==='tapWalk')form.append(info)
   }
   const note=document.createElement('small')
-  note.textContent='Hiding the pad turns on tap walking. Drag a control in the editor, then use the slider to resize it. Stick edge: inner ring walks, middle runs, outer sprints. Games always fill Super.'
-  reset.textContent='Reset controls';reset.onclick=()=>{api.layout.reset();update({...defaults});sync()}
+  note.textContent='Hiding the pad turns on tap walking. Stick edge replaces the Run button. Push farther to run or sprint. Games always fill Super.'
+  reset.textContent='Reset controls';reset.onclick=()=>{api.layout.resetAll();update({...defaults});sync()}
   done.textContent='Done';done.onclick=api.close
   const bar=document.createElement('div')
   bar.append(reset,done);form.append(note,bar)

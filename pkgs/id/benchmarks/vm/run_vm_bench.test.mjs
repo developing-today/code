@@ -596,3 +596,26 @@ test("run_vm_bench rejects display:'framebuffer' adapters returning non-TypedArr
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("summarizeIterations budget bounds are inclusive: exactly-at-target passes, above target fails", () => {
+  // Oracle: threshold policy in doc/2026-12-25_vm-native-tiers-and-perf-budgets.md §4 —
+  // budgets are `<=` ceilings; only a strictly greater value exceeds the budget.
+  const iteration = (frameMs, guestMs) => ({
+    validateMs: 0.1, compileMs: 0, coldLaunchMs: 1.0,
+    frameTimes: new Array(20).fill(frameMs),
+    guestTimes: new Array(20).fill(guestMs),
+    guestMsAvg: guestMs, abiMsAvg: 0.1, renderMsAvg: 0.2, snapshotMs: 0.1, restoreMs: 0.1,
+    inputToVisibleMsAvg: frameMs,
+    finalDigest: "sha256:" + "b".repeat(64),
+    ticksExecuted: 20, ticksSkipped: 0, peakMemoryBytes: 1024,
+    fuelUsedMaxPerFrame: 10, artifactBytes: 16, audioUnderruns: 0,
+  });
+  const p = BUDGET_PROFILES["60hz"];
+  const atBound = summarizeIterations([iteration(p.targetFrameMs, p.maxGuestP95Ms)], p);
+  assert.equal(atBound.budget.passed, true);
+  assert.equal(atBound.timings.frameDeadlineMisses, 0);
+  const frameOver = summarizeIterations([iteration(p.targetFrameMs + 0.001, 1.0)], p);
+  assert.equal(frameOver.budget.passed, false);
+  const guestOver = summarizeIterations([iteration(2.0, p.maxGuestP95Ms + 0.001)], p);
+  assert.equal(guestOver.budget.passed, false);
+});

@@ -7,6 +7,13 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21506`, `#21512`, `#21516`, `#9935`) and `pkgs/id/crates/id-import-notion/src/comments.rs:25`, `pkgs/id/crates/id-store/src/blob_object_store.rs`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, verified at `d041323358`)**: Major archive, import, dedup, blob-migration, and cold-compactor items triaged above have landed in `pkgs/id/`:
+>
+> - **`IDEA-0647`, `IDEA-0185`, & `IDEA-0175` (Packet S3-A)**: Streaming `IDBUNDLE/2` reader/extractor and optional `BagIt` v1.0 companion emitter landed in `pkgs/id/crates/id-core/src/idbundle_v2.rs` (1,204 lines; `IdBundleV2Reader`, `#22035`); whole-node streaming online backup and atomic restore landed in `pkgs/id/crates/id-store/src/node_backup/mod.rs` (`#22035`); and the old-bytes import contract landed in `pkgs/id/crates/id-sync/src/old_bytes.rs` (247 lines; `VerifiedRecord`, `DerivedView`, `OldBytesError`, `#22976`).
+> - **`IDEA-0450`, `IDEA-0560`, & `IDEA-0654` (Packet S3-C)**: Zero-payload `id.blob/v1` graph objects landed in `pkgs/id/crates/id-core/src/graph/blob_object.rs` (2,004 lines) and `pkgs/id/crates/id-store/src/blob_object_store.rs` (1,937 lines); COAF-safe three-tier blob dedup scopes landed in `pkgs/id/crates/id-store/src/dedup_scope.rs` (750 lines; `DedupScope`, `ScopeSecret`, `SecretTable`, `#21506`); and authenticated AEAD re-encryption, dedup-tier promotion, and residency-scope migration (`id/succeeds`) landed in `pkgs/id/crates/id-core/src/graph/blob_migration/mod.rs` (with `crypto.rs`, `exec.rs`, `key_material.rs`, `policy.rs`, `records.rs`) and `pkgs/id/crates/id-store/src/blob_migration/mod.rs` (1,083 lines; `BlobMigrationStore`). Hosted R2 physical GC (`IDEA-0169`) remains open.
+> - **`IDEA-0563` (`#21512`)**: Cold-history compaction planning first slice landed in `pkgs/id/crates/id-store/src/cold_compactor.rs` (1,425 lines; `ColdEvent`, `CompactionConfig`, `SubjectBloom`).
+> - **Still open**: Packet S3-B (`IDEA-0643` `media.manifest/1` ABR manifests), hosted R2 physical GC (`IDEA-0169`), and Packet S3-D (`IDEA-0164` Notion comment attachment blobs).
+
 ## 1. Entry Accounting Table (12 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                   |
@@ -64,17 +71,3 @@
 - **Dedupe evidence**: Checked open import issues; no open issue covers fetching Notion comment attachment blobs.
 - **Acceptance sketch**:
   1. Fetch comment attachment blobs during Notion import, store them via the blob store, and bind content hashes to the comment claims.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0164` | 3 | **Clustered -> Packet S3-D** | Fetch Notion comment attachment blobs (`id-import-notion/src/comments.rs:25`). |
-     | `IDEA-0169` | 3 | **Clustered -> Packet S3-C** | Hosted blob garbage collection of underlying R2 bytes (`#9935` family). |
-     | `IDEA-0175` | 3 | **Clustered -> Packet S3-A** | Old-bytes import contract: identify signed artifact input profile before interpreting fields, retain original bytes, derive upgraded views explicitly. |
-     | `IDEA-0185` | 3 | **Clustered -> Packet S3-A** | Whole-node `id backup` / `id restore` verbs and hosted import/restore route. |
-     | `IDEA-0450` | 3 | **Deduped -> open `#21506`** | First-class graph `BlobObject` (`id.blob/v1`) with content hash and typed lineage links is tracked in `#21506`. |
-     | `IDEA-0560` | 3 | **Clustered -> Packet S3-C** | Three-tier blob deduplication policy (local BLAKE3, per-(tenant,jurisdiction) keyed-locator AEAD, opt-in public) + unified fenced physical GC activation. |
-     | `IDEA-0563` | 3 | **Deduped -> open `#21512`** | Tiered Parquet + Apache Iceberg cold-history compactor on `ObjectBucketPort` is verbatim `#21512`. |
-     | `IDEA-0564` | 3 | **Deduped -> open `#21512`** | SQLite-in-S3/R2 Litestream backup and read-only HTTP-VFS archive adapters are verbatim `#21512`. |
-     | `IDEA-0565` | 3 | **Deduped -> open `#21516`** | Refresh stale `research-media.md:11` ceiling finding & clarify `MediaStream` oversize abort semantics is verbatim `#21516`. |
-     | `IDEA-0643` | 2 | **Clustered -> Packet S3-B** | Chunked ABR streaming media manifests (`media.manifest/1`) over `bao-tree` and CMAF/fMP4 + capability-scoped WebVTT. |
-     | `IDEA-0647` | 2 | **Clustered -> Packet S3-A** | Streaming `IDBUNDLE/2` (CARv2-class) binary whole-world archive format with trailing BLAKE3 offset index and optional BagIt wrapper. |
-     | `IDEA-0654` | 2 | **Clustered -> Packet S3-C** | Idempotent `BlobObjectV1` re-encryption, dedup-tier promotion, and residency-scope migration emitting `BlobLineageKind::Succeeds` without premature GC. |

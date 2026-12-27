@@ -139,3 +139,13 @@ Verified against `Cargo.toml` (`id-flock`, Rust edition 2024) and `src/main.rs`:
   - `--record <FILE>`: requires an explicit single `--backend` (not
     `compare`) in headless mode (not `--live`) and enforces a 512 MiB cap
     (`20 + 8 * birds * ticks <= 512 * 1024 * 1024`).
+
+## Schedule Registry
+
+Nightly CI runs `cargo test --locked --manifest-path ./pkgs/id/examples/flock-lab/Cargo.toml`
+and `bash pkgs/id/examples/flock-lab/check-recordings.sh` via
+[`.github/workflows/id-bench.yml`](../../../../.github/workflows/id-bench.yml)
+(**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
+`60 min` timeout on the default benchmark job, `#17379`). Tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md);
+update the registry whenever the schedule or benchmark coverage changes.

@@ -27,6 +27,7 @@ For `developing-today/code`, `neqo` is a premier **protocol-conformance referenc
 ### 2.1 Explicit Event & Timer Loop (No Built-in Async Runtime)
 
 `neqo` owns neither sockets nor timers. Consumers drive `Http3Client` (or `Connection`) via:
+
 - `process_input(dgram, now)` to ingest UDP packets.
 - `process_output(now)` returning `Output::Datagram(dgram)` to send on a UDP socket, `Output::Callback(duration)` indicating when the caller must wake the state machine next, or `Output::None`.
 - `next_event()` draining `Http3ClientEvent` / `Http3ServerEvent`.
@@ -36,7 +37,7 @@ This sans-I/O contract integrates cleanly into Firefox's C++/Rust `neqo_glue` ev
 ### 2.2 Hard Constraints & Failure Modes
 
 1. **NSS/NSPR Build & Runtime Coupling**: Building `neqo` outside Firefox requires either a sufficiently new system `libssl3` (NSS) or compiling NSS/NSPR from source (`NSS_DIR`, `hg`, `gyp`, `ninja`, and runtime `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` unless `NSS_PREBUILT=1` is wired). This creates substantial Nix/cross-compilation/Android NDK friction compared to pure-Rust `rustls` (`aws-lc-rs`/`ring`) in `noq`/`quinn`, and makes `wasm32` targets impractical.
-2. **Client-Only Production Posture**: Mozilla's README explicitly states *"Do not use the neqo server code in production"* (`neqo-server` is unoptimized and omits live-deployment configuration knobs; it exists strictly to test the client).
+2. **Client-Only Production Posture**: Mozilla's README explicitly states _"Do not use the neqo server code in production"_ (`neqo-server` is unoptimized and omits live-deployment configuration knobs; it exists strictly to test the client).
 3. **Breaking Pre-1.0 SemVer & Known Hot-Path Edges**: Every minor bump (`0.X.0`) carries breaking API changes synchronized with Firefox via `./mach vendor rust` and `./mach cargo vet`. Open late-2026 issues include `expire_datagram_queues` scanning all pending requests on WebTransport/HTTP/3 sessions ([mozilla/neqo#4373](https://github.com/mozilla/neqo/issues/4373)).
 
 ## 3. Benchmarks & Measurement Lessons (ETH Zurich Nesquic 2026)
@@ -48,13 +49,13 @@ In [Continuous QUIC benchmarking with Nesquic (ETH Zurich NSG, Mar–Jun 2026)](
 
 ## 4. Comparison Matrix: Rust & Production QUIC/HTTP/3 Stacks (Late 2026)
 
-| Stack (Late-2026 State) | Language & I/O Model | TLS Backend | Production Role | Nix / Android / Wasm Fit | Best Use in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Mozilla `neqo` `v0.37.0`** (Dec 2026) | Pure sans-I/O Rust (`process_input`/`output`) | Mozilla **NSS** (C lib via `bindgen`) | **Client-only** (Firefox / Gecko) | Poor for Cargo/Android/Wasm (NSS/NSPR build & dynlib) | Protocol-conformance oracle & Firefox HTTP/3 / WebTransport interop testing |
-| **`noq` / `quinn-rs`** (`iroh` 1.x) | Sans-I/O `proto` + Tokio async wrapper | `rustls` (pure Rust / `aws-lc-rs`) | Full P2P, client & server (`iroh` 1.x) | Excellent (Cargo, Nix, Android UniFFI, PQ X25519MLKEM768) | Primary QUIC transport for `pkgs/id`, `iroh`, and `fleet` |
-| **Cloudflare `tokio-quiche` `0.23`** | Sans-I/O Rust (`quiche`) + Tokio/H3 bridge | BoringSSL (C/C++) | High-scale edge server & MASQUE proxy | Moderate (BoringSSL CMake/Clang build) | Edge HTTP/3, MASQUE, and `h3i` / `qlog` replay testing against Cloudflare |
-| **AWS `s2n-quic` `1.93`** | Async Rust (Tokio) + Kani formal proofs | `s2n-tls` / `rustls` | Production client & server | Good (Rust-first; `s2n-tls` optional) | High-assurance server reference & Kani verification patterns |
-| **Microsoft `msquic` `v2.6`** | C library (epoll / IOCP / DPDK / Windows kernel) | Schannel / OpenSSL | High-throughput C/C++/Windows server & client | Moderate (C ABI, Windows kernel SMB-over-QUIC) | Windows-native or DPDK throughput baseline |
+| Stack (Late-2026 State)                 | Language & I/O Model                             | TLS Backend                           | Production Role                               | Nix / Android / Wasm Fit                                  | Best Use in `developing-today/code`                                         |
+| :-------------------------------------- | :----------------------------------------------- | :------------------------------------ | :-------------------------------------------- | :-------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| **Mozilla `neqo` `v0.37.0`** (Dec 2026) | Pure sans-I/O Rust (`process_input`/`output`)    | Mozilla **NSS** (C lib via `bindgen`) | **Client-only** (Firefox / Gecko)             | Poor for Cargo/Android/Wasm (NSS/NSPR build & dynlib)     | Protocol-conformance oracle & Firefox HTTP/3 / WebTransport interop testing |
+| **`noq` / `quinn-rs`** (`iroh` 1.x)     | Sans-I/O `proto` + Tokio async wrapper           | `rustls` (pure Rust / `aws-lc-rs`)    | Full P2P, client & server (`iroh` 1.x)        | Excellent (Cargo, Nix, Android UniFFI, PQ X25519MLKEM768) | Primary QUIC transport for `pkgs/id`, `iroh`, and `fleet`                   |
+| **Cloudflare `tokio-quiche` `0.23`**    | Sans-I/O Rust (`quiche`) + Tokio/H3 bridge       | BoringSSL (C/C++)                     | High-scale edge server & MASQUE proxy         | Moderate (BoringSSL CMake/Clang build)                    | Edge HTTP/3, MASQUE, and `h3i` / `qlog` replay testing against Cloudflare   |
+| **AWS `s2n-quic` `1.93`**               | Async Rust (Tokio) + Kani formal proofs          | `s2n-tls` / `rustls`                  | Production client & server                    | Good (Rust-first; `s2n-tls` optional)                     | High-assurance server reference & Kani verification patterns                |
+| **Microsoft `msquic` `v2.6`**           | C library (epoll / IOCP / DPDK / Windows kernel) | Schannel / OpenSSL                    | High-throughput C/C++/Windows server & client | Moderate (C ABI, Windows kernel SMB-over-QUIC)            | Windows-native or DPDK throughput baseline                                  |
 
 ## 5. Concrete Recommendations for `developing-today/code`
 
@@ -73,11 +74,11 @@ In [Continuous QUIC benchmarking with Nesquic (ETH Zurich NSG, Mar–Jun 2026)](
 
 ## 7. Primary Sources (Verified 2026-12-26)
 
-| Source | Verified Details | URL |
-| :--- | :--- | :--- |
-| `mozilla/neqo` Releases | `v0.37.0` (Dec 3, 2026: `#3948`, `#4337`, `#4440`–`#4447`), `v0.35.0`–`v0.36.0` (Nov 2026), `v0.30.1` (`#3754` `RESET_STREAM_AT`) | https://github.com/mozilla/neqo/releases |
-| `mozilla/neqo` Repository | Architecture, NSS/NSPR build requirements, client-only warning, Firefox `neqo_glue` / `cargo vet` release flow | https://github.com/mozilla/neqo |
-| Lib.rs `neqo-http3` | `0.37.0` (Dec 3, 2026), sans-I/O `process_input`/`process_output`, RFC 9114/9204, WebTransport | https://lib.rs/gh/mozilla/neqo/neqo-http3 |
-| Lib.rs `neqo-transport` & `neqo-crypto` | `0.36.0` / `0.34.0`, SLoC, `bindgen` NSS coupling, `QLOG`/`SSLKEYLOGFILE` debugging | https://lib.rs/gh/mozilla/neqo/neqo-transport , https://lib.rs/gh/mozilla/neqo/neqo-crypto |
-| `mozilla/neqo#4373` (Nov 12, 2026) | `expire_datagram_queues` scanning all pending requests on HTTP/3 / WebTransport | https://github.com/mozilla/neqo/issues/4373 |
-| ETH Zurich NSG Nesquic Thesis (Mar–Jun 2026) | Continuous eBPF QUIC benchmarking (`noq` & `neqo` parity; `-68.55%` average throughput drop with QLOG enabled) | https://nsg.ee.ethz.ch/files/public/theses/2026-nesquic/thesis-1.pdf |
+| Source                                       | Verified Details                                                                                                                  | URL                                                                                        |
+| :------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| `mozilla/neqo` Releases                      | `v0.37.0` (Dec 3, 2026: `#3948`, `#4337`, `#4440`–`#4447`), `v0.35.0`–`v0.36.0` (Nov 2026), `v0.30.1` (`#3754` `RESET_STREAM_AT`) | https://github.com/mozilla/neqo/releases                                                   |
+| `mozilla/neqo` Repository                    | Architecture, NSS/NSPR build requirements, client-only warning, Firefox `neqo_glue` / `cargo vet` release flow                    | https://github.com/mozilla/neqo                                                            |
+| Lib.rs `neqo-http3`                          | `0.37.0` (Dec 3, 2026), sans-I/O `process_input`/`process_output`, RFC 9114/9204, WebTransport                                    | https://lib.rs/gh/mozilla/neqo/neqo-http3                                                  |
+| Lib.rs `neqo-transport` & `neqo-crypto`      | `0.36.0` / `0.34.0`, SLoC, `bindgen` NSS coupling, `QLOG`/`SSLKEYLOGFILE` debugging                                               | https://lib.rs/gh/mozilla/neqo/neqo-transport , https://lib.rs/gh/mozilla/neqo/neqo-crypto |
+| `mozilla/neqo#4373` (Nov 12, 2026)           | `expire_datagram_queues` scanning all pending requests on HTTP/3 / WebTransport                                                   | https://github.com/mozilla/neqo/issues/4373                                                |
+| ETH Zurich NSG Nesquic Thesis (Mar–Jun 2026) | Continuous eBPF QUIC benchmarking (`noq` & `neqo` parity; `-68.55%` average throughput drop with QLOG enabled)                    | https://nsg.ee.ethz.ch/files/public/theses/2026-nesquic/thesis-1.pdf                       |

@@ -1,4 +1,4 @@
-//! Durable write oracle: DurableWriteError Display and Error::source.
+//! Durable write oracle: `DurableWriteError` Display and `Error::source`.
 //!
 //! Refs #10192
 

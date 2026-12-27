@@ -7,6 +7,14 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#3231`, `#3232`, `#9106`, `#2039`, `#21527`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, verified at `d041323358`)**: Multiple items triaged above as unlanded have since landed in `pkgs/id/`:
+>
+> - **`IDEA-0285` & `IDEA-0306` (Packet P3-B)**: Content-on-removal keep-by-default visibility landed in `pkgs/id/crates/id-store/src/removal_visibility.rs` (224 lines; `RemovalVisibility`, `HideDirective`, `Visibility`, `#22342`), and group re-add churn / status warnings landed in `pkgs/id/crates/id-groups/src/groups/churn.rs` (241 lines; `GroupStatus`, `readd_times`, `#22363`), wired into `pkgs/id/crates/id-cli/src/commands/group.rs` and `pkgs/id/crates/id-web/src/groups.rs`.
+> - **`IDEA-0291` (Packet P3-C)**: Host-local capability use-count enforcement (zero protocol state) landed in `pkgs/id/crates/id-store/src/use_count_bounds.rs` (504 lines; `CapabilityGrant`, `LocalUsePolicy`, `UseDecision`, `HostUseEnforcer`, `#22349`).
+> - **`IDEA-0301`, `IDEA-0319`, & `IDEA-0333` (Packet P3-D)**: Manager-approved fork quarantine landed in `pkgs/id/crates/id-core/src/fork_quarantine.rs` (267 lines; `Quarantine`, `Outcome`, `QuarantineError`, `#22966`), and separated content/authorization history reads with privacy-aware responses landed in `pkgs/id/crates/id-core/src/history_read.rs` (335 lines; `RetainedRange`, `HistoryRefusal`, `HistoryCursor`, `HistoryGate`, `#22966`).
+> - **`IDEA-0325` & `IDEA-0341` (Packet P3-E)**: Interrupted-effect authority recovery and TUF-style explicit channel rollback decisions landed in `pkgs/id/crates/id-core/src/effect_recovery.rs` (733 lines; `EffectRequest`, `ProviderContract`, `CurrentGrant`, `EffectState`, `#22971`).
+> - **Still open**: Packet P3-A (`IDEA-0016`, `IDEA-0017`, `IDEA-0339`), remaining P3-B/P3-C/P3-D items (`IDEA-0295`, `IDEA-0304`, `IDEA-0305`, `IDEA-0307`, `IDEA-0343`), and Packet P3-F (`IDEA-0310` match attestation).
+
 ## 1. Entry Accounting Table (17 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                       |
@@ -83,22 +91,3 @@
 - **Problem statement**: Competitive multiplayer and offline match play lack a standardized attestation log format, replay verifier, cheating-signal schema, and mutual concession / witness adjudication flow (`#2039`).
 - **Acceptance criteria**:
   1. Specify and implement match attestation log v1, replay verification, mutual concession, and offline witness adjudication tests.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0016` | 1 | **Clustered -> Packet P3-A** | One receipt-validation contract (`#3231`/`#3232`) judging every signed artifact kind at receipt, complemented by sign-time refusal. |
-     | `IDEA-0017` | 1 | **Clustered -> Packet P3-A** | Signed-record substrate end-to-end slice (`#9106`): one signed record at `id://`, two nodes, and a CLI (`id walk` skeleton). |
-     | `IDEA-0285` | 3 | **Clustered -> Packet P3-B** | Content on removal: keep concurrent content visible by default; hiding requires an explicit flag separate from membership voidness. |
-     | `IDEA-0291` | 3 | **Clustered -> Packet P3-C** | Drop use-count bounds from protocol state (non-convergent across partitions); enforce locally at the hosting node. |
-     | `IDEA-0295` | 3 | **Clustered -> Packet P3-B** | Explicit named group removal modes with server-policy defaults rather than implicit remove semantics. |
-     | `IDEA-0301` | 3 | **Clustered -> Packet P3-D** | Fork quarantine with manager approval (deferred alternative to immediate removal, with fallback timeout). |
-     | `IDEA-0304` | 3 | **Clustered -> Packet P3-C** | Generic invite delegation with stated depth and leakage bounds aligned with group live-set semantics. |
-     | `IDEA-0305` | 3 | **Clustered -> Packet P3-B** | Group membership as event-sourced delegation (named removal modes: `revoke`, `transfer`, `keep-prior`, `reassign`; signed narrowing). |
-     | `IDEA-0306` | 3 | **Clustered -> Packet P3-B** | Group size warning tiers (96, 128, 1,000) and re-add churn warnings in CLI and web status surfaces. |
-     | `IDEA-0307` | 3 | **Clustered -> Packet P3-C** | ID-set counting slice (spec §9 item 4, extending §9 item 2 expansion). |
-     | `IDEA-0310` | 3 | **Clustered -> Packet P3-F** | Match attestation and audit v1 (`#2039`): log format, replay validation, cheating signals, mutual concession, offline witness adjudication. |
-     | `IDEA-0319` | 3 | **Clustered -> Packet P3-D** | Privacy-aware history response minimum (requested cut, retained range, explicit non-reconstruction reason without leaking inaccessible data). |
-     | `IDEA-0325` | 3 | **Clustered -> Packet P3-E** | Recovering authority across interrupted effects (durable intent, external effect, readable receipts maintaining exactly-once expectation). |
-     | `IDEA-0333` | 3 | **Clustered -> Packet P3-D** | Separate content and authorization positions for historical reads (pre-removal cursor cannot bypass current policy). |
-     | `IDEA-0339` | 3 | **Clustered -> Packet P3-A** | Superseded signed-artifacts reconciliation linking October design clauses to partial-supersession notes before federation reuse. |
-     | `IDEA-0341` | 3 | **Clustered -> Packet P3-E** | TUF-style rollback as a newly authorized channel decision naming older verified digest and compatible checkpoint. |
-     | `IDEA-0343` | 3 | **Clustered -> Packet P3-D** | Explicit rejection reasons (`voided`, `waiting`, `frozen`) and frontier-based `as of` views in CLI, explorer, and web UI. |

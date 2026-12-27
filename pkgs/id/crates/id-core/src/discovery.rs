@@ -191,12 +191,7 @@ fn parse_embedded_defaults(json: &str) -> Result<(Defaults, DefaultsProvenance)>
         } else {
             DefaultsSource::ConstsOnly
         },
-        sha256: effective.then(|| {
-            Sha256::digest(json.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        }),
+        sha256: effective.then(|| crate::hex::hex_encode(&Sha256::digest(json.as_bytes()))),
         mode: effective.then_some(defaults.mode),
     };
     Ok((defaults, provenance))
@@ -1349,10 +1344,7 @@ mod tests {
 
         let json = r#"{"topic":"private","topic_secret":"secret"}"#;
         let (_, file) = parse_embedded_defaults(json).unwrap();
-        let expected_hash = Sha256::digest(json.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let expected_hash = crate::hex::hex_encode(&Sha256::digest(json.as_bytes()));
         assert_eq!(file.source, DefaultsSource::File);
         assert_eq!(file.sha256.as_deref(), Some(expected_hash.as_str()));
         assert_eq!(file.mode, Some(DefaultsMode::Append));

@@ -1,4 +1,4 @@
-//! Durable write oracle: missing temp parent reports BeforeRename.
+//! Durable write oracle: missing temp parent reports `BeforeRename`.
 //!
 //! Refs #10192
 

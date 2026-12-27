@@ -48,14 +48,5 @@ Use `econ: "../package.roc"` in a sibling consumer such as
 cd pkgs/id/packages/id-economy
 roc test tests/package.roc
 ```
-## Exported functions and constants
 
-- `Currency`
-  - Constants: `u64_max : U64`, `max_decimals : U8`.
-  - Accounts and ledger: `empty`, `register_currency`, `has_currency`, `get_currency`, `balance_of`, `mint`, `burn`, `transfer`, `total_supply`, `total_minted`, `total_burned`, `supply_conserved`, `conserved`, `ledger_entries`, `ledger_for_account`.
-  - Checked arithmetic and formatting: `checked_add`, `checked_sub`, `checked_mul_bps`, `format_minor`, `format_amount`.
-- `Trade`
-  - Session lifecycle: `empty_offer`, `open`, `validate_offer`, `offer_changed`, `lock`, `unlock`, `confirm`, `cancel`, `apply`.
-  - Escrow and item ledger: `item_balance`, `add_item`, `total_item_supply`, `validate_escrow`, `execute`.
-- `Auction`
-  - House and listings: `new_house`, `calc_fee_split`, `minimum_next_bid`, `calc_outbid_refund`, `effective_price`, `get_listing`, `create_listing`, `place_bid`, `buyout`, `settle_expired`, `cancel_listing`, `search`, `search_open_at`.
+`tests/package.roc` exposes `package [Consumer] { econ: "../package.roc" }`; `tests/EconomyCurrency0225z.roc` is present in `tests/` but is not yet listed in `tests/package.roc`.

@@ -16,12 +16,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "STORE", "class_name": "PublicLaunchpad" },
-      { "name": "SUPER_WORLD", "class_name": "SuperWorld" }
+      { "name": "SUPER_WORLD", "class_name": "SuperWorld" },
+      { "name": "LEDGER", "class_name": "CurrencyLedger" }
     ]
   },
   "migrations": [
     { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" },
-    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" }
+    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" },
+    { "new_sqlite_classes": ["CurrencyLedger"], "tag": "v3-currency-ledger" }
   ]
   // Ready-to-enable Cloudflare primitives (keep commented until provisioned under #27686;
   // id-explorer-deploy.yml only auto-creates R2 bucket `id-launchpad-releases`).

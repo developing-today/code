@@ -140,3 +140,10 @@ node pkgs/id/apps/shogi/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
 `web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/shogi-web.wasm"`, web adapter route `/shogi`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `Game.stdio_program` (`default_surface = "text"`, `line_mode = true`).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `game/Game.roc` (zero runtime ABI drift).
