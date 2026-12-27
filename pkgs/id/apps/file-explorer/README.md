@@ -1,6 +1,6 @@
 # File Explorer
 
-Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.solve`). Declared in `app.toml` (`id = "file-explorer"`, `name = "File Explorer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` / `source = "program/"`, `[interfaces.web] mode = "adapter"` / `route = "/file-explorer"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-explorer-web.wasm"`, `purity = "impure"`, `permissions = ["client.file.read"]`), it supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 18 inline `expect` tests.
+Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.solve`). Declared in `app.toml` (`id = "file-explorer"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/file-explorer`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-explorer-web.wasm"`, `purity = "impure"`, `permissions = ["client.file.read"]`), it supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 13 inline `expect` tests.
 
 ## Features
 
@@ -64,11 +64,3 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-Verified line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), and the living host specifications:
-
-- **Host ABI specifications:** Implements the 8-field `App.program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) at [`core/App.roc`](core/App.roc) lines 72–82 for [`roc-world`](../../examples/roc-world/ABI.md) ([`program/main.roc`](program/main.roc)) and [`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md) ([`web/main.roc`](web/main.roc), bundle `web/file-explorer-web.wasm`), plus the `App.stdio_program` adapter at lines 84–89 for [`roc-stdio`](../../examples/roc-stdio/README.md) ([`stdio/main.roc`](stdio/main.roc)).
-- **Wants & capabilities:** [`core/App.roc`](core/App.roc) line 196 returns `wants = |_model| "{}"` (empty [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) object — no live host subscriptions emitted at runtime), while [`app.toml`](app.toml) declares `purity = "impure"` and `permissions = ["client.file.read"]` to reflect the grant-gated local filesystem model.
-- **Text-protocol adapters & tests:** The remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the `semantic` surface (`line_mode = true`), backed by 18 inline `expect` tests in [`core/App.roc`](core/App.roc).

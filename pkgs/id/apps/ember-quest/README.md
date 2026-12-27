@@ -71,36 +71,15 @@ before claiming the Crown is safe — it respawns on re-entry.
 - **`records.mml`** & **`records.music`** — Four distinct valid MML tracks (`overworld`, `dungeon`, `boss`, `victory`), valid `MUSIC_THEMES` values (`"retro8bit"`, `"cavern"`, `"boss"`, `"harbor"`), adaptive `intensity`, and `boss` flag.
 - **Embedded sprites** — `Game.palette` (33-color Grove palette), `Game.sprites` (14 crisp 8×8 indexed pixel-matrix frames), and `Game.sprite_manifest_json`. No dependency on gitignored `id-sprites/Gallery.roc`.
 
-## Host ABI & Platform Contracts
-
-Declared in `app.toml` and `game/Game.roc`:
-
-- **App metadata:** `id = "ember-quest"`, `name = "Ember Quest"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "action", "rpg"]`
-- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/ember-quest"`
-- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/ember-quest-web.wasm"`
-- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` (47 inline `expect` checks) defines `wants` at `game/Game.roc:1728` — while `m.phase == "playing"` and `m.help_open == 0`, it emits `{"v":1,"subscribe":["time.tick:300"],"requests":[]}`; otherwise it emits `{}`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Host adapters:**
-  - `program/main.roc` (`roc-world`): binds `Game.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/ember-quest-web.wasm`): binds `Game.program`
-  - `stdio/main.roc` (`roc-stdio`): local `{ init, update, view }` line-oriented adapter wrapping `Game.program` (16 inline `expect` checks)
-
 ## Verification
 
-From the repository root (remote CI is the supported verification path):
-
 ```bash
-nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-quest/game/Game.roc
-nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-quest/game/main.roc
-nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-quest/program/main.roc
-nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-quest/stdio/main.roc
-nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-quest/web/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/ember-quest/game/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/ember-quest/stdio/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/ember-quest/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/ember-quest/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/ember-quest/stdio/build.sh
+roc check pkgs/id/apps/ember-quest/game/Game.roc
+roc check pkgs/id/apps/ember-quest/game/main.roc
+roc check pkgs/id/apps/ember-quest/program/main.roc
+roc check pkgs/id/apps/ember-quest/stdio/main.roc
+roc check pkgs/id/apps/ember-quest/web/main.roc
+roc test pkgs/id/apps/ember-quest/game/main.roc
+roc test pkgs/id/apps/ember-quest/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_ux_conformance.py --check --json
 ```
-
-`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`; `game/Game.roc` contains 47 inline `expect` checks and `stdio/main.roc` contains 16 inline `expect` checks.

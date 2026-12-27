@@ -30,28 +30,24 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 - `replay_trace`: `id.replay-overlay/v1` multi-attempt timeline containing prior driver attempts plus current `p1`, `amber`, and `blue` racer trajectories with `(tick=turn, x=lane, y=row, state)` frames and failure markers (`cause: "hull_cracked" | "outpaced" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
 
-## Host ABI & Platform Contracts
+## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `comet-rally` (`id = "comet-rally"`, `name = "Comet Rally"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
+`app.toml` declares the runtime contract for `comet-rally` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
 
-- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/comet-rally-web.wasm`
-- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`; `game/Game.roc` (50 inline `expect` checks) defines `wants` at `game/Game.roc:41` via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Host adapters:**
-  - `program/main.roc` (`roc-world`): binds `Game.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/comet-rally-web.wasm`): binds `Game.program`
-  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`).
 
-## Build and test
-
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 50 inline `expect` tests):
+Test and build each target from `pkgs/id`:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/comet-rally/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/stdio/build.sh
+# Run the 46 inline `expect` tests in game/Game.roc
+roc test apps/comet-rally/game/main.roc
+bash apps/comet-rally/program/build.sh
+bash apps/comet-rally/web/build.sh
+bash apps/comet-rally/stdio/build.sh
 ```
 
 Second pass (lane UB): the declared `[Go] [Brake] [Boost] [Shift L/R]`
@@ -71,10 +67,3 @@ reports gates, charges, impacts and rival danger. Gate pay escalates
 50->100 by sector, wins/losses grade S/A/B/C/D/E (header + `records`),
 [Hint] gives the exact next move, and skill can still be changed after
 free pre-race shifts. The `CR1` snapshot format is unchanged.
-
-## Scheduled CI & Fleet Registry
-
-Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
-
-- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).

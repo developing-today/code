@@ -1,8 +1,3 @@
-# ABI.md drift audit (Run 116, 2026-12-27T01:11:27Z, base_sha a3412fa9720c): pure Roc
-# unit-test consumer module (`sim.Fixed`, `sim.Kinematics.lerp`) with no platform
-# binding or FFI host surface; zero drift against `pkgs/id/examples/roc-world/ABI.md`,
-# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
-# Refs #20792, Refs #20785
 import sim.Fixed
 import sim.Kinematics
 

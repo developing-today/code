@@ -18,14 +18,6 @@
 # VERSION is a plain var stamped by the deploy workflow with the
 # full commit SHA on every versions upload (design §4); /health
 # reports it and the deploy's health gate requires the match.
-#
-# Optional MCPX client management (/settings/mcpx-clients,
-# /api/mcpx/clients*, /api/mcpx/bootstrap/mint) fails closed with 404
-# unless all of these non-secret vars are explicitly set:
-#   PM_MCPX_MANAGEMENT    = "enabled"
-#   PM_MCPX_OWNER_ACCOUNT = <owner account id>
-#   PM_MCPX_OWNER_BINDING = <owner binding id>
-#   PM_MCPX_OWNER_SUB     = <owner Google OAuth subject>
 name = "pm-service"
 main = "src/worker.ts"
 compatibility_date = "2025-09-15"
@@ -53,11 +45,6 @@ database_id = "d135a720-4d99-427e-aa8e-2258b0f1412b"
 binding = "PM_TENANT_US_D1"
 database_name = "pm-service"
 database_id = "62ba1f0d-1a49-4542-81f0-273685f986fd"
-
-[[services]]
-binding = "MCPX"
-service = "mcpx"
-entrypoint = "McpxBootstrapEntrypoint"
 
 [vars]
 # The PM schema is per-tenant. Never authorize a second tenant merely

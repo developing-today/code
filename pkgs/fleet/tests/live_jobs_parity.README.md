@@ -49,8 +49,3 @@ The hermetic test's named oracles use deterministic fake executables, not a live
 endpoint; passing those tests is not live jobs parity evidence.
 
 Focused remote test command: `python3 -I pkgs/fleet/tests/test_live_jobs_parity.py`.
-
-## Scheduled verification & fleet registry
-
-- **Opt-in vs. scheduled CI:** `live_jobs_parity.py` is strictly opt-in and does not run on a schedule. For scheduled `pkgs/fleet` Rust workspace tests, see [`.github/workflows/fleet-rust-tests.yml`](../../../.github/workflows/fleet-rust-tests.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `60 min` timeout).
-- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

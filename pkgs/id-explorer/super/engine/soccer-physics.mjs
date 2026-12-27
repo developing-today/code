@@ -183,12 +183,11 @@ function stepSanitizedBallInPlace(next, topology, dt, events) {
     ? Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dist / 0.12)))
     : 1;
 
-  const subDt = dt / steps;
   for (let s = 0; s < steps; s++) {
     const prevX = next.x;
     const prevY = next.y;
-    next.x += next.vx * subDt;
-    next.y += next.vy * subDt;
+    next.x += totalDx / steps;
+    next.y += totalDy / steps;
 
     // Outer world bounds (Hotel + infinite Warehouse x >= 0, y <= 64).
     if (next.x - BALL_RADIUS < 0) {

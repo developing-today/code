@@ -84,8 +84,8 @@ const store8At = (ptrOps, valOps) => [...ptrOps, ...valOps, OP.i32_store8, 0x00,
 // 256..512: error diag
 // 1024..2047: dynamic output buffer
 // 4096..: bump allocator
-export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
-  const wantsStr = fixture.wants ?? '{"subscribe":["time.tick:50"]}';
+export function buildSyntheticRocWasmBytes(extraRecords = {}) {
+  const wantsStr = '{"subscribe":["time.tick:50"]}';
   const viewPrefix = '{"kind":"text","text":"acc=';
   const viewMid = ' steps=';
   const viewSuffix = '"}';
@@ -105,7 +105,6 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     return { start, len: b.length };
   };
   const sWants = place(wantsStr);
-  const afterUpdate = fixture.afterUpdateWants && place(fixture.afterUpdateWants);
   const sView1 = place(viewPrefix);
   const sView2 = place(viewMid);
   const sView3 = place(viewSuffix);
@@ -201,7 +200,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   void fnWriteU32;
 
   // 2: web_abi_version() -> 1
-  const fnAbiVersion = [...locals(0), ...i32c(fixture.version ?? 1), OP.end];
+  const fnAbiVersion = [...locals(0), ...i32c(1), OP.end];
 
   // 3: web_alloc(len=0) -> ptr
   const fnAlloc = [
@@ -217,8 +216,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   ];
 
   // 4: web_free(ptr, len) -> ()
-  // Sequential host events may reuse their input allocation after web_update.
-  const fnFree = [...locals(0), ...(fixture.reuseInput ? store32(24, localGet(0)) : []), OP.end];
+  const fnFree = [...locals(0), OP.end];
 
   // 5: web_init(seed: i64 = 0) -> model (1)
   const fnInit = [
@@ -301,13 +299,6 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   // 10: web_wants(model=0) -> sWants.start
   const fnWants = [
     ...locals(0),
-    ...(afterUpdate ? [
-      OP.block, T.void,
-      ...load32(12), OP.i32_eqz, OP.br_if, 0,
-      ...store32(20, i32c(afterUpdate.len)),
-      ...i32c(afterUpdate.start), OP.ret,
-      OP.end,
-    ] : []),
     ...store32(20, i32c(sWants.len)),
     ...i32c(sWants.start),
     OP.end,
@@ -493,7 +484,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     fnAbiVersion,
     fnAlloc,
     fnFree,
-    fixture.initBody ?? fnInit,
+    fnInit,
     fnUpdate,
     fnView,
     fnLayout,
@@ -543,7 +534,6 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     ...typeSec,
-    ...(fixture.importTable ? section(2, [1, 1, 97, 1, 98, 1, 0x70, 0, 1]) : []),
     ...funcSec,
     ...memSec,
     ...exportSec,

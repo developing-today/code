@@ -47,44 +47,16 @@ Build outputs are gitignored.
 
 ### Declared Manifest (`app.toml`)
 
-- **App & Program:** `id = "calc-sci-rpn"`, `name = "Scientific RPN calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
+- **App & Program:** `id = "calc-sci-rpn"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `mode = "adapter"`, `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 123 inline `expect` checks in `core/App.roc`)
+- **Web Interface:** `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and inline `expect` checks in `core/App.roc`)
 
 ## Challenge mode
 
-`challenge` starts a 5-round scored campaign. The seed rotates the round order and picks a target variant (seeds 0–4 keep the original targets), and each new campaign or restart rotates both again, so a memorised order or answer set does not replay. Rounds 1–2 have 3 lives, rounds 3–5 only 2. The calculator stack, variables, mode and angle are kept when a round starts, but the finishing line must be committed *after* the round starts — a preloaded stack cannot be submitted, and the finishing operation must be the last RPN word or a trailing call (matched case-insensitively as a whole token, with identity operands such as a zero leg or a `^1` exponent rejected, so a variable like `hypotx` or `3 4 hypot 0 +` does not count). Then `check` submits it: a wrong check costs a life and explains why (stale line, wrong stack, wrong angle, or wrong finishing operation), with a `DANGER` warning on the last life; losing all lives loses the campaign (grade F). Winning a round banks 100 + 25 per remaining life; winning round 5 wins the campaign with a grade (S ≥ 725, A ≥ 600, B ≥ 450, else C; a perfect campaign scores 800).
+`challenge` starts a 5-round scored campaign (seed rotates the round order): leave exactly one stack value, finishing with `hypot`, then sqrt, degree-sin, power and log rounds. Rounds 1–2 have 3 lives, rounds 3–5 only 2. The calculator stack, variables, mode and angle are kept when a round starts, but the finishing line must be committed *after* the round starts — a preloaded stack cannot be submitted, and the finishing operation must be the last RPN word or a trailing call (matched case-insensitively as a whole token, so a variable like `hypotx` or `3 4 hypot 0 +` does not count). Then `check` submits it: a wrong check costs a life and explains why (stale line, wrong stack, wrong angle, or wrong finishing operation), with a `DANGER` warning on the last life; losing all lives loses the campaign (grade F). Winning a round banks 100 + 25 per remaining life; winning round 5 wins the campaign with a grade (S ≥ 725, A ≥ 600, B ≥ 450, else C; a perfect campaign scores 800). `hint` is once per round and costs 25 from that round's payout (never free, never charged twice), `next` escalates after a win or starts a new campaign after a campaign win/loss, and `restart` abandons an open campaign for −50 points and +1 fault. Re-entering `challenge` mid-round, and undo/redo, never reset or refund score, lives or hints. Aliases `begin`/`play`, `submit`, `clue`, `continue` and `again` mean the same as the button words, case-insensitively, in the text box and the Quake terminal; empty lines and extra arguments (`check now`) answer with an error instead of acting silently.
 
-`hint` is once per round, at most 5 per campaign, and adds 25 **debt** that is deducted from the next payout — debt survives `restart`, campaign loss and starting a new campaign, so a hint is never free and never charged twice. `next` escalates after a win or starts a new (rotated) campaign after a campaign win/loss. `restart` abandons an open campaign: banked score is forfeited (any unpaid part of the 50-point forfeit becomes debt), faults and hints carry over, and the rounds rotate — there is no win/restart farming loop. Re-entering `challenge` mid-round, `reset`, and undo/redo never reset or refund score, lives, hints or debt. Aliases `begin`/`play`, `submit`, `clue`, `continue` and `again` mean the same as the button words, case-insensitively, in the text box and the Quake terminal; empty lines, junk words and extra arguments (`check now`) answer with an error and change nothing.
+Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]
 
-Buttons are exact typed commands, state-aware per phase — the deck sends each label verbatim:
-
-- no campaign: `Buttons: [challenge] [help]`
-- round open: `Buttons: [check] [hint] [deg] [restart] [help]` (the angle button flips to `[rad]` in degree mode, and `[hint]` disappears once bought or capped)
-- round/campaign decided: `Buttons: [next] [restart] [help]`
-
-The view and stdio surface declare that `Buttons:` row verbatim for the default-controls deck, with the text box and Quake terminal accepting the same commands. Challenge state is in records (round, score, lives, state, hints, faults, grade, debt, variant) and snapshots; legacy 4-field challenge snapshots and calculator-only snapshots still restore, a debt-free legacy-variant game encodes byte-identically to the previous 9-field form, and malformed or implausible forged challenge state (unreachable round/lives/state/score/debt/variant) is discarded to calculator-only. Snapshots also carry the seed additively.
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`, 8-field record at `core/App.roc:92-102`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio
-  platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:1418-1419` returns `"{}"` (no live
-  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (123 inline `expect` checks in `core/App.roc`).
+The view and stdio surface declare that `Buttons:` row verbatim for the default-controls deck, with the text box and Quake terminal accepting the same commands. Challenge state is in records (round, score, lives, state, hints, faults, grade) and snapshots; legacy 4-field challenge snapshots and calculator-only snapshots still restore, while malformed or implausible forged challenge state is discarded to calculator-only. Snapshots also carry the seed additively.

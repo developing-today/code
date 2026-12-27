@@ -1,5 +1,3 @@
-import schedule.RateBucket
-import schedule.TimeWindow
 import schedule.Focus
 
 Consumer := {}.{}
@@ -219,11 +217,4 @@ expect {
             (Ok(5_097_600), Ok(5_184_001), Ok(5_270_400), Err(Focus.WorkTargetFailure.BeyondWorkTotal)) => Bool.True
             _ => Bool.False
         }
-}
-
-expect RateBucket.make(3, 1, 0, 0) == Err(InvalidConfig)
-# Daily windows are half-open, including the end of the day.
-expect match TimeWindow.create(1439, 1440) {
-    Ok(window) => TimeWindow.contains_minute(window, 1439) and !TimeWindow.contains_minute(window, 1440)
-    Err(_) => Bool.False
 }

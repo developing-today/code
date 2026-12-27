@@ -10,7 +10,7 @@ declared platform specialization in the sidecar `specializations.toml`
 (designed Track D format, validated here, not yet read by any host — IDEA-0447).
 
 Walk-through: `pkgs/id/book/development/app-development.md`
-("App development: start with a portable guest").
+("App development: one app on web, terminal, HTTP and Gemini").
 
 ```sh
 bash verify.sh   # roc test, three builds, specialization check, run on

@@ -1,7 +1,7 @@
 //! COSE Key Thumbprints (RFC 9679) and `ckt` URIs (#26924).
 //!
 //! A thumbprint names a public key by hashing only its required
-//! `COSE_Key` parameters, encoded deterministically (RFC 8949
+//! COSE_Key parameters, encoded deterministically (RFC 8949
 //! section 4.2.1). The canonical profile ([`crate::canonical_cbor`])
 //! is that encoding for this value model: shortest integers,
 //! definite lengths, map keys sorted by their encoded bytes.
@@ -16,7 +16,7 @@
 //! | 4   | Symmetric | k (-1)                         |
 //! | 5   | HSS-LMS   | pub (-1)                       |
 //!
-//! Everything else in a `COSE_Key` (`kid`, `alg`, `key_ops`, private
+//! Everything else in a COSE_Key (`kid`, `alg`, `key_ops`, private
 //! parameters such as `d`) is left out, so the same public key has
 //! one thumbprint however it is labelled. A key type outside the
 //! table, a missing or mistyped required parameter, and an EC2 key
@@ -145,7 +145,7 @@ impl HashName {
 /// Why a key or URI was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThumbprintError {
-    /// The `COSE_Key` is not a map.
+    /// The COSE_Key is not a map.
     NotAMap,
     /// No `kty` (1), or one that is not an integer.
     MissingKeyType,
@@ -153,7 +153,7 @@ pub enum ThumbprintError {
     UnsupportedKeyType,
     /// A required parameter is missing or has the wrong type.
     InvalidParameter {
-        /// The `COSE_Key` label.
+        /// The COSE_Key label.
         label: i64,
     },
     /// The encoder refused the reduced key.
@@ -205,7 +205,7 @@ fn curve_value(crv: &Curve) -> Value {
     }
 }
 
-fn find(entries: &[(Value, Value)], key: i64) -> Option<&Value> {
+fn find<'v>(entries: &'v [(Value, Value)], key: i64) -> Option<&'v Value> {
     let key = label(key);
     entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
 }
@@ -217,7 +217,6 @@ fn bytes_at(entries: &[(Value, Value)], key: i64) -> Result<Vec<u8>, ThumbprintE
     }
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn curve_at(entries: &[(Value, Value)]) -> Result<Curve, ThumbprintError> {
     match find(entries, -1) {
         Some(Value::UInt(n)) => i64::try_from(*n)
@@ -230,7 +229,7 @@ fn curve_at(entries: &[(Value, Value)]) -> Result<Curve, ThumbprintError> {
 }
 
 impl CoseKey {
-    /// An Ed25519 public key as an OKP `COSE_Key`.
+    /// An Ed25519 public key as an OKP COSE_Key.
     #[must_use]
     pub fn ed25519(public: [u8; 32]) -> Self {
         Self::Okp {
@@ -239,7 +238,7 @@ impl CoseKey {
         }
     }
 
-    /// Reduce a full `COSE_Key` map to its required parameters,
+    /// Reduce a full COSE_Key map to its required parameters,
     /// ignoring every optional one.
     ///
     /// # Errors
@@ -357,7 +356,6 @@ impl CoseKey {
 /// [`ThumbprintError::NotACktUri`], [`ThumbprintError::UnknownHashName`],
 /// [`ThumbprintError::InvalidEncoding`] or
 /// [`ThumbprintError::WrongLength`].
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn parse_ckt_uri(uri: &str) -> Result<(HashName, Vec<u8>), ThumbprintError> {
     let rest = uri
         .strip_prefix(CKT_URI_PREFIX)

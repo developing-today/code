@@ -16,14 +16,12 @@
   "durable_objects": {
     "bindings": [
       { "name": "STORE", "class_name": "PublicLaunchpad" },
-      { "name": "SUPER_WORLD", "class_name": "SuperWorld" },
-      { "name": "LEDGER", "class_name": "CurrencyLedger" }
+      { "name": "SUPER_WORLD", "class_name": "SuperWorld" }
     ]
   },
   "migrations": [
     { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" },
-    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" },
-    { "new_sqlite_classes": ["CurrencyLedger"], "tag": "v3-currency-ledger" }
+    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" }
   ]
   // Ready-to-enable Cloudflare primitives (keep commented until provisioned under #27686;
   // id-explorer-deploy.yml only auto-creates R2 bucket `id-launchpad-releases`).
@@ -50,12 +48,4 @@
   //     }
   //   ]
   // }
-  //
-  // M3 Unified Search — optional semantic embeddings & Atlas door (#32231; keep commented
-  // until Workers AI entitlement and pm-search door secrets are provisioned; endpoints fail
-  // closed with 503 and clients fall back silently to local BM25):
-  // "ai": { "binding": "AI" },
-  // Required vars/secrets (set via `wrangler secret put` / `--var`):
-  //   - ATLAS_DOOR_URL (https://<pm-search-door-host>, launchpad:search scope)
-  //   - ATLAS_DOOR_TOKEN (Bearer token scoped strictly to launchpad:search)
 }

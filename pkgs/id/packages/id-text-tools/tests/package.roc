@@ -1,1 +1,1 @@
-package [Consumer, TextToolsBoundary1533z] { text: "../package.roc" }
+package [Consumer] { text: "../package.roc" }

@@ -121,7 +121,7 @@ test("rebind route enforces 4096-byte declared and streamed caps and strict sche
 
   const stats = getRebindRouteStats();
   assert.equal(stats.bodyTooLargeRejections, 3);
-  assert.equal(stats.invalidBodyRejections, invalidCases.length);
+  assert.equal(stats.invalidBodyRejections, 4);
 
   resetRebindRouteStats();
   const afterReset = getRebindRouteStats();

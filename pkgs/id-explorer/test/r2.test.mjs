@@ -1,8 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { digest } from "../graph/pack.mjs";
-import { Catalog } from "../src/catalog.mjs";
 import { storeResponse } from "../src/store.mjs";
 import { sweepPackages } from "../src/r2.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -59,93 +57,6 @@ function setup(t) {
   };
   return {call,put,start,bucket,db,objects};
 }
-
-function journal(db, hash) {
-  const rows = new Map();
-  const catalog = new Catalog(db.sql, [], { localPackageDecision: id => rows.get(id) });
-  function record(action, previous = null, override = {}) {
-    const id = digest(Uint8Array.of(rows.size));
-    rows.set(id, { id, operator: curator.id, local: true, scope: "object", sha256: hash,
-      rationale: "abusive-content", action, previous, ...override });
-    return id;
-  }
-  return { record, catalog, apply: id => db.transactionSync(() => catalog.applyPackageDecision(id)) };
-}
-
-test("object suspension removes all matching publisher packages from cached GET, direct access and rollback", async t => {
-  const { db, call } = setup(t);
-  const hash = createHash("sha256").update("abc").digest("hex");
-  const { record, apply, catalog } = journal(db, hash);
-  const { id } = await (await call(small)).json();
-  const other = await (await call({ ...small, listing: { ...small.listing, namespace: bob.id } }, bob)).json();
-  const seq = catalog.releases(alice, id).versions[0].seq;
-  assert.equal((await call({ op: "alias", alias: "paper", id }, curator)).status, 200);
-  const get = async () => (await call(null, guest)).json();
-  assert.equal((await get()).aliases.paper, id);
-  const stop = record("suspend");
-  for (const bad of [record("file"), record("annotate"), record("suspend", null, { local: false }),
-    record("suspend", null, { scope: "name" }), record("suspend", null, { rationale: "" }),
-    record("suspend", null, { operator: "" })]) assert.throws(() => apply(bad), { status: 403 });
-  assert.throws(() => new Catalog(db.sql, []).applyPackageDecision(stop), { status: 403 });
-  assert.equal((await call({ op: "applyPackageDecision", id: stop }, curator)).status, 400);
-  assert.throws(() => db.transactionSync(() => {
-    catalog.applyPackageDecision(stop);
-    throw Error("rollback");
-  }), /rollback/);
-  assert.equal((await get()).aliases.paper, id);
-  assert.equal(await (await call({ op: "download", id }, guest)).text(), "abc");
-  assert.equal(apply(stop), true);
-  assert.equal(apply(stop), false);
-  const snapshot = await get();
-  assert.equal(snapshot.aliases.paper, undefined);
-  assert.equal(JSON.stringify(snapshot).includes(stop), false);
-  const reopened = new Catalog(db.sql, []);
-  for (const app of [id, other.id]) {
-    assert.equal(snapshot.listings.some(row => row.id === app), false);
-    assert.throws(() => reopened.lookup(app), { status: 404 });
-    for (const op of ["open", "download"]) assert.equal((await call({ op, id: app }, guest)).status, 404);
-    assert.equal((await call({ op: "ping", id: app, shard: 1 }, bob)).status, 404);
-  }
-  assert.equal((await call({ ...small, listing: { ...small.listing, name: "Copy" } })).status, 403);
-  assert.equal((await call({ op: "hide", id: other.id, hidden: true }, curator)).status, 200);
-  assert.equal((await call({ ...small, base64: "ZGVm" })).status, 200);
-  assert.equal(await (await call({ op: "download", id }, guest)).text(), "def");
-  assert.equal((await call({ op: "rollback", id, seq })).status, 403);
-  assert.throws(() => apply(record("restore")), { status: 409 });
-  assert.equal(apply(record("restore", stop)), true);
-  assert.throws(() => apply(stop), { status: 409 });
-  assert.equal((await call({ op: "rollback", id, seq })).status, 200);
-  assert.equal(await (await call({ op: "download", id }, guest)).text(), "abc");
-  assert.equal((await call({ op: "download", id: other.id }, guest)).status, 404);
-  assert.equal((await get()).aliases.paper, id);
-});
-
-test("R2 does not deliver or count a read across suspension, even after immediate restoration", async t => {
-  const { db, start, put, call, bucket } = setup(t);
-  const { id } = await (await put(await start())).json();
-  const { apply, record } = journal(db, sha256);
-  const download = () => call({ op: "download", id }, guest);
-  const get = bucket.get;
-  let cancelled = false;
-  bucket.get = async key => {
-    const result = await get(key);
-    const stop = record("suspend");
-    apply(stop);
-    apply(record("restore", stop));
-    return { ...result, body: new ReadableStream({ cancel() { cancelled = true; } }) };
-  };
-  assert.equal((await download()).status, 409);
-  assert.equal(cancelled, true);
-  assert.equal((await (await call()).json()).listings.find(row => row.id === id).downloads, 0);
-  bucket.get = get;
-  assert.deepEqual(Buffer.from(await (await download()).arrayBuffer()), file);
-  const pending = await start();
-  const prior = db.sql.exec("SELECT decision FROM package_decisions WHERE sha256=?", sha256).toArray()[0];
-  apply(record("suspend", prior.decision));
-  assert.equal((await put(pending)).status, 403);
-  bucket.get = assert.fail;
-  assert.equal((await download()).status, 404);
-});
 
 test("oracle: inline and streamed versions preserve listing identity and round-trip verified bytes",async t=>{
   const {call,put,start,objects,db} = setup(t);

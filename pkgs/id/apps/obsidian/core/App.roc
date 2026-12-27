@@ -14,23 +14,13 @@ import lib.RocText
 ##   backlinks/graph) adapting across XL/LG/MD/SM viewports.
 ## - Lossless UTF-8 `last_payload` and full state `snapshot`/`restore` totality.
 ## - Escape-free `roc-stdio` line protocol (`note`, `get`, `backlinks`, `graph [export]`, `list`, `quit`).
-## - Arcade challenge mode: 5 escalating vault-graph rounds (link hunt,
-##   backlink count, frontmatter tag, two-hop trail, double link), 3 lives,
-##   streak scoring, paid hints, win/lose grade. The init seed rotates the
-##   choice order (and each restart advances it), so answer positions are
-##   not memorisable. Driven by `challenge`/`play`, `answer <n>` or bare
-##   `1`-`4`, `hint`, `next`, `quit`/`lab` (all case-insensitive), plus a
-##   state-aware declared `Buttons:` row listing the exact command strings
-##   valid in the current phase. Idle records/snapshot are byte-identical
-##   to the pre-arcade form; challenge state rides additive snapshot fields
-##   only while non-idle, and restore validates reachable states.
-##
-## ABI boundary note: pure Roc application core exposing `App.program`
-## (8-callback `init`/`update`/`view`/`layout`/`records`/`wants`/`snapshot`/`restore`
-## contract for `pkgs/id/examples/roc-world/ABI.md` and
-## `pkgs/id/examples/roc-web-wasm/ABI.md`) and `App.stdio_program`
-## (3-callback `init`/`update`/`view` contract for
-## `pkgs/id/examples/roc-stdio/platform.roc`); defines no direct host FFI exports.
+## - Arcade challenge mode: 5 deterministic escalating vault-graph rounds
+##   (link hunt, backlink count, frontmatter tag, two-hop trail, double
+##   link), 3 lives, streak scoring, paid hints, win/lose grade. Driven by
+##   `challenge`/`play`, `answer <n>` or bare `1`-`4`, `hint`, `next`,
+##   `quit`/`lab`, plus a declared [Challenge] [Hint] [Next] [Help] button
+##   row. Idle records/snapshot are byte-identical to the pre-arcade form;
+##   challenge state rides additive snapshot fields only while non-idle.
 
 Note : {
     name : Str,
@@ -54,7 +44,6 @@ Challenge : {
     cleared : U64,
     hint_used : Bool,
     hint_penalty : U64,
-    variant : U64,
     message : Str,
 }
 
@@ -65,7 +54,6 @@ Model : {
     last_participant : U64,
     last_payload : Str,
     stdio_reply : Str,
-    seed : U64,
     challenge : Challenge,
 }
 
@@ -80,7 +68,6 @@ idle_challenge = {
     cleared: 0,
     hint_used: Bool.False,
     hint_penalty: 0,
-    variant: 0,
     message: "",
 }
 
@@ -108,16 +95,13 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |seed| {
+init = |_seed| {
     notes: [],
     active_note: "",
     events: 0,
     last_participant: 0,
     last_payload: "",
     stdio_reply: "READY Vault",
-    # Normalised so restart increments can never overflow; the seed
-    # rotates choice order per run (see challenge_question display).
-    seed: seed % 1000003,
     challenge: idle_challenge,
 }
 
@@ -154,21 +138,25 @@ update = |model, pid, ev| {
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = lower_word(RocJson.get_string_or(doc, "kind", ""))
-    if kind == "savenote" or kind == "save" {
-        save_from_doc(model, doc)
-    } else if kind == "select" or kind == "open" {
+    kind = RocJson.get_string_or(doc, "kind", "")
+    if kind == "SaveNote" or kind == "save" {
+        name = RocJson.get_string_or(doc, "name", "")
+        content = RocJson.get_string_or(doc, "content", "")
+        pol = RocJson.get_string_or(doc, "policy", "")
+        note_name = if name == "" { free_note_name(model.notes, List.len(model.notes) + 1) } else { name }
+        policy = if pol == "private" { "private" } else { "public" }
+        save_note(model, note_name, content, policy)
+    } else if kind == "Select" or kind == "open" {
         name = RocJson.get_string_or(doc, "name", "")
         if has_note(model.notes, name) {
             { ..model, active_note: name }
         } else {
-            challenge_error(model, "ERR: not_found: no note named ${name}. Type list to see notes.")
+            model
         }
     } else if is_challenge_word(kind) {
         # Button-row / host action form: {"kind":"challenge"|"hint"|...},
-        # with {"kind":"answer","value":2} (or "choice"/"name":"2"), or
-        # the verbatim button command {"kind":"answer 2"}.
-        if kind == "answer" {
+        # with {"kind":"answer","value":2} (or "choice"/"name":"2").
+        if kind == "answer" or kind == "Answer" {
             value = RocJson.get_number_u64_or(doc, "value", RocJson.get_number_u64_or(doc, "choice", 0))
             picked = if value == 0 { parse_choice(RocJson.get_string_or(doc, "name", "")) } else { value }
             challenge_command(model, "answer ${U64.to_str(picked)}")
@@ -177,34 +165,13 @@ apply_json_cmd = |model, doc| {
         }
     } else {
         # Generic host action envelope: {"kind":"action","action":"hint"}
-        # (also "id"/"command" spellings).
-        action_name = lower_word(first_nonempty([RocJson.get_string_or(doc, "action", ""), RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "command", "")]))
-        if action_name == "answer" {
-            value = RocJson.get_number_u64_or(doc, "value", RocJson.get_number_u64_or(doc, "choice", 0))
-            picked = if value == 0 { parse_choice(RocJson.get_string_or(doc, "name", "")) } else { value }
-            challenge_command(model, "answer ${U64.to_str(picked)}")
-        } else if is_challenge_word(action_name) {
+        # (also "id"/"command" spellings), only for challenge words.
+        action_name = first_nonempty([RocJson.get_string_or(doc, "action", ""), RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "command", "")])
+        if is_challenge_word(action_name) {
             challenge_command(model, action_name)
-        } else if action_name == "save_note" or action_name == "savenote" or action_name == "save" {
-            save_from_doc(model, doc)
         } else {
-            challenge_error(model, "ERR: unknown_action: expected challenge, answer, hint, next, help, quit or save_note.")
+            model
         }
-    }
-}
-
-save_from_doc : Model, RocJson -> Model
-save_from_doc = |model, doc| {
-    name = RocJson.get_string_or(doc, "name", "")
-    content = RocJson.get_string_or(doc, "content", "")
-    pol = lower_word(RocJson.get_string_or(doc, "policy", ""))
-    if pol == "" or pol == "public" or pol == "private" {
-        note_name = if name == "" { free_note_name(model.notes, List.len(model.notes) + 1) } else { name }
-        policy = if pol == "private" { "private" } else { "public" }
-        save_note(model, note_name, content, policy)
-    } else {
-        # Never silently downgrade an unrecognised policy to public.
-        challenge_error(model, "ERR: invalid_policy: expected public or private; note not saved.")
     }
 }
 
@@ -222,33 +189,39 @@ apply_raw_note_or_cmd = |model, ev| {
 stdio_update : Model, Str -> Model
 stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match lower_word(cmd.command) {
+    match cmd.command {
         "" =>
             # A bare digit may not surface as a parsed command; route it
             # from the raw line while a run is live.
             if model.challenge.phase != "idle" and parse_choice(RocText.split_first_word(cmd.raw).first) != 0 and RocText.split_first_word(cmd.raw).rest == "" {
                 challenge_command(model, cmd.raw)
             } else {
-                { ..model, stdio_reply: "ERR: unknown_command: type help for commands" }
+                model
             }
         "challenge" => challenge_command(model, cmd.raw)
         "play" => challenge_command(model, cmd.raw)
+        "Challenge" => challenge_command(model, cmd.raw)
+        "Play" => challenge_command(model, cmd.raw)
         "answer" => challenge_command(model, cmd.raw)
-        "answer1" => challenge_command(model, cmd.raw)
-        "answer2" => challenge_command(model, cmd.raw)
-        "answer3" => challenge_command(model, cmd.raw)
-        "answer4" => challenge_command(model, cmd.raw)
+        "Answer" => challenge_command(model, cmd.raw)
         "hint" => challenge_command(model, cmd.raw)
+        "Hint" => challenge_command(model, cmd.raw)
         "next" => challenge_command(model, cmd.raw)
+        "Next" => challenge_command(model, cmd.raw)
         "lab" => challenge_command(model, cmd.raw)
-        "1" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command: type help for commands" } } else { challenge_command(model, cmd.raw) }
-        "2" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command: type help for commands" } } else { challenge_command(model, cmd.raw) }
-        "3" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command: type help for commands" } } else { challenge_command(model, cmd.raw) }
-        "4" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command: type help for commands" } } else { challenge_command(model, cmd.raw) }
+        "Lab" => challenge_command(model, cmd.raw)
+        "1" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command" } } else { challenge_command(model, cmd.raw) }
+        "2" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command" } } else { challenge_command(model, cmd.raw) }
+        "3" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command" } } else { challenge_command(model, cmd.raw) }
+        "4" => if model.challenge.phase == "idle" { { ..model, stdio_reply: "ERR: unknown_command" } } else { challenge_command(model, cmd.raw) }
         "quit" =>
-            if RocText.split_first_word(RocText.split_first_word(cmd.raw).rest).first != "" {
-                { ..model, stdio_reply: "ERR: usage: quit" }
-            } else if model.challenge.phase == "idle" {
+            if model.challenge.phase == "idle" {
+                { ..model, stdio_reply: "BYE" }
+            } else {
+                challenge_command(model, cmd.raw)
+            }
+        "Quit" =>
+            if model.challenge.phase == "idle" {
                 { ..model, stdio_reply: "BYE" }
             } else {
                 challenge_command(model, cmd.raw)
@@ -265,27 +238,19 @@ stdio_update = |model, raw_line| {
         }
         "get" => {
             name = RocText.split_first_word(cmd.raw).rest
-            if name == "" {
-                { ..model, stdio_reply: "ERR: missing_note_name" }
-            } else {
-                match find_note(model.notes, name) {
-                    Ok(n) => { ..model, active_note: n.name, stdio_reply: "NOTE ${n.name} ${n.content}" }
-                    Err(_) => { ..model, stdio_reply: "ERR: not_found" }
-                }
+            match find_note(model.notes, name) {
+                Ok(n) => { ..model, active_note: n.name, stdio_reply: "NOTE ${n.name} ${n.content}" }
+                Err(_) => { ..model, stdio_reply: "ERR: not_found" }
             }
         }
         "backlinks" => {
             target = RocText.split_first_word(cmd.raw).rest
-            if target == "" {
-                { ..model, stdio_reply: "ERR: missing_target" }
-            } else {
-                bls = backlinks_for(model.notes, target)
-                joined = Str.join_with(bls, ",")
-                { ..model, stdio_reply: "BACKLINKS ${target} count=${U64.to_str(List.len(bls))} sources=${joined}" }
-            }
+            bls = backlinks_for(model.notes, target)
+            joined = Str.join_with(bls, ",")
+            { ..model, stdio_reply: "BACKLINKS ${target} count=${U64.to_str(List.len(bls))} sources=${joined}" }
         }
         "graph" => {
-            sub = lower_word(RocText.split_first_word(cmd.raw).rest)
+            sub = RocText.split_first_word(cmd.raw).rest
             if sub == "export" {
                 exported = graph_records_of(model.notes)
                 { ..model, stdio_reply: if exported == "" { "GRAPH_EXPORT empty" } else { exported } }
@@ -297,19 +262,16 @@ stdio_update = |model, raw_line| {
             }
         }
         "list" => {
-            if RocText.split_first_word(RocText.split_first_word(cmd.raw).rest).first != "" {
-                { ..model, stdio_reply: "ERR: usage: list" }
-            } else {
-                names = Str.join_with(List.map(model.notes, |n| n.name), ",")
-                { ..model, stdio_reply: "NOTES count=${U64.to_str(List.len(model.notes))} items=${names}" }
-            }
+            names = Str.join_with(List.map(model.notes, |n| n.name), ",")
+            { ..model, stdio_reply: "NOTES count=${U64.to_str(List.len(model.notes))} items=${names}" }
         }
         "help" => challenge_command(model, cmd.raw)
+        "Help" => challenge_command(model, cmd.raw)
         _ =>
-            if model.challenge.phase != "idle" {
+            if model.challenge.phase != "idle" and parse_choice(RocText.split_first_word(cmd.raw).first) != 0 and RocText.split_first_word(cmd.raw).rest == "" {
                 challenge_command(model, cmd.raw)
             } else {
-                { ..model, stdio_reply: "ERR: unknown_command: type help for commands" }
+                { ..model, stdio_reply: "ERR: unknown_command" }
             }
     }
 }
@@ -324,18 +286,14 @@ stdio_view = |model|
 
 # --- Arcade challenge mode ---------------------------------------------------
 #
-# Escalating rounds over the vault domain. The puzzle vault is fixed in
-# the prompt text, so a run never reads or mutates the user's notes and
-# every host (stdio, world text box, button row, Quake terminal) plays
-# the same game; the seed-derived variant rotates each round's choice
-# order so correct positions vary by seed and by restart. Scoring:
-# 100 * round + 25 * streak-before-this-round - hint penalty (40 if a
-# hint was bought for this round; the penalty survives a lost attempt
-# and its retry, so a hint can never be refunded by failing on purpose).
-# Perfect run = 1750; worst possible win = 1450, so grades S>=1700,
-# A>=1600, B>=1500, C below that are all reachable. A wrong answer costs
-# one of 3 lives and the round; `next` then retries the same round.
-# Losing the last life ends the run (grade D/F).
+# Deterministic escalating rounds over the vault domain. The puzzle vault
+# is fixed in the prompt text, so a run never reads or mutates the user's
+# notes and every host (stdio, world text box, button row, Quake terminal)
+# plays the identical game. Correct answers by round: 2, 4, 1, 3, 4.
+# Scoring: 100 * round + 25 * streak-before-this-round - hint penalty
+# (40 if this attempt used a hint). Perfect run = 1750 (grade S).
+# A wrong answer costs one of 3 lives and the round; `next` then retries
+# the same round. Losing the last life ends the run (grade D/F).
 
 challenge_rounds : U64
 challenge_rounds = 5
@@ -344,7 +302,6 @@ challenge_hint_cost : U64
 challenge_hint_cost = 40
 
 ChallengeQuestion : {
-    title : Str,
     prompt : Str,
     choices : List(Str),
     correct : U64,
@@ -355,7 +312,6 @@ challenge_question : U64 -> ChallengeQuestion
 challenge_question = |round|
     if round == 1 {
         {
-            title: "Link hunt",
             prompt: "Link hunt: Alpha links to [[Beta]]. Gamma links to [[Delta]]. Epsilon links to [[Zeta]]. Eta links to [[Theta]]. Which note links to [[Beta]]?",
             choices: ["Gamma", "Alpha", "Eta", "Epsilon"],
             correct: 2,
@@ -363,7 +319,6 @@ challenge_question = |round|
         }
     } else if round == 2 {
         {
-            title: "Backlink count",
             prompt: "Backlink count: Atlas, Birch, Cedar and Elm each link to [[Hub]]. Dune links to [[Other]]. How many backlinks does [[Hub]] have?",
             choices: ["2", "3", "5", "4"],
             correct: 4,
@@ -371,7 +326,6 @@ challenge_question = |round|
         }
     } else if round == 3 {
         {
-            title: "Frontmatter tag",
             prompt: "Frontmatter tag: the note Field Notes has frontmatter tags: [research, fieldwork] and links to [[Methods]]. Which tag is declared in its frontmatter?",
             choices: ["#research", "#archive", "#draft", "#personal"],
             correct: 1,
@@ -379,7 +333,6 @@ challenge_question = |round|
         }
     } else if round == 4 {
         {
-            title: "Two-hop trail",
             prompt: "Two-hop trail: Start links to [[Middle]]. Middle links to [[Core]]. Side links to [[Middle]]. Core links to [[Archive]]. Following links from Start, which note is exactly two hops away?",
             choices: ["Middle", "Archive", "Core", "Side"],
             correct: 3,
@@ -387,7 +340,6 @@ challenge_question = |round|
         }
     } else {
         {
-            title: "Double link",
             prompt: "Double link: Aster links to [[Cedar]]. Birch links to [[Cedar]] and [[Dune]]. Cedar links to [[Dune]]. Dune links nowhere. Which note links to BOTH [[Cedar]] and [[Dune]]?",
             choices: ["Aster", "Cedar", "Dune", "Birch"],
             correct: 4,
@@ -398,11 +350,11 @@ challenge_question = |round|
 challenge_grade : Challenge -> Str
 challenge_grade = |ch|
     if ch.phase == "finished_win" {
-        if ch.score >= 1700 {
+        if ch.score >= 1600 {
             "S"
-        } else if ch.score >= 1600 {
+        } else if ch.score >= 1300 {
             "A"
-        } else if ch.score >= 1500 {
+        } else if ch.score >= 1000 {
             "B"
         } else {
             "C"
@@ -416,20 +368,6 @@ challenge_grade = |ch|
 choice_at : List(Str), U64 -> Str
 choice_at = |choices, idx| List.get(choices, idx) ?? ""
 
-## ASCII-lowercase a command word, so every spelling (challenge,
-## Challenge, CHALLENGE) routes identically on every surface.
-lower_word : Str -> Str
-lower_word = |text|
-    RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-
-## Seed variant rotates the displayed choice order; variant 0 is the
-## original order, so legacy snapshots restore with identical choices.
-display_choice : ChallengeQuestion, U64, U64 -> Str
-display_choice = |q, variant, idx| choice_at(q.choices, (idx + variant % 4) % 4)
-
-correct_display : ChallengeQuestion, U64 -> U64
-correct_display = |q, variant| ((q.correct + 3 - variant % 4) % 4) + 1
-
 parse_choice : Str -> U64
 parse_choice = |text| match text {
     "1" => 1
@@ -440,31 +378,28 @@ parse_choice = |text| match text {
 }
 
 is_challenge_word : Str -> Bool
-is_challenge_word = |raw_word| {
-    word = lower_word(raw_word)
-    word == "challenge" or word == "play"
-    or word == "answer" or word == "answer 1" or word == "answer 2" or word == "answer 3" or word == "answer 4"
-    or word == "answer1" or word == "answer2" or word == "answer3" or word == "answer4"
-    or word == "hint"
-    or word == "next"
-    or word == "help"
-    or word == "quit"
-    or word == "lab"
-}
+is_challenge_word = |word|
+    word == "challenge" or word == "play" or word == "Challenge" or word == "Play"
+    or word == "answer" or word == "Answer"
+    or word == "hint" or word == "Hint"
+    or word == "next" or word == "Next"
+    or word == "help" or word == "Help"
+    or word == "quit" or word == "Quit"
+    or word == "lab" or word == "Lab"
 
-## Raw world text starts a run with challenge/play (any case). While a
-## run is live or finished, ALL raw text routes to the game, so a typo'd
-## command gets an explanatory error instead of silently overwriting the
-## active note; notes stay editable via SaveNote / stdio `note`, and
-## quit/lab returns raw text to note duty. Idle raw text keeps its legacy
-## meaning (saved as note content).
+## Raw world text is a challenge command when it starts a run, or when a
+## run is live/finished and the text is a challenge word or a bare 1-4.
+## Idle raw text keeps its legacy meaning (saved as note content).
 is_challenge_text : Model, Str -> Bool
 is_challenge_text = |model, text| {
-    word = lower_word(RocText.split_first_word(text).first)
-    if word == "challenge" or word == "play" {
+    split = RocText.split_first_word(text)
+    word = split.first
+    if word == "challenge" or word == "play" or word == "Challenge" or word == "Play" {
         Bool.True
+    } else if model.challenge.phase == "idle" {
+        Bool.False
     } else {
-        model.challenge.phase != "idle"
+        is_challenge_word(word) or (parse_choice(word) != 0 and split.rest == "")
     }
 }
 
@@ -472,39 +407,24 @@ challenge_help_text : Str
 challenge_help_text = "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph [export] | list | challenge/play | answer <n> or 1-4 | hint | next | quit/lab | help"
 
 ## Goal/score/round HUD, shared by the stdio reply and the layout view.
-## State-aware declared button row: exact command strings the parser
-## accepts in the current phase, for the host default-controls deck.
-challenge_buttons : Challenge -> Str
-challenge_buttons = |ch|
-    if ch.phase == "idle" {
-        "Buttons: challenge | help"
-    } else if ch.phase == "playing" {
-        "Buttons: answer 1 | answer 2 | answer 3 | answer 4 | hint | quit"
-    } else if ch.phase == "round_won" or ch.phase == "round_lost" {
-        "Buttons: next | quit"
-    } else {
-        "Buttons: challenge | quit"
-    }
-
 challenge_hud : Model -> Str
 challenge_hud = |model| {
     ch = model.challenge
-    buttons = challenge_buttons(ch)
-    message_line = if ch.message == "" { "" } else { "\n${ch.message}" }
+    buttons = "[Challenge] [Hint] [Next] [Help]"
     if ch.phase == "idle" {
-        "ARCADE VAULT CHALLENGE\nGoal: clear ${U64.to_str(challenge_rounds)} escalating vault-graph rounds before your 3 lives run out.\nRound: 0/${U64.to_str(challenge_rounds)} Score: 0 Lives: 3 Streak: 0${message_line}\n${buttons}\nType challenge or play to start; answer <n> or bare 1-4, hint (costs ${U64.to_str(challenge_hint_cost)}), next, quit/lab to exit."
+        "ARCADE VAULT CHALLENGE\nGoal: clear ${U64.to_str(challenge_rounds)} escalating vault-graph rounds before your 3 lives run out.\nRound: 0/${U64.to_str(challenge_rounds)} Score: 0 Lives: 3 Streak: 0\n${buttons}\nType challenge or play to start; answer <n> or bare 1-4, hint (costs ${U64.to_str(challenge_hint_cost)}), next, quit/lab to exit."
     } else {
-        danger = if ch.lives == 1 and ch.phase != "finished_win" and ch.phase != "finished_lose" {
+        danger = if ch.lives == 1 and (ch.phase == "playing" or ch.phase == "round_lost") {
             "\nDANGER: last life - one more wrong answer ends the run!"
         } else {
             ""
         }
+        message_line = if ch.message == "" { "" } else { "\n${ch.message}" }
         body = if ch.phase == "playing" {
             q = challenge_question(ch.round)
-            "Round ${U64.to_str(ch.round)}: ${q.title} (base ${U64.to_str(100 * ch.round)} points)\nQ: ${q.prompt}\n1) ${display_choice(q, ch.variant, 0)}\n2) ${display_choice(q, ch.variant, 1)}\n3) ${display_choice(q, ch.variant, 2)}\n4) ${display_choice(q, ch.variant, 3)}\nAnswer with answer <n> or bare 1-4. hint costs ${U64.to_str(challenge_hint_cost)} points off this round; quit/lab exits."
+            "Q: ${q.prompt}\n1) ${choice_at(q.choices, 0)}\n2) ${choice_at(q.choices, 1)}\n3) ${choice_at(q.choices, 2)}\n4) ${choice_at(q.choices, 3)}\nAnswer with answer <n> or bare 1-4. hint costs ${U64.to_str(challenge_hint_cost)} points off this round; quit/lab exits."
         } else if ch.phase == "round_won" {
-            next_q = challenge_question(ch.round + 1)
-            "Round ${U64.to_str(ch.round)} cleared. Type next for round ${U64.to_str(ch.round + 1)}: ${next_q.title} (base ${U64.to_str(100 * (ch.round + 1))} points), or quit/lab to exit."
+            "Round ${U64.to_str(ch.round)} cleared. Type next for a harder round, or quit/lab to exit."
         } else if ch.phase == "round_lost" {
             "Round ${U64.to_str(ch.round)} lost. Type next to retry it, or quit/lab to exit."
         } else if ch.phase == "finished_win" {
@@ -521,95 +441,60 @@ with_challenge_reply = |model| { ..model, stdio_reply: challenge_hud(model) }
 
 challenge_error : Model, Str -> Model
 challenge_error = |model, text|
-    # The message rides the HUD in every phase (idle included) so world
-    # and button hosts see the rejection too; while idle it is not
-    # serialised, so idle records/snapshot stay legacy-exact.
-    with_challenge_reply({ ..model, challenge: { ..model.challenge, message: text } })
+    if model.challenge.phase == "idle" {
+        # No state mutation while idle: records/snapshot stay legacy-exact.
+        { ..model, stdio_reply: text }
+    } else {
+        with_challenge_reply({ ..model, challenge: { ..model.challenge, message: text } })
+    }
 
 challenge_command : Model, Str -> Model
 challenge_command = |model, text| {
     split = RocText.split_first_word(text)
-    word = lower_word(split.first)
-    arg = RocText.split_first_word(split.rest)
-    extra = arg.first != ""
-    if word == "challenge" or word == "play" {
-        if extra {
-            challenge_error(model, "ERR: usage: challenge (no arguments)")
-        } else if model.challenge.phase == "playing" or model.challenge.phase == "round_won" or model.challenge.phase == "round_lost" {
-            # A stray Challenge button press must not wipe a live run.
-            challenge_error(model, "ERR: challenge already running (round ${U64.to_str(model.challenge.round)}/${U64.to_str(challenge_rounds)}, score ${U64.to_str(model.challenge.score)}). Answer, type next, or quit/lab first to restart.")
-        } else {
-            started = {
-                ..model,
-                seed: model.seed + 1,
-                challenge: {
-                    phase: "playing",
-                    round: 1,
-                    score: 0,
-                    lives: 3,
-                    streak: 0,
-                    best_streak: 0,
-                    cleared: 0,
-                    hint_used: Bool.False,
-                    hint_penalty: 0,
-                    variant: model.seed,
-                    message: "CHALLENGE START: 3 lives, streaks pay bonus points. Good hunting!",
-                },
-            }
-            with_challenge_reply(started)
+    word = split.first
+    if word == "challenge" or word == "play" or word == "Challenge" or word == "Play" {
+        started = {
+            ..model,
+            challenge: {
+                phase: "playing",
+                round: 1,
+                score: 0,
+                lives: 3,
+                streak: 0,
+                best_streak: 0,
+                cleared: 0,
+                hint_used: Bool.False,
+                hint_penalty: 0,
+                message: "CHALLENGE START: 3 lives, streaks pay bonus points. Good hunting!",
+            },
         }
-    } else if word == "answer" {
-        if RocText.split_first_word(arg.rest).first != "" {
-            challenge_error(model, "ERR: usage: answer <1-4> (or bare 1-4)")
-        } else {
-            answer_challenge(model, parse_choice(arg.first))
-        }
-    } else if word == "answer1" or word == "answer2" or word == "answer3" or word == "answer4" {
-        if extra {
-            challenge_error(model, "ERR: usage: answer <1-4> (or bare 1-4)")
-        } else if word == "answer1" {
-            answer_challenge(model, 1)
-        } else if word == "answer2" {
-            answer_challenge(model, 2)
-        } else if word == "answer3" {
-            answer_challenge(model, 3)
-        } else {
-            answer_challenge(model, 4)
-        }
+        with_challenge_reply(started)
+    } else if word == "answer" or word == "Answer" {
+        answer_challenge(model, parse_choice(RocText.split_first_word(split.rest).first))
     } else if parse_choice(word) != 0 and split.rest == "" {
         answer_challenge(model, parse_choice(word))
-    } else if word == "hint" {
-        if extra {
-            challenge_error(model, "ERR: usage: hint (no arguments)")
+    } else if word == "hint" or word == "Hint" {
+        hint_challenge(model)
+    } else if word == "next" or word == "Next" {
+        next_challenge(model)
+    } else if word == "quit" or word == "Quit" or word == "lab" or word == "Lab" {
+        if model.challenge.phase == "idle" {
+            { ..model, stdio_reply: "LAB Vault (no challenge running). Type challenge to play." }
         } else {
-            hint_challenge(model)
+            {
+                ..model,
+                challenge: idle_challenge,
+                stdio_reply: "CHALLENGE_EXIT back in the lab. Final score was ${U64.to_str(model.challenge.score)} (round ${U64.to_str(model.challenge.round)}/${U64.to_str(challenge_rounds)}). Type challenge to play again.",
+            }
         }
-    } else if word == "next" {
-        if extra {
-            challenge_error(model, "ERR: usage: next (no arguments)")
-        } else {
-            next_challenge(model)
-        }
-    } else if word == "quit" or word == "lab" {
-        if extra {
-            challenge_error(model, "ERR: usage: quit (or lab)")
-        } else if model.challenge.phase == "idle" {
-            exit_text = "LAB Vault (no challenge running). Type challenge to play."
-            { ..model, challenge: { ..idle_challenge, message: exit_text }, stdio_reply: exit_text }
-        } else {
-            exit_text = "CHALLENGE_EXIT back in the lab. Final score was ${U64.to_str(model.challenge.score)} (round ${U64.to_str(model.challenge.round)}/${U64.to_str(challenge_rounds)}). Type challenge to play again."
-            { ..model, challenge: { ..idle_challenge, message: exit_text }, stdio_reply: exit_text }
-        }
-    } else if word == "help" {
-        if extra {
-            challenge_error(model, "ERR: usage: help (no arguments)")
-        } else if model.challenge.phase == "idle" {
-            { ..model, challenge: { ..model.challenge, message: challenge_help_text }, stdio_reply: challenge_help_text }
+    } else if word == "help" or word == "Help" {
+        if model.challenge.phase == "idle" {
+            { ..model, stdio_reply: challenge_help_text }
         } else {
             { ..model, stdio_reply: "${challenge_help_text}\n${challenge_hud(model)}" }
         }
     } else {
-        challenge_error(model, "ERR: unknown_command: type help for commands (challenge, answer <1-4>, hint, next, quit/lab)")
+        model
     }
 }
 
@@ -626,7 +511,7 @@ answer_challenge = |model, picked| {
         challenge_error(model, "ERR: usage: answer <1-4> (or bare 1-4)")
     } else {
         q = challenge_question(ch.round)
-        if picked == correct_display(q, ch.variant) {
+        if picked == q.correct {
             gross = 100 * ch.round + 25 * ch.streak
             reward = if gross > ch.hint_penalty { gross - ch.hint_penalty } else { 0 }
             new_streak = ch.streak + 1
@@ -649,9 +534,9 @@ answer_challenge = |model, picked| {
             lost_run = lives_left == 0
             danger_note = if lives_left == 1 { " DANGER: last life!" } else { "" }
             reveal = if lost_run {
-                " The correct answer was ${U64.to_str(correct_display(q, ch.variant))}) ${display_choice(q, ch.variant, correct_display(q, ch.variant) - 1)}."
+                " The correct answer was ${U64.to_str(q.correct)}) ${choice_at(q.choices, q.correct - 1)}."
             } else {
-                " Type next to retry the round."
+                ""
             }
             updated = {
                 ..model,
@@ -678,7 +563,7 @@ hint_challenge = |model| {
         if ch.hint_used {
             with_challenge_reply({
                 ..model,
-                challenge: { ..ch, message: "HINT (already paid ${U64.to_str(ch.hint_penalty)} for this round): ${q.hint_text}" },
+                challenge: { ..ch, message: "HINT (already paid ${U64.to_str(ch.hint_penalty)}): ${q.hint_text}" },
             })
         } else {
             with_challenge_reply({
@@ -699,7 +584,6 @@ next_challenge = |model| {
     ch = model.challenge
     if ch.phase == "round_won" {
         # Final-round wins land in finished_win directly, so round < 5 here.
-        next_q = challenge_question(ch.round + 1)
         with_challenge_reply({
             ..model,
             challenge: {
@@ -708,23 +592,18 @@ next_challenge = |model| {
                 round: ch.round + 1,
                 hint_used: Bool.False,
                 hint_penalty: 0,
-                message: "Harder round unlocked: round ${U64.to_str(ch.round + 1)} of ${U64.to_str(challenge_rounds)}: ${next_q.title} (base ${U64.to_str(100 * (ch.round + 1))} points).",
+                message: "Harder round unlocked: round ${U64.to_str(ch.round + 1)} of ${U64.to_str(challenge_rounds)}.",
             },
         })
     } else if ch.phase == "round_lost" {
-        # hint_used/hint_penalty deliberately carry into the retry: the
-        # hint was already revealed, so failing must not refund it.
-        hint_note = if ch.hint_used {
-            " The ${U64.to_str(ch.hint_penalty)}-point hint penalty still applies to this round."
-        } else {
-            ""
-        }
         with_challenge_reply({
             ..model,
             challenge: {
                 ..ch,
                 phase: "playing",
-                message: "Retry round ${U64.to_str(ch.round)} - lives left: ${U64.to_str(ch.lives)}.${hint_note}",
+                hint_used: Bool.False,
+                hint_penalty: 0,
+                message: "Retry round ${U64.to_str(ch.round)} - lives left: ${U64.to_str(ch.lives)}.",
             },
         })
     } else if ch.phase == "playing" {
@@ -975,23 +854,15 @@ layout = |model, width, _height| {
         Ui.list("unordered", bl_items),
     ])
 
-    # Arcade HUD + declared buttons: the HUD text carries the state-aware
-    # Buttons: row of exact command strings for text hosts; the Ui.button
-    # nodes and Ui.action declarations (command = second field) drive
-    # host default controls, including answering and quitting, so a run
-    # is completable button-only. Buttons invalid in the current phase
-    # answer with an explanatory error, never silence.
+    # Arcade HUD + declared button row: the HUD text carries the literal
+    # [Challenge] [Hint] [Next] [Help] row for text hosts, the Ui.button
+    # nodes and Ui.action declarations drive host default controls.
     challenge_panel = Ui.panel("Arcade Challenge", [
         Ui.text(challenge_hud(model)),
         Ui.button("challenge", "Challenge"),
-        Ui.button("answer1", "Answer 1"),
-        Ui.button("answer2", "Answer 2"),
-        Ui.button("answer3", "Answer 3"),
-        Ui.button("answer4", "Answer 4"),
         Ui.button("hint", "Hint"),
         Ui.button("next", "Next"),
         Ui.button("help", "Help"),
-        Ui.button("quit", "Quit"),
     ])
 
     body = match bp {
@@ -1014,15 +885,11 @@ layout = |model, width, _height| {
         Ui.document([Ui.page("Vault", [body, status])]),
         [
             Ui.action("save", "save_note", "Save Note"),
+            Ui.action("graph", "toggle_graph", "Graph"),
             Ui.action("challenge", "challenge", "Challenge"),
-            Ui.action("answer1", "answer 1", "Answer 1"),
-            Ui.action("answer2", "answer 2", "Answer 2"),
-            Ui.action("answer3", "answer 3", "Answer 3"),
-            Ui.action("answer4", "answer 4", "Answer 4"),
             Ui.action("hint", "hint", "Hint"),
             Ui.action("next", "next", "Next"),
             Ui.action("help", "help", "Help"),
-            Ui.action("quit", "quit", "Quit"),
         ],
     )
     Ui.render_json(doc)
@@ -1119,98 +986,31 @@ snapshot = |model| {
     challenge_json = if ch.phase == "idle" {
         ""
     } else {
-        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote(ch.message)}"
+        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_message\":${Line.json_quote(ch.message)}"
     }
     "{\"v\":\"OBS1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
 }
 
-## Score bounds for a run that has cleared rounds 1..cleared in order:
-## max is the no-loss/no-hint streak line, min is every round hinted
-## with no streak bonus. A finished win is tighter (>= 1450: base 1500
-## - at most 200 hint penalties + at least 150 streak bonus, since at
-## most two lives can be lost in a win).
-challenge_score_min : U64 -> U64
-challenge_score_min = |cleared|
-    if cleared == 0 {
-        0
-    } else if cleared == 1 {
-        60
-    } else if cleared == 2 {
-        220
-    } else if cleared == 3 {
-        480
-    } else if cleared == 4 {
-        840
-    } else {
-        1300
-    }
-
-challenge_score_max : U64 -> U64
-challenge_score_max = |cleared|
-    if cleared == 0 {
-        0
-    } else if cleared == 1 {
-        100
-    } else if cleared == 2 {
-        325
-    } else if cleared == 3 {
-        675
-    } else if cleared == 4 {
-        1150
-    } else {
-        1750
-    }
-
 ## Restore challenge state from additive ch_* fields; absent or unknown
-## phase (legacy snapshot) restores idle. A present state must be one the
-## game can actually reach - phase/round/cleared/lives/streak relations,
-## hint flag paired with its exact penalty, and score within the bounds
-## above - or the whole challenge restores idle (notes are preserved).
-## This rejects forged wins, resurrected lives, free hints, and the
-## round_won-at-round-5 state whose `next` would farm rounds past 5.
-## The transient message is never restored, so it cannot be forged.
-## Legacy mid-run snapshots (no ch_variant/ch_seed) restore as variant 0,
-## the original choice order they were played under.
+## phase (legacy snapshot) restores idle. Numeric fields are clamped to
+## the game's ranges so a hand-edited snapshot cannot wedge the run.
 restore_challenge : RocJson -> Challenge
 restore_challenge = |doc| {
     phase = RocJson.get_string_or(doc, "ch_phase", "")
-    round = RocJson.get_number_u64_or(doc, "ch_round", 0)
-    score = RocJson.get_number_u64_or(doc, "ch_score", 0)
-    lives = RocJson.get_number_u64_or(doc, "ch_lives", 0)
-    streak = RocJson.get_number_u64_or(doc, "ch_streak", 0)
-    best = RocJson.get_number_u64_or(doc, "ch_best", 0)
-    cleared = RocJson.get_number_u64_or(doc, "ch_cleared", 0)
-    hint_flag = RocJson.get_number_u64_or(doc, "ch_hint", 0)
-    penalty = RocJson.get_number_u64_or(doc, "ch_penalty", 0)
-    hint_ok = (hint_flag == 0 and penalty == 0) or (hint_flag == 1 and penalty == challenge_hint_cost)
-    common_ok = hint_ok and round >= 1 and round <= challenge_rounds and cleared <= challenge_rounds and lives <= 3 and streak <= cleared and best >= streak and best <= cleared and score >= challenge_score_min(cleared) and score <= challenge_score_max(cleared)
-    phase_ok =
-        if phase == "playing" {
-            cleared + 1 == round and lives >= 1
-        } else if phase == "round_won" {
-            round < challenge_rounds and cleared == round and lives >= 1 and streak >= 1
-        } else if phase == "round_lost" {
-            cleared + 1 == round and lives >= 1 and lives <= 2 and streak == 0
-        } else if phase == "finished_win" {
-            round == challenge_rounds and cleared == challenge_rounds and lives >= 1 and streak >= 1 and score >= 1450
-        } else if phase == "finished_lose" {
-            cleared + 1 == round and lives == 0 and streak == 0
-        } else {
-            Bool.False
-        }
-    if common_ok and phase_ok {
+    if phase == "playing" or phase == "round_won" or phase == "round_lost" or phase == "finished_win" or phase == "finished_lose" {
+        raw_round = RocJson.get_number_u64_or(doc, "ch_round", 1)
+        raw_lives = RocJson.get_number_u64_or(doc, "ch_lives", 3)
         {
             phase: phase,
-            round: round,
-            score: score,
-            lives: lives,
-            streak: streak,
-            best_streak: best,
-            cleared: cleared,
-            hint_used: hint_flag == 1,
-            hint_penalty: penalty,
-            variant: RocJson.get_number_u64_or(doc, "ch_variant", 0) % 4,
-            message: "",
+            round: if raw_round == 0 { 1 } else if raw_round > challenge_rounds { challenge_rounds } else { raw_round },
+            score: RocJson.get_number_u64_or(doc, "ch_score", 0),
+            lives: if raw_lives > 3 { 3 } else { raw_lives },
+            streak: RocJson.get_number_u64_or(doc, "ch_streak", 0),
+            best_streak: RocJson.get_number_u64_or(doc, "ch_best", 0),
+            cleared: RocJson.get_number_u64_or(doc, "ch_cleared", 0),
+            hint_used: RocJson.get_number_u64_or(doc, "ch_hint", 0) != 0,
+            hint_penalty: RocJson.get_number_u64_or(doc, "ch_penalty", 0),
+            message: RocJson.get_string_or(doc, "ch_message", ""),
         }
     } else {
         idle_challenge
@@ -1229,10 +1029,10 @@ restore = |text| match RocJson.decode(text) {
         if RocJson.get_string_or(doc, "v", "") != "OBS1" {
             init(0)
         } else {
-            parsed_notes = List.map(RocJson.get_array_or(doc, "notes", []), |item| {
+            restored_notes = List.map(RocJson.get_array_or(doc, "notes", []), |item| {
                 name = RocJson.get_string_or(item, "name", "")
                 content = RocJson.get_string_or(item, "content", "")
-                pol = lower_word(RocJson.get_string_or(item, "policy", ""))
+                pol = RocJson.get_string_or(item, "policy", "")
                 parsed = parse_markdown(content)
                 {
                     name: name,
@@ -1242,24 +1042,13 @@ restore = |text| match RocJson.decode(text) {
                     policy: if pol == "private" { "private" } else { "public" },
                 }
             })
-            # Reachable vaults have unique non-empty note names (save
-            # updates by name); drop forged duplicates/empties, keep first.
-            restored_notes = List.fold(parsed_notes, [], |acc, n| {
-                if n.name == "" or has_note(acc, n.name) {
-                    acc
-                } else {
-                    List.append(acc, n)
-                }
-            })
-            active_raw = RocJson.get_string_or(doc, "active", "")
             {
                 notes: restored_notes,
-                active_note: if has_note(restored_notes, active_raw) { active_raw } else { "" },
+                active_note: RocJson.get_string_or(doc, "active", ""),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
                 stdio_reply: "READY Vault",
-                seed: RocJson.get_number_u64_or(doc, "ch_seed", 0) % 1000003,
                 challenge: restore_challenge(doc),
             }
         }
@@ -1412,7 +1201,7 @@ expect {
 }
 
 expect {
-    # Arcade win to completion at seed 0 (original choice order), mixing
+    # Arcade win to completion (answers 2, 4, 1, 3, 4), mixing
     # `answer <n>` and bare digits, `next` for harder rounds. Perfect
     # run pays 100, 225, 350, 475, 600 per round (base 100*round plus
     # streak bonus 0/25/50/75/100) = 1750 total, grade S.
@@ -1433,7 +1222,7 @@ expect {
     and m1.challenge.round == 1
     and Str.contains(hud_start, "Goal: clear 5")
     and Str.contains(hud_start, "Round: 1/5 Score: 0 Lives: 3 Streak: 0")
-    and Str.contains(hud_start, "Buttons: answer 1 | answer 2 | answer 3 | answer 4 | hint | quit")
+    and Str.contains(hud_start, "[Challenge] [Hint] [Next] [Help]")
     and Str.contains(hud_start, "Which note links to [[Beta]]?")
     and m2.challenge.phase == "round_won"
     and m2.challenge.score == 100
@@ -1452,8 +1241,6 @@ expect {
     and Str.contains(final, "Grade: S")
     and Str.contains(view(m10), "ARCADE VAULT CHALLENGE")
     and Str.contains(view(m10), "Challenge")
-    and Str.contains(view(m10), "Buttons: challenge | quit")
-    and Str.contains(view(m10), "Answer 1")
     and Str.contains(records(m10), "\"challenge\":{\"phase\":\"finished_win\"")
 }
 
@@ -1507,13 +1294,6 @@ expect {
     m7 = stdio_update(m6, "answer 1")
     m8 = stdio_update(m7, "next")
     m9 = stdio_update(m8, "answer 4")
-    # A bought hint is not refunded by failing: penalty carries into
-    # the retry, so hint -> wrong -> next -> correct pays 60.
-    h1 = stdio_update(stdio_init(0), "challenge")
-    h2 = stdio_update(h1, "hint")
-    h3 = stdio_update(h2, "answer 1")
-    h4 = stdio_update(h3, "next")
-    h5 = stdio_update(h4, "answer 2")
     Str.contains(stdio_view(m2), "HINT (-40 points")
     and m2.challenge.hint_used
     and m2.challenge.hint_penalty == 40
@@ -1532,11 +1312,6 @@ expect {
     and m9.challenge.score == 260
     and m9.challenge.streak == 1
     and m9.challenge.best_streak == 1
-    and h4.challenge.hint_used
-    and h4.challenge.hint_penalty == 40
-    and Str.contains(stdio_view(h4), "hint penalty still applies")
-    and h5.challenge.phase == "round_won"
-    and h5.challenge.score == 60
 }
 
 expect {
@@ -1556,9 +1331,6 @@ expect {
     and records(idle) == "{\"app_id\":\"obsidian\",\"events\":0,\"last_participant\":0,\"last_payload\":\"\",\"active_note\":\"\",\"notes\":[],\"backlink_edges\":[],\"graph_records\":\"\"}"
     and Str.contains(snap, "\"ch_phase\":\"playing\"")
     and Str.contains(snap, "\"ch_round\":2")
-    and Str.contains(snap, "\"ch_variant\":0")
-    and Str.contains(snap, "\"ch_seed\":1")
-    and restored.challenge.message == ""
     and restored.challenge.phase == "playing"
     and restored.challenge.round == 2
     and restored.challenge.score == 100
@@ -1591,18 +1363,6 @@ expect {
     idle_digit = stdio_update(stdio_init(0), "1")
     idle_hint = stdio_update(stdio_init(0), "hint")
     idle_help = stdio_update(stdio_init(0), "help")
-    # Case-insensitive commands on every surface; a mid-run `challenge`
-    # cannot wipe the run; unknown mid-run raw text is an error, not a
-    # silent note overwrite; unknown JSON actions and bad policies get
-    # feedback instead of silence/downgrade.
-    c1 = stdio_update(stdio_init(0), "CHALLENGE")
-    c2 = stdio_update(c1, "ANSWER 2")
-    c3 = stdio_update(c2, "challenge")
-    c4 = update(c2, 1, "answr 4")
-    c5 = update(init(0), 1, "{\"kind\":\"bogus\"}")
-    c6 = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"x\",\"content\":\"y\",\"policy\":\"Private\"}")
-    c7 = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"x\",\"content\":\"y\",\"policy\":\"secret\"}")
-    c8 = stdio_update(stdio_init(0), "answer 2 extra")
     w1.challenge.phase == "playing"
     and w2.challenge.phase == "round_won"
     and w3.challenge.round == 2
@@ -1614,101 +1374,11 @@ expect {
     and raw_note.challenge.phase == "idle"
     and List.len(raw_digit.notes) == 1
     and raw_digit.challenge.phase == "idle"
-    and Str.contains(stdio_view(idle_digit), "ERR: unknown_command: type help")
+    and stdio_view(idle_digit) == "ERR: unknown_command"
     and Str.contains(stdio_view(idle_hint), "ERR: hint is only available")
     and idle_hint.challenge.phase == "idle"
     and List.is_empty(idle_hint.notes)
     and Str.contains(stdio_view(idle_help), "challenge/play")
     and Str.contains(stdio_view(idle_help), "note <name> <body>")
-    and c1.challenge.phase == "playing"
-    and c2.challenge.phase == "round_won"
-    and c2.challenge.score == 100
-    and c3.challenge.phase == "round_won"
-    and c3.challenge.score == 100
-    and Str.contains(stdio_view(c3), "ERR: challenge already running")
-    and List.is_empty(c4.notes)
-    and c4.challenge.phase == "round_won"
-    and Str.contains(c4.challenge.message, "ERR: unknown_command")
-    and Str.contains(c5.challenge.message, "ERR: unknown_action")
-    and match find_note(c6.notes, "x") {
-        Ok(n) => n.policy == "private"
-        Err(_) => Bool.False
-    }
-    and List.is_empty(c7.notes)
-    and Str.contains(c7.challenge.message, "ERR: invalid_policy")
-    and Str.contains(stdio_view(c8), "ERR: usage: answer <1-4>")
 }
 
-expect {
-    # Button-only win to completion: JSON button/action forms only
-    # (challenge, answer buttons, next), seed 0 = original positions.
-    b1 = update(init(0), 1, "{\"kind\":\"challenge\"}")
-    b2 = update(b1, 1, "{\"kind\":\"action\",\"action\":\"answer 2\"}")
-    b3 = update(b2, 1, "{\"kind\":\"next\"}")
-    b4 = update(b3, 1, "{\"kind\":\"answer4\"}")
-    b5 = update(b4, 1, "{\"kind\":\"action\",\"action\":\"next\"}")
-    b6 = update(b5, 1, "{\"kind\":\"answer\",\"value\":1}")
-    b7 = update(b6, 1, "{\"kind\":\"next\"}")
-    b8 = update(b7, 1, "{\"kind\":\"action\",\"action\":\"answer\",\"value\":3}")
-    b9 = update(b8, 1, "{\"kind\":\"next\"}")
-    b10 = update(b9, 1, "{\"kind\":\"answer 4\"}")
-    b1.challenge.phase == "playing"
-    and Str.contains(view(b1), "Buttons: answer 1 | answer 2 | answer 3 | answer 4 | hint | quit")
-    and b2.challenge.phase == "round_won"
-    and b4.challenge.score == 325
-    and b10.challenge.phase == "finished_win"
-    and b10.challenge.score == 1750
-    and Str.contains(view(b10), "Grade: S")
-}
-
-expect {
-    # Seed rotates choice positions and each restart advances the
-    # rotation: seed 1 puts round 1's answer at position 1 (position 2,
-    # the seed-0 answer, is wrong); after quit + restart it moves to 4.
-    s1 = stdio_update(stdio_init(1), "challenge")
-    s_wrong = stdio_update(s1, "answer 2")
-    s2 = stdio_update(s1, "answer 1")
-    s3 = stdio_update(s2, "quit")
-    s4 = stdio_update(s3, "challenge")
-    s5 = stdio_update(s4, "answer 4")
-    s1.challenge.variant == 1
-    and s_wrong.challenge.phase == "round_lost"
-    and s_wrong.challenge.lives == 2
-    and s2.challenge.phase == "round_won"
-    and s2.challenge.score == 100
-    and s4.challenge.variant == 2
-    and s5.challenge.phase == "round_won"
-}
-
-expect {
-    # Forged/unreachable snapshot challenge states restore idle (notes
-    # preserved); a reachable legacy mid-run state (no ch_variant /
-    # ch_seed) still restores, with its message dropped.
-    forged_win = restore("{\"v\":\"OBS1\",\"events\":1,\"lp\":1,\"pl\":\"\",\"active\":\"keep\",\"notes\":[{\"name\":\"keep\",\"content\":\"See [[Hub]]\",\"policy\":\"public\"}],\"ch_phase\":\"finished_win\",\"ch_round\":1,\"ch_score\":9999,\"ch_lives\":3,\"ch_streak\":0,\"ch_best\":0,\"ch_cleared\":0,\"ch_hint\":0,\"ch_penalty\":0}")
-    farm = restore("{\"v\":\"OBS1\",\"notes\":[],\"ch_phase\":\"round_won\",\"ch_round\":5,\"ch_score\":1750,\"ch_lives\":3,\"ch_streak\":5,\"ch_best\":5,\"ch_cleared\":5,\"ch_hint\":0,\"ch_penalty\":0}")
-    dead_playing = restore("{\"v\":\"OBS1\",\"notes\":[],\"ch_phase\":\"playing\",\"ch_round\":1,\"ch_score\":0,\"ch_lives\":0,\"ch_streak\":0,\"ch_best\":0,\"ch_cleared\":0,\"ch_hint\":0,\"ch_penalty\":0}")
-    free_hint = restore("{\"v\":\"OBS1\",\"notes\":[],\"ch_phase\":\"playing\",\"ch_round\":1,\"ch_score\":0,\"ch_lives\":3,\"ch_streak\":0,\"ch_best\":0,\"ch_cleared\":0,\"ch_hint\":1,\"ch_penalty\":0}")
-    rich = restore("{\"v\":\"OBS1\",\"notes\":[],\"ch_phase\":\"playing\",\"ch_round\":2,\"ch_score\":999,\"ch_lives\":3,\"ch_streak\":1,\"ch_best\":1,\"ch_cleared\":1,\"ch_hint\":0,\"ch_penalty\":0}")
-    legacy_run = restore("{\"v\":\"OBS1\",\"notes\":[],\"ch_phase\":\"playing\",\"ch_round\":2,\"ch_score\":100,\"ch_lives\":3,\"ch_streak\":1,\"ch_best\":1,\"ch_cleared\":1,\"ch_hint\":1,\"ch_penalty\":40,\"ch_message\":\"forged\"}")
-    forged_win.challenge.phase == "idle"
-    and List.len(forged_win.notes) == 1
-    and farm.challenge.phase == "idle"
-    and dead_playing.challenge.phase == "idle"
-    and free_hint.challenge.phase == "idle"
-    and rich.challenge.phase == "idle"
-    and legacy_run.challenge.phase == "playing"
-    and legacy_run.challenge.round == 2
-    and legacy_run.challenge.variant == 0
-    and legacy_run.challenge.hint_used
-    and legacy_run.challenge.message == ""
-}
-
-expect {
-    # Every grade band is reachable: win floor is 1450, perfect 1750.
-    challenge_grade({ ..idle_challenge, phase: "finished_win", score: 1750 }) == "S"
-    and challenge_grade({ ..idle_challenge, phase: "finished_win", score: 1600 }) == "A"
-    and challenge_grade({ ..idle_challenge, phase: "finished_win", score: 1500 }) == "B"
-    and challenge_grade({ ..idle_challenge, phase: "finished_win", score: 1450 }) == "C"
-    and challenge_grade({ ..idle_challenge, phase: "finished_lose", cleared: 3 }) == "D"
-    and challenge_grade({ ..idle_challenge, phase: "finished_lose", cleared: 2 }) == "F"
-}

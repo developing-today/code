@@ -36,8 +36,6 @@
     <link rel="modulepreload" href="./curation.mjs" />
     <link rel="modulepreload" href="./events.mjs" />
     <link rel="modulepreload" href="../community/portraits.mjs" />
-    <link rel="modulepreload" href="../platforms/notices-panel.mjs" />
-    <link rel="modulepreload" href="../platforms/system-registry.mjs" />
     <link rel="modulepreload" href="./floor.mjs" />
     <link rel="modulepreload" href="./play.mjs" />
     <link rel="modulepreload" href="./touch.mjs" />
@@ -57,7 +55,6 @@
     <link rel="modulepreload" href="./command-config.mjs" />
     <link rel="modulepreload" href="./lanterns.mjs" />
     <link rel="modulepreload" href="./rally.mjs" />
-    <link rel="modulepreload" href="../player/virtual-stick.mjs" />
     <link rel="modulepreload" href="../player/club/identity.mjs" />
     <link rel="modulepreload" href="./sdk.mjs" />
     <link rel="modulepreload" href="./scores.mjs" />
@@ -67,7 +64,6 @@
     <link rel="modulepreload" href="./theme-dag.mjs" />
     <link rel="modulepreload" href="./music-jukebox.mjs" />
     <link rel="modulepreload" href="./graph-sync.mjs" />
-    <link rel="modulepreload" href="./admin.mjs" />
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
@@ -89,15 +85,6 @@
         </div>
       </div>
       <button type="button" id="recover" hidden>Go back online</button>
-      <button
-        type="button"
-        id="admin"
-        aria-label="Admin menu"
-        title="Admin menu"
-        hidden
-      >
-        <span>Admin</span>
-      </button>
       <button
         id="profile"
         type="button"
@@ -128,18 +115,6 @@
       </button>
       <button
         type="button"
-        id="pad-toggle"
-        aria-label="Movement pad: Auto"
-        title="Movement pad: Auto"
-        aria-pressed="false"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="8" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
-      </button>
-      <button
-        type="button"
         id="menu"
         aria-label="Hotel menu"
         title="Hotel menu"
@@ -149,7 +124,6 @@
         </svg>
       </button>
     </header>
-    <div id="hud-bottom" role="group" aria-label="Bottom shortcuts"></div>
     <div id="hint" role="status"></div>
     <div id="motion-note" role="status" aria-live="polite" hidden></div>
     <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
@@ -180,7 +154,7 @@
       WASD · Move　 Shift · Run　 Space · Jump　 X · Action　 Enter · Chat　 R ·
       Read room
     </div>
-    <dialog id="panel" aria-labelledby="title">
+    <dialog id="panel">
       <header>
         <h2 id="title"></h2>
         <button type="button" id="exit" aria-label="Close">×</button>
@@ -194,7 +168,7 @@
         maxlength="160"
         autocomplete="off"
       /><button type="submit">Send</button
-      ><button type="button" id="cancel" aria-label="Cancel message">×</button
+      ><button type="button" id="cancel">×</button
       ><small
         >Public chat and activity are recorded. Keep personal information
         private.</small

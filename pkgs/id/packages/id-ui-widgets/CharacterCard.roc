@@ -1,8 +1,3 @@
-# ABI.md drift audit (2026-12-26T23:31:37Z, base `6b9baf186025`, Refs #20792, Refs #20785):
-# Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
-# `pkgs/id/examples/roc-web-wasm/ABI.md`; pure Roc character-card projection
-# module (`CharacterCard.project`) with zero host FFI bindings or ABI drift.
-
 ## Pure creation summary: it never creates a character or chooses options.
 CharacterCard := {}.{
     Choice := [Unpicked, Picked(Str)].{}

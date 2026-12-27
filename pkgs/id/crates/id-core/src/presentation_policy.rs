@@ -31,10 +31,8 @@
 //! adapter renders.
 //!
 //! Fallback overrides (§4: world glyphs, world substitutes, a tileset) are
-//! validated and carried here. Rung selection is separate: callers provide
-//! a [`FallbackPlan`](crate::presentation_fallback::FallbackPlan), which
-//! Screen v2 uses when resolving a tagged cell. This policy does not fetch
-//! missing assets or establish which rungs a particular shell can render.
+//! validated and carried here; choosing between rungs is the fallback
+//! resolver's, a later slice.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -76,7 +74,7 @@ impl Rung {
         self.max(other)
     }
 
-    /// Stable `snake_case` wire label for this rung.
+    /// Stable snake_case wire label for this rung.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -123,7 +121,7 @@ impl Permit {
         matches!(self, Self::Deny)
     }
 
-    /// Stable `snake_case` wire label for this permit.
+    /// Stable snake_case wire label for this permit.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

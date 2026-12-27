@@ -16,19 +16,10 @@ fn cmp_slot_places_null_strictly_before_empty_and_nonempty_bytes() {
     ];
 
     for i in 0..slots.len() {
-        assert_eq!(
-            cmp_slot(slots[i].as_ref(), slots[i].as_ref()),
-            Ordering::Equal
-        );
+        assert_eq!(cmp_slot(&slots[i], &slots[i]), Ordering::Equal);
         for j in (i + 1)..slots.len() {
-            assert_eq!(
-                cmp_slot(slots[i].as_ref(), slots[j].as_ref()),
-                Ordering::Less
-            );
-            assert_eq!(
-                cmp_slot(slots[j].as_ref(), slots[i].as_ref()),
-                Ordering::Greater
-            );
+            assert_eq!(cmp_slot(&slots[i], &slots[j]), Ordering::Less);
+            assert_eq!(cmp_slot(&slots[j], &slots[i]), Ordering::Greater);
         }
     }
 }

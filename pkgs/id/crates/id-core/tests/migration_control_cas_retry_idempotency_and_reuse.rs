@@ -20,13 +20,7 @@ fn apply_supports_idempotent_cas_retry_and_rejects_reuse_or_expired_lease() {
 
     // Expired lease at now = 600 is rejected without mutating state.
     assert_eq!(
-        rec.apply(
-            Transition::RequestFreeze,
-            &TransitionId("t0".to_owned()),
-            0,
-            1,
-            600
-        ),
+        rec.apply(Transition::RequestFreeze, &TransitionId("t0".to_owned()), 0, 1, 600),
         Err(MigrationError::LeaseExpired {
             expires_at_ms: 600,
             now_ms: 600,
@@ -36,13 +30,7 @@ fn apply_supports_idempotent_cas_retry_and_rejects_reuse_or_expired_lease() {
 
     // Wrong fencing token is rejected.
     assert_eq!(
-        rec.apply(
-            Transition::RequestFreeze,
-            &TransitionId("t0".to_owned()),
-            0,
-            99,
-            200
-        ),
+        rec.apply(Transition::RequestFreeze, &TransitionId("t0".to_owned()), 0, 99, 200),
         Err(MigrationError::StaleFencingToken)
     );
 

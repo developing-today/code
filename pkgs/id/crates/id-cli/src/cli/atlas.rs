@@ -90,26 +90,19 @@ mod tests {
         // hello world` joins the words, defaults the URL to the
         // production Worker, and asks for 10 results unscoped.
         let cli = Cli::try_parse_from(["id", "atlas", "search", "hello", "world"]).unwrap();
-        let command = cli.command;
-        let expected_search = matches!(
-            &command,
-            Some(Command::Atlas {
-                json: false,
-                command: AtlasCommand::Search {
+        let Some(Command::Atlas {
+            json: false,
+            command:
+                AtlasCommand::Search {
+                    target,
                     limit: 10,
                     no_cache: false,
                     realtime: false,
-                    ..
+                    query,
                 },
-            })
-        );
-        assert!(expected_search, "expected an atlas search command");
-        let Some(Command::Atlas {
-            command: AtlasCommand::Search { target, query, .. },
-            ..
-        }) = command
+        }) = cli.command
         else {
-            return;
+            panic!("expected an atlas search command");
         };
         assert_eq!(target.url, DEFAULT_ATLAS_URL);
         assert_eq!(target.token, None);

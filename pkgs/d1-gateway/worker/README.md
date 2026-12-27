@@ -38,22 +38,6 @@ Copying a Turso database in: `infra/fleet-queue-backup/bin/export_to_d1.py
 --source-url https://<db>-dezren39.aws-us-east-1.turso.io --d1-name <db>`
 with that database's token in TURSO_QUEUE_TOKEN.
 
-## HTTP endpoints (`src/http.js`)
-
-| Route                                                        | Auth                                                            | Result                                                                                                                              |
-| ------------------------------------------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /version`                                               | none                                                            | `200` `{"ok": true, "service": "d1-gateway", "version": "<VERSION or unknown>"}`; `405` on non-`GET` (#15793)                       |
-| `GET /health`, `GET /`                                       | none                                                            | `200` `{"ok": true, "service": "d1-gateway", "version": "<CF_VERSION_METADATA.id or null>", "databases": [...]}`                    |
-| `GET /db/<name>/v2`, `GET /db/<name>/`                       | none                                                            | `200` `"ok"` version probe; `404` for an unknown database binding                                                                   |
-| `GET /db/<name>/v3`                                          | none                                                            | `404` `{"error": "v3 is not served; use v2"}` so `@libsql/client` stays on v2 (v3 cursors are not served)                           |
-| `POST /db/<name>/v2/pipeline`, `POST /db/<name>/v3/pipeline` | `Authorization: Bearer <token>` matching `TOKEN_SHA256[<name>]` | `200` Hrana pipeline result; `401` on missing/invalid token (or empty allowlist); `400` on non-JSON body; `500` on pipeline failure |
-
-## Tests
-
-```sh
-npm test   # node --experimental-sqlite --test test/*.test.mjs (hrana, rpc, version)
-```
-
 ## Schedule & CI registry alignment
 
 Cross-reference with `doc/fleet-schedule-registry.md` (Surface 7, #15793):

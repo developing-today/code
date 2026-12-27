@@ -1,9 +1,3 @@
-//! ABI.md drift-audit note (Run 132, 2026-12-27T17:04:52Z, Refs #20792, Refs #20785).
-//! Audited against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md,
-//! and Roc platform bindings (roc-world, roc-web-wasm, roc-stdio).
-//! Scope: pure safe Rust pull-policy integration tests (PullGate, PullPolicy, PullRefused,
-//! WorldAccess); zero unsafe blocks, zero FFI exports, and zero Roc host ABI shims.
-//! Drift status: none observed at base commit ad69a0aea6fd949e6f1a92066b71919f75602450.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;

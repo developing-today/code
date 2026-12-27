@@ -1,4 +1,3 @@
-import lib.RocNum
 import lib.RocText
 import lib.Line
 import live.Seed
@@ -108,6 +107,9 @@ max_bolts = 6
 
 max_step_batch : U64
 max_step_batch = 500
+
+abs_diff : U64, U64 -> U64
+abs_diff = |a, b| if a > b { a - b } else { b - a }
 
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
@@ -401,7 +403,7 @@ step_humanoids = |m| {
             }
         } else if h.state == 2 {
             # Falling humanoid: check mid-air catch first
-            can_catch = acc.carrying == 0 and ring_dist(m.px, h.x) <= 1 and RocNum.abs_diff(m.py, h.y) <= 1
+            can_catch = acc.carrying == 0 and ring_dist(m.px, h.x) <= 1 and abs_diff(m.py, h.y) <= 1
             if can_catch {
                 caught = { ..h, x: m.px, y: m.py, state: 3, carrier_id: 0 }
                 { hs: List.append(acc.hs, caught), carrying: h.id, pts: acc.pts + 250, rescues: acc.rescues, msg: "Caught humanoid mid-air (+250)! Descend to surface for +500!" }
@@ -864,7 +866,7 @@ update = |m, _pid, raw| {
 wants : Model -> Str
 wants = |m|
     if m.phase != "in_progress" or TickLoop.is_paused(m.loop) {
-        "{}"
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
         "{\"v\":1,\"subscribe\":[\"time.tick:80\"],\"requests\":[]}"
     }

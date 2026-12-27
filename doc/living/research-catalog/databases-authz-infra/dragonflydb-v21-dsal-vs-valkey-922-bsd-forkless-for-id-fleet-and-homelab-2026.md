@@ -1,102 +1,22 @@
----
-slug: dragonflydb-v21-vs-valkey-922-starter
-title: "DragonflyDB v2.1 (DSAL) vs. Valkey 9.2.2 (BSD Forkless) for id, fleet & Homelab"
-category: databases-authz-infra
-lane: databases-authz-infra
-status: r2
-last_researched_at: "2026-12-27"
-next_refresh_at: "2027-06-27"
-related_items:
-  - dragonflydb-v21-2025-2026-shared-nothing-io-uring-dsal-license-change-and-redbus-benchmarks-vs-valkey-2026.md
-  - valkey-81-to-922-2025-2026-forkless-bgsave-compressed-replication-btree-zsets-acl-roles-and-sentinel-cves-2026.md
-  - valkey-92-forkless-cache-and-streams-vs-nats-jetstream-and-rqlite-for-id-fleet-and-super-2026.md
----
-
 # DragonflyDB `v2.1` (DSAL) vs. Valkey `9.2.2` (BSD Forkless) for `id`, `fleet` & Homelab
 
-## Executive Summary
+- **Slug**: `dragonflydb-v21-vs-valkey-922-starter`
+- **Lane**: Lane 4 — Databases, AuthZ & Infra (`databases-authz-infra`)
+- **Batch**: `lane4-b049` (`research-library-lane4-b049-v1`)
+- **Status**: `r1` (Starter Synthesis)
+- **Last Researched**: 2026-12-23
+- **Next Refresh**: 2027-06-23
+- **Tracking**: `Refs #20785`
+- **Related Catalog Items**:
+  - [DragonflyDB (`v2.1`, 2025–Dec 2026) Deep Dive](./dragonflydb-v21-2025-2026-shared-nothing-io-uring-dsal-license-change-and-redbus-benchmarks-vs-valkey-2026.md)
+  - [Valkey (`8.1`–`9.2.2`, 2025–Dec 2026) Deep Dive](./valkey-81-to-922-2025-2026-forkless-bgsave-compressed-replication-btree-zsets-acl-roles-and-sentinel-cves-2026.md)
 
-In late 2026, two inflection points settled the Redis-compatible cache decision for **`id`**, **`Fleet`**, **`Launchpad`**, and homelab clusters: **DragonflyDB `v2.1`** (November 4, 2026) replaced BSL 1.1 with the **Dragonfly Source-Available License (DSAL)**—capping free production deployments at **100 vCPUs (including replicas)**—while **Valkey `9.2`** (`9.2.0-rc1` September 16, 2026 through `9.2.2` December 2026, **BSD-3-Clause** under the Linux Foundation) shipped opt-in **forkless RDB snapshots**, closing Dragonfly's historic zero-CoW-spike advantage for RDB-backed caches. **Valkey `9.2.2`** is the clear default across `developing-today/code`; DragonflyDB `v2.1` remains strictly a niche option for single-node, >16-vCPU ephemeral caches that need >1M QPS without sharding and stay comfortably under the 100-vCPU DSAL cap.
+## Head-to-Head Summary (Dec 2026)
 
-## Architecture, History & Evolution
-
-1. **Valkey (`7.2.4` Fork -> `9.2.2`, 2024–Dec 2026)**:
-   - Forked from Redis `7.2.4` under Linux Foundation stewardship to preserve permissive **BSD-3-Clause** licensing.
-   - Retains a single-threaded command-execution core paired with multi-threaded network I/O (`io-threads`, off by default at `1`), adding B+ tree sorted sets, compressed replication, ACL roles, and **`9.2`'s opt-in forkless RDB save** (`forkless-infrastructure-enabled yes` + `bgsave-default-method forkless`).
-2. **DragonflyDB (`v1.x` BSL 1.1 -> `v2.1` DSAL, Nov 2026)**:
-   - Built from scratch in C++ around a **shared-nothing, thread-per-core** engine using Linux `io_uring`, user-space fibers, a cache-friendly **DashTable** dictionary, and copy-on-write-free snapshotting.
-   - `v2.1` (November 4, 2026) enabled `IoLoopV2` by default and introduced **DSAL**, permitting free non-production use and up to **100 production vCPUs (replicas included)** before requiring a commercial license.
-
-## Mechanics, Protocols & State Models
-
-### Concurrency & Multi-Key Coordination
-
-- **Valkey `9.2.2`**: Network socket reads/writes scale across `io-threads`, while command execution remains strictly serialized on one main thread. Cross-key commands (`MGET`, `MULTI`/`EXEC`, Lua scripts touching arbitrary keys) incur zero cross-core locking overhead, but a single instance saturates once the main thread hits 100% CPU—requiring Valkey Cluster sharding for higher aggregate throughput.
-- **DragonflyDB `v2.1`**: Partitions the keyspace across CPU cores; single-key operations scale nearly linearly with vCPUs. Commands spanning multiple shards pay a cross-thread coordination hop (via VLL/fiber locking), and **Lua scripts fail with `script tried accessing undeclared key`** unless every touched key is declared upfront.
-
-### Forkless Snapshotting Mechanics & Remaining Fork Traps
-
-- **Valkey `9.2` Opt-In Forkless RDB**:
-  - Serializes `BGSAVE` and automatic save points from a background thread without `fork()`, eliminating Linux Copy-on-Write (CoW) 2x RAM spikes during heavy writes.
-  - **Operational Trade-Offs**: `forkless-infrastructure-enabled yes` is **immutable at startup** (requires a restart to adopt), adds **4 bytes of metadata per key** (`~2 GB` at 500M keys), trades lower memory spikes for longer save duration and brief writer pauses (~7 ms in published writeups), and **only covers RDB saves** (`BGSAVE` / save points)—`BGREWRITEAOF` and replica full syncs still fork in `9.2.0-rc1`, and any loaded module not declaring forkless support forces fallback to `fork()`.
-- **DragonflyDB Forkless Snapshots**:
-  - Uses per-shard fiber serialization where mutating writers inline-serialize the pre-mutation value into the snapshot stream before applying the write—avoiding `fork()` across snapshots without blocking on a separate child process (though large `LIST` structures require monitoring for snapshot memory bloat).
-
-### Data Compatibility & Migration Traps
-
-- **RDB Portability**: Valkey cannot load RDB files generated by Redis `7.4+` or `8.x`, and only replicates cleanly from Redis `<= 7.2` (newer Redis requires logical key-by-key migration). Dragonfly `v2.0+` added loading of Valkey `9` RDB files, while Redis `8` RDB compatibility is undocumented and must be tested explicitly.
-
-## Benchmarks, Performance & Sizing Trade-Offs
-
-| Dimension                              | Valkey `9.2.2` (BSD-3-Clause)                                                | DragonflyDB `v2.1` (DSAL)                                                                                       | Decision Threshold for `Fleet` & Homelab                               |
-| -------------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| **License & Commercial Cap**           | BSD-3-Clause (unrestricted production scale)                                 | DSAL (free up to `100` prod vCPUs incl. replicas)                                                               | Valkey wins unconditionally for open-source / multi-node `Fleet`       |
-| **8-vCPU Read Ceiling (Vendor Test)**  | `811K` ops/sec (`Valkey 9.0`, 8 I/O threads, 64B values)                     | `848K` ops/sec (same Graviton testbed)                                                                          | Virtually tied (`< 5%` gap) on typical 4–8 vCPU homelab/service nodes  |
-| **16-vCPU Read Ceiling (Vendor Test)** | `844K` ops/sec (p99 `1,154 us`; main-thread bound)                           | `1.58M` ops/sec (p99 `784 us`; shared-nothing)                                                                  | Dragonfly pulls ahead (`~1.87x`) only on >=16-vCPU vertical nodes      |
-| **Snapshotting & Memory**              | Opt-in forkless RDB (`+4 B/key`); AOF rewrite & replica full sync still fork | Forkless `io_uring` snapshots; DashTable (~4.3 GB vs 7.5 GB for 100M simple keys vs Redis)                      | Enable `forkless-infrastructure-enabled yes` on Valkey RDB-only caches |
-| **Ecosystem & Feature Parity**         | 100% RESP/Lua/`FUNCTION`/modules/Cluster/Sentinel parity                     | No loadable modules, no `FUNCTION`, declared-key Lua only, no native cluster control plane, experimental AOF v2 | Valkey wins whenever rate-limit Lua, modules, or Cluster are used      |
-
-## Design Trade-Offs & Failure Modes
-
-- **DSAL License Accounting Creep (`DragonflyDB`)**: Because DSAL's `100` production vCPU threshold counts **replicas**, a 3-node HA topology across 2 regions with 16-vCPU nodes (96 vCPUs) sits one failover or scale-up away from license violation—an unacceptable compliance hazard for `Fleet` infrastructure.
-- **Hidden Lua & Module Breakage (`DragonflyDB`)**: Off-the-shelf rate limiters (e.g., Envoy Gateway / application sliding-window Lua scripts) that construct dynamic keys at runtime fail under Dragonfly's undeclared-key restriction unless rewritten.
-- **Valkey `9.2` Partial Forkless Trap**: Operators who enable `forkless-infrastructure-enabled yes` and assume `vm.overcommit_memory` / RAM headroom can be dropped to `1.1x` dataset size will still OOM-kill during `BGREWRITEAOF` or full replica resyncs unless AOF is disabled and replica syncs are budgeted.
-- **Unconfigured `io-threads` (`Valkey`)**: Leaving `io-threads 1` (the default) leaves multi-core hosts severely underutilized; tuning `io-threads` (e.g., `6` on an 8-core host) is essential before concluding a node needs sharding or Dragonfly.
-
-## Cross-Platform, Wasm & Android Implications
-
-- **Linux Kernel (`io_uring`) Constraints**: DragonflyDB relies heavily on Linux `io_uring`, which is frequently blocked or restricted by default seccomp profiles in hardened Kubernetes/gVisor sandboxes and older kernels, whereas Valkey runs portably on standard Linux `epoll`, macOS `kqueue`, and immutable `Talos Linux` pods without relaxing seccomp `io_uring` syscalls.
-- **Android / Wasm Clients**: Neither engine runs inside Android apps or browser Wasm; both serve strictly as server-side RESP caches/session stores behind `Fleet` gateways (Envoy Gateway Redis rate-limit backend, `id` presence/ephemeral pubsub).
-
-## Concrete Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
-
-- **`Fleet`**: Standardize on **Valkey `9.2.2`** (BSD-3-Clause) with `io-threads` tuned per node and `forkless-infrastructure-enabled yes` for RDB-only rate-limiting (`Envoy Gateway` `BackendTrafficPolicy` Redis backend) and ephemeral session caches, avoiding DSAL vCPU-counting overhead and `io_uring` seccomp exceptions on `Talos Linux`.
-- **`id`**: Use Valkey `9.2.2` strictly as a disposable presence/routing/AuthZ-cache layer (never source of truth), keeping Lua scripts portable across local dev and production clusters.
-- **`Launchpad`**: Ship Valkey `9.2.2` in default Nix dev shells and preview stacks so local behavior matches `Fleet` 1:1 (including `FUNCTION`, arbitrary Lua, and RDB format).
-- **`Super` & `Roc`**: Use Valkey `9.2.2` (or `NATS JetStream` where durable ordered streams are required) for ephemeral job locks, leaderboard caches, and matchmaking room state without license friction.
-- **Homelab (`Talos Linux` Threadripper Cluster)**: Default to Valkey `9.2.2`; only consider DragonflyDB `v2.1` on an isolated, non-replicated, >=16-vCPU ephemeral benchmark/feature-cache node where zero Lua/module compatibility is required.
-
-## Epistemic Hygiene: Verified Facts vs. Vendor Claims vs. Speculation
-
-- **Verified Facts**:
-  - Dragonfly `v2.1` (released November 4, 2026) switched from BSL 1.1 to DSAL with a 100 production vCPU cap including replicas (JusDB Blog, Nov 5, 2026; DragonflyDB Releases).
-  - Valkey is BSD-3-Clause under the Linux Foundation; `Valkey 9.2.0-rc1` (September 16, 2026) introduced opt-in forkless RDB saves via startup-immutable `forkless-infrastructure-enabled yes` (+4 bytes/key metadata) and `bgsave-default-method forkless`, while `BGREWRITEAOF` and replica full syncs still fork in `9.2.0-rc1` (DragonflyDB technical analysis citing Valkey PR/docs).
-  - Dragonfly lacks loadable modules, `FUNCTION`, and a native cluster control plane, and restricts Lua scripts to declared keys by default (JusDB Blog).
-- **Vendor Claims**:
-  - DragonflyDB's own benchmarks report `3.8M` QPS on `c6gn.16xlarge` (25x single-process Redis), DashTable storing 100M simple keys in ~4.3 GB vs. ~7.5 GB on Redis, and Graviton read tests of `848K` vs `811K` ops/sec at 8 vCPUs and `1.58M` vs `844K` ops/sec (p99 `784` vs `1,154 us`) against Valkey 9.0 at 16 vCPUs (`dragonflydb.io`, Nov 25, 2026). As JusDB notes, published comparisons use vendor-chosen baselines and 64-byte values without persistence.
-- **Speculation / Design Recommendations**:
-  - Production tail-latency behavior for our specific `Envoy Gateway` rate-limit and `id` presence workloads should be validated via `memtier_benchmark` and real traffic replay before sizing cluster shards, rather than extrapolating from 64-byte synthetic benchmarks.
-
-## Related Catalog Entries
-
-- [DragonflyDB (`v2.1`, 2025–Dec 2026) Deep Dive](./dragonflydb-v21-2025-2026-shared-nothing-io-uring-dsal-license-change-and-redbus-benchmarks-vs-valkey-2026.md)
-- [Valkey (`8.1`–`9.2.2`, 2025–Dec 2026) Deep Dive](./valkey-81-to-922-2025-2026-forkless-bgsave-compressed-replication-btree-zsets-acl-roles-and-sentinel-cves-2026.md)
-- [Valkey `9.2` Forkless Cache & Streams vs. NATS JetStream and rqlite for `id`, `fleet` & `super`](./valkey-92-forkless-cache-and-streams-vs-nats-jetstream-and-rqlite-for-id-fleet-and-super-2026.md)
-
-## Primary Citations
-
-- [JusDB Blog — _Dragonfly vs Valkey vs Redis in 2026_ (Nov 5, 2026)](https://www.jusdb.com/blog/dragonfly-vs-valkey-vs-redis)
-- [DragonflyDB — _Why Does Redis Memory Spike During BGSAVE?_ (Valkey `9.2` Forkless Analysis)](https://www.dragonflydb.io/guides/redis-bgsave-memory-spike)
-- [DragonflyDB — _In-Memory Database Comparison_ (Graviton Benchmarks vs. Valkey `9.0`, Nov 25, 2026)](https://www.dragonflydb.io/guides/dragonfly-vs-redis-for-real-time-feature-stores-an-in-memory-database-comparison)
-- [GitHub — `dragonflydb/dragonfly` Releases (`v2.1`, DSAL)](https://github.com/dragonflydb/dragonfly/releases)
-- [Valkey Official Site](https://valkey.io/)
+| Dimension                 | Valkey `9.2.2`                                                           | DragonflyDB `v2.1`                                                   |
+| :------------------------ | :----------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| **License**               | BSD-3-Clause (Linux Foundation)                                          | DSAL (Source-Available, changed from BSL 1.1 in `v2.1`)              |
+| **Snapshotting**          | Forkless `BGSAVE` + LZ4/Zstd compression                                 | Forkless `io_uring` snapshots (watch LIST snapshot bloat)            |
+| **Scaling Model**         | Single-thread core + I/O threads; mature Cluster + atomic slot migration | Shared-nothing thread-per-core vertical scaling (>1M QPS/node)       |
+| **Tail Latency & Parity** | Stronger p99.9 on `ZADD`/`SET`/`GET`; 100% RESP/Lua/eviction parity      | Higher avg throughput; narrower eviction policies & cluster Lua gaps |
+| **Recommendation**        | **Default choice** for `id`, `fleet`, `launchpad` & homelab              | Niche single-node ultra-high-QPS cache only                          |

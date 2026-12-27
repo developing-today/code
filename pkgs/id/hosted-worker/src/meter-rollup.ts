@@ -64,14 +64,6 @@ interface DriverState {
   active: number;
   first_seen: number;
   daily_requests: number;
-  /** Where this day's pass began (#31790). A pass that did not finish
-   * by the end of its day hands its cursor to the next day, which
-   * starts there, runs to the end of the bindings, wraps to the start
-   * and stops where it began; so a binding late in the order is still
-   * reached when one day's ticks cannot cover every binding. */
-  start: string;
-  /** True once the pass has wrapped past the last binding. */
-  wrapped: boolean;
 }
 
 interface ListStatement {
@@ -80,18 +72,16 @@ interface ListStatement {
   run?(): Promise<unknown>;
 }
 
-const fresh = (day: string, start = ""): DriverState => ({
+const fresh = (day: string): DriverState => ({
   v: 1,
   day,
-  after: start,
+  after: "",
   done: false,
   written: 0,
   failures: 0,
   active: 0,
   first_seen: 0,
   daily_requests: 0,
-  start,
-  wrapped: false,
 });
 
 const tallyField = (value: unknown): number | null =>
@@ -105,18 +95,6 @@ async function readState(db: TenancyDatabase, day: string): Promise<DriverState>
   if (row === null) return fresh(day);
   try {
     const s = JSON.parse(String(row.value)) as DriverState;
-    // An earlier day's pass that stopped part way: today's starts at
-    // its cursor, so the bindings it never reached come first.
-    if (
-      s.v === 1 &&
-      typeof s.day === "string" &&
-      s.day < day &&
-      s.done === false &&
-      typeof s.after === "string" &&
-      s.after !== ""
-    ) {
-      return fresh(day, s.after);
-    }
     if (
       s.v === 1 &&
       s.day === day &&
@@ -134,11 +112,8 @@ async function readState(db: TenancyDatabase, day: string): Promise<DriverState>
       const active = tallyField(s.active);
       const firstSeen = tallyField(s.first_seen);
       const daily = tallyField(s.daily_requests);
-      // A state saved before the carried cursor began at the start.
-      const start = s.start === undefined ? "" : typeof s.start === "string" ? s.start : null;
-      const wrapped = s.wrapped === undefined ? false : typeof s.wrapped === "boolean" ? s.wrapped : null;
-      if (active !== null && firstSeen !== null && daily !== null && start !== null && wrapped !== null) {
-        return { ...s, active, first_seen: firstSeen, daily_requests: daily, start, wrapped };
+      if (active !== null && firstSeen !== null && daily !== null) {
+        return { ...s, active, first_seen: firstSeen, daily_requests: daily };
       }
     }
   } catch {
@@ -215,10 +190,8 @@ export async function readBindingRollup(
  * at a time, up to `maxBindings` (each costs one registry read, one
  * object call and one row write). Never throws for one binding;
  * returns the saved state, or null when no tenancy registry is bound.
- * At the default, each tick covers 200 bindings and the worker's two
- * crons give 28 ticks a day, so a pass covers about 5,600 bindings a
- * day. Past that, a pass carries into the next day (#31790), so each
- * binding is still rolled up in turn, less often than daily. */
+ * At the default, one six-hourly tick covers 200 bindings, so a pass
+ * covers 800 a day; more needs a faster cron or a queue fan-out. */
 export async function meterTick(
   env: MeterDriverEnv,
   userStubFor: UserStubFor,
@@ -243,12 +216,10 @@ export async function meterTick(
             // readiness tally compares without a read per binding.
             `SELECT b.binding_id AS binding_id, b.account_id AS account_id, a.meter_rollup AS previous
                FROM binding b LEFT JOIN account a ON a.account_id = b.account_id
-              WHERE b.binding_id > ? AND (? = '' OR b.binding_id <= ?)
-                AND b.status = 'active' ORDER BY b.binding_id LIMIT ?`,
+              WHERE b.binding_id > ? AND b.status = 'active' ORDER BY b.binding_id LIMIT ?`,
           ) as unknown as ListStatement
         )
-          // After wrapping, the pass stops at the binding it began after.
-          .bind(state.after, state.wrapped ? state.start : "", state.wrapped ? state.start : "", limit)
+          .bind(state.after, limit)
           .all<{ binding_id: string; account_id?: string | null; previous?: string | null }>()
       ).results ?? [];
     const outcomes = new Array<{ bindingId: string; ok: boolean; daily?: number | null }>(rows.length);
@@ -298,16 +269,8 @@ export async function meterTick(
       state.after = outcome.bindingId;
     }
     budget -= rows.length;
-    if (rows.length < limit) {
-      if (!state.wrapped && state.start !== "") {
-        // The end of the bindings: go round to the first ones, which a
-        // pass begun part way has not reached today.
-        state.wrapped = true;
-        state.after = "";
-      } else {
-        state.done = true;
-      }
-    }
+    if (rows.length < limit) state.done = true;
+    if (rows.length === 0) break;
   }
   await writeState(db, state);
   // The day's pass is complete: record what Workers for Platforms

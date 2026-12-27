@@ -1,8 +1,3 @@
-//! ABI.md drift audit (Run 118, 2026-12-27T03:05:58Z, base_sha c5d3918d0492): pure safe Rust
-//! contract/proptest suite for `id_caps::conformance_kit` with zero `unsafe` blocks,
-//! FFI exports, or Roc host shims; zero drift against
-//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
-//! Refs #20792, Refs #20785
 //! Contract tests pinning the live `id_caps::conformance_kit` surface against
 //! `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md` (which currently has zero mentions
 //! of `conformance_kit`, `ConformanceSuite`, `ConformanceCaseResult`,

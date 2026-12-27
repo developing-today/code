@@ -20,9 +20,6 @@ Commands work the same on every host:
   the new document.
 - `example`, `reset` and `help`.
 - `challenge` starts the arcade challenge (below); `quit` or `off` leaves it.
-  Aliases fold to the same verbs (`play`/`start`, `exit`/`stop`, `continue`,
-  `clue`, `guess <n>`, `score`/`status`, `fmt`, `validate`), and commands are
-  case-insensitive, so declared button labels work typed verbatim.
 
 ## Arcade challenge
 
@@ -30,46 +27,30 @@ Commands work the same on every host:
 counting JSON values with `check`, counting TOML lines from `format`,
 counting KDL nodes, counting `minify` bytes, and counting the lines a
 JSON-to-KDL conversion produces. Documents grow every round and again at
-every level, and the session seed rotates which syntax each round asks
-about and shifts every document size; each new run advances the seed, so a
-memorised answer table does not replay after a reset, quit or loss.
-Answer with `answer <n>` or a bare number. A correct answer
+every level. Answer with `answer <n>` or a bare number. A correct answer
 scores 100 points plus 25 per round past the first, 50 per level past the
 first and a 10-point streak bonus per consecutive correct answer; winning
-adds 50 points per remaining life and a grade from S to D. `hint` costs
-30 points plus 10 per level past the first, once per round; it is never
-a dead control in round 1 and never free — what the score cannot pay yet
-is carried as hint debt against the next correct answer. A wrong answer
-loses one of 3 lives (2 from level 10) and resets the streak; losing the
-last life ends the run and reveals the answer. `status` re-shows the HUD
-and question without touching the run.
+adds 50 points per remaining life and a grade from S to D. `hint` costs 30
+points once per round and is refused (with a notice, no points taken)
+until the run score can pay for it. A wrong answer loses one of 3 lives and resets the
+streak; losing the last life ends the run and reveals the answer.
 
 DANGER: challenge mode pauses document commands and leaves the document
 untouched; `quit` or `off` restores the exact pre-challenge view (quitting
 mid-run abandons that run's score). After a win or loss, `next` banks the
 run score and starts a harder level (up to 20, where `next` banks and
-replays the top level); quitting, restarting a finished run with
-`challenge`, or `reset` banks its score too and keeps the reached level —
-dropping back to level 1 would make farming the easiest documents
-optimal — and `reset` restarts the current level without dropping the
-document, banked score, level, seed or pin. Commands are case-insensitive, including
+replays the top level); quitting or restarting a finished run banks its
+score too, and `reset` restarts the current level without dropping the
+document, banked score or pin. Commands are case-insensitive, including
 button labels such as `Help`, `Reset` and `Example`. The view declares a
 state-specific button row — `Buttons: [Challenge] [Example] [Format]
-[Minify] [Check] [Help]` while idle, `Buttons: [Hint] [Reset] [Status]
-[Quit] [Help]` while playing, `Buttons: [Next] [Challenge] [Reset]
-[Status] [Quit] [Help]` after a run — and a HUD line with the goal, level,
-round, score, banked score, lives, streak and any hint debt. Challenge
-state (now including the additive `seed` and `debt` fields) is stored in
-snapshots only once a run, banked score, preserved level or nonzero seed
-exists, so untouched idle snapshots and records are byte-identical to
-before and legacy snapshots — including older challenge snapshots without
-`seed`/`debt` — restore as before. Malformed or unreachable challenge
-state fails closed like other corrupt snapshots: score is capped at the
-maximum earnable by that round and level, banked at a lifetime bound,
-debt at one hint, and the stored view must be exactly the view those
-fields regenerate, so a forged snapshot cannot inject a fake question,
-answer or verdict (snapshots are unsigned, so a merely plausible score
-within those bounds cannot be distinguished from an earned one).
+[Minify] [Check] [Help]` while idle, `Buttons: [Hint] [Quit] [Help]` while
+playing, `Buttons: [Next] [Challenge] [Quit] [Help]` after a run — and a
+HUD line with the goal, level, round, score, banked score, lives and
+streak. Challenge state is stored in snapshots only once a run exists (or a
+banked score survives quitting), so idle snapshots and records are
+byte-identical to before and legacy snapshots restore with the challenge
+off; malformed challenge state fails closed like other corrupt snapshots.
 
 ## Errors
 
@@ -118,19 +99,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/data-schema-format/program/bui
 node pkgs/id/apps/data-schema-format/test-web.mjs
 ```
 
-`test-web.mjs` instantiates `web/data-schema-format-web.wasm` via
-`../../examples/roc-web-wasm/web/runtime.mjs`, compares the browser build with
-JavaScript's own `JSON.parse` and `JSON.stringify` on seeded random documents,
-and verifies the worked examples, round-trip conversions, challenge smoke flow,
-and snapshot restore.
-
-Build outputs and adapter entrypoints:
-
-- `program/build.sh` builds `program/data-schema-format.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
-- `web/build.sh` builds `web/data-schema-format-web.wasm` with the same WASM pipeline and checks `wasm_size_budget data-schema-format data-schema-format-web.wasm`.
-- `stdio/build.sh` builds `stdio/data-schema-format-stdio` (`--target=x64musl`).
-- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
-- `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`.
+`test-web.mjs` compares the browser build with JavaScript's own `JSON.parse`
+and `JSON.stringify` on seeded random documents.
 
 ## Manifest metadata
 
@@ -140,4 +110,4 @@ Declared in `app.toml`:
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/data-schema-format"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/data-schema-format-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 81 inline `expect` tests)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 75 inline `expect` tests)
