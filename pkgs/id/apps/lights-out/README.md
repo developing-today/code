@@ -76,4 +76,5 @@ All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lights-out"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 24 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 24 `expect` tests, plus `test-web.mjs`)
+- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `Game.stdio_program`
