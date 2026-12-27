@@ -2595,7 +2595,7 @@ mod tests {
             ),
             (
                 "[secrets]\nop_connect_read = true\nop_connect_url = \"http://connect.example\"\nop_connect_token_file = \"token\"\n",
-                "https",
+                "HTTPS",
             ),
         ] {
             let (_dir, path) = write_temp(config);
