@@ -80,6 +80,9 @@ async function exercise(browsers, peer) {
   const pages = [];
   const joins = [[], []], ranges = [[], []], errors = [];
   let stale = false, completed = false;
+  let race = false;
+  const arrivals = new Set();
+  const signed = Promise.withResolvers();
   try {
     const { saved, pm, opening, proof, authority } = await graphFixture();
     const init = await native.request({ action: "init", saved, pm, opening, authority, peer, origin });
@@ -100,7 +103,17 @@ async function exercise(browsers, peer) {
       }));
       await page.exposeFunction("connectReplica", () =>
         native.request({ action: "connect", sender, stale }));
-      await page.exposeFunction("signFrame", frame => native.request({ action: "sign", sender, frame }));
+      await page.exposeFunction("signFrame", async frame => {
+        const reply = await native.request({ action: "sign", sender, frame });
+        // Hold the signed proposals until both independent nodes have
+        // prepared the same version. No client sees the winner in advance.
+        if (race && !arrivals.has(sender)) {
+          arrivals.add(sender);
+          if (arrivals.size === 2) signed.resolve();
+          await signed.promise;
+        }
+        return reply;
+      });
       await page.exposeFunction("verifyFrame", (batch, frame, header) =>
         native.request({ action: "verify", sender, batch, frame, header }));
       await page.goto(origin);
@@ -123,8 +136,9 @@ async function exercise(browsers, peer) {
         ...window.client.read(), text: window.original.textContent,
       }))));
       assert.deepEqual(states[0], states[1]);
-      assert.equal(states[0].text, expected);
-      assert.equal(states[0].pm.content[0].content[0].text, expected);
+      if (typeof expected === "string") assert.equal(states[0].text, expected);
+      else assert.match(states[0].text, expected);
+      assert.equal(states[0].pm.content[0].content[0].text, states[0].text);
       return states[0];
     };
     await edit(a, "a");
@@ -153,11 +167,15 @@ async function exercise(browsers, peer) {
     await wait(b, 6);
     await wait(a, 5, "Offline");
     await rejoin(a);
-    const final = await converge(6, "draftabcd!e");
+    await converge(6, "draftabcd!e");
+    race = true;
+    await Promise.all([edit(a, "x"), edit(b, "y")]);
+    const final = await converge(8, /^draftabcd!e(xy|yx)$/);
+    assert.equal(arrivals.size, 2);
     assert.deepEqual(joins, [[[0, 0], [5, 6]], [[0, 0], [2, 4]]]);
     assert.deepEqual(ranges, [[5], [2, 3]]);
     const reopened = await native.request({ action: "restart" });
-    await Promise.all(pages.map(page => wait(page, 6, "Offline")));
+    await Promise.all(pages.map(page => wait(page, 8, "Offline")));
     assert.deepEqual(reopened.pm, final.pm);
     assert.deepEqual(reopened.through, final.through);
     assert.equal(reopened.version, final.version);
@@ -169,7 +187,7 @@ async function exercise(browsers, peer) {
     assert.deepEqual(requests, []);
     completed = true;
     console.log("ID app editors converged", { carrier: peer ? "iroh" : "WS",
-      joins, ranges, staleRefused: true, reopened: reopened.version, revoked: true });
+      joins, ranges, staleRefused: true, concurrent: arrivals.size, reopened: reopened.version, revoked: true });
   } finally {
     for (const page of pages) await page.context().close();
     http.closeAllConnections();

@@ -450,5 +450,5 @@ set, run `node web/scripts/collab-graph-app.mjs` from `pkgs/id`. This
 requires the native authority in socket mode. The test loads the built
 application in two Chromium processes and types into both editors. Both
 WS and iroh must reject stale admission, replay positions 2 and 3 and a
-lost acknowledgement at 5, then match both replica logs and the reopened
-host through version 6. Withdrawing the grant must remove each view.
+lost acknowledgement at 5, resolve concurrent edits signed against the same version, then match both replica logs and the reopened
+host through version 8. Withdrawing the grant must remove each view.
