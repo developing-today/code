@@ -2064,7 +2064,11 @@ class ColdStore:
         groups = ", ".join(one_group for _ in range(nrows))
         updates = [c for c in cols if c not in pk]
         if updates:
-            action = "DO UPDATE SET " + ", ".join(f"{c}=excluded.{c}" for c in updates)
+            assignments = ", ".join(f"{c}=excluded.{c}" for c in updates)
+            # SQLite IS NOT treats NULL -> NULL as unchanged but catches
+            # transitions in either direction. Qualify the stored row.
+            changed = " OR ".join(f"{table}.{c} IS NOT excluded.{c}" for c in updates)
+            action = f"DO UPDATE SET {assignments} WHERE {changed}"
         else:
             action = "DO NOTHING"
         return (
@@ -2123,6 +2127,8 @@ class ColdStore:
             return total
         token, url = self._d1_endpoint()
         retries = 0
+        for table in counts.values():
+            table["changes"] = 0
         for stmt in statements:
             status, resp, used = self._d1_sync_post(token, url, stmt)
             retries += used
@@ -2140,6 +2146,23 @@ class ColdStore:
                     f"D1 sync rejected a {stmt['table']} statement: "
                     f"{_d1_first_error_message(payload) or 'unknown error'}"
                 )
+            result = payload.get("result")
+            entry = (
+                result[0] if isinstance(result, list) and len(result) == 1 else result
+            )
+            meta = entry.get("meta") if isinstance(entry, dict) else None
+            changes = meta.get("changes") if isinstance(meta, dict) else None
+            table = counts[stmt["table"]]
+            if type(changes) is not int or not 0 <= changes <= stmt["rows"]:
+                # Rows sent are not a substitute for confirmed changes.
+                table["changes"] = None
+            elif table["changes"] is not None:
+                table["changes"] += changes
+        total["changes"] = (
+            sum(c["changes"] for c in counts.values())
+            if all(c["changes"] is not None for c in counts.values())
+            else None
+        )
         total["retries"] = retries
         return total
 
@@ -3127,6 +3150,10 @@ def main(argv=None) -> int:
                 f"total: {verb} {result['statements']} statement(s), "
                 f"{result['rows']} row(s)"
             )
+            if not result["dry_run"]:
+                changes = result["changes"]
+                value = "not reported by D1" if changes is None else str(changes)
+                print(f"total: manifest rows inserted or updated: {value}")
         elif args.cmd == "prune-backups":
             plans = store.prune_backups(args.db, apply=args.apply)
             for plan in plans:

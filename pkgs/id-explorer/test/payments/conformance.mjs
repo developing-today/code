@@ -55,7 +55,8 @@ export async function conformance(t, create) {
     assert.equal((await ledger.account(bob.id)).available, "13");
     assert.equal((await ledger.account(alice.id)).available, "9007199254740980");
     assert.deepEqual(sale.outputs.at(-1), { kind: "fee", account: "fees", balance: "available", amount: "0" });
-    const undo = { kind: "reversal", actor: admin, reversal_of: sale.tx_id, rationale: "operator-review",
+    const undo = { kind: "reversal", actor: { ...admin, admin_id: operator.id },
+      reversal_of: sale.tx_id, rationale: "operator-review",
       amount: "13", from: bob.id, to: alice.id };
     const compensation = await ledger.submit(await proposal(unit, "undo", [undo], [operator]));
     assert.equal(compensation.status, "settled");
