@@ -85,6 +85,7 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     offline-working-set parity suites (`tests/native_shell_parity_1245z.rs`,
     `tests/native_shell_parity_1443z.rs`,
     `tests/native_shell_parity_1530z.rs`,
+    `tests/native_shell_parity_1737z.rs`,
     `tests/native_shell_scene_and_form_1028z.rs`).
 
 ## Recorded shells v1 capability statements
