@@ -1,5 +1,12 @@
 //! Validated, transport-neutral presentations emitted by world programs.
 //!
+//! This module deliberately uses the `world_presentation.rs` +
+//! `world_presentation/` layout (the current Rust idiom for a module
+//! with submodules) rather than moving the file to
+//! `world_presentation/mod.rs`: the rename is pure churn across every
+//! path reference and gains no clarity.
+#![allow(clippy::self_named_module_files)]
+//!
 //! Legacy UTF-8 text remains valid. A program opts into a portable screen by
 //! returning the versioned `kind: screen` JSON document parsed here. Guests
 //! never supply terminal escapes, HTML, or CSS: adapters render this value

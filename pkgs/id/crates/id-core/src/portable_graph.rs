@@ -1,5 +1,12 @@
 //! Portable ID graph descriptors and graph-pack bytes, without storage or network access.
 //!
+//! This module deliberately uses the `portable_graph.rs` +
+//! `portable_graph/` layout (the current Rust idiom for a module with
+//! submodules) rather than moving the file to
+//! `portable_graph/mod.rs`: the rename is pure churn across every
+//! path reference and gains no clarity.
+#![allow(clippy::self_named_module_files)]
+//!
 //! IDs are ordinary raw content IDs of canonical UTF-8 JSON. A file's bytes
 //! have a separate ID, so moving them between inline and bucket storage
 //! changes neither its descriptor nor any link referring to it.
