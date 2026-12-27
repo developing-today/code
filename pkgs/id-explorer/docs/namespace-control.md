@@ -39,3 +39,25 @@ The existing account primary is permanent. Explicit, authenticated
 account consolidation can preserve it as an alias under the survivor.
 Federation links alone never trigger consolidation. The server records
 the change without handling payment or providing a reversal window.
+
+## Dormancy and succession
+
+The #32495 catalog records operator detections on a signed `detect`
+command. An unused name becomes eligible after 90 days. A used one
+requires 24 calendar months of verified account inactivity. Policy can
+change the timers. A notice at 12 further months changes no ownership.
+The private `dormant` list checks the current era, classification and
+use before displaying a record. Delivery uses a separate notice outbox.
+
+An interested account signs `request-claim`. A separate owner or operator
+signature approves that request. A stale request cannot transfer a name.
+A succession designation names a successor and a graph commitment to the
+conditions. Its owner can cancel it. Only an operator can activate it,
+after independent verification of the current conditions. Recovery without
+a designation goes through the dispute process.
+
+Standing facts record a direction and evidence. They confer no rights or
+holding quota. The independent bulk rate policy defaults to 64 successful
+new claims per account in a rolling minute. Supply `bulkPolicy` with
+`limit` and `windowMs` to configure this at the authority. Failed writes
+and idempotent retries consume no additional capacity.
