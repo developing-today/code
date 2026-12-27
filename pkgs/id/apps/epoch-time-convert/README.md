@@ -39,3 +39,12 @@ node test-web.mjs
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/epoch-time-convert-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/epoch-time-convert-stdio` (`--target=x64musl`).
 - `node test-web.mjs` loads `web/epoch-time-convert-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` and checks `2,469` conversions and snapshot round-trips (`410` timestamps across `6` UTC offsets `0`, `+05:30`, `-05:00`, `+14:00`, `-14:00`, `+00:45`, plus `9` duration round-trips) against JavaScript's `Date` oracle.
+
+## Host ABI & Platform Contracts
+
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **World platform (`program/main.roc`)**: exports `App.program` via `Panel.keep_status` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/epoch-time-convert"`, `mode = "adapter"`, `wasm_bundle = "web/epoch-time-convert-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{{}}"`; no host capability requests).
