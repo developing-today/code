@@ -234,6 +234,11 @@ class TestLaunchStep(unittest.TestCase):
             argv = [str(part) for part in cmd]
             if "repo-queue" in argv[0] and ("claim" in argv or "park" in argv):
                 return handback_fake(cmd, **kwargs)
+            if argv[1:3] == ["gh", "sync-labels"]:
+                # Held-label gate (#7670) reads through `fleet gh
+                # sync-labels` (#10973): no held labels here.
+                calls["gh"].append(argv)
+                return Result(0, "[]")
             if argv and argv[0] == "gh":
                 calls["gh"].append(argv)
                 if "view" in argv:
