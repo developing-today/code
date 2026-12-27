@@ -146,7 +146,7 @@ proptest! {
         let mut cand_manifest = cand_bundle.manifest().clone();
         if change_abi {
             cand_manifest.abi = AbiDescriptor {
-                major: installed.abi.major.saturating_add(1),
+                version: installed.abi.version.saturating_add(1),
                 ..installed.abi.clone()
             };
         }
