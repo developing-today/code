@@ -134,7 +134,7 @@ proptest! {
         // Claiming id_a with a corrupted signature fails with BadSignature (crypto failure).
         let bad_sig_err =
             verify_bound_signature(&reg, &id_a, &vk, &preimage, &bad_sig).unwrap_err();
-        prop_assert_eq!(bad_sig_err, BindingError::BadSignature);
+        prop_assert_eq!(bad_sig_err.clone(), BindingError::BadSignature);
         prop_assert_eq!(bad_sig_err.label(), "bad_signature");
         prop_assert!(!bad_sig_err.is_identity_failure());
     }
