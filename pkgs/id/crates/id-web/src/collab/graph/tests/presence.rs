@@ -271,7 +271,10 @@ fn closed_note_replay_requires_the_real_owner_and_an_attested_checkpoint() -> Re
     assert_eq!(verified.pm, pm);
     assert_eq!(verified.through, Some(through.clone()));
     let unsigned = hex(7);
-    log.checkpoint(&session.doc, &unsigned, &[saved.head], Some(through), &pm)?;
+    // The unsigned projection is a sibling of the witnessed revision,
+    // sharing its operation frontier and the original signed parent.
+    log.checkpoint(&session.doc, &unsigned, &parents, Some(through), &pm)?;
+    assert!(log.snapshot(&session.doc, &unsigned, "private").is_ok());
     assert!(replay(&unsigned, owner, owner).is_err());
     Ok(())
 }
