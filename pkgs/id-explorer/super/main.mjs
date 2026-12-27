@@ -13,7 +13,7 @@ import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
 import {movement,near,catalog,gap,SPRINT_HOLD_SEC} from './play.mjs'
-import {options,settings,tapTarget,pollGamepad} from './controls.mjs'
+import {arrangeShortcuts,options,settings,tapTarget,pollGamepad} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls,layoutControls} from './touch.mjs'
@@ -1150,16 +1150,8 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
-  const mouse=matchMedia('(hover: hover), (pointer: fine)')
-  mouse.addEventListener('change',applyChatButton)
-  function applyChatButton(){
-    const talk=$('talk')
-    // hotel.css hides the touch footer when a mouse is present, unless the
-    // stick is forced on. Chat moves to the top bar there to stay visible.
-    if(talk){
-      if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
-      else $('controls').append(talk)
-    }
+  function applyShortcuts(){
+    arrangeShortcuts(document,preferences)
     const padToggle=$('pad-toggle')
     if(padToggle){
       const mode=['on','off'].includes(preferences.showPad)?preferences.showPad:'auto'
@@ -1176,7 +1168,7 @@ if (HAS_DOM) {
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
-      applyChatButton()
+      applyShortcuts()
       api.layout.apply()
       walker.cancel();wake()
     })
@@ -1548,7 +1540,7 @@ if (HAS_DOM) {
     const commandHost=createSuperCommandHost({
       storage:localStorage,local,save,preferences,
       user:()=>scope,
-      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyChatButton();wake()},
+      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyShortcuts();api.layout?.apply();wake()},
       safety:{
         muteUser:id=>api.chatLog?.({op:'mute',peer:id}),
         blockMessage:id=>{const seq=Number(id);if(Number.isSafeInteger(seq)&&seq>0){api.chatLog?.({op:'block-message',seq});api.chatBlocked?.(seq)}},
@@ -1582,7 +1574,7 @@ if (HAS_DOM) {
         save('controls',preferences)
         log('settings',{...preferences})
         touch?.configure(preferences)
-        applyChatButton()
+        applyShortcuts()
         api.layout.apply()
         walker.cancel();wake()
       }
@@ -2359,7 +2351,7 @@ if (HAS_DOM) {
     })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
-    applyChatButton()
+    applyShortcuts()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))

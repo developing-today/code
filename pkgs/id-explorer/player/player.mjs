@@ -53,7 +53,7 @@ import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGri
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
+import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -3920,6 +3920,7 @@ async function start() {
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (immersive) cabinetTools();
+  if (!replay) installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
   if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;

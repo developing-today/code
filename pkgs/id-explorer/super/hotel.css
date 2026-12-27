@@ -230,14 +230,14 @@ small {
   -webkit-touch-callout: none;
 }
 #hud button,
-#controls #talk {
+#hud-bottom button {
   display: flex;
   gap: 7px;
   min-width: 44px;
   padding: 9px;
 }
 #hud svg,
-#controls #talk svg,
+#hud-bottom svg,
 #commands svg,
 #stick svg {
   fill: none;
@@ -1042,17 +1042,21 @@ body:has(#compose:not([hidden])) .goto-banner {
 }
 #layout-editor > div {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   max-width: 440px;
   margin: auto;
   background: var(--ink);
-  padding: 3px 6px;
+  padding: max(3px, env(safe-area-inset-top)) 6px 3px;
   gap: 3px;
   font-size: 12px;
 }
 #layout-editor input {
   grid-column: span 2;
   width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  height: 36px;
   accent-color: var(--mint);
 }
 #layout-editor button {
@@ -1384,12 +1388,62 @@ html[data-id-theme][data-id-theme]
   outline-offset: -3px;
 }
 
-/* Chat button lives near the bottom by default (Settings can move it to the top). */
-#controls #talk {
-  align-self: flex-end;
-  gap: 7px;
-  min-width: 44px;
-  padding: 9px;
+/* Shortcuts remain reachable independently of the movement pad. */
+#hud-bottom {
+  position: fixed;
+  z-index: 3;
+  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+#hud-bottom button {
+  pointer-events: auto;
+  height: 44px;
+  padding: 6px;
+  align-items: center;
+  justify-content: center;
+}
+#hud {
+  justify-content: flex-end;
+}
+body:has(#hud-bottom > button:not([hidden])) :is(#controls, #keys) {
+  margin-bottom: 54px;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body:has(#hud-bottom > button:not([hidden])) #hint {
+    margin-bottom: 54px;
+  }
+}
+body:has(#compose:not([hidden])) #hud-bottom,
+[data-layout-hidden] {
+  display: none !important;
+}
+#controls.measuring {
+  display: flex !important;
+  visibility: hidden;
+}
+#controls.measuring #stick {
+  display: grid !important;
+}
+#controls.measuring #commands button[data-layout-hidden]:not([hidden]) {
+  display: flex !important;
+}
+body:has(#layout-editor[open]) #panel {
+  visibility: hidden;
+}
+.control-prefs h3 {
+  margin: 8px 0 0;
+  border-bottom: 1px solid var(--id-border);
+  padding-bottom: 5px;
+  font-size: 15px;
+  color: var(--mint);
+}
+.control-prefs > button:first-child,
+#layout-editor > div button:first-of-type:not(:disabled) {
+  background: var(--mint);
+  color: var(--ink);
 }
 
 /* Scoped Third-Party Credits & License Notices inside Super dialog panel. */

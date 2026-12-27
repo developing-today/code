@@ -57,6 +57,7 @@
         </button>
         <button type="button" id="pause" hidden>Pause</button>
         <button type="button" id="step" hidden>Step</button>
+        <button type="button" id="layout-open" aria-haspopup="dialog" hidden>Layout</button>
         <button type="button" id="restart" disabled>Restart</button>
       </header>
       <div id="player-card"></div>
@@ -272,5 +273,22 @@
       id="game-dialog"
       aria-label="Midway games"
     ></dialog>
+    <dialog id="deck-editor" aria-label="Customize controls">
+      <div class="deck-tools">
+        <select id="deck-item" aria-label="Control"></select>
+        <input type="range" id="deck-size" min="44" max="192" aria-label="Control size" />
+        <button type="button" id="deck-hide">Hide</button>
+        <select id="deck-bar" aria-label="Toolbar position">
+          <option value="top">Top bar</option>
+          <option value="bottom">Bottom bar</option>
+        </select>
+        <label><input type="checkbox" id="deck-hints" /> Hints</label>
+        <button type="button" id="deck-reset">Reset</button>
+        <button type="button" id="deck-cancel">Cancel</button>
+        <button type="button" class="primary" id="deck-save">Save</button>
+        <small id="deck-info" role="status"></small>
+      </div>
+      <div id="deck-preview"></div>
+    </dialog>
   </body>
 </html>

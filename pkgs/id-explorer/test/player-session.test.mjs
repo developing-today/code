@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bindSessionFilters, playControlsHidden } from "../player/default-controls.mjs";
+import { bindSessionFilters, deckBox, playControlsHidden } from "../player/default-controls.mjs";
 
 const modes = ["all", "play", "saves", "share"];
 
@@ -82,4 +82,23 @@ test("oracle: session HTML and CSS agree with the player input state", () => {
   // not fire again when leaving Options.
   const poll = source.slice(source.indexOf("const edges = gamepadEdges("), source.indexOf("gamepadControls = { destroy()"));
   assert.match(poll, /held = edges\.held;[\s\S]*playControlsHidden\(document\.body\)[\s\S]*return;\s*for \(const token of edges\.pressed\) input\(token\)/);
+});
+
+test("deck edit mode suppresses play until the editor closes", () => {
+  const { body } = session();
+  body.dataset.editDeck = "true";
+  assert.equal(playControlsHidden(body), true);
+  delete body.dataset.editDeck;
+  assert.equal(playControlsHidden(body), false);
+});
+
+test("floating deck controls remain reachable on rotation and invalid sizes", () => {
+  for (const [w, h] of [[320,568], [568,320], [1024,768]]) {
+    for (const size of [NaN, -1, 400]) {
+      const box = deckBox({size, x: -1, y: 2}, w, h, true);
+      assert.ok(box.size >= 76 && box.size <= 192);
+      assert.equal(box.left, 8);
+      assert.equal(box.top + box.size, h - 64);
+    }
+  }
 });
