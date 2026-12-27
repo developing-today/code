@@ -84,7 +84,7 @@ async function fixture(t) {
     assert.deepEqual(tx, evidence.tx);
     assert.ok(await verifyAppTransaction(registry, { ...evidence, tx }, authority.id));
   }
-  return { application, buyer, recipient, issue, ledger, physical, submit, historical, restart };
+  return { application, buyer, recipient, operator, issue, ledger, physical, submit, historical, restart };
 }
 
 test("#32865 rotation keeps one physical treasury, historical signatures and both cumulative limits", async t => {
@@ -155,4 +155,29 @@ test("#32865 an already funded key cannot alias a different account into an app 
   assert.equal(spent("charge"), "6");
   assert.equal(spent("grant"), undefined);
   await historical(original);
+});
+
+test("#32865 a current signer can read the historical statement and a reversal posts to the same wallet", async t => {
+  const { application, ledger, submit, buyer, operator, physical } = await fixture(t);
+  const { first, bind, payment } = await application("booth");
+  await submit(payment(first, "charge", "first-sale", "4"));
+  const second = await signer();
+  await bind(second);
+  const { tx } = await submit(payment(second, "charge", "second-sale", "6"));
+  const last = await signer();
+  await bind(last);
+  const lines = (await ledger.statement(last.id)).items;
+  assert.deepEqual(lines.map(item => item.outputs[0].amount), ["4", "6"]);
+  assert.deepEqual(lines.map(item => item.ops[0].actor.signer), [first.id, second.id]);
+  assert.ok(lines.every(item => item.outputs[0].account === first.id));
+  const reversal = { kind: "reversal", reversal_of: tx.tx_id, from: second.id, to: buyer.id, amount: "6",
+    rationale: "duplicate", actor: { mode: "direct", principal: operator.id, signer: operator.id,
+      capability_id: "admin", admin_id: operator.id } };
+  const undo = await submit(proposal(unit, "undo", [reversal], [operator]));
+  assert.equal(undo.tx.obligations, undefined);
+  assert.equal((await ledger.account(last.id)).available, "4");
+  assert.equal(physical(first).available, "4");
+  assert.equal(physical(last), undefined);
+  assert.equal(physical(buyer).available, "36");
+  assert.equal((await ledger.transaction(tx.tx_id)).reversed_by, undo.tx.tx_id);
 });
