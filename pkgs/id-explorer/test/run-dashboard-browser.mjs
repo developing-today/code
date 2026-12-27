@@ -285,7 +285,9 @@ try {
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.evaluate(() => window.replace());
-  assert.equal(await region.getByRole("table").count(), 4);
+  assert.deepEqual(await region.locator("table caption").allTextContents(), [
+    "Release sizes", "All runs by variant", "Stage timings (ms)", "Transfers", "Worker counters",
+  ]);
   for (const key of ["appId", "buildSha256", "variantHash", "source", "cache", "failure"]) {
     await page.evaluate(key => window.invalid(key), key);
     assert.equal(await region.innerText(), "Run metrics unavailable");
