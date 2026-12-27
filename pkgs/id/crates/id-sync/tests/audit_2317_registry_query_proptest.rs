@@ -169,7 +169,10 @@ proptest! {
         let key_a = SigningKey::from_bytes(&reg_a_seed).verifying_key().to_bytes();
         let key_b = SigningKey::from_bytes(&reg_b_seed).verifying_key().to_bytes();
         prop_assert_eq!(row.listed_by(), vec![key_a, key_b]);
-        prop_assert!(matches!(row.attribution[2].1, Standing::Delisted { .. }));
+        prop_assert!(
+            matches!(row.attribution[2].1, Standing::Delisted { .. }),
+            "expected Standing::Delisted"
+        );
 
         // fresh_search at BASE_NOW + lifetime + 10 must refuse list_a (older than lifetime)
         // while still evaluating list_b if fresh, or refusing both when stale.
