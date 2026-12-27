@@ -406,7 +406,18 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(list.status).toBe(200);
     const body = await list.json() as { result: { tools: Array<{ name: string }>; _meta: unknown } };
     expect(body.result.tools.map((tool) => tool.name)).toEqual(["fleet.enrollment.status"]);
-    expect(body.result._meta).toEqual({ bridge_tools_error: "bridge_tools_unavailable" });
+    expect(body.result._meta).toEqual({
+      bridge_tools_error: "bridge_tools_unavailable",
+      providers: [
+        {
+          provider: "bridge",
+          status: "degraded",
+          error: "bridge_tools_unavailable",
+          ...(bridgeFailure === 503 ? { http_status: 503 } : { http_status: 502 }),
+        },
+        { provider: "fleet", status: "ok" },
+      ],
+    });
     expect(bridgeCalls).toHaveLength(4);
     const call = await worker.fetch(
       mcpPost({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, token),
