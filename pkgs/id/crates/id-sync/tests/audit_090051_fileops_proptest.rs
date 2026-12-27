@@ -83,7 +83,7 @@ proptest! {
         let padded_left = format!(" {seg}");
         let padded_right = format!("{seg} ");
         let rooted_slash = format!("/{seg}");
-        let rooted_backslash = format!("\{seg}");
+        let rooted_backslash = format!("\\{seg}");
         let drive_prefix = format!("{drive}:{seg}");
         let dotdot = format!("{seg}/../{seg}");
         let dot = format!("{seg}/./{seg}");

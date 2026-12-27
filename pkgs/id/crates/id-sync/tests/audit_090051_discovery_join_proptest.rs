@@ -17,8 +17,8 @@ proptest! {
     /// permits direct connections and emits `DIRECT_DISCLOSURE`.
     #[test]
     fn join_route_direct_flag_and_disclosure_invariants(
-        relay in "[a-z]{1,12}\.example\.org".prop_map(|h| format!("https://{h}")),
-        opt_relay in prop::option::of("[a-z]{1,12}\.example\.org".prop_map(|h| format!("https://{h}"))),
+        relay in r"[a-z]{1,12}\.example\.org".prop_map(|h| format!("https://{h}")),
+        opt_relay in prop::option::of(r"[a-z]{1,12}\.example\.org".prop_map(|h| format!("https://{h}"))),
     ) {
         let relay_only = JoinRoute::RelayOnly { relay };
         prop_assert!(!relay_only.opens_direct());
