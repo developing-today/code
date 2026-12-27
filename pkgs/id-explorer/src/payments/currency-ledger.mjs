@@ -159,6 +159,7 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
+      ...(staged && this.policy.bindings && { proposal_hash: requestId }),
       ...(staged && { receipt: receiptPolicy(intent.ops, at, this.policy) }),
       ...(staged?.instruments?.length && { instruments: staged.instruments }),
       ...(staged?.obligations?.length && { obligations: staged.obligations }) });

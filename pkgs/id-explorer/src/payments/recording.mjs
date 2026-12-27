@@ -44,6 +44,11 @@ function leg(op, visible, unit) {
       }
     }
   }
+  if (op.proposal !== undefined) {
+    const { app, world, key } = op.proposal;
+    check(kind === "transfer" && graphId(app) && graphId(world) && publicKey(key));
+    item.proposal = { app, world, key };
+  }
   if (kind === "transfer") item.recipient = actorOf({ mode: "direct", signer: to, principal: to });
   if (kind === "purchase-issuance") {
     check(from === "issuance" && publicKey(to) && graphId(op.purchase_id));
@@ -136,10 +141,27 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     intent_hash === commitment("intent", intent) && same(ops, intent.ops) &&
     tx_id === commitment("transaction", { unit, caller: intent.caller, nonce: intent.idempotency_key,
       intentHash: intent_hash }) && await verifies(authority, signature, "outputs", result));
+  // Scoped units bind the entire admission proof, including any extra
+  // signature required by the conditions in force at the time of charge.
+  if (result.proposal_hash !== undefined)
+    check(result.proposal_hash === commitment("proposal", snapshot.proposal));
   const required = new Set(ops.flatMap(op => op.kind === "transfer" ? [op.actor.signer, op.to] : [op.actor.signer]));
-  check(Array.isArray(signatures) && signatures.length === required.size);
+  const payers = new Set(ops.filter(op => op.kind === "charge" && op.actor.mode === "delegated")
+    .map(op => op.actor.principal).filter(account => !required.has(account)));
+  check(Array.isArray(signatures) && signatures.length >= required.size &&
+    signatures.length <= required.size + payers.size);
   for (const proof of signatures) {
-    check(required.delete(proof.signer) && await verifies(proof.signer, proof.signature, "intent", intent));
+    check((required.delete(proof.signer) || payers.delete(proof.signer)) &&
+      await verifies(proof.signer, proof.signature, "intent", intent));
+  }
+  check(required.size === 0);
+  // App evidence for a proposed transfer is distinct from both parties'
+  // authorization. Never import an app proof into the intent signer set.
+  const applications = new Set(ops.filter(op => op.proposal).map(op => op.proposal.key));
+  const proposals = snapshot.proposal.proposals ?? [];
+  check(Array.isArray(proposals) && proposals.length === applications.size);
+  for (const claim of proposals) {
+    check(applications.delete(claim.signer) && await verifies(claim.signer, claim.signature, "proposal", intent));
   }
   // A delegate's authenticated intent pins the exact historical chain.
   // Re-check its bytes without applying later revocations retroactively.
@@ -148,7 +170,9 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     if (actor.mode === "direct") continue;
     const chain = chains.get(actor.chain_hash);
     check(Array.isArray(chain) && chain.at(-1)?.grant?.id === actor.capability_id &&
-      chain.at(-1).grant.delegate === actor.signer);
+      (chain.at(-1).grant.delegate === actor.signer ||
+        (graphId(chain.at(-1).grant.app) && graphId(chain.at(-1).grant.world) &&
+          chain.at(-1).grant.delegate === chain.at(-1).grant.app)));
   }
   const subject = { schema, kind: "transfer-recording", unit, tx_id, operator, authority, at,
     digest: commitment("outputs", result), output_signature: signature };

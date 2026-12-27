@@ -1,6 +1,7 @@
 // The ID signer's raw Ed25519 public key is its account ID. Keys used for
 // authorization are resolved by the unit, never chosen by the submitter.
 import { codepointOrder, digest } from "../../graph/pack.mjs";
+import { appBinding, applyConditions, checkScope } from "./capability-conditions.mjs";
 import { amountOf, identifier, OP_KINDS, publicKey, requireLedger } from "./stage.mjs";
 
 export const hex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
@@ -58,25 +59,36 @@ const live = (policy, key) => publicKey(key) && !policy.disabled_keys?.includes(
 // fields are rejected, never treated as if they placed no restriction.
 const accessKinds = ["account", "statement", "hold-read", "submit", "after", "contest",
   "queue", "escalate", "escalations"];
-export async function walkGrant(actor, chain, root, op, intent, policy, now, use) {
+export async function walkGrant(actor, chain, root, op, intent, policy, now, use, totals = new Map()) {
   // The Worker explicitly passes null for caller access. It cannot turn a
   // submit permission into debit authority or strip a user spending limit.
   const access = use === null;
+  const read = op.kind === "balance.read";
   requireLedger(access ? accessKinds.includes(op.kind) && op.amount === undefined : use instanceof Map,
     "bad-grant-scope");
   requireLedger(Array.isArray(chain) && chain.length > 0 && chain.length <= 8 &&
     commitment("chain", chain) === actor.chain_hash && chain.at(-1)?.grant?.id === actor.capability_id,
   "bad-chain");
-  let parent;
+  // Existing unscoped units retain their key-only grants. A unit with
+  // registered app bindings requires the signed app and world on every
+  // link. Access grants to the trusted library never activate app scopes.
+  const binding = !access && (read || policy.bindings !== undefined) ? appBinding(policy, actor.signer) : null;
+  requireLedger(op.purpose === undefined || (binding && identifier(op.purpose)), "bad-purpose");
+  if (binding && op.kind === "charge") requireLedger(op.to === actor.signer, "bad-destination");
+  let parent, approval = false;
   for (const link of chain) {
     fields(link, ["grant", "signature"]);
     const g = link.grant;
     fields(g, ["id", "parent", "issuer", "delegate", "unit", "path", "kinds",
-      "per_tx", "total", "valid_until", "depth"]);
+      "per_tx", "total", "valid_until", "depth", ...(binding ? ["app", "world", "conditions"] : [])]);
+    if (binding) checkScope(binding, g.app, g.world, op.path);
+    const identityLeaf = binding && link === chain.at(-1) && g.delegate === binding.app;
     requireLedger(identifier(g.id) && g.issuer === (parent?.delegate ?? root) &&
-      live(policy, g.issuer) && live(policy, g.delegate) &&
+      live(policy, g.issuer) && (identityLeaf || live(policy, g.delegate)) &&
       !policy.revoked_grants?.includes(g.id) && g.unit === intent.unit &&
       Array.isArray(g.kinds) && g.kinds.includes(op.kind) &&
+      (!read || (g.kinds.length === 1 && !Object.hasOwn(g, "per_tx") && !Object.hasOwn(g, "total"))) &&
+      (read || !g.kinds.includes("balance.read")) &&
       (!access || (g.kinds.every(kind => accessKinds.includes(kind)) &&
         !Object.hasOwn(g, "per_tx") && !Object.hasOwn(g, "total"))) &&
       Array.isArray(g.path) && g.path.every(identifier) &&
@@ -90,25 +102,54 @@ export async function walkGrant(actor, chain, root, op, intent, policy, now, use
         (g.depth ?? 0) < (parent.depth ?? 0) && g.valid_until <= parent.valid_until &&
         g.kinds.every(kind => parent.kinds.includes(kind)) &&
         parent.path.every((part, i) => part === g.path[i]) &&
-        (access || (amountOf(g.per_tx) <= amountOf(parent.per_tx) && amountOf(g.total) <= amountOf(parent.total))),
+        (access || read || (amountOf(g.per_tx) <= amountOf(parent.per_tx) && amountOf(g.total) <= amountOf(parent.total))),
       "grant-widened");
     } else requireLedger(g.parent === null, "untrusted-root");
     if (!access) {
       const id = commitment("grant", g);
-      const total = (use.get(id)?.amount ?? 0n) + amountOf(op.amount);
-      requireLedger(total <= amountOf(g.per_tx), "transaction-cap");
-      use.set(id, { amount: total, cap: amountOf(g.total) });
+      if (!read) {
+        const total = (use.get(id)?.amount ?? 0n) + amountOf(op.amount);
+        requireLedger(total <= amountOf(g.per_tx), "transaction-cap");
+        const cap = amountOf(g.total);
+        requireLedger(total <= cap, "cumulative-cap");
+        use.set(id, { amount: total, cap });
+      }
+      if (applyConditions({ grant: g, binding, actor, op, policy, use, totals,
+        counter: index => commitment("condition", { grant: id, index }) })) approval = true;
     }
     parent = g;
   }
-  requireLedger(parent.delegate === actor.signer, "wrong-delegate");
+  requireLedger(parent.delegate === actor.signer || (binding && parent.delegate === binding.app), "wrong-delegate");
+  return approval;
+}
+
+// Host-only preflight uses the same signed grant, trust roots, attenuation
+// and conditions as settlement. The app never receives ledger credentials.
+export async function evaluateCapability({ chain, app, account, unit, kind, amount, to, purpose,
+  policy, now = Date.now() }) {
+  requireLedger(["charge", "grant", "balance.read", "purchase"].includes(kind) &&
+    identifier(unit) && Array.isArray(chain) && chain.length > 0 && chain.length <= 8 &&
+    live(policy, account) && Number.isSafeInteger(now), "bad-capability");
+  const binding = appBinding(policy, app?.key);
+  checkScope(binding, app.id, app.world, app.path);
+  const treasury = kind === "grant";
+  requireLedger(treasury ? account === app.key : !Object.hasOwn(policy.apps, account), "wrong-principal");
+  if (kind === "balance.read") requireLedger(to === undefined && amount === undefined, "bad-read-grant");
+  else requireLedger((kind === "purchase" && to === undefined) || (publicKey(to) && to !== account),
+    "bad-destination");
+  const root = treasury ? policy.apps[app.key] : account;
+  const actor = Object.freeze({ mode: treasury ? "app-self" : "delegated", signer: app.key, principal: account,
+    capability_id: chain.at(-1)?.grant?.id, chain_hash: commitment("chain", chain) });
+  const op = { kind, from: account, to, amount, path: app.path, purpose };
+  const approval = await walkGrant(actor, chain, root, op, { unit }, policy, now, new Map());
+  return Object.freeze({ actor, approval });
 }
 
 const extraFields = {
   issuance: [],
-  transfer: ["fee"],
-  grant: ["fee", "path"],
-  charge: ["fee", "path"],
+  transfer: ["fee", "proposal"],
+  grant: ["fee", "path", "purpose"],
+  charge: ["fee", "path", "purpose"],
   hold: ["hold_id", "custodian", "conditions", "expires", "on_expiry", "path"],
   refund: ["hold_id", "rationale"],
   release: ["hold_id", "rationale"],
@@ -118,14 +159,21 @@ const extraFields = {
 };
 
 export async function verifyParties(proposal, policy, now) {
-  fields(proposal, ["intent", "signatures", "chains"]);
-  const { intent, signatures, chains = [] } = proposal;
+  fields(proposal, ["intent", "signatures", "chains", "proposals"]);
+  const { intent, signatures, chains = [], proposals = [] } = proposal;
   fields(intent, ["unit", "submission_id", "caller", "idempotency_key", "valid_until", "ops"]);
   // Authenticate the caller before an expired intent can consume a nonce.
   requireLedger(Number.isSafeInteger(intent.valid_until), "bad-expiry");
   requireLedger(Array.isArray(signatures) && signatures.length <= 128 &&
-    Array.isArray(chains) && chains.length <= 64, "bad-proof");
+    Array.isArray(chains) && chains.length <= 64 && Array.isArray(proposals) && proposals.length <= 64, "bad-proof");
   const signed = new Set(), use = new Map(), needed = new Set();
+  const totals = new Map(), proposers = new Set(), requiredProposers = new Set();
+  for (const proof of proposals) {
+    fields(proof, ["signer", "signature"]);
+    requireLedger(live(policy, proof.signer) && !proposers.has(proof.signer) &&
+      await verifies(proof.signer, proof.signature, "proposal", intent), "bad-proposal");
+    proposers.add(proof.signer);
+  }
   for (const proof of signatures) {
     fields(proof, ["signer", "signature"]);
     requireLedger(live(policy, proof.signer) && !signed.has(proof.signer) &&
@@ -158,7 +206,11 @@ export async function verifyParties(proposal, policy, now) {
         "unbound-app");
       const root = mode === "app-self" ? policy.apps?.[principal] : principal;
       requireLedger(live(policy, root), "untrusted-root");
-      await walkGrant(actor, grants.get(chain_hash), root, op, intent, policy, now, use);
+      const approval = await walkGrant(actor, grants.get(chain_hash), root, op, intent, policy, now, use, totals);
+      if (approval) {
+        requireLedger(signed.has(principal), "approval-required");
+        needed.add(principal);
+      }
     }
     switch (op.kind) {
       case "issuance":
@@ -178,6 +230,15 @@ export async function verifyParties(proposal, policy, now) {
         if (op.kind === "revocation") requireLedger(policy.revocation === "operator", "revocation-disabled");
         break;
       case "transfer":
+        requireLedger(policy.transferable !== false, "non-transferable");
+        if (op.proposal !== undefined) {
+          fields(op.proposal, ["app", "world", "key"]);
+          const { key, app, world } = op.proposal;
+          const binding = appBinding(policy, key);
+          requireLedger(policy.transferable === true && proposers.has(key) &&
+            binding.app === app && binding.world === world && !Object.hasOwn(policy.apps, op.to), "bad-proposal");
+          requiredProposers.add(key);
+        }
         requireLedger(mode === "direct" && capability_id === undefined && signed.has(op.to), "transfer-consent");
         needed.add(op.to);
         break;
@@ -191,5 +252,6 @@ export async function verifyParties(proposal, policy, now) {
   }
   requireLedger(intent.ops.some(op => op.actor.principal === intent.caller) &&
     signed.size === needed.size, "wrong-caller");
+  requireLedger(requiredProposers.size === proposers.size, "bad-proposal");
   return use;
 }

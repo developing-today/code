@@ -64,7 +64,10 @@ function pattern(s) {
 
 // Unknown is distinct from false. In particular, negating an unknown
 // currency or cap must never turn it into evidence for sharing a prompt.
-function compile(rules) {
+// Both wallet grouping and payment grants use this bounded three-valued
+// predicate language. Each caller supplies its own trusted attributes and
+// interprets a match. Payment fields do not extend the prompt vocabulary.
+export function conditionPredicates({ strings = [], quantities = [] } = {}) {
   let remaining = 256;
   function predicate(node, depth) {
     required(depth <= 8 && --remaining >= 0);
@@ -92,12 +95,13 @@ function compile(rules) {
       };
     }
     const { field } = node;
-    required(keys.length === 2 && keys.includes("field") && (extra.includes(field) || fixed.includes(field)));
+    required(keys.length === 2 && keys.includes("field") &&
+      (extra.includes(field) || fixed.includes(field) || strings.includes(field) || quantities.includes(field)));
     const op = keys.find(k => k !== "field"), value = node[op];
     let match;
-    if (numeric.has(field)) {
+    if (numeric.has(field) || quantities.includes(field)) {
       required(["is", "lte", "gte"].includes(op));
-      const bound = number(field, value);
+      const bound = number(quantities.includes(field) ? "cap" : field, value);
       match = n => op === "is" ? n === bound : op === "lte" ? n <= bound : n >= bound;
     } else {
       required(["is", "like"].includes(op) && text(value));
@@ -106,11 +110,16 @@ function compile(rules) {
     return data => !Object.hasOwn(data, field) ? null :
       field === "capabilities" ? data[field].some(match) : match(data[field]);
   }
+  return node => predicate(node, 1);
+}
+
+function compile(rules) {
+  const predicate = conditionPredicates();
   return list(rules).map(rule => {
     required(own(rule, ["when", "effect"]).length === 2);
     const { effect } = rule;
     required(["share", "separate", "block"].includes(effect));
-    return { effect, test: predicate(rule.when, 1) };
+    return { effect, test: predicate(rule.when) };
   });
 }
 
