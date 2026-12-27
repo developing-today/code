@@ -30,7 +30,10 @@ function decode(frame: Uint8Array) {
   const u8 = () => bytes.getUint8(take(1));
   const u16 = () => bytes.getUint16(take(2));
   const u32 = () => bytes.getUint32(take(4));
-  const text = (n: number) => decoder.decode(frame.subarray(take(n), pos));
+  function text(n: number) {
+    const start = take(n);
+    return decoder.decode(frame.subarray(start, pos));
+  }
   function arraySize(tag: number) {
     if (tag >= 0x90 && tag <= 0x9f) return tag - 0x90;
     if (tag === 0xdc) return u16();
@@ -39,7 +42,7 @@ function decode(frame: Uint8Array) {
   }
   function value(depth: number): unknown {
     // At most 128 PM node levels, each with its content array and metadata.
-    requireGraph(depth <= 2 * 128 + 12, "step nesting");
+    requireGraph(depth <= 2 * 128 + 8, "step nesting");
     const tag = u8();
     if (tag < 128) return tag;
     if (tag >= 0xe0) return tag - 256;
