@@ -18,7 +18,7 @@ One line per term, in plain words. Each definition states what the book's source
 - **fixture** — a recorded set of world inputs (with a module and a seed) used to replay a world deterministically in tests and in `id world replay` and `id world verify`.
 - **gallery** — the program registry a node can serve from `--gallery-dir <DIR>`: signed `.idpb` bundles, collections, verified signed program tombstones (`/api/gallery/tombstones`), and a public transparency list of removals, refusals and reinstatements.
 - **group** — a named set of accounts with roles, created and managed in the group log (`groups.jsonl` by default) and governed by a group policy.
-- **guest** — the program inside a world: a Roc or Rust module compiled to Wasm that exports the Plaza ABI and owns the world's logic and folded state.
+- **guest** — the program inside a world: a Roc, Rust, or Zig module compiled to Wasm that exports the Plaza ABI and owns the world's logic and folded state.
 - **ID/Roc app platform** — an execution environment (`kind = "roc-app-platform"`, `roc_app_platform = true`, e.g. `roc-world`, `roc-web-wasm`, `roc-html`, `roc-stdio`) implementing the general guest/presenter/host contract and proven through `#21467` (`id-platform-conformance`) to run a measured strict majority of ordinary eligible catalog apps with explicit exclusion reasons; see [Platform development](../development/platform-development.md).
 - **journal** — a world's signed, ordered record of inputs; the world's record, from which its state is folded and replayed.
 - **node ID** — a node's public identity, written as 64 hex characters; commands that take a node fail with `invalid node ID: must be 64 hex characters` on anything else.
