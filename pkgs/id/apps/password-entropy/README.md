@@ -86,3 +86,12 @@ caps, so every declared button is valid in the state that declares it,
 and no sized-answer button is declared because its label would give
 the round away. Mid-round, `rate` joined `seed` as locked, and help,
 junk and invalid input still reveal no exact bits and spend no move.
+
+## Host ABI & Platform Contracts
+
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **World platform (`program/main.roc`)**: exports `App.program` via `Panel.keep_status` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/password-entropy"`, `mode = "adapter"`, `wasm_bundle = "web/password-entropy-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{{}}"`; no host capability requests).
