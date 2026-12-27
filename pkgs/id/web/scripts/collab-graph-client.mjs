@@ -76,7 +76,7 @@ window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority
       signal.addEventListener("abort", () => ws.close(), { once: true });
       await new Promise((resolve, reject) => {
         ws.onopen = resolve;
-        ws.onerror = () => reject(Error("loopback connection failed"));
+        ws.onerror = ws.onclose = () => reject(Error("loopback connection failed"));
       });
       const socket = graphSocket(ws, {
         reserve: header => window.replica("reserve", [...header]),
@@ -85,7 +85,27 @@ window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority
           return { batch, header: new Uint8Array(header) };
         },
       });
-      const { start, target, signature } = await window.replica("join", resume);
+      // The socket can close before openGraphLive receives its link. Fence
+      // that pending callback as well as any authentication result that
+      // resolves after a newer connection has taken over.
+      const cancelled = AbortSignal.any([signal, socket.signal]);
+      let abort;
+      const lost = new Promise((_, reject) => {
+        abort = () => reject(Error("disconnected during join"));
+        cancelled.addEventListener("abort", abort, { once: true });
+      });
+      let reply;
+      try {
+        cancelled.throwIfAborted();
+        reply = await Promise.race([window.replica("join", resume), lost]);
+        cancelled.throwIfAborted();
+      } catch (error) {
+        socket.close();
+        throw error;
+      } finally {
+        cancelled.removeEventListener("abort", abort);
+      }
+      const { start, target, signature } = reply;
       approval = signature;
       let offset = start.start;
       return { ...socket, start, target, async page() {
