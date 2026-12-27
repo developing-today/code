@@ -14,7 +14,7 @@ This is a solo game. Commands queue three deep until the next beat (430 ms, quic
 
 `app.toml` registers `id = "pinwheel-pier"` (`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pinwheel-pier"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pinwheel-pier-web.wasm"`.
 
-In `game/Game.roc`, `wants` returns `"{}"` while `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == "")`, and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, where tempo is 430/360/300 ms by beat. `game/Game.roc` contains 53 inline `expect` tests.
+In `game/Game.roc`, the app exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md): `wants` returns `"{}"` while `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == "")`, and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, where tempo is 430/360/300 ms by beat. `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)`, `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`, and `game/Game.roc` contains 53 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
