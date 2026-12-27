@@ -15,6 +15,9 @@ export class LedgerCore {
   hold(id) { return this.request("hold", id); }
   transaction(id) { return this.request("transaction", id); }
   statement(account, after = 0, limit = 25) { return this.request("statement", { account, after, limit }); }
+  queue(account, after = 0, limit = 25) { return this.request("queue", { account, after, limit }); }
+  escalations(account, after = 0, limit = 25) { return this.request("escalations", { account, after, limit }); }
+  escalate(proof) { return this.request("escalate", proof); }
   verify(id) { return this.request("verify", id); }
   after(proof) { return this.request("after", proof); }
   contest(proof) { return this.request("contest", proof); }
