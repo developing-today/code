@@ -165,6 +165,10 @@ impl Area {
     /// Each path segment remains a distinct CBOR text item. Time bounds
     /// use CBOR integers (or `null` for an open end), preserving negative
     /// Unix timestamps without a lossy cast.
+    // In the guarded arm the cast is sign-safe by construction: the
+    // match guard has already proven `value >= 0`, and the closure has
+    // no error channel to express a checked conversion through.
+    #[allow(clippy::cast_sign_loss)] // guarded non-negative - see #30152
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, CborError> {
         let bound = |value: Option<i64>| match value {
             Some(value) if value >= 0 => Value::UInt(value as u64),

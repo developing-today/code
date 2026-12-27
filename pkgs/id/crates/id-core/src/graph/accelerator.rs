@@ -324,6 +324,11 @@ impl GraphAcceleratorPort for ReferenceAccelerator {
         Ok(seen.iter().map(|&at| matrix.nodes[at].clone()).collect())
     }
 
+    // PageRank is f64 math by design: the counts converted here are
+    // lengths of in-memory node/edge collections, far below the 2^53
+    // exact-integer limit of f64, and the iteration is approximate
+    // regardless. There is no more precise conversion to make.
+    #[allow(clippy::cast_precision_loss)] // in-memory counts in f64 math - see #30152
     fn page_rank(
         &self,
         matrix: &MaskedMatrix,
