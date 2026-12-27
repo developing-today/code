@@ -173,3 +173,5 @@ export class NamespaceDelegates {
       .map(row => ({ ...decode(row), seq: row.seq }));
   }
 }
+
+export { actionId, chainId, recordId, verifyActor, decode };
