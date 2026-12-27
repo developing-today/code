@@ -206,7 +206,12 @@
           name = "id-web-dist";
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = ./web;
+            fileset = pkgs.lib.fileset.unions [
+              ./web
+              ./browser/src/indexeddb_store.ts
+              ./contract/shell-contract.v1.json
+              ./crates/id-web/src/templates.rs
+            ];
           };
           nativeBuildInputs = [
             pkgs.bun
@@ -1019,6 +1024,7 @@
               # in check-id-pr-checks.sh.
               planted-bug-check = mkCheckWith {
                 name = "planted-bug-check";
+                buildWebAssets = false;
                 extraNativeBuildInputs = [ pkgs.git ];
                 checkCommand = ''
                   stage=$(mktemp -d)
@@ -1370,10 +1376,9 @@
                 # full Cargo suite as a prerequisite. Named Cargo checks cover
                 # that suite independently, and a failing unrelated test must
                 # not prevent these deployment scenarios from executing. Sharing
-                # one derivation avoids building id-web twice in id-e2e-nightly.
-                idWebNoCheck = self.packages.${system}.id-web.overrideAttrs (_: {
-                  doCheck = false;
-                });
+                # the exported id-web-unchecked derivation ensures warmup and
+                # all 5 NixOS VM tests hit the exact same store path.
+                idWebNoCheck = self.packages.${system}.id-web-unchecked;
               in
               # NixOS VM integration tests (Linux only — VMs require KVM)
               pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -1547,6 +1552,13 @@
                   description = "A peer-to-peer file sharing CLI built with Iroh (with web UI)";
                 };
               };
+
+          # Unchecked id-web build shared by all NixOS VM tests and the
+          # id-e2e-nightly warmup job so every consumer hits the exact same
+          # store path without re-running the Cargo suite as a prerequisite.
+          id-web-unchecked = self.packages.${system}.id-web.overrideAttrs (_: {
+            doCheck = false;
+          });
 
           # Library-only package (no web UI, no bun required)
           id-lib =
