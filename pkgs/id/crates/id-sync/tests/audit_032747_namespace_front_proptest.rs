@@ -59,7 +59,7 @@ proptest! {
             Fetched::Found { value: val, ttl_ms },
             (waiter_count as u64) + 2,
         );
-        prop_assert_eq!(done.answer, Answer::Found(val));
+        prop_assert_eq!(done.answer.clone(), Answer::Found(val));
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(done.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -102,7 +102,7 @@ proptest! {
             prop_assert!(matches!(
                 front.lookup(&key, due),
                 Lookup::Wait { serve: Some(v), .. } if v == val
-            ));
+            ), "expected Lookup::Wait serving the cached value");
 
             // Outage while still within lease yields Offline(WithinLease), which is_current.
             let within = front.complete(&key, Fetched::Unavailable, due);
@@ -111,7 +111,7 @@ proptest! {
                 within.answer,
                 Answer::Offline(ref o)
                     if o.value == val && matches!(o.staleness, Staleness::WithinLease { .. })
-            ));
+            ), "expected Offline answer with WithinLease staleness");
         }
 
         // At or after t0 + ttl_ms, serve is None and Unavailable yields Stale (not current).
@@ -123,7 +123,7 @@ proptest! {
             stale.answer,
             Answer::Offline(ref o)
                 if o.value == val && matches!(o.staleness, Staleness::Stale { .. })
-        ));
+        ), "expected Offline answer with Stale staleness");
     }
 
     #[test]
@@ -173,7 +173,7 @@ proptest! {
             },
             t_miss,
         );
-        prop_assert_eq!(done.answer, Answer::NotFound);
+        prop_assert_eq!(done.answer.clone(), Answer::NotFound);
         prop_assert!(is_current(&done.answer));
         prop_assert!(front.refresh_due(&newest).is_none());
         prop_assert_eq!(front.lookup(&newest, t_miss), Lookup::Absent);
