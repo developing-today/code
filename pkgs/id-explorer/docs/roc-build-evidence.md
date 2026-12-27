@@ -35,9 +35,44 @@ must contain only the verified input files, pinned toolchain and bounded
 scratch space. An undeclared import must fail, including an attempt to load
 a different platform. An isolated supervisor must verify the compiler and
 enforce network and host isolation, wall time, peak memory, cumulative work
-and total output bounds independently of the guest. A successful supervisor
+and total output bounds independently of the guest. The trusted builder
 signs the UTF-8 bytes returned by `buildStatement` with a dedicated key
-outside the compiler's reach. This supervisor is still required.
+outside the compiler's reach.
+
+## Internal Linux compiler
+
+The [builder adapter](../scripts/roc-builder.mjs) launches the
+[supervisor](../scripts/roc-supervisor.py) with isolated Python, an empty
+environment, a fixed argument vector and the authorized recipe and file
+bytes on stdin. The service pins the SHA-256 of the supervisor script and
+of the static x86-64 Roc executable inside the Nix package. The Nix
+wrapper, shell and package search path do not enter the compiler tree.
+The service must independently control the installed runtime and pins.
+The tests derive local pins only for their owned fixtures.
+
+Use a dedicated disposable Linux x86-64 worker. The supervisor requires
+root to create the chroot and drop privileges, plus libseccomp and
+`close_range`. It refuses to run with missing isolation support. The
+private directory holds root-owned, read-only inputs, the verified compiler
+and one pre-created writable output inode. The child enters that root,
+drops groups, UIDs, GIDs and capabilities, prevents privilege gain, closes
+inherited descriptors, pins one CPU and applies a syscall allowlist. The
+compiler sees only fixed, nonexistent home and cache paths. No guest
+script, host compiler helper, network, package fetch or writable cache
+is available. The compiler receives no credentials or service handles.
+
+| Counter | Enforcement and evidence |
+| --- | --- |
+| timeMs | Parent measures monotonic elapsed time from fork through exit and kills overruns. |
+| work | CPU milliseconds for the entire thread group. Parent checks the process CPU clock and final user plus kernel CPU time. A hard CPU limit backs the watchdog. |
+| memoryBytes | Hard virtual address-space limit. The receipt reports peak resident bytes from the kernel. |
+| outputBytes | Hard file-size limit on the sole output. The parent counts the output plus discarded stdout and stderr and refuses excess. |
+
+The compiler boundary accepts at most 120 seconds of wall time and CPU
+work, 64 GiB of address space and 8 MiB of output. Active service budgets
+may be smaller. Only a successful exit, acceptable counters and a Wasm
+header allow bytes to reach the signing adapter. Runtime verification
+still applies. This is an internal worker contract with no public route.
 
 ## Admission and replay
 
@@ -62,5 +97,9 @@ remain separate, gated work.
 
 Run `node --test test/roc-build.test.mjs test/isolation.test.mjs` from
 `pkgs/id-explorer` on Fleet or repository CI. Test-only signatures on fixed
-ABI vectors verify the handoff to the real sandbox. These tests provide no
-evidence of compiler isolation or public publication.
+ABI vectors verify the handoff to the real sandbox. On a capable Fleet
+worker run `/usr/bin/python3 -I test/roc-supervisor.py -v` for kernel
+boundary and refusal probes. After preparing the trusted wasm32 host,
+run `node test/roc-supervisor-smoke.mjs /absolute/path/to/.roc-wrapped`
+for an owned Checklist build, archive readback and isolated execution.
+These checks do not publish an app or provision production keys.
