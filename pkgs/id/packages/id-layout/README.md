@@ -84,4 +84,4 @@ inactive slots and count overlapping active areas separately.
 `FlexTrack` allocates space between tracks after deducting the gap.
 The consumer package includes `FlexTrack2320z` and checks the odd
 remainder explicitly. `LayoutBoundary1820z` and `LayoutPresets0526z`
-remain outside the test manifest.
+cover exact slot geometry and the preset list.

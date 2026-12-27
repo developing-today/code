@@ -17,7 +17,10 @@ expect {
         Visibility.visible_prefix(bounds, at(0, 0), at(4, 0), 5, opaque_ends),
     ) {
         (Ok(Visibility.Hit.Clear), Ok(prefix)) =>
-            prefix.hit == Visibility.Hit.Clear and List.len(prefix.cells) == 5
+            match prefix.hit {
+                Visibility.Hit.Clear => List.len(prefix.cells) == 5
+                _ => Bool.False
+            }
         _ => Bool.False
     }
 }
@@ -31,9 +34,12 @@ expect {
         Visibility.clear(bounds, at(0, 0), at(4, 0), 5, wall),
     ) {
         (Ok(Visibility.Hit.BlockedAt(hit_cell)), Ok(prefix), Ok(Bool.False)) =>
-            hit_cell == at(2, 0)
-                and prefix.hit == Visibility.Hit.BlockedAt(at(2, 0))
-                and List.len(prefix.cells) == 2
+            match prefix.hit {
+                Visibility.Hit.BlockedAt(blocker) =>
+                    (hit_cell.x, hit_cell.y) == (2, 0) and (blocker.x, blocker.y) == (2, 0)
+                        and List.len(prefix.cells) == 2
+                _ => Bool.False
+            }
         _ => Bool.False
     }
 }
@@ -46,8 +52,8 @@ expect {
         Visibility.visible_prefix(bounds, at(0, 0), at(1, 1), 2, shoulders),
     ) {
         (Ok(Visibility.Hit.CornerBlocked(sa, sb)), Ok(prefix)) =>
-            sa == at(0, 1)
-                and sb == at(1, 0)
+            (sa.x, sa.y) == (0, 1)
+                and (sb.x, sb.y) == (1, 0)
                 and List.len(prefix.cells) == 1
         _ => Bool.False
     }
