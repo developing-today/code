@@ -115,7 +115,7 @@ proptest! {
 
         let err = CaptureRing::recover(&path, mac_key, CaptureConfig::DEFAULT, 30).unwrap_err();
         prop_assert_eq!(err.class(), "tampered");
-        prop_assert!(matches!(err, CaptureError::Tampered { seq } if seq == first_seq));
+        prop_assert!(matches!(err, CaptureError::Tampered { seq } if seq == first_seq), "expected CaptureError::Tampered");
     }
 
     #[test]

@@ -285,7 +285,7 @@ proptest! {
             prop_assert_eq!(m.trend, Some(Trend::Flat));
             prop_assert_eq!(m.eta_secs, None);
         } else {
-            prop_assert!(matches!(m.trend, Some(Trend::Rising { .. })));
+            prop_assert!(matches!(m.trend, Some(Trend::Rising { .. })), "expected Trend::Rising");
             let Some(eta_s) = m.eta_secs else {
                 return Err(TestCaseError::fail("rising curve below cap must have eta_secs"));
             };

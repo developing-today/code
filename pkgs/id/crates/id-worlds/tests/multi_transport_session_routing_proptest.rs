@@ -90,7 +90,7 @@ proptest! {
         if !req_carrier.supports_writes() {
             prop_assert_eq!(auth, Err(TransportError::ReadOnlyCarrier(req_carrier)));
         } else if req_carrier.security_tier() < min_tier {
-            prop_assert!(matches!(auth, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(auth, Err(TransportError::CarrierDowngrade { .. })), "expected TransportError::CarrierDowngrade");
         } else {
             prop_assert_eq!(auth, Ok(()));
         }
@@ -129,7 +129,7 @@ proptest! {
         } else if is_write {
             prop_assert_eq!(res, policy.authorize_write(env_carrier));
         } else if env_carrier.security_tier() < min_carrier.security_tier() {
-            prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })), "expected TransportError::CarrierDowngrade");
         } else {
             prop_assert_eq!(res, Ok(()));
         }

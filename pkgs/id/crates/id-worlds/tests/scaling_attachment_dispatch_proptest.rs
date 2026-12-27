@@ -181,7 +181,7 @@ proptest! {
         prop_assert!(!decisions.iter().any(|d| matches!(
             d,
             ScaleDecision::DrainIdle { instance_id, .. } if instance_id == &pinned.instance_id
-        )));
+        )), "expected ScaleDecision::DrainIdle");
 
         let drained = pool.drain_idle(drain_now);
         prop_assert!(pool.instance(&pinned.instance_id).is_some());
@@ -259,7 +259,7 @@ proptest! {
                     verified_through_sequence: primary_seq.saturating_add(ahead_delta),
                 },
             )
-            .is_ok());
+            .is_ok(), "expected replica registration to succeed");
         let ahead_route = pool.route_participant(
             &app_id,
             ParticipantRole::Spectator,
@@ -267,7 +267,7 @@ proptest! {
             1_700_000_000,
             1_010,
         );
-        prop_assert!(matches!(ahead_route, Ok(RouteTarget::LocalInstance { .. })));
+        prop_assert!(matches!(ahead_route, Ok(RouteTarget::LocalInstance { .. })), "expected RouteTarget::LocalInstance");
 
         // 2. Lagging replica routes to ReadReplica iff lag <= max_lag.
         let replica_seq = primary_seq.saturating_sub(lag_delta);
@@ -279,7 +279,7 @@ proptest! {
                     verified_through_sequence: replica_seq,
                 },
             )
-            .is_ok());
+            .is_ok(), "expected replica registration to succeed");
         let lag_route = pool.route_participant(
             &app_id,
             ParticipantRole::Spectator,
@@ -292,9 +292,9 @@ proptest! {
             prop_assert!(matches!(
                 lag_route,
                 Ok(RouteTarget::ReadReplica { ref replica_host, .. }) if replica_host == "replica-lag"
-            ));
+            ), "expected RouteTarget::ReadReplica");
         } else {
-            prop_assert!(matches!(lag_route, Ok(RouteTarget::LocalInstance { .. })));
+            prop_assert!(matches!(lag_route, Ok(RouteTarget::LocalInstance { .. })), "expected RouteTarget::LocalInstance");
         }
 
         // 3. App with spectators disabled must fail closed.

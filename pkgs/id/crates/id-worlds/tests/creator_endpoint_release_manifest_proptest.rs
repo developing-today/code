@@ -128,7 +128,7 @@ proptest! {
             prop_assert!(matches!(
                 serve(&dashboard, Some(&wrong), &opt_out),
                 Err(EndpointError::WrongRole { role: got }) if got == role
-            ));
+            ), "expected EndpointError::WrongRole");
         }
 
         // 3. Different author -> NotAuthor.

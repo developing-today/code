@@ -34,7 +34,7 @@ proptest! {
 
         // Unpinned holder must refuse.
         let unpinned = AuthenticatedReplayCursor::authenticate(&auth, "spill-eu", epoch, pos, &proof);
-        prop_assert!(matches!(unpinned, Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })));
+        prop_assert!(matches!(unpinned, Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })), "expected SpillDispatchRefusal::UnauthenticatedCursor");
 
         // Pin key_a -> exact triple authenticates.
         auth.pin("spill-eu", key_a.verifying_key());

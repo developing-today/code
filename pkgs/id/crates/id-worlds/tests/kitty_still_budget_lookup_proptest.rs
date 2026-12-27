@@ -186,7 +186,7 @@ proptest! {
         prop_assert!(matches!(
             prepared_rgba.payload(),
             StillPayload::Rgba { compress: false, .. }
-        ));
+        ), "expected StillPayload::Rgba");
 
         // 3. Only Png accepted -> re-encodes PPM as owned PNG (not passthrough).
         let png_only_gate = gate_with(&[PayloadClass::Png]);

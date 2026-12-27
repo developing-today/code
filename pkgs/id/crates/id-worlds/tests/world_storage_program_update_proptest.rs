@@ -238,7 +238,7 @@ proptest! {
         prop_assert!(matches!(
             check_line(&installed, &fork_bundle.manifest),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "expected UpdateRefusal::WrongLine");
         // Same version is refused as NotNewer.
         prop_assert_eq!(
             check_line(&installed, &inst_bundle.manifest),
@@ -281,7 +281,7 @@ proptest! {
             prop_assert!(summary.breaches.iter().any(|b| b.term() == "capability_widening"));
         }
         if fail_migration {
-            prop_assert!(summary.breaches.iter().any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })));
+            prop_assert!(summary.breaches.iter().any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })), "expected EnvelopeBreach::MigrationFailed");
         }
 
         if tracking && expected_breaches == 0 {

@@ -168,7 +168,7 @@ proptest! {
             fact_in(&records, &id2)
                 .map_err(|e| TestCaseError::fail(format!("{e}")))?
                 .is_none()
-        );
+        , "expected TestCaseError::fail");
 
         // Publish v2, then revert v1 to Draft; v2 must remain Published.
         let pub2 = ProgramPublishFact::published(id2.clone(), b2.record())

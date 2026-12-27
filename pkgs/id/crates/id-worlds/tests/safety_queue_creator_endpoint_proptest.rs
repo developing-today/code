@@ -199,7 +199,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dashboard, Some(&mod_caller), &opted_out),
             Err(EndpointError::WrongRole { role: EndpointRole::Moderator })
-        ));
+        ), "expected EndpointError::WrongRole");
         let other_caller = CallerAuth {
             author: other_author,
             role: EndpointRole::Author,

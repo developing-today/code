@@ -98,7 +98,7 @@ proptest! {
         prop_assert!(matches!(
             oversized_err,
             Err(CaptureError::FrameTooLarge { len }) if len == MAX_FRAME_BYTES.saturating_add(1)
-        ));
+        ), "expected CaptureError::FrameTooLarge");
 
         for (idx, frame) in frames.iter().enumerate() {
             let expected_seq = first_seq.saturating_add(u64::try_from(idx).unwrap_or(0));
@@ -145,7 +145,7 @@ proptest! {
             let mut wrong_key = mac_key;
             wrong_key[0] = wrong_key[0].wrapping_add(1);
             let bad = CaptureRing::recover(&ring_path, wrong_key, cfg, 2_000);
-            prop_assert!(matches!(bad, Err(CaptureError::Tampered { .. })));
+            prop_assert!(matches!(bad, Err(CaptureError::Tampered { .. })), "expected CaptureError::Tampered");
         }
     }
 

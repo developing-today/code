@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(matches!(
             check_line(&installed, wrong_author_bundle.manifest()),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "expected UpdateRefusal::WrongLine");
 
         let offered_ver = installed_ver + delta;
         let cand_bundle = make_bundle(&key, "arena-prog", offered_ver, b"v2");

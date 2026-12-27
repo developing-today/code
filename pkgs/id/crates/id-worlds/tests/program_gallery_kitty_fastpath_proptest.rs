@@ -161,11 +161,11 @@ proptest! {
         prop_assert!(matches!(
             ShmTransfer::encode(image_id, fmt, width, height, &format!("/{stem}/nested")),
             Err(FastpathError::InvalidShmName(_))
-        ));
+        ), "expected ShmTransfer::encode");
         prop_assert!(matches!(
             ShmTransfer::encode(image_id, fmt, width, height, &format!("{stem}\x00")),
             Err(FastpathError::InvalidShmName(_))
-        ));
+        ), "expected ShmTransfer::encode");
         let overlong = "x".repeat(256);
         prop_assert!(matches!(
             ShmTransfer::encode(image_id, fmt, width, height, &overlong),

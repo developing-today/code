@@ -132,7 +132,7 @@ proptest! {
                 &reporter,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected SignedReport::sign");
     }
 
     #[test]
@@ -162,7 +162,7 @@ proptest! {
                 &reporter,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected SignedReport::sign");
         prop_assert!(matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld { world_id: "bad\nworld".to_owned() },
@@ -172,7 +172,7 @@ proptest! {
                 &reporter,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected SignedReport::sign");
         prop_assert!(matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld { world_id: "w".repeat(MAX_WORLD_ID_BYTES + 1) },
@@ -182,7 +182,7 @@ proptest! {
                 &reporter,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected SignedReport::sign");
     }
 
     #[test]

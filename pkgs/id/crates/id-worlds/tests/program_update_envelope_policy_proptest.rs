@@ -63,14 +63,14 @@ proptest! {
         prop_assert!(matches!(
             check_line(&installed, other_author.manifest()),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "expected UpdateRefusal::WrongLine");
 
         // Different program name -> WrongLine
         let other_name = make_bundle("other-app", installed_ver + newer_delta, 1)?;
         prop_assert!(matches!(
             check_line(&installed, other_name.manifest()),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "expected UpdateRefusal::WrongLine");
 
         // Same or older version on same line -> NotNewer
         let non_newer_ver = installed_ver - older_delta;

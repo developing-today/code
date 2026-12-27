@@ -201,7 +201,7 @@ proptest! {
                 found,
                 supported: TEMPLATE_FORMAT_VERSION,
             } if found == bad_format
-        ));
+        ), "expected TemplateImportError::UnsupportedFormat");
 
         // Empty world_id
         let err = import_template(&valid, "", &[])
@@ -229,7 +229,7 @@ proptest! {
             .err()
             .ok_or_else(|| TestCaseError::fail("expected DuplicateProgram"))?;
         prop_assert_eq!(err.check(), "programs");
-        prop_assert!(matches!(err, TemplateImportError::DuplicateProgram { .. }));
+        prop_assert!(matches!(err, TemplateImportError::DuplicateProgram { .. }), "expected TemplateImportError::DuplicateProgram");
 
         // Mismatched retained accounting
         let mut bad_retained = valid.clone();

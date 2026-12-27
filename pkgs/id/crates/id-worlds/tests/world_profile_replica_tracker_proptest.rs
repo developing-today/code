@@ -167,7 +167,7 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("reg_delta failed: {err}")))?;
         let reg_err = tracker.apply_replica(reg_delta);
-        prop_assert!(matches!(reg_err, Err(WorldProfileError::EpochRegression { .. })));
+        prop_assert!(matches!(reg_err, Err(WorldProfileError::EpochRegression { .. })), "expected WorldProfileError::EpochRegression");
         if let Err(err) = reg_err {
             prop_assert!(err.is_sequence_or_epoch_error());
             prop_assert!(!err.is_asset_cache_error());
@@ -188,7 +188,7 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("jump_delta failed: {err}")))?;
         let jump_err = tracker.apply_replica(jump_delta);
-        prop_assert!(matches!(jump_err, Err(WorldProfileError::EpochJump { .. })));
+        prop_assert!(matches!(jump_err, Err(WorldProfileError::EpochJump { .. })), "expected WorldProfileError::EpochJump");
         if let Err(err) = jump_err {
             prop_assert!(err.is_sequence_or_epoch_error());
             prop_assert_eq!(err.code(), "epoch_jump");

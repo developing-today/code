@@ -113,7 +113,7 @@ proptest! {
 
             if let Some(entry) = log.get(&id) {
                 if release_before_due {
-                    prop_assert!(matches!(entry.state, AnnouncementState::Skipped { .. }));
+                    prop_assert!(matches!(entry.state, AnnouncementState::Skipped { .. }), "expected AnnouncementState::Skipped");
                 } else {
                     prop_assert_eq!(
                         entry.state,
@@ -160,7 +160,7 @@ proptest! {
 
             // Second cancel must fail with NotScheduled.
             let second_cancel = log.cancel(&id, cancel_at.saturating_add(1), None);
-            prop_assert!(matches!(second_cancel, Err(AnnouncementError::NotScheduled { .. })));
+            prop_assert!(matches!(second_cancel, Err(AnnouncementError::NotScheduled { .. })), "expected AnnouncementError::NotScheduled");
 
             if unknown_id != id {
                 let unknown_res = log.cancel(&unknown_id, cancel_at, None);
