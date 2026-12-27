@@ -4,10 +4,11 @@ A platform-agnostic Roc Geometry Wars Pacifism / Shepard arcade game built on de
 No weapons: fly through the center of explosive gates to detonate pursuing chasers and chain your multiplier while avoiding lethal gate posts.
 
 - App manifest (`app.toml`): `id = "pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
-- Deterministic fixed-point simulation logic: `game/Game.roc` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`, `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
-- `roc-world` target: `program/main.roc`
-- `roc-web-wasm` target: `web/main.roc` (`web/pacifism-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
+- Deterministic fixed-point simulation logic: `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`), with `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`; `wants` returns `"{}"` when `model.paused or model.phase != "playing"` and `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` during active play
+- Living specifications: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:100` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
+- `roc-world` target: `program/main.roc` (`program = Game.program`)
+- `roc-web-wasm` target: `web/main.roc` (`program = Game.program`, `web/pacifism-web.wasm`)
+- `roc-stdio` target: `stdio/main.roc` (`Inspect.stdio_resettable(Game.program)`; `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
 - Additional declared gateway targets in `app.toml`: `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 ## Run settings
