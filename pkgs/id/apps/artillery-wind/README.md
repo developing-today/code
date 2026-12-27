@@ -8,7 +8,7 @@ The computer answers each of your shots in the same wind, then the wind changes.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
+Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway platforms `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:330-331` defines `wants = |_m| "{}"`)
