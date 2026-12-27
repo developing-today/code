@@ -67,3 +67,18 @@ Declared in `app.toml` and `game/Game.roc`:
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/mirror-lasers-web.wasm`
 - **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 22 inline `expect` checks in `game/Game.roc`)
+
+## Scheduled CI coverage
+
+Daily scheduled and manual verification runs in the
+[`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) workflow
+(`17 7 * * *` UTC and `workflow_dispatch`, `board-games` job,
+`timeout-minutes: 60`), which executes:
+
+- `nix develop ./pkgs/id --command roc test` on [`program/main.roc`](program/main.roc)
+- `nix develop ./pkgs/id --command bash` on [`program/build.sh`](program/build.sh)
+- `nix develop ./pkgs/id --command bash` on [`web/build.sh`](web/build.sh)
+- `nix develop ./pkgs/id --command bash` on [`stdio/build.sh`](stdio/build.sh)
+
+See [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+for the repository-wide schedule inventory.
