@@ -52,7 +52,7 @@ async function fixture(t) {
       ...(join ? { join } : {}) });
     const result = { record, signature: await sign(p.key, "contract-order", record) };
     if (delegated) result.chain = delegated.chain;
-    if (record.prior) result.receipt = await sign(p.key, "contract-receipt", book.results(id));
+    if (["resume", "continue"].includes(record.action)) result.receipt = await sign(p.key, "contract-receipt", book.results(id));
     return result;
   }
   return { state, a, b, x, y, z, book, open, create, share };
