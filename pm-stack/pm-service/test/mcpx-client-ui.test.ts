@@ -54,6 +54,17 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
   expect(() => new Function(script[2])).not.toThrow();
   expect(script[2]).not.toMatch(/localStorage|sessionStorage|indexedDB|innerHTML/);
   expect(script[2]).toContain('window.addEventListener("pagehide", hideSecret)');
+  expect(script[2]).toContain('"/api/mcpx/bootstrap/mint"');
+  expect(script[2]).toContain("showBootstrapSecret");
+  expect(html).toContain('href="/console/#more"');
+  expect(html).toContain('href="/agent-credentials"');
+  expect(html).toContain("min-height:2.5rem");
+  expect(html).toContain('id="bootstrap-form"');
+  expect(html).toContain('id="boot-seat"');
+  expect(html).toContain('id="boot-scope"');
+  expect(html).toContain('id="boot-repos"');
+  expect(html).toContain('id="boot-ttl"');
+  expect(html).toContain('max="900" value="300"');
   expect(html).toContain("Client activity");
 });
 
