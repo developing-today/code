@@ -903,20 +903,39 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   if [[ $(basename "$wf") == id-payment-fuzz.yml ]]; then
     # Guard against wider filters and silently removing the gate.
     actual="$(awk '/^  push:/ {p=1} /^  workflow_dispatch:/ {p=0} p {print}' "$wf")"
-    expected="$(cat <<'PAYMENTS'
+    expected="$(
+      cat <<'PAYMENTS'
   push:
     branches: ["**"]
     paths:
       - "pkgs/id-explorer/src/payments/**"
+      - "pkgs/id-explorer/src/named-release.mjs"
+      - "pkgs/id-explorer/src/realms-release.ts"
+      - "pkgs/id-explorer/src/storage-allowances.mjs"
+      - "pkgs/id-explorer/src/storage-host.mjs"
+      - "pkgs/id-explorer/src/storage-usage.mjs"
       - "pkgs/id-explorer/player/isolation/conditions.mjs"
+      - "pkgs/id-explorer/player/isolation/condition-wallet.mjs"
+      - "pkgs/id-explorer/player/isolation/payment-consent.mjs"
+      - "pkgs/id-explorer/player/isolation/purchase-view.mjs"
+      - "pkgs/id-explorer/player/isolation/storage-view.mjs"
+      - "pkgs/id-explorer/test/condition-wallet.test.mjs"
+      - "pkgs/id-explorer/test/contract-view-browser.mjs"
+      - "pkgs/id-explorer/test/named-release.test.mjs"
+      - "pkgs/id-explorer/test/phase-view-browser.mjs"
+      - "pkgs/id-explorer/test/purchase-view-browser.mjs"
+      - "pkgs/id-explorer/test/storage-allowances.test.mjs"
+      - "pkgs/id-explorer/test/storage-host.test.mjs"
+      - "pkgs/id-explorer/test/storage-usage.test.mjs"
+      - "pkgs/id-explorer/test/storage-view-browser.mjs"
       - "pkgs/id-explorer/test/payment*.mjs"
       - "pkgs/id-explorer/test/payments/**"
       - "pkgs/id-explorer/test/payment-fuzz/**"
       - ".github/workflows/id-payment-fuzz.yml"
       - ".github/scripts/id-payment-*.sh"
 PAYMENTS
-)"
-    if [[ "$actual" != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
+    )"
+    if [[ $actual != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
       ! printf '%s\n' "$triggers" | grep -qx push; then
       printf '::error::Expected the exact #32587 payment push trigger: %q\n' "$wf"
       fail=1
