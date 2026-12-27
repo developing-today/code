@@ -124,6 +124,7 @@ function prepareChecks(order, step, at, totals, rate) {
 // error leaves the order retryable. Only commit() may move assets.
 export class ContractStages {
   #storage; #prepare; #rate; #now;
+  #validating = new Map();
   constructor(storage, { prepare, rate, now = Date.now }) {
     check(typeof prepare === "function" && typeof now === "function");
     this.#storage = storage;
@@ -166,8 +167,31 @@ export class ContractStages {
     }
   }
 
+  // A signed stop may interrupt a stage-atomic child while its enclosing
+  // all-atomic unit is still being validated. No extra arming scope or
+  // partial settlement exists. Losing the process also loses these pure
+  // validations, so this read-only hint must not outlive the preparation.
+  inFlight(contract) {
+    const pending = this.#validating.get(contract);
+    if (!pending?.path) return null;
+    const { id: order, epoch, index, attempt } = pending.order;
+    return freeze({ order, epoch, index, attempt, path: pending.path });
+  }
+
   async apply(order) {
     check(isContractOrder(order) && order.current() === true);
+    const id = order.contract;
+    requireLedger(!this.#validating.has(id), "contract-busy");
+    const pending = { order, path: null };
+    this.#validating.set(id, pending);
+    try {
+      return await this.#apply(order, pending);
+    } finally {
+      this.#validating.delete(id);
+    }
+  }
+
+  async #apply(order, pending) {
     const { contract, attempt, index: position, actors, terms } = order;
     const plan = stagePlan(terms.template, { platformRate: () => true });
     const at = this.#now();
@@ -175,8 +199,20 @@ export class ContractStages {
       natural(position) && position < plan.length);
     const { stages, path } = plan[position];
     const state = prepareChecks(order, plan[position], at, this.totals(contract), this.#rate);
-    const step = freeze({ contract, attempt, position, stages, actors, at, order, unit: terms.unit, check: state.evaluate });
+    function checkLeaf(i) {
+      pending.path = null;
+      if (!state.evaluate(i)) return false;
+      let node = terms.template, contained = false;
+      for (const child of stages[i].path) {
+        if (node.mode === "all-atomic") contained = true;
+        else if (contained && node.stages.length > 1) pending.path = stages[i].path;
+        node = node.stages[child];
+      }
+      return true;
+    }
+    const step = freeze({ contract, attempt, position, stages, actors, at, order, unit: terms.unit, check: checkLeaf });
     const result = await this.#prepare(step);
+    pending.path = null;
     check(result && typeof result.current === "function");
     const checks = state.finish(result);
     const failed = !!result.failure, more = position + 1 < plan.length;

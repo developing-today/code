@@ -56,7 +56,7 @@ async function fixture(t, build, settings = {}) {
 
   const open = () => {
     const driver = new ContractStages(db, { now, prepare });
-    const book = new ContractBook(db, { now,
+    const book = new ContractBook(db, { now, inFlight: id => driver.inFlight(id),
       execute: order => state.single ? driver.apply(order) : driver.run(order, book) });
     return { driver, book };
   };
@@ -150,6 +150,29 @@ test("#32578 an all-atomic parent contains stage-atomic children, failing once a
   assert.equal(total(a), "15");
   assert.equal(total(b), "11");
   assert.equal(sql("SELECT * FROM contract_stage_outputs").length, 1);
+});
+
+test("#32578 a signed stop inside a stage-atomic child invalidates its all-atomic parent's entire write", async t => {
+  const f = await fixture(t, (a, b) => ({ mode: "all-atomic",
+    stages: [pay(a, b, 10), { stages: [pay(b, a, 6), pay(a, b, 3)] }] }));
+  const { act, id, state, head, driver, balances, total, a, book } = f;
+  assert.equal(driver.inFlight(id), null);
+  state.duringPrepare = async step => {
+    assert.deepEqual(driver.inFlight(id), { order: step.order.id, epoch: step.order.epoch,
+      index: 0, attempt: 1, path: [1, 1] });
+    await act("stop");
+  };
+  await assert.rejects(act("execute"), /stale-contract-order/);
+  assert.equal(driver.inFlight(id), null);
+  assert.deepEqual(balances(), ["10", "0"]);
+  assert.equal(total(a), "0");
+  assert.equal(head().halt, null);
+  assert.deepEqual(head().counters, { attempts: 1, successes: 0, conditionFailures: 0, legFailures: 0 });
+  assert.ok(book.history(id).some(event => event.type === "stopped"));
+  state.duringPrepare = null;
+  await act("execute");
+  assert.deepEqual(state.steps, [[1, 0], [2, 0]]);
+  assert.deepEqual(balances(), ["3", "7"]);
 });
 
 const pair = (a, b) => ({ stages: [pay(a, b, 10), pay(b, a, 3)] });
