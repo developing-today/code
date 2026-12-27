@@ -44,3 +44,11 @@ The five rounds cover, in escalating order: an adjacent status transition, prior
   - `bash program/build.sh` → `program/jira.wasm`
   - `bash web/build.sh` → `web/jira-web.wasm`
   - `bash stdio/build.sh` → `stdio/jira`
+## Host ABI & Platform Contract
+
+`jira` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["issues", "layout.self"]`, and `[interfaces.web]` `mode = "adapter"` on route `/jira` (`wasm_bundle = "web/jira-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:920`):** emits `{"v":1,"subscribe":["issues"],"requests":[]}` and declares `permissions = ["issues", "layout.self"]` with `purity = "impure"` in `app.toml`.
