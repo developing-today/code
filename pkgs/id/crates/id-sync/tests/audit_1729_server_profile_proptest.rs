@@ -174,10 +174,13 @@ proptest! {
                 fc.total_granted()
             );
         } else {
-            prop_assert!(matches!(
-                fc.try_consume(spend),
-                Err(ServerProfileError::WindowExhausted { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    fc.try_consume(spend),
+                    Err(ServerProfileError::WindowExhausted { .. })
+                ),
+                "expected WindowExhausted"
+            );
         }
 
         // Pausing blocks sends even if credit remains.
@@ -188,10 +191,10 @@ proptest! {
         };
         prop_assert!(fc.apply_credit(&pause_credit).is_ok());
         prop_assert!(fc.is_paused());
-        prop_assert!(matches!(
-            fc.try_consume(1),
-            Err(ServerProfileError::Paused { .. })
-        ));
+        prop_assert!(
+            matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })),
+            "expected Paused"
+        );
     }
 
     #[test]
