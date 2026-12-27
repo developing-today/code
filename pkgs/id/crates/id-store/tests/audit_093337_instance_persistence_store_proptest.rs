@@ -77,7 +77,7 @@ proptest! {
             .latest_autosave("inst-1")
             .unwrap()
             .expect("latest autosave must exist");
-        prop_assert_eq!(latest.seq, payloads.len() as u64);
+        prop_assert_eq!(latest.0.seq, payloads.len() as u64);
 
         let retained = store.list_autosaves("inst-1").unwrap();
         prop_assert!(retained.iter().any(|c| c.seq == 1 && c.milestone));
@@ -91,7 +91,7 @@ proptest! {
         prop_assert_eq!(restored.list_instances().unwrap(), store.list_instances().unwrap());
         prop_assert_eq!(restored.list_autosaves("inst-1").unwrap(), retained);
         prop_assert_eq!(
-            restored.get_blob_verified(&latest.payload_blake3).unwrap(),
+            restored.get_blob_verified(&latest.0.payload_blake3).unwrap(),
             Some(payloads.last().unwrap().clone())
         );
     }
