@@ -40,16 +40,17 @@ carries:
 | `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                        |
 | identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                            |
 
-Envelope rules: `priority` must be on the design scale
-**[10, 20, 30, 40, 50, 70, 90]** (lower is sooner); payload size has a hard
-ceiling of 16,384 bytes (a warning above 4,096); `not_before` must be a
-non-empty RFC 3339 timestamp no more than 366 days in the future. Durations
-and limits throughout the queue are **rejected, never clamped**, identically
-at client and broker.
+Envelope rules: `priority` is an integer in **1..=999**, stored unchanged
+(lower is sooner); values outside that range are rejected at enqueue with a
+clear error. Payload size has a hard ceiling of 16,384 bytes (a warning above
+4,096); `not_before` must be a non-empty RFC 3339 timestamp no more than 366
+days in the future. Durations and limits throughout the queue are **rejected,
+never clamped**, identically at client and broker.
 
-Label-band derivations at enqueue: a payload whose `labels` array
-contains `expedite` stores priority **1**, else `next-up` stores **2**
-(the #19177 dense-scale equivalents of the #7030 bands).
+Label-band anchors at enqueue: a payload whose `labels` array contains
+`expedite` stores priority **15**, else `next-up` stores **25** (the #7030
+anchors). These label names are projections, not an exhaustive set of legal
+priority values; every integer in 1..=999 remains valid.
 
 **Dedupe.** Enqueue dedupes on `(queue, dedupe_key)` among _live_ rows, and
 separately on work identity (repo, issue, kind family): a live task already
@@ -70,15 +71,12 @@ present: the broker works across the one fleet queue.
 ## Priority: urgency, importance, and pressure
 
 A task's stored `priority` is its **intrinsic urgency** — how soon
-it must move — under the versioned profile `fleet.queue` v2 (#19177).
-The profile is the dense 1–9 scale (lower = sooner): 1 immediate,
-2 now, 3 critical, 4 urgent (the default), 5 very-high, 6 high,
-7 medium, 8 low, 9 minimal; every integer in range is a valid step.
-The GitHub bands project by category — `priority/critical` → 1,
-`priority/high` → 2, `priority/normal` → 4, `priority/low` → 7 —
-and the two ratified bands (#7030) store at 1 (`expedite`) and
-2 (`next-up`) exactly, never snapped. A NULL priority means explicitly untriaged and sorts
-last; no read path may substitute a default for it.
+it must move. Every integer in 1..=999 is valid and stored unchanged;
+lower numbers are sooner and out-of-range values are rejected at enqueue.
+Category names and GitHub priority labels are human-facing projections, not
+a finite set of legal numeric values. The `expedite` and `next-up` labels
+retain their #7030 anchors 15 and 25. A NULL priority means explicitly
+untriaged and sorts last; no read path may substitute a default for it.
 
 Priority is not one number, and the other two axes are not stored
 in the task row:

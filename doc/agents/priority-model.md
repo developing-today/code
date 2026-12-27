@@ -16,13 +16,11 @@ nothing against them):
 - #7030 — Drew's ratification of the stored queue bands
   `expedite = 15` and `next-up = 25` (comments 6715673367 and
   6786217364), and the protected owner priority policy.
-- #19177 — Drew's 2026-12-03 ruling replacing the trailing-zero
-  scale with the dense 1–9 scale; the bands' equivalents on the
-  new scale are `expedite = 1` and `next-up = 2`. This ruling
-  supersedes the numeric half of the #14100 named-scale amendment
-  and is the one deliberate renumbering of stored values: the
-  v1 → v2 translation is the explicit profile mapping in
-  `work/priority.rs` (`queue_v1_to_v2_mapping`).
+- #19177 — Drew's corrected 2026-12-03 ruling abolishing a finite
+  validity scale: every integer from 1 through 999 is valid and is
+  stored unchanged; lower is sooner. The existing #7030 anchors remain
+  `expedite = 15` and `next-up = 25`. The initial 1–9 replacement
+  proposal was withdrawn; no stored values are renumbered.
 - #9199 / #9200 — the distributed priority design
   (`doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/`),
   whose contract the queue profile implements.
@@ -60,7 +58,7 @@ this model exists to prevent.
 
 Lifecycle facts are not axes: workflow state, ownership, leases,
 and one-shot directives (`do_now`, direct session) are separate
-things. `expedite = 1` is a stored band, never a directive.
+things. `expedite = 15` is an enqueue anchor, never a directive.
 
 ## The bands (GitHub) and the profile (queue)
 
@@ -74,41 +72,30 @@ band per issue:
 | `priority/normal`   | Ordinary priority (the default)                                   |
 | `priority/low`      | Nice to have; do when convenient                                  |
 
-The queue's stored urgency is finer — profile **`fleet.queue` v2**
-(`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`), the dense
-1–9 scale of #19177, lower = sooner. Every integer in range is a
-step, so no in-range value can be off-profile or quarantined;
-out-of-range values are rejected at enqueue with a clear error.
-Bands map to the profile **by name, never by arithmetic**; stored
-values are exact and are never snapped to a neighbour:
+The queue stores a free integer priority in **1..=999**; lower is
+sooner. Every in-range value is valid and is preserved unchanged.
+Values outside that range are rejected at enqueue with a clear error.
+GitHub category labels and singleton names are projections and
+orientation only; they are not a finite set of legal numeric values.
+The ratified enqueue anchors remain:
 
-| Profile value | Name                            | GitHub projection   |
-| ------------- | ------------------------------- | ------------------- |
-| 1             | immediate (expedite band, #7030)| `expedite`          |
-| 2             | now (next-up band, #7030)       | `next-up`           |
-| 3             | critical                        | `priority/high`     |
-| 4             | urgent — the profile default    | `priority/normal`   |
-| 5             | very-high                       | `priority/normal`   |
-| 6             | high                            | `priority/low`      |
-| 7             | medium                          | `priority/low`      |
-| 8             | low                             | `priority/low`      |
-| 9             | minimal                         | `priority/low`      |
+| Name       | Customary stored anchor | Meaning                              |
+| ---------- | ----------------------- | ------------------------------------ |
+| `expedite` | 15                      | Drew-protected expedite band (#7030) |
+| `next-up`  | 25                      | Ratified next-up band (#7030)        |
 
-The GitHub category of a value is derived by range (≤1 critical ·
-2–3 high · 4–5 normal · ≥6 low — the divide-by-10 carry of the v1
-ranges, so every migrated value keeps its category); the table's
-projection column names the *band* label where one exists. On the
-dense scale the expedite band coincides with the top step: a
-reprioritize to 1 projects the `expedite` label. (Profile v1 —
-10 critical, 15 expedite, 20 high, 25 next-up, 30, 40 normal,
-50, 70 low, 90 — is retained as a historical profile; v1 values
-reach v2 only through the explicit mapping.)
+Other in-range numbers are legal even when they have no category name.
+Producers and triagers set them directly; no arithmetic mapping or
+rounding translates one in-range value to another. The initial 1–9
+replacement draft filed with #19177 was withdrawn; it is historical,
+not an active profile, and caused no renumbering.
 
 Rules that follow:
 
-- **Label → value** happens at enqueue (a payload labelled
-  `expedite` stores 1, else `next-up` stores 2, overriding the
-  packet's stated value) and through named dispatch inputs.
+- **Label → anchor** happens at enqueue (a payload labelled
+  `expedite` stores its customary anchor 15, else `next-up` stores 25,
+  overriding the packet's stated value) and through named dispatch
+  inputs. Other in-range integers remain legal.
 - **Removing the last priority label does not change a stored
   queue value.** It raises a triage need on the item
   (`label_removed_needs_triage`), nothing more.
@@ -121,9 +108,9 @@ Rules that follow:
   intake vocabulary. `now` / `next` are Org Project gates, not
   bands; only `expedite` / `next-up` also name profile bands.
 - `effort/` (xs <30m, s <2h, m <1d, l multi-day) is **sizing,
-  never a priority axis**. It breaks ties within a band (smaller
-  first) and discounts pressure inheritance (below); it never
-  changes a band by itself.
+  never a priority axis**. It breaks ties within an equal stored
+  priority (smaller first) and discounts pressure inheritance (below);
+  it never changes priority by itself.
 
 ## Pressure: how a blocker inherits
 
@@ -139,10 +126,10 @@ related, and duplicate edges transmit nothing.
   `effective(B) = min(intrinsic(B), min over dependents D of
 (effective(D) + discount(B, D)))`, discount ≥ 0 growing with B's
   effort and falling with D's actionability.)
-- **Cap: inheritance alone never produces critical (3) or
-  expedite (1).** Those values require their own evidence (main
-  broken, security exposure, repo-wide outage) or Drew's protected
-  ruling. Pressure cannot manufacture critical out of a graph.
+- **Cap: inheritance alone never produces critical or expedite.**
+  Those bands require their own evidence (main broken, security
+  exposure, repo-wide outage) or Drew's protected ruling. Pressure
+  cannot manufacture critical out of a graph.
 - A blocked issue keeps its intrinsic band. Being blocked changes
   effective pressure — its own and its blockers' — not its label.
 - **Age alone never escalates anything.** Aging is bidirectional
@@ -160,9 +147,9 @@ related, and duplicate edges transmit nothing.
   _correct_ against the definitions above, not merely present.
   A band Drew set personally is final: flag a suspected error,
   never override it.
-- **Queue values** — producers at enqueue (packet-stated values
-  must be on the profile) or via the label-band override;
-  reprioritize within the profile.
+- **Queue values** — producers at enqueue (packet-stated values must
+  be integers in 1..=999 and are stored unchanged) or via the
+  `expedite` / `next-up` anchor override; reprioritize within range.
 - **The protected expedite set** — Drew only. Its membership,
   value, and peer placement cannot be changed by routine manual
   writes, aging, clump moves, label normalisation, or a hysteresis
@@ -203,36 +190,37 @@ low` on board items are display data from the Project, not the
   (code#14100) are _named historical profiles_. Interpret their
   values by named intent only; never transplant their numbers
   onto the live profile, and never compare values across profiles
-  numerically.
+  numerically. The initial 1–9 replacement proposal filed with
+  #19177 was withdrawn; its v1→v2 renumbering draft is historical,
+  not the active contract.
 
 ## Growing finer granularity later
 
-The profile is versioned so granularity can grow without breaking
-the contract:
-
-- A `fleet.queue` v2 may add named steps (for example splitting
-  the 30 / 50 ranges). Existing stored values are **never
-  renumbered**; translation between profiles happens only through
-  an explicit, dated, named-intent profile mapping.
+The free-integer range is the current numeric contract. If a future
+decision changes its bounds or the label projections, it must preserve
+all in-range stored values; a new category name does not create a new
+validity set or renumber existing tasks.
 - Within one urgency value, ordering is the exact-integer peer
   rank (PRI-03, #9511) — rank orders peers, it never jumps across
   urgency values.
 - Importance gains granularity by ratifying a level vocabulary
   for the non-numeric assessment _before_ any numeric weight is
   chosen (PRI-08 research in the landed contract).
-- The four GitHub bands stay the stable human contract
-  throughout; if a v2 lands, bands re-anchor to its values by name.
+- The four GitHub bands stay the stable human contract. `expedite`
+  and `next-up` retain their 15 and 25 anchors; category labels remain
+  projections, not numeric validity gates.
 
-## Implementation status (snapshot 2026-11-29)
+## Historical implementation status snapshot (2026-11-29; pre-#19177)
 
 Honest state, so nobody has to discover it:
 
-- **Live today:** one stored integer per queue task; claim order
+- **At that snapshot:** one stored integer per queue task; claim order
   `(priority IS NULL), priority ASC, created_at ASC`; the label-band
-  override at enqueue (1/2 since #19177; 15/25 on v1); the dispatch
-  name table (critical 1, high 2, normal 4, low 7 since #19177).
-- **Landed as a pure contract, not yet wired into the broker:**
-  the `fleet.queue` v1 profile, the V2 candidate comparator, the
+  override at enqueue (15/25); the dispatch name table (critical 10,
+  high 20, normal 40, low 70). This describes the pre-#19177 state,
+  not today's free-integer contract.
+- **At that snapshot, landed as a pure contract, not yet wired into the broker:**
+  the `fleet.queue` v1 profile, a candidate comparator, the
   protected-write gate, aging / boost / hysteresis evaluation, and
   priority explanations (`work/priority.rs`; PRI-01 #9478, PRI-02
   #9479, PRI-05 #9481–#9484). The fairness model
@@ -244,8 +232,8 @@ Honest state, so nobody has to discover it:
   issue, per the rule above.
 - **Known defects filed from the 2026-11-29 survey:** reprioritize
   cannot set 15/25 and its label write-back erases expedite /
-  next-up (#16857 — closed by the v2 scale, on which the bands are
-  ordinary settable steps); the PM console files expedite at 10 and next
+  next-up (#16857 — later closed by the corrected free-integer
+  contract); the PM console files expedite at 10 and next
   at 30 (#16858); off-scale input has three different contracts
   at three boundaries (#16859); the aggregator fabricates a
   priority of 0 for untriaged tasks and its Today ranks drop
