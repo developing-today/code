@@ -1,0 +1,510 @@
+// #32464. Private Explorer surface. All object access, signatures,
+// publication and decision storage stay in the trusted reader's host.
+import { descriptor, digest } from "../graph/pack.mjs";
+import { compareRevisions } from "./graph-compare.mjs";
+
+const tiers = ["public", "internal", "private"];
+const exact = id => typeof id === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(id);
+const short = id => id.slice(id.lastIndexOf(".") + 1).slice(0, 10);
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function check(ok) {
+  if (!ok) throw Error("Unavailable revision");
+}
+
+function verify(object) {
+  check(object && exact(object.id) && descriptor(object.file) === object.id &&
+    object.bytes instanceof Uint8Array && object.bytes.length === object.file.size &&
+    digest(object.bytes) === object.file.hash);
+  return object;
+}
+
+function source(object) {
+  if (object.file.format === "bytes" || object.bytes.length > 1 << 20) return null;
+  try {
+    const text = decoder.decode(object.bytes);
+    if (text.includes("\0")) return null;
+    if (object.file.format !== "text") JSON.parse(text);
+    return text;
+  } catch { return null; }
+}
+
+function el(tag, text, css) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (css) node.className = css;
+  return node;
+}
+
+function box(title, css = "") {
+  const node = el("section", null, "gf-box " + css);
+  node.append(el("h3", title));
+  return node;
+}
+
+function line(...children) {
+  const node = el("div", null, "gf-row");
+  node.append(...children);
+  return node;
+}
+
+function evidence(label, value) {
+  const field = el("div", null, "gf-proof");
+  field.append(el("strong", label), el("code", value));
+  return field;
+}
+
+function version(label, id) {
+  const node = el("code", label + " · " + short(id));
+  node.title = id;
+  return node;
+}
+
+function revisionText(object) {
+  return el("pre", source(object) ?? "Preview unavailable for this format or size.");
+}
+
+function diff(left, right) {
+  const node = box("Revision comparison");
+  node.append(line(version("From", left.id), version("To", right.id)));
+  const delta = left.document || right.document ? null : compareRevisions(left, right);
+  if (!delta?.edits) {
+    node.append(el("p", "Line comparison unavailable. Binary, document and incompatible revisions retain their own identities."));
+    return node;
+  }
+  if (!delta.edits.length) node.append(el("p", "No line changes."));
+  for (const edit of delta.edits) {
+    node.append(el("h4", "Before line " + (edit.start + 1) + " → After line " + (edit.next + 1)));
+    for (const [changes, sign, css] of [[edit.removed, "−", "gf-remove"], [edit.added, "+", "gf-add"]]) {
+      if (!changes.length) continue;
+      node.append(el("pre", changes.map((s, i) => {
+        const end = s.endsWith("\r\n") ? " ␍↵" : s.endsWith("\n") ? " ↵" : " · EOF";
+        return sign + " " + ((sign === "−" ? edit.start : edit.next) + i + 1) + "  " + s.replace(/\r?\n$/, "") + end;
+      }).join("\n"), css));
+    }
+  }
+  return node;
+}
+
+const css = `
+.gf {--ink:#193333;--teal:#08635e;--rule:#d5ded9;font:14px/1.5 system-ui,sans-serif;color:var(--ink);
+  background:#f5f7f5;border:1px solid var(--rule);border-radius:14px;overflow-wrap:anywhere;container-type:inline-size}
+.gf * {box-sizing:border-box;min-width:0}
+.gf header,.gf .gf-box {padding:16px;background:white}
+.gf header {border-bottom:1px solid var(--rule);border-radius:14px 14px 0 0}
+.gf h2,.gf h3,.gf h4,.gf p {margin:0 0 9px}
+.gf h2 {font-size:22px;letter-spacing:-.03em}
+.gf h3 {font-size:15px}
+.gf h4 {font-size:13px;margin-top:12px}
+.gf .gf-caption {color:var(--teal);font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:750}
+.gf .gf-meta {color:#4d6868;font-size:13px}
+.gf .gf-body {display:grid;grid-template-columns:minmax(240px,30%) minmax(0,1fr);gap:14px;padding:14px}
+.gf .gf-box {border:1px solid var(--rule);border-radius:10px;margin-bottom:12px}
+.gf .gf-row {display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:6px 0}
+.gf button,.gf select {padding:7px 11px;border:1px solid #b3c9c3;background:#fff;color:var(--teal);
+  font:600 13px system-ui,sans-serif;cursor:pointer;border-radius:7px;min-height:36px;max-width:100%}
+.gf button.gf-main {background:var(--teal);border-color:var(--teal);color:white}
+.gf button:hover:enabled {box-shadow:0 0 0 2px #9edbd1}
+.gf button:disabled {opacity:.53;cursor:not-allowed}
+.gf :focus-visible {outline:3px solid #b35619;outline-offset:3px}
+.gf summary,.gf label {cursor:pointer;font-weight:600}
+.gf label {display:block;margin:9px 0}
+.gf select,.gf textarea {display:block;margin-top:5px}
+.gf textarea {width:100%;min-height:120px;resize:vertical;border:1px solid #9eb8b2;border-radius:6px;padding:10px}
+.gf code,.gf pre,.gf textarea {font:13px/1.55 ui-monospace,monospace;unicode-bidi:plaintext}
+.gf code {display:block;overflow-wrap:anywhere;color:#385454}
+.gf pre {white-space:pre-wrap;overflow:auto;max-height:27rem;border-radius:7px;background:#eff3f1;padding:12px;margin:6px 0}
+.gf pre.gf-add {background:#dcf3e8;color:#164c3c}
+.gf pre.gf-remove {background:#fce8e5;color:#73352b}
+.gf .gf-triple {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.gf .gf-proof,.gf .gf-branch {padding:9px 0;border-top:1px solid var(--rule)}
+.gf .gf-error {color:#903c1b;background:#fff3e7;padding:8px}
+.gf .gf-status:not(:empty) {margin-top:10px}
+.gf [hidden] {display:none}
+@container (max-width:750px){.gf .gf-body,.gf .gf-triple {grid-template-columns:1fr}
+  .gf button,.gf select {min-height:44px}.gf .gf-body {padding:9px}.gf .gf-box {padding:12px}}
+`;
+
+export function mountForkView(root, host) {
+  const panel = el("div", null, "gf");
+  panel.setAttribute("role", "region");
+  panel.setAttribute("aria-label", "Revision explorer");
+  const style = el("style", css);
+  const history = [], choices = new Map();
+  let generation = 0, closed = false, active = null;
+
+  function close() {
+    closed = true;
+    generation++;
+    choices.clear();
+    history.length = 0;
+    panel.remove();
+    host.signal?.removeEventListener("abort", close);
+  }
+
+  async function read(id) {
+    check(exact(id));
+    const view = await host.view(id);
+    check(view?.object?.id === id && tiers.includes(view.object.classification));
+    verify(view.object);
+    return view;
+  }
+
+  async function open(id, push = true) {
+    check(!closed && exact(id));
+    const turn = ++generation;
+    const live = () => !closed && turn === generation;
+    const notice = el("div", "Opening revision…", "gf-status");
+    notice.setAttribute("role", "status");
+    const header = el("header");
+    header.append(notice);
+    panel.replaceChildren(style, header);
+    let view;
+    try { view = await read(id); }
+    catch {
+      if (live()) notice.textContent = "Revision unavailable for this reader.";
+      return false;
+    }
+    if (!live()) return false;
+    if (push && active && active !== id) history.push(active);
+    active = id;
+    notice.textContent = "";
+    const { object, revision, parents, children, related, bindings } = view;
+    const body = el("div", null, "gf-body"), side = el("aside"), main = el("div"), workspace = el("div");
+    body.append(side, main);
+    panel.append(body);
+    let busy = false;
+    function action(label, task, primary = false) {
+      const button = el("button", label, primary ? "gf-main" : "");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        if (busy || !live() || !panel.contains(button)) return;
+        busy = true;
+        panel.setAttribute("aria-busy", "true");
+        // Do not let a late preview supersede a newer choice or a user
+        // change the reviewed publication intent during the commit.
+        const locked = [...panel.querySelectorAll("textarea:enabled,input:enabled,select:enabled,button:enabled")];
+        for (const control of locked) control.disabled = true;
+        notice.textContent = "";
+        notice.className = "gf-status";
+        try { await task(); }
+        catch {
+          if (live()) {
+            notice.className = "gf-status gf-error";
+            notice.textContent = "Action unavailable. Review the inputs and current access, then try again.";
+          }
+        } finally {
+          busy = false;
+          if (live()) {
+            for (const control of locked) control.disabled = false;
+            panel.removeAttribute("aria-busy");
+          }
+        }
+      });
+      return button;
+    }
+    panel.removeAttribute("aria-busy");
+    const title = el("h2", object.file.label);
+    title.dir = "auto";
+    const top = line(el("span", "Explorer / Revisions", "gf-caption"));
+    if (history.length) top.append(action("Back", () => open(history.pop(), false)));
+    top.append(action("Refresh", () => open(id, false)));
+    const meta = [object.document ? "Document" : object.file.format, object.classification,
+      revision ? revision.signed.event.data.nominated ? "Public candidate" : "Personal edit" : "Source"];
+    header.replaceChildren(top, title, el("p", meta.join(" · "), "gf-meta"), el("code", id), notice);
+
+    function show(...items) {
+      if (!live()) return;
+      workspace.replaceChildren(...items);
+      workspace.tabIndex = -1;
+      workspace.focus();
+    }
+
+    function branch(target, label, compareFirst = id) {
+      const node = el("div", null, "gf-branch");
+      node.append(version(label, target));
+      const controls = line(action("Open " + short(target), () => open(target)),
+        action("Compare " + short(target), async () => {
+          const other = (await read(target)).object;
+          show(compareFirst === id ? diff(object, other) : diff(other, object));
+        }));
+      node.append(controls);
+      return { node, controls };
+    }
+
+    const proofs = el("details", null, "gf-box");
+    proofs.append(el("summary", "Provenance and bindings"), evidence("Object evidence", object.proof));
+    if (object.document) proofs.append(evidence("Document", object.document));
+    if (revision) {
+      const event = revision.signed.event;
+      proofs.append(evidence("Operation", event.operation), evidence("Actor", event.actor),
+        evidence("Namespace", event.namespace), evidence("Ownership era", event.era),
+        evidence("Recorded", new Date(revision.receipt.event.timestamp).toISOString()),
+        evidence("Home", revision.receipt.event.home), evidence("Authorization", revision.evidence.authorization),
+        evidence("Base", event.data.base));
+      for (const input of revision.evidence.inputs) proofs.append(evidence("Input " + short(input.id), input.proof));
+      if (event.data.proof) proofs.append(evidence("Merge proof", event.data.proof));
+    }
+    if (!bindings.length) proofs.append(el("p", "No visible bindings."));
+    for (const b of bindings) {
+      const row = el("div", null, "gf-proof");
+      row.append(el("strong", (b.current ? "Current" : "Historical") + " · " + b.path + (b.version ? " @ " + b.version : "")),
+        evidence("Namespace", b.namespace), evidence("Binding", b.binding));
+      proofs.append(row);
+    }
+    main.append(proofs);
+
+    const childIds = children.map(row => row.signed.event.data.target);
+    const decisions = box("Saved choices");
+    const refreshChoices = () => {
+      const saved = (choices.get(id) ?? []).filter(record => childIds.includes(record.target));
+      decisions.replaceChildren(el("h3", "Saved choices"));
+      if (!saved.length) decisions.append(el("p", "Pin a child to keep its exact revision, or follow nominated candidates.", "gf-meta"));
+      for (const rule of ["pin-exact", "float-ranked"]) {
+        const records = saved.filter(record => record.rule === rule);
+        const selected = records.at(-1);
+        if (!selected) continue;
+        const pinned = rule === "pin-exact", previous = records.at(-2);
+        const info = el("details");
+        info.append(el("summary", "Decision evidence"), evidence("Selected revision", selected.target),
+          evidence("Decision ledger", selected.ledger));
+        for (const [label, key] of [["Policy", "policy"], ["Weights", "weights"], ["Winning binding", "winner"],
+          ["Selection rule", "via"], ["Determinism", "mode"]])
+          if (selected.trace[key]) info.append(evidence(label, selected.trace[key]));
+        decisions.append(el("h4", pinned ? "Exact pin" : "Ranked choice"));
+        if (!pinned && previous && previous.target !== selected.target)
+          decisions.append(el("p", short(previous.target) + " → " + short(selected.target)));
+        decisions.append(version("Chosen", selected.target), el("p", pinned ?
+          "Fixed at the selected child." : "Highest ranked eligible nomination.", "gf-meta"),
+        action(pinned ? "Open pinned" : "Open ranked", () => open(selected.target)), info);
+      }
+      if (childIds.length && host.query && host.resolve && host.remember)
+        decisions.append(line(action("Follow ranked", () => choose({ query: host.query }))));
+    };
+    async function choose(options) {
+      const result = await host.resolve(id, options);
+      if (!live()) return;
+      check(result && children.some(child => child.id === result.revision?.id &&
+        child.signed.event.data.target === result.target) && result.trace?.target === result.target &&
+        (options.pin ? result.rule === "pin-exact" && options.pin === result.target :
+          result.rule === "float-ranked" && exact(result.trace.policy) && exact(result.trace.winner) &&
+          result.revision.signed.event.data.nominated === true));
+      const record = Object.freeze({ parent: id, target: result.target, rule: result.rule,
+        trace: Object.freeze(structuredClone(result.trace)) });
+      const ledger = await host.remember(record);
+      if (!live()) return;
+      check(exact(ledger));
+      choices.set(id, [...(choices.get(id) ?? []), { ...record, ledger }]);
+      refreshChoices();
+      notice.textContent = "Saved " + (options.pin ? "exact pin" : "ranked choice") + " · " + short(result.target);
+    }
+    if (host.choices) {
+      try {
+        const saved = await host.choices(id);
+        if (!live()) return false;
+        choices.set(id, saved.filter(item => item.parent === id && exact(item.ledger) && item.trace?.target === item.target));
+      } catch { if (live()) choices.delete(id); }
+    }
+    if (!live()) return false;
+    refreshChoices();
+    const lineage = box("Lineage");
+    if (!parents.length && !children.length) lineage.append(el("p", "No visible parents or children.", "gf-meta"));
+    for (const parent of parents) lineage.append(branch(parent, "Parent", parent).node);
+    for (const child of children) {
+      const { target, nominated } = child.signed.event.data;
+      const { node, controls } = branch(target, nominated ? "Candidate" : "Personal");
+      if (host.resolve && host.remember) controls.append(action("Pin " + short(target), () => choose({ pin: target })));
+      lineage.append(node);
+    }
+    side.append(lineage);
+    if (childIds.length) side.append(decisions);
+    const links = box("Related posts");
+    links.append(el("p", "Explicit links only. These do not establish ancestry.", "gf-meta"));
+    for (const link of related) {
+      const { data } = link.signed.event;
+      const target = data.source === id ? data.target : data.source;
+      const node = branch(target, "Linked").node;
+      const details = el("details");
+      details.append(el("summary", "Link evidence"), evidence("Signed record", link.id),
+        evidence("Actor", link.signed.event.actor), evidence("Authority", link.evidence.authorization));
+      node.append(details);
+      links.append(node);
+    }
+    if (related.length) side.append(links);
+    if (host.similar) {
+      const matches = box("Similar content"), results = el("div");
+      matches.append(el("p", "Shared lines only. No link or parent is inferred.", "gf-meta"),
+        action("Find similar", async () => {
+          const ids = await host.similar(id);
+          const items = [];
+          for (const other of new Set(ids)) {
+            if (!live()) return;
+            if (other === id) continue;
+            const candidate = (await read(other)).object;
+            if (candidate.document || object.document) continue;
+            const delta = compareRevisions(object, candidate);
+            if (delta.similarity !== null)
+              items.push({ other, similarity: delta.similarity });
+          }
+          items.sort((a, b) => b.similarity - a.similarity);
+          results.replaceChildren(...items.map(({ other, similarity }) =>
+            branch(other, Math.round(similarity * 100) + "% shared").node));
+          if (!items.length) results.append(el("p", "No compatible matches."));
+        }), results);
+      side.append(matches);
+    }
+
+    function publish(operation, details, output, classification) {
+      const node = box("Publication");
+      const target = descriptor(output.file);
+      verify({ ...output, id: target });
+      const label = el("label"), nominate = el("input");
+      nominate.type = "checkbox";
+      nominate.disabled = classification !== "public";
+      label.append(nominate, " Nominate as a public candidate");
+      const save = action("Publish " + operation, async () => {
+        check(live() && (!nominate.checked || classification === "public"));
+        const data = { ...details, target, classification, nominated: nominate.checked };
+        const record = await host.commit({ operation, data, output });
+        if (!live()) return;
+        check(record?.signed?.event?.data?.target === target && exact(record.id));
+        await open(target);
+      }, true);
+      node.append(evidence("New object", target), el("p", "Visibility · " + classification),
+        el("p", "A personal edit keeps this visibility. Publishing creates a new object and leaves existing names unchanged.",
+          "gf-meta"), label, save);
+      return node;
+    }
+
+    const initial = source(object);
+    function edit(operation) {
+      const editor = box(operation === "fork" ? "New fork" : "New update");
+      const label = el("label", "Revision text"), area = el("textarea"), review = el("div");
+      area.value = initial;
+      area.spellcheck = false;
+      const original = area.value;
+      label.append(area);
+      const inspect = action("Review " + operation, () => {
+        check(area.value !== original);
+        const text = /\r\n/.test(initial) && !/(^|[^\r])\n/.test(initial) ?
+          area.value.replace(/\n/g, "\r\n") : area.value;
+        const bytes = new TextEncoder().encode(text);
+        const file = { ...object.file, size: bytes.length, hash: digest(bytes) };
+        const output = { file, bytes, id: descriptor(file) };
+        check(source(output) !== null && output.id !== id);
+        review.replaceChildren(diff(object, output),
+          publish(operation, { base: id, parents: [id] }, output, object.classification));
+      });
+      area.addEventListener("input", () => review.replaceChildren());
+      editor.append(label, inspect, review);
+      show(editor);
+      area.focus();
+    }
+    const summary = box("Revision content");
+    summary.append(revisionText(object));
+    const operations = line(action("View source", () => show(summary)));
+    if (host.commit && initial !== null && !object.document)
+      operations.append(action("Create update", () => edit("update")), action("Create fork", () => edit("fork")));
+    main.append(operations);
+
+    if (children.length >= 2) {
+      const selector = box("Compare sibling edits");
+      const chooseSide = (title, index) => {
+        const label = el("label", title);
+        const select = el("select");
+        for (const child of childIds) {
+          const option = el("option", short(child));
+          option.value = child;
+          select.append(option);
+        }
+        select.selectedIndex = index;
+        label.append(select);
+        select.addEventListener("change", () => workspace.replaceChildren(summary));
+        return { label, select };
+      };
+      const left = chooseSide("Left revision", 0), right = chooseSide("Right revision", 1);
+      const compare = action("Review merge", async () => {
+        const ids = { base: id, left: left.select.value, right: right.select.value };
+        check(ids.left !== ids.right);
+        const [l, r] = await Promise.all([read(ids.left), read(ids.right)]);
+        const current = () => live() && left.select.value === ids.left && right.select.value === ids.right;
+        if (!current()) return;
+        const inputs = [object, l.object, r.object];
+        const classification = tiers[Math.max(...inputs.map(input => tiers.indexOf(input.classification)))];
+        const columns = el("div", null, "gf-triple");
+        for (const [i, item] of inputs.entries()) {
+          const column = el("div");
+          column.append(version(["Base", "Left", "Right"][i], item.id), revisionText(item));
+          columns.append(column);
+        }
+        const board = box("Three-way merge"), resolution = el("div");
+        board.append(columns);
+        const changes = el("details");
+        changes.append(el("summary", "Changes from the common parent"), diff(object, l.object), diff(object, r.object));
+        show(board, changes, diff(l.object, r.object), resolution);
+        if (!host.preview || !host.commit) return;
+
+        async function preview(resolutions) {
+          const plan = await host.preview({ ...ids, resolutions });
+          if (!current() || !panel.contains(resolution)) return;
+          if (plan.conflicts.length) {
+            const form = box(plan.conflicts.length + " unresolved " + (plan.conflicts.length === 1 ? "conflict" : "conflicts"));
+            const controls = [];
+            for (const [i, problem] of plan.conflicts.entries()) {
+              check(exact(problem.conflict));
+              const region = el("div", null, "gf-triple");
+              for (const key of ["base", "left", "right"]) {
+                const value = el("div");
+                value.append(el("strong", key), el("pre", problem[key]));
+                region.append(value);
+              }
+              const label = el("label", "Resolve conflict " + (i + 1)), select = el("select");
+              for (const [value, title] of [["", "Choose a resolution"], ["left", "Keep left"],
+                ["right", "Keep right"], ["base", "Restore base"], ["edit", "Custom text"]]) {
+                const option = el("option", title);
+                option.value = value;
+                select.append(option);
+              }
+              label.append(select);
+              const area = el("textarea");
+              area.hidden = true;
+              area.setAttribute("aria-label", "Custom text " + (i + 1));
+              select.addEventListener("change", () => { area.hidden = select.value !== "edit"; });
+              controls.push(() => {
+                check(select.value);
+                return { conflict: problem.conflict, choice: select.value, ...(select.value === "edit" ? { text: area.value } : {}) };
+              });
+              form.append(evidence("Conflict " + (i + 1) + " · base range [" + problem.start + ", " + problem.end + ")",
+                problem.conflict), region, label, area);
+            }
+            const apply = action("Preview resolved merge", () => preview([...resolutions, ...controls.map(read => read())]));
+            apply.disabled = true;
+            form.addEventListener("change", () => { apply.disabled = [...form.querySelectorAll("select")].some(s => !s.value); });
+            form.append(apply);
+            resolution.replaceChildren(form);
+          } else {
+            check(plan.output && exact(plan.proof));
+            const merged = box("Resolved preview");
+            merged.append(revisionText(plan.output), evidence("Merge proof", plan.proof));
+            const target = descriptor(plan.output.file);
+            if (Object.values(ids).includes(target)) merged.append(el("p", "This result already exists. Choose a different resolution to create a new object."));
+            else merged.append(publish("merge", { base: id, parents: [ids.left, ids.right],
+              proof: plan.proof, resolutions }, plan.output, classification));
+            resolution.replaceChildren(merged);
+          }
+        }
+        await preview([]);
+      }, true);
+      selector.append(line(left.label, right.label, compare));
+      main.append(selector);
+    }
+    main.append(workspace);
+    workspace.append(summary);
+    return true;
+  }
+
+  check(!host.signal?.aborted);
+  root.replaceChildren(panel);
+  host.signal?.addEventListener("abort", close, { once: true });
+  return Object.freeze({ open, close });
+}

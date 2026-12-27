@@ -105,6 +105,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     return { start, len: b.length };
   };
   const sWants = place(wantsStr);
+  const afterUpdate = fixture.afterUpdateWants && place(fixture.afterUpdateWants);
   const sView1 = place(viewPrefix);
   const sView2 = place(viewMid);
   const sView3 = place(viewSuffix);
@@ -216,7 +217,8 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   ];
 
   // 4: web_free(ptr, len) -> ()
-  const fnFree = [...locals(0), OP.end];
+  // Sequential host events may reuse their input allocation after web_update.
+  const fnFree = [...locals(0), ...(fixture.reuseInput ? store32(24, localGet(0)) : []), OP.end];
 
   // 5: web_init(seed: i64 = 0) -> model (1)
   const fnInit = [
@@ -299,6 +301,13 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   // 10: web_wants(model=0) -> sWants.start
   const fnWants = [
     ...locals(0),
+    ...(afterUpdate ? [
+      OP.block, T.void,
+      ...load32(12), OP.i32_eqz, OP.br_if, 0,
+      ...store32(20, i32c(afterUpdate.len)),
+      ...i32c(afterUpdate.start), OP.ret,
+      OP.end,
+    ] : []),
     ...store32(20, i32c(sWants.len)),
     ...i32c(sWants.start),
     OP.end,

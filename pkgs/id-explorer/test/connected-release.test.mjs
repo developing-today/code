@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { digest } from "../graph/pack.mjs";
+import { createLaunchPolicy, verifyDecision } from "../player/isolation/launch.mjs";
+import { captureDemo } from "../player/isolation/release-demo.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { connectedRelease } from "../src/connected-release.mjs";
@@ -27,17 +29,26 @@ async function signed(identity) {
   return { record, signature: new Uint8Array(signature) };
 }
 
-async function setup(t) {
+async function setup(t, effects = wants) {
   const db = catalogDb();
   t.after(db.close);
-  const writer = new Catalog(db.sql, []), reader = new Catalog(db.sql, []);
+  const ledger = new Map();
+  const writer = new Catalog(db.sql, [], { localPackageDecision: id => ledger.get(id) });
+  const reader = new Catalog(db.sql, []);
   const publish = bytes => db.transactionSync(() => writer.write(owner, {
     op: "publish", listing: { namespace: owner.id, name: "test", shards: 1 },
     bytes: bytes.buffer, sha256: sha(bytes), filename: "test.wasm",
   }));
-  const bytes = buildSyntheticRocWasmBytes({}, { wants });
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: effects });
   const { id: app } = publish(bytes);
   const identity = { app, publisher: owner.id, buildSha256: sha(bytes) };
+  function decide(action, previous = null) {
+    const id = digest(Uint8Array.of(ledger.size + 10));
+    ledger.set(id, { id, local: true, scope: "object", operator: admin.id, rationale: "abusive-content",
+      sha256: identity.buildSha256, previous, action });
+    assert.equal(db.transactionSync(() => writer.applyPackageDecision(id)), true);
+    return id;
+  }
   const proof = await signed(identity);
   const change = hidden => writer.write(admin, { op: "hide", id: app, hidden });
   const hide = (hidden = true) => db.transactionSync(() => change(hidden));
@@ -48,29 +59,38 @@ async function setup(t) {
     workers: 0, lookups: 0, status: () => "active",
     message: () => {},
   };
-  function connect(target = identity) {
+  const wallet = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const journal = [];
+  hooks.prompt = () => ({ selected: [ref] });
+  hooks.prompts = 0;
+  const launchPolicy = createLaunchPolicy({
+    user: owner.id, keys: wallet,
+    prompt(...args) { hooks.prompts++; return hooks.prompt(...args); },
+    append(receipt) { journal.push(receipt); return true; },
+  });
+  function createWorker() {
+    ++hooks.workers;
+    const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: { hang: true } });
+    hooks.exit = new Promise(resolve => thread.once("exit", resolve));
+    const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
+    thread.on("message", data => {
+      adapter.onmessage({ data });
+      hooks.message(data);
+    });
+    thread.on("error", err => adapter.onerror(err));
+    return adapter;
+  }
+  function connect(target = identity, overrides = {}) {
     const release = connectedRelease(reader, target, {
       releaseSignal: channel.signal, authority: keys.publicKey, grants: new Set([ref]),
       status(...args) { ++hooks.lookups; return hooks.status(...args); },
-      budget: { source }, observe: meter.observe,
-      createWorker() {
-        ++hooks.workers;
-        const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: { hang: true } });
-        hooks.exit = new Promise(resolve => thread.once("exit", resolve));
-        const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
-        thread.on("message", data => {
-          adapter.onmessage({ data });
-          hooks.message(data);
-        });
-        thread.on("error", err => adapter.onerror(err));
-        return adapter;
-      },
+      budget: { source }, observe: meter.observe, launchPolicy, createWorker, ...overrides,
     });
     t.after(release.disconnect);
     return release;
   }
-  return { db, writer, publish, hide, change, channel, meter, hooks, connect,
-    identity, proof, input: { bytes, ...proof }, release: connect() };
+  return { db, writer, publish, hide, change, channel, meter, hooks, connect, createWorker, decide,
+    identity, proof, wallet, journal, launchPolicy, input: { bytes, ...proof }, release: connect() };
 }
 
 function denied(result, reason) {
@@ -89,10 +109,11 @@ test("oracle: a warm launch still checks signature, exact publisher and fresh in
   const other = { ...identity, publisher: admin.id };
   denied(await release.run(await signed(other)), "revoked");
   denied(await connect(other).run({ ...input, ...await signed(other) }), "revoked");
-  assert.equal(hooks.lookups, 2);
+  assert.equal(hooks.lookups, 5, "verify before and after prompt and on each worker start and warm open");
+  assert.equal(hooks.prompts, 1);
   hooks.status = () => "suspended";
   denied(await release.run(proof), "revoked");
-  assert.deepEqual([hooks.lookups, hooks.workers, release.hasArtifact()], [3, 2, false]);
+  assert.deepEqual([hooks.lookups, hooks.workers, release.hasArtifact()], [6, 2, false]);
 });
 
 test("oracle: a committed hide interrupts pending I/O and stops downloads, a failed transaction does neither", async t => {
@@ -127,6 +148,62 @@ test("oracle: a late active response cannot resurrect a withdrawn run", async t 
   assert.ok(aborted);
   assert.equal(hooks.workers, 0);
   assert.equal(release.hasArtifact(), false);
+});
+
+test("rapid hide and restore retires the old cache and verified listing before another launch", async t => {
+  const { hooks, connect, identity, createWorker, hide, input } = await setup(t, "{}");
+  const { object } = await captureDemo(input, {
+    authority: keys.publicKey, status: () => "active", createWorker, budget: { source },
+  }, { seed: "13", actions: [{ op: "touch", participant: 1, text: "review" }] });
+  const prior = connect(identity, { demoIds: new Set([object.id]) });
+  const { signal } = await prior.checkDemo(input, object.id, object.bytes);
+  assert.equal(signal.aborted, false);
+  assert.ok((await prior.run(input)).ok);
+  const workers = hooks.workers;
+  hide();
+  hide(false);
+  const fresh = connect();
+  await Promise.resolve();
+  assert.equal(signal.aborted, true);
+  assert.equal(signal.reason, "revoked");
+  assert.equal(prior.hasArtifact(), false);
+  await assert.rejects(prior.checkDemo(input, object.id, object.bytes), /demo-unavailable/);
+  denied(await prior.run(input), "revoked");
+  assert.equal(hooks.workers, workers);
+  assert.ok((await fresh.run(input)).ok);
+});
+
+test("a committed object suspension followed by immediate restoration interrupts live worker I/O", async t => {
+  const { connect, release, identity, writer, hooks, input, proof, decide } = await setup(t);
+  assert.equal((await release.run(input)).ok, true);
+  hooks.message = data => {
+    if (data.progress && data.counters.effects === 1) {
+      const stop = decide("suspend");
+      assert.throws(() => writer.download(identity.app), { status: 404 });
+      decide("restore", stop);
+    }
+  };
+  denied(await release.run({ ...proof, actions: [{ op: "effects" }] }), "revoked");
+  assert.equal(await hooks.exit, 1);
+  assert.equal(release.hasArtifact(), false);
+  denied(await release.run(input), "revoked");
+  assert.equal((await connect().run(input)).ok, true);
+});
+
+test("a suspended package interrupts a pending host prompt even if the lookup reports active", async t => {
+  const { hooks, input, release, journal, decide, connect } = await setup(t);
+  let aborted = false;
+  hooks.prompt = (_, signal) => {
+    signal.addEventListener("abort", () => { aborted = true; });
+    decide("suspend");
+    return new Promise(() => {});
+  };
+  denied(await release.run(input), "revoked");
+  assert.equal(aborted, true);
+  denied(await connect().run(input), "revoked");
+  assert.equal(hooks.prompts, 1);
+  assert.equal(hooks.workers, 0);
+  assert.deepEqual(journal, []);
 });
 
 test("oracle: a withdrawal queued with a successful worker reply suppresses delivery and cache insertion", async t => {
@@ -183,4 +260,52 @@ test("oracle: an unavailable status service never authorizes the cached artifact
   denied(await release.run(proof), "disconnected");
   assert.equal(hooks.workers, 1);
   assert.equal(release.hasArtifact(), false);
+});
+
+test("a connected ceiling cannot grant a read without a wallet decision", async t => {
+  const { connect, identity, input, hooks, journal, release, wallet } = await setup(t);
+  assert.throws(() => connect(identity, { launchPolicy: { open: assert.fail } }), /wallet launch policy/);
+  const unprivileged = connect(identity, { launchPolicy: undefined, openPermissions: assert.fail });
+  denied(await unprivileged.run(input), "capability");
+  assert.equal(hooks.prompts, 0);
+  assert.equal(unprivileged.hasArtifact(), false);
+  hooks.prompt = () => null;
+  const result = await release.run(input);
+  denied(result, "capability");
+  assert.equal(result.grant, "no-grant");
+  assert.equal(journal.length, 1);
+  assert.equal(JSON.parse(journal[0].record).decision, "deny");
+  assert.ok(await verifyDecision(wallet.publicKey, journal[0]));
+});
+
+test("committed withdrawal aborts the wallet prompt before any grant, cache insertion or worker", async t => {
+  const { hooks, hide, input, release, journal, launchPolicy } = await setup(t);
+  let aborted = false;
+  hooks.prompt = (model, signal) => {
+    assert.equal(model.publisher, owner.id);
+    assert.deepEqual(model.added, [ref]);
+    signal.addEventListener("abort", () => { aborted = true; });
+    hide();
+    return new Promise(() => {});
+  };
+  denied(await release.run(input), "revoked");
+  assert.equal(aborted, true);
+  assert.deepEqual(journal, []);
+  assert.deepEqual(launchPolicy.list(), []);
+  assert.equal(hooks.workers, 0);
+  assert.equal(release.hasArtifact(), false);
+});
+
+test("revoke forces a new wallet choice for the same warm connected artifact", async t => {
+  const { release, input, proof, hooks, launchPolicy, journal, wallet } = await setup(t);
+  assert.equal((await release.run(input)).grant, "standing");
+  assert.equal((await release.run(proof)).grant, "standing");
+  const [grant] = launchPolicy.list();
+  assert.equal(grant.uses, 2);
+  assert.equal(await launchPolicy.revoke(grant.publisher, grant.app, grant.id), true);
+  hooks.prompt = () => null;
+  denied(await release.run(proof), "capability");
+  assert.equal(hooks.prompts, 2);
+  assert.deepEqual(journal.map(r => JSON.parse(r.record).decision), ["grant", "revoke", "deny"]);
+  for (const receipt of journal) assert.ok(await verifyDecision(wallet.publicKey, receipt));
 });

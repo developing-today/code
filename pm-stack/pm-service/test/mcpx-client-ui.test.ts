@@ -1,0 +1,63 @@
+import { expect, test } from "bun:test";
+import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "../src/mcpx-client-ui.ts";
+import { handlePmServiceFetch, type PmServiceEnv } from "../src/worker.ts";
+import type { ResolvedPrincipal } from "../src/front-door.ts";
+
+const origin = "https://pm.security.cab";
+const principal: ResolvedPrincipal = {
+  accountId: "owner-account", bindingId: "owner-binding", roles: ["owner"], providerSub: "google-owner",
+  issuer: "https://accounts.google.com", tokenId: "test-session",
+};
+const request = (cookie?: string, host = origin) => new Request(host + MCPX_CLIENT_PAGE, {
+  headers: cookie ? { cookie: "__Host-pm_session=" + cookie } : {},
+});
+function environment(overrides: Partial<ResolvedPrincipal> = {}): PmServiceEnv {
+  const now = 1800000000000;
+  const p = { ...principal, ...overrides };
+  return {
+    PM_OAUTH_ISSUER: "https://accounts.google.com",
+    PM_MCPX_MANAGEMENT: "enabled",
+    PM_MCPX_OWNER_ACCOUNT: principal.accountId,
+    PM_MCPX_OWNER_BINDING: principal.bindingId,
+    PM_MCPX_OWNER_SUB: principal.providerSub,
+    PM_AUTH_DB: { prepare() { throw new Error("Rendering must not query the registry"); } },
+    BROWSER_OAUTH: {
+      now: () => now,
+      resolveLivePrincipal: async () => p,
+      sessions: {
+        async get(id: string) {
+          return id === "valid" ? { id, principal: p, createdAt: now, lastSeenAt: now } : null;
+        },
+        async touch() {},
+      },
+    } as PmServiceEnv["BROWSER_OAUTH"],
+  };
+}
+
+test("the owner page is no-store, nonce bound, and has a parseable secret-handling script", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html)!;
+  expect(response.headers.get("content-security-policy")).toContain("'nonce-" + script[1] + "'");
+  expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  expect(() => new Function(script[2])).not.toThrow();
+  expect(script[2]).not.toMatch(/localStorage|sessionStorage|indexedDB|innerHTML/);
+  expect(script[2]).toContain('window.addEventListener("pagehide", hideSecret)');
+  expect(html).toContain("Client activity");
+});
+
+test("actual PM worker respects session state, explicit enable flag, and the pinned Google owner", async () => {
+  const env = environment();
+  expect((await handlePmServiceFetch(request(), env)).status).toBe(401);
+  expect((await handlePmServiceFetch(request("invalid"), env)).status).toBe(401);
+  expect((await handlePmServiceFetch(request("valid"), { ...env, PM_MCPX_MANAGEMENT: undefined })).status).toBe(404);
+  expect((await handlePmServiceFetch(request("valid"), environment({ providerSub: "other" }))).status).toBe(404);
+  expect((await handlePmServiceFetch(request("valid"), environment({ roles: ["orchestrator"] }))).status).toBe(404);
+  expect((await handlePmServiceFetch(request("valid", "https://pm.example.workers.dev"), env)).status).toBe(404);
+  const good = await handlePmServiceFetch(request("valid"), env);
+  expect(good.status).toBe(200);
+  expect(good.headers.get("set-cookie")).toContain("HttpOnly");
+  expect(await good.text()).toContain("Private MCPX clients");
+});

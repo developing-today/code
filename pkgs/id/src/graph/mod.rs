@@ -6,6 +6,7 @@
 
 mod cli;
 pub mod federation;
+mod fork;
 mod names;
 pub mod pack;
 mod path;

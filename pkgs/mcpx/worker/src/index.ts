@@ -75,8 +75,23 @@ import {
   type FleetHostedEnv,
   type McpToolSchema,
 } from "./fleet-mcp";
+import {
+  LAUNCHPAD_CATALOG_SCHEMA,
+  LAUNCHPAD_CATALOG_SCOPE,
+  LAUNCHPAD_CATALOG_TOOL,
+  searchLaunchpadCatalog,
+} from "./launchpad-mcp";
+import {
+  ID_NAV_SCHEMA,
+  ID_NAV_SCOPE,
+  ID_NAV_TOOL,
+  callIdNav,
+  type IdNavEnv,
+} from "./id-mcp";
 
-export interface Env extends OAuthEnv, FleetHostedEnv {
+import { handleManagedMcp, managedBearer } from "./managed-mcp";
+
+export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
@@ -99,7 +114,36 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 }
 
 function bridgeCredsMissing(env: Env): boolean {
-  return !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET;
+  return !env.BRIDGE_BASE || !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET;
+}
+
+const BRIDGE_CONTROL_TIMEOUT_MS = 4_000;
+const BRIDGE_TOOL_CALL_TIMEOUT_MS = 30_000;
+
+export const RESERVED_TOOL_PREFIXES = ["fleet.", "launchpad.", "id.", "cloudflare."] as const;
+
+function isReservedToolPrefix(normalizedName: string): boolean {
+  return RESERVED_TOOL_PREFIXES.some((prefix) => normalizedName.startsWith(prefix));
+}
+
+function bridgeTemporarilyUnavailable(response: Response): boolean {
+  return response.status === 502 || response.status === 503 || response.status === 504;
+}
+
+type BridgeToolsListResult =
+  | { ok: true; tools: McpToolSchema[] }
+  | {
+      ok: false;
+      kind: "unavailable" | "unauthorized" | "error";
+      error: "bridge_tools_unavailable" | "bridge_tools_unauthorized";
+      http_status?: number;
+    };
+
+interface ProviderStatus {
+  provider: "bridge" | "fleet" | "launchpad" | "id";
+  status: "ok" | "degraded" | "unauthorized";
+  error?: string;
+  http_status?: number;
 }
 
 function clonePostRequestWithBody(original: Request, bodyText: string): Request {
@@ -118,22 +162,56 @@ async function fetchBridgeToolsList(
   env: Env,
   selector: FilterSelector,
   message: JsonRpcMessage,
-): Promise<McpToolSchema[] | null> {
-  if (bridgeCredsMissing(env)) return null;
+): Promise<BridgeToolsListResult> {
+  if (bridgeCredsMissing(env)) {
+    return { ok: false, kind: "unavailable", error: "bridge_tools_unavailable" };
+  }
   const subReq = clonePostRequestWithBody(request, JSON.stringify(message));
-  const res = await proxyMcp(subReq, env, selector, JSON.stringify(message));
-  if (!res.ok) return null;
+  let res: Response;
+  try {
+    res = await proxyMcp(
+      subReq, env, selector, JSON.stringify(message), AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+    );
+  } catch {
+    return { ok: false, kind: "unavailable", error: "bridge_tools_unavailable" };
+  }
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, kind: "unauthorized", error: "bridge_tools_unauthorized", http_status: res.status };
+    }
+    return {
+      ok: false,
+      kind: bridgeTemporarilyUnavailable(res) ? "unavailable" : "error",
+      error: "bridge_tools_unavailable",
+      http_status: res.status,
+    };
+  }
   const contentType = res.headers.get("content-type") ?? "";
   const text = await res.text();
   const extracted = extractToolsFromMcpResponse(text, contentType);
-  return extracted ? extracted.tools : null;
+  if (!extracted) {
+    return { ok: false, kind: "error", error: "bridge_tools_unavailable", http_status: res.status };
+  }
+  return { ok: true, tools: extracted.tools };
 }
 
-function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[]): McpToolSchema[] {
+function launchpadToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && typeof name === "string" &&
+    normalizeToolName(name).startsWith("launchpad.");
+}
+
+function idNavToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && typeof name === "string" &&
+    normalizeToolName(name).startsWith("id.");
+}
+
+export function mergeToolLists(bridgeTools: McpToolSchema[], hostedTools: McpToolSchema[]): McpToolSchema[] {
   const out: McpToolSchema[] = [];
   const seen = new Set<string>();
-  // Authorized fleet.* schemas take precedence over any identically named bridge entry.
-  for (const tool of fleetTools) {
+  // Authorized hosted schemas (fleet.*, launchpad.*, id.*) take precedence over any bridge entry.
+  for (const tool of hostedTools) {
     if (typeof tool?.name !== "string") continue;
     const normalized = normalizeToolName(tool.name);
     if (!normalized || seen.has(normalized)) continue;
@@ -143,7 +221,7 @@ function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[
   for (const tool of bridgeTools) {
     if (typeof tool?.name !== "string") continue;
     const normalized = normalizeToolName(tool.name);
-    if (!normalized || normalized.startsWith("fleet.")) continue;
+    if (!normalized || isReservedToolPrefix(normalized)) continue;
     if (!seen.has(normalized)) {
       seen.add(normalized);
       out.push(tool);
@@ -231,7 +309,7 @@ export default {
       return protectedResourceMetadata();
     }
     if (path === "/.well-known/oauth-authorization-server") {
-      return authorizationServerMetadata();
+      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
     }
     if (path === "/register") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
@@ -268,6 +346,8 @@ export default {
       return json({ error: "not found" }, 404);
     }
 
+    const managed = managedBearer(request);
+    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY);
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -292,6 +372,28 @@ export default {
     const hasFleet = hasAnyFleetScope(auth.token);
     const hasBridge = hasBridgeScope(auth.token);
     const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
+    // This direct private namespace is not an upstream bridge selector.
+    const launchpadGrant = auth.source === "oauth" && auth.token.launchpad_owner_grant === true && !hasNsParam
+      ? {
+          ownerVerified: true,
+          scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+          capabilities: auth.token.capabilities,
+        }
+      : undefined;
+    const hasLaunchpad = launchpadGrant !== undefined &&
+      launchpadGrant.scopes.includes(LAUNCHPAD_CATALOG_SCOPE) &&
+      launchpadGrant.capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+    const idNavGrant = auth.source === "oauth" && auth.token.id_owner_grant === true && !hasNsParam
+      ? {
+          ownerVerified: true,
+          scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+          capabilities: auth.token.capabilities,
+        }
+      : undefined;
+    const hasIdNav = idNavGrant !== undefined &&
+      idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
+      idNavGrant.capabilities.includes(ID_NAV_TOOL);
+    const hasHostedNamespace = hasFleet || hasLaunchpad || hasIdNav;
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {
@@ -322,8 +424,11 @@ export default {
     const parsed = parseJsonRpcPayload(rawBody);
     const anyFleetTarget = parsed ? parsed.messages.some(messageTargetsFleet) : false;
 
-    // Pure legacy bridge path (no fleet scope and no fleet.* tool target).
-    if (!hasFleet && !anyFleetTarget) {
+    const anyLaunchpadTarget = parsed ? parsed.messages.some(launchpadToolTarget) : false;
+    const anyIdNavTarget = parsed ? parsed.messages.some(idNavToolTarget) : false;
+
+    // Pure legacy bridge path (no local tool scope or targeted local tool).
+    if (!hasHostedNamespace && !anyFleetTarget && !anyLaunchpadTarget && !anyIdNavTarget) {
       if (!hasBridge) {
         return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
           "cache-control": "no-store",
@@ -348,7 +453,7 @@ export default {
     }
 
     const rawOAuthToken = extractBearerSecret(request);
-    const secrets = [env.FLEET_HOSTED_SERVICE_TOKEN, rawOAuthToken];
+    const secrets = [env.FLEET_HOSTED_SERVICE_TOKEN, env.ID_NAV_SERVICE_TOKEN, rawOAuthToken];
 
     const dispatchSingleMessage = async (
       msg: JsonRpcMessage,
@@ -361,32 +466,89 @@ export default {
     }> => {
       if (isNotification(msg)) {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!hasHostedNamespace || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return { status: 202, message: null };
       }
 
       if (msg.method === "initialize") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!hasHostedNamespace || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return handleFleetInitialize(msg);
       }
 
       if (msg.method === "ping") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
-          const passthrough = await proxyMcp(request, env, selector!, rawBody);
-          return { status: passthrough.status, message: null, passthrough };
+          const passthrough = await proxyMcp(
+            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+          );
+          // Only an already authorized hosted namespace can keep working
+          // during a bridge outage; never hide an authorization denial.
+          if (!hasHostedNamespace || !bridgeTemporarilyUnavailable(passthrough)) {
+            return { status: passthrough.status, message: null, passthrough };
+          }
         }
         return handleFleetPing(msg);
       }
 
       if (msg.method === "tools/list") {
         const fleetRes = hasFleet ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken) : null;
+        const hostedSchemas: McpToolSchema[] = [
+          ...(fleetRes?.ok ? fleetRes.tools : []),
+          ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
+          ...(hasIdNav ? [ID_NAV_SCHEMA] : []),
+        ];
+
+        const buildFleetProviderStatus = (): ProviderStatus | null => {
+          if (!hasFleet || !fleetRes) return null;
+          if (fleetRes.ok) return { provider: "fleet", status: "ok" };
+          return {
+            provider: "fleet",
+            status: fleetRes.status === 401 || fleetRes.status === 403 ? "unauthorized" : "degraded",
+            error: scrubSecrets(fleetRes.error, secrets),
+            http_status: fleetRes.status,
+          };
+        };
 
         if (!hasBridge) {
+          if (hasLaunchpad || hasIdNav) {
+            const tools = mergeToolLists([], hostedSchemas);
+            const providers: ProviderStatus[] = [];
+            const fleetStatus = buildFleetProviderStatus();
+            if (fleetStatus) providers.push(fleetStatus);
+            if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
+            if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+            const result = fleetRes && !fleetRes.ok
+              ? {
+                  tools,
+                  _meta: {
+                    fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
+                    fleet_tools_status: fleetRes.status,
+                    providers,
+                  },
+                }
+              : { tools };
+            return {
+              status: 200,
+              extraHeaders: { "cache-control": "no-store" },
+              message: { jsonrpc: "2.0", id: msg.id ?? null, result },
+            };
+          }
           if (!fleetRes || !fleetRes.ok) {
             const status = fleetRes ? fleetRes.status : 403;
             const code = status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
@@ -401,29 +563,73 @@ export default {
           return {
             status: 200,
             extraHeaders: { "cache-control": "no-store" },
-            message: { jsonrpc: "2.0", id: msg.id ?? null, result: { tools: fleetRes.tools } },
+            message: { jsonrpc: "2.0", id: msg.id ?? null, result: { tools: mergeToolLists([], fleetRes.tools) } },
           };
         }
 
-        // Dual-scope caller: merge authorized fleet.* tools with bridge tools.
-        const bridgeTools = await fetchBridgeToolsList(request, env, selector!, msg);
-        if (bridgeTools === null && (!fleetRes || !fleetRes.ok)) {
-          const status = fleetRes ? fleetRes.status : 503;
-          const errCode = fleetRes ? fleetRes.error : "fleet_hosted_unavailable";
+        // Dual-scope caller: merge authorized hosted tools with bridge tools.
+        const bridgeRes = await fetchBridgeToolsList(request, env, selector!, msg);
+        if (!bridgeRes.ok && (!fleetRes || !fleetRes.ok) && !hasLaunchpad && !hasIdNav) {
+          if (!fleetRes && bridgeRes.kind === "unauthorized") {
+            const status = bridgeRes.http_status ?? 403;
+            return {
+              status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(
+                msg.id,
+                JSONRPC_FORBIDDEN_CODE,
+                "bridge authorization denied",
+                bridgeRes.error,
+                status,
+              ),
+            };
+          }
+          const status = fleetRes ? fleetRes.status : (bridgeRes.kind === "unauthorized" ? bridgeRes.http_status ?? 403 : 503);
+          const errCode = fleetRes ? fleetRes.error : bridgeRes.error;
           const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "upstream tools unavailable";
           return {
             status,
             extraHeaders: { "cache-control": "no-store" },
-            message: makeRpcError(msg.id, JSONRPC_UNAVAILABLE_CODE, errMsg, errCode, status),
+            message: makeRpcError(
+              msg.id,
+              status === 401 || status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
+              errMsg,
+              errCode,
+              status,
+            ),
           };
         }
-        const merged = mergeToolLists(bridgeTools ?? [], fleetRes && fleetRes.ok ? fleetRes.tools : []);
+        const merged = mergeToolLists(bridgeRes.ok ? bridgeRes.tools : [], hostedSchemas);
         const resultPayload: Record<string, unknown> = { tools: merged };
+        const upstreamStatus: Record<string, unknown> = {};
+        const providers: ProviderStatus[] = [
+          bridgeRes.ok
+            ? { provider: "bridge", status: "ok" }
+            : {
+                provider: "bridge",
+                status: bridgeRes.kind === "unauthorized" ? "unauthorized" : "degraded",
+                error: bridgeRes.error,
+                ...(bridgeRes.http_status !== undefined ? { http_status: bridgeRes.http_status } : {}),
+              },
+        ];
+        const fleetStatus = buildFleetProviderStatus();
+        if (fleetStatus) providers.push(fleetStatus);
+        if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
+        if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+
+        if (!bridgeRes.ok) {
+          upstreamStatus.bridge_tools_error = bridgeRes.error;
+          if (bridgeRes.http_status !== undefined && bridgeRes.kind === "unauthorized") {
+            upstreamStatus.bridge_tools_status = bridgeRes.http_status;
+          }
+        }
         if (fleetRes && !fleetRes.ok) {
-          resultPayload["_meta"] = {
-            fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
-            fleet_tools_status: fleetRes.status,
-          };
+          upstreamStatus.fleet_tools_error = scrubSecrets(fleetRes.error, secrets);
+          upstreamStatus.fleet_tools_status = fleetRes.status;
+        }
+        if (Object.keys(upstreamStatus).length > 0) {
+          upstreamStatus.providers = providers;
+          resultPayload["_meta"] = upstreamStatus;
         }
         return {
           status: 200,
@@ -433,6 +639,78 @@ export default {
       }
 
       if (msg.method === "tools/call") {
+        if (launchpadToolTarget(msg)) {
+          if (!hasLaunchpad || msg.params?.name !== LAUNCHPAD_CATALOG_TOOL) {
+            return {
+              status: 403,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, "Launchpad catalog access not granted", "forbidden_capability", 403),
+            };
+          }
+          const args = msg.params?.arguments;
+          const result = await searchLaunchpadCatalog(launchpadGrant, args === undefined ? {} : args);
+          if (!result.ok) {
+            const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
+            return {
+              status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(
+                msg.id,
+                status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
+                result.error === "catalog_unavailable" ? "Launchpad catalog unavailable" : "Launchpad catalog request refused",
+                result.error,
+                status,
+              ),
+            };
+          }
+          const data = { results: result.results };
+          return {
+            status: 200,
+            extraHeaders: { "cache-control": "no-store" },
+            message: { jsonrpc: "2.0", id: msg.id ?? null, result: {
+              structuredContent: data,
+              content: [{ type: "text", text: JSON.stringify(data) }],
+            }},
+          };
+        }
+        if (idNavToolTarget(msg)) {
+          if (!hasIdNav || msg.params?.name !== ID_NAV_TOOL) {
+            return {
+              status: 403,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, "id.nav access not granted", "forbidden_capability", 403),
+            };
+          }
+          const args = msg.params?.arguments;
+          const result = await callIdNav(idNavGrant, args === undefined ? {} : args, env);
+          if (!result.ok) {
+            const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
+            const errMsg = result.error === "id_nav_unconfigured"
+              ? "id.nav executor is not configured"
+              : result.error === "id_nav_unavailable"
+                ? "id.nav executor unavailable"
+                : "id.nav request refused";
+            return {
+              status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(
+                msg.id,
+                status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
+                errMsg,
+                result.error,
+                status,
+              ),
+            };
+          }
+          return {
+            status: 200,
+            extraHeaders: { "cache-control": "no-store" },
+            message: { jsonrpc: "2.0", id: msg.id ?? null, result: {
+              structuredContent: result.data,
+              content: [{ type: "text", text: JSON.stringify(result.data) }],
+            }},
+          };
+        }
         if (messageTargetsFleet(msg)) {
           return handleFleetToolCall(msg, request, env, auth.token, isSingleRequest);
         }
@@ -470,7 +748,9 @@ export default {
         }
         const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);
         const subReq = isSingleRequest ? request : clonePostRequestWithBody(request, singleBody);
-        const passthrough = await proxyMcp(subReq, env, selector!, singleBody);
+        const passthrough = await proxyMcp(
+          subReq, env, selector!, singleBody, AbortSignal.timeout(BRIDGE_TOOL_CALL_TIMEOUT_MS),
+        );
         if (isSingleRequest) {
           return { status: passthrough.status, message: null, passthrough };
         }
@@ -542,6 +822,7 @@ export async function proxyMcp(
   env: Env,
   selector: FilterSelector,
   preReadBody?: string,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const url = new URL(request.url);
   const upstreamParams = new URLSearchParams(url.search);
@@ -597,12 +878,19 @@ export async function proxyMcp(
     method: request.method,
     headers,
     redirect: "manual",
+    signal,
   };
   if (bodyText !== undefined) {
     init.body = bodyText;
   }
 
-  const upstream = await fetch(target, init);
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, init);
+  } catch {
+    // Do not retry a tool call against a different upstream.
+    return json({ error: "bridge_unreachable" }, 502, { "cache-control": "no-store" });
+  }
   const response = new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,

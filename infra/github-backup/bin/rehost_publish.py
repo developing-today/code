@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 import bundle_cold
@@ -593,7 +594,7 @@ def _valid_pack_entry(entry):
     size = entry.get("bytes")
     sha = entry.get("sha256")
     kind = entry.get("kind")
-    if kind not in ("base", "delta"):
+    if kind not in ("base", "delta", "full"):
         return False
     if not isinstance(key, str) or not PACK_NAME.fullmatch(os.path.basename(key)):
         return False
@@ -784,7 +785,7 @@ def build_incremental_pack(
         }
         return {
             "reused": False,
-            "packs": [dict(p) for p in prev_packs] + [new_delta],
+            "packs": [dict(p) for p in prev_packs if p["kind"] != "full"] + [new_delta],
             "new_pack": new_delta,
             "pack_path": delta_path,
             "delta_chain_length": len(prev_deltas) + 1,
@@ -979,6 +980,7 @@ def publish_repo(
     staging_root = os.path.join(root, "rehost-staging", parts[0])
     os.makedirs(staging_root, exist_ok=True)
     staging = tempfile.mkdtemp(prefix=parts[1] + ".", dir=staging_root)
+    publish_started = time.monotonic()
     try:
         previous = _read_previous_doc(bucket, prefix, staging)
         head_ref, head, refs, excluded_pull_refs = classify_refs(
@@ -1028,6 +1030,34 @@ def publish_repo(
                 _upload_and_verify_file(
                     bucket, pack_key, inc_result["pack_path"], staging, "delta-pack"
                 )
+            # Guarantee a self-contained Gen-N fallback pack whenever the base
+            # pack does not already cover every current tip OID.
+            tip_set = set(current_tip_oids)
+            base_covers = set(packs[0].get("covers_oids") or [])
+            has_covering_full = any(
+                p["kind"] == "full" and tip_set.issubset(set(p.get("covers_oids") or []))
+                for p in packs
+            )
+            if not tip_set.issubset(base_covers) and not has_covering_full:
+                # Never pack objects exclusive to untrusted/excluded PR refs.
+                revs_for_pack = current_revs if include_pull_refs else None
+                full_path, full_hash = build_pack(mirror, staging, revs=revs_for_pack)
+                full_key = f"{prefix}/packs/{full_hash}.pack"
+                full_sha256 = _upload_and_verify_file(
+                    bucket, full_key, full_path, staging, "full-fallback-pack"
+                )
+                full_bytes = os.path.getsize(full_path)
+                full_entry = {
+                    "key": f"packs/{full_hash}.pack",
+                    "bytes": full_bytes,
+                    "sha256": full_sha256,
+                    "kind": "full",
+                    "base_oids": [],
+                    "covers_oids": current_tip_oids,
+                }
+                packs = [packs[0], full_entry] + [
+                    p for p in packs[1:] if p["kind"] == "delta"
+                ]
         else:
             is_incremental = False
             delta_chain_length = 0
@@ -1051,8 +1081,18 @@ def publish_repo(
             ]
 
         base_pack = packs[0]
-        delta_pack_bytes = sum(p["bytes"] for p in packs[1:])
-        total_pack_bytes = base_pack["bytes"] + delta_pack_bytes
+        delta_pack_bytes = sum(p["bytes"] for p in packs if p["kind"] == "delta")
+        full_fallback_packs = [p for p in packs if p["kind"] == "full"]
+        if full_fallback_packs:
+            full_fallback_pack_bytes = sum(p["bytes"] for p in full_fallback_packs)
+        else:
+            full_fallback_pack_bytes = base_pack["bytes"]
+        total_pack_bytes = (
+            base_pack["bytes"]
+            + delta_pack_bytes
+            + sum(p["bytes"] for p in full_fallback_packs)
+        )
+        publish_elapsed_seconds = round(time.monotonic() - publish_started, 3)
 
         # 1. Immutable generation manifest uploaded and SHA-256 read-back verified FIRST.
         manifest_doc = {
@@ -1069,8 +1109,10 @@ def publish_repo(
             "pack_sha256": base_pack["sha256"],
             "base_pack_bytes": base_pack["bytes"],
             "delta_pack_bytes": delta_pack_bytes,
+            "full_fallback_pack_bytes": full_fallback_pack_bytes,
             "total_pack_bytes": total_pack_bytes,
             "delta_chain_length": delta_chain_length,
+            "publish_elapsed_seconds": publish_elapsed_seconds,
             "pull_refs_count": pull_refs_count,
             "excluded_pull_refs_count": len(excluded_pull_refs),
             "generated_at": generated_at,
@@ -1115,6 +1157,7 @@ def publish_repo(
             )
 
         # 3. refs.json last: it is the commit point of the publish.
+        publish_elapsed_seconds = round(time.monotonic() - publish_started, 3)
         doc = {
             "version": 1,
             "repo": repo,
@@ -1125,8 +1168,10 @@ def publish_repo(
             "pack_sha256": base_pack["sha256"],
             "base_pack_bytes": base_pack["bytes"],
             "delta_pack_bytes": delta_pack_bytes,
+            "full_fallback_pack_bytes": full_fallback_pack_bytes,
             "total_pack_bytes": total_pack_bytes,
             "delta_chain_length": delta_chain_length,
+            "publish_elapsed_seconds": publish_elapsed_seconds,
             "generated_at": generated_at,
             "generation_id": generation_id,
             "parent_generation_id": parent_generation_id,
@@ -1310,7 +1355,9 @@ def main(argv=None):
             "pack_bytes": doc["pack_bytes"],
             "base_pack_bytes": doc["base_pack_bytes"],
             "delta_pack_bytes": doc["delta_pack_bytes"],
+            "full_fallback_pack_bytes": doc["full_fallback_pack_bytes"],
             "total_pack_bytes": doc["total_pack_bytes"],
+            "publish_elapsed_seconds": doc["publish_elapsed_seconds"],
             "refs_count": len(doc["refs"]),
             "pull_refs_count": doc["pull_refs_count"],
             "excluded_pull_refs_count": doc["excluded_pull_refs_count"],

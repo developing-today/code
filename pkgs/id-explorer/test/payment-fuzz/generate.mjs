@@ -110,7 +110,7 @@ function policy(random, amount) {
       movement("b", "revoked", purchase, "pending", "revocation"),
     ] }] },
   };
-  return {
+  const row = {
     input: {
       balances: { "base:a": real, "pending:a": String(amount), "pending:b": "0", "pending:revoked": "0" },
       registry: { pending: { transferable: false } },
@@ -124,6 +124,43 @@ function policy(random, amount) {
       journal: [["gift", "condition@0"], ["gear", "settled"], ["reverse", "settled"]],
     },
   };
+  // Independent platform accounts exercise an ordinary sale. A reversal
+  // can return the price, find it spent, or encounter a frozen recipient.
+  // Provisional clawback above never reaches any of these balances.
+  const fate = ["returned", "spent", "frozen"][random(3)];
+  const left = amount - purchase;
+  Object.assign(row.input.balances, {
+    "base:buyer": String(amount), "base:shop": "0", "base:other": "0", "base:revoked": "0",
+  });
+  Object.assign(row.expected.balances, {
+    "base:buyer": String(fate === "returned" ? purchase : 0),
+    "base:shop": String(fate === "frozen" ? purchase : 0),
+    "base:other": String(fate === "spent" ? purchase : 0), "base:revoked": String(left),
+  });
+  row.expected.frozen = { "base:shop": "block" };
+  row.expected.reversed = { "base:sale": "undo" };
+  if (fate !== "returned") row.expected.obligations = [{ from: "base:shop", to: "base:buyer",
+    amount: String(purchase), reversal_of: "base:sale", reason: "unreachable" }];
+
+  function submit(id, by, leg, result = "settled", record = false) {
+    orders[id] = { executors: [by], stages: [{ legs: [leg], ...(record && { record: id }) }] };
+    row.input.events.push(event(id, id, by, { at: row.input.events.length }));
+    row.expected.counts[id] = result === "settled" ? count(1, 1) : count(1, 0, 0, 1);
+    row.expected.journal.push([id, result]);
+  }
+  const undo = { ...movement("shop", "buyer", purchase, "base", "reversal"), reversal_of: "sale" };
+  const drain = movement("shop", "revoked", left, "base", "revocation");
+  submit("sale", "buyer", movement("buyer", "shop", purchase), "settled", true);
+  if (fate === "spent") submit("spent", "shop", movement("shop", "other", purchase));
+  if (fate !== "frozen") submit("undo", "operator", undo);
+  submit("block", "operator", { kind: "freeze", unit: "base", from: "shop" }, "settled", true);
+  submit("credit", "buyer", movement("buyer", "shop", left));
+  submit("debit", "shop", movement("shop", "buyer", 1n), "frozen@0");
+  submit("stale", "operator", { ...drain, freeze_id: "sale" }, "bad-freeze-link@0");
+  submit("drain", "operator", { ...drain, freeze_id: "block" });
+  if (fate === "frozen") submit("undo", "operator", undo);
+  submit("duplicate", "operator", undo, "bad-reversal@0");
+  return row;
 }
 
 function race(random, amount) {
