@@ -13,3 +13,11 @@ rather than the file inside a checkout of mcpx.
 
 Both exit 2 with a usage line when called without arguments, like the
 `mcpx-basics` examples.
+## Related CI Schedules & Registry
+
+Nightly test validation for `pkgs/mcpx` runs via
+[`.github/workflows/mcpx-test.yml`](../../../../../../../.github/workflows/mcpx-test.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 5–75 min per-job timeout).
+The canonical inventory of repository and fleet schedules is maintained in
+[`doc/fleet-schedule-registry.md`](../../../../../../../doc/fleet-schedule-registry.md)
+(`#17379`).
