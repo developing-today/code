@@ -65,21 +65,23 @@ Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
+
+From the repository root, through Fleet:
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc, and stdio/main.roc)
-roc test game/main.roc
-roc test stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/stdio/main.roc
 
 # roc-world module (program/connect-four.wasm)
-bash program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
 
 # roc-web-wasm bundle (web/connect-four-web.wasm)
-bash web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/web/build.sh
 
 # native roc-stdio binary (stdio/connect-four-stdio)
-bash stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the

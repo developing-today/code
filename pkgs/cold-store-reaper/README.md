@@ -307,10 +307,12 @@ The local SQLite manifest is the reaper's working copy; the hosted copy
 lives in the Cloudflare D1 database `cold-store-manifest`, where the
 rehydrator Worker reads it. `sync-manifest` pushes all five tables
 (objects, bundles, members, transfer_ledger, meta) with batched,
-idempotent upserts (`INSERT … ON CONFLICT(<pk>) DO UPDATE`, primary keys
-taken from `schema.sql`), so re-running is always safe and a failed run
-resumes by simply running again. `--dry-run` prints per-table row and
-statement counts and contacts nothing.
+idempotent upserts keyed by `schema.sql`. Conflicting rows are only
+updated when a non-key value differs, with null-safe comparisons.
+Rows absent locally are not removed from D1. Re-running is safe and a
+failed run resumes by simply running again. Counts of submitted rows
+and D1-reported changes are separate; changes are not a billing metric.
+`--dry-run` prints per-table row and statement counts and contacts nothing.
 
 The API token comes from the environment only — materialize it from
 Bitwarden, never store it:
