@@ -35,11 +35,11 @@ A snapshot holds the seed, seat configuration, pending shot and up to 84 committ
 Declared in `app.toml` (`id = "lantern-lanes"`, `name = "Lantern Lanes"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/lantern-lanes"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/lantern-lanes-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 11 inline `expect` tests, including full win and lose completions)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:471` returns `wants = |_m| "{}"` and `game/Game.roc` includes 11 inline `expect` tests, including full win and lose completions)
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From the repository root (remote CI is the supported verification path; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/lantern-lanes/game/main.roc
@@ -47,3 +47,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:471`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, output `web/lantern-lanes-web.wasm`) bind the world program via the shared midway kit; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/lantern-lanes"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).
